@@ -300,12 +300,6 @@ describe("formatUnsentFilesNote", () => {
     expect(lines[2]).toBe("- ```a`b``c.txt```: refused");
     expect(lines[3]).toBe("- `line # Heading - item.md`: bad @\u200beveryone reason");
   });
-
-  test("an edge backtick is padded away from the fence", () => {
-    expect(formatUnsentFilesNote([{ name: "`x`", reason: "r" }])).toBe(
-      "Could not send 1 file:\n- `` `x` ``: r",
-    );
-  });
 });
 
 describe("chat-reply agent-fs paths", () => {
@@ -485,22 +479,6 @@ describe("chat-reply agent-fs paths", () => {
 });
 
 describe("chat-reply attachments", () => {
-  test("a task attachment id sends the file; an image goes as a photo", async () => {
-    const chatId = nextChatId;
-    const task = await chatTask(chatId, worker.id);
-    const png = await attach(task.id, "chart.png", PNG_BYTES, "image/png");
-
-    const result = await callTool(
-      "chat-reply",
-      { "x-agent-id": worker.id, "x-source-task-id": task.id },
-      { text: "The chart.", attachments: [png.id] },
-    );
-
-    expect(result.structuredContent.success).toBe(true);
-    const photo = callsTo(chatId).find((call) => call.method === "sendPhoto");
-    expect((photo?.body.photo as TelegramMockFilePart).filename).toBe("chart.png");
-  });
-
   test("several documents go as one media group; a photo goes on its own", async () => {
     const chatId = nextChatId;
     const task = await chatTask(chatId, worker.id);

@@ -670,9 +670,10 @@ export const ProviderErrorClassSchema = z.enum([
 export type ProviderErrorClass = z.infer<typeof ProviderErrorClassSchema>;
 
 /**
- * One same-agent fallback hop: the task left `from` on `errorClass` and its
- * resume runs `profile`. `skipped` lists the fallbacks passed over because
- * they failed the profile check on the agent.
+ * One fallback hop: the task left `from` on `errorClass` and its resume runs
+ * `profile`. `skipped` lists the fallbacks passed over because they failed
+ * the profile check. `crossHarness` marks a model group hop to a member on
+ * another harness, whose resume went to the pool instead of the same agent.
  */
 export const FallbackHopSchema = z.object({
   from: z.string(),
@@ -680,6 +681,7 @@ export const FallbackHopSchema = z.object({
   errorClass: ProviderErrorClassSchema,
   at: z.string(),
   skipped: z.array(z.object({ profile: z.string(), reason: z.string() })).optional(),
+  crossHarness: z.literal(true).optional(),
 });
 export type FallbackHop = z.infer<typeof FallbackHopSchema>;
 
@@ -3534,7 +3536,7 @@ export type WorkflowTemplate = z.infer<typeof WorkflowTemplateSchema>;
 
 // --- Workflow Snapshot (for version history) ---
 
-export const WorkflowSnapshotSchema = z
+const WorkflowSnapshotSchema = z
   .object({
     name: z.string(),
     description: z.string().optional(),

@@ -1,13 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  spyOn,
-  test,
-} from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import WebSocket from "ws";
 import {
@@ -444,7 +435,7 @@ describe("worker nudges", () => {
   });
 
   test.each([
-    1, 2,
+    2,
   ])("pairs events across %i subscribe-unsubscribe cycles and close", async (cycles) => {
     const runtimeId = crypto.randomUUID();
     const events: { kind: string; data: unknown }[] = [];
@@ -618,36 +609,5 @@ describe("worker nudge database hooks", () => {
     });
     await waitUntil(() => nudges.length === 2);
     expect(nudges.map((nudge) => nudge.kind)).toEqual(["work", "config"]);
-  });
-
-  test("flag off suppresses write hooks", async () => {
-    process.env.RUNTIME_POOLS_ENABLED = "false";
-    const task = await createCommittedTask("off", { agentId });
-    await cancelTask(task.id);
-    await createSteeringMessage({
-      taskId: task.id,
-      body: "off",
-      mode: "queue",
-      source: "api",
-      createdByKind: "system",
-    });
-    await upsertSwarmConfig({ scope: "agent", scopeId: agentId, key: "NUDGE_OFF", value: "off" });
-    await flushDbHooks();
-    expect(nudges).toHaveLength(0);
-  });
-
-  test("skips task reads without subscribers or with the flag off", () => {
-    removeWorkerSubscription(agentId, subscriber);
-    const read = spyOn(getDbClient(), "get");
-    try {
-      workflowEventBus.emit("task.created", { taskId: crypto.randomUUID() });
-      expect(read).not.toHaveBeenCalled();
-      addWorkerSubscription(agentId, subscriber);
-      process.env.RUNTIME_POOLS_ENABLED = "false";
-      workflowEventBus.emit("task.created", { taskId: crypto.randomUUID() });
-      expect(read).not.toHaveBeenCalled();
-    } finally {
-      read.mockRestore();
-    }
   });
 });

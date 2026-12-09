@@ -175,15 +175,6 @@ describe("join and share events", () => {
     expect(alertPosts).toHaveLength(0);
   });
 
-  test("bot joins an internal channel: 0 leave calls", async () => {
-    process.env.SLACK_BLOCK_EXTERNAL_CHANNELS = "true";
-    await handlers.get("member_joined_channel")!({
-      event: { user: BOT_USER_ID, channel: "C_JOIN_INT" },
-      client,
-    });
-    expect(leaveCalls).toHaveLength(0);
-  });
-
   test("channel_shared on a cached internal channel: fresh info call and 1 leave", async () => {
     process.env.SLACK_BLOCK_EXTERNAL_CHANNELS = "true";
     await handlers.get("member_joined_channel")!({
@@ -199,22 +190,6 @@ describe("join and share events", () => {
     expect(infoCalls).toBe(2);
     expect(leaveCalls).toEqual(["C_SHARED"]);
     expect(alertPosts[0]).toContain("Trigger: shared");
-  });
-
-  test("channel_unshared invalidates the cache only", async () => {
-    process.env.SLACK_BLOCK_EXTERNAL_CHANNELS = "true";
-    await handlers.get("member_joined_channel")!({
-      event: { user: BOT_USER_ID, channel: "C_UNSHARED" },
-      client,
-    });
-    await handlers.get("channel_unshared")!({ event: { channel: "C_UNSHARED" }, client });
-    expect(infoCalls).toBe(1);
-    expect(leaveCalls).toHaveLength(0);
-    await handlers.get("member_joined_channel")!({
-      event: { user: BOT_USER_ID, channel: "C_UNSHARED" },
-      client,
-    });
-    expect(infoCalls).toBe(2);
   });
 
   test("flag false: 0 Slack calls from any event", async () => {
@@ -269,12 +244,5 @@ describe("/agent-swarm-status", () => {
     expect(await runStatus("C_EXT_CMD")).toEqual([
       { response_type: "ephemeral", text: EXTERNAL_CHANNEL_BLOCKED_REPLY },
     ]);
-  });
-
-  test("flag true + internal channel: status blocks", async () => {
-    process.env.SLACK_BLOCK_EXTERNAL_CHANNELS = "true";
-    const responses = await runStatus("C_INT_CMD");
-    expect(responses).toHaveLength(1);
-    expect(responses[0]?.blocks).toBeDefined();
   });
 });

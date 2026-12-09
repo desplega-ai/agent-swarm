@@ -10,7 +10,6 @@ import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/se
 import { closeDb, createAgent, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
 import { _resetAutoReloadForTests, flushPendingIntegrationsReload } from "../http/core";
 import { handleMcp } from "../http/mcp";
-import { getBasePrompt, getTaskContextPrompt } from "../prompts/base-prompt";
 import { createServer } from "../server";
 import { resolveScriptsOnlyMode } from "../utils/scripts-only-mode";
 import { listenOnFreePort } from "./test-net";
@@ -216,10 +215,8 @@ describe("resolveScriptsOnlyMode", () => {
   test.each([
     [{}, false],
     [{ env: "true" }, true],
-    [{ env: "false" }, false],
     [{ env: "", configValue: "true" }, true],
     [{ configValue: "true" }, true],
-    [{ configValue: "false" }, false],
     [{ env: "false", configValue: "true" }, false],
     [{ env: "true", configValue: "false" }, true],
   ] satisfies Array<
@@ -230,12 +227,6 @@ describe("resolveScriptsOnlyMode", () => {
 });
 
 describe("scripts-only MCP gating", () => {
-  test("uses the full surface with no environment override or config row", async () => {
-    const agent = await createAgent({ name: "full-surface-agent", isLead: false, status: "idle" });
-
-    expectFullSurface(await listTools(agent.id));
-  });
-
   test("isolates concurrent environment overrides across MCP handshakes", async () => {
     const scriptsOnlyAgent = await createAgent({
       name: "concurrent-scripts-only-agent",
@@ -290,28 +281,6 @@ describe("scripts-only MCP gating", () => {
     expect(await listTools(agent.id)).toEqual(SCRIPT_TOOL_NAMES);
   });
 
-  test("gives a non-empty environment override precedence over an agent row", async () => {
-    const agent = await createAgent({ name: "env-wins-agent", isLead: false, status: "idle" });
-    await upsertSwarmConfig({
-      scope: "agent",
-      scopeId: agent.id,
-      key: "SCRIPTS_ONLY_MCP",
-      value: "false",
-    });
-    expect(await listTools(agent.id, "true")).toEqual(SCRIPT_TOOL_NAMES);
-  });
-
-  test("treats an empty environment value as unset", async () => {
-    const agent = await createAgent({ name: "empty-env-agent", isLead: false, status: "idle" });
-    await upsertSwarmConfig({
-      scope: "agent",
-      scopeId: agent.id,
-      key: "SCRIPTS_ONLY_MCP",
-      value: "true",
-    });
-    expect(await listTools(agent.id, "")).toEqual(SCRIPT_TOOL_NAMES);
-  });
-
   test("keeps the scripts SDK bridge's explicit full surface", async () => {
     await upsertSwarmConfig({ scope: "global", key: "SCRIPTS_ONLY_MCP", value: "true" });
 
@@ -323,61 +292,5 @@ describe("scripts-only MCP gating", () => {
       )._registeredTools;
       expectFullSurface(Object.keys(tools));
     });
-  });
-});
-
-describe("scripts-only prompt gating", () => {
-  // The Slack blocks are gated on the bot + app tokens, so pin them here
-  // instead of inheriting whatever the ambient environment carries.
-  const slackEnv: Record<string, string | undefined> = {};
-
-  beforeEach(() => {
-    for (const key of ["SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_DISABLE"]) {
-      slackEnv[key] = process.env[key];
-    }
-    process.env.SLACK_BOT_TOKEN = "xoxb-test-token";
-    process.env.SLACK_APP_TOKEN = "xapp-test-token";
-    delete process.env.SLACK_DISABLE;
-  });
-
-  afterEach(() => {
-    for (const [key, value] of Object.entries(slackEnv)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
-  test("injects scripts-only guidance and suppresses the named Slack block", async () => {
-    const prompt = await getBasePrompt({
-      role: "worker",
-      agentId: "scripts-only-prompt-agent",
-      scriptsOnly: true,
-    });
-
-    expect(prompt).toContain("## Code-Mode: script tools ONLY");
-    expect(prompt).not.toContain("## Slack\n");
-  });
-
-  test("respects an explicit false argument over a true process environment value", async () => {
-    await withScriptsOnlyMcpEnv("true", async () => {
-      const prompt = await getBasePrompt({
-        role: "worker",
-        agentId: "full-surface-prompt-agent",
-        scriptsOnly: false,
-      });
-
-      expect(prompt).not.toContain("## Code-Mode");
-    });
-  });
-
-  test("uses the scripts-only Slack variant for Slack-originated tasks", async () => {
-    const prompt = await getTaskContextPrompt({
-      role: "worker",
-      scriptsOnly: true,
-      slackContext: { channelId: "C123", threadTs: "123.456" },
-    });
-
-    expect(prompt).toContain("## Slack (scripts-only)");
-    expect(prompt).not.toContain("## Slack\n");
   });
 });

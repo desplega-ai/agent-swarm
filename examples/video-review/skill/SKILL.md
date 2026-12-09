@@ -1,6 +1,6 @@
 ---
 name: video-review-loop
-description: Run review rounds on a video cut with a human reviewer. Use when you edit or render a video for a person and they give feedback on it. Read it before you show a render, when a feedback export from the Video Review page arrives, and when a comment asks for options.
+description: Run review rounds on a video cut with a human reviewer. Use when you edit or render a video for a person and they give feedback on it. Read it before you show a render, when a feedback export from the Video Review page arrives, when you answer on a review comment, and when a comment asks for options.
 ---
 
 # Review rounds on a video
@@ -23,15 +23,29 @@ and one morning. The reviewer is the person who decides if the cut is good.
 
 ## Read a round
 
-The reviewer leaves comments on the Video Review page (`index.html` in this folder, or
-https://video-edit.agent-swarm.dev) and gives you the JSON export. The README has the format.
+The reviewer leaves comments on the Video Review page. The README of the tool has the format and each command.
 
-- Give each new cut a new file name and a new version, so its comment list starts empty. Do not overwrite a cut
-  that has comments.
-- Save each export next to the cut, with the version in its name.
-- Draw the marks: `uv run --no-project --with pillow python -I render.py <feedback.json> [out-dir] [--video <path>]`.
-  It prints the comments and writes one marked frame for each. Look at each marked frame before you read the text
-  of its comment: a mark shows what the words do not.
+- **With the server (use this when you and the reviewer are on one machine).** Write a `config.js` for the
+  project, newest cut first, then run `bun serve.ts <config.js>` and give the reviewer the URL
+  (`http://127.0.0.1:4680/`). Each change goes to `feedback-<version>.json` next to the config about 1 s later.
+  Read the file when the reviewer says that they are done.
+- **Without the server.** The reviewer opens `index.html` or https://video-edit.agent-swarm.dev, clicks
+  "Download JSON" and gives you the file. Save it next to the cut, with the version in its name. To show your
+  replies, give the file back: the reviewer loads it with "Load JSON".
+- Give each new cut a new file name and a new version. Do not overwrite a cut that has comments. With the
+  server, copy the open comments to the new version: `bun comment.ts <config.js> <new version> carry --from <last
+  version>`. When the cut moved a moment, `move` each carried comment to its new time.
+- Draw the marks: `uv run --no-project --with pillow python -I render.py <feedback.json> [out-dir] [--video <path>] [--open]`.
+  It prints the comments with their replies and writes one marked frame for each. `--open` leaves the resolved
+  comments out. Look at each marked frame before you read the text of its comment: a mark shows what the words do
+  not.
+- Write in the review only with `comment.ts` (add, reply, resolve, reopen, move, carry), never by an edit of the
+  JSON. The server merges these changes into the open page. An edit of the file is lost at the next save of the
+  page.
+- Set `--author "<agent> (<session>)"`, so the reviewer sees who wrote. Do not put "[DONE]" or "[OPEN]" in the
+  text: the author and the resolved state say it.
+- Resolve only your own comments (a note on a change that you made, for example). On a comment of the reviewer,
+  reply with what changed and where ("New take in v8, check 1:41") and let the reviewer resolve it.
 - Answer with a table: the comment numbers, how you read them, the change. Group the comments that have one cause.
   Six comments about slow motion can be one cause and one rule.
 - A comment that can mean two things gets a question, not a guess.

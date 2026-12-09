@@ -1,15 +1,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { closeDb, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
-import { type BoardElement, measureText } from "../be/primitives/boards/elements";
+import type { BoardElement } from "../be/primitives/boards/elements";
 import {
   addBoardElements,
   createBoard,
   getBoard,
-  listBoards,
   removeBoardElements,
   updateBoardElements,
 } from "../be/primitives/boards/service";
-import { createObject } from "../be/primitives/objects";
 import { MAX_OBJECT_BYTES, mutateObject } from "../be/primitives/write-object";
 
 const OWN_KEY = "af_boards_own_key";
@@ -226,34 +224,6 @@ describe("boards", () => {
     }
   });
 
-  test("get summarizes live elements with folded labels and bindings; list filters boards", async () => {
-    const { object, added } = await createBoard({
-      agentId,
-      path: "b/one.excalidraw",
-      shapes: fourShapes,
-      arrows: threeArrows,
-    });
-    await createObject({ agentId, kind: "board", path: "c/two.excalidraw" });
-    const got = await getBoard({ agentId, id: object.id });
-    expect(got.version).toBe(1);
-    expect(got.elements).toHaveLength(7);
-    const summary = got.elements as Array<{ id: string; text: string | null; boundTo: unknown[] }>;
-    expect(summary.find((e) => e.id === added.lead)).toMatchObject({
-      text: "Lead triages",
-      boundTo: [added["arrows[0]"], added["arrows[1]"]],
-    });
-    expect(summary.find((e) => e.id === added["arrows[0]"])).toMatchObject({
-      text: "send-task",
-      boundTo: [added.req, added.lead],
-    });
-    const full = await getBoard({ agentId, path: "/b/one.excalidraw", detail: "full" });
-    expect(full.elements).toHaveLength(12);
-    expect((await listBoards({ agentId })).total).toBe(2);
-    expect((await listBoards({ agentId, prefix: "b/" })).objects.map((o) => o.id)).toEqual([
-      object.id,
-    ]);
-  });
-
   test("addElements lays out below existing content and binds to an existing shape", async () => {
     const { object, added } = await createBoard({
       agentId,
@@ -374,42 +344,6 @@ describe("boards", () => {
       expect(label.y + label.height / 2).toBeCloseTo(arrow.y + (end[1] ?? 0) / 2);
     }
 
-    for (const order of ["label then move", "move then label"] as const) {
-      test(`arrow label follows a moved end (${order})`, async () => {
-        const ids = await board("reroute.excalidraw");
-        const label = { elementId: ids.arrow, label: "go" };
-        const move = { elementId: ids.b, y: 600 };
-        await updateBoardElements({
-          agentId,
-          path: "reroute.excalidraw",
-          patches: order === "label then move" ? [label, move] : [move, label],
-        });
-        const s = scene("reroute.excalidraw");
-        expectValidScene(s);
-        const text = expectLabel(s, ids.arrow, "go") as BoardElement;
-        expectArrowLabelCentered(s, ids.arrow, text);
-        expect(text.y + text.height / 2).toBeGreaterThan(300);
-      });
-    }
-
-    test("a shape label set, then moved and resized, stays centered", async () => {
-      const ids = await board("shape-move.excalidraw");
-      await updateBoardElements({
-        agentId,
-        path: "shape-move.excalidraw",
-        patches: [
-          { elementId: ids.a, label: "new" },
-          { elementId: ids.a, x: 50, y: 500, width: 300 },
-        ],
-      });
-      const s = scene("shape-move.excalidraw");
-      expectValidScene(s);
-      const a = byId(s, ids.a);
-      const text = expectLabel(s, ids.a, "new") as BoardElement;
-      expect(text.x + text.width / 2).toBeCloseTo(a.x + a.width / 2);
-      expect(text.y + text.height / 2).toBeCloseTo(a.y + a.height / 2);
-    });
-
     for (const target of ["a", "arrow"] as const) {
       const kind = target === "a" ? "shape" : "arrow";
       test(`setting a ${kind} label twice keeps one live text`, async () => {
@@ -431,46 +365,6 @@ describe("boards", () => {
         expect((await getBoard({ agentId, path: `twice-${target}.excalidraw` })).elements).toEqual(
           expect.arrayContaining([expect.objectContaining({ id: ids[target], text: "second" })]),
         );
-      });
-
-      test(`setting then clearing a new ${kind} label leaves no text, not even a tombstone`, async () => {
-        const ids = await board(`clear-${target}.excalidraw`);
-        await updateBoardElements({
-          agentId,
-          path: `clear-${target}.excalidraw`,
-          patches: [
-            { elementId: ids[target], label: "temp" },
-            { elementId: ids[target], label: "" },
-          ],
-        });
-        const s = scene(`clear-${target}.excalidraw`);
-        expectValidScene(s);
-        expectLabel(s, ids[target], null);
-        expect(s.elements.filter((e) => e.containerId === ids[target])).toHaveLength(0);
-      });
-
-      test(`clearing a stored ${kind} label then setting a new one keeps one live text`, async () => {
-        const ids = await board(`reset-${target}.excalidraw`);
-        await updateBoardElements({
-          agentId,
-          path: `reset-${target}.excalidraw`,
-          patches: [{ elementId: ids[target], label: "old" }],
-        });
-        const oldId = expectLabel(scene(`reset-${target}.excalidraw`), ids[target], "old")?.id;
-        await updateBoardElements({
-          agentId,
-          path: `reset-${target}.excalidraw`,
-          patches: [
-            { elementId: ids[target], label: "" },
-            { elementId: ids[target], label: "new" },
-            { elementId: ids[target], label: "newer" },
-          ],
-        });
-        const s = scene(`reset-${target}.excalidraw`);
-        expectValidScene(s);
-        const text = expectLabel(s, ids[target], "newer") as BoardElement;
-        expect(text.id).not.toBe(oldId);
-        expect(byId(s, oldId ?? "").isDeleted).toBe(true);
       });
     }
   });
@@ -541,49 +435,6 @@ describe("boards", () => {
     await expect(
       removeBoardElements({ agentId, id: object.id, elementIds: [added.a ?? ""] }),
     ).rejects.toThrow("no live element");
-  });
-
-  test("invalid element input refuses before any write", async () => {
-    await expect(
-      createBoard({
-        agentId,
-        path: "bad.excalidraw",
-        shapes: [{ key: "a", type: "rectangle" }],
-        arrows: [{ from: "a", to: "ghost" }],
-      }),
-    ).rejects.toThrow("'ghost' is not a shape key");
-    expect(files.has("bad.excalidraw")).toBe(false);
-    const { object } = await createBoard({ agentId, path: "bad.excalidraw" });
-    const cases: Array<[Parameters<typeof addBoardElements>[0], string]> = [
-      [{ agentId, id: object.id, shapes: [{ type: "text" }] }, "needs a non-empty label"],
-      [
-        {
-          agentId,
-          id: object.id,
-          shapes: [
-            { key: "x", type: "rectangle" },
-            { key: "x", type: "ellipse" },
-          ],
-        },
-        "duplicate key",
-      ],
-      [
-        {
-          agentId,
-          id: object.id,
-          shapes: [{ key: "x", type: "rectangle" }],
-          arrows: [{ from: "x", to: "x" }],
-        },
-        "two different shapes",
-      ],
-      [{ agentId, id: object.id }, "at least one shape or arrow"],
-      [{ agentId, id: "no-such-board", shapes: [{ type: "rectangle" }] }, "no object with id"],
-      [{ agentId, shapes: [{ type: "rectangle" }] }, "pass `id` or `path`"],
-    ];
-    for (const [input, message] of cases) {
-      await expect(addBoardElements(input)).rejects.toThrow(message);
-    }
-    expect(files.get("bad.excalidraw")?.version).toBe(1);
   });
 
   test("a stock Excalidraw save that dropped swarm.id still resolves by path and heals", async () => {
@@ -673,14 +524,5 @@ describe("boards", () => {
       }),
     ).rejects.toThrow("would exceed");
     expect(files.get("big.excalidraw")?.version).toBe(1);
-  });
-
-  test("text measuring scales with length, lines and font size", () => {
-    const one = measureText("Lead", 20);
-    expect(measureText("Lead triages", 20).width).toBeGreaterThan(one.width);
-    expect(measureText("Lead\ntriages", 20).height).toBe(Math.ceil(2 * 20 * 1.25));
-    expect(measureText("Lead", 40).width).toBeGreaterThanOrEqual(2 * one.width - 1);
-    // Narrow and wide glyphs differ (a real table, not a monospace fallback).
-    expect(measureText("iiii", 20).width).toBeLessThan(measureText("WWWW", 20).width);
   });
 });

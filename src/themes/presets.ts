@@ -51,8 +51,7 @@ import { CLASSIC_THEME_PRESETS } from "./classics";
 /**
  * Stock (Hive) values for every custom property that ANY preset overrides,
  * copied from the `@theme` / `.dark` blocks in `apps/ui/src/styles/globals.css`
- * (keep in sync when a base token there changes; `themes-presets.test.ts`
- * fails on drift). Spread under each preset's own overrides at emit time so
+ * (keep in sync when a base token there changes). Spread under each preset's own overrides at emit time so
  * every `[data-theme]` block is self-contained: tokens a preset doesn't
  * override reset to stock instead of inheriting the surrounding dashboard
  * preset. Tokens NO preset touches (destructive, action-*, chart-2…5) are

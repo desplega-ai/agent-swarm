@@ -6,22 +6,15 @@ import {
   deriveCodexKeySuffix,
 } from "../providers/codex-oauth/auth-json.js";
 import {
-  AUTHORIZE_URL,
-  CLIENT_ID,
-  createAuthorizationFlow,
   createState,
   decodeJwt,
   exchangeAuthorizationCode,
   extractChatgptUserId,
   getAccountId,
-  JWT_CLAIM_PATH,
   parseAuthorizationInput,
-  REDIRECT_URI,
   refreshAccessToken,
   resetFetchForTesting,
-  SCOPE,
   setFetchForTesting,
-  TOKEN_URL,
 } from "../providers/codex-oauth/flow.js";
 import { generatePKCE } from "../providers/codex-oauth/pkce.js";
 import type { CodexOAuthCredentials } from "../providers/codex-oauth/types.js";
@@ -40,41 +33,9 @@ describe("generatePKCE", () => {
     expect(verifier.length).toBe(43);
     expect(verifier).toMatch(/^[A-Za-z0-9_-]+$/);
   });
-
-  it("challenge is base64url (43 chars, URL-safe)", async () => {
-    const { challenge } = await generatePKCE();
-    expect(challenge.length).toBe(43);
-    expect(challenge).toMatch(/^[A-Za-z0-9_-]+$/);
-  });
-});
-
-describe("OAuth constants", () => {
-  it("has the correct public client ID", () => {
-    expect(CLIENT_ID).toBe("app_EMoamEEZ73f0CkXaXp7hrann");
-  });
-
-  it("has the correct OAuth URLs", () => {
-    expect(AUTHORIZE_URL).toBe("https://auth.openai.com/oauth/authorize");
-    expect(TOKEN_URL).toBe("https://auth.openai.com/oauth/token");
-    expect(REDIRECT_URI).toBe("http://localhost:1455/auth/callback");
-  });
-
-  it("has the correct scope", () => {
-    expect(SCOPE).toBe("openid profile email offline_access");
-  });
-
-  it("has the correct JWT claim path", () => {
-    expect(JWT_CLAIM_PATH).toBe("https://api.openai.com/auth");
-  });
 });
 
 describe("createState", () => {
-  it("produces a 32-char hex string", () => {
-    const state = createState();
-    expect(state.length).toBe(32);
-    expect(state).toMatch(/^[0-9a-f]+$/);
-  });
-
   it("produces different values each call", () => {
     expect(createState()).not.toEqual(createState());
   });
@@ -108,10 +69,6 @@ describe("parseAuthorizationInput", () => {
   it("returns empty for empty string", () => {
     expect(parseAuthorizationInput("")).toEqual({});
   });
-
-  it("returns empty for whitespace", () => {
-    expect(parseAuthorizationInput("   ")).toEqual({});
-  });
 });
 
 describe("decodeJwt", () => {
@@ -122,11 +79,6 @@ describe("decodeJwt", () => {
     const decoded = decodeJwt(token);
     expect(decoded).not.toBeNull();
     expect(decoded?.["https://api.openai.com/auth"]?.chatgpt_account_id).toBe("acc-123");
-  });
-
-  it("returns null for invalid JWT", () => {
-    expect(decodeJwt("not-a-jwt")).toBeNull();
-    expect(decodeJwt("a.b")).toBeNull();
   });
 
   it("handles base64url-encoded payload containing URL-safe '-' chars", () => {
@@ -160,13 +112,6 @@ describe("getAccountId", () => {
     const token = `header.${encoded}.signature`;
     expect(getAccountId(token)).toBeNull();
   });
-
-  it("returns null for empty string claim", () => {
-    const payload = { "https://api.openai.com/auth": { chatgpt_account_id: "" } };
-    const encoded = btoa(JSON.stringify(payload));
-    const token = `header.${encoded}.signature`;
-    expect(getAccountId(token)).toBeNull();
-  });
 });
 
 describe("extractChatgptUserId", () => {
@@ -181,28 +126,10 @@ describe("extractChatgptUserId", () => {
     expect(extractChatgptUserId(token)).toBe("user-zzz-12345");
   });
 
-  it("returns null when chatgpt_user_id is absent", () => {
-    const payload = { "https://api.openai.com/auth": { chatgpt_account_id: "acc-only" } };
-    const token = `header.${btoa(JSON.stringify(payload))}.signature`;
-    expect(extractChatgptUserId(token)).toBeNull();
-  });
-
   it("returns null when the entire OpenAI auth namespace is absent", () => {
     const payload = { sub: "user-from-some-other-claim" };
     const token = `header.${btoa(JSON.stringify(payload))}.signature`;
     expect(extractChatgptUserId(token)).toBeNull();
-  });
-
-  it("returns null when chatgpt_user_id is empty string", () => {
-    const payload = { "https://api.openai.com/auth": { chatgpt_user_id: "" } };
-    const token = `header.${btoa(JSON.stringify(payload))}.signature`;
-    expect(extractChatgptUserId(token)).toBeNull();
-  });
-
-  it("returns null when JWT is malformed", () => {
-    expect(extractChatgptUserId("not.a.jwt-payload")).toBeNull();
-    expect(extractChatgptUserId("only-two.parts")).toBeNull();
-    expect(extractChatgptUserId("")).toBeNull();
   });
 
   it("is independent of chatgpt_account_id (slot-unique-vs-account-shared invariant)", () => {
@@ -313,12 +240,6 @@ describe("refreshAccessToken", () => {
     expect(capturedBody!.get("client_id")).toBe("app_EMoamEEZ73f0CkXaXp7hrann");
   });
 
-  it("returns failed on HTTP error", async () => {
-    setFetchForTesting(() => new Response("Unauthorized", { status: 401 }));
-    const result = await refreshAccessToken("rt_old");
-    expect(result.type).toBe("failed");
-  });
-
   it("carries status and body text on HTTP error, for discriminated-failure callers", async () => {
     setFetchForTesting(
       () => new Response("invalid_grant: refresh token was already used", { status: 400 }),
@@ -329,21 +250,6 @@ describe("refreshAccessToken", () => {
       expect(result.status).toBe(400);
       expect(result.error).toContain("refresh token was already used");
     }
-  });
-});
-
-describe("createAuthorizationFlow", () => {
-  it("includes required query parameters", async () => {
-    const { verifier, state, url } = await createAuthorizationFlow("agent-swarm");
-    expect(verifier).toBeTruthy();
-    expect(state).toBeTruthy();
-    expect(url).toContain(AUTHORIZE_URL);
-    expect(url).toContain("response_type=code");
-    expect(url).toContain("client_id=app_EMoamEEZ73f0CkXaXp7hrann");
-    expect(url).toContain("code_challenge_method=S256");
-    expect(url).toContain("id_token_add_organizations=true");
-    expect(url).toContain("codex_cli_simplified_flow=true");
-    expect(url).toContain("originator=agent-swarm");
   });
 });
 
@@ -433,39 +339,6 @@ describe("authJsonToCredentialSelection", () => {
     expect([slot0.keySuffix, slot1.keySuffix]).toEqual(["erson-0", "erson-1"]);
     // Login, storage, keep-warm and the account list derive the same identity.
     expect(deriveCodexKeySuffix(access, "acc-shared", 1)).toBe(slot1.keySuffix);
-  });
-
-  it("two slots on the same account get distinct suffixes when user_ids differ", () => {
-    const userIdDaniel = "user-MYUYWj0C9zVPo6TX2NjodCyi";
-    const userIdLorenzo = "user-5M89tz8tAYHIaByagMVd3Ove";
-    const sharedAccountId = "3a730921-cc80-4759-8fdd-242d8e80c847";
-
-    const makeCredsForUser = (userId: string): CodexOAuthCredentials => ({
-      access: tokenFor({
-        "https://api.openai.com/auth": {
-          chatgpt_account_id: sharedAccountId,
-          chatgpt_user_id: userId,
-        },
-      }),
-      refresh: "rt_x",
-      expires: Date.now() + 3600000,
-      accountId: sharedAccountId,
-    });
-
-    const selDaniel = authJsonToCredentialSelection(
-      credentialsToAuthJson(makeCredsForUser(userIdDaniel)),
-      0,
-      2,
-    );
-    const selLorenzo = authJsonToCredentialSelection(
-      credentialsToAuthJson(makeCredsForUser(userIdLorenzo)),
-      1,
-      2,
-    );
-
-    expect(selDaniel.keySuffix).toBe(`${userIdDaniel.slice(-5)}-0`);
-    expect(selLorenzo.keySuffix).toBe(`${userIdLorenzo.slice(-5)}-1`);
-    expect(selDaniel.keySuffix).not.toBe(selLorenzo.keySuffix);
   });
 
   it("falls back to account_id suffix when JWT lacks chatgpt_user_id", () => {

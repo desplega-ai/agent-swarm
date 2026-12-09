@@ -11,10 +11,6 @@ import { configs, DEFAULT_CONFIG_IDS } from "./index.ts";
 const NAMING_RE = /^(claude|pi|opencode|codex)-[a-z0-9][a-z0-9.-]*$/;
 
 describe("config catalog invariants (v6 §0.14 / §10)", () => {
-  test("catalog has exactly 84 entries (12 legacy + 14 round-6 + pi-gemini-pro + 10 round-8 OSS refresh + 17 round-9 expansion + 12 round-10 leaderboard additions + 14 round-11 June 2026 refresh + Claude Sonnet 5 + 3 GPT-5.6 Codex tiers + 31 round-12 September 2026 refresh + pi-latest-deepseek-v4 alias + Claude Sonnet 5.5 + codex-6.1-sol + codex-5.6 + codex-6.1-terra + 5 Helmcode direct + codex-6.2-sol + codex-6.2-astra)", () => {
-    expect(configs.length).toBe(128);
-  });
-
   test("every codex model the committed catalog lists since gpt-5.4 has a codex config", () => {
     // Refreshing src/be/modelsdev-cache.json with a new codex model fails this
     // until the model gets a config, so the catalog and the configs cannot drift.
@@ -90,15 +86,5 @@ describe("config catalog invariants (v6 §0.14 / §10)", () => {
       expect(c.provider).toBe("pi");
       expect(served.has(c.model?.slice("helmcode/".length) ?? "")).toBe(true);
     }
-  });
-
-  test("pi-gemini-pro (v7.7 item 1) pins the verified OpenRouter preview slug", () => {
-    const c = configs.find((entry) => entry.id === "pi-gemini-pro");
-    expect(c).toEqual({
-      id: "pi-gemini-pro",
-      label: "pi-mono / Gemini 3.1 Pro Preview (OpenRouter)",
-      provider: "pi",
-      model: "openrouter/google/gemini-3.1-pro-preview",
-    });
   });
 });

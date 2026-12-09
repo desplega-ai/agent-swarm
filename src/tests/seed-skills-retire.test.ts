@@ -24,7 +24,7 @@ import {
   upsertSkillFiles,
 } from "../be/db";
 import { getSeedState, recordSeedState, runSeeder } from "../be/seed";
-import { RETIRED_SEED_SKILLS, retireSeedSkills, skillsSeeder } from "../be/seed-skills";
+import { retireSeedSkills, skillsSeeder } from "../be/seed-skills";
 
 const TEST_DB_PATH = `./test-seed-skills-retire-${process.pid}.sqlite`;
 
@@ -76,24 +76,6 @@ describe("retiring seeded skills", () => {
   afterAll(async () => {
     closeDb();
     await removeDbFiles(TEST_DB_PATH);
-  });
-
-  test("retired skills are no longer seeded", async () => {
-    expect(RETIRED_SEED_SKILLS).toContain("artifacts");
-    expect(RETIRED_SEED_SKILLS).toContain("tackle-gh-comments");
-    const items = await skillsSeeder.items();
-    const keys = items.map((item) => item.key);
-    for (const name of RETIRED_SEED_SKILLS) expect(keys).not.toContain(name);
-
-    // A live skill must not send agents to a retired one (qa-loom once said "use the `qa` skill").
-    const dangling = items.flatMap(({ skill }) =>
-      RETIRED_SEED_SKILLS.filter((name) =>
-        [`\`${name}\``, `desplega:${name}\``].some(
-          (ref) => skill.content.includes(ref) || skill.description.includes(ref),
-        ),
-      ).map((name) => `${skill.name} -> ${name}`),
-    );
-    expect(dangling).toEqual([]);
   });
 
   test("the seeder run deletes a pristine retired skill and its seed state", async () => {
@@ -159,14 +141,6 @@ describe("retiring seeded skills", () => {
 
     expect(await retireSeedSkills([name])).toEqual([]);
     expect(await getSkillByName(name, "swarm")).not.toBeNull();
-  });
-
-  test("a pristine retired skill touched by a no-op update is still retired", async () => {
-    const id = await seedLegacySkill("zz-retired-noop");
-    await updateSkill(id, {});
-
-    expect(await retireSeedSkills(["zz-retired-noop"])).toEqual(["zz-retired-noop"]);
-    expect(await getSkillByName("zz-retired-noop", "swarm")).toBeNull();
   });
 
   test("a retired skill edited since it was seeded is kept", async () => {

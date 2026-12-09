@@ -628,6 +628,10 @@ export async function handleCore(
   const userId = authUserId(auth);
   if (userId && isRbacEnabled()) {
     const grant = await getUserGrant(userId);
+    if (auth?.kind === "user") {
+      auth = { ...auth, grant };
+      setRequestAuth(req, auth);
+    }
     if (!grant.grantsAll) {
       const def = routeDef;
       const decision = decideAdmission({

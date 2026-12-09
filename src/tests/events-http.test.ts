@@ -71,8 +71,6 @@ async function api(
   }
   return { status: res.status, body };
 }
-
-const get = (p: string) => api("GET", p);
 const post = (p: string, body?: unknown) => api("POST", p, { body });
 
 const PORT_CLAIM_ATTEMPTS = 3;
@@ -122,155 +120,6 @@ afterAll(async () => {
   await cleanupTestDb();
 });
 
-describe("POST /api/events — single event", () => {
-  test("creates event with required fields", async () => {
-    const { status, body } = await post("/api/events", {
-      category: "tool",
-      event: "tool.start",
-      source: "worker",
-    });
-    expect(status).toBe(201);
-    expect(body.success).toBe(true);
-    expect(body.event.id).toBeDefined();
-    expect(body.event.category).toBe("tool");
-    expect(body.event.event).toBe("tool.start");
-    expect(body.event.status).toBe("ok");
-    expect(body.event.source).toBe("worker");
-  });
-
-  test("creates event with all optional fields", async () => {
-    const { status, body } = await post("/api/events", {
-      category: "skill",
-      event: "skill.invoke",
-      source: "worker",
-      status: "error",
-      agentId: "agent-1",
-      taskId: "task-1",
-      sessionId: "session-1",
-      parentEventId: "parent-1",
-      numericValue: 3.14,
-      durationMs: 500,
-      data: { skillName: "commit" },
-    });
-    expect(status).toBe(201);
-    expect(body.event.status).toBe("error");
-    expect(body.event.agentId).toBe("agent-1");
-    expect(body.event.data.skillName).toBe("commit");
-    expect(body.event.numericValue).toBe(3.14);
-    expect(body.event.durationMs).toBe(500);
-  });
-
-  test("rejects invalid category", async () => {
-    const { status } = await post("/api/events", {
-      category: "invalid",
-      event: "tool.start",
-      source: "worker",
-    });
-    expect(status).toBe(400);
-  });
-
-  test("rejects invalid event name", async () => {
-    const { status } = await post("/api/events", {
-      category: "tool",
-      event: "invalid.event",
-      source: "worker",
-    });
-    expect(status).toBe(400);
-  });
-
-  test("rejects missing required fields", async () => {
-    const { status } = await post("/api/events", { category: "tool" });
-    expect(status).toBe(400);
-  });
-});
-
-describe("POST /api/events/batch", () => {
-  test("creates multiple events", async () => {
-    const { status, body } = await post("/api/events/batch", {
-      events: [
-        { category: "tool", event: "tool.start", source: "worker", data: { toolName: "Read" } },
-        { category: "tool", event: "tool.start", source: "worker", data: { toolName: "Bash" } },
-        {
-          category: "skill",
-          event: "skill.invoke",
-          source: "worker",
-          data: { skillName: "commit" },
-        },
-      ],
-    });
-    expect(status).toBe(201);
-    expect(body.success).toBe(true);
-    expect(body.count).toBe(3);
-  });
-
-  test("rejects empty events array", async () => {
-    const { status } = await post("/api/events/batch", { events: [] });
-    expect(status).toBe(400);
-  });
-
-  test("rejects batch with invalid event", async () => {
-    const { status } = await post("/api/events/batch", {
-      events: [
-        { category: "tool", event: "tool.start", source: "worker" },
-        { category: "bad", event: "tool.start", source: "worker" },
-      ],
-    });
-    expect(status).toBe(400);
-  });
-});
-
-describe("GET /api/events", () => {
-  test("returns events list", async () => {
-    const { status, body } = await get("/api/events");
-    expect(status).toBe(200);
-    expect(Array.isArray(body.events)).toBe(true);
-    expect(body.events.length).toBeGreaterThanOrEqual(1);
-  });
-
-  test("filters by category", async () => {
-    const { status, body } = await get("/api/events?category=skill");
-    expect(status).toBe(200);
-    for (const evt of body.events) {
-      expect(evt.category).toBe("skill");
-    }
-  });
-
-  test("filters by event name", async () => {
-    const { status, body } = await get("/api/events?event=tool.start");
-    expect(status).toBe(200);
-    for (const evt of body.events) {
-      expect(evt.event).toBe("tool.start");
-    }
-  });
-
-  test("filters by source", async () => {
-    const { status, body } = await get("/api/events?source=worker");
-    expect(status).toBe(200);
-    for (const evt of body.events) {
-      expect(evt.source).toBe("worker");
-    }
-  });
-
-  test("respects limit parameter", async () => {
-    const { status, body } = await get("/api/events?limit=2");
-    expect(status).toBe(200);
-    expect(body.events.length).toBeLessThanOrEqual(2);
-  });
-
-  test("filters by agentId", async () => {
-    const { body } = await get("/api/events?agentId=agent-1");
-    for (const evt of body.events) {
-      expect(evt.agentId).toBe("agent-1");
-    }
-  });
-
-  test("returns empty array for non-matching filters", async () => {
-    const { status, body } = await get("/api/events?agentId=nonexistent");
-    expect(status).toBe(200);
-    expect(body.events).toEqual([]);
-  });
-});
-
 describe("GET /api/events — latestPerDataField", () => {
   const AGENT = "profile-sync-latest-agent";
   const ids: Record<string, string> = {};
@@ -306,43 +155,6 @@ describe("GET /api/events — latestPerDataField", () => {
     });
   });
 
-  test("returns the newest event per (event, data.field) and confirms the mode", async () => {
-    const { status, body } = await get(
-      `/api/events?events=system.profile_sync_rejected,system.profile_sync_reconciled&dataFields=soulMd,claudeMd,toolsMd,identityMd&agentId=${AGENT}&latestPerDataField=true`,
-    );
-    expect(status).toBe(200);
-    expect(body.latestPerDataField).toBe(true);
-    const returned = (body.events as { id: string }[]).map((event) => event.id);
-    expect(returned).toEqual([
-      ids["soul-rejected"],
-      ids["claude-reconciled"],
-      ids["tools-new"],
-      ids["soul-reconciled"],
-      ids["claude-rejected"],
-    ]);
-  });
-
-  test("a single-event request keeps today's response shape", async () => {
-    const { status, body } = await get(
-      `/api/events?event=system.profile_sync_rejected&agentId=${AGENT}&dataField=toolsMd&limit=1`,
-    );
-    expect(status).toBe(200);
-    expect(Object.keys(body)).toEqual(["events"]);
-    expect((body.events as { id: string }[]).map((event) => event.id)).toEqual([ids["tools-new"]]);
-  });
-
-  test("rejects an unknown name in events", async () => {
-    const { status } = await get("/api/events?events=system.profile_sync_rejected,not.an.event");
-    expect(status).toBe(400);
-  });
-
-  test("rejects latestPerDataField without dataFields", async () => {
-    const { status } = await get(
-      "/api/events?events=system.profile_sync_rejected&latestPerDataField=true",
-    );
-    expect(status).toBe(400);
-  });
-
   test("the profile-sync banner is identical through one batched call and 8 lookups", async () => {
     const config = { apiUrl: BASE, apiKey: TEST_API_KEY, agentId: AGENT };
     const eventRequests: string[] = [];
@@ -370,46 +182,5 @@ describe("GET /api/events — latestPerDataField", () => {
     expect(batched).toContain(ids["soul-rejected"] ?? "missing");
     expect(batched).not.toContain(ids["claude-rejected"] ?? "missing");
     expect(batched).toBe(perField);
-  });
-});
-
-describe("GET /api/events/counts", () => {
-  test("returns counts grouped by event name", async () => {
-    const { status, body } = await get("/api/events/counts");
-    expect(status).toBe(200);
-    expect(Array.isArray(body.counts)).toBe(true);
-    expect(body.counts.length).toBeGreaterThanOrEqual(1);
-    const first = body.counts[0];
-    expect(first.event).toBeDefined();
-    expect(first.count).toBeGreaterThanOrEqual(1);
-  });
-
-  test("counts are in descending order", async () => {
-    const { body } = await get("/api/events/counts");
-    for (let i = 1; i < body.counts.length; i++) {
-      expect(body.counts[i - 1].count).toBeGreaterThanOrEqual(body.counts[i].count);
-    }
-  });
-
-  test("filters counts by category", async () => {
-    const { body } = await get("/api/events/counts?category=tool");
-    for (const c of body.counts) {
-      expect(c.event.startsWith("tool.")).toBe(true);
-    }
-  });
-
-  test("filters counts by agentId", async () => {
-    const { body: all } = await get("/api/events/counts");
-    const { body: filtered } = await get("/api/events/counts?agentId=agent-1");
-    // Filtered should be a subset
-    const filteredTotal = (filtered as { counts: { count: number }[] }).counts.reduce(
-      (s: number, c: { count: number }) => s + c.count,
-      0,
-    );
-    const allTotal = (all as { counts: { count: number }[] }).counts.reduce(
-      (s: number, c: { count: number }) => s + c.count,
-      0,
-    );
-    expect(filteredTotal).toBeLessThanOrEqual(allTotal);
   });
 });

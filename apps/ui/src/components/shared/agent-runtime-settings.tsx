@@ -74,19 +74,38 @@ import {
 import { useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 
-/** Unset sentinel — no `REASONING_EFFORT_OVERRIDE` (harness-native default). */
+/** Unset sentinel: no `REASONING_EFFORT_OVERRIDE` (harness-native default). */
 type EffortValue = ReasoningEffortLevel | "";
-type ClaudeTransportValue = ClaudeTransport | "inherit";
+type ClaudeTransportSelection = ClaudeTransport | "inherit";
+type ClaudeHarnessChoice = "claude:sdk" | "claude:cli";
+type ClaudeEditorHarness = ClaudeHarnessChoice | "claude:inherit";
 
 const RUNTIME_EDIT_MIN_VERSION = "1.77.2";
 const ACP_RUNTIME_EDIT_MIN_VERSION = "1.142.0";
+
+const CLAUDE_HARNESS_CHOICES: ReadonlyArray<{
+  value: ClaudeHarnessChoice;
+  transport: ClaudeTransport;
+  label: string;
+}> = [
+  { value: "claude:sdk", transport: "sdk", label: "Claude SDK" },
+  { value: "claude:cli", transport: "cli", label: "Claude CLI" },
+];
+
+const NON_CLAUDE_LOCAL_HARNESSES = LOCAL_HARNESSES.filter(
+  (h): h is Exclude<LocalHarnessProvider, "claude"> => h !== "claude",
+);
+
+function claudeHarnessLabel(transport: ClaudeTransport): string {
+  return transport === "sdk" ? "Claude SDK" : "Claude CLI";
+}
 
 /**
  * Devin runs in Cognition's cloud, so the runtime API (local harnesses) cannot
  * set it. The editor switches to it through PATCH /harness-provider instead,
  * which sets only the harness: model and effort do not apply.
  */
-type EditorHarness = LocalHarnessProvider | "devin";
+type EditorHarness = LocalHarnessProvider | ClaudeEditorHarness | "devin";
 const DEVIN_CREDENTIAL_KEYS = ["DEVIN_API_KEY", "DEVIN_ORG_ID"];
 
 const CREDENTIAL_KEYS = [
@@ -215,9 +234,16 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   const [modelProfile, setModelProfile] = useState(() => configuredModelProfile(configs));
   const [customMode, setCustomMode] = useState(false);
   const [effort, setEffort] = useState<EffortValue>("");
-  const [claudeTransport, setClaudeTransport] = useState<ClaudeTransportValue>(
-    runtimeQuery.data?.claude.transport ?? "inherit",
-  );
+  // Pending unsaved Claude transport edit. Cleared only on Save success or agent/harness switch,
+  // never on background runtime refetches, so edits survive refreshes and unrelated saves omit `claude`.
+  const [pendingClaudeTransport, setPendingClaudeTransport] =
+    useState<ClaudeTransportSelection | null>(null);
+  // Holds the transport just saved until `runtimeQuery.data` refetches past `fromServerKey`,
+  // avoiding a brief flicker back to stale server data after clearing `pendingClaudeTransport`.
+  const [savedClaudeTransport, setSavedClaudeTransport] = useState<{
+    transport: ClaudeTransportSelection;
+    fromServerKey: string | null;
+  } | null>(null);
   const [acpTarget, setAcpTarget] = useState<AcpTarget>(
     configuredAcpTarget(configs, initialHarness === "acp" ? "custom" : "opencode"),
   );
@@ -316,16 +342,57 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
   const acpModelOption = findModelOption(model, acpModelGroups);
   const latestModel = agent.credStatus?.latestModel ?? null;
   const inheritedClaudeTransport = runtimeQuery.data?.claude.inheritedTransport ?? "cli";
-  const selectedClaudeTransport =
-    claudeTransport === "inherit" ? inheritedClaudeTransport : claudeTransport;
-  const persistedClaudeTransport = runtimeQuery.data?.claude.transport;
+  const serverClaudeTransport: ClaudeTransportSelection | undefined = runtimeQuery.data
+    ? (runtimeQuery.data.claude.transport ?? "inherit")
+    : undefined;
+  const serverRuntimeKey = runtimeQuery.data
+    ? `${runtimeQuery.data.claude.transport ?? "inherit"}|${runtimeQuery.data.claude.effectiveTransport}|${runtimeQuery.data.claude.inheritedTransport}`
+    : null;
+  const committedClaudeTransport: ClaudeTransportSelection | undefined =
+    savedClaudeTransport !== null && savedClaudeTransport.fromServerKey === serverRuntimeKey
+      ? savedClaudeTransport.transport
+      : serverClaudeTransport;
+  const activeClaudeTransport: ClaudeTransportSelection | undefined =
+    pendingClaudeTransport ?? committedClaudeTransport;
+  const effectiveClaudeTransport: ClaudeTransport | null =
+    activeClaudeTransport === "inherit"
+      ? (runtimeQuery.data?.claude.inheritedTransport ?? agent.claudeTransport ?? null)
+      : (activeClaudeTransport ??
+        runtimeQuery.data?.claude.effectiveTransport ??
+        agent.claudeTransport ??
+        null);
+  const claudeBridgeEffective = runtimeQuery.data?.claude.bridgeEffective === true;
   const claudeBridgeConflict =
-    claudeSelected &&
-    runtimeQuery.data?.claude.bridgeEffective === true &&
-    selectedClaudeTransport === "sdk";
+    claudeSelected && claudeBridgeEffective && effectiveClaudeTransport === "sdk";
   const claudeRuntimeUnsupported = runtimeQuery.data === null;
   const claudeRuntimeUnavailable =
     claudeSelected && (runtimeQuery.isError || runtimeQuery.data === undefined);
+  const isInheritedClaudeTransport =
+    claudeSelected &&
+    !claudeRuntimeUnsupported &&
+    runtimeQuery.data != null &&
+    activeClaudeTransport === "inherit";
+  const isPinnedClaudeTransport =
+    claudeSelected &&
+    !claudeRuntimeUnsupported &&
+    runtimeQuery.data != null &&
+    (activeClaudeTransport === "cli" || activeClaudeTransport === "sdk");
+  const editorHarnessValue: EditorHarness = devinSelected
+    ? "devin"
+    : harness === "claude"
+      ? !claudeRuntimeUnsupported && effectiveClaudeTransport
+        ? activeClaudeTransport === "inherit"
+          ? "claude:inherit"
+          : (`claude:${effectiveClaudeTransport}` as ClaudeHarnessChoice)
+        : "claude"
+      : harness;
+  const editorHarnessTriggerLabel = devinSelected
+    ? HARNESS_LABEL.devin
+    : harness === "claude"
+      ? !claudeRuntimeUnsupported && effectiveClaudeTransport
+        ? claudeHarnessLabel(effectiveClaudeTransport)
+        : HARNESS_LABEL.claude
+      : HARNESS_LABEL[harness];
 
   // Re-syncs the editable fields from PERSISTED settings only when those
   // settings actually change. The async inputs (env presence, Bedrock probe,
@@ -387,10 +454,20 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     setEffort((current) => effortAfterChange(current, harness, next, liveCatalog));
   }, [snapshotLoaded, harness, groups, liveCatalog, model]);
 
+  const lastAgentId = useRef(agent.id);
+
   useEffect(() => {
-    if (persistedClaudeTransport === undefined) return;
-    setClaudeTransport(persistedClaudeTransport ?? "inherit");
-  }, [persistedClaudeTransport]);
+    if (lastAgentId.current === agent.id) return;
+    lastAgentId.current = agent.id;
+    setPendingClaudeTransport(null);
+    setSavedClaudeTransport(null);
+  }, [agent.id]);
+
+  useEffect(() => {
+    if (savedClaudeTransport !== null && serverRuntimeKey !== savedClaudeTransport.fromServerKey) {
+      setSavedClaudeTransport(null);
+    }
+  }, [savedClaudeTransport, serverRuntimeKey]);
 
   // An effort the new (harness, model) pair cannot take resets to Auto rather
   // than silently becoming a neighbouring level.
@@ -404,9 +481,32 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     resetUnsupportedEffort(harness, nextModel);
   }
 
+  function resetClaudeTransportToDefault() {
+    setPendingClaudeTransport(
+      committedClaudeTransport === "inherit" && !updateRuntime.isPending ? null : "inherit",
+    );
+  }
+
   function changeEditorHarness(next: EditorHarness) {
-    setDevinSelected(next === "devin");
-    if (next !== "devin") changeHarness(next);
+    if (next === "devin") {
+      setDevinSelected(true);
+      setPendingClaudeTransport(null);
+      return;
+    }
+    if (next === "claude:inherit") {
+      resetClaudeTransportToDefault();
+      return;
+    }
+    if (next === "claude:sdk" || next === "claude:cli") {
+      const switchingIntoClaude = devinSelected || harness !== "claude";
+      setDevinSelected(false);
+      setPendingClaudeTransport(next === "claude:sdk" ? "sdk" : "cli");
+      if (switchingIntoClaude) changeHarness("claude");
+      return;
+    }
+    setDevinSelected(false);
+    setPendingClaudeTransport(null);
+    changeHarness(next);
   }
 
   function changeHarness(nextHarness: LocalHarnessProvider) {
@@ -455,6 +555,10 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     if (modelProfileFails) return;
     if (acpSelected && acpTarget === "custom" && !acpCommand.trim()) return;
     if (claudeBridgeConflict || claudeRuntimeUnavailable) return;
+    const submittedClaudeTransport =
+      harness === "claude" && !claudeRuntimeUnsupported ? pendingClaudeTransport : null;
+    const submittedServerClaudeTransport = serverClaudeTransport;
+    const submittedServerRuntimeKey = serverRuntimeKey;
     updateRuntime.mutate(
       {
         id: agent.id,
@@ -489,16 +593,31 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
                   : { target: acpTarget },
             }
           : {}),
-        ...(harness === "claude" && !claudeRuntimeUnsupported
+        ...(submittedClaudeTransport !== null
           ? {
               claude: {
-                transport: claudeTransport === "inherit" ? null : claudeTransport,
+                transport: submittedClaudeTransport === "inherit" ? null : submittedClaudeTransport,
               },
             }
           : {}),
       },
       {
-        onSuccess: savedToast,
+        onSuccess: () => {
+          if (submittedClaudeTransport !== null) {
+            setSavedClaudeTransport(
+              submittedClaudeTransport !== submittedServerClaudeTransport
+                ? {
+                    transport: submittedClaudeTransport,
+                    fromServerKey: submittedServerRuntimeKey,
+                  }
+                : null,
+            );
+            setPendingClaudeTransport((current) =>
+              current === submittedClaudeTransport ? null : current,
+            );
+          }
+          savedToast();
+        },
         onError: (err) => toast.error(err instanceof Error ? err.message : "Update failed"),
       },
     );
@@ -529,178 +648,213 @@ export function AgentRuntimeSettings({ agent }: { agent: Agent }) {
     );
   }
 
+  const showModelProfile =
+    modelSelectionEnabled && (modelProfiles.length > 0 || modelProfileActive);
+
+  const modelField = (
+    <div className="space-y-1.5">
+      <Label htmlFor="agent-model">Model</Label>
+      {customMode && !modelProfileActive ? (
+        <Input
+          id="agent-model"
+          value={model}
+          onChange={(event) => changeModel(event.target.value)}
+        />
+      ) : (
+        <ModelCombobox
+          id="agent-model"
+          value={shownModel}
+          onChange={changeModel}
+          groups={groups}
+          selected={modelOption}
+          disabled={modelProfileActive}
+          placeholder={harness === "pi" ? "Default model" : undefined}
+          clearLabel={harness === "pi" ? "Default model" : undefined}
+        />
+      )}
+      {harness === "pi" && !reportedPiModelIds && !customMode && !modelProfileActive ? (
+        <p className="text-xs text-muted-foreground">
+          Pi model options appear after the worker reports its catalog.
+        </p>
+      ) : null}
+      {modelProfileActive ? (
+        <p className="text-xs text-muted-foreground">
+          Set by the model profile. Choose None to pick a model.
+        </p>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="w-full space-y-3 sm:w-56">
-          <div className="space-y-1.5">
-            <Label>Harness</Label>
-            <Select
-              value={devinSelected ? "devin" : harness}
-              onValueChange={(v) => changeEditorHarness(v as EditorHarness)}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="agent-harness">Harness</Label>
+            {isInheritedClaudeTransport ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="cursor-default text-xs leading-none text-muted-foreground">
+                    Inherited
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-64">
+                  Inheriting {claudeHarnessLabel(inheritedClaudeTransport)} from swarm config. Pick
+                  Claude SDK or Claude CLI to pin for this agent.
+                </TooltipContent>
+              </Tooltip>
+            ) : isPinnedClaudeTransport ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={updateRuntime.isPending || setHarnessProvider.isPending}
+                    onClick={resetClaudeTransportToDefault}
+                    className="cursor-pointer text-xs leading-none text-muted-foreground hover:text-foreground hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-muted-foreground disabled:hover:no-underline"
+                  >
+                    Use default
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-64">
+                  Clear override and inherit {claudeHarnessLabel(inheritedClaudeTransport)} from
+                  swarm config.
+                </TooltipContent>
+              </Tooltip>
+            ) : null}
+          </div>
+          <Select
+            value={editorHarnessValue}
+            onValueChange={(v) => changeEditorHarness(v as EditorHarness)}
+          >
+            <SelectTrigger
+              id="agent-harness"
+              className="w-full"
+              aria-label="Harness"
+              aria-invalid={claudeBridgeConflict}
             >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {LOCAL_HARNESSES.map((h) => (
-                  <SelectItem key={h} value={h}>
-                    <span className="flex items-center gap-2">
-                      <HarnessIcon harness={h} className="h-4 w-4 opacity-100" />
-                      {HARNESS_LABEL[h]}
-                    </span>
-                  </SelectItem>
-                ))}
-                {/* Devin cannot run a lead: a lead needs the swarm MCP, which Devin sessions lack. */}
-                <SelectItem value="devin" disabled={agent.isLead}>
+              <SelectValue>
+                <span className="flex items-center gap-2">
+                  <HarnessIcon
+                    harness={devinSelected ? "devin" : harness}
+                    className="h-4 w-4 opacity-100"
+                  />
+                  {editorHarnessTriggerLabel}
+                </span>
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {claudeRuntimeUnsupported ? (
+                <SelectItem value="claude">
                   <span className="flex items-center gap-2">
-                    <HarnessIcon harness="devin" className="h-4 w-4 opacity-100" />
-                    {HARNESS_LABEL.devin}
-                    {agent.isLead ? " (workers only)" : null}
+                    <HarnessIcon harness="claude" className="h-4 w-4 opacity-100" />
+                    {HARNESS_LABEL.claude}
                   </span>
                 </SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {claudeSelected ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="claude-transport">Transport</Label>
-              {runtimeQuery.data ? (
-                <Select
-                  value={claudeTransport}
-                  onValueChange={(value) => setClaudeTransport(value as ClaudeTransportValue)}
-                >
-                  <SelectTrigger
-                    id="claude-transport"
-                    className="w-full"
-                    aria-label="Claude transport"
-                    aria-invalid={claudeBridgeConflict}
-                  >
-                    <SelectValue>
-                      {claudeTransport === "inherit"
-                        ? `Inherit (${inheritedClaudeTransport.toUpperCase()})`
-                        : claudeTransport.toUpperCase()}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="inherit">
-                      Inherit ({inheritedClaudeTransport.toUpperCase()})
-                    </SelectItem>
-                    <SelectItem value="cli">CLI</SelectItem>
-                    <SelectItem value="sdk">SDK</SelectItem>
-                  </SelectContent>
-                </Select>
               ) : (
-                <Select value="unavailable" disabled>
-                  <SelectTrigger
-                    id="claude-transport"
-                    className="w-full"
-                    aria-label="Claude transport"
+                CLAUDE_HARNESS_CHOICES.map((choice) => (
+                  <SelectItem
+                    key={choice.value}
+                    value={choice.value}
+                    disabled={choice.transport === "sdk" && claudeBridgeEffective}
                   >
-                    <SelectValue>
-                      {claudeRuntimeUnsupported ? "Unavailable" : "Loading..."}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="unavailable">Unavailable</SelectItem>
-                  </SelectContent>
-                </Select>
+                    <span className="flex items-center gap-2">
+                      <HarnessIcon harness="claude" className="h-4 w-4 opacity-100" />
+                      {choice.label}
+                      {choice.transport === "sdk" && claudeBridgeEffective
+                        ? " (Bridge active)"
+                        : null}
+                    </span>
+                  </SelectItem>
+                ))
               )}
-              <p className="text-xs text-muted-foreground">
-                {runtimeQuery.isError
-                  ? "Transport settings are unavailable. Refresh the page before saving."
-                  : claudeRuntimeUnsupported
-                    ? "Claude transport requires a newer API. Other runtime settings remain available."
-                    : runtimeQuery.data
-                      ? "Changes apply to future Claude sessions. Workers validate their own environment before each session."
-                      : "Loading transport settings."}
-              </p>
-              {claudeBridgeConflict ? (
-                <AlertCallout tone="warning" icon={AlertTriangle}>
-                  SDK conflicts with the Claude Bridge configuration visible to this API. Choose
-                  CLI, or disable Bridge.
-                </AlertCallout>
-              ) : null}
-            </div>
+              {NON_CLAUDE_LOCAL_HARNESSES.map((h) => (
+                <SelectItem key={h} value={h}>
+                  <span className="flex items-center gap-2">
+                    <HarnessIcon harness={h} className="h-4 w-4 opacity-100" />
+                    {HARNESS_LABEL[h]}
+                  </span>
+                </SelectItem>
+              ))}
+              {/* Devin cannot run a lead: a lead needs the swarm MCP, which Devin sessions lack. */}
+              <SelectItem value="devin" disabled={agent.isLead}>
+                <span className="flex items-center gap-2">
+                  <HarnessIcon harness="devin" className="h-4 w-4 opacity-100" />
+                  {HARNESS_LABEL.devin}
+                  {agent.isLead ? " (workers only)" : null}
+                </span>
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {claudeSelected && runtimeQuery.isError ? (
+            <p className="text-xs text-muted-foreground">
+              Claude runtime settings are unavailable. Refresh the page before saving.
+            </p>
+          ) : claudeSelected && claudeRuntimeUnsupported ? (
+            <p className="text-xs text-muted-foreground">
+              Claude transport selection requires a newer API. Other runtime settings remain
+              available.
+            </p>
+          ) : claudeSelected && !runtimeQuery.data ? (
+            <p className="text-xs text-muted-foreground">Loading Claude runtime settings.</p>
           ) : null}
         </div>
 
-        {modelSelectionEnabled ? (
-          <div className="w-full min-w-0 flex-1 space-y-3 sm:w-auto sm:min-w-[260px]">
-            {modelProfiles.length > 0 || modelProfileActive ? (
-              <div className="space-y-1.5">
-                <Label htmlFor="model-profile">Model profile</Label>
-                <Select
-                  value={modelProfile || NO_MODEL_PROFILE}
-                  onValueChange={(value) =>
-                    setModelProfile(value === NO_MODEL_PROFILE ? "" : value)
-                  }
+        {showModelProfile ? (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="model-profile">Model profile</Label>
+              {/* Settings > Models is an admin route: a non-admin would land on Appearance. */}
+              {isAdmin ? (
+                <Link
+                  to="/settings/models"
+                  className="text-xs leading-none text-muted-foreground hover:text-foreground hover:underline"
                 >
-                  <SelectTrigger id="model-profile" className="w-full" aria-label="Model profile">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_MODEL_PROFILE}>None (set model below)</SelectItem>
-                    {modelProfiles.map((profile) => (
-                      <SelectItem key={profile.id} value={profile.name}>
-                        {profile.name}
-                      </SelectItem>
-                    ))}
-                    {modelProfileActive && !selectedModelProfile ? (
-                      <SelectItem value={modelProfile}>{modelProfile}</SelectItem>
-                    ) : null}
-                  </SelectContent>
-                </Select>
-                {/* Settings > Models is an admin route: a non-admin would land on Appearance. */}
-                {isAdmin ? (
-                  <Link
-                    to="/settings/models"
-                    className="text-xs text-muted-foreground hover:text-foreground hover:underline"
-                  >
-                    Manage profiles
-                  </Link>
-                ) : null}
-                {modelProfileActive ? (
-                  <ModelProfileCheckSummary
-                    loading={modelProfileCheckable && modelProfileCheckQuery.isLoading}
-                    error={modelProfileCheckable && modelProfileCheckQuery.isError}
-                    checkable={modelProfileCheckable}
-                    failures={modelProfileFailures}
-                    notes={modelProfileNotes}
-                  />
-                ) : null}
-              </div>
-            ) : null}
-            <div className="space-y-1.5">
-              <Label>Model</Label>
-              {customMode && !modelProfileActive ? (
-                <Input value={model} onChange={(event) => changeModel(event.target.value)} />
-              ) : (
-                <ModelCombobox
-                  value={shownModel}
-                  onChange={changeModel}
-                  groups={groups}
-                  selected={modelOption}
-                  disabled={modelProfileActive}
-                  placeholder={harness === "pi" ? "Default model" : undefined}
-                  clearLabel={harness === "pi" ? "Default model" : undefined}
-                />
-              )}
-              {harness === "pi" && !reportedPiModelIds && !customMode && !modelProfileActive ? (
-                <p className="text-xs text-muted-foreground">
-                  Pi model options appear after the worker reports its catalog.
-                </p>
-              ) : null}
-              {modelProfileActive ? (
-                <p className="text-xs text-muted-foreground">
-                  Set by the model profile. Choose None to pick a model.
-                </p>
+                  Manage profiles
+                </Link>
               ) : null}
             </div>
+            <Select
+              value={modelProfile || NO_MODEL_PROFILE}
+              onValueChange={(value) => setModelProfile(value === NO_MODEL_PROFILE ? "" : value)}
+            >
+              <SelectTrigger id="model-profile" className="w-full" aria-label="Model profile">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_MODEL_PROFILE}>None (set model below)</SelectItem>
+                {modelProfiles.map((profile) => (
+                  <SelectItem key={profile.id} value={profile.name}>
+                    {profile.name}
+                  </SelectItem>
+                ))}
+                {modelProfileActive && !selectedModelProfile ? (
+                  <SelectItem value={modelProfile}>{modelProfile}</SelectItem>
+                ) : null}
+              </SelectContent>
+            </Select>
+            {modelProfileActive ? (
+              <ModelProfileCheckSummary
+                loading={modelProfileCheckable && modelProfileCheckQuery.isLoading}
+                error={modelProfileCheckable && modelProfileCheckQuery.isError}
+                checkable={modelProfileCheckable}
+                failures={modelProfileFailures}
+                notes={modelProfileNotes}
+              />
+            ) : null}
           </div>
+        ) : modelSelectionEnabled ? (
+          modelField
         ) : null}
       </div>
+
+      {claudeBridgeConflict ? (
+        <AlertCallout tone="warning" icon={AlertTriangle}>
+          Claude SDK conflicts with the Claude Bridge configuration visible to this API. Choose
+          Claude CLI, or disable Bridge.
+        </AlertCallout>
+      ) : null}
+
+      {showModelProfile ? modelField : null}
 
       {acpSelected ? (
         <div className="space-y-3 rounded-md border border-border p-3">

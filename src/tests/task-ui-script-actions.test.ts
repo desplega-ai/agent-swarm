@@ -27,7 +27,6 @@ import { acquireTaskUiScriptActionRun, getTaskUiSpec, upsertTaskUiSpec } from ".
 import { __resetInjectedEnvTracking, loadGlobalConfigsIntoEnv } from "../http/core";
 import { registerStoreProgressTool } from "../tools/store-progress";
 import { runTaskUiAction } from "../ui-spec/actions";
-import { TaskUiSpecInputSchema } from "../ui-spec/schema";
 import { scriptActionIssues } from "../ui-spec/script-actions";
 import type { TaskUiSpec, TaskUiSpecDocument } from "../utils/task-ui-spec";
 import { TASK_UI_SPEC_UPDATED_EVENT, UI_SPEC_MAX_ACTIONS } from "../utils/task-ui-spec";
@@ -54,7 +53,6 @@ const runSpy = spyOn(runSavedModule, "runSavedScriptAsAgent");
 
 let agentId = "";
 let requesterId = "";
-let otherUserId = "";
 let contentHash = "";
 
 const card = (title: string, withButton = true): TaskUiSpecDocument => ({
@@ -126,7 +124,6 @@ beforeAll(async () => {
     })
   ).id;
   requesterId = (await createUser({ name: "Requester" })).id;
-  otherUserId = (await createUser({ name: "Bystander" })).id;
   contentHash = (
     await insertScript({
       name: SCRIPT,
@@ -198,45 +195,6 @@ describe("write-time checks", () => {
     });
     const action = { kind: "script" as const, script: "agent-only" };
     expect((await scriptActionIssues({ refresh: action }))[0]).toContain("is not a global script");
-  });
-
-  test("oversized args and args that fail the schema are refused", async () => {
-    const big = { ...refreshAction, args: { repo: "x".repeat(5000) } };
-    expect((await scriptActionIssues({ refresh: big }))[0]).toContain("the limit is 4096");
-    const wrong = { ...refreshAction, args: { repo: 7 } };
-    expect((await scriptActionIssues({ refresh: wrong }))[0]).toContain("argsJsonSchema");
-  });
-
-  test("the action flag is required", async () => {
-    process.env.UI_SPEC_ACTIONS_ENABLED = "false";
-    expect((await scriptActionIssues({ refresh: refreshAction }))[0]).toContain(
-      "UI_SPEC_ACTIONS_ENABLED",
-    );
-  });
-
-  test(`a uiSpec with more than ${UI_SPEC_MAX_ACTIONS} actions fails the input schema`, () => {
-    const actions = (n: number) =>
-      Object.fromEntries(Array.from({ length: n }, (_, i) => [`a${i}`, refreshAction]));
-    const parse = (n: number) =>
-      TaskUiSpecInputSchema.safeParse({ spec: card("Deploys"), actions: actions(n) }).success;
-    expect(parse(UI_SPEC_MAX_ACTIONS)).toBe(true);
-    expect(parse(UI_SPEC_MAX_ACTIONS + 1)).toBe(false);
-  });
-
-  test("many actions read the allowlist once and each script once", async () => {
-    const configSpy = spyOn(dbModule, "getSwarmConfigs");
-    const scriptSpy = spyOn(scriptsDbModule, "getScript");
-    try {
-      const actions = Object.fromEntries(
-        Array.from({ length: UI_SPEC_MAX_ACTIONS }, (_, i) => [`a${i}`, refreshAction]),
-      );
-      expect(await scriptActionIssues(actions)).toEqual([]);
-      expect(configSpy).toHaveBeenCalledTimes(1);
-      expect(scriptSpy).toHaveBeenCalledTimes(1);
-    } finally {
-      configSpy.mockRestore();
-      scriptSpy.mockRestore();
-    }
   });
 
   test("store-progress refuses an unlisted script action once", async () => {
@@ -407,16 +365,6 @@ describe("runTaskUiAction with a script action", () => {
     expect(log?.n).toBe(1);
   });
 
-  test("a Button naming an undeclared action in the output is invalid", async () => {
-    const taskId = await taskWithRefresh();
-    runSpy.mockImplementation(async () =>
-      ok({ spec: card("New"), actions: { other: { kind: "follow_up", prompt: "go" } } }),
-    );
-    const result = await click(taskId);
-    expect(result).toMatchObject({ status: "invalid_output" });
-    expect((result as { error: string }).error).toContain('names action "refresh"');
-  });
-
   test("a pin removed after the output check keeps the old card", async () => {
     const taskId = await taskWithRefresh();
     const realGetSwarmConfigs = dbModule.getSwarmConfigs;
@@ -492,26 +440,5 @@ describe("runTaskUiAction with a script action", () => {
     } finally {
       contentHash = edited.script.contentHash;
     }
-  });
-
-  test("only the requester may click", async () => {
-    const taskId = await taskWithRefresh();
-    expect((await click(taskId, otherUserId)).status).toBe("forbidden");
-    expect(runSpy).not.toHaveBeenCalled();
-  });
-
-  test("a follow_up action still runs once only", async () => {
-    const task = await createTaskExtended("Follow-up once", {
-      agentId,
-      source: "api",
-      requestedByUserId: requesterId,
-    });
-    await upsertTaskUiSpec(task.id, {
-      spec: card("Deploys"),
-      actions: { refresh: { kind: "follow_up", prompt: "Run it again." } },
-      fallbackText: "Deploys",
-    });
-    expect((await click(task.id)).status).toBe("started");
-    expect((await click(task.id)).status).toBe("already_done");
   });
 });

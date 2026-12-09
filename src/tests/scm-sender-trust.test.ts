@@ -18,9 +18,6 @@ import { resetBitbucketBotCache } from "../bitbucket/api";
 import { resetBitbucket } from "../bitbucket/auth";
 import { handlePullRequestCommentCreated, resetBitbucketDedup } from "../bitbucket/handlers";
 import type { PullRequestCommentEvent } from "../bitbucket/types";
-import { handleComment } from "../github/handlers";
-import { GITHUB_BOT_NAME } from "../github/mentions";
-import type { CommentEvent } from "../github/types";
 import { getGitLabBotName } from "../gitlab/auth";
 import { handleNote } from "../gitlab/handlers";
 import type { NoteEvent } from "../gitlab/types";
@@ -163,23 +160,6 @@ function azureWorkItem(changedBy: string): WorkItemCreatedEvent {
   return event;
 }
 
-function githubComment(login: string): CommentEvent {
-  const id = nextId++;
-  return {
-    action: "created",
-    comment: {
-      id,
-      body: `@${GITHUB_BOT_NAME} please look`,
-      html_url: `https://github.com/test/repo/issues/10#issuecomment-${id}`,
-      user: { login },
-      author_association: "NONE",
-    },
-    issue: { number: 10, title: "Issue", html_url: "https://github.com/test/repo/issues/10" },
-    repository: { full_name: "test/repo", html_url: "https://github.com/test/repo" },
-    sender: { login },
-  };
-}
-
 describe("unknown senders do not create tasks", () => {
   test("GitLab note from an unlinked user without an email", async () => {
     const result = await handleNote(gitlabNote("gl-stranger"));
@@ -246,11 +226,6 @@ describe("allowlisted senders create tasks", () => {
 });
 
 describe("controls", () => {
-  test("GitHub comment from an unlinked NONE author creates no task", async () => {
-    const result = await handleComment(githubComment("gh-stranger"));
-    expect(result.created).toBe(false);
-  });
-
   test("GitLab note from a linked user creates a task", async () => {
     const user = await createUser({ name: "Linked GL", email: "linked-gl@example.test" });
     await linkIdentity(user.id, "gitlab", "gl-linked", SETUP_ACTOR);

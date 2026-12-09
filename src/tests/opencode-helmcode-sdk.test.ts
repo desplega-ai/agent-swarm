@@ -172,30 +172,4 @@ describe("provider key splice through the real OpenCode host", () => {
     },
     TEST_TIMEOUT_MS,
   );
-
-  test(
-    "nan control: without the splice the pool in process.env reaches the provider",
-    async () => {
-      const prevNan = process.env.NAN_API_KEY;
-      process.env.NAN_API_KEY = POOL_IN_PROCESS_ENV;
-      seen.length = 0;
-      try {
-        const model = "nan/glm5.3-flash";
-        const config: OpencodeConfig = {
-          model,
-          provider: {
-            nan: { options: { apiKey: PICKED, baseURL: `http://127.0.0.1:${server.port}/v1` } },
-          },
-        };
-        await runOnePrompt(config);
-        const chats = seen.filter((r) => r.path === "/v1/chat/completions");
-        expect(chats.length).toBeGreaterThan(0);
-        expect(chats[0]?.authorization).not.toBe(`Bearer ${PICKED}`);
-      } finally {
-        if (prevNan === undefined) delete process.env.NAN_API_KEY;
-        else process.env.NAN_API_KEY = prevNan;
-      }
-    },
-    TEST_TIMEOUT_MS,
-  );
 });

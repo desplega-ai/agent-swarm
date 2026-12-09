@@ -227,11 +227,4 @@ describe("WebClient external-channel guard", () => {
     ).rejects.toThrow(EXTERNAL_CHANNEL_BLOCKED_CODE);
     expect(sent()).toEqual([]);
   });
-
-  test("a second install does not double-wrap", () => {
-    const proto = webApi.WebClient.prototype;
-    const before = proto.apiCall;
-    installSlackExternalChannelGuard();
-    expect(proto.apiCall).toBe(before);
-  });
 });

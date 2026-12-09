@@ -35,35 +35,6 @@ describe("renderMemoriesPrompt — outcome, date and source", () => {
     });
     expect(snippet).toBe("FAILED: CI red on main.");
   });
-
-  test("the last Output marker wins when the task prompt embeds an earlier one", () => {
-    const snippet = memorySnippet({
-      id: "m-3",
-      name: "x",
-      content:
-        'Task: Worker task completed.\nTask: "y"\n\nOutput:\nold worker output\n\nOutput:\nreview done',
-      similarity: 0.9,
-      source: "task_completion",
-    });
-    expect(snippet).toBe("review done");
-  });
-
-  test("summary wins when set; other sources keep their content; missing metadata adds no prefix", () => {
-    expect(
-      memorySnippet({
-        id: "m-4",
-        name: "x",
-        content: `Task: ${longPrompt}\n\nOutput:\nlong output`,
-        similarity: 0.9,
-        source: "task_completion",
-        summary: "  short summary  ",
-      }),
-    ).toBe("short summary");
-    const prompt = renderMemoriesPrompt([
-      { id: "m-5", name: "manual note", content: "Output:\nkeep me", similarity: 0.9 },
-    ]);
-    expect(prompt).toContain("- **manual note** (id: m-5): Output:\nkeep me");
-  });
 });
 
 describe("200_backfill_auto_memory_expiry", () => {

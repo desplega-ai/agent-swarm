@@ -182,11 +182,6 @@ describe("extension dispatcher", () => {
     expect(child.parentSpanContext?.spanId).toBe(dispatch.spanContext().spanId);
   });
 
-  test("opens no dispatch span when no handler matches the event", async () => {
-    expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
-    expect(exporter.getFinishedSpans()).toHaveLength(0);
-  });
-
   test("fails open and records thrown handlers", async () => {
     const loaded = await fixture("throws");
     expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });

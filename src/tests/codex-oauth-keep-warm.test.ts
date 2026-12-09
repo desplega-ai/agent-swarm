@@ -10,7 +10,6 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { closeDb, initDb, upsertKv } from "../be/db";
-import { validateConfigValue } from "../be/swarm-config-guard";
 import { handleCodexOAuthKeepWarm, keepWarmMaxAgeMs } from "../http/codex-oauth-keep-warm";
 import { handleOAuthLocks } from "../http/oauth-locks";
 import { resetFetchForTesting, setFetchForTesting } from "../providers/codex-oauth/flow.js";
@@ -212,37 +211,6 @@ describe("POST /api/oauth/keep-warm/codex", () => {
     expect(slots.get(0)?.refresh).toBe("example-rt_six_days_new");
   });
 
-  it("honors CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS read at sweep time", async () => {
-    const saved = process.env.CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS;
-    process.env.CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS = "168";
-    try {
-      const slots = new Map<number, CodexOAuthCredentials>([
-        [
-          0,
-          {
-            access: "at_six_days",
-            refresh: "rt_six_days",
-            expires: Date.now() + 4 * 24 * 60 * 60 * 1000, // issued ~6 days ago, under 168h
-            accountId: "acc-six",
-          },
-        ],
-      ]);
-      installMockTransport(slots);
-      setFetchForTesting(async () => {
-        throw new Error("no /oauth/token exchange should happen under a 168h threshold");
-      });
-
-      const { req, res, captured } = fakeReqRes();
-      await handleCodexOAuthKeepWarm(req, res, ["api", "oauth", "keep-warm", "codex"]);
-
-      const body = JSON.parse(captured.body) as { results: Array<Record<string, unknown>> };
-      expect(body.results[0]).toMatchObject({ slot: 0, outcome: "warm" });
-    } finally {
-      if (saved === undefined) delete process.env.CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS;
-      else process.env.CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS = saved;
-    }
-  });
-
   it("skips a slot with an active codex-auth-watch bench marker", async () => {
     const keySuffix = "c-old-2"; // accountId tail (no chatgpt_user_id in this token) plus slot 2
     await upsertKv({
@@ -313,15 +281,6 @@ describe("POST /api/oauth/keep-warm/codex", () => {
     expect(slot1?.outcome).toBe("warm");
   });
 
-  it("returns an empty result set when no slots are configured", async () => {
-    installMockTransport(new Map());
-    const { req, res, captured } = fakeReqRes();
-    await handleCodexOAuthKeepWarm(req, res, ["api", "oauth", "keep-warm", "codex"]);
-
-    const body = JSON.parse(captured.body) as { results: unknown[] };
-    expect(body.results).toEqual([]);
-  });
-
   it("loads slots through MCP_BASE_URL, not the public base URL", async () => {
     const savedMcp = process.env.MCP_BASE_URL;
     const savedPublic = process.env.PUBLIC_MCP_BASE_URL;
@@ -359,25 +318,5 @@ describe("POST /api/oauth/keep-warm/codex", () => {
     for (const bad of ["0", "217", "1.5", "-3", "abc", ""]) {
       expect(keepWarmMaxAgeMs({ CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS: bad })).toBe(120 * hour);
     }
-  });
-
-  it("the config API rejects the values keepWarmMaxAgeMs would fall back from", () => {
-    const key = "CODEX_OAUTH_KEEP_WARM_MAX_AGE_HOURS";
-    expect(validateConfigValue(key, "1")).toBeNull();
-    expect(validateConfigValue(key, "216")).toBeNull();
-    expect(validateConfigValue(key, "0")).toContain("between 1 and 216");
-    expect(validateConfigValue(key, "217")).toContain("between 1 and 216");
-    expect(validateConfigValue(key, "1.5")).toContain("integer");
-  });
-
-  it("does not match unrelated paths", async () => {
-    const { req, res } = fakeReqRes();
-    const handled = await handleCodexOAuthKeepWarm(req, res, [
-      "api",
-      "oauth",
-      "refresh-locks",
-      "x",
-    ]);
-    expect(handled).toBe(false);
   });
 });

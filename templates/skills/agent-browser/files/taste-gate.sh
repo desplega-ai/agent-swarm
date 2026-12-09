@@ -21,6 +21,10 @@
 #   http-status  the page itself answered 4xx/5xx (FAIL)
 #   loading      the page still shows a loading state after SETTLE_MS (default 15000) (FAIL)
 #   wide-table   at phone width, a table wider than its box, so its columns scroll (WARN)
+#   emoji        an emoji in the visible label of a heading, button, tab or nav link (FAIL)
+#   eyebrow      a short uppercase, tracked or monospace label right above an h2-h6 (FAIL)
+#   purple-accent an indigo/violet/purple fill on a control or button text that is not the
+#                theme's primary token (FAIL)
 #
 # Output: one line per finding on stdout, <out-dir>/findings.json and one screenshot per
 # width in <out-dir>. Exit 0 = clean, 1 = FAIL findings, 2 = the gate could not run.
@@ -172,6 +176,62 @@ read -r -d '' CHECKS <<'JS'
     const a = lum(blend(fg, bg)), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
     const large = fs >= 24 || (fs >= 18.66 && +s.fontWeight >= 700), min = large ? 3 : 4.5;
     if (ratio < min) once('c' + key, () => add('contrast', 'FAIL', e, `${ratio.toFixed(2)}:1, needs ${min}:1: "${e.textContent.trim().slice(0, 40)}"`));
+  }
+
+  // emoji: none in headings or controls; an icon set carries meaning, an emoji only decorates
+  const EMOJI = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F/u;
+  const BUTTON_INPUT = 'input[type="submit"], input[type="button"], input[type="reset"]';
+  const CHROME = `h1, h2, h3, h4, h5, h6, button, summary, nav a, [role="button"], [role="tab"], [role="menuitem"], ${BUTTON_INPUT}`;
+  // The label a reader sees: a button input's value, else the text of the visible text nodes
+  // (a hidden, display:none, transparent or sr-only child is not on screen).
+  const label = (e) => {
+    if (e.matches(BUTTON_INPUT)) return e.value;
+    let t = '';
+    const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      const p = n.parentElement, r = p.getBoundingClientRect();
+      if (p.closest('[hidden]') || !p.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || r.width <= 1 || r.height <= 1) continue;
+      t += n.textContent;
+    }
+    return t.trim();
+  };
+  for (const e of els) {
+    if (!e.matches(CHROME)) continue;
+    const t = label(e);
+    if (EMOJI.test(t)) once('e' + sel(e), () => add('emoji', 'FAIL', e, `emoji in a ${e.tagName.toLowerCase()}: "${t.slice(0, 40)}"`));
+  }
+
+  // eyebrow: a short uppercase, tracked or monospace label right above a section heading.
+  // An h1 may keep one `.swarm-eyebrow` with the page's source and date.
+  // shortcut: reads only the heading's previous sibling, widen it if wrapped eyebrows slip through
+  for (const h of els) {
+    if (!/^H[2-6]$/.test(h.tagName)) continue;
+    const p = h.previousElementSibling, t = p?.textContent.trim() || '';
+    if (!p || p.children.length || !t || t.length > 60 || !els.includes(p)) continue;
+    const s = cs(p), caps = s.textTransform === 'uppercase' || (t === t.toUpperCase() && /\p{Lu}{2}/u.test(t));
+    if (caps && (parseFloat(s.letterSpacing) / parseFloat(s.fontSize) >= 0.04 || /mono/i.test(s.fontFamily))) {
+      add('eyebrow', 'FAIL', p, `label "${t.slice(0, 40)}" above "${h.textContent.trim().slice(0, 40)}"; the heading says it alone`);
+    }
+  }
+
+  // purple: an indigo, violet or purple fill or label on a control, the template default accent
+  const hue = ([r, g, b]) => {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 510;
+    if (!d) return { h: 0, s: 0, l };
+    const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: (h * 60 + 360) % 360, s: d / 255 / (1 - Math.abs(2 * l - 1)), l };
+  };
+  const violet = (c) => { const { h, s, l } = hue(c); return c[3] >= 0.5 && h >= 235 && h <= 300 && s >= 0.3 && l > 0.15 && l < 0.85; };
+  // The active theme's primary at an element: a theme that picks violet (the Iris preset) passes.
+  const PRIMARY = ['--color-primary', '--primary', '--swarm-primary'];
+  const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= (i < 3 ? 3 : 0.05));
+  const themed = (s, c) => PRIMARY.some((v) => { const t = s.getPropertyValue(v).trim(); return t && near(c, rgba(t)); });
+  // shortcut: checks control fills and button text only, not link text (Chrome's default link blue is hue 240) or gradients
+  for (const e of els) {
+    if (!e.matches(`button, [role="button"], [role="tab"], a[href], ${BUTTON_INPUT}`)) continue;
+    const s = cs(e), bg = rgba(s.backgroundColor), fg = rgba(s.color);
+    const what = violet(bg) && !themed(s, bg) ? `fill ${s.backgroundColor}` : e.tagName !== 'A' && violet(fg) && !themed(s, fg) ? `text ${s.color}` : '';
+    if (what) once('p' + sel(e), () => add('purple-accent', 'FAIL', e, `${what} on "${label(e).slice(0, 40)}"; use the theme's primary token`));
   }
 
   // broken images

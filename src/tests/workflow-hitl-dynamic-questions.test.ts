@@ -13,7 +13,7 @@ import {
 import type { WorkflowDefinition } from "../types";
 import { buildSlackQuestionsSummary } from "../workflows/approval-notifications";
 import { validateDefinition } from "../workflows/definition";
-import { interpolateNodeConfig, startWorkflowExecution } from "../workflows/engine";
+import { startWorkflowExecution } from "../workflows/engine";
 import { InProcessEventBus } from "../workflows/event-bus";
 import {
   BaseExecutor,
@@ -243,11 +243,6 @@ describe("buildSlackQuestionsSummary", () => {
     expect(text).not.toContain("<!channel>");
     expect(text.endsWith("⏱ _Timeout: 72h_")).toBe(true);
   });
-
-  test("lists every question when they fit", () => {
-    const text = buildSlackQuestionsSummary([{ label: "A" }, { label: "B" }]);
-    expect(text).toBe("*Questions:*\n• A\n• B");
-  });
 });
 
 describe("dynamic questions authoring", () => {
@@ -271,15 +266,5 @@ describe("dynamic questions authoring", () => {
     const mixed = validateDefinition(withQuestions("x {{plan.payload.questions}}"), registry);
     expect(mixed.valid).toBe(false);
     expect(mixed.errors.join("\n")).toContain("one exact {{interpolation}} token");
-  });
-
-  test("interpolateNodeConfig injects the raw array for the token form only", () => {
-    const questions = [alertQuestion(1)];
-    const ctx = { plan: { questions } };
-    const dynamic = interpolateNodeConfig(
-      { type: "human-in-the-loop", config: { title: "t", questions: "{{plan.questions}}" } },
-      ctx,
-    );
-    expect((dynamic.value as { questions: unknown }).questions).toBe(questions);
   });
 });

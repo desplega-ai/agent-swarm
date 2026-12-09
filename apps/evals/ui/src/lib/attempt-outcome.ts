@@ -40,7 +40,7 @@ export function oneLine(text: string | null, max = ONE_LINE_MAX): string | null 
   return first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
 }
 
-export function outcomeVerdict(status: string): OutcomeVerdict {
+function outcomeVerdict(status: string): OutcomeVerdict {
   switch (status) {
     case "passed":
     case "failed":

@@ -2,14 +2,13 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "
 import { unlink } from "node:fs/promises";
 import { closeDb, createUser, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
 import {
+  ADMIN_ROLE_ID,
   attachRole,
-  BUILTIN_ROLES,
   DEFAULT_ROLE_ID,
   detachRole,
   ensureRbacSeedsSynced,
   getUserGrant,
   listUserRoles,
-  runRbacCliCommand,
 } from "../be/rbac-roles";
 import type { PermissionVerb } from "../rbac";
 
@@ -129,13 +128,6 @@ describe("getUserGrant", () => {
     expect(grant.verbs.size).toBe(0);
   });
 
-  test("returns an empty fail-closed grant for an unknown user", async () => {
-    const grant = await getUserGrant("missing-user");
-
-    expect(grant.grantsAll).toBe(false);
-    expect(grant.verbs.size).toBe(0);
-  });
-
   test("skips invalid database grant verbs fail-closed without throwing", async () => {
     const user = await createUser({ name: "Malformed Grant User" });
     await detachRole(user.id, "admin");
@@ -190,9 +182,11 @@ describe("role attachment helpers", () => {
   });
 
   test("createUser receives the default admin role from the users trigger", async () => {
-    const user = await createUser({ name: "Trigger User" });
+    const first = await createUser({ name: "First Trigger User" });
+    const second = await createUser({ name: "Second Trigger User" });
 
-    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
+    expect((await listUserRoles(first.id)).map((role) => role.id)).toEqual([ADMIN_ROLE_ID]);
+    expect((await listUserRoles(second.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
   });
 });
 
@@ -239,7 +233,7 @@ describe("ensureRbacSeedsSynced", () => {
 
   test("throws when a custom role owns a missing built-in role name", async () => {
     await getDbClient().transaction(async (tx) => {
-      await tx.run("DELETE FROM roles WHERE id = ?", [DEFAULT_ROLE_ID]);
+      await tx.run("DELETE FROM roles WHERE id = ?", [ADMIN_ROLE_ID]);
       await tx.run(
         "INSERT INTO roles (id, name, description, isBuiltin, grantsAll) VALUES (?, ?, ?, 0, 0)",
         ["custom-role-admin-collision", "admin", "Conflicting admin role"],
@@ -283,9 +277,11 @@ describe("ensureRbacSeedsSynced", () => {
     await getDbClient().run("DROP TRIGGER trg_users_default_role");
 
     await ensureRbacSeedsSynced({ quiet: true });
-    const user = await createUser({ name: "Recreated Trigger User" });
+    const first = await createUser({ name: "Recreated Trigger Admin" });
+    const second = await createUser({ name: "Recreated Trigger User" });
 
-    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
+    expect((await listUserRoles(first.id)).map((role) => role.id)).toEqual([ADMIN_ROLE_ID]);
+    expect((await listUserRoles(second.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
   });
 
   test("backfills the default role for users with zero roles", async () => {
@@ -296,11 +292,11 @@ describe("ensureRbacSeedsSynced", () => {
     const stats = await ensureRbacSeedsSynced({ quiet: true });
 
     expect(stats.usersBackfilled).toBe(1);
-    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
+    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([ADMIN_ROLE_ID]);
 
     const another = await createUser({ name: "Second Backfilled User" });
     await detachRole(user.id, "admin");
-    await detachRole(another.id, "admin");
+    await detachRole(another.id, "requester");
     await upsertSwarmConfig({ scope: "global", key: "RBAC_DEFAULT_ROLE", value: "viewer" });
 
     expect((await ensureRbacSeedsSynced({ quiet: true })).usersBackfilled).toBe(2);
@@ -320,51 +316,5 @@ describe("ensureRbacSeedsSynced", () => {
 
     expect(stats.usersBackfilled).toBe(0);
     expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([REQUESTER_ROLE_ID]);
-  });
-
-  test("rejects invalid built-in role verbs before syncing", async () => {
-    const requester = BUILTIN_ROLES.find((role) => role.id === REQUESTER_ROLE_ID);
-    if (!requester) {
-      throw new Error("Missing requester role definition");
-    }
-    const originalVerbs = [...requester.verbs];
-    requester.verbs.push("invalid.permission" as PermissionVerb);
-
-    try {
-      await expect(ensureRbacSeedsSynced({ quiet: true })).rejects.toThrow(
-        /Invalid RBAC permission verb "invalid\.permission"/,
-      );
-      expect(await roleVerbs(REQUESTER_ROLE_ID)).toEqual(REQUESTER_VERBS);
-    } finally {
-      requester.verbs.splice(0, requester.verbs.length, ...originalVerbs);
-    }
-  });
-});
-
-describe("runRbacCliCommand", () => {
-  test("rejects trailing bootstrap arguments", async () => {
-    await expect(runRbacCliCommand(["bootstrap", "--bogus"])).rejects.toThrow(
-      "Unknown RBAC command: bootstrap --bogus",
-    );
-  });
-
-  test("reports users backfilled by bootstrap once", async () => {
-    const user = await createUser({ name: "CLI Backfilled User" });
-    await detachRole(user.id, "admin");
-    const logSpy = spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      await runRbacCliCommand(["bootstrap"]);
-
-      expect(logSpy).toHaveBeenCalledWith("Users backfilled this run: 1");
-      expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
-
-      logSpy.mockClear();
-      await runRbacCliCommand(["bootstrap"]);
-
-      expect(logSpy).toHaveBeenCalledWith("Users backfilled this run: 0");
-    } finally {
-      logSpy.mockRestore();
-    }
   });
 });

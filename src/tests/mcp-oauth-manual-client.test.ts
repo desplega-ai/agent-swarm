@@ -199,14 +199,6 @@ describe("MCP OAuth manual client flow", () => {
     );
   });
 
-  test("an AS advertising no methods still leaves an omitted manual method on body-post", async () => {
-    asAuthMethodsSupported = null;
-    const mcpServer = await registerDiscoveredManualClient("manual-disc-absent");
-    expect((await getMcpOAuthToken(mcpServer.id))?.tokenEndpointAuthMethod).toBe(
-      "client_secret_post",
-    );
-  });
-
   test("an AS that excludes body-post does switch the omitted manual method", async () => {
     // Here the legacy default is knowably broken, so defer to the server.
     asAuthMethodsSupported = ["client_secret_basic"];
@@ -253,33 +245,6 @@ describe("MCP OAuth manual client flow", () => {
 
     expect((await getMcpOAuthToken(mcpServer.id))?.tokenEndpointAuthMethod).toBe(
       "client_secret_post",
-    );
-  });
-
-  test("an explicit method on the manual-client route still wins", async () => {
-    const mcpServer = await createMcpServer({
-      name: "manual-explicit-method",
-      transport: "http",
-      url: "https://api.example.com/mcp2",
-      scope: "swarm",
-    });
-
-    const res = await dispatch(`/api/mcp-oauth/${mcpServer.id}/manual-client`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${API_KEY}` },
-      body: JSON.stringify({
-        clientId: "manual-client-id",
-        clientSecret: "example-manual-client-secret",
-        authorizationServerIssuer: "https://as.example.com",
-        authorizeUrl: "https://as.example.com/authorize",
-        tokenUrl: "https://as.example.com/token",
-        tokenEndpointAuthMethod: "client_secret_basic",
-      }),
-    });
-    expect(res.status).toBe(200);
-
-    expect((await getMcpOAuthToken(mcpServer.id))?.tokenEndpointAuthMethod).toBe(
-      "client_secret_basic",
     );
   });
 

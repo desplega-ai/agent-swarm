@@ -1857,6 +1857,10 @@ export interface ScheduledTask {
   timezone: string;
   model?: string;
   modelTier?: ModelTier;
+  /** Model profile name; exclusive with `model`, `modelTier` and `modelGroup`. */
+  profile?: string | null;
+  /** Model group name; exclusive with `model`, `modelTier` and `profile`. */
+  modelGroup?: string | null;
   scheduleType?: "recurring" | "one_time";
   targetType?: ScheduledTaskTargetType;
   workflowId?: string;
@@ -3003,6 +3007,8 @@ export interface ApprovalQuestion {
   required?: boolean;
   placeholder?: string;
   multiline?: boolean;
+  /** Text questions: the input's native `maxLength`. UI-only, the server schema has no such field. */
+  maxLength?: number;
   options?: Array<{ value: string; label: string; description?: string }>;
   minSelections?: number;
   maxSelections?: number;

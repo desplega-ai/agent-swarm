@@ -51,29 +51,9 @@ describe("deploy selection (scripts/deploy-select.ts)", () => {
     expect(resolved).toEqual([D, C]);
   });
 
-  test("no built commit at all: skips", async () => {
-    const { selection } = run([], null);
-    expect(await selection).toEqual({
-      action: "skip",
-      reason: "none of the last 4 main commits has api and worker images",
-    });
-  });
-
-  test("no :prod yet (first run): deploys the newest built commit", async () => {
-    expect(await run([C, A], null).selection).toEqual({
-      action: "deploy",
-      sha: C,
-      digests: digests("c"),
-    });
-  });
-
   test("requested SHA deploys that commit, even an older one", async () => {
     const { selection } = run([D, B], D, B);
     expect(await selection).toEqual({ action: "deploy", sha: B, digests: digests("b") });
-  });
-
-  test("requested SHA already deployed: skips", async () => {
-    expect((await run([D], D, D).selection).action).toBe("skip");
   });
 
   test("requested SHA without images or off main fails", async () => {

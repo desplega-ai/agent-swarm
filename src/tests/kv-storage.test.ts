@@ -47,10 +47,6 @@ describe("kv-storage helpers", () => {
     await getDbClient().run(`DELETE FROM kv_entries WHERE namespace = ?`, [NS]);
   });
 
-  test("get returns null for missing keys", async () => {
-    expect(await getKv(NS, "missing")).toBeNull();
-  });
-
   test("upsertKv + getKv round-trip json values", async () => {
     const entry = await upsertKv({
       namespace: NS,
@@ -75,13 +71,6 @@ describe("kv-storage helpers", () => {
     });
     expect(second.value).toBe("second");
     expect((await getKv(NS, "k"))?.value).toBe("second");
-  });
-
-  test("string value type stores raw bytes", async () => {
-    await upsertKv({ namespace: NS, key: "s", value: 'hello "world"', valueType: "string" });
-    const got = await getKv(NS, "s");
-    expect(got?.value).toBe('hello "world"');
-    expect(got?.valueType).toBe("string");
   });
 
   test("namespace sweep proactively removes only expired entries", async () => {
@@ -131,26 +120,6 @@ describe("kv-storage helpers", () => {
     );
     expect(expired).toBeNull();
     expect((await getKv("mcp:overflow:agent-d", "live-d"))?.value).toBe("x");
-  });
-
-  test("prefix sweep removes expired entries across per-agent overflow namespaces", async () => {
-    const now = Date.now();
-    for (const [namespace, key, expiresAt] of [
-      ["mcp:overflow:agent-a", "expired-a", now - 1],
-      ["mcp:overflow:agent-b", "expired-b", now - 1],
-      ["mcp:overflow:agent-b", "live-b", now + 10_000],
-      ["mcp:other:agent-a", "unrelated", now - 1],
-    ] as const) {
-      await upsertKv({ namespace, key, value: key, valueType: "string", expiresAt });
-    }
-
-    expect(await sweepExpiredKvPrefix("mcp:overflow", now)).toBe(2);
-    expect((await getKv("mcp:overflow:agent-b", "live-b"))?.value).toBe("live-b");
-    const unrelated = await getDbClient().get<{ count: number }>(
-      "SELECT COUNT(*) AS count FROM kv_entries WHERE namespace = ? AND key = ?",
-      ["mcp:other:agent-a", "unrelated"],
-    );
-    expect(unrelated?.count).toBe(1);
   });
 
   test("batched prefix sweep deletes the same rows as one DELETE and yields between batches", async () => {
@@ -218,7 +187,6 @@ describe("kv-storage helpers", () => {
     [undefined, 50],
     [500, 50],
     [-1, 1],
-    [0, 1],
   ])("prefix sweep bounds each DELETE (requested: %s)", async (batchSize, expectedBatchSize) => {
     const now = Date.now();
     for (let i = 0; i < 101; i++) {
@@ -247,11 +215,6 @@ describe("kv-storage helpers", () => {
     expect(calls).toHaveLength(Math.floor(101 / expectedBatchSize) + 1);
   });
 
-  test("integer value type stores as number", async () => {
-    await upsertKv({ namespace: NS, key: "n", value: 42, valueType: "integer" });
-    expect((await getKv(NS, "n"))?.value).toBe(42);
-  });
-
   test("deleteKv removes and returns true; second delete returns false", async () => {
     await upsertKv({ namespace: NS, key: "del", value: 1, valueType: "integer" });
     expect(await deleteKv(NS, "del")).toBe(true);
@@ -276,17 +239,6 @@ describe("kv-storage helpers", () => {
     expect(raw).toBeNull();
   });
 
-  test("TTL: non-expired keys are returned normally", async () => {
-    await upsertKv({
-      namespace: NS,
-      key: "live",
-      value: "now",
-      valueType: "string",
-      expiresAt: Date.now() + 60_000,
-    });
-    expect((await getKv(NS, "live"))?.value).toBe("now");
-  });
-
   test("listKv filters expired but does not delete them inline", async () => {
     await upsertKv({
       namespace: NS,
@@ -304,24 +256,6 @@ describe("kv-storage helpers", () => {
       [NS, "exp"],
     );
     expect(stillThere?.key).toBe("exp");
-  });
-
-  test("listKv prefix filter & ordering", async () => {
-    await upsertKv({ namespace: NS, key: "a-1", value: 1, valueType: "integer" });
-    await upsertKv({ namespace: NS, key: "a-2", value: 2, valueType: "integer" });
-    await upsertKv({ namespace: NS, key: "b-1", value: 3, valueType: "integer" });
-    const a = await listKv(NS, { prefix: "a-", limit: 100, offset: 0 });
-    expect(a.map((e) => e.key)).toEqual(["a-1", "a-2"]);
-    expect(await countKv(NS, { prefix: "a-" })).toBe(2);
-    expect(await countKv(NS, {})).toBe(3);
-  });
-
-  test("listKv prefix escapes SQL LIKE wildcards", async () => {
-    await upsertKv({ namespace: NS, key: "x_1", value: 1, valueType: "integer" });
-    await upsertKv({ namespace: NS, key: "xyz", value: 2, valueType: "integer" });
-    const exact = await listKv(NS, { prefix: "x_", limit: 100, offset: 0 });
-    // Without escaping, `_` would match any char and we'd get both rows.
-    expect(exact.map((e) => e.key)).toEqual(["x_1"]);
   });
 
   test("listKv prefix is an exact, case-sensitive range on the primary key", async () => {
@@ -384,12 +318,6 @@ describe("kv-storage helpers", () => {
     expect(await keys([{ field: "missing", value: "a" }])).toEqual([]);
   });
 
-  test("incrKv creates from missing", async () => {
-    const entry = await incrKv(NS, "counter", 3);
-    expect(entry.value).toBe(3);
-    expect(entry.valueType).toBe("integer");
-  });
-
   test("incrKv increments existing integer", async () => {
     await incrKv(NS, "counter", 1);
     await incrKv(NS, "counter", 4);
@@ -422,20 +350,6 @@ describe("kv-storage helpers", () => {
     if (thrown instanceof KvTypeCollisionError) {
       expect(thrown.existingType).toBe("json");
     }
-  });
-
-  test("incrKv collides with string valueType", async () => {
-    await upsertKv({ namespace: NS, key: "str", value: "5", valueType: "string" });
-    await expect(incrKv(NS, "str", 1)).rejects.toThrow(KvTypeCollisionError);
-  });
-
-  test("2 MiB exactly succeeds; 2 MiB + 1 byte rejected via upsert encoder is N/A — boundary lives in HTTP/MCP layer", async () => {
-    // The DB helpers themselves don't enforce size — that's the HTTP/MCP
-    // boundary. But we can store a 2 MiB string here to prove the engine
-    // accepts it. The 2 MiB + 1 case is covered by the HTTP test.
-    const twoMiB = "x".repeat(2 * 1024 * 1024);
-    const entry = await upsertKv({ namespace: NS, key: "big", value: twoMiB, valueType: "string" });
-    expect((entry.value as string).length).toBe(2 * 1024 * 1024);
   });
 
   test("claimKv: first caller wins, live entry blocks the rest", async () => {

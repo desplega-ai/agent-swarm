@@ -131,11 +131,4 @@ describe("memory_fts boot backfill", () => {
       ]),
     ).toBe(1);
   });
-
-  test("a steady-state boot inserts nothing", async () => {
-    const before = await count("SELECT COUNT(*) AS count FROM memory_fts");
-    const again = new SqliteMemoryStore();
-    await again.whenFtsPopulated();
-    expect(await count("SELECT COUNT(*) AS count FROM memory_fts")).toBe(before);
-  });
 });

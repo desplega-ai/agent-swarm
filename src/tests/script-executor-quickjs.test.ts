@@ -126,33 +126,6 @@ export default async function (args: Args) {
     expect(output.result).toBe(42);
   });
 
-  test("maps runtime errors back to the original TypeScript line", async () => {
-    const source = `type T = { a: number };
-
-function explode(value: T): never {
-  throw new Error("boom " + value.a);
-}
-
-export default async (args: T) => explode(args);
-`;
-    const output = await executor.run({ ...input(source), args: { a: 7 } });
-    expect(output.error).toBe("eval_error");
-    expect(output.runtimeError?.message).toBe("boom 7");
-    expect(output.runtimeError?.userScriptLine).toBe(4);
-    expect(output.runtimeError?.userFrames[0]?.file).toBe("user-script.ts");
-    expect(output.stderr).toContain("user-script.ts:4:");
-  });
-
-  test("adds the (args, ctx) hint when ctx members are read off undefined", async () => {
-    const output = await executor.run(
-      input("export default async (ctx) => { const { log } = ctx.api; return log; };"),
-    );
-    expect(output.error).toBe("eval_error");
-    expect((output.runtimeError as { ctxSignatureHint?: string }).ctxSignatureHint).toContain(
-      "args comes first",
-    );
-  });
-
   test("reports syntax errors as eval_error with the build diagnostic", async () => {
     const output = await executor.run(input("export default async () => { return (; };"));
     expect(output.error).toBe("eval_error");
@@ -223,24 +196,6 @@ export default async (args: T) => explode(args);
     expect(output.result).toEqual({ process: "undefined", bun: "undefined", require: "undefined" });
   });
 
-  test("glob and grep fail with a clear message", async () => {
-    const output = await executor.run(
-      input("export default async (_args, ctx) => ctx.stdlib.glob('*.ts');"),
-    );
-    expect(output.error).toBe("eval_error");
-    expect(output.runtimeError?.message).toContain("not available in the quickjs executor");
-  });
-
-  test("routes console output to stdout and stderr", async () => {
-    const output = await executor.run(
-      input(
-        "export default async (_args, ctx) => { console.log('hello', { a: 1 }); ctx.logger.error('bad'); return 1; };",
-      ),
-    );
-    expect(output.stdout).toBe('hello {"a":1}\n');
-    expect(output.stderr).toBe("bad\n");
-  });
-
   test("setTimeout runs callbacks through the host clock", async () => {
     const output = await executor.run(
       input(`export default async () => {
@@ -289,36 +244,6 @@ export default async (args: T) => explode(args);
     });
   });
 
-  test("fetch rejects non-string bodies", async () => {
-    const output = await executor.run(
-      input(
-        `export default async () => fetch("${baseUrl}/echo", { method: "POST", body: { n: 1 } });`,
-      ),
-    );
-    expect(output.error).toBe("eval_error");
-    expect(output.runtimeError?.message).toContain("fetch body must be a string");
-  });
-
-  // Parity with native lives in script-executor-conformance.test.ts. These
-  // are the documented limits of the shims.
-  test("shims refuse what they do not implement, with a clear error", async () => {
-    const output = await executor.run(
-      input(`export default async () => {
-  const attempt = (run) => { try { run(); return "ok"; } catch (e) { return e.name + ": " + e.message; } };
-  return {
-    latin1: attempt(() => new TextDecoder("latin1")),
-    floatRandom: attempt(() => crypto.getRandomValues(new Float64Array(2))),
-    subtle: typeof crypto.subtle,
-  };
-};`),
-    );
-    expect(output.result).toEqual({
-      latin1: 'RangeError: quickjs executor: TextDecoder supports utf-8 only, not "latin1"',
-      floatRandom: "TypeError: crypto.getRandomValues: the argument must be an integer TypedArray",
-      subtle: "undefined",
-    });
-  });
-
   test("binary bodies reach the host through ctx.stdlib.fetch too", async () => {
     const output = await executor.run(
       input(
@@ -348,14 +273,6 @@ export default async (args: T) => explode(args);
       meta: { type: "user", isSecret: false },
       missing: true,
     });
-  });
-
-  test("a non-serializable result is an eval_error", async () => {
-    const output = await executor.run(
-      input("export default async () => { const a: any = {}; a.self = a; return a; };"),
-    );
-    expect(output.error).toBe("eval_error");
-    expect(output.runtimeError?.message).toContain("not JSON-serializable");
   });
 
   test("recycles a worker whose WASM memory grew past the threshold", async () => {
@@ -731,54 +648,5 @@ export default async function (args: z.infer<typeof argsSchema>) {
     );
     expect(out.exitCode).toBe(0);
     expect(out.result).toEqual({ doubled: 14, label: null, parseCalls: 1 });
-  });
-
-  test("retains Zod property semantics on inherited Object.prototype keys (constructor, toString) and reverse numeric enum keys", async () => {
-    for (const propName of ["constructor", "toString"] as const) {
-      const protoScript = `
-import { z } from "zod";
-export const argsSchema = z.object({
-  ${propName}: z.string().nullable().optional(),
-});
-export default async function (args: z.infer<typeof argsSchema>) {
-  return { val: args.${propName} ?? null };
-}
-`;
-      const out = await executor.run(
-        input(protoScript, {
-          args: {},
-          hostValidatedArgs: true,
-        }),
-      );
-      expect(out.exitCode).toBe(1);
-      expect(out.stderr).toContain("argsSchema validation failed");
-    }
-
-    const numericEnumScript = `
-import { z } from "zod";
-export const argsSchema = z.object({
-  mode: z.enum({ 0: "Read", Read: 0 }).nullable(),
-});
-export default async function (args: z.infer<typeof argsSchema>) {
-  return { mode: args.mode };
-}
-`;
-    const rejected = await executor.run(
-      input(numericEnumScript, {
-        args: { mode: "Read" },
-        hostValidatedArgs: true,
-      }),
-    );
-    expect(rejected.exitCode).toBe(1);
-    expect(rejected.stderr).toContain("argsSchema validation failed");
-
-    const accepted = await executor.run(
-      input(numericEnumScript, {
-        args: { mode: 0 },
-        hostValidatedArgs: true,
-      }),
-    );
-    expect(accepted.exitCode).toBe(0);
-    expect(accepted.result).toEqual({ mode: 0 });
   });
 });

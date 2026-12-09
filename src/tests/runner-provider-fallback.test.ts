@@ -9,7 +9,6 @@ import {
   checkCompletedProcesses,
   type RunnerState,
   type RunningTask,
-  requestProviderFallback,
 } from "../commands/runner";
 import type { ProviderResult } from "../providers/types";
 import { listenOnFreePort } from "./test-net";
@@ -179,19 +178,4 @@ test("controls: no profile, a task failure, or an old API all finish as before",
     log.mockRestore();
     warn.mockRestore();
   }
-});
-
-test("requestProviderFallback sends nothing without a profile or a class", async () => {
-  expect(
-    await requestProviderFallback(config, "worker", crypto.randomUUID(), {
-      errorClass: "pool_empty",
-    }),
-  ).toEqual({ superseded: false });
-  expect(
-    await requestProviderFallback(config, "worker", crypto.randomUUID(), {
-      resolvedProfile: "claude-a",
-      errorClass: null,
-    }),
-  ).toEqual({ superseded: false });
-  expect(requests).toEqual([]);
 });

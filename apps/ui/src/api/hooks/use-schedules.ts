@@ -53,6 +53,8 @@ export function useCreateSchedule() {
       timezone?: string;
       model?: string;
       modelTier?: string;
+      profile?: string;
+      modelGroup?: string;
       enabled?: boolean;
     }) => api.createSchedule(data),
     onSuccess: () => {

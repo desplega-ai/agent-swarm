@@ -117,6 +117,15 @@ function whoamiOk(page: Page) {
   );
 }
 
+/**
+ * Waits for the new-session composer to focus itself. Its lazy editor takes
+ * focus once loaded; on a slow runner that lands after the palette opens and
+ * pulls a fill out of the palette's search box.
+ */
+function composerFocused(page: Page) {
+  return expect(page.locator('[contenteditable="true"]')).toBeFocused({ timeout: POLL_TIMEOUT });
+}
+
 /** A Home element, and the breadcrumb leaf of every other page: the page rendered. */
 function ready(page: Page, path: string) {
   if (path === "/") return page.getByRole("region", { name: "Needs you" });
@@ -1302,6 +1311,7 @@ test.describe("role sections @local", () => {
     const whoami = whoamiOk(page);
     await page.goto("/sessions");
     await whoami;
+    await composerFocused(page);
     const palette = page.getByRole("dialog");
     const search = palette.getByRole("combobox");
     // Two picks: a page, and one more, so Recent has both.
@@ -1337,6 +1347,7 @@ test.describe("role sections @local", () => {
     await expect(page).toHaveURL(/\/sessions$/, { timeout: POLL_TIMEOUT });
     await expect(sidebar(page).locator('a[href="/workflows"]')).toHaveCount(0);
     await expect(page.locator("html")).toHaveAttribute("data-e2e-same-document", "1");
+    await composerFocused(page);
     const refused = collect403s(page);
     // Every request that carries the search text, by path.
     const query = "zqxe2et13";

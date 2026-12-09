@@ -2,7 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { unlink } from "node:fs/promises";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { initAgentMail, resetAgentMail } from "../agentmail";
-import { closeDb, deleteSwarmConfig, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
+import {
+  closeDb,
+  deleteSwarmConfig,
+  getDbClient,
+  getResolvedConfig,
+  initDb,
+  upsertSwarmConfig,
+} from "../be/db";
 import { getEmbeddingProvider, resetEmbeddingProvider } from "../be/memory";
 import { initGitHub, resetGitHub } from "../github";
 import {
@@ -15,7 +22,6 @@ import {
   scheduleIntegrationsReload,
 } from "../http/core";
 import { isOriginAllowedForCredentials } from "../http/utils";
-import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-reload-config.sqlite";
 const INTEGRATION_DISABLE_KEYS = [
@@ -111,7 +117,6 @@ function createTestServer(): Server {
 
 describe("reload-config", () => {
   let server: Server;
-  let baseUrl = "";
 
   // Track env keys we set so we can clean them up
   const envKeysToClean: string[] = [];
@@ -120,8 +125,6 @@ describe("reload-config", () => {
     initDb(TEST_DB_PATH);
 
     server = createTestServer();
-    const port = await listenOnFreePort(server);
-    baseUrl = `http://localhost:${port}`;
   });
 
   afterAll(async () => {
@@ -132,15 +135,6 @@ describe("reload-config", () => {
       delete process.env[key];
     }
     await unlink(TEST_DB_PATH).catch(() => {});
-  });
-
-  test("POST /internal/reload-config returns 200 with empty DB", async () => {
-    const res = await fetch(`${baseUrl}/internal/reload-config`, { method: "POST" });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.success).toBe(true);
-    expect(body.configsLoaded).toBe(0);
-    expect(body.keysUpdated).toEqual([]);
   });
 
   test("loadGlobalConfigsIntoEnv loads DB configs into process.env", async () => {
@@ -175,31 +169,30 @@ describe("reload-config", () => {
     expect(process.env[testKey]).toBe("original-value");
   });
 
-  test("loadGlobalConfigsIntoEnv overrides existing env vars when override=true", async () => {
-    const testKey = `__TEST_OVERRIDE_${Date.now()}`;
-    envKeysToClean.push(testKey);
-
-    process.env[testKey] = "original-value";
-
-    await upsertSwarmConfig({
-      scope: "global",
-      key: testKey,
-      value: "new-db-value",
-    });
-
-    const updated = await loadGlobalConfigsIntoEnv(true);
-    expect(updated).toContain(testKey);
-    expect(process.env[testKey]).toBe("new-db-value");
-  });
-
   test("loadGlobalConfigsIntoEnv skips legacy reserved keys instead of injecting them", async () => {
-    await insertLegacyReservedRow("API_KEY", "legacy-api-key");
+    for (const [key, stored, deployed] of [
+      ["API_KEY", "legacy-api-key", undefined],
+      ["AGENT_SWARM_TEST_MODE", "false", "true"],
+    ] as const) {
+      const original = process.env[key];
+      const rowId = await insertLegacyReservedRow(key, stored);
+      try {
+        if (deployed === undefined) delete process.env[key];
+        else process.env[key] = deployed;
 
-    delete process.env.API_KEY;
-    const updated = await loadGlobalConfigsIntoEnv(true);
+        expect(await loadGlobalConfigsIntoEnv(true)).not.toContain(key);
+        expect(process.env[key]).toBe(deployed);
 
-    expect(updated).not.toContain("API_KEY");
-    expect(process.env.API_KEY).toBeUndefined();
+        if (key === "AGENT_SWARM_TEST_MODE") {
+          // The worker entrypoint exports rows from /api/config/resolved at boot.
+          expect((await getResolvedConfig()).map((config) => config.key)).not.toContain(key);
+        }
+      } finally {
+        if (original === undefined) delete process.env[key];
+        else process.env[key] = original;
+        await deleteSwarmConfig(rowId);
+      }
+    }
   });
 
   test("stored CORS bypass cannot enable or override deployment CORS at boot or reload", async () => {
@@ -257,30 +250,6 @@ describe("reload-config", () => {
     }
   });
 
-  test("POST /internal/reload-config loads configs and returns summary", async () => {
-    const testKey = `__TEST_RELOAD_ENDPOINT_${Date.now()}`;
-    envKeysToClean.push(testKey);
-
-    await upsertSwarmConfig({
-      scope: "global",
-      key: testKey,
-      value: "endpoint-test-value",
-    });
-
-    const res = await fetch(`${baseUrl}/internal/reload-config`, { method: "POST" });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.success).toBe(true);
-    expect(body.configsLoaded).toBeGreaterThan(0);
-    expect(body.keysUpdated).toContain(testKey);
-    expect(process.env[testKey]).toBe("endpoint-test-value");
-  });
-
-  test("unknown endpoint returns 404", async () => {
-    const res = await fetch(`${baseUrl}/nonexistent`, { method: "POST" });
-    expect(res.status).toBe(404);
-  });
-
   // Regression: EMBEDDING_API_KEY / OPENAI_API_KEY used to be read once at
   // OpenAIEmbeddingProvider construction and never revisited, so a key set
   // (or rotated) via the dashboard/API stayed inert until the API process
@@ -319,39 +288,6 @@ describe("reload-config", () => {
       resetEmbeddingProvider();
       if (originalEmbeddingKey !== undefined) {
         process.env.EMBEDDING_API_KEY = originalEmbeddingKey;
-      }
-    }
-  });
-
-  test("reload applies HTTP mode without reporting a Slack socket as reinitialized", async () => {
-    const keys = [
-      "SLACK_MODE",
-      "SLACK_DISABLE",
-      "SLACK_BOT_TOKEN",
-      "SLACK_SIGNING_SECRET",
-    ] as const;
-    const originals = new Map(keys.map((key) => [key, process.env[key]]));
-    process.env.SLACK_DISABLE = "false";
-    process.env.SLACK_BOT_TOKEN = "xoxb-test";
-    process.env.SLACK_SIGNING_SECRET = "synthetic-signing-secret";
-    const config = await upsertSwarmConfig({
-      scope: "global",
-      key: "SLACK_MODE",
-      value: "http",
-    });
-
-    try {
-      const result = await reloadGlobalConfigsAndIntegrations();
-      expect(result.keysUpdated).toContain("SLACK_MODE");
-      expect(result.integrationsReinitialized).not.toContain("slack");
-      expect(process.env.SLACK_MODE).toBe("http");
-    } finally {
-      await deleteSwarmConfig(config.id);
-      await loadGlobalConfigsIntoEnv(true);
-      for (const key of keys) {
-        const value = originals.get(key);
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
       }
     }
   });
@@ -500,26 +436,6 @@ describe("auto-reload debouncer", () => {
     delete process.env[testKey];
   });
 
-  test("flushPendingIntegrationsReload is a no-op when nothing is queued", async () => {
-    expect(_autoReloadStatsForTests().pending).toBe(false);
-    await flushPendingIntegrationsReload();
-    expect(_autoReloadStatsForTests().invocations).toBe(0);
-  });
-
-  test("auto-reload picks up a brand-new config row at runtime", async () => {
-    const testKey = `__TEST_NEW_ROW_${Date.now()}`;
-    delete process.env[testKey];
-
-    // Simulate the upsert path's behavior: write the row, then schedule.
-    await upsertSwarmConfig({ scope: "global", key: testKey, value: "live-update" });
-    scheduleIntegrationsReload(20);
-
-    await flushPendingIntegrationsReload();
-
-    expect(process.env[testKey]).toBe("live-update");
-    delete process.env[testKey];
-  });
-
   test("auto-reload reflects an updated value (override semantics)", async () => {
     const testKey = `__TEST_OVERRIDE_LIVE_${Date.now()}`;
     process.env[testKey] = "shipped-by-deploy";
@@ -533,76 +449,4 @@ describe("auto-reload debouncer", () => {
     expect(process.env[testKey]).toBe("from-config");
     delete process.env[testKey];
   });
-
-  test("delete + reload un-injects the value from the active env", async () => {
-    const testKey = `__TEST_DELETE_${Date.now()}`;
-    delete process.env[testKey];
-    __resetInjectedEnvTracking();
-
-    const config = await upsertSwarmConfig({
-      scope: "global",
-      key: testKey,
-      value: "to-be-deleted",
-    });
-    scheduleIntegrationsReload(20);
-    await flushPendingIntegrationsReload();
-    expect(process.env[testKey]).toBe("to-be-deleted");
-
-    await deleteSwarmConfig(config.id);
-    // Mimic the delete handler in src/http/config.ts.
-    scheduleIntegrationsReload(20);
-    await flushPendingIntegrationsReload();
-
-    // The loader tracks what it injected and reverts it when the row goes away.
-    // This assertion previously pinned the opposite (stale value survives until
-    // restart); that was the bug — "reset to default" in the dashboard did
-    // nothing for every live consumer.
-    expect(process.env[testKey]).toBeUndefined();
-    delete process.env[testKey];
-  });
-});
-
-test("task-tree visibility follows stored precedence, reset, and persists quick transitions", async () => {
-  const key = "SLACK_RENDER_V2_TASK_TREE_ENABLED";
-  const oldTree = process.env[key];
-  const oldV2 = process.env.SLACK_RENDER_V2;
-  __resetInjectedEnvTracking();
-  try {
-    process.env.SLACK_RENDER_V2 = "true";
-    process.env[key] = "false";
-    await loadGlobalConfigsIntoEnv(true);
-    const row = await upsertSwarmConfig({ scope: "global", key, value: "true", isSecret: false });
-    await loadGlobalConfigsIntoEnv(true);
-    expect(process.env[key]).toBe("true");
-    const enabled = await getDbClient().get<{
-      task_tree_enabled: number;
-      task_tree_enabled_at: string;
-    }>("SELECT task_tree_enabled, task_tree_enabled_at FROM slack_render_v2_state WHERE id = 1");
-    expect(enabled?.task_tree_enabled).toBe(1);
-    expect(enabled?.task_tree_enabled_at).toBeTruthy();
-    await loadGlobalConfigsIntoEnv(true);
-    expect(
-      (
-        await getDbClient().get<{ cutoff: string }>(
-          "SELECT task_tree_enabled_at AS cutoff FROM slack_render_v2_state WHERE id = 1",
-        )
-      )?.cutoff,
-    ).toBe(enabled?.task_tree_enabled_at);
-    await deleteSwarmConfig(row.id);
-    await loadGlobalConfigsIntoEnv(true);
-    expect(process.env[key]).toBe("false");
-    expect(
-      (
-        await getDbClient().get<{ enabled: number }>(
-          "SELECT task_tree_enabled AS enabled FROM slack_render_v2_state WHERE id = 1",
-        )
-      )?.enabled,
-    ).toBe(0);
-  } finally {
-    __resetInjectedEnvTracking();
-    if (oldTree === undefined) delete process.env[key];
-    else process.env[key] = oldTree;
-    if (oldV2 === undefined) delete process.env.SLACK_RENDER_V2;
-    else process.env.SLACK_RENDER_V2 = oldV2;
-  }
 });

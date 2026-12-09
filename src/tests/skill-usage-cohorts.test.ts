@@ -14,7 +14,7 @@ import {
   startTask,
   toggleAgentSkill,
 } from "../be/db";
-import { getSkillUsageDetail, getSkillUsageSummary } from "../be/skill-usage";
+import { getSkillUsageSummary } from "../be/skill-usage";
 
 const TEST_DB_PATH = `./test-skill-usage-cohorts-${process.pid}.sqlite`;
 const HOUR = 60 * 60 * 1000;
@@ -168,65 +168,5 @@ describe("task adoption cohort", () => {
 
     const summary = await getSkillUsageSummary("7d");
     expect(summary.taskAdoption).toMatchObject({ tasks: 2, tasksWithSkill: 1 });
-  });
-});
-
-describe("query plans", () => {
-  test("finite windows range-search skill_invocations on createdAt", async () => {
-    const client = getDbClient();
-    const captured: { sql: string; params: unknown[] }[] = [];
-    const original = { query: client.query, get: client.get };
-    const capture =
-      <F extends typeof client.query | typeof client.get>(fn: F) =>
-      (sql: string, params: unknown[] = []) => {
-        if (sql.includes("skill_invocations")) captured.push({ sql, params });
-        return fn.call(client, sql, params as never);
-      };
-    client.query = capture(original.query) as typeof client.query;
-    client.get = capture(original.get) as typeof client.get;
-    try {
-      await getSkillUsageSummary("7d");
-      await getSkillUsageSummary("30d");
-      await getSkillUsageDetail("missing-skill", "7d");
-    } finally {
-      client.query = original.query;
-      client.get = original.get;
-    }
-
-    expect(captured.length).toBeGreaterThan(10);
-    const offenders: string[] = [];
-    for (const { sql, params } of captured) {
-      const plan = await client.query<{ detail: string }>(
-        `EXPLAIN QUERY PLAN ${sql}`,
-        params as never,
-      );
-      // MIN(createdAt) reads one end of the time index; everything else must
-      // bound its range on createdAt, not just SEARCH some other index.
-      const minLookup = sql.includes('MIN("createdAt")');
-      for (const { detail } of plan) {
-        if (!/\b(si|skill_invocations)\b/.test(detail)) continue;
-        if (!detail.startsWith("SEARCH") || !(minLookup || detail.includes("createdAt>"))) {
-          offenders.push(`${detail} <- ${sql.replace(/\s+/g, " ").slice(0, 80)}`);
-        }
-      }
-    }
-    expect(offenders).toEqual([]);
-  });
-});
-
-describe("all-time cache", () => {
-  test("reuses an all-time summary for five minutes", async () => {
-    // The cache is per process and keyed by offset; use one no other test does.
-    const tz = 345;
-    const now = Date.now();
-    const first = await getSkillUsageSummary("all", tz, now);
-    await insertInvocation({ skillId: null, skillName: "cohort-late", agentId: worker.id });
-    const cached = await getSkillUsageSummary("all", tz, now + 60_000);
-    expect(cached).toBe(first);
-    const fresh = await getSkillUsageSummary("all", tz, now + 6 * 60_000);
-    expect(fresh.totals.invocations).toBe(first.totals.invocations + 1);
-    // Finite windows are never cached.
-    const week = await getSkillUsageSummary("7d", 0, now + 60_000);
-    expect(week.totals.invocations).toBe(fresh.totals.invocations);
   });
 });

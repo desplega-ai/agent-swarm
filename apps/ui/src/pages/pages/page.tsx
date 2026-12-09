@@ -169,6 +169,9 @@ export default function PagesListingPage() {
         headerName: "Title",
         flex: 2,
         minWidth: 220,
+        // Keep page slugs searchable in the grid quick filter even without a Slug column.
+        getQuickFilterText: (params) =>
+          [params.data?.title, params.data?.slug].filter(Boolean).join(" "),
         cellRenderer: (params: { value: string; data: PageListItem | undefined }) => {
           const page = params.data;
           if (!page) return null;
@@ -216,14 +219,6 @@ export default function PagesListingPage() {
         cellRenderer: (params: { value: PageAuthMode }) => {
           return <AuthBadge mode={params.value} />;
         },
-      },
-      {
-        field: "slug",
-        headerName: "Slug",
-        width: 160,
-        cellRenderer: (params: { value: string }) => (
-          <span className="font-mono text-xs text-muted-foreground">{params.value}</span>
-        ),
       },
       {
         field: "viewCount",
@@ -411,7 +406,7 @@ export default function PagesListingPage() {
           onSearchChange={(value) =>
             setParam("search", value, { replace: false, reset: ["pagesPage"] })
           }
-          searchPlaceholder="Search title, description, slug, or agent…"
+          searchPlaceholder="Search title, description, or agent…"
           hasActiveFilters={hasActiveFilters}
           onClear={clearFilters}
         >

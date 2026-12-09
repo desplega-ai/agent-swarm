@@ -1,0 +1,14 @@
+{
+  "kind": "skill",
+  "name": "user-roles",
+  "displayName": "User Roles",
+  "slug": "user-roles",
+  "title": "User Roles",
+  "description": "Use when someone asks about user roles, the default role, or a request refused for a missing permission. The lead can inspect roles and explain access.",
+  "version": "1.0.0",
+  "category": "skills",
+  "placeholders": [],
+  "runAllSeedersCandidate": true,
+  "systemDefault": true,
+  "tags": ["users", "roles", "permissions"]
+}

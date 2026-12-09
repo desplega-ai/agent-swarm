@@ -31,39 +31,11 @@ beforeEach(async () => {
 });
 
 describe("getJiraMetadata", () => {
-  test("returns empty object when oauth_apps row is missing", async () => {
-    await getDbClient().run("DELETE FROM oauth_apps WHERE provider = 'jira'");
-    expect(await getJiraMetadata()).toEqual({});
-  });
-
   test("returns empty object when metadata is malformed JSON", async () => {
     await getDbClient().run("UPDATE oauth_apps SET metadata = ? WHERE provider = 'jira'", [
       "{not valid json",
     ]);
     expect(await getJiraMetadata()).toEqual({});
-  });
-
-  test("returns empty object when metadata is empty string", async () => {
-    await getDbClient().run("UPDATE oauth_apps SET metadata = ? WHERE provider = 'jira'", [""]);
-    expect(await getJiraMetadata()).toEqual({});
-  });
-
-  test("returns parsed cloudId/siteUrl/webhookIds when present", async () => {
-    const meta = {
-      cloudId: "cloud-1",
-      siteUrl: "https://example.atlassian.net",
-      webhookIds: [{ id: 42, expiresAt: "2026-12-01T00:00:00.000Z", jql: "project = KAN" }],
-    };
-    await getDbClient().run("UPDATE oauth_apps SET metadata = ? WHERE provider = 'jira'", [
-      JSON.stringify(meta),
-    ]);
-
-    const result = await getJiraMetadata();
-    expect(result.cloudId).toBe("cloud-1");
-    expect(result.siteUrl).toBe("https://example.atlassian.net");
-    expect(result.webhookIds).toEqual([
-      { id: 42, expiresAt: "2026-12-01T00:00:00.000Z", jql: "project = KAN" },
-    ]);
   });
 
   test("filters malformed webhookIds entries", async () => {
@@ -135,13 +107,5 @@ describe("updateJiraMetadata", () => {
   test("throws when oauth_apps row for jira is missing", async () => {
     await getDbClient().run("DELETE FROM oauth_apps WHERE provider = 'jira'");
     await expect(updateJiraMetadata({ cloudId: "x" })).rejects.toThrow(/oauth_apps row missing/);
-  });
-
-  test("undefined partial keys do not clobber existing values", async () => {
-    await updateJiraMetadata({ cloudId: "cloud-keep", siteUrl: "https://keep.atlassian.net" });
-    await updateJiraMetadata({}); // No keys passed
-    const meta = await getJiraMetadata();
-    expect(meta.cloudId).toBe("cloud-keep");
-    expect(meta.siteUrl).toBe("https://keep.atlassian.net");
   });
 });

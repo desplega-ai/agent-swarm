@@ -114,7 +114,7 @@ export function median(values: number[]): number {
   return sorted[Math.floor(sorted.length / 2)] as number;
 }
 
-export function trimmedMean(values: number[], trim = TRIM): number {
+function trimmedMean(values: number[], trim = TRIM): number {
   const sorted = [...values].sort((a, b) => a - b);
   const cut = Math.floor(sorted.length * trim);
   const kept = sorted.slice(cut, sorted.length - cut);

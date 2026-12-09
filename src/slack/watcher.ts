@@ -631,7 +631,7 @@ export async function processPendingSlackRelays(now = Date.now()): Promise<void>
   }
 }
 
-export const DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS = 10_000;
+const DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS = 10_000;
 
 /**
  * Under render v2 the full reconcile runs on every Nth tick. Task events render
@@ -640,10 +640,10 @@ export const DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS = 10_000;
  * shortcut: fixed multiple, not configurable; add a knob if a deployment needs
  * faster recovery of missed events.
  */
-export const SLACK_RENDER_RECONCILE_EVERY_TICKS = 3;
+const SLACK_RENDER_RECONCILE_EVERY_TICKS = 3;
 
 /** True on the first tick and then once per SLACK_RENDER_RECONCILE_EVERY_TICKS ticks. */
-export function shouldReconcileSlackRender(tickCount: number): boolean {
+function shouldReconcileSlackRender(tickCount: number): boolean {
   return tickCount % SLACK_RENDER_RECONCILE_EVERY_TICKS === 0;
 }
 
@@ -652,7 +652,7 @@ export function shouldReconcileSlackRender(tickCount: number): boolean {
  * Under render v2 every third tick is the full reconcile; task events render
  * their own thread in between, so the reconcile is the safety net, not the cadence.
  */
-export function slackTaskWatcherIntervalMs(): number {
+function slackTaskWatcherIntervalMs(): number {
   const raw = process.env.SLACK_TASK_WATCHER_INTERVAL_MS?.trim();
   const parsed = raw ? Number(raw) : Number.NaN;
   return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_SLACK_TASK_WATCHER_INTERVAL_MS;

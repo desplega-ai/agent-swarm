@@ -60,12 +60,17 @@ export async function handleRealtimeTicket(
   );
   if (!auth) return true;
   const principal = (await requestPrincipal(req, undefined))!;
-  const allowed = (verb: "comb.presence" | "session.presence" | "app.use") =>
+  const allowed = (verb: "comb.presence" | "session.presence" | "app.use" | "app.read") =>
     can({ principal, verb, resource: { kind: "none" }, source: "http" }).allow;
-  if (!allowed("comb.presence") && !allowed("session.presence") && !allowed("app.use")) {
+  if (
+    !allowed("comb.presence") &&
+    !allowed("session.presence") &&
+    !allowed("app.use") &&
+    !allowed("app.read")
+  ) {
     jsonError(
       res,
-      "Presence requires the comb.presence, session.presence or app.use permission",
+      "Presence requires the comb.presence, session.presence, app.use or app.read permission",
       403,
     );
     return true;

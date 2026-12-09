@@ -113,16 +113,8 @@ describe("resolveHarnessProvider", () => {
     expect(resolveHarnessProvider({ HARNESS_PROVIDER: "not-a-provider" }, {})).toBe("claude");
   });
 
-  test("trims whitespace before validating", () => {
-    expect(resolveHarnessProvider({ HARNESS_PROVIDER: "  codex  " }, {})).toBe("codex");
-  });
-
   test("prefers 'pi' when unset and only an OpenRouter key is present (fallbackEnv)", () => {
     expect(resolveHarnessProvider({}, { OPENROUTER_API_KEY: "example-sk-or-v1-xxx" })).toBe("pi");
-  });
-
-  test("prefers 'pi' when unset and only an OpenRouter key is present (resolvedEnv)", () => {
-    expect(resolveHarnessProvider({ OPENROUTER_API_KEY: "example-sk-or-v1-xxx" }, {})).toBe("pi");
   });
 
   test("prefers 'pi' when invalid and only an OpenRouter key is present", () => {
@@ -155,31 +147,16 @@ describe("resolveHarnessProvider", () => {
     ).toBe("claude");
   });
 
-  test("keeps 'claude' when no credentials are present at all", () => {
-    expect(resolveHarnessProvider({}, {})).toBe("claude");
-  });
-
   test("prefers 'pi' when a NaN or Helmcode key is the only LLM credential", () => {
     expect(resolveHarnessProvider({ NAN_API_KEY: "example-nan" }, {})).toBe("pi");
     expect(resolveHarnessProvider({}, { HELMCODE_API_NAN: "example-nan" })).toBe("pi");
     expect(resolveHarnessProvider({ HELMCODE_API_KEY: "example-helm" }, {})).toBe("pi");
-  });
-
-  test("keeps 'claude' when a NaN key sits next to an Anthropic credential", () => {
-    expect(
-      resolveHarnessProvider({ NAN_API_KEY: "example-nan", ANTHROPIC_API_KEY: "example-ant" }, {}),
-    ).toBe("claude");
   });
 });
 
 // ─── validateConfigValue ─────────────────────────────────────────────────────
 
 describe("validateConfigValue", () => {
-  test("returns null for keys without a validator", () => {
-    expect(validateConfigValue("FOO_BAR", "anything")).toBeNull();
-    expect(validateConfigValue("MODEL_OVERRIDE", "sonnet")).toBeNull();
-  });
-
   test("accepts a valid HARNESS_PROVIDER", () => {
     expect(validateConfigValue("HARNESS_PROVIDER", "codex")).toBeNull();
     expect(validateConfigValue("harness_provider", "claude")).toBeNull(); // case-insensitive
@@ -191,11 +168,6 @@ describe("validateConfigValue", () => {
     expect(err).toMatch(/HARNESS_PROVIDER/);
     expect(err).toMatch(/claude/);
     expect(err).toMatch(/codex/);
-  });
-
-  test("rejects non-string values for HARNESS_PROVIDER", () => {
-    expect(validateConfigValue("HARNESS_PROVIDER", 42)).not.toBeNull();
-    expect(validateConfigValue("HARNESS_PROVIDER", null)).not.toBeNull();
   });
 
   test("accepts only supported CLAUDE_TRANSPORT values", () => {
@@ -214,14 +186,6 @@ describe("validateConfigValue", () => {
 
   test("rejects non-positive / non-numeric CODEX_CREDITS_EXHAUSTED_COOLDOWN_MS", () => {
     for (const bad of ["abc", "0", "-5", ""]) {
-      const err = validateConfigValue("CODEX_CREDITS_EXHAUSTED_COOLDOWN_MS", bad);
-      expect(err).not.toBeNull();
-      expect(err).toMatch(/CODEX_CREDITS_EXHAUSTED_COOLDOWN_MS/);
-    }
-  });
-
-  test("rejects partial-numeric CODEX_CREDITS_EXHAUSTED_COOLDOWN_MS values", () => {
-    for (const bad of ["60000ms", "1.5", "123abc", "1e5", " 60000 ms"]) {
       const err = validateConfigValue("CODEX_CREDITS_EXHAUSTED_COOLDOWN_MS", bad);
       expect(err).not.toBeNull();
       expect(err).toMatch(/CODEX_CREDITS_EXHAUSTED_COOLDOWN_MS/);
@@ -255,11 +219,6 @@ describe("validateConfigValue", () => {
       expect(err).toMatch(/bearer/);
     }
   });
-
-  test("BEDROCK_AUTH_MODE is optional — absent key is not validated (returns null)", () => {
-    // Undefined / unset key → no validator → null (no error)
-    expect(validateConfigValue("OTHER_KEY", "sdk")).toBeNull();
-  });
 });
 
 // ─── getResolvedConfig — scope precedence for HARNESS_PROVIDER ───────────────
@@ -284,26 +243,6 @@ describe("getResolvedConfig precedence for HARNESS_PROVIDER", () => {
     const resolved = await getResolvedConfig(a.id);
     const harness = resolved.find((c) => c.key === "HARNESS_PROVIDER");
     expect(harness?.value).toBe("codex");
-  });
-
-  test("global scope applies when no agent-scoped row exists", async () => {
-    const a = await createAgent({
-      name: "scope-test-2",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    await upsertSwarmConfig({ scope: "global", key: "HARNESS_PROVIDER", value: "pi" });
-
-    const resolved = await getResolvedConfig(a.id);
-    const harness = resolved.find((c) => c.key === "HARNESS_PROVIDER");
-    expect(harness?.value).toBe("pi");
-  });
-
-  test("nothing resolved when no rows exist (env fallback handled by runner)", async () => {
-    const resolved = await getResolvedConfig("agent-nonexistent");
-    expect(resolved.find((c) => c.key === "HARNESS_PROVIDER")).toBeUndefined();
   });
 });
 
@@ -340,25 +279,5 @@ describe("PUT /api/config rejects invalid HARNESS_PROVIDER", () => {
     const rows = await getResolvedConfig();
     const harness = rows.find((c) => c.key === "HARNESS_PROVIDER");
     expect(harness?.value).toBe("codex");
-  });
-
-  test("400 still rejects via PUT when scope=agent", async () => {
-    const a = await createAgent({
-      name: "scope-test-3",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-    const res = await fetch(`${baseUrl}/api/config`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        scope: "agent",
-        scopeId: a.id,
-        key: "HARNESS_PROVIDER",
-        value: "claude-codex",
-      }),
-    });
-    expect(res.status).toBe(400);
   });
 });

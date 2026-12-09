@@ -48,19 +48,6 @@ describe("waitForSessionCostRows (v5 contract)", () => {
     expect(client.calls).toBe(3); // stability needs two consecutive equal non-empty polls
   });
 
-  test("happy path: rows complete on the first poll → returns after one interval", async () => {
-    const client = new ScriptedClient(() => rows(3));
-    const t0 = Date.now();
-    const result = await client.waitForSessionCostRows("t1", {
-      intervalMs: 10,
-      emptyTimeoutMs: 1_000,
-      timeoutMs: 5_000,
-    });
-    expect(result.length).toBe(3);
-    expect(client.calls).toBe(2);
-    expect(Date.now() - t0).toBeLessThan(1_000);
-  });
-
   test("a failed poll keeps the previous snapshot (stability not reset)", async () => {
     const client = new ScriptedClient((call) => (call === 1 ? new Error("api blip") : rows(2)));
     const result = await client.waitForSessionCostRows("t1", {

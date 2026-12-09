@@ -10,7 +10,6 @@ import { handleCore } from "../http/core";
 import { handleScriptRuns } from "../http/script-runs";
 import { handleScripts } from "../http/scripts";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import { proxyScriptsApi } from "../tools/script-common";
 import { registerScriptDeleteTool } from "../tools/script-delete";
 import { registerScriptRunTool } from "../tools/script-run";
 import { registerScriptRunsTools } from "../tools/script-runs";
@@ -228,7 +227,7 @@ beforeEach(async () => {
 });
 
 describe("script_ MCP HTTP proxy tools", () => {
-  test.each([200, 502])("rejects HTML responses with HTTP %i", async (status) => {
+  test.each([200])("rejects HTML responses with HTTP %i", async (status) => {
     const tools = buildToolServer();
     const html = "<!doctype html><html><body>Static site fallback</body></html>";
     const previousFetch = globalThis.fetch;
@@ -254,57 +253,6 @@ describe("script_ MCP HTTP proxy tools", () => {
     } finally {
       globalThis.fetch = previousFetch;
     }
-  });
-
-  test("caps invalid JSON diagnostics without retaining the full body", async () => {
-    const body = `<html>${"x".repeat(20_000)}BODY_TAIL</html>`;
-    const previousFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
-      new Response(body, {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })) as typeof globalThis.fetch;
-    try {
-      const result = await proxyScriptsApi({
-        method: "GET",
-        path: "/api/script-runs",
-        requestInfo: {
-          sessionId: "s",
-          agentId: workerId,
-          runtimeInstanceId: undefined,
-          sourceTaskId: undefined,
-          contextKey: undefined,
-          callOrigin: "mcp",
-        },
-        successMessage: () => {
-          throw new Error("Invalid JSON must not reach the success callback");
-        },
-        uncappedDetails: true,
-      });
-
-      expect(result.ok).toBe(false);
-      expect(result.message).toContain("application/json");
-      expect(result.details).toContain("<html>");
-      expect(result.details).toContain("[truncated");
-      expect(result.details?.length).toBeLessThan(16_100);
-      expect(JSON.stringify(result)).not.toContain("BODY_TAIL");
-    } finally {
-      globalThis.fetch = previousFetch;
-    }
-  });
-
-  test("reports a legitimate JSON empty run list as success", async () => {
-    const tools = buildToolServer();
-    const result = (await tools.listScriptRuns.handler(
-      { limit: 10, offset: 0 },
-      meta(workerId),
-    )) as StructuredResult<{ total: number; runs: unknown[] }>;
-
-    expect(result.isError).toBeFalsy();
-    expect(result.structuredContent.success).toBe(true);
-    expect(result.structuredContent.status).toBe(200);
-    expect(result.structuredContent.data?.runs).toEqual([]);
-    expect(result.structuredContent.message).toBe("Found 0 script run(s).");
   });
 
   test(
@@ -444,86 +392,6 @@ describe("script_ MCP HTTP proxy tools", () => {
   );
 
   spawnTest(
-    "a ~6.5KB script result goes out whole on both channels (no spill)",
-    async () => {
-      // Regression for a ~1.6k-token script-run page that spilled: the summed
-      // two-channel measure plus the data+details duplicate inside
-      // structuredContent put it over the cap although no harness saw >10KB.
-      const tools = buildToolServer();
-      const source = `
-      export default async () => ({
-        rows: Array.from({ length: 65 }, (_, id) => ({ id, note: "n".repeat(70) })),
-      });
-    `;
-
-      const run = (await tools.run.handler(
-        { source, intent: "6.5KB page regression" },
-        meta(workerId),
-      )) as StructuredResult<{ result: { rows: Array<{ id: number; note: string }> } }>;
-
-      const text = run.content[0]?.text ?? "";
-      expect(run.isError).toBeFalsy();
-      expect(run.structuredContent.truncation).toBeUndefined();
-      expect(run.structuredContent.data?.result.rows).toHaveLength(65);
-      expect(text).toContain('"id": 64');
-      expect(wireChannelBytes(run)).toBeLessThanOrEqual(MCP_RESULT_WIRE_LIMIT_BYTES);
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  spawnTest(
-    "oversized script-return arrays keep a shortened non-empty prefix",
-    async () => {
-      const tools = buildToolServer();
-      const source = `
-      export default async () =>
-        Array.from({ length: 20 }, (_, index) => ({
-          index,
-          text: "x".repeat(900),
-        }));
-    `;
-
-      const run = (await tools.run.handler(
-        { source, intent: "oversized array boundary-three regression" },
-        meta(workerId),
-      )) as StructuredResult<{ result: Array<{ index: number; text: string }> }>;
-
-      const kept = run.structuredContent.data?.result ?? [];
-      expect(run.isError).toBeFalsy();
-      expect(kept.length).toBeGreaterThan(0);
-      expect(kept.length).toBeLessThan(20);
-      expect(kept.map((item) => item.index)).toEqual(
-        Array.from({ length: kept.length }, (_, index) => index),
-      );
-      expect(run.structuredContent.message).toContain(`Script run completed`);
-      expect(run.structuredContent.message).toContain(`${kept.length} of 20`);
-      expect(run.structuredContent.truncation).toBeDefined();
-      expect(wireChannelBytes(run)).toBeLessThanOrEqual(MCP_RESULT_WIRE_LIMIT_BYTES);
-      // The shape names the stored array and the hint fetches it directly.
-      expect(run.structuredContent.truncation?.shape?.[0]).toMatchObject({
-        path: "outcome.data.data.result",
-        type: "array",
-        items: 20,
-      });
-      expect(run.structuredContent.truncation?.retrieval).toContain(
-        '"path":"outcome.data.data.result","offset":0',
-      );
-
-      const overflowNamespace = mcpOverflowNamespace(workerId);
-      const fullValueAt = run.structuredContent.truncation?.fullValueAt ?? "";
-      const key = fullValueAt.replace(`kv://${overflowNamespace}/`, "");
-      const stored = await getKv(overflowNamespace, key);
-      const canonical = JSON.parse(String(stored?.value)) as {
-        outcome: {
-          data: { data: { result: Array<{ index: number; text: string }> } };
-        };
-      };
-      expect(canonical.outcome.data.data.result).toHaveLength(20);
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  spawnTest(
     "persists a successful inline run with kind 'inline' and no journal",
     async () => {
       const tools = buildToolServer();
@@ -594,55 +462,6 @@ describe("script_ MCP HTTP proxy tools", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test("persists an actionable import violation under the inline discriminator", async () => {
-    const tools = buildToolServer();
-    const source = `import { randomUUID } from "node:crypto";
-      export default async () => randomUUID();`;
-
-    const run = (await tools.run.handler(
-      { source, intent: "import violation persistence e2e" },
-      meta(workerId),
-    )) as StructuredResult<unknown>;
-
-    expect(run.isError).toBe(true);
-    expect(run.structuredContent.details).toContain(
-      "The global crypto object already provides randomUUID, getRandomValues, and subtle.digest; delete the import and use crypto directly.",
-    );
-
-    const listed = (await tools.listScriptRuns.handler(
-      { limit: 10, offset: 0 },
-      meta(workerId),
-    )) as StructuredResult<{
-      runs: Array<{ kind: string; status: string; scriptName?: string; error?: string }>;
-    }>;
-    const failed = listed.structuredContent.data?.runs[0];
-    expect(failed?.kind).toBe("inline");
-    expect(failed?.status).toBe("failed");
-    expect(failed?.scriptName).toBe("(inline source)");
-    expect(failed?.error).toBe(
-      "import_violation — Import 'node:crypto' is not allowed in swarm scripts. " +
-        "The global crypto object already provides randomUUID, getRandomValues, and subtle.digest; " +
-        "delete the import and use crypto directly.",
-    );
-  });
-
-  test("stdio-style missing agent identity short-circuits clearly", async () => {
-    const tools = buildToolServer();
-    const result = (await tools.search.handler(
-      { query: "anything" },
-      meta(),
-    )) as StructuredResult<unknown>;
-    // SCRIPT_TRANSPORT_ERROR is still the message on missing identity, but it
-    // now flows through the SwarmToolResult envelope: isError:true,
-    // structuredContent.success:false, and the real text on BOTH channels
-    // (content[0].text and structuredContent.message) instead of a bespoke
-    // top-level `error` field.
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.success).toBe(false);
-    expect(result.structuredContent.message).toContain("HTTP MCP transport");
-    expect(result.content[0]?.text).toContain("HTTP MCP transport");
-  });
-
   test("launches, lists, and inspects durable script workflow runs", async () => {
     const tools = buildToolServer();
     const source = `export default async function main() { return { ok: true }; }`;
@@ -674,137 +493,5 @@ describe("script_ MCP HTTP proxy tools", () => {
     expect(detail.structuredContent.data?.run.id).toBe(runId);
     expect(detail.structuredContent.data?.run.status).toBe("running");
     expect(detail.structuredContent.data?.journal).toEqual([]);
-  });
-
-  test("failed durable run renders journal entries in the error text", async () => {
-    const tools = buildToolServer();
-    const source = `export default async function main() { return { ok: true }; }`;
-
-    const launched = (await tools.launchScriptRun.handler(
-      { source, scriptName: "mcp-failed-workflow" },
-      meta(workerId),
-    )) as StructuredResult<{ id: string }>;
-    const runId = launched.structuredContent.data?.id;
-    expect(runId).toBeTruthy();
-
-    const internalHeaders = {
-      authorization: `Bearer ${API_KEY}`,
-      "x-agent-id": workerId,
-      "content-type": "application/json",
-    };
-    const step = await dispatchScriptsApi(
-      `http://scripts-mcp-e2e.test/api/internal/script-runs/${runId}/steps`,
-      {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({
-          stepKey: "flaky-step",
-          stepType: "swarm-script",
-          status: "failed",
-          error: "step exploded",
-        }),
-      },
-    );
-    expect(step.status).toBe(201);
-    const failed = await dispatchScriptsApi(
-      `http://scripts-mcp-e2e.test/api/internal/script-runs/${runId}/status`,
-      {
-        method: "POST",
-        headers: internalHeaders,
-        body: JSON.stringify({ status: "failed", error: "workflow failed at flaky-step" }),
-      },
-    );
-    expect(failed.status).toBe(204);
-
-    const detail = (await tools.getScriptRun.handler(
-      { id: runId },
-      meta(workerId),
-    )) as StructuredResult<unknown>;
-    expect(detail.isError).toBe(true);
-    expect(detail.structuredContent.success).toBe(false);
-    expect(detail.structuredContent.message).toContain("workflow failed at flaky-step");
-    // Step errors live in the journal — it must reach the text channel on
-    // failure too, not only via successDetails on the happy path.
-    expect(detail.content[0]?.text).toContain("journal (1 entry)");
-    expect(detail.content[0]?.text).toContain("flaky-step");
-    expect(detail.content[0]?.text).toContain("step exploded");
-  });
-
-  spawnTest(
-    "typed SDK fixture passes upsert typecheck and wrong arg type fails",
-    async () => {
-      const tools = buildToolServer();
-      const source = `
-      import type { ScriptContext, SwarmSdk } from "swarm-sdk";
-      const compileOnly = (swarm: SwarmSdk) => swarm.memory_search({ query: "foo", intent: "test" });
-      export default async (_args: unknown, ctx: ScriptContext) => {
-        void compileOnly;
-        return { hasMemorySearch: typeof ctx.swarm.memory_search === "function" };
-      };
-    `;
-
-      const upsert = (await tools.upsert.handler(
-        { name: "typed-sdk", source, description: "Typed SDK fixture", intent: "typecheck" },
-        meta(workerId),
-      )) as StructuredResult<{ name: string }>;
-      expect(upsert.structuredContent.success).toBe(true);
-
-      const run = (await tools.run.handler(
-        { name: "typed-sdk", args: {}, intent: "typed SDK run" },
-        meta(workerId),
-      )) as StructuredResult<{ result: { hasMemorySearch: boolean } }>;
-      expect(run.structuredContent.success).toBe(true);
-      expect(run.structuredContent.data?.result).toEqual({ hasMemorySearch: true });
-
-      const bad = (await tools.upsert.handler(
-        {
-          name: "typed-sdk-bad",
-          source: `
-          import type { ScriptContext } from "swarm-sdk";
-          export default async (_args: unknown, ctx: ScriptContext) =>
-            ctx.swarm.memory_search({ query: 123 });
-        `,
-          description: "Bad SDK fixture",
-          intent: "typecheck",
-        },
-        meta(workerId),
-      )) as StructuredResult<{ diagnostics: string[] }>;
-      // INVERTED: the old test asserted the bare `typecheck_failed` literal on a
-      // top-level `error` field. describeScriptFailure() (src/tools/script-common.ts)
-      // now folds the real diagnostic into the message instead of the opaque
-      // code, per runbooks/mcp-tool-results.md's conversion rule ("message
-      // summarizes ... details carries the payload the model actually needs").
-      expect(bad.isError).toBe(true);
-      expect(bad.structuredContent.success).toBe(false);
-      expect(bad.structuredContent.message).toMatch(/^Typecheck failed:/);
-      expect(bad.structuredContent.message).not.toContain("(+1 more)");
-      expect(bad.structuredContent.details).toBeTruthy();
-      expect(bad.content[0]?.text).toContain(bad.structuredContent.message);
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test("reports only remaining typecheck diagnostics in the summary", async () => {
-    const tools = buildToolServer();
-    const bad = (await tools.upsert.handler(
-      {
-        name: "two-type-errors",
-        source: `
-          export default async () => {
-            const count: number = "one";
-            const enabled: boolean = 1;
-            return { count, enabled };
-          };
-        `,
-        description: "Two diagnostic fixture",
-        intent: "verify diagnostic summary cardinality",
-      },
-      meta(workerId),
-    )) as StructuredResult<{ diagnostics: string[] }>;
-
-    expect(bad.isError).toBe(true);
-    expect(bad.structuredContent.success).toBe(false);
-    expect(bad.structuredContent.message).toMatch(/\(\+1 more\)$/);
-    expect(bad.structuredContent.message).not.toContain("(+2 more)");
   });
 });

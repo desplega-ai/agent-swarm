@@ -180,10 +180,7 @@ export function getPathSegments(url: string): string[] {
  * terminated early, so this path proves the response did not complete — not
  * that the client was the actor.
  */
-export function abortedStatusCodeAttribute(
-  headersSent: boolean,
-  statusCode: number,
-): number | undefined {
+function abortedStatusCodeAttribute(headersSent: boolean, statusCode: number): number | undefined {
   return headersSent ? statusCode : undefined;
 }
 
@@ -191,7 +188,7 @@ export function abortedStatusCodeAttribute(
  * Minimal `ServerResponse` surface `wireHttpSpanLifecycle` needs — narrowed so
  * tests can pass a plain mock instead of a real Node response.
  */
-export interface SpanLifecycleResponse {
+interface SpanLifecycleResponse {
   readonly headersSent: boolean;
   on(event: "finish" | "error" | "close", listener: (err?: Error) => void): unknown;
 }

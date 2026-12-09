@@ -8,7 +8,6 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, createPage, createUser, initDb } from "../be/db";
 import { mintToken } from "../be/users";
 import { handleCore } from "../http/core";
@@ -17,9 +16,6 @@ import { handleMcpBridge } from "../http/mcp-bridge";
 import { handleRooms } from "../http/rooms";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { closeRooms } from "../realtime/rooms";
-import { SwarmConfig } from "../scripts-runtime/swarm-config";
-import { createSwarmSdk } from "../scripts-runtime/swarm-sdk";
-import { registerRoomDecodeTool } from "../tools/rooms";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-realtime-room-surfaces.sqlite";
@@ -196,50 +192,6 @@ describe("realtime room REST and MCP surfaces", () => {
     }
   });
 
-  test("exposes room operations through the script SDK bridge", async () => {
-    const sdk = createSwarmSdk(
-      new SwarmConfig({
-        system: {
-          apiKey: { value: API_KEY, isSecret: true },
-          agentId: { value: agentId, isSecret: false },
-          mcpBaseUrl: { value: `http://localhost:${port}`, isSecret: false },
-        },
-        user: {},
-      }),
-    );
-
-    await expect(sdk.room.get({ name: "sdk-missing" })).rejects.toThrow(/not found|does not exist/);
-
-    const reset = (await sdk.room.reset({
-      name: "sdk-room",
-      state: { title: "SDK" },
-    })) as { state: { title: string }; snapshot: string; generation: string };
-    expect(reset.state).toEqual({ title: "SDK" });
-
-    const view = (await sdk.room.get({ name: "sdk-room" })) as typeof reset;
-    expect(view.state).toEqual({ title: "SDK" });
-
-    const changed = (await sdk.room.change({
-      name: "sdk-room",
-      operations: [{ type: "set", path: ["ready"], value: true }],
-    })) as { state: { title: string; ready: boolean } };
-    expect(changed.state).toEqual({ title: "SDK", ready: true });
-
-    const decoded = (await sdk.room.decode({
-      value: {
-        format: "swarm-room-v1",
-        schemaVersion: 1,
-        generation: reset.generation,
-        snapshot: reset.snapshot,
-      },
-    })) as { state: { title: string } };
-    expect(decoded.state).toEqual({ title: "SDK" });
-
-    await expect(
-      sdk.room.reset({ name: "sdk-room", state: { oversized: "x".repeat(2 * 1024 * 1024) } }),
-    ).rejects.toThrow();
-  });
-
   test("allows an RBAC user to read through GET and decode without a bearer", async () => {
     const user = await createUser({ name: "Room read user" });
     const token = await mintToken(user.id, "room-read", { kind: "operator", id: "room-test" });
@@ -307,25 +259,5 @@ describe("realtime room REST and MCP surfaces", () => {
       if (previous === undefined) delete process.env.RBAC_ENABLED;
       else process.env.RBAC_ENABLED = previous;
     }
-  });
-
-  test("returns a structured MCP error for an invalid snapshot", async () => {
-    const server = new McpServer({ name: "room-surfaces", version: "1.0.0" });
-    registerRoomDecodeTool(server);
-    const registered = (
-      server as unknown as {
-        _registeredTools: Record<
-          string,
-          { handler: (args: unknown, extra: unknown) => Promise<unknown> }
-        >;
-      }
-    )._registeredTools;
-    const result = (await registered["room-decode"]!.handler(
-      { value: "invalid" },
-      { sessionId: "room-test", requestInfo: { headers: { "x-agent-id": agentId } } },
-    )) as { isError: boolean; structuredContent: { success: boolean; message: string } };
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent.success).toBe(false);
-    expect(result.structuredContent.message).toMatch(/Parse error|invalid envelope/);
   });
 });

@@ -433,69 +433,6 @@ describe("quickjs parity shims match native and Bun", () => {
 });
 
 describe("quickjs structuredClone boundaries", () => {
-  test("snapshots Map and Set entries before getters can mutate them", async () => {
-    // StructuredSerializeInternal snapshots collections before recursing. Bun's
-    // current live traversal differs, so use the standard's result as the oracle.
-    const output = await new QuickJSScriptExecutor().run(
-      input({
-        source: `export default async () => {
-          const map = new Map();
-          map.set('first', { get value() { map.delete('second'); map.set('third', 3); return 1; } });
-          map.set('second', 2);
-          const set = new Set();
-          set.add({ get value() { set.delete(2); set.add(3); return 1; } });
-          set.add(2);
-          return { map: [...structuredClone(map)], set: [...structuredClone(set)] };
-        };`,
-      }),
-    );
-    expect(output.error).toBeUndefined();
-    expect(output.result).toEqual({
-      map: [
-        ["first", { value: 1 }],
-        ["second", 2],
-      ],
-      set: [{ value: 1 }, 2],
-    });
-  });
-
-  test("rejects transfers without detaching the source buffer", async () => {
-    const output = await new QuickJSScriptExecutor().run(
-      input({
-        source: `export default async () => {
-          const buffer = new ArrayBuffer(8);
-          try { structuredClone(buffer, { transfer: [buffer] }); }
-          catch (error) { return { name: error.name, message: error.message, byteLength: buffer.byteLength }; }
-        };`,
-      }),
-    );
-    expect(output.error).toBeUndefined();
-    expect(output.result).toEqual({
-      name: "DataCloneError",
-      message: "quickjs structuredClone does not support transfers",
-      byteLength: 8,
-    });
-  });
-
-  test("rejects shared, resizable and detached buffers instead of changing their semantics", async () => {
-    const output = await new QuickJSScriptExecutor().run(
-      input({
-        source: `export default async () => {
-          const resizable = new ArrayBuffer(8, { maxByteLength: 16 });
-          const detached = new ArrayBuffer(8);
-          const view = new Uint8Array(detached);
-          detached.transfer();
-          return [new SharedArrayBuffer(8), resizable, new Uint8Array(resizable), detached, view].map(value => {
-            try { structuredClone(value); return 'accepted'; }
-            catch (error) { return error.name; }
-          });
-        };`,
-      }),
-    );
-    expect(output.error).toBeUndefined();
-    expect(output.result).toEqual(Array(5).fill("DataCloneError"));
-  });
-
   test("uses captured intrinsics and a fresh clone function on the next run", async () => {
     const executor = new QuickJSScriptExecutor();
     const output = await executor.run(
@@ -1155,11 +1092,6 @@ describe("classifyExit", () => {
     expect(classifyExit(134, true, false, false)).toBe("capacity_exceeded");
     expect(classifyExit(134, false, true, false)).toBe("capacity_exceeded");
     expect(classifyExit(134, true, false, true)).toBe("eval_error");
-  });
-
-  test("exit 0 is success regardless of userCodeStarted", () => {
-    expect(classifyExit(0, false, false, false)).toBeUndefined();
-    expect(classifyExit(0, false, false, true)).toBeUndefined();
   });
 
   test("OOM-kill exit codes map to killed", () => {

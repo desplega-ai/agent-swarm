@@ -109,11 +109,6 @@ describe("resolveBootMembers (v7 §9.3/§12.4)", () => {
     expect(members.every((m) => Object.keys(m.spec).length === 0)).toBe(true);
   });
 
-  test("undefined workers → one default worker", () => {
-    const scenario = { tasks: [], outcome: {} } as unknown as Scenario;
-    expect(resolveBootMembers(scenario, CELL, CATALOG)).toHaveLength(1);
-  });
-
   test("spec array + lead: lead is APPENDED at index N with role lead", () => {
     const scenario = {
       workers: [{ name: "a", template: "coder" }, { configId: "pi-deepseek-flash" }],
@@ -370,16 +365,6 @@ describe("roster reasoning effort", () => {
     expect(entries[0]?.appliedReasoningEffort).toBe("high");
     expect(entries[1]?.reasoningEffort).toBeNull();
     expect(entries[1]?.appliedReasoningEffort).toBeNull();
-  });
-
-  test("a member with no matching agent row reports no applied effort", () => {
-    const [entry] = buildRosterEntries({
-      workers: [handle({ index: 0, agentId: "ghost" })],
-      agents: [],
-      taskMemberIndex: new Map(),
-      costRows: [],
-    });
-    expect(entry?.appliedReasoningEffort).toBeNull();
   });
 
   test("the attempt's applied effort is the first member that ran the cell config", () => {

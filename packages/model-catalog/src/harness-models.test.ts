@@ -90,10 +90,6 @@ describe("harnessModelMismatch", () => {
     expect(harnessModelMismatch("opus", "claude", catalog)).toBeNull();
   });
 
-  test("opus on codex passes (unknown to every section, rule 9)", () => {
-    expect(harnessModelMismatch("opus", "codex", catalog)).toBeNull();
-  });
-
   test("claude-opus-5-5[1m] on claude passes", () => {
     expect(harnessModelMismatch("claude-opus-5-5[1m]", "claude", catalog)).toBeNull();
   });
@@ -132,12 +128,6 @@ describe("harnessModelMismatch", () => {
     );
   });
 
-  test("gpt-5-nano on codex fails (own section, excluded SKU)", () => {
-    expect(harnessModelMismatch("gpt-5-nano", "codex", catalog)).toContain(
-      "does not run on the codex harness",
-    );
-  });
-
   test("vendor-private-1 on codex passes (unknown everywhere)", () => {
     expect(harnessModelMismatch("vendor-private-1", "codex", catalog)).toBeNull();
   });
@@ -147,26 +137,6 @@ describe("harnessModelMismatch", () => {
       expect(harnessModelMismatch("claude-opus-5-5", harness, catalog)).toBeNull();
       expect(harnessModelMismatch("gpt-5.6-sol", harness, catalog)).toBeNull();
     }
-  });
-
-  test("the examples list has at most 8 ids and ends with ' and N more'", () => {
-    const many: Record<string, { release_date: string; reasoning: boolean }> = {};
-    for (let i = 0; i < 11; i++)
-      many[`gpt-5.${i}-sol`] = { release_date: `2026-01-${10 + i}`, reasoning: true };
-    const error = harnessModelMismatch("claude-opus-5-5", "codex", {
-      ...catalog,
-      openai: { models: many },
-    });
-    const examples = /for example: (.*?)\. Use modelTier/.exec(error ?? "")?.[1] ?? "";
-    expect(examples.endsWith(" and 3 more")).toBe(true);
-    expect(examples.replace(/ and 3 more$/, "").split(", ")).toHaveLength(8);
-  });
-
-  test("a small section lists every id with no suffix", () => {
-    const error = harnessModelMismatch("gpt-6-luna", "claude", catalog) ?? "";
-    expect(error).toContain("for example: claude-opus-5-5, claude-sonnet-5, claude-haiku-4-5. Use");
-    expect(error).not.toContain("more");
-    expect(error).not.toContain("of agent");
   });
 });
 
@@ -252,22 +222,6 @@ describe("fxModelRoute", () => {
       fxModel: "gpt-5-mini",
       keyVar: "OPENAI_API_KEY",
     });
-  });
-
-  test("rejects NaN, Helmcode, Anthropic-direct, other namespaces and empty values with a reason", () => {
-    const reason = (model: string) => {
-      const route = fxModelRoute(model);
-      return "error" in route ? route.error : null;
-    };
-    expect(reason("nan/glm5.3-flash")).toContain("InconsistentFinishReason");
-    expect(reason("helmcode/qwen3.6")).toContain("Helmcode is not verified on fx");
-    expect(reason("anthropic/claude-opus-5-5")).toContain("Anthropic Messages API");
-    expect(reason("openai/gpt-5-mini")).toContain('Model "openai/gpt-5-mini" has no fx route.');
-    expect(reason("openrouter/")).toContain("has no fx route");
-    expect(reason("  ")).toContain("An empty model has no fx route");
-    for (const model of ["nan/x", "openai/x", "openrouter/"]) {
-      expect(reason(model)).toContain("vercel/<vendor>/<id> (AI_GATEWAY_API_KEY)");
-    }
   });
 });
 

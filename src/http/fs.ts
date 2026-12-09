@@ -456,7 +456,7 @@ async function resolveInvite(
   const grant = await getUserGrant(user.id);
   if (grant.grantsAll) return body;
   const decision = can({
-    principal: { kind: "user", userId: user.id },
+    principal: { kind: "user", userId: user.id, grant },
     verb: "fs.join.own",
     resource: { kind: "none" },
     source: "http",
@@ -477,20 +477,14 @@ async function resolveInvite(
  * reads the user's grant directly.
  */
 async function denyFsJoin(userId: string): Promise<string | null> {
+  const grant = isRbacEnabled() ? await getUserGrant(userId) : undefined;
   const decision = can({
-    principal: { kind: "user", userId },
+    principal: { kind: "user", userId, grant },
     verb: "fs.join.own",
     resource: { kind: "none" },
     source: "http",
   });
-  if (!decision.allow) return decision.reason;
-  // `can()` records the check but allows any user (legacy policy: anyAuthenticated),
-  // and admission skips GETs and the operator key: under RBAC the role grant decides.
-  if (!isRbacEnabled()) return null;
-  const grant = await getUserGrant(userId);
-  return grant.grantsAll || grant.verbs.has("fs.join.own")
-    ? null
-    : "missing permission 'fs.join.own'";
+  return decision.allow ? null : decision.reason;
 }
 
 async function resolveAgentFsUserId(req: IncomingMessage): Promise<string | null> {

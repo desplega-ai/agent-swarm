@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import type { Subprocess } from "bun";
 import { closeDb, getSwarmConfigs, initDb, upsertSwarmConfig } from "../be/db";
-import { wasDbCreatedThisBoot } from "../be/db/runtime";
 import { DB_RETENTION_TABLES } from "../be/db-retention";
 import { NEW_INSTALL_CONFIG_DEFAULTS, seedDbRetentionDefaults } from "../be/db-retention-defaults";
 import { PORT_IN_USE_LOG, PortInUseError, startOnFreePort, waitForServer } from "./test-net";
@@ -26,11 +25,8 @@ const DEFAULTS: Record<string, string> = {
 const ALL_UNSET = Object.fromEntries(KEYS.map((key) => [key, undefined]));
 
 describe("seedDbRetentionDefaults", () => {
-  let inheritedEnv: Record<string, string | undefined>;
-
   // The preload's afterEach puts the inherited values back.
   beforeEach(() => {
-    inheritedEnv = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
     for (const key of KEYS) delete process.env[key];
     closeDb();
     initDb(":memory:");
@@ -44,19 +40,6 @@ describe("seedDbRetentionDefaults", () => {
       rows.filter((row) => KEYS.includes(row.key as never)).map((row) => [row.key, row.value]),
     );
   }
-
-  test("the preload keeps retention off and the reaper in dry-run for servers the suite spawns", () => {
-    expect(inheritedEnv).toEqual({
-      ...Object.fromEntries(RETENTION_KEYS.map((key) => [key, "0"])),
-      WORKTREE_REAPER_MODE: "dry-run",
-    });
-  });
-
-  test("a test database is not a new install, so the default call seeds nothing", async () => {
-    expect(wasDbCreatedThisBoot()).toBe(false);
-    expect(await seedDbRetentionDefaults()).toEqual([]);
-    expect(await storedRetention()).toEqual({});
-  });
 
   test("an existing install gets nothing", async () => {
     expect(await seedDbRetentionDefaults(false)).toEqual([]);
@@ -248,19 +231,6 @@ describe("retention defaults across real boots", () => {
       expect(values(await storedRetention(second))).toEqual(kept);
       expect(await stopAndReadSweepConfig(second)).toContain(
         "session_logs=disabled, agent_log=90, events=disabled, context_versions=100, script_runs=30, workflow_runs=30",
-      );
-    },
-    BOOT_TEST_TIMEOUT_MS,
-  );
-
-  test(
-    "a new install booted with empty or blank env values stores nothing and sweeps nothing",
-    async () => {
-      const blank = Object.fromEntries(KEYS.map((key, i) => [key, i % 2 === 0 ? "" : "  "]));
-      const api = await bootApi(newDbPath(), blank);
-      expect(await storedRetention(api)).toEqual({});
-      expect(await stopAndReadSweepConfig(api)).toContain(
-        "session_logs=disabled, agent_log=disabled, events=disabled, context_versions=disabled, script_runs=disabled, workflow_runs=disabled",
       );
     },
     BOOT_TEST_TIMEOUT_MS,

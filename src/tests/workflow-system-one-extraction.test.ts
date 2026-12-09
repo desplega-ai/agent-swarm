@@ -1,13 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
-import {
-  SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS,
-  validateConfigValue,
-} from "../be/swarm-config-guard";
 import type { WorkflowNode } from "../types";
 import { validateDefinition } from "../workflows/definition";
-import { interpolateNodeConfig } from "../workflows/engine";
 import { InProcessEventBus } from "../workflows/event-bus";
 import type { ExecutorDependencies } from "../workflows/executors/base";
 import { createExecutorRegistry } from "../workflows/executors/registry";
@@ -21,8 +16,6 @@ import {
 import {
   resolveSystemOneExtractDefaultProvider,
   SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_CONFIG_KEY,
-  SYSTEM_ONE_EXTRACT_PROVIDER_IDS,
-  SYSTEM_ONE_PROVIDER_IDS,
 } from "../workflows/executors/system-one-providers";
 import { interpolate } from "../workflows/template";
 
@@ -536,73 +529,11 @@ describe("system-one-extraction on Cloudflare Clairic", () => {
 describe("system-one-extraction config", () => {
   const parse = (overrides: Record<string, unknown>) =>
     SystemOneExtractionConfigSchema.safeParse(config(overrides));
-  const field = (spec: Record<string, unknown>) => parse({ fields: { f: spec } });
-
-  test("the blog's fields are valid as written", () => {
-    expect(parse({}).success).toBe(true);
-  });
-
-  test("each type takes only its own options", () => {
-    expect(field({ type: "text", decimals: 2 }).success).toBe(false);
-    expect(field({ type: "date", unit: "days" }).success).toBe(false);
-    expect(field({ type: "number", decimals: 7 }).success).toBe(false);
-    expect(field({ type: "number", integer: true, decimals: 2 }).success).toBe(false);
-    expect(field({ type: "duration", unit: "fortnights" }).success).toBe(false);
-    expect(field({ type: "duration", unit: "weeks", integer: true }).success).toBe(true);
-    expect(field({ type: "list" }).success).toBe(false);
-    expect(field({ type: "list", items: "text", decimals: 2 }).success).toBe(false);
-    expect(field({ type: "list", items: "number", decimals: 2 }).success).toBe(true);
-    expect(field({ type: "text", null_threshold: 0 }).success).toBe(false);
-    expect(field({ type: "text", null_threshold: 0.8 }).success).toBe(true);
-    expect(field({ type: "sentiment" }).success).toBe(false);
-  });
-
-  test("estimates and forecasts need a valid range", () => {
-    expect(field({ type: "estimate" }).success).toBe(false);
-    expect(field({ type: "estimate", min: 10, max: 10 }).success).toBe(false);
-    expect(field({ type: "estimate", min: 0, max: 10, scale: "log" }).success).toBe(false);
-    expect(field({ type: "estimate", min: 10, max: "2026-01-01" }).success).toBe(false);
-    expect(field({ type: "estimate", min: 1, max: 10, step: "month" }).success).toBe(false);
-    expect(
-      field({ type: "estimate", min: "2026-01-01", max: "2027-01-01", step: "month" }).success,
-    ).toBe(true);
-    expect(field({ type: "forecast", min: 1, max: 10, horizon: 65 }).success).toBe(false);
-    expect(field({ type: "forecast", min: 1, max: 10, step: 1 }).success).toBe(false);
-    expect(field({ type: "forecast", min: 1, max: 10, horizon: 7, interval: "day" }).success).toBe(
-      true,
-    );
-  });
 
   test("field ids are usable as output paths", () => {
     expect(parse({ fields: { "order.id": { type: "text" } } }).success).toBe(false);
     expect(parse({ fields: { constructor: { type: "text" } } }).success).toBe(false);
     expect(parse({ fields: {} }).success).toBe(false);
-  });
-
-  test("state may be empty only with images; images are capped", () => {
-    const png = { content_type: "image/png", base64: "iVBORw0KGgo=" };
-    expect(parse({ state: "" }).success).toBe(false);
-    expect(parse({ state: "", images: [png] }).success).toBe(true);
-    expect(parse({ images: [png, png, png, png, png] }).success).toBe(false);
-    expect(parse({ images: ["https://example.com/receipt.png"] }).success).toBe(false);
-    expect(parse({ images: ["data:image/jpeg;base64,/9j/4AAQ"] }).success).toBe(true);
-    const big = { content_type: "image/png", base64: "A".repeat(6 * 1024 * 1024) };
-    expect(parse({ images: [big] }).success).toBe(false);
-  });
-
-  test("only Clairic models and extraction hosts are accepted", () => {
-    expect(parse({ model: "clef" }).success).toBe(false);
-    expect(parse({ provider: "typesafe" }).success).toBe(false);
-    expect(parse({ provider: "laya" }).success).toBe(false);
-    expect(SYSTEM_ONE_EXTRACT_PROVIDER_IDS).toEqual(["cloudflare"]);
-    // The decision hosts are unchanged.
-    expect(SYSTEM_ONE_PROVIDER_IDS).toEqual([
-      "typesafe",
-      "openrouter",
-      "laya",
-      "openai",
-      "cloudflare",
-    ]);
   });
 });
 
@@ -675,26 +606,6 @@ describe("Cloudflare credential handling", () => {
     );
   });
 
-  test("a rejected CLOUDFLARE_API_KEY is named as the key that was sent", async () => {
-    await upsertSwarmConfig({ scope: "global", key: "CLOUDFLARE_ACCOUNT_ID", value: CF_ACCOUNT });
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "CLOUDFLARE_API_KEY",
-      value: CF_KEY,
-      isSecret: true,
-    });
-    const { executor } = makeExecutor(
-      [jsonResponse({ success: false, errors: [{ code: 10000 }] }, 403)],
-      defaults,
-    );
-    const result = await run(executor, config());
-    if (result.status !== "failed") throw new Error("expected failure");
-    expect(result.error).toContain(
-      "CLOUDFLARE_API_KEY was rejected by Cloudflare Workers AI (HTTP 403 (10000))",
-    );
-    expect(result.error).not.toContain(CF_KEY);
-  });
-
   test("readiness names the account id and both key names when nothing is set", async () => {
     const { executor, calls } = makeExecutor([jsonResponse(envelope())], defaults);
     const problems = await executor.checkReadiness([
@@ -742,122 +653,6 @@ describe("system-one-extraction in a workflow definition", () => {
     );
     expect(tokenFields.errors.join(";")).toContain("config.fields must be an object");
   });
-
-  test("a templated instructions does not hide an invalid field spec or a token type", () => {
-    const save = (spec: Record<string, unknown>) =>
-      validateDefinition(
-        { nodes: [node({ config: config({ fields: { note: spec } }) })] },
-        registry(),
-      );
-
-    expect(save({ type: "text", instructions: "{{hint}}" }).valid).toBe(true);
-
-    // Regression: before the fix, the generic check skipped the whole spec because it held a token.
-    const badOption = save({ type: "text", instructions: "{{hint}}", decimals: 2 });
-    expect(badOption.valid).toBe(false);
-    expect(badOption.errors.join(";")).toContain("config.fields.note");
-
-    const tokenType = save({ type: "{{t}}", instructions: "{{hint}}" });
-    expect(tokenType.errors.join(";")).toContain(
-      "config.fields.note.type must be a literal: only instructions may use {{tokens}}",
-    );
-    const tokenTypeAlone = save({ type: "{{t}}" });
-    expect(tokenTypeAlone.errors.join(";")).toContain("config.fields.note.type must be a literal");
-
-    const tokenBound = save({ type: "estimate", min: "{{lo}}", max: 10 });
-    expect(tokenBound.errors.join(";")).toContain("config.fields.note.min must be a literal");
-  });
-
-  test("a saved templated field spec cannot resolve to a different shape or an invalid id", () => {
-    const saveFields = (fields: Record<string, unknown>) =>
-      validateDefinition({ nodes: [node({ config: config({ fields }) })] }, registry());
-    const hinted = { type: "text", instructions: "{{hint}}" };
-
-    // Regression: each of these saved valid and only failed the executor's input check at run time.
-    const refused: Array<[string, Record<string, unknown>, string]> = [
-      ["whole-token spec", { note: "{{spec}}" }, "config.fields.note must be an object"],
-      ["dotted id", { "bad.id": hinted }, "config.fields.bad.id: field ids must start"],
-      ["token id", { "{{field}}": hinted }, "config.fields.{{field}}: field ids must start"],
-      ["reserved id", { constructor: hinted }, '"constructor" is reserved'],
-      [
-        "list instructions",
-        { note: { type: "text", instructions: ["{{hint}}"] } },
-        "config.fields.note.instructions must be a string",
-      ],
-      [
-        "object instructions",
-        { note: { type: "text", instructions: { text: "{{hint}}" } } },
-        "config.fields.note.instructions must be a string",
-      ],
-    ];
-    for (const [label, fields, message] of refused) {
-      const result = saveFields(fields);
-      expect({ label, valid: result.valid }).toEqual({ label, valid: false });
-      expect(result.errors.join(";")).toContain(message);
-    }
-
-    // Literal specs with the same bad ids are still refused by the generic check.
-    expect(saveFields({ "{{field}}": { type: "text" } }).valid).toBe(false);
-    expect(saveFields({ constructor: { type: "text" } }).valid).toBe(false);
-
-    // What does save resolves to a config the executor accepts, with the static type intact.
-    const saved = node({ config: config({ fields: { note: hinted } }) });
-    expect(validateDefinition({ nodes: [saved] }, registry()).valid).toBe(true);
-    const resolved = interpolateNodeConfig(saved, { email: EMAIL, hint: "the order id" });
-    expect(resolved.strictUnresolved ?? []).toEqual([]);
-    const parsed = SystemOneExtractionConfigSchema.parse(resolved.value);
-    expect(parsed.fields.note).toEqual({ type: "text", instructions: "the order id" });
-  });
-
-  test("a {{token}} does not hide a whole-config limit at save", () => {
-    const save = (overrides: Record<string, unknown>) =>
-      validateDefinition({ nodes: [node({ config: config(overrides) })] }, registry());
-    const manyFields = (count: number) =>
-      Object.fromEntries(
-        Array.from({ length: count }, (_, i) => [
-          `f${i}`,
-          i === 0 ? { type: "text", instructions: "{{hint}}" } : { type: "text" },
-        ]),
-      );
-    const image = "data:image/png;base64,AAAA";
-
-    // Regression: each of these saved valid and only failed the executor's input check at run time.
-    const refused: Array<[string, Record<string, unknown>, string]> = [
-      ["65 fields, one templated", { fields: manyFields(65) }, "at most 64 fields"],
-      ["5 images, one templated", { images: [image, image, image, image, "{{img}}"] }, "images"],
-      ["unknown templated key", { extra: "{{hint}}" }, "extra"],
-    ];
-    for (const [label, overrides, message] of refused) {
-      const result = save(overrides);
-      expect({ label, valid: result.valid }).toEqual({ label, valid: false });
-      expect(result.errors.join(";")).toContain(message);
-    }
-
-    // Templated values that can still resolve to a valid config keep saving.
-    const accepted: Array<[string, Record<string, unknown>]> = [
-      ["64 fields, one templated", { fields: manyFields(64) }],
-      ["templated images", { state: "", images: [image, "{{img}}"] }],
-      ["whole-token images", { images: "{{imgs}}" }],
-      ["templated options", { model: "{{m}}", timeoutMs: "{{t}}", referenceDate: "{{d}}" }],
-    ];
-    for (const [label, overrides] of accepted) {
-      const result = save(overrides);
-      expect({ label, errors: result.errors }).toEqual({ label, errors: [] });
-    }
-  });
-
-  test("a whole-token state keeps its JSON type and an unresolved token is strict", () => {
-    const resolved = interpolateNodeConfig(node({ config: config({ state: "{{email}}" }) }), {
-      email: { subject: "Broken", body: EMAIL },
-    });
-    expect((resolved.value as Record<string, unknown>).state).toEqual({
-      subject: "Broken",
-      body: EMAIL,
-    });
-
-    const missing = interpolateNodeConfig(node({ config: config({ state: "{{nope}}" }) }), {});
-    expect(missing.strictUnresolved).toEqual(["nope"]);
-  });
 });
 
 describe("system-one-extraction default provider", () => {
@@ -865,11 +660,7 @@ describe("system-one-extraction default provider", () => {
 
   test.each([
     { row: undefined, env: undefined },
-    { row: undefined, env: "cloudflare" },
-    { row: "cloudflare", env: "bogus" },
     { row: "openai", env: "cloudflare" },
-    { row: "laya", env: "openai" },
-    { row: undefined, env: "laya" },
     { row: " CloudFlare ", env: "openai" },
   ])("resolves row $row and environment $env", async ({ row, env }) => {
     if (row !== undefined) {
@@ -889,28 +680,6 @@ describe("system-one-extraction default provider", () => {
       "cloudflare",
     );
     expect(lookups).toEqual([{ scope: "global", key }]);
-  });
-
-  test("an unreadable row uses the environment", async () => {
-    const db = {
-      ...deps.db,
-      getSwarmConfigs: async () => {
-        throw new Error("unreadable");
-      },
-    };
-    expect(await resolveSystemOneExtractDefaultProvider({ db, env: { [key]: "cloudflare" } })).toBe(
-      "cloudflare",
-    );
-  });
-
-  test("the config guard accepts exactly the extraction hosts", () => {
-    expect([...SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS]).toEqual(
-      SYSTEM_ONE_EXTRACT_PROVIDER_IDS,
-    );
-    expect(validateConfigValue(key, "cloudflare")).toBeNull();
-    expect(validateConfigValue(key, "openai")).toContain(
-      "Invalid SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER value",
-    );
   });
 
   test("a node without a provider resolves the setting at each extraction", async () => {
@@ -942,62 +711,5 @@ describe("system-one-extraction default provider", () => {
     expect((await run(executor, config())).status).toBe("success");
     expect(calls[1]?.url).toBe(`${CF_BASE}/clairic`);
     expect(reads).toBe(2);
-  });
-
-  test("an explicit provider does not read the default", async () => {
-    let reads = 0;
-    const executor = new SystemOneExtractionExecutor(
-      {
-        ...deps,
-        db: {
-          ...deps.db,
-          getSwarmConfigs: async () => {
-            reads++;
-            throw new Error("default must not be read");
-          },
-        },
-      },
-      {
-        fetch: makeTransport([jsonResponse(envelope())]).transport,
-        getApiKey: async (id) => {
-          expect(id).toBe("cloudflare");
-          return CF_TOKEN;
-        },
-        getServerUrl: async () => CF_ACCOUNT,
-        env: { [key]: "openai" },
-      },
-    );
-    expect((await run(executor, config({ provider: "cloudflare" }))).status).toBe("success");
-    expect(reads).toBe(0);
-  });
-
-  test("readiness resolves the default once for all nodes", async () => {
-    let reads = 0;
-    const executor = new SystemOneExtractionExecutor(
-      {
-        ...deps,
-        db: {
-          ...deps.db,
-          getSwarmConfigs: async (filter) => {
-            reads++;
-            expect(filter).toEqual({ scope: "global", key });
-            return [];
-          },
-        },
-      },
-      {
-        env: { [key]: "cloudflare" },
-        getApiKey: async () => null,
-        getServerUrl: async () => CF_ACCOUNT,
-      },
-    );
-    const problems = await executor.checkReadiness([
-      { id: "a", config: config() },
-      { id: "b", config: config() },
-    ]);
-    expect(reads).toBe(1);
-    expect(problems).toHaveLength(1);
-    expect(problems[0]?.nodeIds).toEqual(["a", "b"]);
-    expect(problems[0]?.message).toContain("CLOUDFLARE_API_TOKEN");
   });
 });

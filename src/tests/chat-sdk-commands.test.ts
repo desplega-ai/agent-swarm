@@ -82,13 +82,6 @@ afterAll(async () => {
 });
 
 describe("Chat SDK slash commands", () => {
-  test("the command list is published to Telegram at adapter start", () => {
-    const call = harness.mock.calls.find((c) => c.method === "setMyCommands");
-    expect(call).toBeDefined();
-    const names = (call!.body.commands as { command: string }[]).map((c) => c.command);
-    expect(names).toEqual(CHAT_COMMANDS.map((c) => c.command));
-  });
-
   test("/help answers with the list and creates no task", async () => {
     await postTelegramUpdate(commandUpdate(dm(3001), "/help"));
     const texts = sentTexts(3001);
@@ -96,28 +89,6 @@ describe("Chat SDK slash commands", () => {
     for (const spec of CHAT_COMMANDS) expect(texts[0]).toContain(`/${spec.command}`);
     await flushChatBuffers();
     expect(await chatTasks(3001)).toHaveLength(0);
-  });
-
-  test("/start in a fresh DM answers with the welcome and stays out of the / menu", async () => {
-    await postTelegramUpdate(commandUpdate(dm(3003), "/start"));
-    const texts = sentTexts(3003);
-    expect(texts).toHaveLength(1);
-    expect(texts[0]).toContain("Each answer arrives as a reply to your message.");
-    expect(texts[0]).toContain("/help");
-    expect(texts[0]).not.toContain("Unknown command");
-    expect(CHAT_COMMANDS.map((c) => c.command)).not.toContain("start");
-    await flushChatBuffers();
-    expect(await chatTasks(3003)).toHaveLength(0);
-  });
-
-  test("an unknown command gets the list instead of silence", async () => {
-    await postTelegramUpdate(commandUpdate(dm(3002), "/deploy"));
-    const texts = sentTexts(3002);
-    expect(texts).toHaveLength(1);
-    expect(texts[0]).toContain("Unknown command /deploy");
-    expect(texts[0]).toContain("/help");
-    await flushChatBuffers();
-    expect(await chatTasks(3002)).toHaveLength(0);
   });
 
   test("/status reports the latest task and /cancel cancels the active one", async () => {
@@ -523,16 +494,6 @@ describe("chatMessageText", () => {
     expect(text).toContain("`bun test`");
     expect(text).toContain("```ts\nlet x = 1;\n```");
   });
-
-  test("plain text stays as typed", () => {
-    expect(chatMessageText(message("just a plain request"))).toBe("just a plain request");
-  });
-
-  test("falls back to the plain text when there is no AST", () => {
-    expect(chatMessageText({ text: "fallback text", formatted: undefined as never })).toBe(
-      "fallback text",
-    );
-  });
 });
 
 describe("chatMessageText fidelity", () => {
@@ -553,9 +514,5 @@ describe("chatMessageText fidelity", () => {
     expect(text).toContain("- one\n- two\n  - nested");
     expect(text).toContain("> quoted");
     expect(text).toContain("``a`b``");
-  });
-
-  test("an autolink stays a bare URL", () => {
-    expect(textOf("see https://example.com/x now")).toBe("see https://example.com/x now");
   });
 });

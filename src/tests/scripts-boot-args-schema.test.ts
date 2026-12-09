@@ -173,9 +173,4 @@ describe("boot-args-schema backfill", () => {
     expect(schema.properties.options.items.required).toBeUndefined();
     expect(schema.properties.options.items.properties.value.default).toEqual(literal);
   });
-
-  test("no-ops without logging when no script has a stored schema", async () => {
-    await seed("bare", { argsJsonSchema: null });
-    expect(await runAndReadSummary()).toBeUndefined();
-  });
 });

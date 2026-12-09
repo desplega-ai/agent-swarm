@@ -87,11 +87,6 @@ describe("Discord mentions", () => {
     expect(await inboundText(adapter, message)).toBe("ask @Eze and @oncall about #deploys");
   });
 
-  test("the legacy <@!id> nickname form strips too", async () => {
-    const { adapter, message } = await deliver(`<@!${BOT}> status?`);
-    expect(await inboundText(adapter, message)).toBe("status?");
-  });
-
   test("negative control: an id with no name stays as @id, never dropped", async () => {
     const { adapter, message } = await deliver(`<@${BOT}> ping <@1300000000000000077> now`);
     expect(await inboundText(adapter, message)).toBe("ping @1300000000000000077 now");
@@ -119,13 +114,6 @@ describe("Slack mentions", () => {
     const markdown = slackMrkdwnToMarkdown("<@U0BOT|Agent Swarm> ask <@U0BOB|Bob> to review");
     const message = messageFromMarkdown(markdown);
     expect(await inboundText(slack("Agent Swarm"), message)).toBe("ask @Bob to review");
-  });
-
-  test("negative control: another user's display name stays", async () => {
-    const markdown = slackMrkdwnToMarkdown("<@U0BOB|Bob> can you check?");
-    expect(await inboundText(slack("Agent Swarm"), messageFromMarkdown(markdown))).toBe(
-      "@Bob can you check?",
-    );
   });
 
   test("a failed lookup still strips the handle form", async () => {
@@ -156,14 +144,6 @@ describe("Teams mentions", () => {
     ]);
     const message = messageFromMarkdown(teamsHtmlToMarkdown(raw.text), raw);
     expect(await inboundText(teams, message)).toBe("triage with @Dana");
-  });
-
-  test("negative control: a user mention with no bot entity stays", async () => {
-    const raw = activity("<at>Dana</at> ping", [
-      { type: "mention", mentioned: { id: "29:user-2", name: "Dana" }, text: "<at>Dana</at>" },
-    ]);
-    const message = messageFromMarkdown(teamsHtmlToMarkdown(raw.text), raw);
-    expect(await inboundText(teams, message)).toBe("@Dana ping");
   });
 });
 

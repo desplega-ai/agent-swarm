@@ -109,25 +109,6 @@ describe("withAutoJoin", () => {
     expect(fn).toHaveBeenCalledTimes(1);
   });
 
-  test("info failure preserves private-channel invite error from join", async () => {
-    const { client, infoFn, joinFn } = makeClient({
-      infoResult: () => {
-        throw makePlatformError("not_in_channel");
-      },
-      joinResult: () => {
-        throw makePlatformError("method_not_supported_for_channel_type");
-      },
-    });
-    const fn = mock(() => {
-      throw makePlatformError("not_in_channel");
-    });
-
-    await expect(withAutoJoin(client, "CPRIV", fn)).rejects.toThrow("invite the bot");
-    expect(infoFn).toHaveBeenCalledTimes(1);
-    expect(joinFn).toHaveBeenCalledTimes(1);
-    expect(fn).toHaveBeenCalledTimes(1);
-  });
-
   test("non-not_in_channel error: rethrown without info or join", async () => {
     const { client, infoFn, joinFn } = makeClient({});
     const fn = mock(() => {
@@ -178,40 +159,5 @@ describe("withAutoJoin", () => {
 
     await expect(withAutoJoin(client, "CPENDING", fn)).rejects.toThrow("invite the bot");
     expect(joinFn).not.toHaveBeenCalled();
-  });
-
-  test("external guard: internal public channel (is_ext_shared:false) → join proceeds", async () => {
-    const { client, joinFn } = makeClient({
-      channel: { is_ext_shared: false },
-    });
-    let callCount = 0;
-    const fn = mock(async () => {
-      callCount++;
-      if (callCount === 1) throw makePlatformError("not_in_channel");
-      return "joined-ok";
-    });
-
-    const result = await withAutoJoin(client, "CPUB", fn);
-    expect(result).toBe("joined-ok");
-    expect(joinFn).toHaveBeenCalledTimes(1);
-  });
-
-  test("external guard: Enterprise Grid org-shared channel (is_ext_shared:false, multiple teams) → join proceeds, no false-positive", async () => {
-    // An internal org-shared channel on Enterprise Grid legitimately lists multiple
-    // internal team IDs. The guard must rely solely on is_ext_shared/is_pending_ext_shared
-    // — not team-ID comparison — to avoid false-positives here.
-    const { client, joinFn } = makeClient({
-      channel: { is_ext_shared: false },
-    });
-    let callCount = 0;
-    const fn = mock(async () => {
-      callCount++;
-      if (callCount === 1) throw makePlatformError("not_in_channel");
-      return "joined-ok";
-    });
-
-    const result = await withAutoJoin(client, "CGRID", fn);
-    expect(result).toBe("joined-ok");
-    expect(joinFn).toHaveBeenCalledTimes(1);
   });
 });

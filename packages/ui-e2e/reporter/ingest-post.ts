@@ -2,7 +2,7 @@ import type { IngestPayload } from "./ingest-payload.ts";
 
 // Waits between attempts: 15s, 30s, 60s, 120s, 120s. Six attempts span about
 // 6 minutes of waiting, longer than an API deploy restart (about 5 minutes).
-export const RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 120_000];
+const RETRY_DELAYS_MS = [15_000, 30_000, 60_000, 120_000, 120_000];
 
 // The ingest endpoint answers HTTP 200 with `ok: false` when the script itself
 // failed. These messages mean the script lost its connection to the API, not
@@ -45,7 +45,7 @@ function responseDetails(body: unknown, bearer: string): string | undefined {
   return undefined;
 }
 
-export function isTransportFailure(body: unknown): boolean {
+function isTransportFailure(body: unknown): boolean {
   if (typeof body !== "object" || body === null) return false;
   const error = (body as Record<string, unknown>).error;
   if (typeof error !== "object" || error === null) return false;

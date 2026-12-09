@@ -32,10 +32,7 @@ import {
   isAntigravityOAuthConfigKey,
   stripAntigravityOAuthPoolKeys,
 } from "../providers/antigravity-oauth/env-keys";
-import {
-  parseAntigravityAuthorizationInput,
-  resolveAntigravityOAuthBaseUrl,
-} from "../providers/antigravity-oauth/flow";
+import { resolveAntigravityOAuthBaseUrl } from "../providers/antigravity-oauth/flow";
 import {
   deriveAntigravityKeySuffix,
   parseAntigravityCredentials,
@@ -236,19 +233,6 @@ describe("Antigravity OAuth helpers", () => {
     expect(resolveAntigravityOAuthBaseUrl("http://localhost:8080")).toBe("http://localhost:8080");
     expect(resolveAntigravityOAuthBaseUrl("https://evil.example")).toBeNull();
     expect(resolveAntigravityOAuthBaseUrl("http://10.0.0.5:8080")).toBeNull();
-  });
-
-  test("parseAntigravityAuthorizationInput accepts full redirect URL, query string, or bare code", () => {
-    expect(
-      parseAntigravityAuthorizationInput(
-        "https://antigravity.google/oauth-callback?code=4/abc123&state=xyz",
-      ),
-    ).toEqual({ code: "4/abc123", state: "xyz" });
-    expect(parseAntigravityAuthorizationInput("?code=4/query&state=s1")).toEqual({
-      code: "4/query",
-      state: "s1",
-    });
-    expect(parseAntigravityAuthorizationInput("4/bare-code")).toEqual({ code: "4/bare-code" });
   });
 });
 

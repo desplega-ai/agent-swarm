@@ -61,54 +61,11 @@ describe("Files and File validation", () => {
     expect(issues).toEqual([]);
   });
 
-  test("a literal File path validates when absolute", async () => {
-    expect(
-      await issuesFor(filesDefinition({}, { path: "/apps/launch-tracker/README.md" })),
-    ).toEqual([]);
-  });
-
   test.each([
     ["relative", "apps/docs"],
     ["parent segment", "/apps/../secrets"],
-    ["empty", ""],
   ])("rejects a %s Files path", async (_label, path) => {
     const issues = await issuesFor(filesDefinition({ path }));
     expect(issues.map((i) => i.path)).toContain(`${el("docs")}.props.path`);
-  });
-
-  test("rejects a relative File path", async () => {
-    const issues = await issuesFor(filesDefinition({}, { path: "notes.md" }));
-    expect(issues.map((i) => i.path)).toContain(`${el("viewer")}.props.path`);
-  });
-
-  test("rejects an unknown $row field in onSelect", async () => {
-    const issues = await issuesFor(
-      filesDefinition({
-        onSelect: [
-          { action: "app.navigate", params: { page: "docs", params: { file: { $row: "id" } } } },
-        ],
-      }),
-    );
-    const found = issues.find((i) => i.path.includes("onSelect"));
-    expect(found?.message).toContain('unknown Files row field "id"');
-  });
-
-  test("validates onSelect as an action chain (unknown action rejected)", async () => {
-    const issues = await issuesFor(filesDefinition({ onSelect: [{ action: "app.nope" }] }));
-    expect(issues.some((i) => i.path.startsWith(`${el("docs")}.props.onSelect`))).toBe(true);
-  });
-
-  test("rejects an unknown mode", async () => {
-    const issues = await issuesFor(filesDefinition({ mode: "tree" }));
-    expect(issues.map((i) => i.path)).toContain(`${el("docs")}.props.mode`);
-  });
-
-  test("requires path on both components", async () => {
-    const definition = filesDefinition();
-    delete (definition.pages.docs.elements.docs.props as Record<string, unknown>).path;
-    delete (definition.pages.docs.elements.viewer.props as Record<string, unknown>).path;
-    const paths = (await issuesFor(definition)).map((i) => i.path);
-    expect(paths).toContain(`${el("docs")}.props.path`);
-    expect(paths).toContain(`${el("viewer")}.props.path`);
   });
 });

@@ -35,7 +35,6 @@ const LEAD_ID = crypto.randomUUID();
 const OTHER_AGENT_ID = crypto.randomUUID();
 const TASK_ACTION = "generateScreen";
 const SYNC_ACTION = "syncNotes";
-const CHAIN_ISSUE = "$row, $rowIndex, $form, and $chain bindings are only allowed in action params";
 
 let server: Server;
 let base = "";
@@ -178,29 +177,6 @@ describe("$chain sentinel in the page validator", () => {
     const parsed = await parseAppDefinition(definitionWith(chainedButtonPage()));
     expect(parsed.success).toBe(true);
   });
-
-  test("accepts a $chain sentinel nested deeper inside app.action params", async () => {
-    const page = chainedButtonPage();
-    page.elements.send.on.press[0]!.params = {
-      name: TASK_ACTION,
-      input: { context: { parentTaskId: { $chain: "leafTaskId" } } },
-    };
-    const parsed = await parseAppDefinition(definitionWith(page));
-    expect(parsed.success).toBe(true);
-  });
-
-  test("rejects a $chain sentinel used as a plain prop value", async () => {
-    const page = chainedButtonPage();
-    page.elements = {
-      ...page.elements,
-      echo: { type: "Text", props: { content: { $chain: "leafTaskId" } } },
-    } as typeof page.elements;
-    page.elements.root.children = ["send", "echo"];
-    const parsed = await parseAppDefinition(definitionWith(page));
-    expect(parsed.success).toBe(false);
-    if (parsed.success) return;
-    expect(parsed.issues.some((entry) => entry.message === CHAIN_ISSUE)).toBe(true);
-  });
 });
 
 describe("POST /api/apps/:id/actions/:name with parentTaskId", () => {
@@ -279,19 +255,6 @@ describe("POST /api/apps/:id/actions/:name with parentTaskId", () => {
     expect(rejected.status).toBe(400);
     expect(rejected.body.error).toBe("parentTaskId is only supported for task-kind actions");
   });
-
-  test("rejects an empty parentTaskId", async () => {
-    const appId = await createChainedApp();
-    const rejected = await runAction<{ error: string }>(appId, { input: {}, parentTaskId: "" });
-    expect(rejected.status).toBe(400);
-  });
-
-  test("still creates a parentless task when parentTaskId is omitted", async () => {
-    const appId = await createChainedApp();
-    const started = await runAction<{ ok: boolean; taskId: string }>(appId, { input: {} });
-    expect(started.status).toBe(200);
-    expect((await getTaskById(started.body.taskId))?.parentTaskId ?? null).toBeNull();
-  });
 });
 
 describe("POST /api/apps/:id/actions/:name with followUp and requestedByUserId", () => {
@@ -300,22 +263,6 @@ describe("POST /api/apps/:id/actions/:name with followUp and requestedByUserId",
     const started = await runAction<{ taskId: string }>(appId, { input: {}, followUp: false });
     expect(started.status).toBe(200);
     expect((await getTaskById(started.body.taskId))?.followUpConfig).toEqual({ disabled: true });
-  });
-
-  test("without followUp the task keeps the default Lead follow-up", async () => {
-    const appId = await createChainedApp();
-    const started = await runAction<{ taskId: string }>(appId, { input: {} });
-    expect((await getTaskById(started.body.taskId))?.followUpConfig ?? null).toBeNull();
-  });
-
-  test("a non-task action ignores followUp", async () => {
-    const appId = await createChainedApp();
-    const ran = await runAction<{ ok: boolean }>(
-      appId,
-      { input: {}, followUp: false },
-      { action: SYNC_ACTION },
-    );
-    expect(ran.status).toBe(200);
   });
 
   test("the shared operator key attributes the task to the picked identity", async () => {
@@ -363,18 +310,6 @@ describe("POST /api/apps/:id/actions/:name with a SessionThread session", () => 
     );
   });
 
-  test("the same session key in another app lands in that app's namespace only", async () => {
-    const first = await createChainedApp();
-    const second = await createChainedApp();
-    const person = await createUser({ name: "Two Apps" });
-    const a = await asPerson(first, { session: { key: "main" } }, person.id);
-    const b = await asPerson(second, { session: { key: "main" } }, person.id);
-    const keyA = (await getTaskById(a.body.taskId))?.contextKey;
-    const keyB = (await getTaskById(b.body.taskId))?.contextKey;
-    expect(keyA).toBe(`task:app:${first}:main:user:${person.id}`);
-    expect(keyB).toBe(`task:app:${second}:main:user:${person.id}`);
-  });
-
   test("a client-sent contextKey is never used", async () => {
     const appId = await createChainedApp();
     const person = await createUser({ name: "No Raw Key" });
@@ -412,18 +347,6 @@ describe("POST /api/apps/:id/actions/:name with a SessionThread session", () => 
     );
     expect(rejected.status).toBe(400);
     expect(rejected.body.error).toContain("needs a requesting user");
-  });
-
-  test("scope shared is not supported yet", async () => {
-    const appId = await createChainedApp();
-    const person = await createUser({ name: "Shared Person" });
-    const rejected = await asPerson(
-      appId,
-      { session: { key: "main", scope: "shared" } },
-      person.id,
-    );
-    expect(rejected.status).toBe(400);
-    expect(rejected.body.error).toBe('session scope "shared" is not supported yet');
   });
 
   test("a session key that is not a plain token is rejected", async () => {

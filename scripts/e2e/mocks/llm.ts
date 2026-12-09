@@ -94,7 +94,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
  * placeholder leaves, the first enum entry, `const` verbatim. Good enough for the
  * server's own validators; a scenario that needs specific content installs a responder.
  */
-export function synthesizeFromSchema(schema: unknown, depth = 0): unknown {
+function synthesizeFromSchema(schema: unknown, depth = 0): unknown {
   const node = asRecord(schema);
   if (!node || depth > 8) return "e2e";
   if ("const" in node) return node.const;

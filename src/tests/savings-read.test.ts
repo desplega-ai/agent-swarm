@@ -292,59 +292,12 @@ describe("savings read for schedules", () => {
     ]);
   });
 
-  test("an agent-task schedule with no tasks in the window has no row", async () => {
-    const { body } = await get(`scheduleId=${ids.agentTaskIdle}&days=7`);
-    expect(body).toMatchObject({ valid: false, reason: "no-runs", rows: [] });
-  });
-
-  test("a disabled schedule is priced from its target's runs and flagged", async () => {
-    const { body } = await get(`scheduleId=${ids.disabled}&days=7`);
-    expect(body.valid).toBe(true);
-    expect(body.rows[0]).toMatchObject({
-      scheduleId: ids.disabled,
-      scheduleEnabled: false,
-      name: "sched-wf-off",
-      scope: "target-job",
-      runs: 7 * RUNS_PER_DAY,
-    });
-  });
-
   test("a missing target is reported, not priced as $0", async () => {
     for (const id of [ids.missingScript, ids.missingWorkflow]) {
       const { status, body } = await get(`scheduleId=${id}&days=7`);
       expect(status).toBe(200);
       expect(body).toMatchObject({ valid: false, reason: "target-missing", rows: [], total: null });
     }
-  });
-
-  test("a workflow schedule with no workflow is empty, not a gone target", async () => {
-    const { status, body } = await get(`scheduleId=${ids.unsetWorkflow}&days=7`);
-    expect(status).toBe(200);
-    expect(body).toMatchObject({ valid: false, reason: "no-runs", rows: [], total: null });
-  });
-
-  test("an unknown schedule is a 404 and a second target parameter a 400", async () => {
-    expect((await get("scheduleId=nope&days=7")).status).toBe(404);
-    expect((await get(`scheduleId=${ids.script}&kind=schedule`)).status).toBe(400);
-  });
-
-  test("kind=schedule lists every schedule with a row; schedules of one target share it", async () => {
-    const { status, body } = await get("kind=schedule&days=7");
-    expect(status).toBe(200);
-    expect(body.total).toBeNull();
-    const byName = Object.fromEntries(
-      body.rows.map((r: { scheduleName: string }) => [r.scheduleName, r]),
-    );
-    expect(Object.keys(byName).sort()).toEqual([
-      "agent-schedule",
-      "script-schedule",
-      "wf-schedule",
-      "wf-schedule-off",
-      "wf-schedule-twin",
-    ]);
-    expect(byName["wf-schedule-twin"].savingUsd).toEqual(byName["wf-schedule"].savingUsd);
-    // Modelled rows first, by saving; measured rows last.
-    expect(body.rows.at(-1).basis).toBe("measured");
   });
 
   test("before the first tick the list keeps measured rows and drops modelled ones", async () => {

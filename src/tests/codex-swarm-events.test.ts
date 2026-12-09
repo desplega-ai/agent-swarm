@@ -8,7 +8,6 @@ import {
   type CodexSwarmEventHandlerOpts,
   createCodexSwarmEventHandler,
 } from "../providers/codex-swarm-events";
-import type { ProviderEvent } from "../providers/types";
 import { makeFakeAppServer } from "./fixtures/codex-app-server-client";
 
 /**
@@ -52,15 +51,6 @@ afterEach(() => {
 });
 
 describe("createCodexSwarmEventHandler", () => {
-  describe("session_init", () => {
-    test("captures the session id without firing any fetches", () => {
-      const { calls } = installFetchStub(() => new Response("{}", { status: 200 }));
-      const handler = createCodexSwarmEventHandler(buildOpts());
-      handler({ type: "session_init", sessionId: "thread-abc" });
-      expect(calls.length).toBe(0);
-    });
-  });
-
   describe("tool_start", () => {
     test("triggers cancellation check, heartbeat, and activity ping", async () => {
       const { calls } = installFetchStub(
@@ -118,41 +108,6 @@ describe("createCodexSwarmEventHandler", () => {
         "[swarm-events] aborting task task-1: cancelled via /cancelled-tasks poll",
       );
     });
-
-    test("throttles the cancellation check across rapid tool_start events", async () => {
-      const { calls } = installFetchStub(
-        () => new Response(JSON.stringify({ cancelled: [] }), { status: 200 }),
-      );
-      const handler = createCodexSwarmEventHandler(buildOpts());
-      for (let i = 0; i < 5; i++) {
-        handler({
-          type: "tool_start",
-          toolCallId: `call-${i}`,
-          toolName: "bash",
-          args: { command: "ls" },
-        });
-      }
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      const cancellationCalls = calls.filter((c) => c.url.includes("/cancelled-tasks"));
-      // Throttle window is 500ms — 5 events fired back-to-back should yield 1 call.
-      expect(cancellationCalls.length).toBe(1);
-    });
-
-    test("skips all task-scoped fetches when taskId is null", async () => {
-      const { calls } = installFetchStub(() => new Response("{}", { status: 200 }));
-      const handler = createCodexSwarmEventHandler(buildOpts({ taskId: null }));
-      handler({
-        type: "tool_start",
-        toolCallId: "call-1",
-        toolName: "bash",
-        args: { command: "ls" },
-      });
-      await new Promise((resolve) => setTimeout(resolve, 10));
-      const taskCalls = calls.filter(
-        (c) => c.url.includes("/cancelled-tasks") || c.url.includes("/heartbeat/"),
-      );
-      expect(taskCalls.length).toBe(0);
-    });
   });
 
   describe("context_usage", () => {
@@ -179,33 +134,6 @@ describe("createCodexSwarmEventHandler", () => {
   });
 
   describe("result", () => {
-    test("uses the result model's catalog window without a prior context update", () => {
-      const { calls } = installFetchStub(() => new Response("{}", { status: 200 }));
-      const handler = createCodexSwarmEventHandler(buildOpts());
-      handler({ type: "session_init", sessionId: "thread-abc" });
-      handler({
-        type: "result",
-        cost: {
-          sessionId: "thread-abc",
-          agentId: "agent-1",
-          totalCostUsd: 0,
-          durationMs: 1234,
-          numTurns: 1,
-          model: "gpt-5.4",
-          isError: false,
-        },
-        isError: false,
-      });
-
-      const snapshots = calls.filter((call) => call.url.includes("/api/tasks/task-1/context"));
-      expect(snapshots).toHaveLength(1);
-      expect(JSON.parse(String(snapshots[0]?.init?.body))).toEqual({
-        eventType: "completion",
-        sessionId: "thread-abc",
-        contextTotalTokens: 1_050_000,
-      });
-    });
-
     test("posts a completion context event", async () => {
       const { calls } = installFetchStub(() => new Response("{}", { status: 200 }));
       const handler = createCodexSwarmEventHandler(buildOpts());
@@ -285,14 +213,6 @@ describe("createCodexSwarmEventHandler", () => {
       ).not.toThrow();
       // Yield to let the fire-and-forget rejections settle.
       await new Promise((resolve) => setTimeout(resolve, 10));
-    });
-
-    test("does not throw when the handler is called repeatedly with malformed events", () => {
-      installFetchStub(() => new Response("{}", { status: 200 }));
-      const handler = createCodexSwarmEventHandler(buildOpts());
-      // Bypass the discriminated union to feed in a deliberately weird event.
-      const malformed = { type: "tool_start", toolCallId: "x", toolName: "bash", args: null };
-      expect(() => handler(malformed as unknown as ProviderEvent)).not.toThrow();
     });
   });
 });

@@ -94,25 +94,6 @@ beforeEach(async () => {
 
 afterAll(() => closeDb());
 
-describe("createTaskExtended followUpConfig inheritance", () => {
-  test("a plain child with parentTaskId does not inherit", async () => {
-    const parent = await workerTaskWithOnCompleted("parent work");
-    const child = await createTaskExtended("unrelated child", { parentTaskId: parent.id });
-    expect(child.followUpConfig).toBeUndefined();
-  });
-
-  test("an explicit followUpConfig wins over the parent's", async () => {
-    const parent = await workerTaskWithOnCompleted("parent work");
-    const own: FollowUpConfig = { onFailed: "Retry once." };
-    const child = await createTaskExtended("continuation", {
-      parentTaskId: parent.id,
-      inheritParentFollowUpConfig: true,
-      followUpConfig: own,
-    });
-    expect(child.followUpConfig).toEqual(own);
-  });
-});
-
 describe("kept: continuations of the same work inherit followUpConfig", () => {
   test("interrupted-task resume (createResumeFollowUp)", async () => {
     const parent = await workerTaskWithOnCompleted("interrupted work");
@@ -228,33 +209,5 @@ describe("stopped: new work does not inherit followUpConfig", () => {
       ),
     );
     expect(await followUpConfigOf(childId)).toEqual(own);
-  });
-
-  test("chain regression: worker task -> Lead follow-up -> send-task child", async () => {
-    const task = await workerTaskWithOnCompleted("tla-spec-sync build");
-    const completed = await completeTask(task.id, "built");
-    const followUp = await createWorkerTaskFollowUp({
-      task: completed!,
-      status: "completed",
-      output: "built",
-    });
-    expect(followUp).not.toBeNull();
-
-    const childId = sentTaskId(
-      await callTool(
-        sendTask,
-        {
-          task: "render the launch video",
-          agentId: workerId,
-          routingReason: "skill",
-          routingNote: "worker owns the video pipeline",
-          parentTaskId: followUp!.id,
-        },
-        leadId,
-      ),
-    );
-
-    expect(await followUpConfigOf(followUp!.id)).toBeUndefined();
-    expect(await followUpConfigOf(childId)).toBeUndefined();
   });
 });

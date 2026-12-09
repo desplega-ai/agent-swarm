@@ -236,6 +236,7 @@ import {
   planAllowsModelFamily,
   SUBSCRIPTION_KEY_TYPES,
 } from "../utils/subscription-plans";
+import { TEST_MODE_ENV_KEY } from "../utils/test-mode";
 import { auditAssetKeys, auditAssetKeysAsync } from "./asset-key-audit";
 import { decryptSecret, encryptSecret, getEncryptionKey } from "./crypto";
 import { normalizeDate, normalizeDateRequired, serializeNextRunAt } from "./date-utils";
@@ -5276,6 +5277,7 @@ export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
   const rows = await getStorage().repos.config.listGlobalConfigsExcept([
     "API_KEY",
     "AGENT_SWARM_API_KEY",
+    TEST_MODE_ENV_KEY,
     "SECRETS_ENCRYPTION_KEY",
     "CORS_ALLOW_ANY_ORIGIN",
     "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -5518,7 +5520,10 @@ export async function getResolvedConfig(
     }
   }
 
-  return Array.from(configMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+  // The worker entrypoint exports resolved config before the runner starts.
+  return Array.from(configMap.values())
+    .filter((config) => config.key.toUpperCase() !== TEST_MODE_ENV_KEY)
+    .sort((a, b) => a.key.localeCompare(b.key));
 }
 
 // ============================================================================

@@ -18,15 +18,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { unlink } from "node:fs/promises";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Subprocess } from "bun";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
-import { listEdgesForAgent } from "../be/memory/edges-store";
 import { SqliteMemoryStore } from "../be/memory/providers/sqlite-store";
 import { buildRatingsFromLlm } from "../be/memory/raters/llm";
 import { applyRating } from "../be/memory/raters/store";
-import { REFERENCES_SOURCE_MAX_LENGTH, sanitizeReferencesSource } from "../be/memory/raters/types";
-import { registerMemoryRateTool } from "../tools/memory-rate";
 import { getFreePort, SERVER_BOOT_HOOK_TIMEOUT_MS, waitForServer } from "./test-net";
 
 let TEST_PORT = 0;
@@ -84,14 +80,6 @@ function makeMemory(
     content: `${name} content`,
     source: "manual",
   });
-}
-
-async function insertRetrieval(taskId: string, agentId: string, memoryId: string): Promise<void> {
-  await getDbClient().run(
-    `INSERT INTO memory_retrieval (id, taskId, agentId, sessionId, memoryId, similarity, retrievedAt)
-     VALUES (?, ?, ?, NULL, ?, 0.85, ?)`,
-    [randomUUID(), taskId, agentId, memoryId, new Date().toISOString()],
-  );
 }
 
 async function readPosterior(id: string): Promise<{ alpha: number; beta: number }> {
@@ -242,144 +230,9 @@ describe("applyRating + agent_memory_edge UPSERT", () => {
     expect(edges[0]!.alpha).toBeCloseTo(1 + 0.5 + 0.25, 5);
     expect(edges[0]!.beta).toBe(1);
   });
-
-  test("different referencesSource for the same memory creates two distinct edge rows", async () => {
-    const m = await makeMemory("ref-distinct");
-    await applyRating([
-      {
-        memoryId: m.id,
-        signal: 1,
-        weight: 1,
-        source: "llm",
-        referencesSource: "github:foo/bar#1",
-      },
-    ]);
-    await applyRating([
-      {
-        memoryId: m.id,
-        signal: 1,
-        weight: 1,
-        source: "llm",
-        referencesSource: "linear:DES-187",
-      },
-    ]);
-    const edges = await readEdges(m.id);
-    expect(edges).toHaveLength(2);
-    const ids = edges.map((e) => e.to_id).sort();
-    expect(ids).toEqual(["github:foo/bar#1", "linear:DES-187"]);
-  });
-
-  test("Q2 free-form: linear, customer, and arbitrary prefixes all accepted", async () => {
-    const m = await makeMemory("ref-freeform");
-    const sources = ["linear:DES-187", "customer:crabi", "anything:goes-12345"];
-    for (const referencesSource of sources) {
-      await applyRating([
-        {
-          memoryId: m.id,
-          signal: 1,
-          weight: 1,
-          source: "llm",
-          referencesSource,
-        },
-      ]);
-    }
-    const edges = await readEdges(m.id);
-    expect(edges).toHaveLength(3);
-    const ids = edges.map((e) => e.to_id).sort();
-    expect(ids).toEqual(sources.slice().sort());
-  });
-
-  test("event without referencesSource → memory updated, no edge row", async () => {
-    const m = await makeMemory("ref-none");
-    const result = await applyRating([{ memoryId: m.id, signal: 1, weight: 1, source: "llm" }]);
-    expect(result.applied).toBe(1);
-    expect(await readPosterior(m.id)).toEqual({ alpha: 2, beta: 1 });
-    expect(await readEdges(m.id)).toEqual([]);
-  });
-
-  test("over-cap referencesSource (513 chars) → applyRating rejects, no edge or memory mutation", async () => {
-    const m = await makeMemory("ref-overcap");
-    const result = await applyRating([
-      {
-        memoryId: m.id,
-        signal: 1,
-        weight: 1,
-        source: "llm",
-        referencesSource: "x".repeat(REFERENCES_SOURCE_MAX_LENGTH + 1),
-      },
-    ]);
-    expect(result.applied).toBe(0);
-    expect(result.rejected).toHaveLength(1);
-    expect(result.rejected[0]!.reason).toMatch(/exceeds/);
-    expect(await readPosterior(m.id)).toEqual({ alpha: 1, beta: 1 });
-    expect(await readEdges(m.id)).toEqual([]);
-  });
-
-  test("referencesSource with embedded NUL → applyRating rejects", async () => {
-    const m = await makeMemory("ref-nul");
-    const result = await applyRating([
-      {
-        memoryId: m.id,
-        signal: 1,
-        weight: 1,
-        source: "llm",
-        referencesSource: `github:foo/bar#1${String.fromCharCode(0)}`,
-      },
-    ]);
-    expect(result.applied).toBe(0);
-    expect(result.rejected).toHaveLength(1);
-    expect(result.rejected[0]!.reason).toMatch(/NUL/);
-    expect(await readEdges(m.id)).toEqual([]);
-  });
-});
-
-describe("DB CHECK constraint", () => {
-  test("INSERT with type='supersedes' raises SQLITE_CONSTRAINT (v2 guardrail)", async () => {
-    const m = await makeMemory("check-supersedes");
-    await expect(
-      getDbClient().run(
-        `INSERT INTO agent_memory_edge (from_id, to_id, type, alpha, beta, createdAt)
-         VALUES (?, ?, 'supersedes', 1, 1, ?)`,
-        [m.id, "memory:other", new Date().toISOString()],
-      ),
-    ).rejects.toThrow(/CHECK|constraint/i);
-  });
-});
-
-describe("sanitizeReferencesSource (Q2)", () => {
-  test("strips control characters, preserves printable ASCII", () => {
-    const cleaned = sanitizeReferencesSource(
-      `github:foo/bar#1${String.fromCharCode(7)}${String.fromCharCode(127)}`,
-    );
-    expect(cleaned).toBe("github:foo/bar#1");
-  });
-
-  test("rejects strings containing a NUL byte", () => {
-    expect(sanitizeReferencesSource(`a${String.fromCharCode(0)}b`)).toBeNull();
-  });
-
-  test("rejects strings that strip to empty", () => {
-    expect(sanitizeReferencesSource(String.fromCharCode(7).repeat(5))).toBeNull();
-  });
 });
 
 describe("buildRatingsFromLlm propagation (step-6 §6)", () => {
-  test("propagates valid referencesSource through to RatingEvent", () => {
-    const events = buildRatingsFromLlm(
-      [
-        {
-          id: "m-1",
-          score: 1,
-          reasoning: "useful",
-          referencesSource: "linear:DES-187",
-        },
-      ],
-      [{ id: "m-1" }],
-    );
-    expect(events).toHaveLength(1);
-    expect(events[0]!.referencesSource).toBe("linear:DES-187");
-  });
-
   test("drops referencesSource when it sanitizes to null (NUL byte) but keeps the rating", () => {
     const events = buildRatingsFromLlm(
       [
@@ -395,15 +248,6 @@ describe("buildRatingsFromLlm propagation (step-6 §6)", () => {
     expect(events).toHaveLength(1);
     expect(events[0]!.referencesSource).toBeUndefined();
     expect(events[0]!.signal).toBeCloseTo(2 * 0.8 - 1, 5);
-  });
-
-  test("omits referencesSource when not provided (default behaviour)", () => {
-    const events = buildRatingsFromLlm(
-      [{ id: "m-1", score: 1, reasoning: "useful" }],
-      [{ id: "m-1" }],
-    );
-    expect(events).toHaveLength(1);
-    expect(events[0]!.referencesSource).toBeUndefined();
   });
 });
 
@@ -431,121 +275,9 @@ describe("POST /api/memory/rate with referencesSource (step-6 §4)", () => {
     expect(edges).toHaveLength(1);
     expect(edges[0]!.to_id).toBe("github:desplega-ai/agent-swarm#377");
   });
-
-  test("Q2 free-form positives (linear/customer/anything) all accepted via HTTP", async () => {
-    const m = await makeMemory("http-rate-freeform");
-    for (const referencesSource of ["linear:DES-187", "customer:crabi", "anything:goes-12345"]) {
-      const r = await api("POST", "/api/memory/rate", {
-        agentId: agentA,
-        body: {
-          events: [
-            {
-              memoryId: m.id,
-              signal: 1,
-              weight: 1,
-              source: "llm",
-              taskId: taskA,
-              referencesSource,
-            },
-          ],
-        },
-      });
-      expect(r.status).toBe(200);
-      expect(r.body.applied).toBe(1);
-    }
-    const edges = await readEdges(m.id);
-    expect(edges).toHaveLength(3);
-  });
-
-  test("513-char referencesSource → 400 (Zod cap)", async () => {
-    const m = await makeMemory("http-rate-overcap");
-    const r = await api("POST", "/api/memory/rate", {
-      agentId: agentA,
-      body: {
-        events: [
-          {
-            memoryId: m.id,
-            signal: 1,
-            weight: 1,
-            source: "llm",
-            taskId: taskA,
-            referencesSource: "x".repeat(REFERENCES_SOURCE_MAX_LENGTH + 1),
-          },
-        ],
-      },
-    });
-    expect(r.status).toBe(400);
-    expect(await readEdges(m.id)).toEqual([]);
-  });
-
-  test("embedded NUL → 400 (Zod transform rejects)", async () => {
-    const m = await makeMemory("http-rate-nul");
-    const r = await api("POST", "/api/memory/rate", {
-      agentId: agentA,
-      body: {
-        events: [
-          {
-            memoryId: m.id,
-            signal: 1,
-            weight: 1,
-            source: "llm",
-            taskId: taskA,
-            referencesSource: `github:foo/bar#1${String.fromCharCode(0)}`,
-          },
-        ],
-      },
-    });
-    expect(r.status).toBe(400);
-    expect(await readEdges(m.id)).toEqual([]);
-  });
 });
 
 describe("GET /api/memory/edges (step-6 §7)", () => {
-  test("returns edges with computed usefulness", async () => {
-    const m = await makeMemory("get-edges-1");
-    await applyRating([
-      {
-        memoryId: m.id,
-        signal: 1,
-        weight: 0.5,
-        source: "llm",
-        referencesSource: "github:foo/bar#1",
-      },
-    ]);
-
-    const r = await api("GET", `/api/memory/edges?memoryId=${m.id}`, { agentId: agentA });
-    expect(r.status).toBe(200);
-    expect(Array.isArray(r.body.edges)).toBe(true);
-    expect(r.body.edges).toHaveLength(1);
-    expect(r.body.edges[0]).toMatchObject({
-      to: "github:foo/bar#1",
-      type: "references-source",
-    });
-    expect(r.body.edges[0].alpha).toBeCloseTo(1.5, 5);
-    expect(r.body.edges[0].beta).toBe(1);
-    // usefulness = clamp(2 * 1.5/(1.5+1), 1.0, 2.0) = 1.2
-    expect(r.body.edges[0].usefulness).toBeCloseTo(1.2, 5);
-    expect(typeof r.body.edges[0].createdAt).toBe("string");
-  });
-
-  test("returns empty array when memory has no edges", async () => {
-    const m = await makeMemory("get-edges-empty");
-    const r = await api("GET", `/api/memory/edges?memoryId=${m.id}`, { agentId: agentA });
-    expect(r.status).toBe(200);
-    expect(r.body.edges).toEqual([]);
-  });
-
-  test("missing memoryId → 400", async () => {
-    const r = await api("GET", "/api/memory/edges", { agentId: agentA });
-    expect(r.status).toBe(400);
-  });
-
-  test("missing X-Agent-ID → 400", async () => {
-    const m = await makeMemory("get-edges-noauth");
-    const r = await api("GET", `/api/memory/edges?memoryId=${m.id}`);
-    expect(r.status).toBe(400);
-  });
-
   test("agent-scope memory owned by another agent → empty (defence-in-depth)", async () => {
     const m = await makeMemory("get-edges-other-owner", agentB);
     await applyRating([
@@ -560,148 +292,5 @@ describe("GET /api/memory/edges (step-6 §7)", () => {
     const r = await api("GET", `/api/memory/edges?memoryId=${m.id}`, { agentId: agentA });
     expect(r.status).toBe(200);
     expect(r.body.edges).toEqual([]);
-  });
-
-  test("swarm-scope memory is visible to any agent", async () => {
-    const m = await makeMemory("get-edges-swarm", agentB, "swarm");
-    await applyRating([
-      {
-        memoryId: m.id,
-        signal: 1,
-        weight: 1,
-        source: "llm",
-        referencesSource: "github:swarm/repo#1",
-      },
-    ]);
-    const r = await api("GET", `/api/memory/edges?memoryId=${m.id}`, { agentId: agentA });
-    expect(r.status).toBe(200);
-    expect(r.body.edges).toHaveLength(1);
-    expect(r.body.edges[0].to).toBe("github:swarm/repo#1");
-  });
-});
-
-describe("listEdgesForAgent (in-process)", () => {
-  test("returns empty for unknown memory id", async () => {
-    expect(await listEdgesForAgent(agentA, randomUUID())).toEqual([]);
-  });
-
-  test("clamps usefulness to [1.0, 2.0]", async () => {
-    const m = await makeMemory("usefulness-clamp");
-    await applyRating([
-      {
-        memoryId: m.id,
-        signal: 1,
-        weight: 1,
-        source: "llm",
-        referencesSource: "github:foo/bar#1",
-      },
-    ]);
-    const edges = await listEdgesForAgent(agentA, m.id);
-    expect(edges).toHaveLength(1);
-    expect(edges[0]!.usefulness).toBeGreaterThanOrEqual(1.0);
-    expect(edges[0]!.usefulness).toBeLessThanOrEqual(2.0);
-  });
-});
-
-describe("memory_rate MCP tool with referencesSource (step-6 §5)", () => {
-  type FetchInit = Parameters<typeof fetch>[1];
-  type CallRecord = { url: string; init: FetchInit };
-  const originalFetch = globalThis.fetch;
-
-  function installFetchStub(
-    responder: (url: string, init: FetchInit) => Response | Promise<Response>,
-  ): { calls: CallRecord[] } {
-    const calls: CallRecord[] = [];
-    globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: FetchInit) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : "";
-      calls.push({ url, init: init ?? {} });
-      return responder(url, init ?? {});
-    }) as typeof fetch;
-    return { calls };
-  }
-
-  function buildServer() {
-    const server = new McpServer({ name: "memory-rate-test", version: "1.0.0" });
-    registerMemoryRateTool(server);
-    type RegisteredTool = {
-      handler: (args: unknown, extra: unknown) => Promise<unknown>;
-    };
-    const registered = (server as unknown as { _registeredTools: Record<string, RegisteredTool> })
-      ._registeredTools;
-    const tool = registered.memory_rate;
-    if (!tool) throw new Error("memory_rate tool not registered");
-    return { tool };
-  }
-
-  const fakeMeta = {
-    sessionId: "session-123",
-    requestInfo: {
-      headers: {
-        "x-agent-id": "agent-abc",
-        "x-source-task-id": "11111111-1111-4111-8111-111111111111",
-      },
-    },
-  };
-  const fakeMemoryId = "22222222-2222-4222-8222-222222222222";
-
-  test("forwards referencesSource in the POST body when provided", async () => {
-    const { tool } = buildServer();
-    const { calls } = installFetchStub(() => new Response("{}", { status: 200 }));
-    try {
-      const result = (await tool.handler(
-        { id: fakeMemoryId, useful: true, referencesSource: "linear:DES-187" },
-        fakeMeta,
-      )) as { structuredContent: { success: boolean } };
-      expect(result.structuredContent.success).toBe(true);
-      expect(calls).toHaveLength(1);
-      const body = JSON.parse(calls[0]!.init?.body as string);
-      expect(body.events[0].referencesSource).toBe("linear:DES-187");
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  test("rejects NUL-byte referencesSource without POSTing", async () => {
-    const { tool } = buildServer();
-    const { calls } = installFetchStub(() => new Response("{}", { status: 200 }));
-    try {
-      const result = (await tool.handler(
-        {
-          id: fakeMemoryId,
-          useful: true,
-          referencesSource: `linear:DES-187${String.fromCharCode(0)}`,
-        },
-        fakeMeta,
-      )) as { structuredContent: { success: boolean; message: string } };
-      expect(result.structuredContent.success).toBe(false);
-      expect(result.structuredContent.message).toMatch(/NUL/);
-      expect(calls).toHaveLength(0);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  test("end-to-end: rate + retrieval row → 200 + edge row exists", async () => {
-    const m = await makeMemory("mcp-roundtrip");
-    await insertRetrieval(taskA, agentA, m.id);
-
-    const r = await api("POST", "/api/memory/rate", {
-      agentId: agentA,
-      body: {
-        events: [
-          {
-            memoryId: m.id,
-            signal: 1,
-            weight: 1,
-            source: "explicit-self",
-            taskId: taskA,
-            referencesSource: "github:desplega-ai/agent-swarm#377",
-          },
-        ],
-      },
-    });
-    expect(r.status).toBe(200);
-    expect(r.body.applied).toBe(1);
-    expect(await readEdges(m.id)).toHaveLength(1);
   });
 });

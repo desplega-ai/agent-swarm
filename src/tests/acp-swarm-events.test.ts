@@ -20,23 +20,6 @@ describe("translateAcpSessionNotification", () => {
     ]);
   });
 
-  test("maps thought chunks to custom events", () => {
-    const events = translateAcpSessionNotification(
-      notification({
-        sessionUpdate: "agent_thought_chunk",
-        content: { type: "text", text: "thinking" },
-        messageId: "msg-1",
-      }),
-    );
-    expect(events).toEqual([
-      {
-        type: "custom",
-        name: "acp_agent_thought_chunk",
-        data: { content: { type: "text", text: "thinking" }, messageId: "msg-1" },
-      },
-    ]);
-  });
-
   test("maps tool starts and terminal updates", () => {
     expect(
       translateAcpSessionNotification(

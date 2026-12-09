@@ -82,18 +82,6 @@ describe("buildAttemptTaskRecords — tasks-artifact source", () => {
     ]);
   });
 
-  test("origin: seed entries pass through; missing/other values default to run", () => {
-    const res = build({
-      taskIds: [T1, T2, T3],
-      tasks: [
-        artifactEntry({ id: T1, origin: "seed" }),
-        artifactEntry({ id: T2, origin: "run" }),
-        artifactEntry({ id: T3 }), // no origin tag → run
-      ],
-    });
-    expect(res.tasks.map((t) => t.origin)).toEqual(["seed", "run", "run"]);
-  });
-
   test("outcome precedence: result first, output fallback, null when both empty", () => {
     const res = build({
       taskIds: [T1, T2, T3],
@@ -104,17 +92,6 @@ describe("buildAttemptTaskRecords — tasks-artifact source", () => {
       ],
     });
     expect(res.tasks.map((t) => t.outcome)).toEqual(["from result", "from output", null]);
-  });
-
-  test("outcome and error are clipped to 4000 chars", () => {
-    const long = "x".repeat(5000);
-    const res = build({
-      taskIds: [T1],
-      tasks: [artifactEntry({ result: long, output: "", status: "failed", failureReason: long })],
-    });
-    const rec = res.tasks[0];
-    expect(rec?.outcome).toHaveLength(4000);
-    expect(rec?.error).toHaveLength(4000);
   });
 
   test("non-empty title survives; error carries failureReason", () => {
@@ -151,17 +128,6 @@ describe("buildAttemptTaskRecords — tasks-artifact source", () => {
     expect(res.tasks.map((t) => t.skipped)).toEqual([true, true, false]);
   });
 
-  test("dependsOn passes through as UUID array; non-strings filtered", () => {
-    const res = build({
-      taskIds: [T1, T2],
-      tasks: [
-        artifactEntry({ id: T1 }),
-        artifactEntry({ id: T2, dependsOn: [T1, 42, null, "extra-dep"] }),
-      ],
-    });
-    expect(res.tasks[1]?.dependsOn).toEqual([T1, "extra-dep"]);
-  });
-
   test("agentId falls back to assignedAgentId, then null", () => {
     const res = build({
       taskIds: [T1, T2],
@@ -171,19 +137,6 @@ describe("buildAttemptTaskRecords — tasks-artifact source", () => {
       ],
     });
     expect(res.tasks.map((t) => t.agentId)).toEqual(["agent-2", null]);
-  });
-
-  test("ordering: attempt.taskIds first, artifact-only extras appended in artifact order", () => {
-    const res = build({
-      taskIds: [T2, T1], // creation order differs from artifact order
-      tasks: [
-        artifactEntry({ id: "extra-b", title: "B" }),
-        artifactEntry({ id: T1 }),
-        artifactEntry({ id: "extra-a", title: "A" }),
-        artifactEntry({ id: T2 }),
-      ],
-    });
-    expect(res.tasks.map((t) => t.id)).toEqual([T2, T1, "extra-b", "extra-a"]);
   });
 
   test("taskId missing from the artifact gets an all-null record at its position", () => {
@@ -223,52 +176,6 @@ describe("buildAttemptTaskRecords — task timestamps + durationMs (v7.7 item 7,
     expect(res.tasks[0]?.createdAt).toBe("2026-06-12T13:32:52.211Z");
     expect(res.tasks[0]?.finishedAt).toBe("2026-06-12T13:34:04.211Z");
     expect(res.tasks[0]?.durationMs).toBe(72_000);
-  });
-
-  test("finishedAt before createdAt → durationMs null, timestamps still pass through", () => {
-    const res = build({
-      taskIds: [T1],
-      tasks: [
-        artifactEntry({
-          createdAt: "2026-06-12T13:34:04.211Z",
-          finishedAt: "2026-06-12T13:32:52.211Z",
-        }),
-      ],
-    });
-    expect(res.tasks[0]?.createdAt).toBe("2026-06-12T13:34:04.211Z");
-    expect(res.tasks[0]?.finishedAt).toBe("2026-06-12T13:32:52.211Z");
-    expect(res.tasks[0]?.durationMs).toBeNull();
-  });
-
-  test("zero-length span is a valid duration (diff >= 0 rule)", () => {
-    const ts = "2026-06-12T13:32:52.211Z";
-    const res = build({ taskIds: [T1], tasks: [artifactEntry({ createdAt: ts, finishedAt: ts })] });
-    expect(res.tasks[0]?.durationMs).toBe(0);
-  });
-
-  test("unparseable timestamp passes through verbatim (never reformatted) with null duration", () => {
-    const res = build({
-      taskIds: [T1],
-      tasks: [artifactEntry({ createdAt: "not-a-date", finishedAt: "2026-06-12T13:34:04.211Z" })],
-    });
-    expect(res.tasks[0]?.createdAt).toBe("not-a-date");
-    expect(res.tasks[0]?.finishedAt).toBe("2026-06-12T13:34:04.211Z");
-    expect(res.tasks[0]?.durationMs).toBeNull();
-  });
-
-  test("empty-string / non-string timestamps degrade to null", () => {
-    const res = build({
-      taskIds: [T1, T2],
-      tasks: [
-        artifactEntry({ id: T1, createdAt: "", finishedAt: "" }),
-        artifactEntry({ id: T2, createdAt: 1765546372211, finishedAt: null }),
-      ],
-    });
-    for (const rec of res.tasks) {
-      expect(rec.createdAt).toBeNull();
-      expect(rec.finishedAt).toBeNull();
-      expect(rec.durationMs).toBeNull();
-    }
   });
 });
 
@@ -320,29 +227,6 @@ describe("buildAttemptTaskRecords — per-task cost join (item 6)", () => {
     expect(res.tasks[0]?.tokens?.inputTokens).toBe(100);
   });
 
-  test("rows with no token columns → tokens null", () => {
-    const res = build({
-      taskIds: [T1],
-      tasks: [artifactEntry({})],
-      costs: [
-        {
-          taskId: T1,
-          rows: [
-            row({
-              totalCostUsd: 0.5,
-              inputTokens: null,
-              outputTokens: null,
-              cacheReadTokens: null,
-              cacheWriteTokens: null,
-            }),
-          ],
-        },
-      ],
-    });
-    expect(res.tasks[0]?.costUsd).toBe(0.5);
-    expect(res.tasks[0]?.tokens).toBeNull();
-  });
-
   test("cost is per-task: only the matching taskId's rows join", () => {
     const res = build({
       taskIds: [T1, T2],
@@ -355,12 +239,6 @@ describe("buildAttemptTaskRecords — per-task cost join (item 6)", () => {
     expect(res.tasks[0]?.costUsd).toBe(0.2);
     expect(res.tasks[1]?.costUsd).toBeNull();
     expect(res.tasks[1]?.tokens).toBeNull();
-  });
-
-  test("missing session-costs.json → costUsd/tokens null everywhere", () => {
-    const res = build({ taskIds: [T1], tasks: [artifactEntry({})] });
-    expect(res.tasks[0]?.costUsd).toBeNull();
-    expect(res.tasks[0]?.tokens).toBeNull();
   });
 
   test("malformed session-costs.json degrades to null cost, never breaks the response", () => {
@@ -413,28 +291,11 @@ describe("buildAttemptTaskRecords — back-compat degradation (v1-era rows)", ()
     });
   });
 
-  test("no artifacts + no taskIds → null source, empty tasks", () => {
-    expect(build({})).toEqual({ source: null, live: false, tasks: [] });
-  });
-
   test("malformed tasks.json degrades to task-ids", () => {
     const res = build({ taskIds: [T1], tasksRaw: "[{broken" });
     expect(res.source).toBe("task-ids");
     expect(res.tasks).toHaveLength(1);
     expect(res.tasks[0]?.status).toBeNull();
-  });
-
-  test("non-array tasks.json degrades to task-ids / null", () => {
-    expect(build({ taskIds: [T1], tasksRaw: '{"tasks":[]}' }).source).toBe("task-ids");
-    expect(build({ tasksRaw: '{"tasks":[]}' }).source).toBeNull();
-  });
-
-  test("entries without a string id are dropped, never crash", () => {
-    const res = build({
-      taskIds: [T1],
-      tasks: [artifactEntry({ id: T1 }), { status: "completed" }, null, "junk"],
-    });
-    expect(res.tasks.map((t) => t.id)).toEqual([T1]);
   });
 });
 

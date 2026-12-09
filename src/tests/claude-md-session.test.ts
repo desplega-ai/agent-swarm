@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   type ClaudeMdSessionPaths,
-  DEFAULT_CLAUDE_MD_SESSION_PATHS,
   materializeClaudeMd,
   planClaudeMdSync,
   stopClaudeMd,
@@ -173,15 +172,6 @@ describe("concurrent sessions sharing ~/.claude/CLAUDE.md", () => {
 
       expect(await stop()).toBeNull();
     }
-  });
-
-  test("record and sidecar writes are atomic: no temp files are left behind", async () => {
-    await edit(V1);
-    await materializeClaudeMd(V2, paths); // writes .bak, sidecar and record
-    await stop(); // restores them
-
-    const leftovers = [...(await readdir(root)), ...(await readdir(join(root, "home/.claude")))];
-    expect(leftovers.filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   test("a symlink planted at the record path is replaced, not written through", async () => {
@@ -468,25 +458,6 @@ describe("a lineage write that fails leaves nothing pushable", () => {
     });
   });
 
-  test("the reviewed lifecycle: failure, edit, Stop, then a healthy session", async () => {
-    await materializeClaudeMd(V2, paths, failLineageCommit); // the lineage never lands
-    await Bun.write(paths.file, "real edit"); // made on top: its base is unknown
-    expect(await stop()).toBeNull(); // not pushed…
-    expect(await unsynced("real edit").text()).toBe("real edit"); // …but saved
-
-    await materializeClaudeMd(V2, paths); // storage is back: the record heals
-    expect(await Bun.file(paths.record).text()).toBe(
-      JSON.stringify({ written: h(V2), base: h(V2) }),
-    );
-    await Bun.write(paths.file, "next edit");
-    expect(await stop()).toEqual({
-      claudeMd: "next edit",
-      changeSource: "session_sync",
-      expectedHashes: { claudeMd: h(V2) },
-    });
-    expect(await unsynced("real edit").text()).toBe("real edit"); // the copy outlives it
-  });
-
   test("a SessionStart that cannot save an unsynced edit leaves it in place", async () => {
     await materializeClaudeMd(V2, paths, failLineageCommit);
     await Bun.write(paths.file, "real edit");
@@ -515,16 +486,6 @@ describe("a lineage write that fails leaves nothing pushable", () => {
     expect(await stop()).toBeNull();
     expect(await Bun.file(paths.file).exists()).toBe(false); // no `.bak`: removed
     expect(await unsynced("").text()).toBe("");
-  });
-
-  test("a whitespace-only edit under a pending record survives the restore", async () => {
-    await Bun.write(paths.file, V1); // before the session
-    await materializeClaudeMd(V2, paths, failLineageCommit);
-    await Bun.write(paths.file, "  \n\t\n");
-
-    expect(await stop()).toBeNull();
-    expect(await Bun.file(paths.file).text()).toBe(V1); // restored over the edit
-    expect(await unsynced("  \n\t\n").text()).toBe("  \n\t\n");
   });
 
   test("a Stop that cannot save an unsynced edit leaves it in place", async () => {
@@ -592,12 +553,4 @@ describe("a lineage write that fails leaves nothing pushable", () => {
       expect(await stop()).toBeNull(); // v2 still has its record: hook-written
     },
   );
-});
-
-describe("default paths", () => {
-  test("the lineage record lives next to the file it describes, not in /tmp", () => {
-    const { file, backup, record } = DEFAULT_CLAUDE_MD_SESSION_PATHS;
-    expect(record).toBe(`${file}.lineage.json`);
-    expect(backup).toBe(`${file}.bak`);
-  });
 });

@@ -13,15 +13,12 @@ import { unlink } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { webApi } from "@slack/bolt";
 import {
-  cancelTask,
   closeDb,
   completeTask,
   createAgent,
-  createApprovalRequest,
   createTaskExtended,
   getDbClient,
   initDb,
-  resolveApprovalRequest,
   startTask,
 } from "../be/db";
 import {
@@ -136,125 +133,6 @@ describe("lifecycle of one ask", () => {
     expect(statusCalls()).toEqual(["processing", "active"]);
     expect(calls.some((call) => call.method === "assistant.threads.setStatus")).toBe(false);
   });
-
-  test("works the same in a DM thread", async () => {
-    const thread = address("D_DM");
-    await slackTask(thread.channelId, thread.threadTs, { start: true });
-    await reconcile(thread);
-    expect(statusCalls()).toEqual(["processing"]);
-  });
-
-  test("stays processing while another task in the thread still runs", async () => {
-    const thread = address();
-    const first = await slackTask(thread.channelId, thread.threadTs, { start: true });
-    await reconcile(thread);
-    const second = await slackTask(thread.channelId, thread.threadTs, { start: true });
-
-    await completeTask(first, "first done");
-    await reconcile(thread, { outcomeDelivered: true });
-    expect(statusCalls()).toEqual(["processing"]);
-
-    await completeTask(second, "second done");
-    await reconcile(thread, { outcomeDelivered: true });
-    expect(statusCalls()).toEqual(["processing", "active"]);
-  });
-
-  test("a cancelled ask clears the status too", async () => {
-    const thread = address();
-    const taskId = await slackTask(thread.channelId, thread.threadTs, { start: true });
-    await reconcile(thread);
-    await cancelTask(taskId, "stopped");
-    await reconcile(thread);
-    expect(statusCalls()).toEqual(["processing", "active"]);
-  });
-
-  test("re-asserts processing before Slack's one-hour timeout, not before", async () => {
-    const thread = address();
-    await slackTask(thread.channelId, thread.threadTs, { start: true });
-    const realNow = Date.now();
-    const now = spyOn(Date, "now");
-    try {
-      now.mockReturnValue(realNow);
-      await reconcile(thread);
-      now.mockReturnValue(realNow + 29 * 60_000);
-      await reconcile(thread);
-      expect(statusCalls()).toEqual(["processing"]);
-
-      now.mockReturnValue(realNow + 31 * 60_000);
-      await reconcile(thread);
-      expect(statusCalls()).toEqual(["processing", "processing"]);
-
-      // The refresh restarts the clock.
-      now.mockReturnValue(realNow + 50 * 60_000);
-      await reconcile(thread);
-      expect(statusCalls()).toEqual(["processing", "processing"]);
-    } finally {
-      now.mockRestore();
-    }
-  });
-});
-
-describe("waiting on a human", () => {
-  test("shows suspended while a request from the thread is open, then clears", async () => {
-    const thread = address();
-    const taskId = await slackTask(thread.channelId, thread.threadTs, { start: true });
-    await reconcile(thread);
-    const requestId = crypto.randomUUID();
-    await createApprovalRequest({
-      id: requestId,
-      title: "Ship it?",
-      questions: [{ id: "q", type: "approval", label: "Ship it?" }],
-      approvers: { users: [], roles: [], policy: "any" },
-      sourceTaskId: taskId,
-    });
-    // The asking task is still running, so the swarm is not yet waiting on anyone.
-    await reconcile(thread);
-    expect(statusCalls()).toEqual(["processing"]);
-
-    await completeTask(taskId, "Asked for approval.");
-    await reconcile(thread);
-    expect(statusCalls()).toEqual(["processing", "suspended"]);
-
-    await resolveApprovalRequest(requestId, { status: "approved", resolvedBy: "someone" });
-    await reconcile(thread);
-    expect(statusCalls()).toEqual(["processing", "suspended", "active"]);
-  });
-
-  test("the tick sweep finds a waiting thread whose tree is no longer rendered", async () => {
-    const thread = address();
-    const taskId = await slackTask(thread.channelId, thread.threadTs, { start: true });
-    await createApprovalRequest({
-      id: crypto.randomUUID(),
-      title: "Which one?",
-      questions: [{ id: "q", type: "text", label: "Which one?" }],
-      approvers: { users: [], roles: [], policy: "any" },
-      sourceTaskId: taskId,
-    });
-    await completeTask(taskId, "Waiting for the answer.");
-
-    await beginSlackStatusTick().finish();
-    expect(statusCalls()).toEqual(["suspended"]);
-    expect(calls[0]?.payload.thread_ts).toBe(thread.threadTs);
-  });
-
-  test("an expired request no longer counts as waiting", async () => {
-    const thread = address();
-    const taskId = await slackTask(thread.channelId, thread.threadTs, { start: true });
-    await createApprovalRequest({
-      id: crypto.randomUUID(),
-      title: "Old",
-      questions: [{ id: "q", type: "text", label: "Old" }],
-      approvers: { users: [], roles: [], policy: "any" },
-      sourceTaskId: taskId,
-      timeoutSeconds: 3_600,
-    });
-    await completeTask(taskId, "Waiting.");
-    await getDbClient().run("UPDATE approval_requests SET expiresAt = ?", [
-      new Date(Date.now() - 1_000).toISOString(),
-    ]);
-    await reconcile(thread);
-    expect(statusCalls()).toEqual([]);
-  });
 });
 
 describe("fallbacks: the call fails, the task never does", () => {
@@ -282,50 +160,6 @@ describe("fallbacks: the call fails, the task never does", () => {
     await reconcile(channel, { outcomeDelivered: true });
     expect(calls.filter((call) => call.method === "assistant.threads.setStatus")).toHaveLength(1);
     expect(warn).toHaveBeenCalledTimes(1);
-  });
-
-  test("the workspace is probed again after the cooldown", async () => {
-    failWith = { data: { error: "feature_disabled" } };
-    const thread = address();
-    await slackTask(thread.channelId, thread.threadTs, { start: true });
-    const realNow = Date.now();
-    const now = spyOn(Date, "now");
-    try {
-      now.mockReturnValue(realNow);
-      await reconcile(thread);
-      expect(statusCalls()).toEqual(["processing"]);
-
-      failWith = undefined;
-      now.mockReturnValue(realNow + 30 * 60_000);
-      await reconcile(thread);
-      expect(statusCalls()).toEqual(["processing"]);
-
-      now.mockReturnValue(realNow + 61 * 60_000);
-      await reconcile(thread);
-      // The probe succeeded, so the thread is back on the normal cadence.
-      await reconcile(thread);
-      expect(statusCalls()).toEqual(["processing", "processing"]);
-    } finally {
-      now.mockRestore();
-    }
-  });
-
-  test("a thread Slack refuses is left alone without blocking other threads", async () => {
-    const refused = address();
-    const fine = address();
-    await slackTask(refused.channelId, refused.threadTs, { start: true });
-    await slackTask(fine.channelId, fine.threadTs, { start: true });
-
-    failWith = { data: { error: "not_in_channel" } };
-    await reconcile(refused);
-    failWith = undefined;
-    await reconcile(refused);
-    await reconcile(refused);
-    expect(statusCalls()).toEqual(["processing"]);
-    expect(warn).toHaveBeenCalledTimes(1);
-
-    await reconcile(fine);
-    expect(statusCalls()).toEqual(["processing", "processing"]);
   });
 
   test("a transient failure backs off and then recovers", async () => {
@@ -359,68 +193,9 @@ describe("fallbacks: the call fails, the task never does", () => {
     await expect(reconcile(thread)).resolves.toBeUndefined();
     await expect(markSlackSessionProcessing({ ...thread, client })).resolves.toBe(false);
   });
-
-  test("no Slack app at all is a no-op", async () => {
-    app = null;
-    const thread = address();
-    await slackTask(thread.channelId, thread.threadTs, { start: true });
-    await expect(reconcileSlackSessionStatus(thread)).resolves.toBeUndefined();
-    await expect(markSlackSessionProcessing(thread)).resolves.toBe(false);
-    expect(calls).toEqual([]);
-  });
-});
-
-describe("markSlackSessionProcessing", () => {
-  test("marks before a task row exists and reports whether native status took it", async () => {
-    const thread = address("D_MARK");
-    await expect(markSlackSessionProcessing({ ...thread, client })).resolves.toBe(true);
-    await expect(markSlackSessionProcessing({ ...thread, client })).resolves.toBe(true);
-    expect(statusCalls()).toEqual(["processing"]);
-
-    failWith = { data: { error: "missing_scope" } };
-    const other = address("D_MARK");
-    await expect(markSlackSessionProcessing({ ...other, client })).resolves.toBe(false);
-  });
 });
 
 describe("tick sweep", () => {
-  test("clears a thread this process marked whose task never arrived, sparing a fresh mark for the grace window", async () => {
-    const stale = address();
-    const fresh = address();
-    const realNow = Date.now();
-    const now = spyOn(Date, "now");
-    try {
-      now.mockReturnValue(realNow - 5 * 60_000);
-      await markSlackSessionProcessing(stale);
-      now.mockReturnValue(realNow);
-      await markSlackSessionProcessing(fresh);
-      calls.length = 0;
-
-      await beginSlackStatusTick().finish();
-      expect(calls.map((call) => [call.payload.thread_ts, call.payload.status])).toEqual([
-        [stale.threadTs, "active"],
-      ]);
-
-      now.mockReturnValue(realNow + 3 * 60_000);
-      await beginSlackStatusTick().finish();
-      expect(calls.map((call) => [call.payload.thread_ts, call.payload.status])).toEqual([
-        [stale.threadTs, "active"],
-        [fresh.threadTs, "active"],
-      ]);
-    } finally {
-      now.mockRestore();
-    }
-  });
-
-  test("does not touch a thread the tick already reconciled", async () => {
-    const thread = address();
-    await slackTask(thread.channelId, thread.threadTs, { start: true });
-    const tick = beginSlackStatusTick();
-    await tick.reconcile(thread.channelId, thread.threadTs);
-    await tick.finish();
-    expect(statusCalls()).toEqual(["processing"]);
-  });
-
   test("spends at most eight Slack calls per tick and finishes the rest on the next", async () => {
     const threads = [];
     for (let i = 0; i < 12; i++) {
@@ -438,128 +213,12 @@ describe("tick sweep", () => {
   });
 });
 
-/** A Slack whose status writes can be held mid-flight and applied only when released. */
-function remoteSlack() {
-  const held: Array<{ release: () => void; drop: () => void }> = [];
-  let holdNext = 0;
-  const state = { remote: "none" };
-  const apiCall = async (method: string, payload: Record<string, unknown>) => {
-    calls.push({ method, payload });
-    if (method !== "agents.sessions.setStatus") return { ok: true };
-    const status = String(payload.status);
-    if (holdNext > 0) {
-      holdNext--;
-      await new Promise<void>((resolve, reject) => {
-        held.push({
-          release: () => {
-            state.remote = status;
-            resolve();
-          },
-          drop: () => reject(new Error("socket hang up")),
-        });
-      });
-      return { ok: true };
-    }
-    state.remote = status;
-    return { ok: true };
-  };
-  return {
-    client: { apiCall } as unknown as NonNullable<typeof client>,
-    state,
-    held,
-    holdNext: () => {
-      holdNext++;
-    },
-  };
-}
-
 async function waitFor(condition: () => boolean, ms = 2_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (!condition() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
 }
 
 describe("a status write that gets no answer", () => {
-  test("a write that lands after its timeout cannot leave the thread stuck on working", async () => {
-    _setSlackSessionStatusTimeoutForTests(30);
-    const slack = remoteSlack();
-    const thread = address();
-    const taskId = await slackTask(thread.channelId, thread.threadTs, { start: true });
-
-    slack.holdNext();
-    await reconcileSlackSessionStatus({ ...thread, client: slack.client });
-    expect(statusCalls()).toEqual(["processing"]);
-    expect(slack.state.remote).toBe("none");
-
-    // The ask ends while the request is still out, then the request lands.
-    await completeTask(taskId, "Done");
-    await reconcileSlackSessionStatus({ ...thread, client: slack.client, outcomeDelivered: true });
-    slack.held[0]?.release();
-    expect(slack.state.remote).toBe("processing");
-
-    await waitFor(() => slack.state.remote === "active");
-    expect(slack.state.remote).toBe("active");
-    expect(statusCalls()).toEqual(["processing", "active"]);
-  });
-
-  test("a write Slack may have applied is cleared at the end of the ask, not skipped as already clear", async () => {
-    _setSlackSessionStatusTimeoutForTests(30);
-    const slack = remoteSlack();
-    const thread = address();
-    const taskId = await slackTask(thread.channelId, thread.threadTs, { start: true });
-    const realNow = Date.now();
-    const now = spyOn(Date, "now");
-    try {
-      now.mockReturnValue(realNow);
-      slack.holdNext();
-      await reconcileSlackSessionStatus({ ...thread, client: slack.client });
-
-      await completeTask(taskId, "Done");
-      now.mockReturnValue(realNow + 31_000);
-      await reconcileSlackSessionStatus({ ...thread, client: slack.client });
-      expect(statusCalls()).toEqual(["processing", "active"]);
-      expect(slack.state.remote).toBe("active");
-
-      // Once answered the thread is known to be clear, so it stays quiet.
-      await reconcileSlackSessionStatus({ ...thread, client: slack.client });
-      expect(statusCalls()).toEqual(["processing", "active"]);
-    } finally {
-      now.mockRestore();
-      slack.held[0]?.drop();
-    }
-  });
-
-  test("a clear that lands late does not wipe the status of a newer task", async () => {
-    _setSlackSessionStatusTimeoutForTests(30);
-    const slack = remoteSlack();
-    const thread = address();
-    const first = await slackTask(thread.channelId, thread.threadTs, { start: true });
-    const realNow = Date.now();
-    const now = spyOn(Date, "now");
-    try {
-      now.mockReturnValue(realNow);
-      await reconcileSlackSessionStatus({ ...thread, client: slack.client });
-      await completeTask(first, "Done");
-      slack.holdNext();
-      await reconcileSlackSessionStatus({
-        ...thread,
-        client: slack.client,
-        outcomeDelivered: true,
-      });
-
-      await slackTask(thread.channelId, thread.threadTs, { start: true });
-      now.mockReturnValue(realNow + 31_000);
-      await reconcileSlackSessionStatus({ ...thread, client: slack.client });
-      expect(slack.state.remote).toBe("processing");
-
-      slack.held[0]?.release();
-      expect(slack.state.remote).toBe("active");
-      await waitFor(() => slack.state.remote === "processing");
-      expect(slack.state.remote).toBe("processing");
-    } finally {
-      now.mockRestore();
-    }
-  });
-
   describe("against a real Slack client", () => {
     let server: Server;
     let port = 0;

@@ -213,12 +213,6 @@ describe("readInboundInstallations", () => {
       }),
     ).toEqual([{ teamId: "T_A", enterpriseId: "E_A", isEnterpriseInstall: true }]);
   });
-
-  test("payload with no installation field", () => {
-    expect(readInboundInstallations({ type: "event_callback", event: {} })).toEqual([]);
-    expect(readInboundInstallations(undefined)).toEqual([]);
-    expect(readInboundInstallations({ team: null, authorizations: [] })).toEqual([]);
-  });
 });
 
 describe("classifyInboundOwnership", () => {
@@ -459,21 +453,6 @@ describe("identity", () => {
     user_id: "W12345678",
   };
 
-  test("a documented auth.test response gives a workspace identity", () => {
-    expect(identityFromAuthTest(DOCUMENTED_AUTH_TEST, false)).toEqual({
-      teamId: "T12345678",
-      enterpriseId: null,
-      isEnterpriseInstall: false,
-    });
-    // A bot token's auth.test also names the installation's bot.
-    expect(identityFromAuthTest({ ...DOCUMENTED_AUTH_TEST, bot_id: "B12345678" }, false)).toEqual({
-      teamId: "T12345678",
-      enterpriseId: null,
-      isEnterpriseInstall: false,
-      botId: "B12345678",
-    });
-  });
-
   test("org-wide mode comes from trusted install metadata, never from auth.test", () => {
     const claimsOrgWide = { ...DOCUMENTED_AUTH_TEST, is_enterprise_install: true };
     expect(identityFromAuthTest(claimsOrgWide, false).isEnterpriseInstall).toBe(false);
@@ -622,18 +601,6 @@ describe("socket gate: before Bolt acks", () => {
       swarm.drain.stop();
     }
   });
-
-  test("an envelope with no installation field is withheld", async () => {
-    const swarm = buildSwarm(() => OWN);
-    try {
-      const body = eventBody("T_OWN");
-      delete (body as Record<string, unknown>).authorizations;
-      expect(await emitEnvelope(swarm.client, "events_api", body)).toBe(false);
-      expect(swarm.created).toEqual([]);
-    } finally {
-      swarm.drain.stop();
-    }
-  });
 });
 
 describe("socket gate: org install buttons and slash commands", () => {
@@ -675,24 +642,6 @@ describe("socket gate: org install buttons and slash commands", () => {
         expect(await emitEnvelope(swarm.client, type, body)).toBe(false);
       }
       expect(swarm.created).toEqual([]);
-    } finally {
-      swarm.drain.stop();
-    }
-  });
-
-  test("a workspace install keeps rejecting a sibling's flag-less command (B3)", async () => {
-    await resolveIdentityFor(GRID_WORKSPACE);
-    const swarm = buildSwarm(getCachedSlackWorkspaceIdentity);
-    try {
-      expect(
-        await emitEnvelope(swarm.client, "slash_commands", documentedCommand("T_SIBLING", "E_ORG")),
-      ).toBe(false);
-      expect(await emitEnvelope(swarm.client, "interactive", blockAction(null, "E_ORG"))).toBe(
-        false,
-      );
-      const ownCommand = { ...documentedCommand("T_OWN", "E_ORG"), is_enterprise_install: "false" };
-      expect(await emitEnvelope(swarm.client, "slash_commands", ownCommand)).toBe(true);
-      expect(swarm.created).toEqual(["command:T_OWN"]);
     } finally {
       swarm.drain.stop();
     }

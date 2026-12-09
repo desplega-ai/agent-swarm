@@ -48,7 +48,7 @@ function renderRuns(
     .join("\n");
 }
 
-export const listWorkflowRunsInputSchema = z.object({
+const listWorkflowRunsInputSchema = z.object({
   workflowId: z.string().uuid().describe("Workflow ID to list runs for"),
   status: WorkflowRunStatusSchema.optional().describe(
     "Filter by run status (running, waiting, completed, failed, skipped, cancelled)",
@@ -73,7 +73,7 @@ export const listWorkflowRunsInputSchema = z.object({
 
 type ListWorkflowRunsArgs = z.infer<typeof listWorkflowRunsInputSchema>;
 
-export async function listWorkflowRunsHandler({
+async function listWorkflowRunsHandler({
   workflowId,
   status,
   limit = DEFAULT_RUN_LIMIT,

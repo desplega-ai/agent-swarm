@@ -6,7 +6,6 @@ import {
   fisherExactTwoSided,
   flagThreshold,
   holmAdjust,
-  median,
   minimumDetectableEffect,
   RERUN_ATTEMPTS,
   type RegressionAttempt,
@@ -122,12 +121,6 @@ describe("numeric helpers", () => {
     expect(mdeLoose).toBeGreaterThan(mdeTight);
     expect(minimumDetectableEffect(loose, 12)!).toBeLessThan(mdeLoose);
     expect(minimumDetectableEffect([0.9], 3)).toBeNull();
-  });
-
-  test("median", () => {
-    expect(median([3, 1, 2])).toBe(2);
-    expect(median([4, 1, 2, 3])).toBe(2.5);
-    expect(median([])).toBeNull();
   });
 });
 

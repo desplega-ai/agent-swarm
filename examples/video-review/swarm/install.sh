@@ -70,8 +70,8 @@ def fill(text, extra=None):
 src = fill(open("scripts/video-review-api.ts").read())
 j = req("POST", "/api/scripts/upsert", {
     "name": E["VR_SCRIPT_NAME"], "scope": "agent", "source": src,
-    "description": "Backend of the Video Review app: list agent-fs videos, open one (signed URL + feedback file), autosave feedback to <video-dir>/.review/<stem>.feedback.json and mirror a summary row into the app.",
-    "intent": "Video Review app script action (op: list | open | save)"})
+    "description": "Backend of the Video Review app: list agent-fs videos, open one (signed URL + feedback file), autosave feedback to <video-dir>/.review/<stem>.feedback.json, apply one comment change from an agent (add, reply, resolve, reopen, move, carry) and mirror a summary row into the app.",
+    "intent": "Video Review app script action (op: list | open | read | save | comment)"})
 if j.get("id"):
     state["scriptId"] = j["id"]
 else:  # upsert returns {name, version}; look the id up in this agent's scope
@@ -99,7 +99,7 @@ print("app", state["appId"])
 
 # 3. page (authed HTML; talks to the app through the page's /@swarm/api proxy as the viewer)
 page = {"title": "Video review", "slug": E["VR_PAGE_SLUG"],
-        "description": "Timestamped feedback on agent-fs videos, autosaved next to the video, sent to the swarm in rounds.",
+        "description": "Timestamped feedback on agent-fs videos with reply threads, autosaved next to the video, sent to the swarm in rounds.",
         "contentType": "text/html", "authMode": "authed", "designVersion": 2, "theme": "hive",
         "body": fill(open("page/index.html").read(), {"__APP_ID__": state["appId"]})}
 if state.get("pageId"):

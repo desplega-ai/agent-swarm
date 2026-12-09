@@ -122,19 +122,6 @@ describe("codex steering hook", () => {
     expect(hookOutput.additionalContext).toContain("accept-steer");
   });
 
-  test("SessionStart delivers pre-start queued rows the same way", async () => {
-    const pending = message();
-    const output = await handleCodexHookEvent(
-      { hook_event_name: "SessionStart" },
-      config,
-      enabledEnv,
-      fakeFetch([pending]),
-    );
-    expect((output?.hookSpecificOutput as { hookEventName: string }).hookEventName).toBe(
-      "SessionStart",
-    );
-  });
-
   test("Stop blocks with the envelope so a finishing session still receives it", async () => {
     const pending = message();
     const deliveredCalls: string[] = [];

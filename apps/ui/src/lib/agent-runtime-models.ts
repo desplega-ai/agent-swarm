@@ -24,9 +24,8 @@ import type { AcpTarget, ProviderName, SwarmConfig } from "@/api/types";
 import { modelsSnapshot } from "./models-snapshot";
 
 // Every `@/api/types` import here is `import type`: backend unit tests import
-// this module by relative path with no bundler (`src/tests/agents-list-model-display.test.ts`,
-// `src/tests/bedrock-model-groups.test.ts`), and a runtime `@/` import cannot
-// resolve there.
+// this module by relative path with no bundler (`src/tests/bedrock-model-groups.test.ts`),
+// and a runtime `@/` import cannot resolve there.
 
 export type LocalHarnessProvider =
   | "claude"

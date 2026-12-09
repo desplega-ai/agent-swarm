@@ -51,7 +51,7 @@ function canonical(value: unknown): unknown {
 }
 
 /** TypeScript tokens joined by single spaces: comments and layout drop out. */
-export function normalizeSourceTokens(text: string): string {
+function normalizeSourceTokens(text: string): string {
   const scanner = ts.createScanner(
     ts.ScriptTarget.Latest,
     /* skipTrivia */ true,

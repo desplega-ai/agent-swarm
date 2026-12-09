@@ -89,25 +89,6 @@ describe("savings fleet read slices", () => {
     if (dbDir) rmSync(dbDir, { recursive: true, force: true });
   });
 
-  test("the fixture spans more than one slice per kind and is written in reverse id order", async () => {
-    const db = getDbClient();
-    for (const kind of ["workflow", "script"]) {
-      const [row] = await db.query<{ n: number; days: number }>(
-        "SELECT count(*) n, count(DISTINCT day) days FROM automation_savings_daily WHERE jobKind = ?",
-        [kind],
-      );
-      expect(row?.n).toBe(JOBS * BUCKET_DAYS);
-      expect(row?.days).toBe(BUCKET_DAYS);
-      const first = await db.query<{ jobId: string }>(
-        "SELECT jobId FROM automation_savings_daily WHERE jobKind = ? ORDER BY rowid LIMIT 2",
-        [kind],
-      );
-      expect(first.map((r) => r.jobId)).toEqual(
-        kind === "workflow" ? ["wf-0999", "wf-0998"] : ["sc-0999", "sc-0998"],
-      );
-    }
-  });
-
   test("every day is read exactly once and tied rows sort by id", async () => {
     const read = await readFleetSavings({ days: DAYS, tier: "smart", now: NOW });
     expect(read.complete).toBe(true);

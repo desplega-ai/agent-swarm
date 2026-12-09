@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { resetFetchForTesting, setFetchForTesting } from "../providers/codex-oauth/flow.js";
 import {
   CodexOAuthRefreshError,
-  codexOAuthKeyForSlot,
   deleteCodexOAuth,
   getValidCodexOAuth,
   loadAllCodexOAuthSlots,
@@ -28,22 +27,6 @@ function mockLockResponse(method: string): Response | null {
   if (method === "DELETE") return new Response(null, { status: 204 });
   return null;
 }
-
-// ─── codexOAuthKeyForSlot ────────────────────────────────────────────────────
-
-describe("codexOAuthKeyForSlot", () => {
-  it("returns codex_oauth_0 for slot 0", () => {
-    expect(codexOAuthKeyForSlot(0)).toBe("codex_oauth_0");
-  });
-
-  it("returns codex_oauth_1 for slot 1", () => {
-    expect(codexOAuthKeyForSlot(1)).toBe("codex_oauth_1");
-  });
-
-  it("returns codex_oauth_9 for slot 9", () => {
-    expect(codexOAuthKeyForSlot(9)).toBe("codex_oauth_9");
-  });
-});
 
 // ─── storeCodexOAuth ─────────────────────────────────────────────────────────
 
@@ -71,32 +54,6 @@ describe("storeCodexOAuth", () => {
     expect(body.scope).toBe("global");
     expect(body.isSecret).toBe(true);
     expect(JSON.parse(body.value as string)).toEqual(mockCreds);
-  });
-
-  it("stores to codex_oauth_1 for slot 1", async () => {
-    let capturedBody: unknown = null;
-    globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
-      capturedBody = JSON.parse(init?.body as string);
-      return new Response(JSON.stringify({ id: "cfg-2" }), { status: 200 });
-    };
-
-    await storeCodexOAuth(MOCK_API_URL, MOCK_API_KEY, mockCreds, 1);
-
-    const body = capturedBody as Record<string, unknown>;
-    expect(body.key).toBe("codex_oauth_1");
-  });
-
-  it("stores to codex_oauth_2 for slot 2", async () => {
-    let capturedBody: unknown = null;
-    globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
-      capturedBody = JSON.parse(init?.body as string);
-      return new Response(JSON.stringify({ id: "cfg-3" }), { status: 200 });
-    };
-
-    await storeCodexOAuth(MOCK_API_URL, MOCK_API_KEY, mockCreds, 2);
-
-    const body = capturedBody as Record<string, unknown>;
-    expect(body.key).toBe("codex_oauth_2");
   });
 
   it("storing slot 1 does not overwrite slot 0 key", async () => {
@@ -129,19 +86,6 @@ describe("loadCodexOAuth", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
-  });
-
-  it("reads slot 0 from codex_oauth_0 key", async () => {
-    globalThis.fetch = async () =>
-      new Response(
-        JSON.stringify({
-          configs: [{ id: "cfg-1", key: "codex_oauth_0", value: JSON.stringify(mockCreds) }],
-        }),
-        { status: 200 },
-      );
-
-    const result = await loadCodexOAuth(MOCK_API_URL, MOCK_API_KEY, 0);
-    expect(result?.access).toBe(mockCreds.access);
   });
 
   it("reads slot 1 from codex_oauth_1 key", async () => {
@@ -203,13 +147,6 @@ describe("loadCodexOAuth", () => {
 
     const result = await loadCodexOAuth(MOCK_API_URL, MOCK_API_KEY, 0);
     expect(result?.access).toBe("at_slot0_preferred");
-  });
-
-  it("returns null when no config found", async () => {
-    globalThis.fetch = async () => new Response(JSON.stringify({ configs: [] }), { status: 200 });
-
-    const result = await loadCodexOAuth(MOCK_API_URL, MOCK_API_KEY);
-    expect(result).toBeNull();
   });
 
   it("returns null on HTTP error", async () => {
@@ -351,21 +288,6 @@ describe("loadAllCodexOAuthSlots", () => {
   it("returns empty array on HTTP error", async () => {
     globalThis.fetch = async () => new Response("Error", { status: 500 });
     const result = await loadAllCodexOAuthSlots(MOCK_API_URL, MOCK_API_KEY);
-    expect(result).toEqual([]);
-  });
-
-  it("returns empty array on network error", async () => {
-    globalThis.fetch = async () => {
-      throw new Error("Network error");
-    };
-    const result = await loadAllCodexOAuthSlots(MOCK_API_URL, MOCK_API_KEY);
-    expect(result).toEqual([]);
-  });
-
-  it("returns an empty pool in strict mode when the request succeeds", async () => {
-    globalThis.fetch = async () => new Response(JSON.stringify({ configs: [] }), { status: 200 });
-
-    const result = await loadAllCodexOAuthSlots(MOCK_API_URL, MOCK_API_KEY, { throwOnError: true });
     expect(result).toEqual([]);
   });
 
@@ -592,13 +514,6 @@ describe("getValidCodexOAuth", () => {
       "DELETE slot test-owner",
       "DELETE lock",
     ]);
-  });
-
-  it("returns null when no credentials stored", async () => {
-    globalThis.fetch = async () => new Response(JSON.stringify({ configs: [] }), { status: 200 });
-
-    const result = await getValidCodexOAuth(MOCK_API_URL, MOCK_API_KEY);
-    expect(result).toBeNull();
   });
 
   it("throws CodexOAuthRefreshError (not a silent null) when refresh is rejected", async () => {

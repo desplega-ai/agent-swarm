@@ -133,7 +133,7 @@ export function bareToolName(name: string): string {
 }
 
 /** How many of `names` are swarm tools. */
-export function countSwarmTools(names: string[], swarm: Set<string>): number {
+function countSwarmTools(names: string[], swarm: Set<string>): number {
   return names.filter((name) => swarm.has(bareToolName(name))).length;
 }
 
@@ -151,7 +151,7 @@ function outputText(output: unknown): string {
  * whose call id belongs to a get-swarm call. A schema that only describes
  * get-swarm does not count.
  */
-export function hasControlResult(body: unknown): boolean {
+function hasControlResult(body: unknown): boolean {
   const calls = new Set<string>();
   const outputs: Array<{ id: string; text: string }> = [];
   const walk = (node: unknown): void => {
@@ -184,7 +184,7 @@ export function hasControlResult(body: unknown): boolean {
 }
 
 /** Whether any captured request carries a successful get-swarm result. */
-export function controlReached(capDir: string): boolean {
+function controlReached(capDir: string): boolean {
   return readdirSync(capDir)
     .filter((f) => f.startsWith("req-"))
     .some((f) => {
@@ -201,7 +201,7 @@ export function controlReached(capDir: string): boolean {
  * The home is scratch (CODEX_HOME, config) and is removed on success and on
  * error; the capture dir is the probe's output and stays.
  */
-export async function withSessionDirs<T>(
+async function withSessionDirs<T>(
   root: string,
   name: string,
   fn: (capDir: string, home: string) => Promise<T>,
@@ -228,10 +228,7 @@ export function inputTokens(response: string): number | null {
  * Turn 1 is the first captured request for the probe's model. Harnesses also
  * send side requests (opencode titles a session with a small model).
  */
-export function turnOne(
-  capDir: string,
-  model: string,
-): { tokens: number | null; names: string[] } | null {
+function turnOne(capDir: string, model: string): { tokens: number | null; names: string[] } | null {
   const ids = readdirSync(capDir)
     .map((f) => /^req-(\d+)\.json$/.exec(f)?.[1])
     .filter((id): id is string => id !== undefined)

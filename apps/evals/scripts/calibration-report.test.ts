@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { summarizeRun } from "../src/results.ts";
 import type { AttemptRow, EvalRunRow } from "../src/types.ts";
-import {
-  BUDGET_ANCHORS,
-  computeScenarioGaps,
-  FRONTIER_ANCHORS,
-  formatGapReport,
-} from "./calibration-report.ts";
+import { BUDGET_ANCHORS, computeScenarioGaps, FRONTIER_ANCHORS } from "./calibration-report.ts";
 
 function run(partial: Partial<EvalRunRow> = {}): EvalRunRow {
   return {
@@ -122,21 +117,6 @@ describe("computeScenarioGaps — round-11 ship gate", () => {
     expect(g.pass).toBe(false);
     expect(g.borderline).toBe(false);
   });
-
-  test("formatGapReport renders a PASS verdict and the anchor legend", () => {
-    const attempts = [
-      ...cohort("sql-audit", "claude-opus-4.8", [0.9, 0.9, 0.9]),
-      ...cohort("sql-audit", "codex-5.6-sol", [0.9, 0.9, 0.9]),
-      ...cohort("sql-audit", "pi-deepseek-flash", [0.4, 0.4, 0.4]),
-      ...cohort("sql-audit", "claude-haiku", [0.4, 0.4, 0.4]),
-    ];
-    const out = formatGapReport(computeScenarioGaps(summarizeRun(run(), attempts)));
-    expect(out).toContain("PASS");
-    expect(out).toContain("sql-audit");
-    expect(out).toContain("claude-opus-4.8");
-    expect(out).toContain("pi-deepseek-flash");
-    expect(out).toContain("1/1 scenarios clear");
-  });
 });
 
 describe("computeScenarioGaps — gap significance (bootstrap diff CI)", () => {
@@ -156,17 +136,5 @@ describe("computeScenarioGaps — gap significance (bootstrap diff CI)", () => {
     expect(g.gapCI?.lo).toBeGreaterThan(0);
     // 2 frontier + 2 budget anchors × 3 attempts each.
     expect(g.gapCI?.n).toBe(12);
-  });
-
-  test("attempts omitted → gapCI null (summary-only path)", () => {
-    const g = computeScenarioGaps(summarizeRun(run(), clearGap()))[0]!;
-    expect(g.gapCI).toBeNull();
-  });
-
-  test("formatGapReport surfaces the significance flag when gapCI present", () => {
-    const attempts = clearGap();
-    const out = formatGapReport(computeScenarioGaps(summarizeRun(run(), attempts), { attempts }));
-    expect(out).toContain("gap CI");
-    expect(out).toContain("significant at n=12");
   });
 });

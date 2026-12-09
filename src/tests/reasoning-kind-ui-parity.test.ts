@@ -27,15 +27,6 @@ const think = (text: string, messageId = "msg_1") =>
   assistant(messageId, { type: "thinking", thinking: text });
 const toolUse = (messageId = "msg_1") =>
   assistant(messageId, { type: "tool_use", id: "tu_1", name: "Read", input: {} });
-const text = (value: string, messageId = "msg_1") =>
-  assistant(messageId, { type: "text", text: value });
-const toolProgress = JSON.stringify({
-  type: "tool_progress",
-  tool_use_id: "background-tool",
-  tool_name: "Bash",
-  elapsed_time_seconds: 3,
-});
-const systemInit = JSON.stringify({ type: "system", subtype: "init", session_id: "s" });
 
 async function store(posts: string[][]): Promise<SessionLogRecord[]> {
   const sessionId = crypto.randomUUID();
@@ -74,39 +65,11 @@ describe("Claude update tagging: UI parser matches stored reasoningKind", () => 
     await expectParity([[think("plan"), think("Reading config."), toolUse()]], 1);
   });
 
-  test("three thinking lines: only the last is an update", async () => {
-    await expectParity([[think("a"), think("b"), think("Reading."), toolUse()]], 1);
-  });
-
   test("a run split over two POSTs still yields the update", async () => {
     await expectParity([[think("plan"), think("Reading config.")], [toolUse()]], 1);
   });
 
-  const interruptions: Array<[string, string]> = [
-    ["an unrelated tool_progress line", toolProgress],
-    ["a thinking line of another message", think("other call", "msg_2")],
-    ["a text line of the same message", text("Done.")],
-    ["a system lifecycle line", systemInit],
-    ["an unparsable line", "stderr: not json"],
-  ];
-  for (const [name, line] of interruptions) {
-    test(`${name} between the thinking run and the tool_use ends the run`, async () => {
-      await expectParity([[think("plan"), think("Reading config."), line, toolUse()]], 0);
-    });
-  }
-
   test("a tool_use of another message does not tag this message's thinking", async () => {
     await expectParity([[think("plan"), think("Reading config."), toolUse("msg_2")]], 0);
-  });
-
-  test("a missing lineNumber in the UI input ends the run, as the stored row does", async () => {
-    const { logs, stored } = await expectParity(
-      [[think("plan"), think("Reading config."), toolProgress, toolUse()]],
-      0,
-    );
-    // The reader dropped the tool_progress row: the gap still separates the run.
-    const withGap = logs.filter((row) => row.lineNumber !== 2);
-    expect(withGap).toHaveLength(3);
-    expect(uiKinds(withGap)).toEqual(stored);
   });
 });

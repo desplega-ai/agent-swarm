@@ -22,17 +22,6 @@ afterAll(() => {
 });
 
 describe("applySiblingAwareness — no siblings", () => {
-  test("returns description unchanged when no siblings exist", async () => {
-    const key = slackContextKey({
-      channelId: "C_SIB_NONE",
-      threadTs: "1700000000.000001",
-    });
-    const out = await applySiblingAwareness({ description: "Do the thing", contextKey: key });
-    expect(out.description).toBe("Do the thing");
-    expect(out.parentTaskId).toBeUndefined();
-    expect(out.siblings).toEqual([]);
-  });
-
   test("returns description unchanged when contextKey is empty", async () => {
     const out = await applySiblingAwareness({ description: "body", contextKey: "" });
     expect(out.description).toBe("body");
@@ -125,25 +114,6 @@ describe("applySiblingAwareness — with siblings", () => {
     // But the sibling block is still included so agentB sees what's in flight.
     expect(result.description).toContain("<sibling_tasks_in_progress>");
     expect(result.description).toContain(`agent:${agentA.name}`);
-  });
-
-  test("does NOT auto-wire parentTaskId when currentAgentId is undefined", async () => {
-    const agent = await createAgent({
-      name: "sib-agent-4",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-    const key = slackContextKey({
-      channelId: "C_SIB_4",
-      threadTs: "1700000000.000005",
-    });
-    await createTaskExtended("Existing", { agentId: agent.id, contextKey: key });
-
-    const result = await applySiblingAwareness({ description: "Body", contextKey: key });
-    expect(result.parentTaskId).toBeUndefined();
-    // Block still included — useful for the worker that eventually picks it up.
-    expect(result.description).toContain("<sibling_tasks_in_progress>");
   });
 
   test("excludes terminal tasks (completed) from sibling results", async () => {

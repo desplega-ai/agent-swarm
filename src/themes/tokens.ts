@@ -205,8 +205,7 @@ const HIVE_DARK_COLORS: Record<PageThemeColorToken, string> = {
 
 /**
  * Full Hive values for every contract token, copied from the light `@theme`
- * and `.dark` blocks of `apps/ui/src/styles/globals.css` (keep in sync;
- * `themes-presets.test.ts` fails on drift). The shared font and radius
+ * and `.dark` blocks of `apps/ui/src/styles/globals.css` (keep in sync). The shared font and radius
  * tokens come from the light block and apply to both modes.
  */
 export const HIVE_PAGE_TOKENS: {

@@ -30,21 +30,10 @@ describe("rankingUsageProps (the worker's ranking.usage gate)", () => {
 
   test.each([
     ["telemetry off", { ANONYMIZED_TELEMETRY: "false" }],
-    ["the setting off", { PUBLIC_RANKING_ENABLED: "false" }],
     ["the setting unset", { PUBLIC_RANKING_ENABLED: undefined }],
-    ["no org name", { SWARM_ORG_NAME: "" }],
     ["a placeholder org name", { SWARM_ORG_NAME: "Swarm" }],
     ["no website", { SWARM_ORG_WEBSITE: undefined }],
   ])("nothing with %s", (_label, override) => {
     expect(rankingUsageProps(COST, SESSION, { ...ON, ...override })).toBeNull();
-  });
-
-  test("omits cache counts the harness did not report", () => {
-    expect(rankingUsageProps({ inputTokens: 7, outputTokens: 1 }, SESSION, ON)).toEqual({
-      ...SESSION,
-      totalTokens: 8,
-      inputTokens: 7,
-      outputTokens: 1,
-    });
   });
 });

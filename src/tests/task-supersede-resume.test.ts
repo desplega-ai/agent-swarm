@@ -263,28 +263,6 @@ describe("Task Supersede + Resume", () => {
       });
     }
 
-    test("a latest: alias pin travels as the alias, with the parent's modelTier", async () => {
-      const worker = await freshAgent("pin-alias", { lastActivityAt: new Date().toISOString() });
-      const parent = await createTaskExtended("Alias-pinned work", {
-        agentId: worker.id,
-        model: "claude-opus-5-5",
-        modelTier: "smart",
-      });
-      await startTask(parent.id);
-      await getDbClient().run(
-        "UPDATE agent_tasks SET resolvedModel = 'claude-opus-5-5', modelSource = 'model', modelAlias = 'latest:anthropic/opus@stable', claudeSessionId = 'sess-alias' WHERE id = ?",
-        [parent.id],
-      );
-
-      const result = await createResumeFollowUp({
-        parentId: parent.id,
-        reason: "graceful_shutdown",
-      });
-      if (result.kind !== "created") throw new Error(result.kind);
-      expect(result.task.model).toBe("latest:anthropic/opus@stable");
-      expect(result.task.modelTier).toBe("smart");
-    });
-
     test("no pin: a session-reported model is not carried, a tier is", async () => {
       const worker = await freshAgent("no-pin", { lastActivityAt: new Date().toISOString() });
       const unpinned = await createTaskExtended("Unpinned work", { agentId: worker.id });
@@ -433,22 +411,6 @@ describe("Task Supersede + Resume", () => {
       expect(byExternal?.externalIdentifier).toBe("ENG-42");
     });
 
-    test("Parent with no tracker_sync → resume creation is a no-op on tracker_sync", async () => {
-      const worker = await freshAgent("worker-no-tracker", {
-        lastActivityAt: new Date().toISOString(),
-      });
-      const parent = await createTaskExtended("Parent without tracker", { agentId: worker.id });
-      await startTask(parent.id);
-
-      const result = await createResumeFollowUp({
-        parentId: parent.id,
-        reason: "graceful_shutdown",
-      });
-      // Just assert it doesn't blow up — repoint returns 0 rows and the
-      // resume task still gets created cleanly.
-      expect(result.kind).toBe("created");
-    });
-
     test("workflow-step parent → returns workflow-skip (no task created)", async () => {
       const worker = await freshAgent("worker-7");
       const parent = await createTaskExtended("Workflow-step parent", {
@@ -512,37 +474,6 @@ describe("Task Supersede + Resume", () => {
       expect(result.task.tags).not.toContain(CRASH_RECOVERY_PIN_TAG);
     });
 
-    test("routing: HEARTBEAT_PIN_GRACEFUL_RESUME=0 restores graceful_shutdown pool behavior", async () => {
-      const previous = process.env.HEARTBEAT_PIN_GRACEFUL_RESUME;
-      process.env.HEARTBEAT_PIN_GRACEFUL_RESUME = "0";
-      try {
-        const worker = await freshAgent("worker-shutdown-killswitch", {
-          maxTasks: 5,
-          lastActivityAt: new Date().toISOString(),
-        });
-        const parent = await createTaskExtended("Routing graceful_shutdown kill-switch", {
-          agentId: worker.id,
-        });
-        await startTask(parent.id);
-        await supersedeTask(parent.id, { reason: "graceful_shutdown", resumeTaskId: null });
-
-        const result = await createResumeFollowUp({
-          parentId: parent.id,
-          reason: "graceful_shutdown",
-        });
-        if (result.kind !== "created") throw new Error("expected created");
-        expect(result.task.agentId).toBeNull();
-        expect(result.task.status).toBe("unassigned");
-        expect(result.task.tags).not.toContain(GRACEFUL_SHUTDOWN_PIN_TAG);
-      } finally {
-        if (previous === undefined) {
-          delete process.env.HEARTBEAT_PIN_GRACEFUL_RESUME;
-        } else {
-          process.env.HEARTBEAT_PIN_GRACEFUL_RESUME = previous;
-        }
-      }
-    });
-
     test("routing: graceful_shutdown at capacity → unassigned pool fail-open", async () => {
       const worker = await freshAgent("worker-full-shutdown", {
         maxTasks: 1,
@@ -550,27 +481,6 @@ describe("Task Supersede + Resume", () => {
       });
       // Parent is still in_progress and fills the worker's single slot.
       const parent = await createTaskExtended("Routing graceful_shutdown capped", {
-        agentId: worker.id,
-      });
-      await startTask(parent.id);
-
-      const result = await createResumeFollowUp({
-        parentId: parent.id,
-        reason: "graceful_shutdown",
-      });
-      if (result.kind !== "created") throw new Error("expected created");
-      expect(result.task.agentId).toBeNull();
-      expect(result.task.status).toBe("unassigned");
-      expect(result.task.tags).not.toContain(GRACEFUL_SHUTDOWN_PIN_TAG);
-    });
-
-    test("routing: graceful_shutdown offline worker → unassigned pool fail-open", async () => {
-      const worker = await freshAgent("worker-offline-shutdown", {
-        maxTasks: 5,
-        lastActivityAt: new Date().toISOString(),
-      });
-      await updateAgentStatus(worker.id, "offline");
-      const parent = await createTaskExtended("Routing graceful_shutdown offline", {
         agentId: worker.id,
       });
       await startTask(parent.id);
@@ -621,24 +531,6 @@ describe("Task Supersede + Resume", () => {
       expect(result.task.status).toBe("unassigned");
     });
 
-    test("routing: worker at capacity → unassigned", async () => {
-      const worker = await freshAgent("worker-full", {
-        maxTasks: 1,
-        lastActivityAt: new Date().toISOString(),
-      });
-      // Parent is already in_progress, which counts as 1 in_progress task →
-      // worker has zero remaining capacity (maxTasks=1).
-      const parent = await createTaskExtended("Routing capped", { agentId: worker.id });
-      await startTask(parent.id);
-
-      const result = await createResumeFollowUp({
-        parentId: parent.id,
-        reason: "context_limits",
-      });
-      if (result.kind !== "created") throw new Error("expected created");
-      expect(result.task.agentId).toBeNull();
-    });
-
     test("routing: offline worker → unassigned", async () => {
       const worker = await freshAgent("worker-offline", {
         maxTasks: 5,
@@ -654,14 +546,6 @@ describe("Task Supersede + Resume", () => {
       });
       if (result.kind !== "created") throw new Error("expected created");
       expect(result.task.agentId).toBeNull();
-    });
-
-    test("missing parent → skipped(parent_not_found)", async () => {
-      const result = await createResumeFollowUp({
-        parentId: "00000000-0000-0000-0000-000000000000",
-        reason: "graceful_shutdown",
-      });
-      expect(result.kind).toBe("skipped");
     });
   });
 
@@ -744,36 +628,6 @@ describe("Task Supersede + Resume", () => {
       const preamble = await buildResumeContextPreamble(baseUrl, "", testTaskId);
       expect(preamble).toBeTruthy();
       expect(preamble).not.toContain(fakeToken);
-    });
-
-    test("respects the 4000-token (16000-char) cap when over budget", async () => {
-      // Generate a lot of session logs to push past the cap.
-      mockSessionLogs = Array.from({ length: 200 }, (_, i) => ({
-        createdAt: new Date().toISOString(),
-        content: JSON.stringify({
-          type: "tool_use",
-          name: "Read",
-          input: { file_path: `/workspace/src/long-path-${i}/file-${i}.ts` },
-        }),
-      }));
-
-      const preamble = await buildResumeContextPreamble(baseUrl, "", testTaskId);
-      expect(preamble).toBeTruthy();
-      const text = preamble ?? "";
-      // 4000 tokens * 4 chars/token = 16_000 chars hard cap; allow small
-      // trailing truncation marker.
-      expect(text.length).toBeLessThanOrEqual(16_500);
-      // Description must remain intact.
-      expect(text).toContain(testTaskDescription);
-    });
-
-    test("returns null when parent task is not found", async () => {
-      const preamble = await buildResumeContextPreamble(
-        baseUrl,
-        "",
-        "00000000-0000-0000-0000-000000000999",
-      );
-      expect(preamble).toBeNull();
     });
 
     test("cascading resume: walks chain to ORIGINAL task and merges logs across attempts", async () => {

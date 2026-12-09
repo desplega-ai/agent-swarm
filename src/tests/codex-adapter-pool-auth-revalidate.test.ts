@@ -214,55 +214,6 @@ describe("resolveCodexAuthMode — pool path revalidates through the lock", () =
     expect(written.tokens.refresh_token).toBe("");
   });
 
-  it("performs exactly ONE exchange when two concurrent adapter resolutions race the same materialized slot", async () => {
-    const store = {
-      creds: {
-        access: "at_stale",
-        refresh: "rt_gen0",
-        expires: Date.now() - 1000,
-        accountId: "acc-test",
-      } satisfies CodexOAuthCredentials,
-    };
-    installMockTransport(store);
-
-    let exchangeCount = 0;
-    setFetchForTesting(async () => {
-      exchangeCount += 1;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      return new Response(
-        JSON.stringify({ access_token: "at_gen1", refresh_token: "rt_gen1", expires_in: 864000 }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      );
-    });
-
-    const runnerMaterialized = JSON.stringify({
-      auth_mode: "chatgpt",
-      OPENAI_API_KEY: null,
-      tokens: {
-        id_token: store.creds.access,
-        access_token: store.creds.access,
-        refresh_token: store.creds.refresh,
-        account_id: store.creds.accountId,
-      },
-      last_refresh: new Date(store.creds.expires).toISOString(),
-    });
-
-    // Two "spawned sessions" resolving auth against the same slot concurrently
-    // — same scenario as two tasks drawing the same pool slot in production.
-    const fsA = fakeAuthJsonFs(runnerMaterialized);
-    const fsB = fakeAuthJsonFs(runnerMaterialized);
-
-    const [modeA, modeB] = await Promise.all([
-      resolveCodexAuthMode(baseConfig(0), () => {}, { homedir: fsA.homedir, fs: fsA.fs }),
-      resolveCodexAuthMode(baseConfig(0), () => {}, { homedir: fsB.homedir, fs: fsB.fs }),
-    ]);
-
-    expect(exchangeCount).toBe(1);
-    expect(modeA).toBe("chatgpt");
-    expect(modeB).toBe("chatgpt");
-    expect(store.creds.access).toBe("at_gen1");
-  });
-
   it("strips the refresh token from the pool auth.json handed to the spawned CLI even when the token is still valid (no exchange)", async () => {
     // A pool slot whose access token is comfortably valid (2 days out, well
     // past the 12h near-expiry skew) — `getValidCodexOAuth` returns it

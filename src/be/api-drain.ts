@@ -22,7 +22,7 @@ import { getStorage } from "./storage";
  * otherwise keep running. A deploy that stops the API and the workers together
  * sets `API_DRAIN_MAX_MS` (e.g. `30000`) to turn it on.
  */
-export const DEFAULT_API_DRAIN_MAX_MS = 0;
+const DEFAULT_API_DRAIN_MAX_MS = 0;
 const DRAIN_CHECK_INTERVAL_MS = 500;
 /**
  * A worker pings every few seconds. One silent for longer than this is not

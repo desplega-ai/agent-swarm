@@ -347,7 +347,7 @@ type E2BIntegration = (typeof E2B_INTEGRATIONS)[number];
  * disables a single one (and stacks on top of the allowlist). Returns a map of
  * integration → enabled.
  */
-export function resolveIntegrationToggles(flags: ParsedFlags): Record<E2BIntegration, boolean> {
+function resolveIntegrationToggles(flags: ParsedFlags): Record<E2BIntegration, boolean> {
   const allowlistRaw = splitKeys(values(flags, "integrations")).map((s) => s.toLowerCase());
   const hasAllowlist = allowlistRaw.length > 0;
   const toggles = {} as Record<E2BIntegration, boolean>;

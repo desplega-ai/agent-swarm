@@ -22,6 +22,7 @@ import { findUserByExternalId } from "../be/users";
 import { resolveTemplate } from "../prompts/resolver";
 import { bitbucketContextKey } from "../tasks/context-key";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
+import { escapeRegExp } from "../utils/escape-regexp";
 import { resolveBitbucketBotAccountId } from "./api";
 import { getBitbucketBotName } from "./auth";
 // Side-effect import: registers all Bitbucket event templates in the in-memory registry
@@ -95,10 +96,6 @@ export function resetBitbucketDedup(): void {
 }
 
 // ── Helpers ──
-
-export function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 /**
  * Mention patterns: the mention picker stores `@{<account_id>}` in the

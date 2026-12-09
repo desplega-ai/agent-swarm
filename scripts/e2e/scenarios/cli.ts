@@ -291,7 +291,7 @@ export const cliX: Scenario = {
   },
 };
 
-/** e2b start-stack --dry-run plans an API, a lead and N workers without an E2B key. */
+/** e2b dry runs (start-stack plan, template delete and visibility) need no E2B key or CLI. */
 export const cliE2b: Scenario = {
   name: "cli-e2b",
   order: 17,
@@ -313,6 +313,23 @@ export const cliE2b: Scenario = {
     expect(Array.isArray(workers) && workers.length === 2, "dry-run plan lacks 2 workers");
     expect(stack.api && stack.lead, "dry-run plan lacks the API or the lead");
     expect(plan.stdout.includes('"demo"'), "dry-run plan lacks the swarm slug");
+
+    // No E2B key or e2b CLI here: exit 0 with the planned call proves the dry run returns first.
+    const del = await runCli(["e2b", "delete-template", "agent-swarm-worker-e2e", "--dry-run"]);
+    expectExit(del, 0, "e2b delete-template --dry-run");
+    expectOutput(del, "e2b template delete agent-swarm-worker-e2e -y", "delete-template --dry-run");
+    for (const [command, isPublic] of [
+      ["publish-template", true],
+      ["unpublish-template", false],
+    ] as const) {
+      const vis = await runCli(["e2b", command, "agent-swarm-worker-latest", "--dry-run"]);
+      expectExit(vis, 0, `e2b ${command} --dry-run`);
+      expectOutput(
+        vis,
+        `PATCH /v2/templates/agent-swarm-worker-latest {"public":${isPublic}}`,
+        `${command} --dry-run`,
+      );
+    }
 
     const list = await runCli(["e2b", "list"]);
     expectExit(list, 1, "e2b list without a key");

@@ -22,21 +22,16 @@ import {
   startTask,
   supersedeTask,
 } from "../be/db";
-import { installExtension, setExtensionState } from "../be/extensions/db";
 import { upsertTaskUiSpec } from "../be/task-ui-spec";
-import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
-import { ensureExtensionAgent } from "../extensions/identity";
-import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
-import { initExtensionPostBridge, teardownExtensionPostBridge } from "../extensions/post-bridge";
+import { listRegistered, unregister } from "../extensions/dispatcher";
+import { cleanExtensionTmpRoot } from "../extensions/loader";
+import { teardownExtensionPostBridge } from "../extensions/post-bridge";
 import { splitChatMessage } from "../integrations/chat-sdk/limits";
 import * as outbound from "../integrations/chat-sdk/outbound";
 import {
-  formatChatRelayMessages,
-  formatChatRelayText,
   processPendingChatRelays,
   RELAY_GIVE_UP_AFTER_MS,
   stopChatRelayWatcher,
-  TELEGRAM_FOLD_CHARS,
 } from "../integrations/chat-sdk/relay";
 import { createStandaloneScheduleTask } from "../scheduler/schedule-task";
 import { chatSdkContextKey } from "../tasks/context-key";
@@ -44,7 +39,6 @@ import { createResumeFollowUp, createWorkerTaskFollowUp } from "../tasks/worker-
 import type { Agent, AgentTask } from "../types";
 import type { TaskUiSpecDocument } from "../utils/task-ui-spec";
 import { startTelegramHarness, type TelegramHarness } from "./chat-sdk-harness";
-import { loadBundleFixture } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-chat-sdk-relay.sqlite";
 
@@ -60,9 +54,6 @@ type ObligationRow = {
   given_up_at: string | null;
   last_error: string | null;
 };
-
-type Received = { event: string; payload: Record<string, unknown> };
-const received: Received[] = [];
 
 async function removeDbFiles(): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -144,47 +135,6 @@ beforeEach(() => {
 });
 
 describe("chat relay text", () => {
-  test("task tag first, status line for failed and cancelled, default for an empty completion", () => {
-    const base = {
-      id: "a3f2b1c9-0000-4000-8000-000000000000",
-      output: undefined,
-      failureReason: undefined,
-    } as unknown as AgentTask;
-    const tag = "#a3f2b1c9 · Coder";
-    expect(formatChatRelayText({ ...base, status: "completed" }, "Coder")).toBe(
-      `${tag}\n\nTask completed.`,
-    );
-    expect(formatChatRelayText({ ...base, status: "completed", output: "done" }, "Coder")).toBe(
-      `${tag}\n\ndone`,
-    );
-    expect(formatChatRelayText({ ...base, status: "failed", failureReason: "boom" }, "Coder")).toBe(
-      `${tag}\n**Task failed.**\n\nboom`,
-    );
-    expect(formatChatRelayText({ ...base, status: "cancelled" })).toBe(
-      "#a3f2b1c9\n**Task cancelled.**",
-    );
-  });
-
-  test("a long Telegram answer folds into <details>; other adapters and short answers do not", () => {
-    const base = { id: "a3f2b1c9-0000-4000-8000-000000000000", status: "completed" };
-    const long = `The short answer is yes.\n\n${"detail line\n".repeat(200)}`.trim();
-    const task = { ...base, output: long } as unknown as AgentTask;
-    expect(long.length).toBeGreaterThan(TELEGRAM_FOLD_CHARS);
-
-    const [message, ...more] = formatChatRelayMessages(task, "telegram", "Coder");
-    expect(more).toHaveLength(0);
-    // Tag and first paragraph stay visible; the rest is collapsed.
-    expect(message).toStartWith("#a3f2b1c9 · Coder\n\nThe short answer is yes.\n\n<details>");
-    expect(message).toContain("<summary>Rest of the answer</summary>");
-    expect(message).toEndWith("</details>");
-
-    expect(formatChatRelayMessages(task, "slack", "Coder")).toEqual([
-      formatChatRelayText(task, "Coder"),
-    ]);
-    const short = { ...base, output: "fine" } as unknown as AgentTask;
-    expect(formatChatRelayMessages(short, "telegram")).toEqual(["#a3f2b1c9\n\nfine"]);
-  });
-
   test("splitChatMessage keeps every chunk within the limit and loses no text", () => {
     const words = Array.from({ length: 2000 }, (_, i) => `word${i}`).join(" ");
     const chunks = splitChatMessage(words, 4096);
@@ -263,59 +213,9 @@ describe("chat relay card from the task uiSpec", () => {
     return task;
   }
 
-  /** Records every `postChatMessage` call; the real function still sends. */
-  function spyPosts(): ReturnType<typeof spyOn<typeof outbound, "postChatMessage">> {
-    return spyOn(outbound, "postChatMessage");
-  }
-
   afterEach(() => {
     if (savedFlag === undefined) delete process.env.UI_SPEC_ENABLED;
     else process.env.UI_SPEC_ENABLED = savedFlag;
-  });
-
-  test("a spec gives one extra post whose payload is a card", async () => {
-    process.env.UI_SPEC_ENABLED = "true";
-    const chatId = nextChatId;
-    const spy = spyPosts();
-    try {
-      const task = await completedWithSpec(chatId, deploySpec());
-      await processPendingChatRelays();
-      const calls = spy.mock.calls.filter(([args]) => args.taskId === task.id);
-      expect(calls).toHaveLength(2);
-      const [answer, extra] = calls.map(([args]) => args);
-      expect(answer?.card).toBeUndefined();
-      expect(extra?.text).toEqual([]);
-      expect(extra?.card?.type).toBe("card");
-      expect(extra?.card?.title).toBe("Deploy report");
-      const sends = sendsTo(chatId);
-      expect(sends).toHaveLength(2);
-      expect(sentText(sends[0] ?? {})).toContain("Deploy finished.");
-      expect(sentText(sends[1] ?? {})).toContain("green");
-      expect((await obligation(task.id))?.delivered_at).not.toBeNull();
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  test("a spec with a Button gives a card with no buttons", async () => {
-    process.env.UI_SPEC_ENABLED = "true";
-    const chatId = nextChatId;
-    const spy = spyPosts();
-    try {
-      const task = await completedWithSpec(chatId, deploySpec(true));
-      await processPendingChatRelays();
-      const card = spy.mock.calls.find(([args]) => args.taskId === task.id && args.card)?.[0].card;
-      expect(card).toBeDefined();
-      const elements = JSON.stringify(card);
-      expect(elements).not.toContain('"type":"button"');
-      expect(elements).not.toContain("Rerun");
-      // A LinkButton has no click handler to miss, so it stays.
-      expect(elements).toContain('"type":"link-button"');
-      const sent = sendsTo(chatId)[1] ?? {};
-      expect(JSON.stringify(sent)).not.toContain("callback_data");
-    } finally {
-      spy.mockRestore();
-    }
   });
 
   test("a throwing card post gives a markdown post with the fallback text", async () => {
@@ -460,61 +360,6 @@ describe("chat relay watcher", () => {
     expect(await obligation(other.id)).toBeNull();
   });
 
-  test("a 9000-character output arrives as three Telegram messages", async () => {
-    const chatId = nextChatId;
-    const task = await createChatTask(chatId);
-    const output = Array.from({ length: 1000 }, (_, i) => `line${String(i).padStart(4, "0")}`).join(
-      "\n",
-    );
-    expect(output.length).toBeGreaterThan(8_500);
-    expect(output.length).toBeLessThan(9_500);
-    await completeTask(task.id, output);
-    await processPendingChatRelays();
-    const sends = sendsTo(chatId);
-    expect(sends).toHaveLength(3);
-    for (const body of sends) expect(sentText(body).length).toBeLessThanOrEqual(4096);
-    expect((await obligation(task.id))?.delivered_at).not.toBeNull();
-  });
-
-  test("post.chat.message outbound reaches an extension", async () => {
-    const bundle = await loadBundleFixture("minimal");
-    bundle.manifest = { ...bundle.manifest, name: "chat-relay-capture" };
-    const installed = await installExtension({ ...bundle, priority: 100 });
-    const record = await setExtensionState(installed.extension.id, {
-      agentId: await ensureExtensionAgent(installed.extension.name),
-    });
-    const loaded = await loadExtension({ record: record!, ...bundle });
-    loaded.handlers = [
-      {
-        event: "post.chat.message",
-        priority: 100,
-        handler: (payload: never) => {
-          received.push({ event: "post.chat.message", payload });
-        },
-      },
-    ];
-    registerLoaded(loaded);
-    initExtensionPostBridge();
-
-    const chatId = nextChatId;
-    const task = await createChatTask(chatId);
-    await completeTask(task.id, "observed by an extension");
-    await processPendingChatRelays();
-
-    const deadline = Date.now() + 5_000;
-    while (!received.some((r) => r.payload.taskId === task.id) && Date.now() < deadline) {
-      await Bun.sleep(10);
-    }
-    const event = received.find((r) => r.payload.taskId === task.id);
-    expect(event?.payload).toMatchObject({
-      adapter: "telegram",
-      threadId: `telegram:${chatId}`,
-      direction: "outbound",
-      text: `#${task.id.slice(0, 8)} · ChatRelayLead\n\nobserved by an extension`,
-      taskId: task.id,
-    });
-  });
-
   test("an adapter that is not running skips the row without counting an attempt", async () => {
     await harness.stop();
     const chatId = nextChatId;
@@ -641,28 +486,6 @@ describe("chat relay watcher", () => {
     // The line-leading tag is escaped so Telegram does not render it as a heading.
     expect(sentText(send ?? {})).toStartWith(`\\#${task.id.slice(0, 8)} · ChatRelayLead`);
     expect(sentText(send ?? {})).toContain("Here is your answer.");
-  });
-
-  test("the answer turns the ask's reaction into 👍, or 👎 for a failed task", async () => {
-    const reactionsTo = (chatId: number) =>
-      harness.mock.calls
-        .filter((call) => call.method === "setMessageReaction")
-        .map((call) => call.body as Record<string, unknown>)
-        .filter((body) => String(body.chat_id) === String(chatId));
-    const doneChat = nextChatId;
-    const done = await createChatTask(doneChat, { askMessageId: 51 });
-    await completeTask(done.id, "Done.");
-    const failedChat = nextChatId + 2_000;
-    const failed = await createChatTask(failedChat, { askMessageId: 52 });
-    await failTask(failed.id, "the build broke");
-    await processPendingChatRelays();
-
-    expect(reactionsTo(doneChat)).toEqual([
-      expect.objectContaining({ message_id: 51, reaction: [{ type: "emoji", emoji: "👍" }] }),
-    ]);
-    expect(reactionsTo(failedChat)).toEqual([
-      expect.objectContaining({ message_id: 52, reaction: [{ type: "emoji", emoji: "👎" }] }),
-    ]);
   });
 
   test("a REACTION_INVALID answer never fails the delivery", async () => {

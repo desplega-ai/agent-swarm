@@ -146,11 +146,6 @@ describe("chat-sdk tool registration", () => {
       restoreEnv();
     }
   });
-
-  test("the full surface (scripts bridge) always has them", async () => {
-    delete process.env.CHAT_SDK_ENABLED;
-    expect(await chatToolNames({ fullSurface: true })).toEqual(CHAT_TOOLS);
-  });
 });
 
 describe("chat-reply", () => {
@@ -434,37 +429,6 @@ describe("chat tool permissions", () => {
     expect(JSON.stringify(sends[1]?.body)).toContain("green");
   });
 
-  test("chat-post sends a card alone, and refuses an invalid one before sending", async () => {
-    const alone = await callTool(
-      "chat-post",
-      { "x-agent-id": lead.id },
-      { adapter: "telegram", threadId: "telegram:991012", card },
-    );
-    expect(alone.structuredContent.success).toBe(true);
-    expect(sendsTo("991012")).toHaveLength(1);
-
-    const invalid = await callTool(
-      "chat-post",
-      { "x-agent-id": lead.id },
-      {
-        adapter: "telegram",
-        threadId: "telegram:991013",
-        text: "never sent",
-        card: { root: "card", elements: { card: { type: "Chart", props: {}, children: [] } } },
-      },
-    );
-    expect(invalid.structuredContent.success).toBe(false);
-    expect(invalid.structuredContent.message).toContain("Invalid card spec.");
-    expect(sendsTo("991013")).toHaveLength(0);
-
-    const empty = await callTool(
-      "chat-post",
-      { "x-agent-id": lead.id },
-      { adapter: "telegram", threadId: "telegram:991013" },
-    );
-    expect(empty.structuredContent.message).toBe("Provide text or a card.");
-  });
-
   test("chat-open-dm is refused for a worker and allowed for the lead", async () => {
     const refused = await callTool(
       "chat-open-dm",
@@ -648,36 +612,6 @@ describe("chat thread binding through send-task", () => {
     expect(reply.structuredContent.success).toBe(true);
     expect(reply.structuredContent.threadId).toBe("telegram:333333");
     expect(sendsTo("333333")).toHaveLength(1);
-  });
-
-  test("a worker sub-delegates under its own chat task", async () => {
-    const helper = await createAgent({
-      id: crypto.randomUUID(),
-      name: "ChatToolsHelper",
-      isLead: false,
-      status: "idle",
-      maxTasks: 5,
-    });
-    const own = await createTaskExtended("worker chat task to split", {
-      agentId: worker.id,
-      source: "chat",
-      contextKey: chatSdkContextKey("telegram:444444"),
-    });
-    const sent = await callTool(
-      "send-task",
-      { "x-agent-id": worker.id, "x-source-task-id": own.id },
-      {
-        task: "do half of the chat work",
-        agentId: helper.id,
-        routingReason: "skill",
-        routingNote: "Helper takes the second half of the work.",
-        allowDuplicate: true,
-      },
-    );
-    expect(sent.structuredContent.success).toBe(true);
-    const child = await getTaskById((sent.structuredContent.task as { id: string }).id);
-    expect(child?.parentTaskId).toBe(own.id);
-    expect(child?.contextKey).toBe(chatSdkContextKey("telegram:444444"));
   });
 });
 

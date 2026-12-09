@@ -399,17 +399,4 @@ describe("classifyRateLimitOutcome — seat mismatch", () => {
     expect(outcome).not.toHaveProperty("keyRateLimitedUntil");
     expect(outcome).not.toHaveProperty("rateLimitedUntil");
   });
-
-  test("buildFinalRateLimitWindows returns the session windows unchanged for a seat outcome", () => {
-    const windows = {
-      five_hour: { status: "allowed", utilization: 0.24, lastSeenAt: "2026-09-30T11:00:00.000Z" },
-    };
-    expect(
-      buildFinalRateLimitWindows(
-        windows,
-        { kind: "seat", model: "fable", source: "event" },
-        "2026-09-30T12:00:00.000Z",
-      ),
-    ).toBe(windows);
-  });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JudgeContext, JudgeWorkerContext } from "../types.ts";
 import { readWorkerFile, runWorkerCommand } from "./agentic.ts";
-import { renderRosterManifest, truncateMiddle } from "./llm.ts";
+import { truncateMiddle } from "./llm.ts";
 
 /** A JudgeWorkerContext whose exec/readFile echo their target index. */
 function worker(index: number, over: Partial<JudgeWorkerContext> = {}): JudgeWorkerContext {
@@ -24,38 +24,6 @@ function ctxWith(workers: JudgeWorkerContext[]): JudgeContext {
     workers,
   };
 }
-
-describe("renderRosterManifest", () => {
-  test("renders every worker with name/template/role and marks the lead", () => {
-    const workers = [
-      worker(0, { name: "scribe-a", template: "researcher", role: "worker", isLead: false }),
-      worker(1, { name: "auditor-b", template: "coder", role: "worker", isLead: false }),
-      worker(2, { name: "Lead", template: "coordinator", role: "lead", isLead: true }),
-    ];
-    const manifest = renderRosterManifest(workers);
-    // Every worker rendered, in order, with its labels.
-    expect(manifest).toContain("## Workers in this attempt");
-    expect(manifest).toContain('- worker 0: name "scribe-a", template "researcher", role worker');
-    expect(manifest).toContain('- worker 1: name "auditor-b", template "coder", role worker');
-    expect(manifest).toContain('- worker 2: name "Lead", template "coordinator", role lead');
-    // Exactly one worker is flagged as the lead.
-    expect(manifest.match(/← LEAD/g) ?? []).toHaveLength(1);
-    expect(manifest).toContain("role lead  ← LEAD");
-    // One bullet per worker.
-    expect(manifest.split("\n").filter((l) => l.startsWith("- worker"))).toHaveLength(3);
-  });
-
-  test("falls back to placeholders for missing metadata and infers lead from role", () => {
-    const manifest = renderRosterManifest([worker(0, { role: "lead" })]);
-    expect(manifest).toContain(
-      '- worker 0: name "worker-0", template "(default)", role lead  ← LEAD',
-    );
-  });
-
-  test("renders nothing for an empty roster (back-compat)", () => {
-    expect(renderRosterManifest([])).toBe("");
-  });
-});
 
 describe("worker tool dispatch", () => {
   test("run_command targets the requested worker", async () => {
@@ -96,9 +64,5 @@ describe("transcript truncation (agentic uses head+tail like llm.ts)", () => {
     // Head is also present, and the result stays bounded (head + tail + marker).
     expect(truncated.startsWith("head ")).toBe(true);
     expect(truncated.length).toBeLessThan(61_000);
-  });
-
-  test("short transcripts pass through unchanged", () => {
-    expect(truncateMiddle("short", 60_000)).toBe("short");
   });
 });

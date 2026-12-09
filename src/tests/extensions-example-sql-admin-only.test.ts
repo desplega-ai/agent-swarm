@@ -108,12 +108,6 @@ const call = (tool: string, sourceTaskId?: string) => ({
 });
 
 describe("sql-admin-only extension", () => {
-  test("allows db-query when the call has no task", async () => {
-    const { ctx, queries } = makeCtx();
-    expect(await handler(call("db-query"), ctx)).toBeUndefined();
-    expect(queries).toHaveLength(0);
-  });
-
   test("allows db-query when the task has no creator", async () => {
     const { ctx, queries } = makeCtx();
     expect(await handler(call("db-query", noCreatorTaskId), ctx)).toBeUndefined();

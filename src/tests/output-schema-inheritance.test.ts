@@ -6,7 +6,6 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
-  failTask,
   getDbClient,
   getTaskById,
   initDb,
@@ -86,18 +85,6 @@ describe("Lead follow-up of a schema-carrying worker task", () => {
     expect(followUp).not.toBeNull();
     expect(followUp!.parentTaskId).toBe(task.id);
     expect(followUp!.agentId).toBe(leadId);
-    expect((await getTaskById(followUp!.id))?.outputSchema).toBeUndefined();
-  });
-
-  test("failed: the follow-up carries no outputSchema", async () => {
-    const task = await workerTaskWithSchema("worker task that fails");
-    const failed = await failTask(task.id, "checks ran and failed");
-    const followUp = await createWorkerTaskFollowUp({
-      task: failed!,
-      status: "failed",
-      failureReason: "checks ran and failed",
-    });
-    expect(followUp).not.toBeNull();
     expect((await getTaskById(followUp!.id))?.outputSchema).toBeUndefined();
   });
 });

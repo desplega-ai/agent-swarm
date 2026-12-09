@@ -130,7 +130,7 @@ export async function clearChatMessageReactions(
 }
 
 /** KV namespace of per-channel Chat SDK settings, keyed like the channel mappings. */
-export const CHAT_CHANNEL_SETTINGS_NAMESPACE = "integrations:chat:channel-settings";
+const CHAT_CHANNEL_SETTINGS_NAMESPACE = "integrations:chat:channel-settings";
 
 export interface ChatChannelSettings {
   /** Also post the text steering acknowledgement on an adapter that reacts. */

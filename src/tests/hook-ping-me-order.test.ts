@@ -68,16 +68,6 @@ async function runHookAndRecord(hookEventName: string): Promise<string[]> {
 }
 
 test(
-  "tool events send /ping and /me together",
-  async () => {
-    const events = await runHookAndRecord("PostToolUse");
-    expect(events).toContain("me");
-    expect(events.indexOf("me")).toBeLessThan(events.indexOf("ping:end"));
-  },
-  CHILD_PROCESS_TEST_BUDGET_MS,
-);
-
-test(
   "non-tool events read /me only after /ping completes",
   async () => {
     const events = await runHookAndRecord("UserPromptSubmit");

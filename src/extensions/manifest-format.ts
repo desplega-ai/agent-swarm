@@ -9,7 +9,7 @@ import {
 export const MANIFEST_FILENAMES = ["manifest.yaml", "manifest.yml", "manifest.json"] as const;
 
 /** Parse YAML (`.yaml`/`.yml`) or JSON (`.json`) text into a plain value. */
-export function parseStructuredText(filename: string, text: string): unknown {
+function parseStructuredText(filename: string, text: string): unknown {
   const lower = filename.toLowerCase();
   try {
     if (lower.endsWith(".yaml") || lower.endsWith(".yml")) return Bun.YAML.parse(text);

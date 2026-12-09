@@ -164,7 +164,7 @@ function fmt(n: number | null): string {
 }
 
 /** Render the per-scenario gap table as a printable string. */
-export function formatGapReport(gaps: ScenarioGap[]): string {
+function formatGapReport(gaps: ScenarioGap[]): string {
   const lines: string[] = [];
   const scenW = Math.max(8, ...gaps.map((g) => g.scenarioId.length)) + 2;
   lines.push(

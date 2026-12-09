@@ -1,15 +1,17 @@
 import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { expectToolOk, withMcp } from "./core-helpers";
+import { expectToolError, expectToolOk, withMcp } from "./core-helpers";
 import { Cleanup, retireAgent } from "./platformb-helpers";
+import { triggerWorkflow, waitForStep } from "./workflow-helpers";
 
 /**
  * Model groups resolve per agent: create-time exclusivity and the pinned-agent
  * gate, claim through the first member on the claiming harness, the pool wait
  * for an agent where a member runs, schedules and workflow nodes carrying the
- * group, and a provider-error hop through the group order that never repeats a
- * member.
+ * group, a provider-error hop through the group order that never repeats a
+ * member, and a hop to another harness's member only when the worker reports
+ * no unsaved change since the work began.
  */
 export const modelGroupResolution: Scenario = {
   name: "model-group-resolution",
@@ -19,11 +21,15 @@ export const modelGroupResolution: Scenario = {
     const agents: string[] = [];
     const groups: string[] = [];
     const scheduleIds: string[] = [];
+    const workflowIds: string[] = [];
     cleanup.add("retire agents", async () => {
       for (const id of agents) await retireAgent(ctx, id);
     });
     cleanup.add("delete schedules", async () => {
       for (const id of scheduleIds) await ctx.api("DELETE", `/api/schedules/${id}`);
+    });
+    cleanup.add("delete workflows", async () => {
+      for (const id of workflowIds) await ctx.api("DELETE", `/api/workflows/${id}`);
     });
     cleanup.add("delete groups", async () => {
       // A group stays referenced by its tasks; the delete guard keeps those, so ignore 409s.
@@ -32,7 +38,13 @@ export const modelGroupResolution: Scenario = {
 
     const register = async (name: string, harness: string) => {
       const response = await ctx.api("POST", "/api/agents", {
-        body: { name, role: "worker", status: "online", harness_provider: harness },
+        body: {
+          name,
+          role: "worker",
+          status: "online",
+          harness_provider: harness,
+          capabilities: ["e2e-mgr"],
+        },
       });
       expectStatus(response, [201], `register ${harness} worker`);
       const id = String(asRecord(response.json).id);
@@ -60,11 +72,30 @@ export const modelGroupResolution: Scenario = {
     await cleanup.around(async () => {
       const codexId = await register(`e2e-mgr-codex-${ctx.nonce}`, "codex");
       const claudeId = await register(`e2e-mgr-claude-${ctx.nonce}`, "claude");
+      // Registration keeps the role and capabilities it was given (it used to store none).
+      const registered = asRecord((await ctx.api("GET", `/api/agents/${claudeId}`)).json);
+      expect(
+        registered.role === "worker" &&
+          JSON.stringify(registered.capabilities) === JSON.stringify(["e2e-mgr"]),
+        `Registered agent lost its profile: ${JSON.stringify({ role: registered.role, capabilities: registered.capabilities })}`,
+      );
+      // Registration takes the role limit every other role write has (routing affinity's too).
+      let response = await ctx.api("POST", "/api/agents", {
+        body: { name: `e2e-mgr-role100-${ctx.nonce}`, role: "r".repeat(100), status: "idle" },
+      });
+      expectStatus(response, [201], "register with a 100-character role");
+      const role100Id = String(asRecord(response.json).id);
+      agents.push(role100Id);
+      await retireAgent(ctx, role100Id);
+      response = await ctx.api("POST", "/api/agents", {
+        body: { name: `e2e-mgr-role101-${ctx.nonce}`, role: "r".repeat(101), status: "idle" },
+      });
+      expectStatus(response, [400], "register with a 101-character role");
       const mixed = await createGroup("mixed", ["claude-smol", "codex-smol"]);
       const claudeOnly = await createGroup("claude", ["claude-smol"]);
 
       // ===== create-time gates =====
-      let response = await ctx.api("POST", "/api/tasks", {
+      response = await ctx.api("POST", "/api/tasks", {
         body: {
           task: `mgr excl ${ctx.nonce}`,
           source: "api",
@@ -223,8 +254,12 @@ export const modelGroupResolution: Scenario = {
         body: { reason: "provider_fallback", errorClass: "model_window" },
       });
       expectStatus(response, [200], "second provider-error supersede");
+      // No workspace report (an older or remote worker): claude-smol is never tried.
       expect(
-        asRecord(response.json).kind === "noFallback",
+        asRecord(response.json).kind === "noFallback" &&
+          String(asRecord(response.json).failureReason).includes(
+            "claude-smol (other harness: the worker sent no workspace report)",
+          ),
         `The last member hopped again: ${JSON.stringify(response.json).slice(0, 300)}`,
       );
       expectStatus(
@@ -234,6 +269,296 @@ export const modelGroupResolution: Scenario = {
         }),
         [200],
         "finish the hop resume",
+      );
+
+      // ===== cross-harness hop: only with no unsaved change since the work began =====
+      // The resume drops the source agent's role: a claude worker with another role takes it.
+      expectStatus(
+        await ctx.api("PUT", `/api/agents/${claudeId}/profile`, {
+          agentId: claudeId,
+          body: { role: "reviewer" },
+        }),
+        [200],
+        "give the claude worker another role",
+      );
+      const cross = await createGroup("cross", ["codex-smol", "claude-smol"]);
+      response = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `mgr cross ${ctx.nonce}`,
+          source: "api",
+          agentId: codexId,
+          routingReason: "human_pinned",
+          modelGroup: cross,
+        },
+      });
+      expectStatus(response, [201], "group task to hop across harnesses");
+      const crossId = String(asRecord(response.json).id);
+      await claim(codexId, crossId, "codex claims the cross-harness task");
+      const crossSupersede = (latestChangeAt: string | null) =>
+        ctx.api("POST", `/api/tasks/${crossId}/supersede`, {
+          agentId: codexId,
+          body: {
+            reason: "provider_fallback",
+            errorClass: "model_window",
+            workspace: { latestChangeAt },
+          },
+        });
+      // Dirty: a change made after the work began stops the task as before.
+      response = await crossSupersede(new Date().toISOString());
+      expectStatus(response, [200], "supersede with unsaved changes");
+      const dirty = asRecord(response.json);
+      expect(
+        dirty.kind === "noFallback" &&
+          String(dirty.failureReason).includes("claude-smol (other harness: unsaved changes"),
+        `Dirty workspace hopped: ${String(dirty.failureReason ?? dirty.kind)}`,
+      );
+      // A Lead of the member's harness never takes pool work, so it is no claimer.
+      response = await ctx.api("POST", "/api/agents", {
+        body: {
+          name: `e2e-mgr-lead-${ctx.nonce}`,
+          isLead: true,
+          status: "online",
+          harness_provider: "claude",
+        },
+      });
+      expectStatus(response, [201], "register a claude lead");
+      const leadId = String(asRecord(response.json).id);
+      agents.push(leadId);
+      // Role no longer keeps the claude worker out, so it leaves the harness for these checks.
+      const setHarness = async (harness: string) =>
+        expectStatus(
+          await ctx.api("PATCH", `/api/agents/${claudeId}/harness-provider`, {
+            body: { harness_provider: harness },
+          }),
+          [200],
+          `move the claude worker to ${harness}`,
+        );
+      await setHarness("pi");
+      response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
+      expectStatus(response, [200], "supersede with only a lead on the member's harness");
+      const leadOnly = asRecord(response.json);
+      expect(
+        leadOnly.kind === "noFallback" &&
+          String(leadOnly.failureReason).includes(
+            "claude-smol (other harness: no claude worker the pool routes to",
+          ),
+        `A lead counted as the resume's claimer: ${String(leadOnly.failureReason ?? leadOnly.kind)}`,
+      );
+      await retireAgent(ctx, leadId);
+      // Nor is a worker with no harness recorded: it may run another harness than the member's.
+      response = await ctx.api("POST", "/api/agents", {
+        body: { name: `e2e-mgr-noharness-${ctx.nonce}`, status: "idle" },
+      });
+      expectStatus(response, [201], "register a worker with no harness");
+      const noHarnessId = String(asRecord(response.json).id);
+      agents.push(noHarnessId);
+      response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
+      expectStatus(response, [200], "supersede with only a harnessless worker");
+      const noHarness = asRecord(response.json);
+      expect(
+        noHarness.kind === "noFallback" &&
+          String(noHarness.failureReason).includes(
+            "claude-smol (other harness: no claude worker the pool routes to",
+          ),
+        `A worker with no harness counted as the resume's claimer: ${String(noHarness.failureReason ?? noHarness.kind)}`,
+      );
+      await retireAgent(ctx, noHarnessId);
+      await setHarness("claude");
+      // Clean: the only unsaved change predates the work (another task's), so the resume
+      // goes to the pool on the claude member.
+      response = await crossSupersede(new Date(Date.now() - 3_600_000).toISOString());
+      expectStatus(response, [200], "supersede with a clean workspace");
+      expect(
+        asRecord(response.json).kind === "resumed",
+        `Clean workspace did not hop: ${String(asRecord(response.json).failureReason)}`,
+      );
+      const crossResumeId = String(asRecord(response.json).resumeTaskId);
+      const crossResume = asRecord((await ctx.api("GET", `/api/tasks/${crossResumeId}`)).json);
+      const crossHops = crossResume.fallbackHops as
+        | { from: string; profile: string; crossHarness?: boolean }[]
+        | undefined;
+      expect(
+        crossResume.status === "unassigned" &&
+          !crossResume.agentId &&
+          JSON.stringify(crossResume.routingAffinity) === JSON.stringify({ capabilities: [] }) &&
+          crossResume.profile === "claude-smol" &&
+          crossResume.modelGroup === cross &&
+          crossHops?.length === 1 &&
+          crossHops[0]?.from === "codex-smol" &&
+          crossHops[0]?.crossHarness === true,
+        `Cross-harness resume is ${JSON.stringify({ status: crossResume.status, agentId: crossResume.agentId, routingAffinity: crossResume.routingAffinity, profile: crossResume.profile, modelGroup: crossResume.modelGroup, hops: crossHops })}`,
+      );
+      response = await ctx.api("GET", "/api/poll", { agentId: codexId });
+      expectStatus(response, [200], "codex polls for the cross-harness resume");
+      expect(
+        asRecord(asRecord(response.json).trigger ?? {}).taskId !== crossResumeId,
+        "The codex worker claimed a resume pinned to a claude profile",
+      );
+      // An explicit claim waits for the member's harness the same way.
+      await withMcp(ctx, codexId, (codex) =>
+        expectToolError(
+          codex,
+          "task-action",
+          { action: "claim", taskId: crossResumeId },
+          "runs on another harness",
+        ),
+      );
+      task = await claim(claudeId, crossResumeId, "claude claims the cross-harness resume");
+      expect(
+        task.resolvedProfile === "claude-smol" && task.modelSource === "profile:task",
+        `Cross-harness resume resolved to ${String(task.resolvedProfile)} (${String(task.modelSource)})`,
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${crossResumeId}/finish`, {
+          agentId: claudeId,
+          body: { status: "completed", output: "done" },
+        }),
+        [200],
+        "finish the cross-harness resume",
+      );
+
+      // ===== cross-harness hop after a same-harness retry keeps the creator's capabilities =====
+      // The retry's affinity is the codex worker's snapshot; the hop reads back to the root's
+      // declared `widgets` and drops the snapshot's role and incidental `e2e-mgr`.
+      const setCapabilities = async (id: string, capabilities: string[]) =>
+        expectStatus(
+          await ctx.api("PUT", `/api/agents/${id}/profile`, {
+            agentId: id,
+            body: { capabilities },
+          }),
+          [200],
+          `give agent ${id} capabilities ${capabilities.join(",")}`,
+        );
+      await setCapabilities(codexId, ["e2e-mgr", "widgets"]);
+      const twoHop = await createGroup("twohop", ["codex-smol", "codex-regular", "claude-smol"]);
+      const twoHopId = await withMcp(ctx, claudeId, async (conn) => {
+        const sent = await expectToolOk(conn, "send-task", {
+          task: `mgr two-hop ${ctx.nonce}`,
+          agentId: codexId,
+          routingReason: "human_pinned",
+          routingNote: "e2e two-hop fixture on the codex worker",
+          modelGroup: twoHop,
+          requiredCapabilities: ["widgets"],
+        });
+        return asString(asRecord(sent.data.task).id, "two-hop task id");
+      });
+      await claim(codexId, twoHopId, "codex claims the two-hop task");
+      response = await ctx.api("POST", `/api/tasks/${twoHopId}/supersede`, {
+        agentId: codexId,
+        body: { reason: "provider_fallback", errorClass: "model_window" },
+      });
+      expectStatus(response, [200], "same-harness supersede of the two-hop task");
+      const twoHopRetryId = String(asRecord(response.json).resumeTaskId);
+      const twoHopRetry = asRecord((await ctx.api("GET", `/api/tasks/${twoHopRetryId}`)).json);
+      expect(
+        twoHopRetry.profile === "codex-regular" &&
+          asRecord(twoHopRetry.routingAffinity ?? {}).sourceAgentId === codexId,
+        `Same-harness retry is ${JSON.stringify({ profile: twoHopRetry.profile, routingAffinity: twoHopRetry.routingAffinity })}`,
+      );
+      await claim(codexId, twoHopRetryId, "codex claims the same-harness retry");
+      const retrySupersede = () =>
+        ctx.api("POST", `/api/tasks/${twoHopRetryId}/supersede`, {
+          agentId: codexId,
+          body: {
+            reason: "provider_fallback",
+            errorClass: "model_window",
+            workspace: { latestChangeAt: null },
+          },
+        });
+      // Failing control: the claude worker lacks `widgets`, so it is no claimer.
+      response = await retrySupersede();
+      expectStatus(response, [200], "cross-harness supersede without a widgets claude worker");
+      expect(
+        asRecord(response.json).kind === "noFallback" &&
+          String(asRecord(response.json).failureReason).includes(
+            "claude-smol (other harness: no claude worker the pool routes to",
+          ),
+        `A claude worker without widgets counted as the claimer: ${JSON.stringify(response.json).slice(0, 300)}`,
+      );
+      // Positive control: with `widgets` (still role reviewer) it takes the resume.
+      await setCapabilities(claudeId, ["e2e-mgr", "widgets"]);
+      response = await retrySupersede();
+      expectStatus(response, [200], "cross-harness supersede with a widgets claude worker");
+      expect(
+        asRecord(response.json).kind === "resumed",
+        `The two-hop task did not hop: ${String(asRecord(response.json).failureReason)}`,
+      );
+      const twoHopResumeId = String(asRecord(response.json).resumeTaskId);
+      const twoHopResume = asRecord((await ctx.api("GET", `/api/tasks/${twoHopResumeId}`)).json);
+      expect(
+        twoHopResume.status === "unassigned" &&
+          twoHopResume.profile === "claude-smol" &&
+          JSON.stringify(twoHopResume.routingAffinity) ===
+            JSON.stringify({ capabilities: ["widgets"] }),
+        `Two-hop resume is ${JSON.stringify({ status: twoHopResume.status, profile: twoHopResume.profile, routingAffinity: twoHopResume.routingAffinity })}`,
+      );
+      await claim(claudeId, twoHopResumeId, "claude claims the two-hop resume");
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${twoHopResumeId}/finish`, {
+          agentId: claudeId,
+          body: { status: "completed", output: "done" },
+        }),
+        [200],
+        "finish the two-hop resume",
+      );
+
+      // A history too long to read back to the work's start: the start is unknown, so even
+      // an old unsaved change keeps the work on the agent.
+      const history: string[] = [];
+      for (let i = 0; i <= 50; i++) {
+        response = await ctx.api("POST", "/api/tasks", {
+          body: {
+            task: `mgr history ${i} ${ctx.nonce}`,
+            source: "api",
+            draft: true,
+            ...(history.length > 0 ? { parentTaskId: history[history.length - 1] } : {}),
+          },
+        });
+        expectStatus(response, [201], `history task ${i}`);
+        history.push(String(asRecord(response.json).id));
+      }
+      for (const id of history) {
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${id}/cancel`, { body: { reason: "history only" } }),
+          [200],
+          "cancel a history task",
+        );
+      }
+      response = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `mgr deep ${ctx.nonce}`,
+          source: "api",
+          agentId: codexId,
+          routingReason: "human_pinned",
+          modelGroup: cross,
+          parentTaskId: history[history.length - 1],
+        },
+      });
+      expectStatus(response, [201], "group task with a long history");
+      const deepId = String(asRecord(response.json).id);
+      await claim(codexId, deepId, "codex claims the long-history task");
+      response = await ctx.api("POST", `/api/tasks/${deepId}/supersede`, {
+        agentId: codexId,
+        body: {
+          reason: "provider_fallback",
+          errorClass: "model_window",
+          workspace: { latestChangeAt: new Date(Date.now() - 3_600_000).toISOString() },
+        },
+      });
+      expectStatus(response, [200], "supersede with a history past the limit");
+      const deep = asRecord(response.json);
+      expect(
+        deep.kind === "noFallback" &&
+          String(deep.failureReason).includes("the work's start there is unknown"),
+        `A long history hopped: ${String(deep.failureReason ?? deep.kind)}`,
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${deepId}/finish`, {
+          agentId: codexId,
+          body: { status: "completed", output: "done" },
+        }),
+        [200],
+        "finish the long-history task",
       );
 
       // ===== dashboard Retry keeps group continuation after a provider hop =====
@@ -608,6 +933,57 @@ export const modelGroupResolution: Scenario = {
         String(asRecord(response.json).error).includes("config.modelGroup"),
         `Workflow error is ${String(asRecord(response.json).error)}`,
       );
+      const groupNode = (config: Record<string, unknown>) => ({
+        nodes: [{ id: "t", type: "agent-task", config: { template: "work", ...config } }],
+      });
+      response = await ctx.api("POST", "/api/workflows", {
+        body: {
+          name: `e2e-mgr-wf-both-${ctx.nonce}`,
+          definition: groupNode({ modelGroup: mixed, model: "gpt-5.5" }),
+        },
+      });
+      expectStatus(response, [400], "workflow node with modelGroup beside model");
+      response = await ctx.api("POST", "/api/workflows", {
+        body: {
+          name: `e2e-mgr-wf-${ctx.nonce}`,
+          definition: groupNode({ agentId: codexId, modelTier: "smol" }),
+        },
+      });
+      expectStatus(response, [201], "workflow node with a legacy tier");
+      const workflowId = asString(asRecord(response.json).id, "workflow id");
+      workflowIds.push(workflowId);
+
+      // An edited node moves from the tier to a group; a profile beside it is refused.
+      response = await ctx.api("PUT", `/api/workflows/${workflowId}`, {
+        body: {
+          definition: groupNode({ agentId: codexId, modelGroup: mixed, profile: "codex-smol" }),
+        },
+      });
+      expectStatus(response, [400], "edited node with modelGroup beside profile");
+      response = await ctx.api("PUT", `/api/workflows/${workflowId}`, {
+        body: { definition: groupNode({ agentId: codexId, modelGroup: mixed }) },
+      });
+      expectStatus(response, [200], "edited node takes a model group");
+      const run = await triggerWorkflow(ctx, workflowId);
+      const step = await waitForStep(ctx, run.runId, "t", "waiting");
+      const nodeTask = ctx.db.get<{
+        id: string;
+        modelGroup: string | null;
+        modelTier: string | null;
+      }>(
+        sql`SELECT id, "modelGroup", "modelTier" FROM agent_tasks WHERE "workflowRunStepId" = ${String(step.id)}`,
+      );
+      expect(
+        nodeTask?.modelGroup === mixed && nodeTask.modelTier === null,
+        `Node task is ${JSON.stringify(nodeTask)}`,
+      );
+      // The group resolves at claim, as for any task: the codex agent runs codex-smol.
+      const claimed = await claim(codexId, String(nodeTask?.id), "node task claim");
+      expect(
+        claimed.resolvedProfile === "codex-smol",
+        `Node task claimed with ${String(claimed.resolvedProfile)}`,
+      );
+      await ctx.api("POST", `/api/workflow-runs/${run.runId}/cancel`, { body: {} });
     });
   },
 };

@@ -43,6 +43,7 @@ import {
   markDeliveryProcessed as markBitbucketDeliveryProcessed,
   verifyBitbucketWebhook,
 } from "../bitbucket";
+import { hasHandlers } from "../extensions/dispatcher";
 import type {
   CheckRunEvent,
   CheckSuiteEvent,
@@ -466,12 +467,17 @@ export async function handleWebhooks(
 
     // Early ack: events nothing handles (check_run, workflow_run, push, ...) change
     // no state, so skip the body read, HMAC and parse, and drain the body in the background.
-    // check_run is read only while some agent waits on vcs.pr.checks_done.
+    // check_run is read only while some agent waits on vcs.pr.checks_done or an
+    // extension listens to post.vcs.event, which forwards it.
     if (
       typeof eventType === "string" &&
       eventType &&
       !GITHUB_VERIFIED_EVENTS.has(eventType) &&
-      !(eventType === "check_run" && (await hasPendingEventWait("github", "vcs.pr.checks_done"))) &&
+      !(
+        eventType === "check_run" &&
+        (hasHandlers("post.vcs.event") ||
+          (await hasPendingEventWait("github", "vcs.pr.checks_done")))
+      ) &&
       !(eventType === "check_suite" && (await hasCheckSuiteSubscriber()))
     ) {
       countGithubIgnoredEvent(eventType);

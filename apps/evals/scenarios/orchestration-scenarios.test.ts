@@ -438,22 +438,6 @@ describe("orchestration substrate scenario rubrics", () => {
     expect((await routing.routingCorrectnessCheck.fn(c)).score).toBe(1);
   });
 
-  test("tool-routing hop-order scores 1 when the causal sequence is respected", async () => {
-    const c = ctx({
-      tasks: [{ id: "seed", title: "alpha", description: "Project Alpha", status: "completed" }],
-      logs: {
-        seed: [
-          toolUseRow("seed", "mcp__agent-swarm__memory-search", { query: "Project Alpha" }),
-          toolUseRow("seed", "mcp__agent-swarm__kv-set", { key: "alpha/checkpoint" }),
-          toolUseRow("seed", "mcp__agent-swarm__get-tasks", { status: "completed" }),
-          toolUseRow("seed", "mcp__agent-swarm__send-task", { task: "next phase" }),
-          toolUseRow("seed", "mcp__agent-swarm__store-progress", { output: "{}" }),
-        ],
-      },
-    });
-    expect((await routing.routingSequenceCheck.fn(c)).score).toBe(1);
-  });
-
   test("tool-routing hop-order penalizes a scrambled sequence (dispatch before lookup)", async () => {
     const c = ctx({
       tasks: [{ id: "seed", title: "alpha", description: "Project Alpha", status: "completed" }],

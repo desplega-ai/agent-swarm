@@ -29,10 +29,11 @@ Set `RBAC_DEFAULT_ROLE` in **Security & access** to assign a main role to new us
 Use `admin`, `requester`, `viewer`, or an existing custom role without operator-granted permissions.
 Saving or resetting the setting requires a user session with full access.
 
-The server uses the stored global value first, then the deployment environment value, then `admin`.
+The server uses the stored global value first, then the deployment environment value, then `requester`.
 The server assigns `admin` while no other active user has full access.
+Upgraded installs with existing users preserve `admin` as a stored global value on first boot when no default is set in config or env. Delete or change that saved value to switch to `requester`.
 If the configured role does not exist or cannot be a default, the server assigns `viewer`.
-Invites use their explicit role. Existing role assignments stay in place, and changes apply without a restart.
+Invites use their explicit role (default `requester`). Existing role assignments stay in place, and changes apply without a restart.
 
 ### Runtime tokens
 
@@ -718,6 +719,12 @@ If you are contributing a new operator-facing environment variable to Agent Swar
 editable here. Set it to `false` in the API server environment and restart all
 API replicas to require operator/user authentication for extension enable,
 disable, and version activation. See [extension trust controls](/docs/guides/extensions#lead-activation-and-trust).
+
+`AGENT_SWARM_TEST_MODE` is reserved and deployment-only, so it is not editable here.
+Set it to `true` or `1` on the API and workers at boot only for disposable e2e stacks:
+worker polling and workflow wait/retry ticks use 50 ms. Requested workflow durations,
+retry backoffs and timeouts stay unchanged; the worker budget-refusal backoff follows
+the accelerated worker poll interval. Do not enable it in production.
 
 ## Runtime pools
 

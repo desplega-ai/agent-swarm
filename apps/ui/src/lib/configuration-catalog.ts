@@ -1819,9 +1819,9 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "RBAC_DEFAULT_ROLE",
         label: "Default role for new users",
         description:
-          "Main role for users created outside invites. The saved value takes precedence over the deployment environment. The fallback is admin.",
+          "Main role for users created outside invites. The saved value takes precedence over the deployment environment. The fallback is requester (the first active user still gets admin).",
         kind: "string",
-        defaultValue: "admin",
+        defaultValue: "requester",
         appliesOnSave: true,
         docsUrl: `${DOCS}ui/configuration#default-role-for-new-users`,
       },

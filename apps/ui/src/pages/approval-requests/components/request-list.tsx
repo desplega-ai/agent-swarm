@@ -2,7 +2,6 @@ import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ApprovalRequestSummary } from "@/api/types";
-import { WRAP } from "@/components/shared/questions/answer-view";
 import {
   KeyHint,
   useFinePointer,
@@ -66,11 +65,14 @@ function Row({
             pending ? "bg-primary" : highlighted ? "bg-border" : "bg-transparent",
           )}
         />
-        <span className="flex min-w-0 items-start gap-2">
-          <span className={cn("min-w-0 flex-1 text-sm", pending && "font-medium", WRAP)}>
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            title={request.title}
+            className={cn("min-w-0 flex-1 truncate text-sm", pending && "font-medium")}
+          >
             {request.title}
           </span>
-          <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground @4xl:hidden" />
+          <ChevronRight className="size-4 shrink-0 text-muted-foreground @4xl:hidden" />
         </span>
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground @4xl:contents">
           <span className="@4xl:flex">
