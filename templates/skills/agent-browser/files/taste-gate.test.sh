@@ -21,6 +21,16 @@ page wide-table '' '<div style="overflow-x:auto"><table><tr><td style="white-spa
 page fit-table '' '<div style="overflow-x:auto"><table><tr><td>workflow-resume-binding.test.ts</td><td>9</td></tr></table></div>'
 page skeleton '' '<div id="s"><div data-slot="skeleton" style="height:16px;width:160px;background:#eee"></div><div data-slot="skeleton" style="height:128px;background:#eee"></div></div><script>setTimeout(()=>{document.getElementById("s").outerHTML="<p style=\"font-size:8px\">Report body</p>"},5000)</script>'
 page spinner '' '<span role="status" id="s"><svg aria-hidden="true" width="16" height="16"></svg><span>Loading report…</span></span><script>setTimeout(()=>{document.getElementById("s").outerHTML="<p style=\"font-size:8px\">Report body</p>"},5000)</script>'
+page emoji-heading '' '<h2>🚀 Fast runs</h2><p>Body</p>'
+page emoji-body '' '<h2>Fast runs</h2><p>Shipped on time 🎉</p>'
+page eyebrow '' '<p style="text-transform:uppercase;letter-spacing:.1em;font-size:12px">01 // Overview</p><h2>Overview</h2>'
+page h1-eyebrow '' '<p style="text-transform:uppercase;letter-spacing:.1em;font-size:12px">Weekly report · 2026-10-31</p><h1>Error rates</h1><p class="note">Plain note</p><h2>Findings</h2>'
+page purple-button '' '<button style="background:#6366f1;color:#fff;padding:12px 24px">Save</button>'
+page iris-button ':root{--color-primary:oklch(0.541 0.281 293.009);--color-primary-foreground:oklch(0.985 0 0)}' '<button style="background:var(--color-primary);color:var(--color-primary-foreground);padding:12px 24px">Save</button> <button style="background:#fff;color:var(--color-primary);padding:12px 24px">Cancel</button>'
+page iris-indigo ':root{--color-primary:oklch(0.541 0.281 293.009)}' '<button style="background:#6366f1;color:#fff;padding:12px 24px">Save</button>'
+page emoji-hidden '' '<button style="padding:12px 24px">Export<span hidden>🚀</span></button>'
+page emoji-submit '' '<input type="submit" value="🚀 Publish" style="padding:12px 24px">'
+page blue-button '' '<button style="background:#1d4ed8;color:#fff;padding:12px 24px">Save</button><p><a href="#x">A default blue link</a></p>'
 : >"$DIR/not-a-dir"
 
 FAILED=0
@@ -47,6 +57,16 @@ expect 1 labeled-spinner-is-waited-for spinner    # "Loading report…" in a sta
 expect 1 skeleton-is-waited-for skeleton          # a dashboard skeleton (PageSkeleton, BlockSkeleton) is waited out, then checked
 expect 0 wide-table-warns wide-table; saw wide-table-warns 1 '^WARN wide-table'   # a WARN, so exit 0
 expect 0 fit-table-quiet fit-table; saw fit-table-quiet 0 'wide-table'           # control: a fitting table is not flagged
+expect 1 emoji-heading-fails emoji-heading; saw emoji-heading-fails 1 '^FAIL emoji'
+expect 0 emoji-in-prose-passes emoji-body          # control: emoji in running text is copy, not chrome
+expect 1 eyebrow-fails eyebrow; saw eyebrow-fails 1 '^FAIL eyebrow'
+expect 0 h1-eyebrow-passes h1-eyebrow              # control: one source-and-date label above the h1 is allowed
+expect 1 purple-button-fails purple-button; saw purple-button-fails 1 '^FAIL purple-accent'
+expect 0 iris-theme-passes iris-button          # violet that is the active theme's primary (Iris preset) is the brand
+expect 1 indigo-under-iris-fails iris-indigo; saw indigo-under-iris-fails 1 '^FAIL purple-accent'   # control: hardcoded indigo still fails under Iris
+expect 0 hidden-emoji-passes emoji-hidden         # a hidden span is not part of the visible label
+expect 1 submit-emoji-fails emoji-submit; saw submit-emoji-fails 1 '^FAIL emoji'   # a native button input shows its value
+expect 0 blue-button-passes blue-button            # control: blue-700 and Chrome's default link blue are not violet
 expect 2 bad-ignore-regex tiny "" IGNORE='['       # a broken filter is "could not run", never clean
 expect 2 out-is-a-file clean "$DIR/not-a-dir"      # no evidence written is "could not run"
 expect 1 endless-loading late "" SETTLE_MS=1000   # still loading at the deadline fails

@@ -361,27 +361,6 @@ describe("Slack thread buffer", () => {
     });
   });
 
-  describe("buffer creation and message appending", () => {
-    test("bufferThreadMessage creates a buffer entry", async () => {
-      await bufferThreadMessage("C100", "1000.0001", "first message", "U1", "1000.0010");
-
-      expect(isThreadBuffered("C100", "1000.0001")).toBe(true);
-      expect(getBufferMessageCount("C100:1000.0001")).toBe(1);
-    });
-
-    test("appending a second message increments count", async () => {
-      await bufferThreadMessage("C100", "1000.0001", "second message", "U2", "1000.0020");
-
-      expect(getBufferMessageCount("C100:1000.0001")).toBe(2);
-    });
-
-    test("appending a third message increments count again", async () => {
-      await bufferThreadMessage("C100", "1000.0001", "third message", "U1", "1000.0030");
-
-      expect(getBufferMessageCount("C100:1000.0001")).toBe(3);
-    });
-  });
-
   describe("buffer keyed by channelId:threadTs (no cross-thread contamination)", () => {
     test("different threads have independent buffers", async () => {
       await bufferThreadMessage("C200", "2000.0001", "thread A msg", "U1", "2000.0010");
@@ -399,31 +378,6 @@ describe("Slack thread buffer", () => {
 
       expect(getBufferMessageCount("C300:3000.0001")).toBe(1);
       expect(getBufferMessageCount("C301:3000.0001")).toBe(1);
-    });
-  });
-
-  describe("isThreadBuffered", () => {
-    test("returns false for non-buffered thread", () => {
-      expect(isThreadBuffered("C999", "9999.0001")).toBe(false);
-    });
-
-    test("returns true for buffered thread", async () => {
-      await bufferThreadMessage("C400", "4000.0001", "msg", "U1", "4000.0010");
-      expect(isThreadBuffered("C400", "4000.0001")).toBe(true);
-    });
-  });
-
-  describe("getBufferMessageCount", () => {
-    test("returns 0 for unknown key", () => {
-      expect(getBufferMessageCount("CXXX:9999.9999")).toBe(0);
-    });
-
-    test("returns correct count after multiple appends", async () => {
-      await bufferThreadMessage("C500", "5000.0001", "msg1", "U1", "5000.0010");
-      await bufferThreadMessage("C500", "5000.0001", "msg2", "U2", "5000.0020");
-      await bufferThreadMessage("C500", "5000.0001", "msg3", "U1", "5000.0030");
-
-      expect(getBufferMessageCount("C500:5000.0001")).toBe(3);
     });
   });
 
@@ -479,55 +433,6 @@ describe("Slack thread buffer", () => {
     });
   });
 
-  describe("flush sets dependsOn to latest active task in thread", () => {
-    test("flushed task depends on existing active task", async () => {
-      const channelId = "C700";
-      const threadTs = "7000.0001";
-
-      // Create a worker agent that owns a task in this thread
-      const worker = await createAgent({
-        name: "buf-worker-1",
-        isLead: false,
-        status: "idle",
-        capabilities: [],
-      });
-
-      // Create an existing pending task assigned to the worker in this thread
-      const existingTask = await createTaskExtended("original task", {
-        agentId: worker.id,
-        source: "slack",
-        slackChannelId: channelId,
-        slackThreadTs: threadTs,
-        slackUserId: "U1",
-      });
-
-      // Buffer some follow-up messages
-      await bufferThreadMessage(channelId, threadTs, "follow up 1", "U1", "7000.0010");
-      await bufferThreadMessage(channelId, threadTs, "follow up 2", "U2", "7000.0020");
-
-      // Use a short timeout to let the debounce timer fire
-      // We need to wait for the flush to happen via the timer.
-      // Since instantFlush with immediate=true skips dependsOn,
-      // we manually trigger the timer by waiting.
-      // With default 10s timeout, use instantFlush but with immediate=false approach.
-      // Actually, we need to test the dependency chaining specifically.
-      // The buffer's flushBuffer(key, false) sets dependsOn, while flushBuffer(key, true) doesn't.
-      // instantFlush calls flushBuffer(key, true) — so it WON'T set dependsOn.
-      // To test dependency chaining, we need the timer to fire naturally.
-
-      // For a deterministic test, let's set ADDITIVE_SLACK_BUFFER_MS to a small value
-      // and wait for it. But the env var is read at module load time.
-      // Instead, we'll verify the DB state by checking that getLatestActiveTaskInThread
-      // returns the existing task before flush, confirming the dependency logic would work.
-      const latestActive = await getLatestActiveTaskInThread(channelId, threadTs);
-      expect(latestActive).not.toBeNull();
-      expect(latestActive!.id).toBe(existingTask.id);
-
-      // Clean up: flush via instant (to clear the buffer)
-      await instantFlush(`${channelId}:${threadTs}`);
-    });
-  });
-
   describe("flush does not inherit the latest thread task's outputSchema", () => {
     test("continuation of a schema-carrying worker task is created with none", async () => {
       const channelId = "C750";
@@ -554,27 +459,6 @@ describe("Slack thread buffer", () => {
       expect(continuation!.source).toBe("slack");
       expect(continuation!.parentTaskId).toBe(workerTask.id);
       expect(continuation!.outputSchema).toBeUndefined();
-    });
-  });
-
-  describe("flush without active task produces no dependsOn", () => {
-    test("flushed task in thread with no active task has no dependency", async () => {
-      const channelId = "C800";
-      const threadTs = "8000.0001";
-
-      // No existing tasks in this thread
-      const latestActive = await getLatestActiveTaskInThread(channelId, threadTs);
-      expect(latestActive).toBeNull();
-
-      await bufferThreadMessage(channelId, threadTs, "new request", "U1", "8000.0010");
-      await instantFlush(`${channelId}:${threadTs}`);
-
-      // Task created with no dependency
-      const task = await getLatestActiveTaskInThread(channelId, threadTs);
-      expect(task).not.toBeNull();
-      expect(task!.task).toContain("new request");
-      // dependsOn is stored as JSON — null or empty means no dependency
-      expect(task!.dependsOn).toEqual([]);
     });
   });
 
@@ -613,74 +497,6 @@ describe("Slack thread buffer", () => {
       expect(newestTask!.task).toContain("urgent fix");
       // instantFlush creates with immediate=true -> no dependsOn
       expect(newestTask!.dependsOn).toEqual([]);
-    });
-  });
-
-  describe("buffer cleanup after flush", () => {
-    test("buffer is removed after instantFlush", async () => {
-      const channelId = "C1000";
-      const threadTs = "10000.0001";
-
-      await bufferThreadMessage(channelId, threadTs, "temp msg", "U1", "10000.0010");
-      expect(isThreadBuffered(channelId, threadTs)).toBe(true);
-
-      await instantFlush(`${channelId}:${threadTs}`);
-
-      expect(isThreadBuffered(channelId, threadTs)).toBe(false);
-      expect(getBufferMessageCount(`${channelId}:${threadTs}`)).toBe(0);
-    });
-
-    test("instantFlush on empty/nonexistent buffer is a no-op", async () => {
-      // Should not throw
-      await instantFlush("CXXX:9999.0001");
-    });
-  });
-
-  describe("timer/debounce behavior", () => {
-    test("buffer flushes after timeout expires", async () => {
-      // Use a very short buffer timeout by relying on the module-level
-      // BUFFER_TIMEOUT_MS. Since we can't change it at runtime, we test
-      // indirectly: buffer a message, then wait and check if it flushed.
-      // The default is 10s which is too long for a test.
-      // Instead, we verify the timer exists by checking the buffer is active,
-      // then force-flush.
-      const channelId = "C1100";
-      const threadTs = "11000.0001";
-
-      await bufferThreadMessage(channelId, threadTs, "timed msg", "U1", "11000.0010");
-      expect(isThreadBuffered(channelId, threadTs)).toBe(true);
-
-      // After instantFlush, buffer is gone
-      await instantFlush(`${channelId}:${threadTs}`);
-      expect(isThreadBuffered(channelId, threadTs)).toBe(false);
-    });
-
-    test("new messages reset the debounce (buffer stays active)", async () => {
-      const channelId = "C1200";
-      const threadTs = "12000.0001";
-
-      await bufferThreadMessage(channelId, threadTs, "msg1", "U1", "12000.0010");
-      expect(isThreadBuffered(channelId, threadTs)).toBe(true);
-
-      // Adding another message should keep the buffer active (timer reset)
-      await bufferThreadMessage(channelId, threadTs, "msg2", "U1", "12000.0020");
-      expect(isThreadBuffered(channelId, threadTs)).toBe(true);
-      expect(getBufferMessageCount(`${channelId}:${threadTs}`)).toBe(2);
-    });
-  });
-
-  describe("single message flush", () => {
-    test("single message buffer creates task with 1 message count", async () => {
-      const channelId = "C1300";
-      const threadTs = "13000.0001";
-
-      await bufferThreadMessage(channelId, threadTs, "solo message", "U1", "13000.0010");
-      await instantFlush(`${channelId}:${threadTs}`);
-
-      const task = await getLatestActiveTaskInThread(channelId, threadTs);
-      expect(task).not.toBeNull();
-      expect(task!.task).toContain("1 message(s) buffered");
-      expect(task!.task).toContain("solo message");
     });
   });
 

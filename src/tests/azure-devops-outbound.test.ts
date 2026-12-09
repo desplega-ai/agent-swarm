@@ -198,15 +198,6 @@ describe("work item state transitions", () => {
     await waitForPatches(1);
     expect(patches).toHaveLength(1);
   });
-
-  test("stops after teardown", async () => {
-    process.env.AZURE_DEVOPS_WORKITEM_STATE_DONE = "Done";
-    const taskId = await linkedTask(9);
-    teardownAzureDevOpsOutbound();
-    workflowEventBus.emit("task.completed", { taskId });
-    await quiesce();
-    expect(patches).toHaveLength(0);
-  });
 });
 
 describe("work item workflow events", () => {

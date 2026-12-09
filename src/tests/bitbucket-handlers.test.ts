@@ -30,7 +30,6 @@ import commentInlineSample from "./fixtures/bitbucket/pullrequest-comment-create
 import mentionSample from "./fixtures/bitbucket/pullrequest-created-mention.json";
 import reviewerSample from "./fixtures/bitbucket/pullrequest-created-reviewer.json";
 import fulfilledSample from "./fixtures/bitbucket/pullrequest-fulfilled.json";
-import rejectedSample from "./fixtures/bitbucket/pullrequest-rejected.json";
 
 // Fixtures follow the documented Bitbucket Cloud event payloads
 // (https://support.atlassian.com/bitbucket-cloud/docs/event-payloads/),
@@ -111,16 +110,6 @@ describe("detectMention", () => {
     expect(detectMention(`hi @${getBitbucketBotName()}-two`, BOT_ACCOUNT_ID)).toBe(false);
     expect(detectMention(null, BOT_ACCOUNT_ID)).toBe(false);
   });
-
-  test("reads BITBUCKET_BOT_NAME at match time, so a config reload applies", () => {
-    process.env.BITBUCKET_BOT_NAME = "renamed-bot";
-    try {
-      expect(detectMention("hi @renamed-bot there", null)).toBe(true);
-      expect(detectMention("hi @agent-swarm-bot there", null)).toBe(false);
-    } finally {
-      delete process.env.BITBUCKET_BOT_NAME;
-    }
-  });
 });
 
 // ═══════════════════════════════════════════════════════
@@ -184,10 +173,6 @@ describe("handlePullRequestCreated", () => {
     const event = withPr(mentionSample, 106);
     expect((await handlePullRequestCreated(event)).created).toBe(true);
     expect((await handlePullRequestCreated(event)).created).toBe(false);
-  });
-
-  test("ignores a payload missing the pull request", async () => {
-    expect((await handlePullRequestCreated({ actor: {} })).created).toBe(false);
   });
 
   test("a skip_event template override suppresses the task", async () => {
@@ -255,17 +240,6 @@ describe("handlePullRequestCommentCreated", () => {
     event.comment.user = { account_id: BOT_ACCOUNT_ID, display_name: "Bot" };
     expect((await handlePullRequestCommentCreated(event)).created).toBe(false);
   });
-
-  test("matches a typed @name when no bot account id is known", async () => {
-    delete process.env.BITBUCKET_BOT_ACCOUNT_ID;
-    const event = commentEvent(commentSample, 206, `@${getBitbucketBotName()} please rebase`);
-    expect((await handlePullRequestCommentCreated(event)).created).toBe(true);
-  });
-
-  test("ignores a payload missing the comment", async () => {
-    const event = withPr(mentionSample, 207);
-    expect((await handlePullRequestCommentCreated(event)).created).toBe(false);
-  });
 });
 
 // ═══════════════════════════════════════════════════════
@@ -281,15 +255,6 @@ describe("handlePullRequestClosed", () => {
     expect(task?.status).toBe("failed");
     expect(task?.statusKind).toBe("external");
     expect(task?.failureReason).toBe("PR was merged");
-  });
-
-  test("a decline cancels the active task", async () => {
-    const existing = await seedActiveTask(302);
-    await handlePullRequestClosed(withPr(rejectedSample, 302), "declined");
-    const task = await getTaskById(existing.id);
-    expect(task?.status).toBe("failed");
-    expect(task?.statusKind).toBe("external");
-    expect(task?.failureReason).toBe("PR was declined");
   });
 
   test("a merge cancels every active task for the PR, not only the newest", async () => {

@@ -95,7 +95,7 @@ export function deliverySchedule(options: {
     waitKind: options.push ? "push" : options.mode === "push" && !blocked ? "fallback" : "sleep",
     waitMs:
       blocked || (options.push && options.activeCount > 0)
-        ? 1000
+        ? Math.min(1000, options.pollInterval)
         : options.push
           ? Math.max(
               0,

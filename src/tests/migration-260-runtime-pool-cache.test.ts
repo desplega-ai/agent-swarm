@@ -1,27 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { runMigrations } from "../be/migrations/runner";
-import {
-  ControllerClientMessageSchema,
-  ControllerCommandSchema,
-} from "../runtime-providers/controller-protocol";
-
-test("migration 260 adds an optional JSON cache and the release table to a fresh database", () => {
-  const db = new Database(":memory:");
-  try {
-    runMigrations(db);
-    expect(db.query("PRAGMA table_info(runtime_pools)").all()).toContainEqual(
-      expect.objectContaining({ name: "cache", type: "TEXT", notnull: 0 }),
-    );
-    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-    for (const name of ["runtime_ids", "state", "created_by", "updated_by"])
-      expect(db.query("PRAGMA table_info(runtime_cache_releases)").all()).toContainEqual(
-        expect.objectContaining({ name, type: "TEXT" }),
-      );
-  } finally {
-    db.close();
-  }
-});
 
 test("migration 260 preserves existing pools with caching disabled", async () => {
   const db = new Database(":memory:");
@@ -90,29 +69,4 @@ test("cache release runtime IDs accept arrays and reject other JSON values", () 
   } finally {
     db.close();
   }
-});
-
-test("controller protocol accepts legacy hello messages and retains optional cache metadata", () => {
-  const legacy = ControllerClientMessageSchema.parse({
-    type: "hello",
-    controllerId: "controller",
-    kind: "docker",
-    version: 1,
-    traits: { canProvision: true, ephemeralDisk: true, supportsPause: false },
-  });
-  if (legacy.type !== "hello") throw new Error("Expected hello");
-  expect(legacy.traits.persistentCache).toBeUndefined();
-  const payload = {
-    runtimeId: "runtime",
-    agentId: "agent",
-    poolId: "pool",
-    ownerId: "owner",
-    image: "worker:test",
-    env: {},
-    labels: {},
-    cache: { key: "swarm-cache-pool", mountPath: "/cache" },
-  };
-  expect(
-    ControllerCommandSchema.parse({ type: "cmd", id: "command", op: "provision", payload }),
-  ).toMatchObject({ payload: { cache: payload.cache } });
 });

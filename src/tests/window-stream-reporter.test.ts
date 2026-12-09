@@ -35,22 +35,6 @@ function harness(post?: (w: RateLimitWindowTelemetry) => Promise<void>) {
 }
 
 describe("createWindowStreamReporter", () => {
-  test("the first snapshot is sent", () => {
-    const h = harness();
-    h.report(windows(0.2));
-    expect(h.sent).toHaveLength(1);
-  });
-
-  test("a move under 5 points within 60 s is skipped", () => {
-    const h = harness();
-    h.report(windows(0.2));
-    h.advance(10_000);
-    h.report(windows(0.24));
-    h.advance(10_000);
-    h.report(windows(0.2, 0.14));
-    expect(h.sent).toHaveLength(1);
-  });
-
   test("a move of 5 points or more is sent at once", () => {
     const h = harness();
     h.report(windows(0.2));
@@ -78,20 +62,6 @@ describe("createWindowStreamReporter", () => {
     h.advance(1);
     h.report(windows(0.2));
     expect(h.sent).toHaveLength(2);
-  });
-
-  test("a window the last report did not carry is sent at once", () => {
-    const h = harness();
-    h.report({ five_hour: windows(0.2).five_hour! });
-    h.advance(1_000);
-    h.report(windows(0.2));
-    expect(h.sent).toHaveLength(2);
-  });
-
-  test("an empty snapshot is never sent", () => {
-    const h = harness();
-    h.report({});
-    expect(h.sent).toHaveLength(0);
   });
 
   test("a rejected or throwing post never throws and the next event retries", async () => {

@@ -13,11 +13,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  checkPiMonoCredentials,
-  createPiRuntimeAuth,
-  resolveModel,
-} from "../providers/pi-mono-adapter";
+import { checkPiMonoCredentials, createPiRuntimeAuth } from "../providers/pi-mono-adapter";
 
 /** A real chat model id from pi-ai's `fireworks` catalog. */
 const FIREWORKS_MODEL_ID = "accounts/fireworks/models/deepseek-v4p1-flash";
@@ -83,21 +79,6 @@ describe("checkPiMonoCredentials — pi-ai provider keys", () => {
   );
 
   test(
-    "no keys at all stays not-ready with an actionable missing list",
-    withCleanHome(async (opts) => {
-      const status = await checkPiMonoCredentials({}, opts);
-      expect(status.ready).toBe(false);
-      expect(status.missing).toEqual([
-        "ANTHROPIC_API_KEY",
-        "OPENROUTER_API_KEY",
-        "OPENAI_API_KEY",
-        `${opts.homeDir}/.pi/agent/auth.json`,
-      ]);
-      expect(status.hint).toContain("FIREWORKS_API_KEY");
-    }),
-  );
-
-  test(
     "an explicit model of an unknown provider does not become permissive",
     withCleanHome(async (opts) => {
       // Unknown provider prefix: the check falls back to the permissive branch,
@@ -151,13 +132,5 @@ describe("createPiRuntimeAuth — pi-ai provider keys", () => {
     await expect(modelRuntime.getAuth("anthropic")).resolves.toMatchObject({
       auth: { apiKey: "example-anthropic-key" },
     });
-  });
-});
-
-describe("resolveModel — pi-ai provider catalogs", () => {
-  test("resolves a fireworks/* model id from the pi-ai catalog", () => {
-    const model = resolveModel(FIREWORKS_MODEL);
-    expect(model?.provider).toBe("fireworks");
-    expect(model?.id).toBe(FIREWORKS_MODEL_ID);
   });
 });

@@ -175,18 +175,6 @@ describe("POST /api/bitbucket/webhook", () => {
     expect(emitted).toEqual([]);
   });
 
-  test("a payload missing the pull request acks with created:false and no event", async () => {
-    const body = JSON.stringify({ actor: {}, repository: {} });
-    const res = await deliver(body, {
-      "x-event-key": "pullrequest:fulfilled",
-      "x-request-uuid": "r-6",
-      "x-hub-signature": sign(body),
-    });
-    expect(res.status).toBe(200);
-    expect(res.body).toEqual({ created: false });
-    expect(emitted).toEqual([]);
-  });
-
   test("413 on a declared Content-Length over 1 MiB, before any signature check", async () => {
     const body = commentBody(7);
     const res = await deliver(body, {

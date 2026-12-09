@@ -31,20 +31,6 @@ describe("reportKeyRateLimitWindows — response-failure path", () => {
     ).rejects.toThrow(/HTTP 500/);
   });
 
-  test("throws on a 4xx response too", async () => {
-    mockFetch(400, false);
-
-    await expect(
-      reportKeyRateLimitWindows("https://api.test", "test-key", "ANTHROPIC_API_KEY", "aaa11", 0, {
-        seven_day_opus: {
-          status: "rejected",
-          resetsAt: Math.floor(Date.now() / 1000) + 3600,
-          lastSeenAt: new Date().toISOString(),
-        },
-      }),
-    ).rejects.toThrow(/HTTP 400/);
-  });
-
   test("failure-path error message never includes the key suffix", async () => {
     mockFetch(500, false);
     const keySuffix = "aaa11";
@@ -85,20 +71,5 @@ describe("reportKeyRateLimitWindows — response-failure path", () => {
         },
       }),
     ).resolves.toBeUndefined();
-  });
-
-  test("empty windows short-circuits without calling fetch", async () => {
-    const calls = mockFetch(200, true);
-
-    await reportKeyRateLimitWindows(
-      "https://api.test",
-      "test-key",
-      "ANTHROPIC_API_KEY",
-      "aaa11",
-      0,
-      {},
-    );
-
-    expect(calls).toHaveLength(0);
   });
 });

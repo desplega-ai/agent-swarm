@@ -14,8 +14,8 @@ export class PostgresRbacRepository extends BaseRbacRepository {
       LANGUAGE plpgsql AS $$
       BEGIN
         INSERT INTO principal_roles ("principalType", "principalId", "roleId")
-        SELECT 'user', NEW.id, 'rbac-role-admin'
-        WHERE EXISTS (SELECT 1 FROM roles WHERE id = 'rbac-role-admin')
+        SELECT 'user', NEW.id, 'rbac-role-requester'
+        WHERE EXISTS (SELECT 1 FROM roles WHERE id = 'rbac-role-requester')
         ON CONFLICT DO NOTHING;
         RETURN NULL;
       END $$`);

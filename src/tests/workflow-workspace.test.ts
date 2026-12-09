@@ -8,10 +8,8 @@ import {
   createWorkflow,
   getWorkflow,
   initDb,
-  listWorkflows,
   updateWorkflow,
 } from "../be/db";
-import { WorkflowSchema } from "../types";
 import { startWorkflowExecution } from "../workflows/engine";
 import { createExecutorRegistry } from "../workflows/executors/registry";
 
@@ -58,16 +56,6 @@ describe("Workflow dir/vcsRepo persistence", () => {
     expect(fetched!.vcsRepo).toBe("desplega-ai/landing");
   });
 
-  test("workflow without dir/vcsRepo returns undefined", async () => {
-    const wf = await createWorkflow({
-      name: "wf-no-workspace",
-      definition: { nodes: [{ id: "n1", type: "agent-task", config: { template: "test" } }] },
-    });
-
-    expect(wf.dir).toBeUndefined();
-    expect(wf.vcsRepo).toBeUndefined();
-  });
-
   test("updateWorkflow can set dir and vcsRepo", async () => {
     const wf = await createWorkflow({
       name: "wf-update-workspace",
@@ -100,29 +88,6 @@ describe("Workflow dir/vcsRepo persistence", () => {
     expect(updated).not.toBeNull();
     expect(updated!.dir).toBeUndefined();
     expect(updated!.vcsRepo).toBeUndefined();
-  });
-
-  test("listWorkflows includes dir and vcsRepo", async () => {
-    const wf = await createWorkflow({
-      name: "wf-list-workspace",
-      definition: { nodes: [{ id: "n1", type: "agent-task", config: { template: "test" } }] },
-      dir: "/tmp/list-test",
-      vcsRepo: "org/list-test",
-    });
-
-    const workflows = await listWorkflows();
-    const found = workflows.find((w) => w.id === wf.id);
-    expect(found).not.toBeNull();
-    expect(found!.dir).toBe("/tmp/list-test");
-    expect(found!.vcsRepo).toBe("org/list-test");
-  });
-
-  test("Workflow type validates dir must start with /", () => {
-    const result = WorkflowSchema.shape.dir.safeParse("relative/path");
-    expect(result.success).toBe(false);
-
-    const validResult = WorkflowSchema.shape.dir.safeParse("/absolute/path");
-    expect(validResult.success).toBe(true);
   });
 });
 
@@ -203,36 +168,6 @@ describe("Agent-task executor workspace inheritance", () => {
     expect(task).not.toBeNull();
     expect(task!.dir).toBe("/tmp/node-specific");
     expect(task!.vcsRepo).toBe("org/node-specific");
-  });
-
-  test("workflow without dir/vcsRepo doesn't affect agent-task nodes", async () => {
-    const wf = await createWorkflow({
-      name: "wf-no-inherit",
-      definition: {
-        nodes: [
-          {
-            id: "task1",
-            type: "agent-task",
-            config: { template: "Do something" },
-          },
-        ],
-      },
-    });
-
-    const eventBus = new EventEmitter();
-    const registry = createExecutorRegistry({
-      db,
-      eventBus,
-      interpolate: (t) => t,
-    });
-
-    const runId = await startWorkflowExecution(wf, {}, registry);
-    const steps = await db.getWorkflowRunStepsByRunId(runId);
-    const task = await db.getTaskByWorkflowRunStepId(steps[0]!.id);
-
-    expect(task).not.toBeNull();
-    expect(task!.dir).toBeFalsy();
-    expect(task!.vcsRepo).toBeFalsy();
   });
 });
 

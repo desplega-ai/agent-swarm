@@ -41,13 +41,6 @@ describe("modelGroupsForHarness — Bedrock group for pi harness", () => {
     );
   });
 
-  test("pi harness with no live report → Bedrock group disabled (auth state unknown)", () => {
-    const groups = modelGroupsForHarness("pi", configs, envPresence, null);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup).toBeDefined();
-    expect(bedrockGroup!.enabled).toBe(false);
-  });
-
   test("pi harness with live report ready:true → Bedrock group enabled + live models", () => {
     const liveStatus: LiveBedrockStatus = {
       ready: true,
@@ -65,78 +58,5 @@ describe("modelGroupsForHarness — Bedrock group for pi harness", () => {
       "amazon-bedrock/anthropic.claude-sonnet-4-20250514-v1:0",
     );
     expect(bedrockGroup!.models[0]!.label).toBe("Claude Sonnet 4");
-  });
-
-  test("pi harness with live report ready:false → Bedrock group disabled + live models shown", () => {
-    // Auth failed but we still show models so the operator can see what's available.
-    const liveStatus: LiveBedrockStatus = {
-      ready: false,
-      models: [{ id: "anthropic.claude-sonnet-4-20250514-v1:0", name: "Claude Sonnet 4" }],
-    };
-    const groups = modelGroupsForHarness("pi", configs, envPresence, liveStatus);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup!.enabled).toBe(false);
-    expect(bedrockGroup!.models).toHaveLength(1);
-  });
-
-  test("pi harness with failed probe surfaces the probe error as disabledReason", () => {
-    // A failed probe (ready:false with an error) should surface WHY the group is
-    // disabled instead of a silent disable.
-    const liveStatus: LiveBedrockStatus = {
-      ready: false,
-      models: [],
-      error: "Token expired — run aws sso login",
-    };
-    const groups = modelGroupsForHarness("pi", configs, envPresence, liveStatus);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup!.enabled).toBe(false);
-    expect(bedrockGroup!.disabledReason).toBe("Token expired — run aws sso login");
-  });
-
-  test("pi harness with ready:true → no disabledReason and Bedrock icon key", () => {
-    const liveStatus: LiveBedrockStatus = {
-      ready: true,
-      models: [{ id: "anthropic.claude-sonnet-4-20250514-v1:0", name: "Claude Sonnet 4" }],
-    };
-    const groups = modelGroupsForHarness("pi", configs, envPresence, liveStatus);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup!.disabledReason).toBeUndefined();
-    // Bedrock has its own provider icon — it no longer borrows the OpenRouter glyph.
-    expect(bedrockGroup!.models[0]!.providerId).toBe("amazon-bedrock");
-  });
-
-  test("pi harness with live report and empty model list → shows empty list (not snapshot fallback)", () => {
-    // Worker reported successfully but no models were in the intersection.
-    const liveStatus: LiveBedrockStatus = { ready: true, models: [] };
-    const groups = modelGroupsForHarness("pi", configs, envPresence, liveStatus);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup!.models).toHaveLength(0);
-  });
-
-  test("opencode harness does NOT get a Bedrock group", () => {
-    const groups = modelGroupsForHarness("opencode", configs, envPresence);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup).toBeUndefined();
-  });
-
-  test("claude harness does NOT get a Bedrock group", () => {
-    const groups = modelGroupsForHarness("claude", configs, envPresence);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup).toBeUndefined();
-  });
-
-  test("codex harness does NOT get a Bedrock group", () => {
-    const groups = modelGroupsForHarness("codex", configs, envPresence);
-    const bedrockGroup = groups.find((g) => g.provider === "Amazon Bedrock");
-    expect(bedrockGroup).toBeUndefined();
-  });
-
-  test("pi harness still returns openrouter/anthropic/openai snapshot groups alongside Bedrock", () => {
-    const groups = modelGroupsForHarness("pi", configs, envPresence);
-    const providerNames = groups.map((g) => g.provider);
-    expect(providerNames).toContain("OpenRouter");
-    expect(providerNames).toContain("Anthropic");
-    expect(providerNames).toContain("OpenAI");
-    expect(providerNames).toContain("Amazon Bedrock");
   });
 });

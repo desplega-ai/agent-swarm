@@ -29,7 +29,7 @@ import {
 } from "@/be/db";
 import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
 import { reopenTask } from "@/be/db/tasks/reopen";
-import { explicitModelErrorForAgent } from "@/be/model-validation";
+import { explicitModelErrorForAgent, poolTaskRunsOnHarness } from "@/be/model-validation";
 import { touchRuntimeInstance } from "@/be/multi-runtime";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
@@ -492,6 +492,16 @@ export async function taskActionHandler(
             message: existingTask.routingAffinity?.leadOnly
               ? `Task "${taskId}" is Lead-only; you are not authorized to claim it.`
               : `Task "${taskId}" requires role "${existingTask.routingAffinity?.role ?? "(unspecified)"}"; yours is "${claimingAgent.role ?? "(unspecified)"}". Cannot claim.`,
+          };
+        }
+        // A task's profile, model group or model pin runs on some harnesses only. The
+        // poll's scan leaves it for a matching worker; an explicit claim waits the same
+        // way instead of hard-stopping it at claim (a cross-harness fallback resume).
+        const harness = claimingAgent?.harnessProvider ?? claimingAgent?.provider ?? null;
+        if (!(await poolTaskRunsOnHarness(existingTask, harness))) {
+          return {
+            success: false,
+            message: `Task "${taskId}" runs on another harness than yours (${harness ?? "unknown"}); a matching worker takes it from the pool.`,
           };
         }
         // Atomic claim — only one agent can win this race

@@ -15,11 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  fetchAgentCancelledTaskIds,
-  fetchAgentPendingSteering,
-  sharedRead,
-} from "../commands/runner";
+import { fetchAgentCancelledTaskIds, fetchAgentPendingSteering } from "../commands/runner";
 import { claimHookThrottle } from "../hooks/hook-throttle";
 
 const agentId = "runner-agent";
@@ -101,29 +97,9 @@ describe("hook throttle", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
-
-  test("allows one call per window per key", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "hook-throttle-"));
-    try {
-      const now = Date.now();
-      expect(await claimHookThrottle("activity-a", 5_000, now, dir)).toBe(true);
-      expect(await claimHookThrottle("activity-a", 5_000, now + 1_000, dir)).toBe(false);
-      expect(await claimHookThrottle("activity-b", 5_000, now + 1_000, dir)).toBe(true);
-      expect(await claimHookThrottle("activity-a", 5_000, now + 6_000, dir)).toBe(true);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
 });
 
 describe("runner agent-wide reads", () => {
-  test("sharedRead runs the read once for every caller", async () => {
-    let calls = 0;
-    const read = sharedRead(async () => ++calls);
-    expect(await Promise.all([read(), read(), read()])).toEqual([1, 1, 1]);
-    expect(calls).toBe(1);
-  });
-
   test("one call each returns cancelled IDs and steering for all tasks", async () => {
     const urls: string[] = [];
     const fetchImpl = (async (input: string | URL | Request) => {

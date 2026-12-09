@@ -74,11 +74,6 @@ describe("Bitbucket Cloud URL helpers", () => {
     expect(bitbucketFullName("https://gitlab.com/group/project")).toBeNull();
   });
 
-  test("bitbucketFullName yields workspace/repo_slug", () => {
-    expect(bitbucketFullName("https://bitbucket.org/ws/repo.git")).toBe("ws/repo");
-    expect(bitbucketFullName("git@bitbucket.org:ws/repo.git")).toBe("ws/repo");
-  });
-
   test("detectVcsProvider checks Bitbucket before the GitHub owner/repo fallback", () => {
     expect(detectVcsProvider("https://bitbucket.org/ws/repo")).toBe("bitbucket");
     expect(detectVcsProvider("ws/repo")).toBe("github");

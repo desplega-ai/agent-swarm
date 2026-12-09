@@ -258,7 +258,7 @@ export function createApiRegistryClient(
         const body = (await response.json()) as unknown;
         if (body && typeof body === "object") {
           const record = body as { data?: unknown; errors?: unknown };
-          if (Array.isArray(record.errors) && !("data" in record)) {
+          if (Array.isArray(record.errors) && record.errors.length > 0 && record.data == null) {
             throw new Error(
               `ctx.api.${descriptor.slug}.graphql failed: ${graphqlErrorMessage(record.errors)}`,
             );

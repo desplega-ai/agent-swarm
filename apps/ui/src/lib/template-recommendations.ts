@@ -17,8 +17,7 @@
  * is a usability trap.
  *
  * Adding a new TemplateId requires creating a matching record in
- * `templates/official/<id>/config.json`; the unit test in
- * `src/tests/template-recommendations.test.ts` enforces the contract.
+ * `templates/official/<id>/config.json`.
  */
 
 import type { SetupMilestone, StatusResponse } from "@/api/types";

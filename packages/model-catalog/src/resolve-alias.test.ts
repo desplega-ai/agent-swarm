@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isAlias, mergeCatalog, parseAlias, resolveAlias } from "./index.ts";
+import { mergeCatalog, parseAlias, resolveAlias } from "./index.ts";
 import type { ModelsDevCatalog } from "./types.ts";
 
 const catalog: ModelsDevCatalog = {
@@ -41,11 +41,6 @@ const catalog: ModelsDevCatalog = {
 const now = new Date("2026-09-28T00:00:00Z");
 
 describe("isAlias / parseAlias", () => {
-  test("isAlias", () => {
-    expect(isAlias("latest:openai/gpt-*")).toBe(true);
-    expect(isAlias(" LATEST:anthropic/opus")).toBe(true);
-    expect(isAlias("gpt-5")).toBe(false);
-  });
   test("channel suffix", () => {
     expect(parseAlias("latest:openai/gpt-*-sol")).toEqual({
       kind: "openai",

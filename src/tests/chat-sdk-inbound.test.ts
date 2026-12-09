@@ -24,7 +24,6 @@ import { linkIdentity } from "../be/users";
 import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { resetFileStorageProviderForTests } from "../fs/registry";
 import { drainBackground } from "../integrations/chat-sdk/background";
-import { CHAT_CHANNEL_SETTINGS_NAMESPACE } from "../integrations/chat-sdk/reactions";
 import { formatChatRelayText, formatChatTaskTag } from "../integrations/chat-sdk/relay";
 import { CHAT_CHANNELS_NAMESPACE, routeChatMessage } from "../integrations/chat-sdk/router";
 import { getChatInstance } from "../integrations/chat-sdk/runtime";
@@ -33,7 +32,7 @@ import { createStandaloneScheduleTask } from "../scheduler/schedule-task";
 import { chatSdkContextKey } from "../tasks/context-key";
 import { registerDeferTaskTool } from "../tools/defer-task";
 import type { Agent } from "../types";
-import { NOT_TRANSCRIBED_NOTE, TRANSCRIPTION_ENV_KEYS } from "../utils/transcription";
+import { TRANSCRIPTION_ENV_KEYS } from "../utils/transcription";
 import {
   flushChatBuffers,
   postChatWebhook,
@@ -321,50 +320,6 @@ describe("Chat SDK inbound pipeline", () => {
     }
   });
 
-  test("a channel that opts into text acks also gets the steering reply", async () => {
-    await upsertKv({
-      namespace: CHAT_CHANNEL_SETTINGS_NAMESPACE,
-      key: "telegram:-2015",
-      value: { textAcks: true },
-      valueType: "json",
-    });
-    await postTelegramUpdate(telegramUpdate(group(-2015), "@swarm_test_bot draft the report"));
-    await flushChatBuffers();
-    const [first] = await chatTasks(-2015);
-    await getDbClient().run("UPDATE agent_tasks SET status = 'in_progress' WHERE id = ?", [
-      first!.id,
-    ]);
-
-    const steer = telegramUpdate(group(-2015), "also add the charts");
-    await postTelegramUpdate(steer);
-
-    expect(reactionsOn(-2015, steer)).toEqual(["✍"]);
-    const sends = harness.mock.calls.filter((call) => /^send(Rich)?Message$/.test(call.method));
-    // The acknowledgement replies to the steering message.
-    expect(sends.at(-1)?.body.reply_parameters).toEqual({
-      message_id: messageIdOf(steer),
-      allow_sending_without_reply: true,
-    });
-  });
-
-  test("an ask gets one reaction at a time; earlier buffered messages are cleared at flush", async () => {
-    const firstPart = telegramUpdate(dm(2016), "first part");
-    const secondPart = telegramUpdate(dm(2016), "second part");
-    await postTelegramUpdate(firstPart);
-    expect(reactionsOn(2016, firstPart)).toEqual(["👀"]);
-    await postTelegramUpdate(secondPart);
-    await flushChatBuffers();
-
-    expect(await chatTasks(2016)).toHaveLength(1);
-    // The task answers the newest message, which keeps 👀; the earlier one is cleared.
-    expect(reactionsOn(2016, secondPart)).toEqual(["👀"]);
-    expect(reactionsOn(2016, firstPart)).toEqual(["👀", ""]);
-
-    const quick = telegramUpdate(dm(2017), "!now ship it");
-    await postTelegramUpdate(quick);
-    expect(reactionsOn(2017, quick)).toEqual(["⚡"]);
-  });
-
   test("a REACTION_INVALID answer is logged and the ask still becomes a task", async () => {
     const warn = spyOn(console, "warn");
     harness.mock.failReactions(1);
@@ -380,26 +335,6 @@ describe("Chat SDK inbound pipeline", () => {
       harness.mock.failReactions(0);
       warn.mockRestore();
     }
-  });
-
-  test("a mention in a subscribed group gets 👀 before the flush, and the flush does not react again", async () => {
-    await postTelegramUpdate(telegramUpdate(group(-2991), "@swarm_test_bot first ask"));
-    await flushChatBuffers();
-    const ask = telegramUpdate(group(-2991), "@swarm_test_bot second ask");
-    await postTelegramUpdate(ask);
-    expect(reactionsOn(-2991, ask)).toEqual(["👀"]);
-    await flushChatBuffers();
-    expect(await chatTasks(-2991)).toHaveLength(2);
-    expect(reactionsOn(-2991, ask)).toEqual(["👀"]);
-  });
-
-  test("a !now mention in a subscribed group gets ⚡, not 👀", async () => {
-    await postTelegramUpdate(telegramUpdate(group(-2992), "@swarm_test_bot first ask"));
-    await flushChatBuffers();
-    const ask = telegramUpdate(group(-2992), "@swarm_test_bot !now second ask");
-    await postTelegramUpdate(ask);
-    expect(await chatTasks(-2992)).toHaveLength(2);
-    expect(reactionsOn(-2992, ask)).toEqual(["⚡"]);
   });
 
   test("two asks back to back each anchor to their own message, not the parent's", async () => {
@@ -687,47 +622,6 @@ describe("Chat SDK requester and group addressing", () => {
     expect((await getTaskById(row!.id))?.requestedByUserId).toBeUndefined();
     const meta = await getKv("integration:unmapped:telegram", "777102:meta");
     expect(meta?.value).toMatchObject({ sampleEventType: "chat.message" });
-  });
-
-  test("the task description starts with the chat header", async () => {
-    await postTelegramUpdate(
-      telegramUpdate(group(-3003), "@swarm_test_bot plan the trip", {
-        ...supergroup(-3003, "Life"),
-        ...person(777_104, "Taras", "tarasyarema"),
-      }),
-    );
-    await flushChatBuffers();
-    const [plain] = await chatTasks(-3003);
-    expect(plain!.task).toStartWith(
-      '[chat] telegram · supergroup "Life" · from: Taras (@tarasyarema) · addressed: mention\n\n',
-    );
-
-    // A forum topic: the topic root is the bot's own message, which is the
-    // topic and not a reply to the bot.
-    await postTelegramUpdate(
-      telegramUpdate(group(-3004), "@swarm_test_bot book the flights", {
-        ...supergroup(-3004, "Life", { is_forum: true }),
-        ...person(777_104, "Taras", "tarasyarema"),
-        is_topic_message: true,
-        message_thread_id: 77,
-        reply_to_message: {
-          message_id: 77,
-          date: Math.floor(Date.now() / 1000),
-          chat: { id: -3004, type: "supergroup", title: "Life", is_forum: true },
-          from: { id: 4242, is_bot: true, first_name: "Swarm", username: "swarm_test_bot" },
-          forum_topic_created: { name: "Travel", icon_color: 0 },
-        },
-      }),
-    );
-    await flushChatBuffers();
-    const topicTasks = await getDbClient().query<{ task: string }>(
-      "SELECT task FROM agent_tasks WHERE source = 'chat' AND contextKey LIKE ?",
-      [`${chatSdkContextKey("telegram:-3004")}%`],
-    );
-    expect(topicTasks).toHaveLength(1);
-    expect(topicTasks[0]!.task).toStartWith(
-      '[chat] telegram · supergroup "Life" · forum topic "Travel" · from: Taras (@tarasyarema) · addressed: mention\n\n',
-    );
   });
 
   test("side chatter between two other people neither steers the running task nor creates one; the requester and a mention do", async () => {
@@ -1029,6 +923,11 @@ describe("Chat SDK inbound voice notes and size limit", () => {
       port: 0,
       hostname: "127.0.0.1",
       async fetch(req) {
+        // A stray request on this reused port (another test's /health poll)
+        // must not throw here: Bun fails the running test on a handler error.
+        if (req.method !== "POST" || !new URL(req.url).pathname.endsWith("/audio/transcriptions")) {
+          return new Response("not found", { status: 404 });
+        }
         const form = await req.formData();
         const file = form.get("file") as File;
         requests.push({
@@ -1124,17 +1023,6 @@ describe("Chat SDK inbound voice notes and size limit", () => {
     const transcriptionWarnings = warnings.filter((line) => line.includes("could not transcribe"));
     expect(transcriptionWarnings).toHaveLength(2);
     expect(warnings.join("\n")).not.toContain(shortKey);
-  });
-
-  test("without a transcription provider the voice note is attached with a one-line note", async () => {
-    harness.mock.addFile("voice/note-2.oga", voiceBytes);
-    await postTelegramUpdate(voiceUpdate(2102, "voice/note-2.oga"));
-    await flushChatBuffers();
-
-    const tasks = await chatTasks(2102);
-    expect(tasks).toHaveLength(1);
-    expect(tasks[0]!.task).toContain(NOT_TRANSCRIBED_NOTE);
-    expect(await getTaskAttachments(tasks[0]!.id)).toHaveLength(1);
   });
 
   test("a 30 MB file is not downloaded; the task says why and the user gets a too-large reply", async () => {

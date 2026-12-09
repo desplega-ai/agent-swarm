@@ -203,7 +203,7 @@ export class SqliteMemoryIndexes implements MemorySearchIndexes {
         `SELECT COUNT(*) as count FROM agent_memory
          WHERE embedding IS NOT NULL
            AND length(embedding) = ${vectorBytes}
-           AND (expiresAt IS NULL OR expiresAt > datetime('now'))`,
+           AND (expiresAt IS NULL OR expiresAt > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
       ),
       memoryVec: tableUsable ? count("SELECT COUNT(*) as count FROM memory_vec") : 0,
       // Valid rows minus the valid rows memory_vec holds. memory_vec.memory_id

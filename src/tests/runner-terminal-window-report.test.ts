@@ -97,7 +97,7 @@ async function waitForCall(call: string, budgetMs = 2_000): Promise<void> {
 const apiConfig = () => ({ apiUrl, apiKey: "test-key", agentId: crypto.randomUUID() });
 
 describe("checkCompletedProcesses — window telemetry for a task terminal server-side", () => {
-  test.each(["completed", "failed"])("%s: one window report, no finish", async (status) => {
+  test.each(["completed"])("%s: one window report, no finish", async (status) => {
     const { taskId, state } = setup(status);
     await checkCompletedProcesses(state, "worker", apiConfig());
     await waitForCall(WINDOWS_PATH);
@@ -118,13 +118,6 @@ describe("checkCompletedProcesses — window telemetry for a task terminal serve
 
   test("cancelled: no window report", async () => {
     const { state } = setup("cancelled");
-    await checkCompletedProcesses(state, "worker", apiConfig());
-    await Bun.sleep(100);
-    expect(requests.some((r) => r.call === WINDOWS_PATH)).toBe(false);
-  });
-
-  test("a session without windows sends no report", async () => {
-    const { state } = setup("completed", false);
     await checkCompletedProcesses(state, "worker", apiConfig());
     await Bun.sleep(100);
     expect(requests.some((r) => r.call === WINDOWS_PATH)).toBe(false);

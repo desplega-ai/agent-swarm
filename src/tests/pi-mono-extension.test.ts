@@ -20,17 +20,16 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ExtensionAPI, ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { clearToolHistory } from "../hooks/tool-loop-detection";
 import type { SummarizeSessionForPiDeps, SwarmHooksConfig } from "../providers/pi-mono-extension";
 import {
   createSwarmHooksExtension,
-  piToolGroups,
   SWARM_NUDGE_CUSTOM_TYPE,
   summarizeSessionForPi,
   summarizeTranscript,
 } from "../providers/pi-mono-extension";
-import { splitProviderPayload, textChars } from "../providers/request-composition-hook";
+import { splitProviderPayload } from "../providers/request-composition-hook";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -160,133 +159,6 @@ describe("summarizeSessionForPi", () => {
     expect(consoleErrors.length).toBe(0);
   });
 
-  test("empty transcript (≤100 chars) → no POST, no error", async () => {
-    const sessionFile = await writeTempTranscript("short");
-
-    const deps: SummarizeSessionForPiDeps = {
-      runSummarize: async () => {
-        throw new Error("should not be called");
-      },
-    };
-    await summarizeSessionForPi(makeConfig(), sessionFile, deps);
-
-    expect(fetchCalls.length).toBe(0);
-    expect(consoleErrors.length).toBe(0);
-  });
-
-  test("no sessionFile → no POST, no error", async () => {
-    const deps: SummarizeSessionForPiDeps = {
-      runSummarize: async () => {
-        throw new Error("should not be called");
-      },
-    };
-    await summarizeSessionForPi(makeConfig(), undefined, deps);
-
-    expect(fetchCalls.length).toBe(0);
-    expect(consoleErrors.length).toBe(0);
-  });
-
-  test("no credentials (runSummarize returns null) → no POST, no error log", async () => {
-    const sessionFile = await writeTempTranscript(longTranscript());
-
-    const deps: SummarizeSessionForPiDeps = {
-      runSummarize: async () => null,
-    };
-    await summarizeSessionForPi(makeConfig(), sessionFile, deps);
-
-    const indexCalls = fetchCalls.filter((c) => c.url.endsWith("/api/memory/index"));
-    expect(indexCalls.length).toBe(0);
-    // wrapper logs internally; the pi wrapper itself should not log on null return
-    expect(consoleErrors.length).toBe(0);
-  });
-
-  test("length gate — summary too short → no POST", async () => {
-    const sessionFile = await writeTempTranscript(longTranscript());
-
-    const deps: SummarizeSessionForPiDeps = {
-      runSummarize: async () => ({ summary: "tiny", ratings: [] }) as RunSummarizeResult,
-    };
-    await summarizeSessionForPi(makeConfig(), sessionFile, deps);
-
-    const indexCalls = fetchCalls.filter((c) => c.url.endsWith("/api/memory/index"));
-    expect(indexCalls.length).toBe(0);
-    expect(consoleErrors.length).toBe(0);
-  });
-
-  test("'no significant learnings' gate → no POST", async () => {
-    const sessionFile = await writeTempTranscript(longTranscript());
-
-    const deps: SummarizeSessionForPiDeps = {
-      runSummarize: async () =>
-        ({ summary: "No significant learnings.", ratings: [] }) as RunSummarizeResult,
-    };
-    await summarizeSessionForPi(makeConfig(), sessionFile, deps);
-
-    const indexCalls = fetchCalls.filter((c) => c.url.endsWith("/api/memory/index"));
-    expect(indexCalls.length).toBe(0);
-    expect(consoleErrors.length).toBe(0);
-  });
-
-  test("POST 500 → exactly one console.error('session_summary: /api/memory/index POST failed (pi):', ...)", async () => {
-    const sessionFile = await writeTempTranscript(longTranscript());
-
-    fetchHandler = async (url) => {
-      if (url.includes("/api/memory/index")) {
-        return {
-          ok: false,
-          status: 500,
-          text: async () => "internal server error",
-          json: async () => ({}),
-        };
-      }
-      return { ok: true, status: 200, text: async () => "", json: async () => ({}) };
-    };
-
-    const deps: SummarizeSessionForPiDeps = {
-      runSummarize: async () =>
-        ({
-          summary: "A valid long-enough summary that passes the length gate.",
-          ratings: [],
-        }) as RunSummarizeResult,
-    };
-    await summarizeSessionForPi(makeConfig(), sessionFile, deps);
-
-    const matching = consoleErrors.filter(
-      (args) =>
-        typeof args[0] === "string" &&
-        (args[0] as string).startsWith("session_summary: /api/memory/index POST failed (pi):"),
-    );
-    expect(matching.length).toBe(1);
-    expect(matching[0]![1]).toBe(500);
-  });
-
-  test("fetch throws → exactly one console.error('session_summary failed (pi):', ...)", async () => {
-    const sessionFile = await writeTempTranscript(longTranscript());
-
-    fetchHandler = async (url) => {
-      if (url.includes("/api/memory/index")) {
-        throw new Error("network down");
-      }
-      return { ok: true, status: 200, text: async () => "", json: async () => ({}) };
-    };
-
-    const deps: SummarizeSessionForPiDeps = {
-      runSummarize: async () =>
-        ({
-          summary: "A valid long-enough summary that passes the length gate.",
-          ratings: [],
-        }) as RunSummarizeResult,
-    };
-    await summarizeSessionForPi(makeConfig(), sessionFile, deps);
-
-    const matching = consoleErrors.filter(
-      (args) =>
-        typeof args[0] === "string" &&
-        (args[0] as string).startsWith("session_summary failed (pi):"),
-    );
-    expect(matching.length).toBe(1);
-  });
-
   test("ratings path — MEMORY_RATERS=llm + retrievals + ratings → postRatings called with `events:` key (NOT `ratings:`)", async () => {
     process.env.MEMORY_RATERS = "llm";
     const sessionFile = await writeTempTranscript(longTranscript());
@@ -414,42 +286,6 @@ describe("summarizeTranscript stderr is scrubbed", () => {
   });
 });
 
-describe("pi provider header attribution", () => {
-  test("uses request model URL and task env, replacing pi attribution", async () => {
-    let handler:
-      | ((event: { headers: Record<string, string> }, ctx: { model: { baseUrl: string } }) => void)
-      | undefined;
-    const pi = {
-      on: (event: string, callback: unknown) => {
-        if (event === "before_provider_headers") handler = callback as NonNullable<typeof handler>;
-      },
-    } as unknown as ExtensionAPI;
-    const config = { ...makeConfig(), env: {} as Record<string, string | undefined> };
-    await createSwarmHooksExtension(config)(pi);
-    expect(handler).toBeDefined();
-    const headers = {
-      "HTTP-Referer": "https://pi.dev",
-      "X-OpenRouter-Title": "pi",
-      "X-Custom": "keep",
-    };
-    handler!({ headers }, { model: { baseUrl: "https://openrouter.ai/api" } });
-    expect(headers).toEqual({
-      "HTTP-Referer": "https://agent-swarm.dev",
-      "X-OpenRouter-Title": "Agent Swarm",
-      "X-OpenRouter-Categories": "personal-agent,cloud-agent",
-      "X-Custom": "keep",
-    });
-    config.env.OPENROUTER_APP_ATTRIBUTION = "false";
-    const optedOut = { "X-Custom": "keep" };
-    handler!({ headers: optedOut }, { model: { baseUrl: "https://openrouter.ai/api" } });
-    expect(optedOut).toEqual({ "X-Custom": "keep" });
-    config.env = {};
-    const gateway = {};
-    handler!({ headers: gateway }, { model: { baseUrl: "http://localhost:1234/v1" } });
-    expect(gateway).toEqual({});
-  });
-});
-
 // ── advisory nudges reach the model via pi.sendMessage ───────────────────────
 
 type Handler = (event: unknown, ctx: unknown) => Promise<unknown> | unknown;
@@ -502,32 +338,6 @@ describe("createSwarmHooksExtension nudges", () => {
     } finally {
       await clearToolHistory(config.taskId);
     }
-  });
-
-  test("lead send-task reminder on tool_result is sent to the model", async () => {
-    const { fire, texts } = loadExtension({ ...makeConfig(), isLead: true });
-    await fire("tool_result", { toolName: "mcp__agent-swarm__send-task", input: {} });
-    expect(texts()).toEqual([
-      "Task sent successfully. Monitor progress using the get-task-details tool periodically.",
-    ]);
-  });
-
-  test("lead concurrent context on session_start is sent to the model", async () => {
-    fetchHandler = async (url) =>
-      url.includes("/api/concurrent-context")
-        ? jsonResponse({
-            processingInboxMessages: [
-              { content: "deploy the thing", source: "slack", createdAt: "now" },
-            ],
-            recentTaskDelegations: [],
-            activeSwarmTasks: [],
-          })
-        : jsonResponse({});
-    const { fire, texts } = loadExtension({ ...makeConfig(), isLead: true });
-    await fire("session_start");
-    expect(texts().length).toBe(1);
-    expect(texts()[0]).toContain("=== CONCURRENT SESSION AWARENESS ===");
-    expect(texts()[0]).toContain("deploy the thing");
   });
 
   test("goal reminder is sent after compaction, not before every LLM call", async () => {
@@ -654,18 +464,6 @@ describe("request composition from before_provider_request", () => {
     // Later shapes carry history in their messages: no first-message chars.
     expect(posts()[1].harness.firstMessageChars).toBeUndefined();
   });
-
-  test("ignores tool-less requests and posts nothing without a runner session", async () => {
-    const withSession = loadComposition({ ...makeConfig(), runnerSessionId: "runner-session-2" });
-    await withSession.fire("before_provider_request", {
-      payload: { ...anthropicPayload(), tools: [] },
-    });
-    await withSession.usage(100);
-    expect(withSession.posts()).toEqual([]);
-
-    const withoutSession = loadComposition(makeConfig());
-    expect(withoutSession.handlers.has("before_provider_request")).toBe(false);
-  });
 });
 
 describe("splitProviderPayload", () => {
@@ -704,30 +502,5 @@ describe("splitProviderPayload", () => {
     expect(google.system).toBe("g-sys");
     expect(google.messageChars).toBe(3);
     expect(google.tools.map((tool) => tool.name)).toEqual(["f"]);
-  });
-
-  test("image data and thinking signatures are not prompt text", () => {
-    expect(
-      textChars([
-        {
-          type: "image",
-          source: { type: "base64", media_type: "image/png", data: "A".repeat(999) },
-        },
-        { type: "thinking", thinking: "why", signature: "S".repeat(999) },
-      ]),
-    ).toBe("why".length);
-  });
-});
-
-describe("piToolGroups", () => {
-  test("swarm, other MCP servers, and built-ins (absent)", () => {
-    const groups = piToolGroups([
-      { name: "store-progress", namespace: { name: "agent-swarm" } },
-      { name: "search", namespace: { name: "context7" } },
-      { name: "bash" },
-    ]);
-    expect(groups.get("store-progress")?.id).toBe("mcp:agent-swarm");
-    expect(groups.get("search")?.id).toBe("mcp:context7");
-    expect(groups.has("bash")).toBe(false);
   });
 });

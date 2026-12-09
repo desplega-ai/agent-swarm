@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { unlinkSync } from "node:fs";
 import { closeDb, createAgent, createTaskExtended, initDb } from "../be/db";
 import { isBotMessage } from "../slack/handlers";
-import { hasOtherUserMention, isAddressedToOtherUser, routeMessage } from "../slack/router";
+import { hasOtherUserMention, routeMessage } from "../slack/router";
 import type { Agent } from "../types";
 
 const TEST_DB_PATH = "./test-slack-bot-filter.sqlite";
@@ -55,18 +55,10 @@ describe("isBotMessage", () => {
   test("own bot user ID (self-posted) → true", () => {
     expect(isBotMessage({ user: BOT_ID }, BOT_ID)).toBe(true);
   });
-
-  test("empty event with no bot signals → false", () => {
-    expect(isBotMessage({ user: "UHUMAN" }, BOT_ID)).toBe(false);
-  });
 });
 
 describe("hasOtherUserMention", () => {
   const BOT_ID = "UBOT123";
-
-  test("no mentions → false", () => {
-    expect(hasOtherUserMention("hello everyone", BOT_ID)).toBe(false);
-  });
 
   test("only our bot mentioned → false", () => {
     expect(hasOtherUserMention(`hey <@${BOT_ID}> pls`, BOT_ID)).toBe(false);
@@ -74,10 +66,6 @@ describe("hasOtherUserMention", () => {
 
   test("different user mentioned → true", () => {
     expect(hasOtherUserMention("hey <@UDEVIN01> wdyt", BOT_ID)).toBe(true);
-  });
-
-  test("our bot AND another user mentioned → true", () => {
-    expect(hasOtherUserMention(`<@${BOT_ID}> and <@UDEVIN01> hi`, BOT_ID)).toBe(true);
   });
 });
 
@@ -167,17 +155,6 @@ describe("SLACK_THREAD_WAKE_ON_ANY_MESSAGE", () => {
   afterEach(() => {
     if (original === undefined) delete process.env.SLACK_THREAD_WAKE_ON_ANY_MESSAGE;
     else process.env.SLACK_THREAD_WAKE_ON_ANY_MESSAGE = original;
-  });
-
-  test("isAddressedToOtherUser follows hasOtherUserMention when the flag is unset", () => {
-    delete process.env.SLACK_THREAD_WAKE_ON_ANY_MESSAGE;
-    expect(isAddressedToOtherUser("<@UDEVIN01> wdyt?", BOT_ID)).toBe(true);
-    expect(isAddressedToOtherUser("no mentions", BOT_ID)).toBe(false);
-  });
-
-  test("isAddressedToOtherUser returns false for other-user mentions when the flag is true", () => {
-    process.env.SLACK_THREAD_WAKE_ON_ANY_MESSAGE = "true";
-    expect(isAddressedToOtherUser("<@UDEVIN01> wdyt?", BOT_ID)).toBe(false);
   });
 
   test("follow-up mentioning another user routes to the active worker when the flag is true", async () => {

@@ -844,7 +844,9 @@ export async function handleSchedules(
       }
     } else {
       if (!newEnabled) {
-        body.nextRunAt = null;
+        // Only the pause write should clear the deadline. An edit based on a
+        // paused snapshot could otherwise clear a concurrent resume's next run.
+        body.nextRunAt = parsed.body.enabled === false ? null : undefined;
       } else if (
         parsed.body.cronExpression !== undefined ||
         parsed.body.intervalMs !== undefined ||
@@ -871,6 +873,10 @@ export async function handleSchedules(
             return true;
           }
         }
+      }
+      if (newEnabled && body.nextRunAt === null) {
+        jsonError(res, "Disable the recurring schedule to clear nextRunAt.", 400);
+        return true;
       }
     }
 

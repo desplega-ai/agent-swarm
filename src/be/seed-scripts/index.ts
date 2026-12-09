@@ -54,6 +54,7 @@ import linearIssueSrc from "./catalog/linear-issue.ts" with { type: "text" };
 import memoryDedupCheckSrc from "./catalog/memory-dedup-check.ts" with { type: "text" };
 import memoryEvalSrc from "./catalog/memory-eval.ts" with { type: "text" };
 import opsCatalogAuditSrc from "./catalog/ops-catalog-audit.inline.ts" with { type: "text" };
+import prReviewPrepSrc from "./catalog/pr-review-prep.ts" with { type: "text" };
 import procmemMineSrc from "./catalog/procmem-mine.ts" with { type: "text" };
 import reportProgressSrc from "./catalog/report-progress.ts" with { type: "text" };
 import scheduleHealthSrc from "./catalog/schedule-health.ts" with { type: "text" };
@@ -114,6 +115,14 @@ export const SEED_SCRIPTS: SeedScript[] = [
     intent:
       "Triage a GitHub PR's status in a single call instead of running several gh pr view / gh pr checks / gh api invocations.",
     source: asText(ghPrSnapshotSrc),
+  },
+  {
+    name: "pr-review-prep",
+    description:
+      "Everything a PR reviewer gathers before judging, in one call: metadata, base and head SHA, changed files with numstat, a bounded diff with a truncation flag, CI graded against required checks (gh-pr-snapshot), prior reviews and comments, open review threads, linked issues, and one pr-triage-leads call. Server-side: it cannot touch the worker filesystem, so worktree checkout, install and local tests stay manual.",
+    intent:
+      "Replace the dozens of gh pr view / gh pr diff / gh api calls a reviewer makes before reading the code. Run it first in every PR review.",
+    source: asText(prReviewPrepSrc),
   },
   {
     name: "github-issues-pull",

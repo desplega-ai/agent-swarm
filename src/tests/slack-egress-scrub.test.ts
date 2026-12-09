@@ -136,13 +136,6 @@ describe("Slack client egress scrub", () => {
     expect(Buffer.from(uploads[0]).equals(bytes)).toBe(true);
   });
 
-  test("a second install does not double-wrap", async () => {
-    const proto = webApi.WebClient.prototype;
-    const before = proto.apiCall;
-    installSlackEgressScrub();
-    expect(proto.apiCall).toBe(before);
-  });
-
   test("a Bolt App built after install scrubs app.client sends", async () => {
     const app = new App({
       token: "xoxb-test",

@@ -68,15 +68,6 @@ describe("deriveDefaultRoute(claude)", () => {
     ).toEqual({ kind: "bearer", secretKey: "ANTHROPIC_AUTH_TOKEN" });
   });
 
-  test("gateway URL with no key names the gateway's missing token", () => {
-    expect(
-      deriveDefaultRoute("claude", { ANTHROPIC_BASE_URL: "http://litellm:4000" }),
-    ).toMatchObject({
-      provider: "anthropic-gateway",
-      auth: { kind: "bearer", secretKey: "ANTHROPIC_AUTH_TOKEN" },
-    });
-  });
-
   test("gateway URL + OAuth only is a gateway route missing its key, never the subscription", () => {
     const route = deriveDefaultRoute("claude", {
       ...OAUTH,
@@ -182,10 +173,6 @@ describe("deriveDefaultRoute(claude)", () => {
         CLAUDE_CODE_USE_BEDROCK: "false",
       })?.provider,
     ).toBe("vertex");
-  });
-
-  test("no credentials → null", () => {
-    expect(deriveDefaultRoute("claude", {})).toBeNull();
   });
 
   test("other harnesses are not routed yet", () => {

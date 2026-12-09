@@ -1,5 +1,5 @@
 import { ChevronRight } from "lucide-react";
-import { type ReactNode, useCallback, useId, useState } from "react";
+import { type ReactNode, type Ref, useCallback, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { cn } from "@/lib/utils";
@@ -69,13 +69,23 @@ export function HomeWidget({
   bodyClassName?: string;
   id?: string;
   /** Foldable: `id` keys the stored state, `defaultCollapsed` is the first-visit state. */
-  collapse?: { id: string; defaultCollapsed?: boolean };
+  collapse?: {
+    id: string;
+    defaultCollapsed?: boolean;
+    /** Controlled collapsed state when a parent layout resizes with the widget. */
+    collapsed?: boolean;
+    onToggle?: () => void;
+    /** Ref to the disclosure button so controlled layout swaps can preserve keyboard focus. */
+    toggleRef?: Ref<HTMLButtonElement>;
+  };
   /** Fade the action out (TV mode while the pointer is idle); it stays in the layout. */
   actionHidden?: boolean;
 }) {
   const titleId = useId();
   const bodyId = useId();
-  const { collapsed, toggle } = useHomeCollapsed(collapse?.id, collapse?.defaultCollapsed);
+  const uncontrolled = useHomeCollapsed(collapse?.id, collapse?.defaultCollapsed);
+  const collapsed = collapse?.collapsed ?? uncontrolled.collapsed;
+  const toggle = collapse?.onToggle ?? uncontrolled.toggle;
   return (
     <section
       id={id}
@@ -90,6 +100,7 @@ export function HomeWidget({
       >
         {collapse ? (
           <button
+            ref={collapse.toggleRef}
             type="button"
             onClick={toggle}
             aria-expanded={!collapsed}

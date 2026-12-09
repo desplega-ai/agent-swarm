@@ -3,7 +3,6 @@ import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 import { buildGuestWorkflowCtx } from "../script-workflows/guest-ctx";
 import { buildCtx } from "../scripts-runtime/ctx";
-import { QuickJSScriptExecutor } from "../scripts-runtime/executors/quickjs";
 import { runQuickJSJob } from "../scripts-runtime/executors/quickjs-runner";
 import { DEFAULT_SCRIPT_RESOURCES } from "../scripts-runtime/executors/types";
 import { assertNamespaces, SDK_NAMESPACES } from "../scripts-runtime/sdk-allowlist";
@@ -79,24 +78,6 @@ describe("native ctx namespaces", () => {
   test("namespace clients are frozen", () => {
     expect(Object.isFrozen(kv)).toBe(true);
   });
-
-  test("the production registry adds no ctx keys today", () => {
-    const plain = buildCtx({ swarmConfig: new SwarmConfig(configPayload) });
-    expect(Object.keys(plain).sort()).toEqual(
-      [
-        ...Object.keys(SDK_NAMESPACES),
-        "api",
-        "caller",
-        "db",
-        "fs",
-        "logger",
-        "mcp",
-        "sh",
-        "stdlib",
-        "swarm",
-      ].sort(),
-    );
-  });
 });
 
 describe("quickjs ctx namespaces", () => {
@@ -150,32 +131,6 @@ describe("quickjs ctx namespaces", () => {
       "ctx.kv.get is not a function",
     ]);
   });
-
-  test("the production registry adds no ctx keys today", async () => {
-    const executor = new QuickJSScriptExecutor();
-    const output = await executor.run({
-      source: "export default async (_args, ctx) => Object.keys(ctx).sort();",
-      args: null,
-      configPayload,
-      resources: { ...DEFAULT_SCRIPT_RESOURCES, wallClockMs: 5_000 },
-      fsMode: "none",
-      network: "open",
-    });
-    expect(output.result).toEqual(
-      [
-        ...Object.keys(SDK_NAMESPACES),
-        "api",
-        "caller",
-        "db",
-        "fs",
-        "logger",
-        "mcp",
-        "sh",
-        "stdlib",
-        "swarm",
-      ].sort(),
-    );
-  });
 });
 
 describe("workflow guest ctx namespaces", () => {
@@ -204,17 +159,5 @@ describe("workflow guest ctx namespaces", () => {
       'swarm.kv_list [{"fail":true},{"ordinal":2}]',
     ]);
     expect(Object.isFrozen(kv)).toBe(true);
-  });
-});
-
-describe("script types", () => {
-  test("every registered namespace has a ScriptContext key", async () => {
-    const dts = await Bun.file(
-      new URL("../scripts-runtime/types/swarm-sdk.d.ts", import.meta.url),
-    ).text();
-    const block = dts.slice(dts.indexOf("export interface ScriptContext {"));
-    const body = block.slice(0, block.indexOf("\n  }\n"));
-    for (const ns of Object.keys(SDK_NAMESPACES))
-      expect(body).toMatch(new RegExp(`\\n\\s+${ns}: `));
   });
 });

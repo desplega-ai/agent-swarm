@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
-import { SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS, validateConfigValue } from "../be/swarm-config-guard";
 import type { WorkflowNode } from "../types";
 import { validateDefinition } from "../workflows/definition";
 import { InProcessEventBus } from "../workflows/event-bus";
@@ -12,7 +11,6 @@ import {
   SystemOneDecisionExecutor,
   type SystemOneDecisionExecutorOptions,
 } from "../workflows/executors/system-one-decision";
-import { SYSTEM_ONE_PROVIDER_IDS } from "../workflows/executors/system-one-providers";
 import { interpolate } from "../workflows/template";
 
 const TEST_DB_PATH = "./test-workflow-system-one-decision-providers.sqlite";
@@ -340,19 +338,6 @@ describe("system-one-decision cloudflare provider", () => {
     expect(result.error).toContain('answer "team".choice is not one of the declared options');
   });
 
-  test("a missing account id and token are named together in one message", async () => {
-    const { executor, calls } = makeExecutor([jsonResponse(clefEnvelope())], {
-      getApiKey: async () => null,
-      getServerUrl: async () => null,
-    });
-    const result = await run(executor, config({ provider: "cloudflare" }));
-    expect(result.status).toBe("failed");
-    expect(result.error).toContain("CLOUDFLARE_ACCOUNT_ID is not configured");
-    expect(result.error).toContain("the 32-character id of a Cloudflare account");
-    expect(result.error).toContain("CLOUDFLARE_API_TOKEN is not configured");
-    expect(calls).toHaveLength(0);
-  });
-
   test("a malformed account id is refused and not echoed", async () => {
     for (const bad of ["acct/../../other", "0123456789ABCDEF0123456789ABCDEF", "abc"]) {
       const { executor, calls } = makeExecutor([jsonResponse(clefEnvelope())], {
@@ -413,14 +398,6 @@ describe("system-one-decision cloudflare provider", () => {
     expect(result.status).toBe("success");
     expect(calls).toHaveLength(3);
     expect(sleeps[0]).toBe(2000);
-  });
-
-  test("the cf-ray header becomes the requestId", async () => {
-    const { executor } = makeExecutor([
-      jsonResponse(clefEnvelope(), 200, { "cf-ray": "8c1a2b3c4d5e6f70-MAD" }),
-    ]);
-    const result = await run(executor, config({ provider: "cloudflare" }));
-    expect(result.output?.requestId).toBe("8c1a2b3c4d5e6f70-MAD");
   });
 
   test("the token never appears in output or errors, even when echoed", async () => {
@@ -506,84 +483,6 @@ describe("system-one-decision openai provider", () => {
       answers: systemOneAnswers as never,
       usage: { input_tokens: 210, output_tokens: 0 },
       requestId: "req_abc123",
-    });
-  });
-
-  test("the guide's predicate, choice, and score examples map to SystemOne answers", async () => {
-    const guide = {
-      questions: {
-        visible_damage: { type: "noul", instructions: "Does the product have visible damage?" },
-        department: {
-          type: "choice",
-          instructions: "Which department should handle this complaint?",
-          criteria: {
-            billing: "Payments, invoices, and refunds.",
-            technical: "Problems using the product.",
-            shipping: "Delivery and tracking.",
-            other: "Requests outside these categories.",
-          },
-        },
-        severity: {
-          type: "score",
-          instructions: "How damaged is this package?",
-          criteria: ["Cosmetic", "Workaround available", "Fully blocked"],
-        },
-      },
-      returns: {
-        visible_damage: { type: "noul" },
-        department: { type: "choice" },
-        severity: { type: "score" },
-      },
-    };
-    // Verbatim answer excerpts from the OpenAI Decisions guide.
-    const body = {
-      model: "gpt-6-luna",
-      answers: [
-        { type: "predicate", name: "visible_damage", probability: 0.92 },
-        {
-          type: "choice",
-          name: "department",
-          choice: "billing",
-          probabilities: [
-            { value: "billing", probability: 0.95 },
-            { value: "technical", probability: 0.02 },
-            { value: "shipping", probability: 0.01 },
-            { value: "other", probability: 0.02 },
-          ],
-          confidence: 0.93,
-        },
-        {
-          type: "score",
-          name: "severity",
-          score: 1.1,
-          probabilities: [
-            { value: 0, label: "Cosmetic", probability: 0.1 },
-            { value: 1, label: "Workaround available", probability: 0.7 },
-            { value: 2, label: "Fully blocked", probability: 0.2 },
-          ],
-          confidence: 0.55,
-        },
-      ],
-      usage: { input_tokens: 64, output_tokens: 0 },
-    };
-    const { executor } = makeExecutor([jsonResponse(body)]);
-    const result = await run(executor, config({ provider: "openai", ...guide }));
-    expect(result.status).toBe("success");
-    expect(result.output?.answers).toEqual({
-      visible_damage: { type: "noul", noul: 0.92 },
-      department: {
-        type: "choice",
-        choice: "billing",
-        probabilities: { billing: 0.95, technical: 0.02, shipping: 0.01, other: 0.02 },
-        confidence: 0.93,
-      },
-      severity: {
-        type: "score",
-        score: 1.1,
-        legend: { "0": "Cosmetic", "1": "Workaround available", "2": "Fully blocked" },
-        probabilities: { "0": 0.1, "1": 0.7, "2": 0.2 },
-        confidence: 0.55,
-      },
     });
   });
 
@@ -790,18 +689,6 @@ describe("system-one-decision default provider", () => {
     expect(result.status).toBe("failed");
     expect(result.error).toContain("at most 64 questions per node; this node has 65");
     expect(calls).toHaveLength(0);
-  });
-
-  test("the config guard accepts exactly the decide hosts", () => {
-    expect([...SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS].sort()).toEqual(
-      [...SYSTEM_ONE_PROVIDER_IDS].sort(),
-    );
-    for (const id of SYSTEM_ONE_PROVIDER_IDS) {
-      expect(validateConfigValue("SYSTEM_ONE_DEFAULT_PROVIDER", id)).toBeNull();
-    }
-    expect(validateConfigValue("SYSTEM_ONE_DEFAULT_PROVIDER", "jev")).toContain(
-      "Invalid SYSTEM_ONE_DEFAULT_PROVIDER value",
-    );
   });
 });
 

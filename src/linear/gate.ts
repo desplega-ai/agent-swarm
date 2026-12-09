@@ -14,13 +14,8 @@
  *   assignments aren't silently swallowed by missing data.
  */
 
-export const DEFAULT_SWARM_READY_LABEL = "swarm-ready";
-export const DEFAULT_ALLOWED_STATE_TYPES = [
-  "unstarted",
-  "started",
-  "completed",
-  "canceled",
-] as const;
+const DEFAULT_SWARM_READY_LABEL = "swarm-ready";
+const DEFAULT_ALLOWED_STATE_TYPES = ["unstarted", "started", "completed", "canceled"] as const;
 
 /** Backwards-compat alias kept so tests can reference the default override label. */
 export const SWARM_READY_LABEL = DEFAULT_SWARM_READY_LABEL;

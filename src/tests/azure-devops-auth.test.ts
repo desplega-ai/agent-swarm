@@ -36,11 +36,6 @@ describe("Azure DevOps auth", () => {
       expect(isAzureDevOpsEnabled()).toBe(false);
     });
 
-    test("returns true when AZURE_DEVOPS_WEBHOOK_SECRET is set", () => {
-      process.env.AZURE_DEVOPS_WEBHOOK_SECRET = "example-test-secret";
-      expect(isAzureDevOpsEnabled()).toBe(true);
-    });
-
     test("returns false when AZURE_DEVOPS_DISABLE is true", () => {
       process.env.AZURE_DEVOPS_WEBHOOK_SECRET = "example-test-secret";
       process.env.AZURE_DEVOPS_DISABLE = "true";

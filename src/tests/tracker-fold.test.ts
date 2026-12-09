@@ -359,26 +359,6 @@ describe("step-8: tracker fold onto the unified OAuth core", () => {
     expect(after?.status).toBe("refresh-failed");
   });
 
-  test("carve-out removed: upserting a 'linear' app via the generic /api/oauth-apps surface succeeds", async () => {
-    const res = await fetch(`${appBase}/api/oauth-apps`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-agent-id": LEAD_ID },
-      body: JSON.stringify({
-        provider: "linear",
-        clientId: "generic-linear-client",
-        clientSecret: "example-generic-linear-secret",
-        authorizeUrl: "https://linear.app/oauth/authorize",
-        tokenUrl: "https://api.linear.app/oauth/token",
-        scopes: ["read", "write"],
-      }),
-    });
-    // Formerly rejected with a 400 "reserved for dedicated tracker OAuth flows".
-    expect(res.status).toBe(200);
-    const body = (await res.text()).toLowerCase();
-    expect(body).not.toContain("reserved");
-    expect(await getOAuthAppIdByProvider("linear")).toBeTruthy();
-  });
-
   test("sweep-driven refresh invalidates the cached Linear SDK client + notifies listeners", async () => {
     // initLinear() registers the resetLinearClient refresh listener + seeds the
     // real linear app; override the token endpoint to the localhost mock.

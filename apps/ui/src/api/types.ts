@@ -1863,6 +1863,10 @@ export interface ScheduledTask {
   timezone: string;
   model?: string;
   modelTier?: ModelTier;
+  /** Model profile name; exclusive with `model`, `modelTier` and `modelGroup`. */
+  profile?: string | null;
+  /** Model group name; exclusive with `model`, `modelTier` and `profile`. */
+  modelGroup?: string | null;
   scheduleType?: "recurring" | "one_time";
   targetType?: ScheduledTaskTargetType;
   workflowId?: string;

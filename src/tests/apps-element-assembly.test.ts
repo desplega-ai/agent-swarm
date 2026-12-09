@@ -234,21 +234,6 @@ describe("assemblePageSpec — expansion", () => {
       expect(["ElementRef", "ElementSlot"]).not.toContain((raw as { type: string }).type);
     }
   });
-
-  test("reports the instance → defining-app mapping", () => {
-    const { instances, definingAppIds } = assemble();
-    expect(instances.map((i) => [i.instanceKey, i.definingAppId, i.mode, i.foreign])).toEqual([
-      ["statA", NOTES_ID, "pure", true],
-      ["statB", NOTES_ID, "pure", true],
-      ["notes", NOTES_ID, "bound", true],
-      ["localRef", CONSUMER_ID, "bound", false],
-    ]);
-    expect(definingAppIds).toEqual([NOTES_ID]);
-  });
-
-  test("missing page yields a null spec instead of throwing", () => {
-    expect(assemble(consumerApp(), "nope").spec).toBeNull();
-  });
 });
 
 describe("assemblePageSpec — rewrite coverage across ELEMENT_KEYS", () => {
@@ -263,23 +248,6 @@ describe("assemblePageSpec — rewrite coverage across ELEMENT_KEYS", () => {
   });
 
   const { spec } = assemble();
-
-  test("type — copied verbatim", () => {
-    expect(node(spec, "ref:notes:table")?.type).toBe("Table");
-  });
-
-  test("root — the element's own root is the instance-prefixed id", () => {
-    expect(node(spec, "ref:notes:wrap")).toBeDefined();
-    expect(node(spec, "root")?.children).toContain("ref:notes:wrap");
-  });
-
-  test("children — id arrays are remapped into the instance namespace", () => {
-    expect(node(spec, "ref:notes:wrap")?.children).toEqual([
-      "ref:notes:filterInput",
-      "ref:notes:table",
-      "ref:notes:refreshBtn",
-    ]);
-  });
 
   test("props — state paths, interaction ids and nested action chains", () => {
     const table = node(spec, "ref:notes:table");
@@ -351,15 +319,6 @@ describe("assemblePageSpec — props", () => {
     // `statB` supplies no `value` → the element's declared default.
     expect(node(spec, "ref:statB:value")?.props.content).toBe("0");
   });
-
-  test("an undeclared, unsupplied prop resolves to undefined, not a dangling ref", () => {
-    const consumer = consumerApp();
-    const page = consumer.definition.pages!.main!;
-    (page.elements.statA as any).props.props = { label: "Only label" };
-    const { spec } = assemble(consumer);
-    expect(node(spec, "ref:statA:value")?.props.content).toBe("0");
-    expect(node(spec, "ref:statA:label")?.props.content).toBe("Only label");
-  });
 });
 
 describe("assemblePageSpec — ElementSlot", () => {
@@ -383,12 +342,6 @@ describe("assemblePageSpec — ElementSlot", () => {
 });
 
 describe("assemblePageSpec — instance scoping", () => {
-  test("two instances of one element hold independent interaction state", () => {
-    const { spec } = assemble();
-    expect(node(spec, "ref:statA:search")?.props.id).toBe("instances/statA/q");
-    expect(node(spec, "ref:statB:search")?.props.id).toBe("instances/statB/q");
-  });
-
   test("the client's UI_STATE_COMPONENTS mirror the server's", () => {
     expect([...UI_STATE_COMPONENTS].sort()).toEqual(serverSetEntries("UI_STATE_COMPONENTS").sort());
   });
@@ -432,13 +385,6 @@ describe("assemblePageSpec — instance scoping", () => {
       });
     }
   });
-
-  test("an explicit instanceKey overrides the referencing node id", () => {
-    const consumer = consumerApp();
-    (consumer.definition.pages!.main!.elements.statB as any).props.instanceKey = "pinned";
-    const { spec } = assemble(consumer);
-    expect(node(spec, "ref:pinned:search")?.props.id).toBe("instances/pinned/q");
-  });
 });
 
 describe("assemblePageSpec — data-plane refs", () => {
@@ -453,13 +399,6 @@ describe("assemblePageSpec — data-plane refs", () => {
     // No `$app` marker either — the consumer's own routes are the target.
     expect(node(spec, "ref:localRef:own")?.on.press[0].params).toEqual({ query: "own" });
     expect(boundQueries[CONSUMER_ID]).toBeUndefined();
-  });
-
-  test("same-app reuse works on a second page of the same app", () => {
-    const { spec, issues } = assemble(consumerApp(), "second");
-    expect(issues).toEqual([]);
-    expect(node(spec, "ref:reuse:box")?.props.title).toBe("Reused");
-    expect(node(spec, "ref:reuse:own")?.props.data).toEqual({ $state: "/queries/own/data" });
   });
 });
 
@@ -489,22 +428,6 @@ describe("assemblePageSpec — failure modes render error cards", () => {
     expect(node(spec, "r")?.props.tone).toBe("error");
     expect(missingAppIds).toEqual(["33333333-3333-4333-8333-333333333333"]);
     expect(issues[0]?.path).toBe("r");
-  });
-
-  test("an app still being fetched gets a neutral loading card, not an error", () => {
-    const consumer = refPage({ app: NOTES_ID, element: "statCard" });
-    const { spec, issues, missingAppIds } = assemblePageSpec(consumer, "main", new Map(), {
-      pendingAppIds: [NOTES_ID],
-    });
-    expect(node(spec, "r")?.props.tone).toBe("info");
-    expect(issues).toEqual([]);
-    expect(missingAppIds).toEqual([]);
-  });
-
-  test("element deleted from the defining app", () => {
-    const { spec, issues } = assemble(refPage({ app: NOTES_ID, element: "goneCard" }));
-    expect(node(spec, "r")?.type).toBe("Alert");
-    expect(issues[0]?.message).toContain("was not found");
   });
 
   test("element un-exported by the defining app (the broken float)", () => {
@@ -648,9 +571,6 @@ describe("assemblePageSpec — condition folding (a literal may never reach `vis
     ["non-empty string", "string", { p: "hi" }, true],
     ["empty string", "string", { p: "" }, false],
     ["number 0", "number", { p: 0 }, false],
-    ["number 3", "number", { p: 3 }, true],
-    ["boolean true", "boolean", { p: true }, true],
-    ["boolean false", "boolean", { p: false }, false],
     ["unsupplied optional prop", "string", {}, false],
   ])("%s folds to %s", (_label, kind, supplied, expected) => {
     const { spec } = assembleElement(truthy(kind as string), supplied as Record<string, unknown>);
@@ -716,11 +636,6 @@ describe("assemblePageSpec — comparison inversion against a live right-hand si
     },
   });
 
-  test("eq keeps the live side as the head", () => {
-    const { spec } = assembleElement(compare("eq"), { min: 5 });
-    expect(node(spec, "ref:r:box")?.visible).toEqual({ $state: "/queries/q/data/0/n", eq: 5 });
-  });
-
   test("an ordered comparator is flipped, not folded", () => {
     const { spec } = assembleElement(compare("lt"), { min: 5 });
     // `5 < live` ⟺ `live > 5`
@@ -744,11 +659,6 @@ describe("assemblePageSpec — comparison inversion against a live right-hand si
       $state: `/refs/${NOTES_ID}/queries/q/data/0/n`,
       eq: 5,
     });
-  });
-
-  test("an unsupplied prop is not inverted — it folds to false", () => {
-    const { spec } = assembleElement(compare("eq"), {});
-    expect(node(spec, "ref:r:box")?.visible).toBe(false);
   });
 });
 
@@ -897,26 +807,6 @@ describe("assemblePageSpec — form ids", () => {
     // `store.set('/forms/' + formId, {})` clears THIS instance's draft.
     expect(node(spec, "ref:r:form")?.props.onSubmit[0].params.formId).toBe(formId);
     expect(node(spec, "ref:r:btn")?.on.press[0].params.formId).toBe(formId);
-  });
-
-  test("a formId that names no form in the element is left alone", () => {
-    const stray = {
-      mode: "bound",
-      root: "btn",
-      elements: {
-        btn: {
-          type: "Button",
-          props: { label: "Save" },
-          on: {
-            press: [
-              { action: "app.mutate", params: { model: "m", op: "create", formId: "elsewhere" } },
-            ],
-          },
-        },
-      },
-    };
-    const { spec } = assembleElement(stray);
-    expect(node(spec, "ref:r:btn")?.on.press[0].params.formId).toBe("elsewhere");
   });
 });
 

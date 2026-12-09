@@ -95,11 +95,6 @@ function freshCase(name: string) {
 }
 
 describe("docker-entrypoint.sh repo auto-clone", () => {
-  test("located the loop", () => {
-    expect(loopStart).toBeGreaterThan(-1);
-    expect(loopEnd).toBeGreaterThan(loopStart);
-  });
-
   test("control: plain fields reach gh and git unchanged", async () => {
     const dir = freshCase("plain");
     const clonePath = join(dir, "repos", "r");

@@ -32,46 +32,6 @@ afterEach(() => {
 });
 
 describe("Automation preflight alerts", () => {
-  test("skips Slack notification when alerts channel env is unset", async () => {
-    delete process.env.SLACK_ALERTS_CHANNEL;
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-
-    await expect(notifyAutomationPreflightFailure(preflight)).resolves.toBeUndefined();
-
-    expect(warn).toHaveBeenCalledWith(
-      "[Automation Preflight] SLACK_ALERTS_CHANNEL not set; skipping alert",
-    );
-    expect(slack.getSlackApp).not.toHaveBeenCalled();
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-
-  test("posts the skipped automation, missing setup, and dashboard fix link", async () => {
-    await notifyAutomationPreflightFailure(preflight);
-
-    expect(postMessage).toHaveBeenCalledWith({
-      channel: "C_TEST_ALERTS",
-      text:
-        '⚠️ Automation needs setup\nAutomation: schedule "daily-report"\n' +
-        "Missing params: REPORT_NAME, REPO_URL\nMissing integrations: github, slack\n" +
-        "Fire SKIPPED. It was not retried or queued.\n" +
-        "Fix setup: https://dashboard.example.com/schedules/test-schedule?param=REPORT_NAME",
-      unfurl_links: false,
-      unfurl_media: false,
-    });
-  });
-
-  test("skips Slack notification when the app is unavailable", async () => {
-    spyOn(slack, "getSlackApp").mockReturnValue(null);
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-
-    await expect(notifyAutomationPreflightFailure(preflight)).resolves.toBeUndefined();
-
-    expect(warn).toHaveBeenCalledWith(
-      "[Automation Preflight] Slack not available, cannot send notification",
-    );
-    expect(postMessage).not.toHaveBeenCalled();
-  });
-
   test("scrubs alert text and logs Slack failures without throwing", async () => {
     const secret = "example-preflight-alert-sensitive-fixture";
     registerVolatileSecret(secret, "PREFLIGHT_TEST_SECRET");

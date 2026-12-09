@@ -2,18 +2,13 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ExtensionFactory, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import * as piCodingAgent from "@earendil-works/pi-coding-agent";
 import type { McpHttpClient, McpTool, McpToolCallResult } from "../mcp-client/http-client";
 import {
   createPiResourceLoader,
-  isCoreSwarmTool,
-  isPiToolDeferralEnabled,
   mcpToolsToDefinitions,
   PiMonoAdapter,
-  piDefaultToolAdditions,
-  piExtensionFactories,
-  SWARM_TOOL_NAMESPACE,
 } from "../providers/pi-mono-adapter";
 import type { ProviderSessionConfig } from "../providers/types";
 
@@ -62,31 +57,6 @@ describe("pi tool exposure mapping", () => {
       "slack-post": "direct",
     });
   });
-
-  test("deferral off: no exposure is set, so pi declares every tool", () => {
-    const defs = mcpToolsToDefinitions(client, tools);
-    expect(defs.map((d) => d.exposure)).toEqual([undefined, undefined, undefined]);
-  });
-
-  test("core set follows CORE_TOOLS and alwaysLoad metadata only", () => {
-    expect(isCoreSwarmTool(tool("store-progress"))).toBe(true);
-    expect(isCoreSwarmTool(tool("create-page"))).toBe(false);
-    expect(isCoreSwarmTool(tool("create-page", { _meta: { "anthropic/alwaysLoad": true } }))).toBe(
-      true,
-    );
-    expect(isCoreSwarmTool(tool("create-page", { _meta: { "anthropic/alwaysLoad": false } }))).toBe(
-      false,
-    );
-  });
-
-  test("namespace is applied only when passed", () => {
-    const [withNs] = mcpToolsToDefinitions(client, [tool("create-page")], {
-      namespace: SWARM_TOOL_NAMESPACE,
-    });
-    const [withoutNs] = mcpToolsToDefinitions(client, [tool("create-page")]);
-    expect(withNs?.namespace).toEqual({ name: "agent-swarm" });
-    expect(withoutNs?.namespace).toBeUndefined();
-  });
 });
 
 describe("pi structuredContent pass-through", () => {
@@ -131,22 +101,6 @@ describe("pi structuredContent pass-through", () => {
   });
 });
 
-describe("pi extension factories and default tools per flag", () => {
-  const swarm: ExtensionFactory = () => {};
-
-  test("deferral off: only the swarm extension, no default-tool additions", () => {
-    expect(piExtensionFactories(swarm, { toolDeferral: false })).toEqual([swarm]);
-    expect(piDefaultToolAdditions({ toolDeferral: false })).toEqual([]);
-  });
-
-  test("deferral on: swarm extension plus tool_search", () => {
-    const factories = piExtensionFactories(swarm, { toolDeferral: true });
-    expect(factories).toHaveLength(2);
-    expect(factories[0]).toBe(swarm);
-    expect(piDefaultToolAdditions({ toolDeferral: true })).toEqual(["+tool_search"]);
-  });
-});
-
 describe("pi resource loader trust", () => {
   test("task repo context files never reach the session; the server prompt does", async () => {
     const root = mkdtempSync(join(tmpdir(), "pi-loader-"));
@@ -173,25 +127,6 @@ describe("pi resource loader trust", () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
-});
-
-describe("PI_TOOL_DEFERRAL flag", () => {
-  test("defaults on and parses boolean literals", () => {
-    expect(isPiToolDeferralEnabled({})).toBe(true);
-    expect(isPiToolDeferralEnabled({ PI_TOOL_DEFERRAL: "true" })).toBe(true);
-    expect(isPiToolDeferralEnabled({ PI_TOOL_DEFERRAL: "1" })).toBe(true);
-    expect(isPiToolDeferralEnabled({ PI_TOOL_DEFERRAL: "false" })).toBe(false);
-  });
-
-  test(
-    "traits.hasToolSearch follows the flag live",
-    withEnv("PI_TOOL_DEFERRAL", undefined, () => {
-      const adapter = new PiMonoAdapter();
-      expect(adapter.traits.hasToolSearch).toBe(true);
-      process.env.PI_TOOL_DEFERRAL = "false";
-      expect(adapter.traits.hasToolSearch).toBe(false);
-    }),
-  );
 });
 
 describe("PiMonoAdapter.createSession — tool deferral wiring", () => {

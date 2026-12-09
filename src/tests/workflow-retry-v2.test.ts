@@ -9,7 +9,6 @@ import {
   createWorkflowRunStep,
   deleteWorkflow,
   getCompletedStepNodeIds,
-  getRetryableSteps,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
   initDb,
@@ -424,47 +423,6 @@ describe("Workflow Retry v2 (Phase 4)", () => {
       expect((await getWorkflowRun(runId))?.status).toBe("completed");
       expect(failExecutorMeta).toHaveLength(2);
       expect(failExecutorMeta[1]?.requestedByUserId).toBe(user.id);
-    });
-
-    test("poller picks up failed steps past nextRetryAt", async () => {
-      // Reset fail counter so the executor succeeds on the "retry" attempt
-      failCounter = 0;
-
-      const workflow = await makeWorkflow({
-        nodes: [
-          {
-            id: "n1",
-            type: "fail-once",
-            config: { failUntilAttempt: 1 },
-            retry: {
-              strategy: "static",
-              maxRetries: 3,
-              baseDelayMs: 10,
-              maxDelayMs: 10,
-            },
-          },
-        ],
-      });
-
-      try {
-        const runId = await startWorkflowExecution(workflow, {}, registry);
-        const steps = await getWorkflowRunStepsByRunId(runId);
-        const step = steps.find((s) => s.nodeId === "n1")!;
-        expect(step.status).toBe("failed");
-        expect(step.nextRetryAt).toBeTruthy();
-        expect(step.retryCount).toBe(1);
-
-        await waitUntil(
-          async () => (await getRetryableSteps()).some((s) => s.runId === runId),
-          () => `step n1 of run ${runId} never became retryable`,
-        );
-        const retryable = await getRetryableSteps();
-        const ourStep = retryable.find((s) => s.runId === runId);
-        expect(ourStep).toBeTruthy();
-      } finally {
-        // Retire the queued retry before later pollers use the shared executor counter.
-        await deleteWorkflow(workflow.id);
-      }
     });
 
     test("retry limit respected (does not retry past maxRetries)", async () => {

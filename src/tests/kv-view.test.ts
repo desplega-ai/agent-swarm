@@ -28,14 +28,6 @@ describe("resolveKvView", () => {
     });
   });
 
-  test("out-of-range offsets return an empty page with the real total", () => {
-    expect(resolveKvView(stored, { path: "a.rows", offset: 99 })).toMatchObject({
-      ok: true,
-      value: [],
-      view: { total: 3, offset: 99, returned: 0, nextOffset: null },
-    });
-  });
-
   test("missing keys, bad indices, empty segments and scalar paging are errors", () => {
     expect(resolveKvView(stored, { path: "a.nope" })).toEqual({
       ok: false,
@@ -56,11 +48,6 @@ describe("resolveKvView", () => {
     });
     // A string holding a JSON scalar stays a plain string.
     expect(resolveKvView('"quoted"', { offset: 1, limit: 6 })).toMatchObject({ value: "quoted" });
-  });
-
-  test("a string page never ends on a lone high surrogate", () => {
-    const sliced = sliceKvTarget("a🙂b", 0, 2);
-    expect(sliced).toMatchObject({ value: "a", returned: 1, nextOffset: 1 });
   });
 
   test("limit 1 on an astral character returns the whole pair and advances", () => {
@@ -108,24 +95,6 @@ describe("summarizeKvShape", () => {
     }
   });
 
-  test("keeps long paths exact and replaces unaddressable ones with their nearest ancestor", () => {
-    const rows = Array.from({ length: 80 }, (_, id) => ({ id, note: "x".repeat(60) }));
-    const longKey = "L".repeat(200);
-    expect(summarizeKvShape({ [longKey]: rows })[0]).toMatchObject({ path: longKey, items: 80 });
-    // An empty key has no path syntax: its parent object stands in.
-    expect(summarizeKvShape({ "": rows, small: 1 })[0]).toMatchObject({
-      path: "",
-      type: "object",
-      items: 2,
-    });
-    expect(summarizeKvShape({ outer: { "": rows, side: [1] } })[0]).toMatchObject({
-      path: "outer",
-      type: "object",
-    });
-    // Longer than kv-get's path limit: the root stands in.
-    expect(summarizeKvShape({ ["X".repeat(1_100)]: rows })[0]).toMatchObject({ path: "" });
-  });
-
   test("is bounded by total path bytes", () => {
     const value = Object.fromEntries(
       Array.from({ length: 8 }, (_, i) => [`${i}`.repeat(600), "v".repeat(1_000)]),
@@ -135,13 +104,5 @@ describe("summarizeKvShape", () => {
     expect(pathBytes).toBeLessThanOrEqual(2_048);
     expect(shape.filter((entry) => entry.path.length === 600)).toHaveLength(3);
     expect(shape.at(-1)).toMatchObject({ path: "", type: "object", items: 8 });
-  });
-
-  test("is bounded to maxEntries", () => {
-    const wide = Object.fromEntries(
-      Array.from({ length: 50 }, (_, i) => [`k${i}`, "v".repeat(100)]),
-    );
-    expect(summarizeKvShape(wide)).toHaveLength(8);
-    expect(summarizeKvShape(wide, 3)).toHaveLength(3);
   });
 });

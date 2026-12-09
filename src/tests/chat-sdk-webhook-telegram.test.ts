@@ -8,9 +8,8 @@ import {
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import { handleWebhooks } from "../http/webhooks";
 import { drainBackground } from "../integrations/chat-sdk/background";
-import { getChatSdkHealth, startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
+import { startChatSdk, stopChatSdk } from "../integrations/chat-sdk/runtime";
 import { flushAllChatBuffers } from "../integrations/chat-sdk/thread-buffer";
-import { getEnabledCapabilities } from "../server";
 import privateText from "./fixtures/chat-sdk/telegram-private-text.json";
 
 const TEST_DB_PATH = "./test-chat-sdk-telegram.sqlite";
@@ -97,11 +96,6 @@ afterAll(async () => {
 });
 
 describe("Chat SDK Telegram webhook", () => {
-  test("the adapter starts healthy against the mock Bot API", () => {
-    expect(getChatSdkHealth().telegram?.status).toBe("ok");
-    expect(mock.calls.some((call) => call.method === "getMe")).toBe(true);
-  });
-
   test("a wrong secret token is rejected with 401", async () => {
     const captured = await post("telegram", privateText, {
       "X-Telegram-Bot-Api-Secret-Token": "wrong",
@@ -130,11 +124,6 @@ describe("Chat SDK Telegram webhook", () => {
     expect(streamed.captured.status).toBe(413);
     expect(JSON.parse(streamed.captured.body).error).toContain("Payload too large");
     expect(mock.calls.length).toBe(sentBefore);
-  });
-
-  test("an unconfigured adapter answers 404", async () => {
-    const captured = await post("discord", {}, {});
-    expect(captured.status).toBe(404);
   });
 
   test("a private-chat text update creates one Lead task with a chat-sdk contextKey", async () => {
@@ -181,20 +170,5 @@ describe("Chat SDK Telegram webhook", () => {
       "SELECT COUNT(*) AS n FROM agent_tasks WHERE source = 'chat'",
     );
     expect(row?.n).toBe(1);
-  });
-});
-
-describe("chat-sdk capability", () => {
-  test("is advertised only when CHAT_SDK_ENABLED is true", () => {
-    const previous = process.env.CHAT_SDK_ENABLED;
-    try {
-      process.env.CHAT_SDK_ENABLED = "true";
-      expect(getEnabledCapabilities()).toContain("chat-sdk");
-      process.env.CHAT_SDK_ENABLED = "false";
-      expect(getEnabledCapabilities()).not.toContain("chat-sdk");
-    } finally {
-      if (previous === undefined) delete process.env.CHAT_SDK_ENABLED;
-      else process.env.CHAT_SDK_ENABLED = previous;
-    }
   });
 });

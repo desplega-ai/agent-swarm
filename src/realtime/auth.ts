@@ -152,9 +152,13 @@ export async function authorizeRoomNamespace(
       return "Comb presence rooms only allow join, leave, and presence";
     }
 
+    const grant =
+      !info.isOperator && info.userId && isRbacEnabled()
+        ? await getUserGrant(info.userId)
+        : undefined;
     const principal = info.isOperator
       ? ({ kind: "operator" } as const)
-      : ({ kind: "user", userId: info.userId! } as const);
+      : ({ kind: "user", userId: info.userId!, grant } as const);
     if (
       !can({
         principal,
@@ -164,12 +168,6 @@ export async function authorizeRoomNamespace(
       }).allow
     ) {
       return "Comb presence requires the comb.presence permission";
-    }
-    if (info.userId && isRbacEnabled()) {
-      const grant = await getUserGrant(info.userId);
-      if (!grant.grantsAll && !grant.verbs.has("comb.presence")) {
-        return "Comb presence requires the comb.presence permission";
-      }
     }
     return null;
   }
@@ -253,24 +251,30 @@ async function authorizeAppRealtime(
       ? "App presence rooms only allow join, leave, and presence"
       : "App channels only allow subscribe and unsubscribe";
   }
+  const grant =
+    !info.isOperator && info.userId && isRbacEnabled()
+      ? await getUserGrant(info.userId)
+      : undefined;
   const principal = info.isOperator
     ? ({ kind: "operator" } as const)
-    : ({ kind: "user", userId: info.userId! } as const);
+    : ({ kind: "user", userId: info.userId!, grant } as const);
+  const verb =
+    principal.kind === "user" &&
+    grant &&
+    !grant.grantsAll &&
+    !grant.verbs.has("app.use") &&
+    grant.verbs.has("app.read")
+      ? "app.read"
+      : "app.use";
   if (
     !can({
       principal,
-      verb: "app.use",
+      verb,
       resource: { kind: "app", appId },
       source: info.callOrigin === "mcp" ? "mcp" : "http",
     }).allow
   ) {
     return "App realtime requires the app.use permission";
-  }
-  if (info.userId && isRbacEnabled()) {
-    const grant = await getUserGrant(info.userId);
-    if (!grant.grantsAll && !grant.verbs.has("app.use") && !grant.verbs.has("app.read")) {
-      return "App realtime requires the app.use permission";
-    }
   }
   if (!presence) {
     return (await getStorage().repos.pages.appExists(appId)) ? null : "app not found";
@@ -325,9 +329,13 @@ async function authorizeSessionPresence(
   if (typeof access !== "string" || !COMB_PRESENCE_OPERATIONS.has(access)) {
     return "Session presence rooms only allow join, leave, and presence";
   }
+  const grant =
+    !info.isOperator && info.userId && isRbacEnabled()
+      ? await getUserGrant(info.userId)
+      : undefined;
   const principal = info.isOperator
     ? ({ kind: "operator" } as const)
-    : ({ kind: "user", userId: info.userId! } as const);
+    : ({ kind: "user", userId: info.userId!, grant } as const);
   if (
     !can({
       principal,
@@ -337,12 +345,6 @@ async function authorizeSessionPresence(
     }).allow
   ) {
     return "Session presence requires the session.presence permission";
-  }
-  if (info.userId && isRbacEnabled()) {
-    const grant = await getUserGrant(info.userId);
-    if (!grant.grantsAll && !grant.verbs.has("session.presence")) {
-      return "Session presence requires the session.presence permission";
-    }
   }
   const viewerId = info.isOperator ? info.dashboardUserId : info.userId;
   if (info.isOperator && !viewerId) return null;

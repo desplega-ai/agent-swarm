@@ -399,7 +399,7 @@ import type { AgentAvatar } from "@/api/types";
  * Compatibility-sensitive: do not reorder, add, or remove entries. Existing
  * agents rely on FNV-1a(agentId) % 30 resolving to the same fallback icon.
  */
-export const WORKER_ICONS: LucideIcon[] = [
+const WORKER_ICONS: LucideIcon[] = [
   Bot,
   Cat,
   Dog,
@@ -441,7 +441,7 @@ function hash(str: string): number {
   return h >>> 0;
 }
 
-export function getAgentIcon(input: {
+function getAgentIcon(input: {
   agentId?: string | null;
   isLead?: boolean | null;
   role?: string | null;
@@ -932,7 +932,7 @@ export const DEFAULT_AVATAR_ICON_NAMES: string[] = [
   "zap",
   "wrench",
 ];
-export const MAX_AVATAR_ICON_SEARCH_RESULTS = 100;
+const MAX_AVATAR_ICON_SEARCH_RESULTS = 100;
 
 /**
  * Filters the static picker catalog without coupling the search behavior to

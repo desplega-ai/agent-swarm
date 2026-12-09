@@ -345,7 +345,7 @@ export function rbacContract(engine: ContractEngine): void {
       await repo.ensureDefaultRoleTrigger();
       await addUser("ct-restored-trigger");
       expect((await repo.listUserRoles("ct-restored-trigger")).map(({ id }) => id)).toEqual([
-        ADMIN,
+        "rbac-role-requester",
       ]);
     });
   });

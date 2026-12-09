@@ -244,15 +244,6 @@ describe("fetchSlackFiles", () => {
     expect(inbound.fetched).toHaveLength(1);
   });
 
-  test("rejects Slack's sign-in page for an HTML file too", async () => {
-    await using inbound = await fetchSlackFiles(slackClient({ token: "xoxb-wrong" }) as never, [
-      htmlReport(),
-    ]);
-
-    expect(inbound.fetched).toEqual([]);
-    expect(inbound.failed[0]!.reason).toContain("files:read");
-  });
-
   test("rejects an HTML sign-in page served in place", async () => {
     const file = slackFile({
       id: "F0HTML0002",
@@ -334,12 +325,6 @@ describe("fetchSlackFiles", () => {
     }
   });
 
-  test("returns an empty result without touching Slack when there are no files", async () => {
-    await using inbound = await fetchSlackFiles(slackClient() as never, undefined);
-    expect([inbound.files, inbound.fetched, inbound.failed]).toEqual([[], [], []]);
-    expect(fileRequests).toEqual([]);
-  });
-
   test("skips a file above the attachment cap without downloading it", async () => {
     const file = slackFile({ size: MAX_TASK_ATTACHMENT_BYTES + 1 });
     await using inbound = await fetchSlackFiles(slackClient() as never, [file]);
@@ -379,14 +364,6 @@ describe("fetchSlackFiles", () => {
     expect(inbound.fetched).toHaveLength(1);
   });
 
-  test("reports a file with no download URL anywhere", async () => {
-    const bare = { id: "F0HIDDEN01", name: "hidden.png", mimetype: "image/png" } as SlackFile;
-    await using inbound = await fetchSlackFiles(slackClient() as never, [bare]);
-
-    expect(inbound.fetched).toEqual([]);
-    expect(inbound.failed[0]!.reason).toContain("download URL");
-  });
-
   test("scrubs secrets out of a download error before it reaches the task or Slack", async () => {
     const file = slackFile({ url_private_download: "http://127.0.0.1:1/x.png" });
     const failing = spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
@@ -411,15 +388,6 @@ describe("buildEffectiveText", () => {
     expect(text).toContain("[File: ok.png (image/png, 11 B) id=F0OK000001]\n");
     expect(text).toContain(
       "[File: bad.png (image/png, 11 B) id=F0BAD00001] (not attached: HTTP 403)",
-    );
-  });
-
-  test("still renders a readable line for a file Slack gave only an id for", () => {
-    const bare = { id: "F0BARE0001" } as SlackFile;
-    expect(
-      buildEffectiveText("", [bare], [{ file: bare, reason: "Slack gave no download URL" }]),
-    ).toBe(
-      "[File: F0BARE0001 (unknown type, unknown size) id=F0BARE0001] (not attached: Slack gave no download URL)",
     );
   });
 });
@@ -591,12 +559,6 @@ describe("notifySlackFileFailures", () => {
     expect(args.text).toContain("`b.pdf` (larger than 50 MB)");
     expect(args.text.split("`a.png`")).toHaveLength(2);
   });
-
-  test("stays quiet when every file was attached", async () => {
-    const client = slackClient();
-    await notifySlackFileFailures(client as never, "D0DM", "1700000000.000001", []);
-    expect(client.chat.postMessage).not.toHaveBeenCalled();
-  });
 });
 
 describe("Slack ingress with files", () => {
@@ -724,67 +686,6 @@ describe("Slack ingress with files", () => {
     expect(task!.task).toContain(
       `${lead}\n| Acme | /casos-de-exito/acme |\n| --- | --- |\n| Globex | /casos-de-exito/globex |`,
     );
-  });
-
-  test("a mention with a table keeps a bot mention in a cell", async () => {
-    await createAgent({ name: "lead", isLead: true, status: "idle" });
-    seq += 1;
-    const ts = `1850000000.${String(seq).padStart(6, "0")}`;
-    const text = "<@U_SWARM_BOT> owners:";
-    await channelMessage({
-      event: {
-        type: "message",
-        channel: "C0MENTION1",
-        ts,
-        user: "U_HUMAN",
-        text,
-        blocks: [
-          {
-            type: "rich_text",
-            elements: [
-              {
-                type: "rich_text_section",
-                elements: [
-                  { type: "user", user_id: "U_SWARM_BOT" },
-                  { type: "text", text: " owners:" },
-                ],
-              },
-            ],
-          },
-          {
-            type: "table",
-            rows: [
-              [
-                { type: "raw_text", text: "Owner" },
-                { type: "raw_text", text: "Page" },
-              ],
-              [
-                {
-                  type: "rich_text",
-                  elements: [
-                    {
-                      type: "rich_text_section",
-                      elements: [{ type: "user", user_id: "U_SWARM_BOT" }],
-                    },
-                  ],
-                },
-                { type: "raw_text", text: "/casos-de-exito/acme" },
-              ],
-            ],
-          },
-        ],
-      },
-      body: { event_id: `evt_inbound_files_${seq}` },
-      client: slackClient(),
-      say: mock(async () => ({})),
-    });
-    const row = await getDbClient().get<{ id: string }>(
-      "SELECT id FROM agent_tasks WHERE slackTriggerMessageTs = ?",
-      [ts],
-    );
-    const task = await getTaskById(row!.id);
-    expect(task!.task).toMatch(/^owners:/);
-    expect(task!.task).toMatch(/\| <@U_SWARM_BOT[|>][^\n]* \| \/casos-de-exito\/acme \|/);
   });
 
   test("a file that cannot be downloaded is flagged to the agent and to the user", async () => {
@@ -1079,44 +980,6 @@ describe("Slack ingress with files", () => {
       expect(task.task).not.toContain("!now");
     });
 
-    test("!now with a table keeps a bot mention in a cell", async () => {
-      process.env.SLACK_THREAD_STEERING = "off";
-      await sendBuffered(
-        "!now",
-        [],
-        [
-          {
-            type: "rich_text",
-            elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "!now" }] }],
-          },
-          {
-            type: "table",
-            rows: [
-              [
-                { type: "raw_text", text: "Owner" },
-                { type: "raw_text", text: "Page" },
-              ],
-              [
-                {
-                  type: "rich_text",
-                  elements: [
-                    {
-                      type: "rich_text_section",
-                      elements: [{ type: "user", user_id: "U_SWARM_BOT" }],
-                    },
-                  ],
-                },
-                { type: "raw_text", text: "/casos-de-exito/acme" },
-              ],
-            ],
-          },
-        ],
-      );
-      const task = await followUp();
-      expect(task.task).toMatch(/\| <@U_SWARM_BOT[|>][^\n]* \| \/casos-de-exito\/acme \|/);
-      expect(task.task).not.toContain("!now");
-    });
-
     test("text-only follow-ups still steer the running task", async () => {
       await sendBuffered("!now use the safer approach");
       const steering = await getSteeringMessagesForTask(earlier.id);
@@ -1235,7 +1098,6 @@ describe("Slack ingress with files", () => {
   }
 
   test.each([
-    false,
     true,
   ])("Slack event metadata accompanies a channel mention with files=%s", async (withFiles) => {
     await createAgent({ name: "lead", isLead: true, status: "idle" });

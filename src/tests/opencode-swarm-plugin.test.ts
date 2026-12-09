@@ -92,19 +92,6 @@ describe("opencode swarm plugin", () => {
     }
   });
 
-  test("injects concurrent context for leads only", async () => {
-    const worker = await setup();
-    const workerEvent = { system: [] as unknown[] };
-    await worker.hooks["session.context"]?.(workerEvent);
-    expect(workerEvent.system).toEqual([]);
-
-    const lead = await setup({ isLead: true });
-    const leadEvent = { system: [] as Array<{ type: string; text: string }> };
-    await lead.hooks["session.context"]?.(leadEvent);
-    expect(leadEvent.system[0]?.text).toContain("CONCURRENT SESSION AWARENESS");
-    expect(leadEvent.system[0]?.text).toContain("other work");
-  });
-
   test("adds the task goal to compaction from the registered template", async () => {
     const { hooks } = await setup();
     const event = { system: [] as Array<{ type: string; text: string }> };

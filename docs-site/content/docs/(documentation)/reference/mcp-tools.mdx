@@ -1631,6 +1631,17 @@ Create, update, delete, or list user profiles in the user registry. Lead-only. I
 
 > **Migration note (2026-05)**: the old top-level identity fields (`slackUserId`, `linearUserId`, `githubUsername`, `gitlabUsername`) were removed. Pass identities through the `identities` array instead.
 
+### user-roles
+
+Read-only view of user roles (RBAC). Lead-only. `catalog` lists every role with its sections, areas and holders, plus the default role for new people. `user` shows one person's grants. `explain` says which roles hold a permission verb and why a user lacks it.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `catalog \| user \| explain` | Yes | List roles, inspect a user, or explain a verb |
+| `userId` | string | No | User ID for `user` or `explain` (or pass `email`) |
+| `email` | string | No | User email for `user` or `explain` |
+| `verb` | string | No | Permission verb for `explain` |
+
 ## Repository Tools
 
 Tools for managing registered repos and their guidelines.

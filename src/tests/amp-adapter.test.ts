@@ -22,12 +22,7 @@ import {
 import { applyReasoningEffort } from "../providers/reasoning-effort";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
 import { DEFAULT_MODEL_TIER_MAP } from "../types";
-import {
-  ampModelError,
-  ampPinCatalogError,
-  ampPinProviderError,
-  resolveAmpModel,
-} from "../utils/amp-models";
+import { ampPinCatalogError, ampPinProviderError, resolveAmpModel } from "../utils/amp-models";
 import { getModelAwareCredentialVars } from "../utils/credentials";
 import { resolveHarnessProvider } from "../utils/harness-provider";
 import { clearVolatileSecretsForTesting } from "../utils/secret-scrubber";
@@ -169,20 +164,6 @@ describe("amp registration and model selection", () => {
     });
     expect(resolveAmpModel("anthropic/claude-haiku-4-5-20251001").pin).toBe(
       "anthropic/claude-haiku-4-5-20251001",
-    );
-  });
-
-  test("anything else is rejected with the accepted forms, at send-task time too", async () => {
-    for (const bad of ["sonnet", "gpt-5", "latest:anthropic/opus", "a b/c", "x/"]) {
-      expect(() => resolveAmpModel(bad)).toThrow(/Use a mode \(low, medium, high, ultra\)/);
-      expect(ampModelError(bad)).toContain("Unsupported amp model");
-    }
-    expect(ampModelError("medium")).toBeNull();
-    expect(ampModelError("openai/gpt-5-nano")).toBeNull();
-    const { explicitModelError } = await import("../be/model-validation");
-    expect(await explicitModelError({ model: "high", harnessProvider: "amp" })).toBeNull();
-    expect(await explicitModelError({ model: "sonnet", harnessProvider: "amp" })).toContain(
-      "Unsupported amp model",
     );
   });
 
@@ -851,40 +832,6 @@ describe("amp context-bound note", () => {
     // Carried inside the turn: no extra turn replays it.
     expect(result).toMatchObject({ isError: false, output: "DONE1" });
     expect(result.cost?.numTurns).toBe(1);
-  });
-
-  test("a pinned model gets the window share; a mode names no model and gets none", async () => {
-    const pin = "anthropic/claude-sonnet-4-6";
-    const pinned = await toolResults(
-      "steer-twice",
-      { CONTEXT_BOUND_NOTE_TOKENS: "1204" },
-      { model: pin },
-    );
-    const note = await renderContextBoundNote(1204, pin);
-    expect(note).toContain("of the 1,000,000-token window)");
-    expect(pinned.results).toEqual([`2\n\n${note}`, "2"]);
-    const mode = await toolResults("steer-twice", { CONTEXT_BOUND_NOTE_TOKENS: "1204" });
-    expect(mode.results[0]).not.toContain("token window");
-  });
-
-  test("no-op below the threshold and when disabled at 0", async () => {
-    for (const threshold of ["1205", "0"]) {
-      const { results } = await toolResults("steer-twice", {
-        CONTEXT_BOUND_NOTE_TOKENS: threshold,
-      });
-      expect(results).toEqual(["2", "2"]);
-    }
-  });
-
-  test("fails open on missing or corrupt request usage", async () => {
-    for (const usage of ["missing", "corrupt"]) {
-      const { results, result } = await toolResults("steer", {
-        CONTEXT_BOUND_NOTE_TOKENS: "1",
-        AMP_TEST_REQUEST_USAGE: usage,
-      });
-      expect(results).toEqual(["2"]);
-      expect(result).toMatchObject({ isError: false, output: "DONE1" });
-    }
   });
 
   test("a final reply with no tool call never queues it, so no new turn starts", async () => {

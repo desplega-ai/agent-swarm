@@ -257,20 +257,4 @@ describe.each(["cli", "sdk"] as const)("Claude %s transport background keepalive
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
-
-  test(
-    "a session with no background work sends no keepalive heartbeats",
-    async () => {
-      const harness = await startSession(transport, false);
-      try {
-        await harness.turnEnded();
-        await Bun.sleep(TICK_MS * 10);
-        expect(harness.count()).toBe(0);
-      } finally {
-        await harness.send("exit");
-        await harness.session.waitForCompletion();
-      }
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
 });

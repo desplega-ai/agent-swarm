@@ -21,6 +21,7 @@ import {
   WORKFLOW_CONTEXT_SET_REQUESTER_SQL,
   WORKFLOW_SEALED_CONTEXT_BY_REQUESTER_SQL,
 } from "../be/db/user-references";
+import { attachRole } from "../be/rbac-roles";
 import { openSealedJson } from "../be/sealed-json";
 
 // Incident 2026-11-09: merging two users ran deleteUser on an 85 GB prod DB
@@ -180,6 +181,7 @@ describe("deleteUser query plans", () => {
   test("every write statement a real deleteUser executes searches an index", async () => {
     const source = await createUser({ name: "spy source" });
     const target = await createUser({ name: "spy target" });
+    await attachRole(target.id, "admin");
     await runRequestedBy(source.id);
     const references = await getDbClient().query<UserReferenceRow>(USER_REFERENCE_COLUMNS_SQL);
 

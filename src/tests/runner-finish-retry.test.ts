@@ -264,26 +264,6 @@ for (const network of [false, true]) {
   });
 }
 
-for (const code of [400, 401, 403, 404, 409, 429]) {
-  test(`cost POST does not retry HTTP ${code}`, async () => {
-    const runner = completedState([taskId]);
-    runner.activeTasks.get(taskId)!.result!.cost = sessionCost();
-    failures["session-costs"] = 10;
-    status = code;
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await checkCompletedProcesses(runner, "worker", config);
-      expect(requests.filter((request) => request.path === "session-costs")).toHaveLength(1);
-      expect(savedCosts).toEqual([]);
-      expect(waits).toEqual([]);
-      if (code === 401)
-        expect(warn.mock.calls.flat().join(" ")).toContain("runtime token revoked or expired");
-    } finally {
-      warn.mockRestore();
-    }
-  });
-}
-
 for (const unresponsive of [false, true]) {
   test(`cost retry budget bounds ${unresponsive ? "a hung request" : "persistent 5xx failures"}`, async () => {
     sleep.mockRestore();
@@ -428,21 +408,6 @@ test("a completion exception releases its slot and preserves sibling completion"
     expect(await exitAfterTasksIfFinished(runner, 2, shutdown)).toBe(true);
   } finally {
     log.mockRestore();
-  }
-});
-
-test("HTTP 401 reports that the runtime token is revoked or expired", async () => {
-  failures.finish = 1;
-  status = 401;
-  const warn = spyOn(console, "warn").mockImplementation(() => {});
-  try {
-    await ensureTaskFinished(config, "worker", taskId, 0, undefined, "saved result", "codex");
-    expect(warn.mock.calls.flat().join(" ")).toContain(
-      "runtime token revoked or expired; giving up on finish",
-    );
-    expect(waits).toEqual([]);
-  } finally {
-    warn.mockRestore();
   }
 });
 

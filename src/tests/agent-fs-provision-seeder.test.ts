@@ -68,6 +68,7 @@ function restoreEnv(): void {
 async function makeRbacViewer(userId: string): Promise<void> {
   await attachRole(userId, "viewer");
   await detachRole(userId, "admin");
+  await detachRole(userId, "requester");
 }
 
 async function seedSharedConfig(): Promise<void> {
@@ -286,12 +287,13 @@ describe("agent-fs provisioning seeder", () => {
     process.env.AGENT_FS_REGISTER_EMAIL = "admin@example.test";
     await seedSharedConfig();
 
-    // Default trigger role is admin (grant-all): editor even with a "Viewer" profile role.
-    await createUser({
+    const adminWithViewerTitle = await createUser({
       name: "Admin With Viewer Title",
       email: `admin-viewer-title-${suffix}@example.test`,
       role: "Viewer",
     });
+    await attachRole(adminWithViewerTitle.id, "admin");
+    await detachRole(adminWithViewerTitle.id, "requester");
     const requester = await createUser({
       name: "Requester Human",
       email: `requester-${suffix}@example.test`,

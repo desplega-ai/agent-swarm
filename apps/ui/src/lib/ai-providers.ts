@@ -8,6 +8,7 @@ import type {
   UsageSummaryByCredentialRow,
 } from "@/api/types";
 import type { ProviderIconKey } from "./agent-runtime-models";
+import { formatUsdFixed } from "./cost-format";
 import { rawPlanOf } from "./provider-quota";
 
 /*
@@ -974,7 +975,7 @@ export function backAt(iso: string): string {
       });
 }
 
-const usd = (value: number) => `$${value.toFixed(2)}`;
+const usd = (value: number) => formatUsdFixed(value);
 
 /** "Spend cap hit ($1.07 of $1.00), resets Nov 16, 01:00". */
 export function spendCapText(cap: SpendCap): string {

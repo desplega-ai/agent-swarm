@@ -16,13 +16,13 @@
     "@desplega/model-catalog": "workspace:*",
     "@libsql/client": "^0.18.0",
     "@openrouter/ai-sdk-provider": "^2.10.0",
-    "ai": "^6.0.336",
-    "e2b": "2.64.0",
+    "ai": "^6.0.341",
+    "e2b": "2.67.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "@types/react": "^19.3.1",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
     "react": "^19.3.1",

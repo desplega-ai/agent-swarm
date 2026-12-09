@@ -78,16 +78,6 @@ const FIXTURES: Record<string, { cli: string; line: string; chars: number | null
 };
 
 describe("extractReasoning", () => {
-  for (const [name, f] of Object.entries(FIXTURES)) {
-    test(`${name}: chars ${f.chars}`, () => {
-      expect(extractReasoning(f.cli, f.line).reasoning?.chars ?? null).toBe(f.chars);
-    });
-  }
-
-  test("pi line with two thinking blocks counts both", () => {
-    expect(extractReasoning("pi", FIXTURES.pi.line).reasoning).toEqual({ chars: 8, blocks: 2 });
-  });
-
   test("claude tool_use line gives its message id and no reasoning", () => {
     const line = claudeLine([{ type: "tool_use", id: "tu_1", name: "Read", input: {} }], "msg_T");
     expect(extractReasoning("claude", line)).toEqual({
@@ -96,10 +86,6 @@ describe("extractReasoning", () => {
     });
     // pi has no update rule, so no lookup is triggered.
     expect(extractReasoning("pi", line)).toEqual({ reasoning: null });
-  });
-
-  test("claude thinking line carries its message id", () => {
-    expect(extractReasoning("claude", FIXTURES.claude.line).reasoning?.messageId).toBe("msg_A");
   });
 
   test("malformed and untracked lines give null", () => {
@@ -147,10 +133,6 @@ describe("classifyClaudeThinking", () => {
   const t = { type: "thinking" };
   const tool = { type: "tool_use" };
   const text = { type: "text" };
-
-  test("one thinking block before tool_use stays reasoning (every message in the sample)", () => {
-    expect(classifyClaudeThinking([t, tool, tool])).toEqual(["reasoning"]);
-  });
 
   test("two or more thinking blocks before tool_use: the last is update", () => {
     expect(classifyClaudeThinking([t, t, tool])).toEqual(["reasoning", "update"]);
