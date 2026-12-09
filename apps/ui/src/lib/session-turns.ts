@@ -1,3 +1,4 @@
+import { renderDeferralCard } from "../../../../src/utils/deferral-time";
 // The turn model of a session timeline (SPEC R8.3, R8.4, mockup sB1). A turn
 // starts at a person's message: a `ui` task (a dashboard message), a Slack or
 // chat message, or the root. In the swarm that one task is also the lead's
@@ -535,12 +536,15 @@ export function hasHandoffs(turns: Turn[]): boolean {
  * is the agent's JSON instead, so that reply is not folded into a wait line.
  */
 export function isDeferral(task: AgentTask): boolean {
+  if (task.outputSchema) return false;
+  if (task.deferralTemplate) return !!task.deferredAt && !!task.deferredUntil;
   if (typeof task.deferredAt !== "string") return false;
-  const { who, by } = deferralText(task.output);
+  const { who, by } = deferralText(task);
   return who !== null || by !== null;
 }
 
 export interface DeferralText {
+  text?: string;
   /** Who the swarm waits on. Null for a wake-up at a time only. */
   who: string | null;
   /** When it checks back at the latest: "17:50", "tomorrow 09:00", "Nov 2 09:00". */
@@ -571,11 +575,11 @@ export function localResumeTime(iso: string, now: Date = new Date()): string | n
  * With `deferredUntil`, `by` is that ceiling in the viewer's timezone; the text's own time
  * is in the requester's.
  */
-export function deferralText(
-  output: string | undefined,
-  deferredUntil?: string,
-  now?: Date,
-): DeferralText {
+export function deferralText(task: AgentTask, now?: Date): DeferralText {
+  if (task.outputSchema) return { who: null, by: null };
+  const card = renderDeferralCard(task, now);
+  if (card) return card;
+  const { output, deferredUntil } = task;
   const text = output?.trim() ?? "";
   const waiting = WAITING_ON.exec(text);
   const when = waiting?.[2] ?? CHECKING_BACK.exec(text)?.[1] ?? null;

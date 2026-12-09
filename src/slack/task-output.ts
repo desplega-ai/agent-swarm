@@ -1,6 +1,4 @@
-import { resolveRequesterTimezone } from "../be/requester-timezone";
 import type { AgentTask } from "../types";
-import { formatDeferralDateTime } from "../utils/deferral-time";
 
 /**
  * Legacy deferral output, written before `defer-task` started storing the
@@ -25,40 +23,29 @@ const EVENT_DEFERRAL_CARD = new RegExp(`^Waiting on ([^\\n]+?) — or ${WHEN} at
 /**
  * The Slack-facing form of a task's stored output.
  *
- * Re-render an engine-authored deferral from its wake-up instant using the
- * requester's current timezone. Older rows without an instant get a text-only card.
+ * An engine-authored deferral loses its wake-up time: that time is a ceiling,
+ * not an estimate, so people read it as the work taking that long. The stored
+ * output keeps it for Sessions and the task log.
  */
 export async function slackTaskOutput(
   task: Pick<
     AgentTask,
-    "output" | "tags" | "outputSchema" | "status" | "deferredUntil" | "requestedByUserId"
+    "output" | "tags" | "outputSchema" | "status" | "deferralTemplate" | "waitingOn"
   >,
-  now: Date = new Date(),
 ): Promise<string | undefined> {
   const output = task.output ?? undefined;
-  if (
-    !output ||
-    task.status !== "completed" ||
-    task.outputSchema ||
-    !task.tags?.includes("deferred")
-  ) {
+  if (task.status !== "completed" || task.outputSchema) {
     return output;
   }
+  if (task.deferralTemplate) {
+    return task.waitingOn ? `Waiting on ${task.waitingOn}` : "Deferred";
+  }
+  if (!output || !task.tags?.includes("deferred")) return output;
   const waitingOn = output.match(EVENT_DEFERRAL_CARD)?.[1];
-  if (!waitingOn && !LEGACY_DEFERRAL_NOTICE.test(output) && !TIME_DEFERRAL_CARD.test(output)) {
-    return output;
-  }
-  if (!task.deferredUntil) return waitingOn ? `Waiting on ${waitingOn}` : "Checking back later";
-
-  const { tz, isFallback } = await resolveRequesterTimezone(
-    task.requestedByUserId,
-    process.env.SLACK_DEFAULT_TIMEZONE,
-  );
-  const { date, time } = formatDeferralDateTime(new Date(task.deferredUntil), now, tz, isFallback);
-  const resumes = date === "today" ? time : `${date} ${time}`;
-  return waitingOn
-    ? `Waiting on ${waitingOn} · resumes by ${resumes}`
-    : `Checking back ${date === "today" ? "at " : ""}${resumes}`;
+  if (waitingOn) return `Waiting on ${waitingOn}`;
+  return LEGACY_DEFERRAL_NOTICE.test(output) || TIME_DEFERRAL_CARD.test(output)
+    ? "Deferred"
+    : output;
 }
 
 /**

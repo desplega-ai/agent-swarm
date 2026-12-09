@@ -18,6 +18,7 @@ import {
   renderTaskCitations,
   type TaskCitation,
 } from "../../../../../../src/utils/task-citations";
+import { requesterOutput } from "../../../lib/requester-output";
 import "streamdown/styles.css";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useSessionCosts } from "@/api/hooks/use-costs";
@@ -691,7 +692,8 @@ export default function TaskDetailPage() {
 
   const isFailed = task.status === "failed";
   const hasSessionLogs = sessionLogs && sessionLogs.length > 0;
-  const hasOutput = !!task.output;
+  const output = requesterOutput(task);
+  const hasOutput = !!output;
   const offeredToName = task.offeredTo ? (agentNames.get(task.offeredTo) ?? null) : null;
   const waiting = describeWaiting(task, { agent: agentName, offeredTo: offeredToName });
 
@@ -763,7 +765,7 @@ export default function TaskDetailPage() {
       <ShowMore>
         <StructuredOutputContent
           citations={task.citations}
-          raw={task.output ?? ""}
+          raw={output ?? ""}
           maxH=""
           taskIds={knownTaskIds}
         />
@@ -852,7 +854,7 @@ export default function TaskDetailPage() {
         rows={transcriptRows}
         scroller={scrollElement}
         outcome={hasRows ? outcome : null}
-        outcomeText={task.output ?? undefined}
+        outcomeText={output ?? undefined}
       />
       {hasRows ? null : (
         <>
@@ -882,7 +884,7 @@ export default function TaskDetailPage() {
       ) : (
         renderTranscript(scrollElement)
       )}
-      <TaskCitationsSection output={task.output ?? ""} citations={task.citations ?? []} />
+      <TaskCitationsSection output={output ?? ""} citations={task.citations ?? []} />
     </section>
   );
 

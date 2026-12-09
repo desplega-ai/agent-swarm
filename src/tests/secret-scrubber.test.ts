@@ -87,7 +87,7 @@ describe("scrubSecrets — env-based replacement", () => {
       version: SCRUBBER_RULES_VERSION,
       keyVars: [...openAICompatibleKeyVars()].sort(),
     }).toEqual({
-      version: 16,
+      version: 17,
       keyVars: [
         "AI_GATEWAY_API_KEY",
         "HELMCODE_API_KEY",

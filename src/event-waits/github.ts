@@ -35,6 +35,10 @@ async function confirmChecksDone(repo: string, number: number): Promise<ConfirmR
 export const githubAdapter: ExternalEventAdapter = {
   source: "github",
   events: ["vcs.pr.merged", "vcs.pr.checks_done"],
+  waitingOn(event, match) {
+    const work = event === "vcs.pr.merged" ? "the merge" : "the checks";
+    return `the team on ${work} for ${match.repo}#${match.number}`;
+  },
   matchHint: "repo (owner/name), number",
   busPrefixes: ["github.pull_request.", "github.check_run."],
   readsWithServerCredentials: true,

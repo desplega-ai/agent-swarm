@@ -6,18 +6,15 @@ import {
   announceLiveView,
   claim,
   enableSlackRenderV2Only,
-  expectChannelWakeTime,
+  expectNoChannelWakeTime,
   findSlackTask,
   registerLead,
   slackPace,
   waitForEyes,
   waitForOutcome,
+  waitForOutcomeAbsence,
   waitForReaction,
 } from "./slack-helpers";
-import { setGlobalConfig } from "./workflow-helpers";
-
-/** The time-based card `defer-task` stores: `Checking back tomorrow at 18:38`. */
-const STORED_TIME_CARD = /^Checking back (?:today|tomorrow|on \S+) at \d{1,2}:\d{2}/;
 
 async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2") {
   await registerLead(ctx, `e2e-lead-defer-${renderer}`);
@@ -54,6 +51,7 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
     const result = await mcp.callTool("defer-task", {
       taskId,
       delayMs: 86_400_000,
+      statusText: "Checking the staging deployment.",
       summary: "Deployment started; waiting for it to finish.",
       note: `Pending: ${pendingWork}`,
     });
@@ -67,11 +65,9 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
   expectStatus(response, [200], "read deferred task");
   const deferred = asRecord(response.json);
   expect(deferred.status === "completed", "Deferred task did not complete");
-  // This defer is time-based (delayMs, no wakeOn), so the card is the
-  // "checking back" shape. A wakeOn defer instead reads "Waiting on <agent> —
-  // or <when> at the latest"; both are asserted as units in defer-task.test.ts.
   expect(
-    typeof deferred.output === "string" && STORED_TIME_CARD.test(deferred.output),
+    deferred.statusText === "Checking the staging deployment." &&
+      String(deferred.output).startsWith("Checking the staging deployment. Next update by "),
     `Stored output must be the human-facing defer ETA, got: ${JSON.stringify(deferred.output)}`,
   );
   // The schedule UUID link used to ride along in the stored output, where Slack
@@ -86,18 +82,15 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
   );
 
   expect(typeof deferred.deferredUntil === "string", "Deferred task must store deferredUntil");
-  const outcome = await waitForOutcome(ctx, message.ts, "Checking back ");
-  expect(outcome.bot_id === ctx.slack.bot.botId, "Deferral outcome must come from the bot");
   if (renderer === "v2") {
-    // Require the outcome stream to finish, so a tree update cannot satisfy this assertion.
-    const stopped = await ctx.slack.waitForApiCall("chat.stopStream", {
-      timeoutMs: 30_000,
-      where: (call) => call.args.ts === outcome.ts && call.args.channel === "C0GENERAL0",
-    });
-    expect(stopped.ok === true, "Deferred outcome card did not finish streaming");
+    // v2 posts no deferral card: the tree's ⏳ line and the 👀 reaction show the wait.
+    await waitForOutcomeAbsence(ctx, message.ts, "Deferred");
+  } else {
+    // The legacy renderer still posts the parked task, without its wake-up time.
+    const outcome = await waitForOutcome(ctx, message.ts, "Deferred");
+    expect(outcome.bot_id === ctx.slack.bot.botId, "Deferral outcome must come from the bot");
   }
-  // Parked is not answered: the ask keeps 👀 and gets no ✅. The reaction is
-  // settled in the same pass that posts the card, so a short window suffices.
+  // Parked is not answered: the ask keeps 👀 and gets no ✅.
   await waitForReaction(ctx, message.ts, "eyes");
   const done = await pollUntil(
     () =>
@@ -128,12 +121,8 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
   const thread = JSON.stringify(
     ctx.slack.messages("general").filter((entry) => entry.thread_ts === message.ts),
   );
-  // A deferral is stored `completed`, but to the thread the work is still
-  // outstanding, so the card must not claim it is done.
-  //
-  // v2 only: the legacy renderer composes its outcome through
-  // `buildCompletedBlocks`, whose ✅ header is fixed, so a legacy deferral
-  // still reads as completed. The card body below is fixed in both.
+  expect(!thread.includes("Checking the staging deployment."), "Slack leaked the Sessions status");
+  expect(!thread.includes("Next update by"), "Slack leaked the Sessions template");
   if (renderer === "v2") {
     expect(thread.includes("⏳"), "v2 Slack thread did not mark the deferral as waiting");
   }
@@ -146,13 +135,12 @@ async function deferAndCheckSlack(ctx: ScenarioContext, renderer: "legacy" | "v2
     !thread.includes("/schedules/"),
     `${renderer} Slack thread leaked the defer schedule link`,
   );
-  expectChannelWakeTime(
+  expectNoChannelWakeTime(
     ctx,
     message.ts,
     renderer,
     String(deferred.deferredUntil),
-    profileZone || "America/New_York",
-    !profileZone,
+    profileZone || "UTC",
   );
 }
 
@@ -170,12 +158,7 @@ export const slackDeferEtaV2: Scenario = {
   order: 135,
   groups: ["visuals-v2"],
   async run(ctx) {
-    const clearDefault = await setGlobalConfig(ctx, "SLACK_DEFAULT_TIMEZONE", "America/New_York");
-    try {
-      await enableSlackRenderV2Only(ctx);
-      await deferAndCheckSlack(ctx, "v2");
-    } finally {
-      await clearDefault();
-    }
+    await enableSlackRenderV2Only(ctx);
+    await deferAndCheckSlack(ctx, "v2");
   },
 };

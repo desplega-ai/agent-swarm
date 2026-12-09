@@ -463,6 +463,15 @@
     "deferredAt": {
       "exempt": "timestamp"
     },
+    "waitingOn": "scrubbed",
+    "statusText": "scrubbed",
+    "deferralTemplate": "scrubbed",
+    "deferralTimezone": {
+      "exempt": "validated IANA timezone"
+    },
+    "deferralDefaultTimezone": {
+      "exempt": "validated IANA timezone"
+    },
     "deferredUntil": {
       "exempt": "timestamp"
     },
