@@ -4,7 +4,7 @@
 -- resumable, event-loop-paced batch runner (`src/be/user-merge-jobs.ts`) rather
 -- than running synchronous `deleteUser()` inside an HTTP request.
 --
--- `users.deletingAt` marks a user whose delete job is draining: the user
+-- `users.deletedAt` marks a user whose delete job is draining: the user
 -- immediately disappears from active directory/lookup queries and cannot log in
 -- or be modified while background batches clear retained references and remove
 -- the row.
@@ -42,7 +42,7 @@ CREATE INDEX IF NOT EXISTS idx_user_merge_jobs_status ON user_merge_jobs(status)
 CREATE INDEX IF NOT EXISTS idx_user_merge_jobs_created_by ON user_merge_jobs(created_by) WHERE created_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_user_merge_jobs_updated_by ON user_merge_jobs(updated_by) WHERE updated_by IS NOT NULL;
 
-ALTER TABLE users ADD COLUMN deletingAt TEXT;
+ALTER TABLE users ADD COLUMN deletedAt TEXT;
 ALTER TABLE agent_tasks ADD COLUMN ownerDeleted INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE session_summaries ADD COLUMN ownerDeleted INTEGER NOT NULL DEFAULT 0;
 

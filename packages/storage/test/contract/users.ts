@@ -112,7 +112,7 @@ export function usersContract(engine: ContractEngine): void {
 
       await repo.markUserDeleting("u2", T2);
       expect(await repo.findUserById("u2")).toMatchObject({
-        deletingAt: T2,
+        deletedAt: T2,
         status: "suspended",
         email: null,
         emailAliases: "[]",

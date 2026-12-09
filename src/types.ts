@@ -1459,7 +1459,7 @@ export const UserSchema = z
     // Set while a delete job (DELETE /api/users/{id}) drains this user's
     // references in the background. Hidden from active lists and unable to
     // authenticate until the row is deleted.
-    deletingAt: z.string().nullable().optional(),
+    deletedAt: z.string().nullable().optional(),
     // Custom avatar, same shapes as an agent's. Null/missing = initials.
     // Migration 344 adds the column.
     avatar: z

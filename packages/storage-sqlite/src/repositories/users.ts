@@ -36,7 +36,7 @@ export class SqliteUsersRepository extends BaseUsersRepository {
 
   listUsers(): Promise<UserRow[]> {
     return this.db.query<UserRow>(
-      sql`SELECT * FROM users WHERE "deletingAt" IS NULL ORDER BY name, rowid`,
+      sql`SELECT * FROM users WHERE "deletedAt" IS NULL ORDER BY name, rowid`,
     );
   }
 
@@ -44,28 +44,28 @@ export class SqliteUsersRepository extends BaseUsersRepository {
   findUserByPrimaryEmail(email: string): Promise<UserRow | null> {
     return this.db.get<UserRow>(sql`
       SELECT * FROM users
-      WHERE LOWER(email) = LOWER(${email}) AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE LOWER(email) = LOWER(${email}) AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid LIMIT 1`);
   }
 
   listUsersWithEmailAliases(): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]' AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]' AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid`);
   }
 
   listUsersByName(name: string): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE LOWER(name) = LOWER(${name}) AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE LOWER(name) = LOWER(${name}) AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid`);
   }
 
   listUsersByNamePrefix(prefix: string): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE LOWER(name) LIKE LOWER(${prefix}) || '%' AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE LOWER(name) LIKE LOWER(${prefix}) || '%' AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid`);
   }
 

@@ -107,7 +107,7 @@ function rowToUser(row: UserRow): User {
     dailyBudgetUsd: row.dailyBudgetUsd ?? null,
     status: (row.status as "invited" | "active" | "suspended") ?? "active",
     ...(row.mergedIntoUserId ? { mergedIntoUserId: row.mergedIntoUserId } : {}),
-    ...(row.deletingAt ? { deletingAt: row.deletingAt } : {}),
+    ...(row.deletedAt ? { deletedAt: row.deletedAt } : {}),
     createdAt: row.createdAt,
     lastUpdatedAt: row.lastUpdatedAt,
   };
@@ -131,10 +131,10 @@ export async function findUserById(id: string): Promise<User | null> {
  * and the job itself still see the source row.
  */
 async function followMergedUser(row: UserRow): Promise<User | null> {
-  if (row.deletingAt) return null;
+  if (row.deletedAt) return null;
   if (!row.mergedIntoUserId) return rowToUser(row);
   const target = await usersRepo().findUserById(row.mergedIntoUserId);
-  return target && !target.deletingAt ? rowToUser(target) : null;
+  return target && !target.deletedAt ? rowToUser(target) : null;
 }
 
 /**
@@ -470,12 +470,12 @@ export class UserDeletingError extends Error {
 
 /**
  * Asserts inside a transaction that `userId` is not marked for background
- * deletion (`deletingAt` set). Prevents concurrent profile, role, credential,
+ * deletion (`deletedAt` set). Prevents concurrent profile, role, credential,
  * identity, or OAuth writes from recreating state after Phase A cleanup.
  */
 export async function assertUserNotDeleting(userId: string, storage = getStorage()): Promise<void> {
   const row = await storage.repos.users.findUserById(userId);
-  if (row?.deletingAt) throw new UserDeletingError();
+  if (row?.deletedAt) throw new UserDeletingError();
 }
 
 /**

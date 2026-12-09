@@ -475,6 +475,8 @@ export function oauthContract(engine: ContractEngine): void {
       await repo.insertMcpApp("app-u1", "srv1", mcpApp);
       await repo.insertMcpApp("app-u1-pending", "srv1", mcpApp);
       await repo.insertMcpApp("app-u2", "srv1", mcpApp);
+      // Workspace tracker app (Jira/Linear, mcpServerId = null) installed by u1.
+      const jiraAppId = await repo.insertApp("jira", appWrite());
 
       const baseAuth = {
         label: "default",
@@ -493,6 +495,14 @@ export function oauthContract(engine: ContractEngine): void {
       await repo.insertAuthorization({ ...baseAuth, id: "auth-shared", appId: "app-shared", userId: null });
       await repo.insertAuthorization({ ...baseAuth, id: "auth-u1", appId: "app-u1", userId: "u1", label: "user:u1" });
       await repo.insertAuthorization({ ...baseAuth, id: "auth-u2", appId: "app-u2", userId: "u2", label: "user:u2" });
+      await repo.insertAuthorization({
+        ...baseAuth,
+        id: "auth-jira-default",
+        appId: jiraAppId,
+        userId: "u1",
+        connectedByUserId: "u1",
+        label: "default",
+      });
 
       const basePending = {
         label: "default",
@@ -514,9 +524,15 @@ export function oauthContract(engine: ContractEngine): void {
       expect(await repo.findMcpPending("p-u1")).toBeNull();
       expect(await repo.findAppById("app-u1")).toBeNull();
       expect(await repo.findAppById("app-u1-pending")).toBeNull();
-      // Shared and u2 authorizations and pending rows survive untouched.
+      // Shared, u2, and workspace tracker (Jira) authorizations survive untouched.
       expect((await repo.findMcpToken("srv1", null))?.id).toBe("auth-shared");
       expect((await repo.findMcpToken("srv1", "u2"))?.id).toBe("auth-u2");
+      expect(await repo.findAuthorization("auth-jira-default")).toMatchObject({
+        id: "auth-jira-default",
+        appId: jiraAppId,
+        status: "active",
+      });
+      expect(await repo.findAppById(jiraAppId)).not.toBeNull();
       expect(await repo.findMcpPending("p-shared")).not.toBeNull();
       expect(await repo.findMcpPending("p-u2")).not.toBeNull();
     });

@@ -460,7 +460,7 @@ async function handleRoleRoutes(
       jsonError(res, "User not found", 404);
       return true;
     }
-    if (targetUser.deletingAt) {
+    if (targetUser.deletedAt) {
       jsonError(res, "delete_in_progress", 409);
       return true;
     }

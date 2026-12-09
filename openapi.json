@@ -5839,7 +5839,7 @@
               "null"
             ]
           },
-          "deletingAt": {
+          "deletedAt": {
             "type": [
               "string",
               "null"

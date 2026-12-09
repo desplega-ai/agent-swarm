@@ -235,12 +235,47 @@ function createPacer() {
   };
 }
 
+const PENDING_WORKFLOW_RECLASSIFY_KEY = "_pendingWorkflowReclassify";
+
+interface PendingWorkflowReclassify {
+  runIds: string[];
+  afterId: string | null;
+}
+
+function serializeProgress(
+  progress: Record<string, number>,
+  pending?: PendingWorkflowReclassify | null,
+): string {
+  if (!pending || pending.runIds.length === 0) return JSON.stringify(progress);
+  return JSON.stringify({
+    ...progress,
+    [PENDING_WORKFLOW_RECLASSIFY_KEY]: pending,
+  });
+}
+
+function parsePendingWorkflowReclassify(rawProgress: string): PendingWorkflowReclassify | null {
+  try {
+    const parsed = JSON.parse(rawProgress) as Record<string, unknown>;
+    const entry = parsed?.[PENDING_WORKFLOW_RECLASSIFY_KEY];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
+    const candidate = entry as Record<string, unknown>;
+    if (!Array.isArray(candidate.runIds)) return null;
+    const runIds = candidate.runIds.filter((id): id is string => typeof id === "string");
+    if (runIds.length === 0) return null;
+    const afterId = typeof candidate.afterId === "string" ? candidate.afterId : null;
+    return { runIds, afterId };
+  } catch {
+    return null;
+  }
+}
+
 async function saveProgress(
   jobId: string,
   phase: string,
   progress: Record<string, number>,
+  pending?: PendingWorkflowReclassify | null,
 ): Promise<void> {
-  await usersRepo().saveMergeJobProgress(jobId, phase, JSON.stringify(progress));
+  await usersRepo().saveMergeJobProgress(jobId, phase, serializeProgress(progress, pending));
 }
 
 async function userExists(id: string): Promise<boolean> {
@@ -248,10 +283,17 @@ async function userExists(id: string): Promise<boolean> {
 }
 
 /** Claim the oldest pending job whose backoff has passed, counting the attempt. */
-async function claimNextJob(): Promise<UserMergeJob | null> {
+async function claimNextJob(): Promise<{
+  job: UserMergeJob;
+  pendingWorkflowReclassify: PendingWorkflowReclassify | null;
+} | null> {
   const now = new Date().toISOString();
   const row = await usersRepo().claimNextMergeJob(now);
-  return row ? rowToJob(row) : null;
+  if (!row) return null;
+  return {
+    job: rowToJob(row),
+    pendingWorkflowReclassify: parsePendingWorkflowReclassify(row.progress),
+  };
 }
 
 function errorMessage(error: unknown): string {
@@ -280,37 +322,52 @@ async function scheduleRetry(jobId: string, error: unknown, delayMs: number): Pr
  */
 const WORKFLOW_RUN_ID_CHUNK_SIZE = 500;
 
-async function reclassifyWorkflowRunTasksPaged(
-  runIds: readonly string[],
+/**
+ * Drains persisted `workflow_runs` task reclassification work in bounded
+ * keyset-paged transactions, updating the persisted cursor in the same
+ * transaction as each page so a process restart never loses runs whose
+ * `created_by` was already cleared.
+ */
+async function drainPendingWorkflowReclassify(
+  jobId: string,
+  progress: Record<string, number>,
+  initialPending: PendingWorkflowReclassify | null,
   batchSize: number,
+  phase: string,
   onPage?: (count: number, workedMs: number) => Promise<void>,
 ): Promise<void> {
-  if (runIds.length === 0) return;
+  let pending = initialPending;
+  if (!pending || pending.runIds.length === 0) return;
   const storage = getStorage();
-  for (let i = 0; i < runIds.length; i += WORKFLOW_RUN_ID_CHUNK_SIZE) {
-    const runChunk = runIds.slice(i, i + WORKFLOW_RUN_ID_CHUNK_SIZE);
-    let afterId: string | null = null;
-    while (true) {
-      const pageStarted = performance.now();
-      const { count, nextAfterId } = await storage.transaction(async () => {
-        const page = await usersRepo().listTaskIdsByWorkflowRunIdsPage(
-          runChunk,
-          afterId,
-          batchSize,
-        );
-        if (page.length > 0) {
-          await reclassifyTaskHumanFree(page, { batchSize });
-        }
-        return {
-          count: page.length,
-          nextAfterId: page[page.length - 1] ?? afterId,
-        };
-      });
-      afterId = nextAfterId;
-      if (count > 0 && onPage) {
-        await onPage(count, performance.now() - pageStarted);
+  while (pending && pending.runIds.length > 0) {
+    const currentPending: PendingWorkflowReclassify = pending;
+    const runChunk = currentPending.runIds.slice(0, WORKFLOW_RUN_ID_CHUNK_SIZE);
+    const pageStarted = performance.now();
+    const { count, nextPending } = await storage.transaction(async () => {
+      const page = await usersRepo().listTaskIdsByWorkflowRunIdsPage(
+        runChunk,
+        currentPending.afterId,
+        batchSize,
+      );
+      if (page.length > 0) {
+        await reclassifyTaskHumanFree(page, { batchSize });
       }
-      if (count < batchSize) break;
+      let nextCursor: PendingWorkflowReclassify | null;
+      if (page.length === batchSize) {
+        nextCursor = {
+          runIds: currentPending.runIds,
+          afterId: page[page.length - 1] ?? currentPending.afterId,
+        };
+      } else {
+        const remaining = currentPending.runIds.slice(runChunk.length);
+        nextCursor = remaining.length > 0 ? { runIds: remaining, afterId: null } : null;
+      }
+      await saveProgress(jobId, phase, progress, nextCursor);
+      return { count: page.length, nextPending: nextCursor };
+    });
+    pending = nextPending;
+    if (count > 0 && onPage) {
+      await onPage(count, performance.now() - pageStarted);
     }
   }
 }
@@ -320,102 +377,136 @@ async function finishJob(
   progress: Record<string, number>,
   references: UserReferenceColumn[],
   batchSize: number,
+  afterBatch?: (phase: string, changes: number, workedMs: number) => Promise<void>,
 ): Promise<void> {
   const storage = getStorage();
   // Outside the transaction, so a failed delete still reports its phase.
   await saveProgress(job.id, DELETE_USER_PHASE, progress);
-  // A copy per attempt: a replayed attempt (decision D6) must not count twice.
-  const { done, lateWorkflowRunIds } = await storage.transaction(async () => {
-    const next = { ...progress };
-    const now = new Date().toISOString();
-    let lateRunIds: string[] = [];
-    if (references.length > 0) {
-      const runIds = await selectWorkflowRunsRequestedBy(job.sourceUserId);
-      const contexts = await rewriteWorkflowRunRequester(
-        runIds,
-        job.sourceUserId,
-        job.targetUserId,
+  while (true) {
+    // A copy per attempt: a replayed attempt (decision D6) must not count twice.
+    const { done, finished, pendingReclassify } = await storage.transaction(async () => {
+      const next = { ...progress };
+      const now = new Date().toISOString();
+      let lateRunIds: string[] = [];
+      if (references.length > 0) {
+        const runIds = await selectWorkflowRunsRequestedBy(job.sourceUserId);
+        const contexts = await rewriteWorkflowRunRequester(
+          runIds,
+          job.sourceUserId,
+          job.targetUserId,
+        );
+        if (contexts > 0) {
+          next[WORKFLOW_CONTEXT_PHASE] = (next[WORKFLOW_CONTEXT_PHASE] ?? 0) + contexts;
+        }
+        const lateTaskIds: string[] = [];
+        for (const reference of references) {
+          const phase = `${reference.tableName}.${reference.columnName}`;
+          let changes: number;
+          if (
+            job.targetUserId === null &&
+            reference.tableName === "oauth_authorizations" &&
+            reference.columnName === "userId"
+          ) {
+            changes =
+              (await storage.repos.oauth.deletePersonalAuthorizationsForUser(job.sourceUserId)) +
+              (await rewriteUserReferenceColumn(reference, job.sourceUserId, null));
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "oauth_pending" &&
+            reference.columnName === "userId"
+          ) {
+            changes = await storage.repos.oauth.deletePendingForUser(job.sourceUserId);
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "session_shares" &&
+            reference.columnName === "userId"
+          ) {
+            changes = await usersRepo().revokeAndClearSessionSharesForUserBatch(
+              job.sourceUserId,
+              now,
+            );
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "agent_tasks" &&
+            reference.columnName === "requestedByUserId"
+          ) {
+            const clearedIds = await usersRepo().clearTaskRequestedByUserBatch(job.sourceUserId);
+            changes = clearedIds.length;
+            for (const taskId of clearedIds) lateTaskIds.push(taskId);
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "workflow_runs" &&
+            reference.columnName === "created_by"
+          ) {
+            const clearedRunIds = await usersRepo().clearWorkflowRunCreatedByBatch(
+              job.sourceUserId,
+            );
+            changes = clearedRunIds.length;
+            lateRunIds = clearedRunIds;
+          } else {
+            changes = await rewriteUserReferenceColumn(
+              reference,
+              job.sourceUserId,
+              job.targetUserId,
+            );
+          }
+          if (changes > 0) {
+            next[phase] = (next[phase] ?? 0) + changes;
+          }
+        }
+        if (lateTaskIds.length > 0) {
+          await reclassifyTaskHumanFree(lateTaskIds, { batchSize });
+        }
+      }
+      // If late workflow runs landed between Phase 2 and Phase 3, persist their
+      // reclassification cursor durably and drain them before marking the job done.
+      if (lateRunIds.length > 0) {
+        const pending: PendingWorkflowReclassify = { runIds: lateRunIds, afterId: null };
+        await saveProgress(job.id, DELETE_USER_PHASE, next, pending);
+        return { done: next, finished: false, pendingReclassify: pending };
+      }
+      // Polymorphic principal_roles and user-scoped budgets lack a user FK: clean
+      // both before removing the user row.
+      await storage.repos.rbac.detachAllUserRoles(job.sourceUserId);
+      if (job.targetUserId === null) {
+        await storage.repos.sessions.deleteBudget("user", job.sourceUserId);
+      }
+      const deleted = await usersRepo().deleteUser(job.sourceUserId);
+      next[DELETE_USER_PHASE] = (next[DELETE_USER_PHASE] ?? 0) + deleted;
+      await usersRepo().markMergeJobDone(
+        job.id,
+        DELETE_USER_PHASE,
+        serializeProgress(next, null),
+        now,
       );
-      if (contexts > 0) {
-        next[WORKFLOW_CONTEXT_PHASE] = (next[WORKFLOW_CONTEXT_PHASE] ?? 0) + contexts;
-      }
-      const lateTaskIds: string[] = [];
-      for (const reference of references) {
-        const phase = `${reference.tableName}.${reference.columnName}`;
-        let changes: number;
-        if (
-          job.targetUserId === null &&
-          reference.tableName === "oauth_authorizations" &&
-          reference.columnName === "userId"
-        ) {
-          changes = await storage.repos.oauth.deletePersonalAuthorizationsForUser(job.sourceUserId);
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "oauth_pending" &&
-          reference.columnName === "userId"
-        ) {
-          changes = await storage.repos.oauth.deletePendingForUser(job.sourceUserId);
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "session_shares" &&
-          reference.columnName === "userId"
-        ) {
-          changes = await usersRepo().revokeAndClearSessionSharesForUserBatch(
-            job.sourceUserId,
-            now,
-          );
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "agent_tasks" &&
-          reference.columnName === "requestedByUserId"
-        ) {
-          const clearedIds = await usersRepo().clearTaskRequestedByUserBatch(job.sourceUserId);
-          changes = clearedIds.length;
-          for (const taskId of clearedIds) lateTaskIds.push(taskId);
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "workflow_runs" &&
-          reference.columnName === "created_by"
-        ) {
-          const clearedRunIds = await usersRepo().clearWorkflowRunCreatedByBatch(job.sourceUserId);
-          changes = clearedRunIds.length;
-          lateRunIds = clearedRunIds;
-        } else {
-          changes = await rewriteUserReferenceColumn(reference, job.sourceUserId, job.targetUserId);
-        }
-        if (changes > 0) {
-          next[phase] = (next[phase] ?? 0) + changes;
-        }
-      }
-      if (lateTaskIds.length > 0) {
-        await reclassifyTaskHumanFree(lateTaskIds, { batchSize });
-      }
-    }
-    // Polymorphic principal_roles and user-scoped budgets lack a user FK: clean
-    // both before removing the user row.
-    await storage.repos.rbac.detachAllUserRoles(job.sourceUserId);
-    if (job.targetUserId === null) {
-      await storage.repos.sessions.deleteBudget("user", job.sourceUserId);
-    }
-    const deleted = await usersRepo().deleteUser(job.sourceUserId);
-    next[DELETE_USER_PHASE] = (next[DELETE_USER_PHASE] ?? 0) + deleted;
-    await usersRepo().markMergeJobDone(job.id, DELETE_USER_PHASE, JSON.stringify(next), now);
-    storage.afterCommit(() => {
-      invalidateTelemetryUserRole(job.sourceUserId);
-      if (job.targetUserId) invalidateTelemetryUserRole(job.targetUserId);
-      scheduleOrgDomainRecompute();
-      realtimeBus.publish(userAccessTopic(job.sourceUserId), null);
+      storage.afterCommit(() => {
+        invalidateTelemetryUserRole(job.sourceUserId);
+        if (job.targetUserId) invalidateTelemetryUserRole(job.targetUserId);
+        scheduleOrgDomainRecompute();
+        realtimeBus.publish(userAccessTopic(job.sourceUserId), null);
+      });
+      return { done: next, finished: true, pendingReclassify: null };
     });
-    return { done: next, lateWorkflowRunIds: lateRunIds };
-  });
-  Object.assign(progress, done);
-  // Any workflow runs written between Phase 2 and Phase 3 have already had
-  // created_by cleared; page their affected task reclassification across
-  // bounded transactions so even a late high-fan-out run never holds one lock.
-  await reclassifyWorkflowRunTasksPaged(lateWorkflowRunIds, batchSize);
+    Object.assign(progress, done);
+    if (finished) return;
+    await drainPendingWorkflowReclassify(
+      job.id,
+      progress,
+      pendingReclassify,
+      batchSize,
+      `${DELETE_USER_PHASE}:reclassify`,
+      afterBatch
+        ? (count, workedMs) => afterBatch(`${DELETE_USER_PHASE}:reclassify`, count, workedMs)
+        : undefined,
+    );
+  }
 }
 
-async function runJob(job: UserMergeJob, options: UserMergeRunnerOptions): Promise<void> {
+async function runJob(
+  job: UserMergeJob,
+  initialPendingWorkflowReclassify: PendingWorkflowReclassify | null,
+  options: UserMergeRunnerOptions,
+): Promise<void> {
   const storage = getStorage();
   const batchSize = Math.max(1, Math.floor(options.batchSize ?? USER_MERGE_BATCH_SIZE));
   const pacer = options.pace === false ? null : createPacer();
@@ -429,10 +520,23 @@ async function runJob(job: UserMergeJob, options: UserMergeRunnerOptions): Promi
     else await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
 
+  // Resume any workflow-run task reclassification persisted by an interrupted
+  // prior attempt before clearing more rows or finalizing.
+  if (initialPendingWorkflowReclassify) {
+    await drainPendingWorkflowReclassify(
+      job.id,
+      progress,
+      initialPendingWorkflowReclassify,
+      batchSize,
+      "workflow_runs.created_by:reclassify",
+      (count, workedMs) => afterBatch("workflow_runs.created_by:reclassify", count, workedMs),
+    );
+  }
+
   if (!(await userExists(job.sourceUserId))) {
     // Deleted by another path (the manage-user tool) or by this job's own
     // delete before the done mark was written: nothing left to move.
-    await finishJob(job, progress, [], batchSize);
+    await finishJob(job, progress, [], batchSize, afterBatch);
     return;
   }
   if (job.targetUserId !== null && !(await userExists(job.targetUserId))) {
@@ -473,83 +577,99 @@ async function runJob(job: UserMergeJob, options: UserMergeRunnerOptions): Promi
     const phase = `${reference.tableName}.${reference.columnName}`;
     while (true) {
       const started = performance.now();
-      const { changes, next, clearedRunIds, singlePass } = await storage.transaction(async () => {
-        const next = { ...progress };
-        let rewritten: number;
-        let runIdsForReclassify: string[] = [];
-        let doneInOnePass = false;
-        if (
-          job.targetUserId === null &&
-          reference.tableName === "oauth_authorizations" &&
-          reference.columnName === "userId"
-        ) {
-          rewritten = await storage.repos.oauth.deletePersonalAuthorizationsForUser(
-            job.sourceUserId,
-          );
-          doneInOnePass = true;
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "oauth_pending" &&
-          reference.columnName === "userId"
-        ) {
-          rewritten = await storage.repos.oauth.deletePendingForUser(job.sourceUserId);
-          doneInOnePass = true;
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "session_shares" &&
-          reference.columnName === "userId"
-        ) {
-          rewritten = await usersRepo().revokeAndClearSessionSharesForUserBatch(
-            job.sourceUserId,
-            new Date().toISOString(),
-            batchSize,
-          );
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "agent_tasks" &&
-          reference.columnName === "requestedByUserId"
-        ) {
-          const clearedTaskIds = await usersRepo().clearTaskRequestedByUserBatch(
-            job.sourceUserId,
-            batchSize,
-          );
-          rewritten = clearedTaskIds.length;
-          if (rewritten > 0) await reclassifyTaskHumanFree(clearedTaskIds, { batchSize });
-        } else if (
-          job.targetUserId === null &&
-          reference.tableName === "workflow_runs" &&
-          reference.columnName === "created_by"
-        ) {
-          const clearedRuns = await usersRepo().clearWorkflowRunCreatedByBatch(
-            job.sourceUserId,
-            batchSize,
-          );
-          rewritten = clearedRuns.length;
-          runIdsForReclassify = clearedRuns;
-        } else {
-          rewritten = await rewriteUserReferenceColumn(
-            reference,
-            job.sourceUserId,
-            job.targetUserId,
-            batchSize,
-          );
-        }
-        if (rewritten > 0) next[phase] = (next[phase] ?? 0) + rewritten;
-        await saveProgress(job.id, phase, next);
-        return {
-          changes: rewritten,
-          next,
-          clearedRunIds: runIdsForReclassify,
-          singlePass: doneInOnePass,
-        };
-      });
+      const { changes, next, pendingReclassify, singlePass } = await storage.transaction(
+        async () => {
+          const next = { ...progress };
+          let rewritten: number;
+          let pendingForReclassify: PendingWorkflowReclassify | null = null;
+          let doneInOnePass = false;
+          if (
+            job.targetUserId === null &&
+            reference.tableName === "oauth_authorizations" &&
+            reference.columnName === "userId"
+          ) {
+            const deletedPersonal = await storage.repos.oauth.deletePersonalAuthorizationsForUser(
+              job.sourceUserId,
+            );
+            const clearedWorkspace = await rewriteUserReferenceColumn(
+              reference,
+              job.sourceUserId,
+              null,
+              batchSize,
+            );
+            rewritten = deletedPersonal + clearedWorkspace;
+            doneInOnePass = clearedWorkspace < batchSize;
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "oauth_pending" &&
+            reference.columnName === "userId"
+          ) {
+            rewritten = await storage.repos.oauth.deletePendingForUser(job.sourceUserId);
+            doneInOnePass = true;
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "session_shares" &&
+            reference.columnName === "userId"
+          ) {
+            rewritten = await usersRepo().revokeAndClearSessionSharesForUserBatch(
+              job.sourceUserId,
+              new Date().toISOString(),
+              batchSize,
+            );
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "agent_tasks" &&
+            reference.columnName === "requestedByUserId"
+          ) {
+            const clearedTaskIds = await usersRepo().clearTaskRequestedByUserBatch(
+              job.sourceUserId,
+              batchSize,
+            );
+            rewritten = clearedTaskIds.length;
+            if (rewritten > 0) await reclassifyTaskHumanFree(clearedTaskIds, { batchSize });
+          } else if (
+            job.targetUserId === null &&
+            reference.tableName === "workflow_runs" &&
+            reference.columnName === "created_by"
+          ) {
+            const clearedRuns = await usersRepo().clearWorkflowRunCreatedByBatch(
+              job.sourceUserId,
+              batchSize,
+            );
+            rewritten = clearedRuns.length;
+            if (clearedRuns.length > 0) {
+              pendingForReclassify = { runIds: clearedRuns, afterId: null };
+            }
+          } else {
+            rewritten = await rewriteUserReferenceColumn(
+              reference,
+              job.sourceUserId,
+              job.targetUserId,
+              batchSize,
+            );
+          }
+          if (rewritten > 0) next[phase] = (next[phase] ?? 0) + rewritten;
+          await saveProgress(job.id, phase, next, pendingForReclassify);
+          return {
+            changes: rewritten,
+            next,
+            pendingReclassify: pendingForReclassify,
+            singlePass: doneInOnePass,
+          };
+        },
+      );
       Object.assign(progress, next);
       await afterBatch(phase, changes, performance.now() - started);
 
       // Page human-free reclassification for cleared workflow runs across
-      // bounded transactions so high-fan-out runs never hold one write lock.
-      await reclassifyWorkflowRunTasksPaged(clearedRunIds, batchSize, (count, workedMs) =>
-        afterBatch(`${phase}:reclassify`, count, workedMs),
+      // bounded transactions, advancing the persisted cursor on each commit.
+      await drainPendingWorkflowReclassify(
+        job.id,
+        progress,
+        pendingReclassify,
+        batchSize,
+        `${phase}:reclassify`,
+        (count, workedMs) => afterBatch(`${phase}:reclassify`, count, workedMs),
       );
 
       // A short batch means the column holds no more rows for the source.
@@ -558,7 +678,7 @@ async function runJob(job: UserMergeJob, options: UserMergeRunnerOptions): Promi
   }
 
   // Phase 3: the tail sweep and the source row itself.
-  await finishJob(job, progress, references, batchSize);
+  await finishJob(job, progress, references, batchSize, afterBatch);
 }
 
 const retryTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -577,11 +697,12 @@ function armRetry(delayMs: number, options: UserMergeRunnerOptions): void {
 
 async function drain(options: UserMergeRunnerOptions): Promise<void> {
   while (true) {
-    const job = await claimNextJob();
-    if (!job) return;
+    const claimed = await claimNextJob();
+    if (!claimed) return;
+    const { job, pendingWorkflowReclassify } = claimed;
     const started = performance.now();
     try {
-      await runJob(job, options);
+      await runJob(job, pendingWorkflowReclassify, options);
       const seconds = ((performance.now() - started) / 1000).toFixed(1);
       console.log(`[user-merge] job ${job.id} done in ${seconds}s`);
     } catch (err) {

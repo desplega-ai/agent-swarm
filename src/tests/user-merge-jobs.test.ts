@@ -43,6 +43,12 @@ import {
   upsertMcpOAuthToken,
 } from "../be/db-queries/mcp-oauth";
 import {
+  getAuthorizationById,
+  getOAuthApp,
+  upsertAuthorization,
+  upsertOAuthApp,
+} from "../be/db-queries/oauth";
+import {
   assertNotLastAdmin,
   ensureRbacSeedsSynced,
   LastAdminError,
@@ -856,9 +862,9 @@ describe("DELETE /api/users/:id and batched background delete jobs", () => {
       const detailR = await authedFetch(`/api/users/${victim.id}`);
       expect(detailR.status).toBe(200);
       const detail = (await detailR.json()) as {
-        user: { deletingAt?: string; status: string; identities: unknown[] };
+        user: { deletedAt?: string; status: string; identities: unknown[] };
       };
-      expect(detail.user.deletingAt).toBeTruthy();
+      expect(detail.user.deletedAt).toBeTruthy();
       expect(detail.user.status).toBe("suspended");
       expect(detail.user.identities).toEqual([]);
 
@@ -1050,6 +1056,26 @@ describe("DELETE /api/users/:id and batched background delete jobs", () => {
       codeVerifier: "verifier-123",
     });
 
+    // B10: Workspace tracker OAuth authorization (Linear, mcpServerId = null) installed by victim.
+    await upsertOAuthApp("linear", {
+      clientId: "linear-client",
+      clientSecret: "linear-secret",
+      authorizeUrl: "https://linear.app/oauth/authorize",
+      tokenUrl: "https://api.linear.app/oauth/token",
+      redirectUri: "https://swarm.example.test/api/oauth/callback",
+      scopes: "read,write",
+    });
+    const linearApp = await getOAuthApp("linear");
+    if (!linearApp) throw new Error("expected workspace linear app");
+    const linearAuth = await upsertAuthorization({
+      appId: linearApp.id,
+      label: "default",
+      userId: victim.id,
+      connectedByUserId: victim.id,
+      accessToken: "workspace-linear-token",
+      status: "active",
+    });
+
     // B2: Private session owned by victim, shared read-only with sharedPeer (not stranger).
     const privateRoot = await createTaskExtended("victim private session", {
       source: "ui",
@@ -1174,6 +1200,14 @@ describe("DELETE /api/users/:id and batched background delete jobs", () => {
     // B1: Shared MCP OAuth token is still the original shared token, never replaced by victim's.
     expect((await getMcpOAuthToken(mcpSrv.id, null))?.accessToken).toBe("shared-secret-token");
 
+    // B10: Workspace Linear authorization installed by victim stays active with userId cleared.
+    const linearAuthAfter = await getAuthorizationById(linearAuth.id);
+    expect(linearAuthAfter).not.toBeNull();
+    expect(linearAuthAfter?.status).toBe("active");
+    expect(linearAuthAfter?.accessToken).toBe("workspace-linear-token");
+    expect(linearAuthAfter?.userId).toBeNull();
+    expect(linearAuthAfter?.connectedByUserId).toBeNull();
+
     // B2: Victim's private session remains private to unrelated viewers and guests,
     // while sharedPeer retains only read access (not owner).
     expect(await sessionAccess(stranger.id, privateRoot.id)).toBe("none");
@@ -1204,5 +1238,81 @@ describe("DELETE /api/users/:id and batched background delete jobs", () => {
       [victim.id],
     );
     expect(orphanRoles?.n).toBe(0);
+  });
+
+  test("B11: restart after workflow_runs.created_by clears still reclassifies all workflow tasks", async () => {
+    const admin = await createUser({ name: "Crash Admin", email: "crash-admin@x.com" });
+    const victim = await createUser({ name: "Crash Victim", email: "crash-victim@x.com" });
+    await setUserRoles(admin.id, ["admin"], null);
+    await setUserRoles(victim.id, ["requester"], null);
+
+    const wf = await createWorkflow({
+      name: `crash-wf-${crypto.randomUUID()}`,
+      definition: { nodes: [] },
+    });
+    const runId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: runId,
+      workflowId: wf.id,
+      triggerType: "schedule",
+      createdBy: victim.id,
+    });
+    const taskIds: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t = await createTaskExtended(`crash wf task ${i}`, {
+        source: "workflow",
+        workflowRunId: runId,
+      });
+      taskIds.push(t.id);
+    }
+
+    pauseUserMergeRunnerForTests(true);
+    let jobId = "";
+    try {
+      const delRes = await deleteViaRoute(victim.id);
+      expect(delRes.status).toBe(202);
+      const body = (await delRes.json()) as { job: { id: string } };
+      jobId = body.job.id;
+    } finally {
+      pauseUserMergeRunnerForTests(false);
+    }
+
+    // Crash immediately after workflow_runs.created_by commits (before any reclassification page).
+    let crashedOnce = false;
+    await runUserMergeJobs({
+      batchSize: 2,
+      pace: false,
+      retryDelayMs: () => 60_000,
+      afterBatch: ({ phase }) => {
+        if (phase === "workflow_runs.created_by" && !crashedOnce) {
+          crashedOnce = true;
+          throw new Error("simulated crash after clearing workflow_runs.created_by");
+        }
+      },
+    });
+    expect(crashedOnce).toBe(true);
+    clearUserMergeRetryTimersForTests();
+
+    // Verify workflow_runs.created_by is already NULL, tasks are NOT yet reclassified,
+    // and the durable cursor is persisted in user_merge_jobs.progress.
+    expect((await getWorkflowRun(runId))?.createdBy ?? null).toBeNull();
+    const rawRow = await getStorage().repos.users.findMergeJob(jobId);
+    expect(rawRow?.progress).toContain("_pendingWorkflowReclassify");
+    expect(rawRow?.progress).toContain(runId);
+    // Public API progress still strips internal cursor metadata (numbers only).
+    const publicJob = await getUserMergeJob(jobId);
+    expect(publicJob?.progress).not.toHaveProperty("_pendingWorkflowReclassify");
+
+    // Simulate process restart: resumeUserMergeJobs + second drain completes reclassification.
+    await resumeUserMergeJobs({ batchSize: 2, pace: false });
+    await runUserMergeJobs({ batchSize: 2, pace: false });
+    await drainHumanFreeReclassifyQueue();
+
+    const finished = await getUserMergeJob(jobId);
+    expect(finished?.status).toBe("done");
+    expect(await getUserById(victim.id)).toBeNull();
+    const flags = await storedFlags();
+    for (const id of taskIds) expect(flags.get(id)).toBe(true);
+    expectFlagsMatchLegacy(flags, await legacyHumanFreeIds());
   });
 });

@@ -163,7 +163,7 @@ export async function deniesNonOwnerTaskWrite(
   if (task.requestedByUserId === auth.userId) return false;
   if ((await getUserGrant(auth.userId)).grantsAll) return false;
   const root = await getSessionRoot(task.id);
-  if (!root?.requestedByUserId) return true;
+  if (!root || (!root.requestedByUserId && !root.ownerDeleted)) return true;
   return !hasSessionAccess(await sessionAccessForRoot(auth.userId, root), "write");
 }
 

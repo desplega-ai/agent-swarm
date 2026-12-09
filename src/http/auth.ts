@@ -70,7 +70,7 @@ export async function resolveHttpRequestAuth(
 }
 
 export function isActiveUser(user: User | null): user is User {
-  // A merge source (mergedIntoUserId set) or deleting user (deletingAt set) is
+  // A merge source (mergedIntoUserId set) or deleting user (deletedAt set) is
   // on its way out: credentials were revoked, and any token naming it is refused.
-  return !!user && user.status === "active" && !user.mergedIntoUserId && !user.deletingAt;
+  return !!user && user.status === "active" && !user.mergedIntoUserId && !user.deletedAt;
 }

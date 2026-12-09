@@ -36139,7 +36139,7 @@ export interface components {
              */
             status: "invited" | "active" | "suspended";
             mergedIntoUserId?: string | null;
-            deletingAt?: string | null;
+            deletedAt?: string | null;
             avatar?: {
                 /** @enum {string} */
                 type: "lucide";

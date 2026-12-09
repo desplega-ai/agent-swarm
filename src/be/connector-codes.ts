@@ -85,7 +85,7 @@ export async function exchangeConnectorCode(
     const row = await usersRepo().redeemConnectorCode(sha256Hex(code), kind, nowIso);
     if (!row) return null;
     const owner = await usersRepo().findUserById(row.user_id);
-    if (!owner || owner.deletingAt || owner.mergedIntoUserId) return null;
+    if (!owner || owner.deletedAt || owner.mergedIntoUserId) return null;
     const actor: IdentityActor = {
       kind: row.actor_kind as IdentityActor["kind"],
       id: row.actor_id,

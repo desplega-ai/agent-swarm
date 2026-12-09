@@ -1253,6 +1253,23 @@ export const platformUsersAccess: Scenario = {
     expectStatus(victimPrivateTaskRes, [201], "create victim private session");
     const victimPrivateRootId = String(asRecord(victimPrivateTaskRes.json).id);
 
+    // Seed a second private session owned by delVictim shared with write access to delRequester
+    // so we verify a named editor can still post follow-ups after the owner is deleted (B12).
+    const victimEditorTaskRes = await ctx.api("POST", "/api/tasks", {
+      apiKey: delVictimToken,
+      body: { task: `Victim shared editor session ${ctx.nonce}` },
+    });
+    expectStatus(victimEditorTaskRes, [201], "create victim editor session");
+    const victimEditorRootId = String(asRecord(victimEditorTaskRes.json).id);
+    expectStatus(
+      await ctx.api("PUT", `/api/sessions/${victimEditorRootId}/shares`, {
+        apiKey: delVictimToken,
+        body: { everyone: "none", users: [{ userId: delRequester.id, access: "write" }] },
+      }),
+      [200],
+      "share victim session with write access to delRequester",
+    );
+
     const adminPrivateTaskRes = await ctx.api("POST", "/api/tasks", {
       apiKey: delAdminToken,
       body: { task: `Admin private session ${ctx.nonce}` },
@@ -1337,6 +1354,28 @@ export const platformUsersAccess: Scenario = {
       await ctx.api("GET", `/api/sessions/${victimPrivateRootId}`, { apiKey: delReqToken }),
       [403],
       "unrelated viewer cannot access deleted owner's private session",
+    );
+    expectStatus(
+      await ctx.api("POST", "/api/tasks", {
+        apiKey: delReqToken,
+        body: {
+          task: `Follow-up on unshared deleted-owner session ${ctx.nonce}`,
+          parentTaskId: victimPrivateRootId,
+        },
+      }),
+      [403],
+      "unrelated viewer cannot follow up on deleted owner's private session",
+    );
+    expectStatus(
+      await ctx.api("POST", "/api/tasks", {
+        apiKey: delReqToken,
+        body: {
+          task: `Editor follow-up on deleted-owner session ${ctx.nonce}`,
+          parentTaskId: victimEditorRootId,
+        },
+      }),
+      [201],
+      "named editor can still post follow-ups after session owner is deleted",
     );
     expectStatus(
       await ctx.api("GET", `/api/sessions/${adminPrivateRootId}`, { apiKey: delReqToken }),

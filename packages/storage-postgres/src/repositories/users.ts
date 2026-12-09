@@ -28,7 +28,7 @@ export class PostgresUsersRepository extends BaseUsersRepository {
 
   listUsers(): Promise<UserRow[]> {
     return this.db.query<UserRow>(
-      sql`SELECT * FROM users WHERE "deletingAt" IS NULL ORDER BY name, "_rowid"`,
+      sql`SELECT * FROM users WHERE "deletedAt" IS NULL ORDER BY name, "_rowid"`,
     );
   }
 
@@ -36,21 +36,21 @@ export class PostgresUsersRepository extends BaseUsersRepository {
   findUserByPrimaryEmail(email: string): Promise<UserRow | null> {
     return this.db.get<UserRow>(sql`
       SELECT * FROM users
-      WHERE lower(email) = lower(${email}) AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE lower(email) = lower(${email}) AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY "_rowid" LIMIT 1`);
   }
 
   listUsersWithEmailAliases(): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]'::jsonb AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]'::jsonb AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY "_rowid"`);
   }
 
   listUsersByName(name: string): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE lower(name) = lower(${name}) AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE lower(name) = lower(${name}) AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY "_rowid"`);
   }
 
@@ -58,7 +58,7 @@ export class PostgresUsersRepository extends BaseUsersRepository {
     // SQLite's LIKE has no escape character: `%` and `_` in the prefix stay wildcards.
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE ${likeAsciiCi(sql`name`, sql`(CAST(${prefix} AS text) || '%')`)} AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
+      WHERE ${likeAsciiCi(sql`name`, sql`(CAST(${prefix} AS text) || '%')`)} AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY "_rowid"`);
   }
 

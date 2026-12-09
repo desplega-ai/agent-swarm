@@ -351,7 +351,7 @@ export default function PeoplePage() {
   const query = readStringParam(searchParams, "q");
   const deferredQuery = useDeferredValue(query);
 
-  const activeUsers = useMemo(() => users?.filter((u) => !u.deletingAt), [users]);
+  const activeUsers = useMemo(() => users?.filter((u) => !u.deletedAt), [users]);
 
   const filteredUsers = useMemo(() => {
     if (!activeUsers) return undefined;

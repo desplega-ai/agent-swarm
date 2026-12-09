@@ -9425,7 +9425,7 @@ type UserRow = {
   dailyBudgetUsd: number | null;
   status: string;
   mergedIntoUserId: string | null;
-  deletingAt: string | null;
+  deletedAt: string | null;
   // Migration 344: JSON of UserAvatar. NULL = initials.
   avatar: string | null;
   createdAt: string;
@@ -9447,7 +9447,7 @@ function rowToUser(row: UserRow): User {
     dailyBudgetUsd: row.dailyBudgetUsd ?? null,
     status: (row.status as "invited" | "active" | "suspended") ?? "active",
     ...(row.mergedIntoUserId ? { mergedIntoUserId: row.mergedIntoUserId } : {}),
-    ...(row.deletingAt ? { deletingAt: row.deletingAt } : {}),
+    ...(row.deletedAt ? { deletedAt: row.deletedAt } : {}),
     avatar: parseUserAvatar(row.avatar),
     createdAt: row.createdAt,
     lastUpdatedAt: row.lastUpdatedAt,
@@ -9641,6 +9641,7 @@ export async function deleteUser(id: string, replacementUserId?: string): Promis
         reference.columnName === "userId"
       ) {
         await getStorage().repos.oauth.deletePersonalAuthorizationsForUser(id);
+        await users.rewriteUserReferenceColumn(reference, id, null);
       } else if (
         replacement === null &&
         reference.tableName === "oauth_pending" &&

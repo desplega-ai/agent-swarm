@@ -777,7 +777,7 @@ export interface User {
   /** Set while a merge job still moves this user into another one; the row disappears when it is done. */
   mergedIntoUserId?: string | null;
   /** Set while a background delete job clears this user's references before removing the row. */
-  deletingAt?: string | null;
+  deletedAt?: string | null;
   metadata?: Record<string, unknown>;
   /** Custom avatar, same shapes as an agent's. Null/missing = initials. */
   avatar?: MediaIcon | null;

@@ -22,7 +22,7 @@ export type UserRow = {
   dailyBudgetUsd: number | null;
   status: string;
   mergedIntoUserId: string | null;
-  deletingAt: string | null;
+  deletedAt: string | null;
   avatar: string | null;
   createdAt: string;
   lastUpdatedAt: string;
@@ -187,7 +187,7 @@ export interface UsersRepository {
   /** Marks `sourceId` as merged into `targetId`. */
   markUserMergedInto(sourceId: string, targetId: string, now: string): Promise<void>;
   /**
-   * Marks `userId` as deleting: sets `deletingAt`, suspends the row, and clears
+   * Marks `userId` as deleting: sets `deletedAt`, suspends the row, and clears
    * `email` and `emailAliases` so the user disappears from active lists/lookups
    * and cannot authenticate while the background delete job drains.
    */
@@ -497,13 +497,13 @@ export abstract class BaseUsersRepository implements UsersRepository {
   async fillMissingTimezone(id: string, timezone: string, now: string): Promise<void> {
     await this.db.run(sql`
       UPDATE users SET timezone = ${timezone}, "lastUpdatedAt" = ${now}
-      WHERE id = ${id} AND "deletingAt" IS NULL AND (timezone IS NULL OR timezone = '')`);
+      WHERE id = ${id} AND "deletedAt" IS NULL AND (timezone IS NULL OR timezone = '')`);
   }
 
   async activateInvitedUser(id: string, now: string): Promise<number> {
     const result = await this.db.run(sql`
       UPDATE users SET status = 'active', "lastUpdatedAt" = ${now}
-      WHERE id = ${id} AND status = 'invited' AND "deletingAt" IS NULL AND "mergedIntoUserId" IS NULL`);
+      WHERE id = ${id} AND status = 'invited' AND "deletedAt" IS NULL AND "mergedIntoUserId" IS NULL`);
     return result.changes;
   }
 
@@ -516,7 +516,7 @@ export abstract class BaseUsersRepository implements UsersRepository {
   async markUserDeleting(userId: string, now: string): Promise<void> {
     await this.db.run(sql`
       UPDATE users
-      SET "deletingAt" = ${now},
+      SET "deletedAt" = ${now},
           status = 'suspended',
           email = NULL,
           "emailAliases" = ${jsonText("[]")},
@@ -554,7 +554,7 @@ export abstract class BaseUsersRepository implements UsersRepository {
 
   countUsersByStatus(status: string): Promise<number> {
     return this.count(
-      sql`SELECT COUNT(*) AS n FROM users WHERE status = ${status} AND "deletingAt" IS NULL`,
+      sql`SELECT COUNT(*) AS n FROM users WHERE status = ${status} AND "deletedAt" IS NULL`,
     );
   }
 
@@ -899,7 +899,7 @@ export abstract class BaseUsersRepository implements UsersRepository {
 
   async listUserEmails(): Promise<string[]> {
     const rows = await this.db.query<{ email: string }>(
-      sql`SELECT email FROM users WHERE email IS NOT NULL AND "deletingAt" IS NULL ORDER BY email`,
+      sql`SELECT email FROM users WHERE email IS NOT NULL AND "deletedAt" IS NULL ORDER BY email`,
     );
     return rows.map((row) => row.email);
   }

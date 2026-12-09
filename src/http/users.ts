@@ -1295,7 +1295,7 @@ export async function handleUsers(
           jsonError(res, "Target user not found", 404);
           return true;
         }
-        if (existing.deletingAt) {
+        if (existing.deletedAt) {
           jsonError(res, "delete_in_progress", 409);
           return true;
         }
@@ -1361,7 +1361,7 @@ export async function handleUsers(
       jsonError(res, "User not found", 404);
       return true;
     }
-    if (existingTarget.deletingAt) {
+    if (existingTarget.deletedAt) {
       jsonError(res, "delete_in_progress", 409);
       return true;
     }
@@ -1397,7 +1397,7 @@ export async function handleUsers(
       jsonError(res, "User not found", 404);
       return true;
     }
-    if (connectorTarget.deletingAt) {
+    if (connectorTarget.deletedAt) {
       jsonError(res, "delete_in_progress", 409);
       return true;
     }
@@ -1672,7 +1672,7 @@ export async function handleUsers(
       jsonError(res, "User not found", 404);
       return true;
     }
-    if (identityTarget.deletingAt) {
+    if (identityTarget.deletedAt) {
       jsonError(res, "delete_in_progress", 409);
       return true;
     }
@@ -1772,7 +1772,7 @@ export async function handleUsers(
       jsonError(res, "Source user not found", 404);
       return true;
     }
-    if (targetBefore.deletingAt || sourceBefore.deletingAt) {
+    if (targetBefore.deletedAt || sourceBefore.deletedAt) {
       jsonError(res, "delete_in_progress", 409);
       return true;
     }
@@ -1802,7 +1802,7 @@ export async function handleUsers(
             const freshSource = await getUserById(sourceId);
             if (!freshTarget) throw new UserNotFoundError("Target user not found");
             if (!freshSource) throw new UserNotFoundError("Source user not found");
-            if (freshTarget.deletingAt || freshSource.deletingAt) {
+            if (freshTarget.deletedAt || freshSource.deletedAt) {
               throw new UserJobConflictError("delete_in_progress");
             }
             if (freshTarget.mergedIntoUserId) {
@@ -1845,7 +1845,7 @@ export async function handleUsers(
         const freshSource = await getUserById(sourceId);
         if (!freshTarget) throw new UserNotFoundError("Target user not found");
         if (!freshSource) throw new UserNotFoundError("Source user not found");
-        if (freshTarget.deletingAt || freshSource.deletingAt) {
+        if (freshTarget.deletedAt || freshSource.deletedAt) {
           throw new UserJobConflictError("delete_in_progress");
         }
         if (freshTarget.mergedIntoUserId) {
@@ -1974,7 +1974,7 @@ export async function handleUsers(
       jsonError(res, "User not found", 404);
       return true;
     }
-    if (before.deletingAt) {
+    if (before.deletedAt) {
       jsonError(res, "delete_in_progress", 409);
       return true;
     }
@@ -2002,7 +2002,7 @@ export async function handleUsers(
       } else if (metadata !== undefined) {
         update.metadata = metadata as Record<string, unknown> | null;
       }
-      // One write transaction: recheck deletingAt and operator-granted guards
+      // One write transaction: recheck deletedAt and operator-granted guards
       // alongside every write so a concurrent delete or grant cannot race them.
       const found = await getStorage().transaction(async () => {
         await assertUserNotDeleting(parsed.params.id);
@@ -2166,7 +2166,7 @@ export async function handleUsers(
 
     try {
       // Retry a previously failed delete job instead of repeating Phase A.
-      if (target.deletingAt) {
+      if (target.deletedAt) {
         const failed = await findFailedUserMergeJob(userId, null);
         if (failed) {
           const requeued = await writeGuarded(actor, userId, () => requeueUserMergeJob(failed.id));
@@ -2180,7 +2180,7 @@ export async function handleUsers(
 
       // Phase A, one short transaction: immediate security and directory
       // cleanup (guards, unlink identities, revoke tokens and codes, clear
-      // budget mirror, mark deletingAt + suspended + clear email/aliases) and
+      // budget mirror, mark deletedAt + suspended + clear email/aliases) and
       // enqueue the resumable batched delete job.
       const job = await getStorage().transaction(async () => {
         const fresh = await getUserById(userId);

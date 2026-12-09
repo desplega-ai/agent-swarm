@@ -1425,7 +1425,7 @@ export async function handleSessions(
     }
     for (const userId of userIds) {
       const targetUser = await findUserById(userId);
-      if (!targetUser || targetUser.deletingAt) {
+      if (!targetUser || targetUser.deletedAt) {
         jsonError(res, `Unknown user ${userId}`, 400);
         return true;
       }

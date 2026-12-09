@@ -255,7 +255,7 @@ export abstract class BaseRbacRepository implements RbacRepository {
       FROM principal_roles pr
       JOIN users u ON u.id = pr."principalId"
       WHERE pr."roleId" = ${roleId} AND pr."principalType" = 'user'
-        AND u."mergedIntoUserId" IS NULL AND u."deletingAt" IS NULL`);
+        AND u."mergedIntoUserId" IS NULL AND u."deletedAt" IS NULL`);
     return Number(row?.n ?? 0);
   }
 
@@ -264,7 +264,7 @@ export abstract class BaseRbacRepository implements RbacRepository {
       SELECT r.id AS "roleId", COUNT(u.id) AS n
       FROM roles r
       LEFT JOIN principal_roles pr ON pr."roleId" = r.id AND pr."principalType" = 'user'
-      LEFT JOIN users u ON u.id = pr."principalId" AND u."mergedIntoUserId" IS NULL AND u."deletingAt" IS NULL
+      LEFT JOIN users u ON u.id = pr."principalId" AND u."mergedIntoUserId" IS NULL AND u."deletedAt" IS NULL
       GROUP BY r.id
       ORDER BY r.id`);
     return new Map(rows.map(({ roleId, n }) => [roleId, Number(n)]));
@@ -316,7 +316,7 @@ export abstract class BaseRbacRepository implements RbacRepository {
       FROM users u
       JOIN principal_roles pr ON pr."principalType" = 'user' AND pr."principalId" = u.id
       JOIN roles r ON r.id = pr."roleId" AND r."grantsAll" = ${true}
-      WHERE u.status = 'active' AND u."mergedIntoUserId" IS NULL AND u."deletingAt" IS NULL AND u.id = ${userId}
+      WHERE u.status = 'active' AND u."mergedIntoUserId" IS NULL AND u."deletedAt" IS NULL AND u.id = ${userId}
       LIMIT 1`);
     return row != null;
   }
@@ -327,7 +327,7 @@ export abstract class BaseRbacRepository implements RbacRepository {
       FROM users u
       JOIN principal_roles pr ON pr."principalType" = 'user' AND pr."principalId" = u.id
       JOIN roles r ON r.id = pr."roleId" AND r."grantsAll" = ${true}
-      WHERE u.status = 'active' AND u."mergedIntoUserId" IS NULL AND u."deletingAt" IS NULL
+      WHERE u.status = 'active' AND u."mergedIntoUserId" IS NULL AND u."deletedAt" IS NULL
         ${userId === undefined ? sql`` : sql`AND u.id <> ${userId}`}`);
     return Number(row?.n ?? 0);
   }
