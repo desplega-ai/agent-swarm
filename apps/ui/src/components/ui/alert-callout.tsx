@@ -107,6 +107,8 @@ export function AlertCallout({
         t.border,
         t.bg,
         t.text,
+        // A phone gives the text the full width and puts the action on its own row.
+        action && "max-sm:flex-wrap",
         className,
       )}
     >
@@ -115,7 +117,16 @@ export function AlertCallout({
         {title ? <p className="font-medium">{title}</p> : null}
         {title ? <div className="text-xs mt-0.5">{children}</div> : <div>{children}</div>}
       </div>
-      {action ? <div className="shrink-0 self-center">{action}</div> : null}
+      {action ? (
+        <div
+          className={cn(
+            "shrink-0 self-center max-sm:basis-full max-sm:self-start",
+            Icon && "max-sm:pl-6",
+          )}
+        >
+          {action}
+        </div>
+      ) : null}
     </div>
   );
 }

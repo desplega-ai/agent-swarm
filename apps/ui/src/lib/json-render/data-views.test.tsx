@@ -61,4 +61,31 @@ describe("Timeline", () => {
     });
     expect(selected).toEqual([["rollback", 1]]);
   });
+
+  // Classes only `@sm` (384px+) containers drop: below it a status must stay visible.
+  const hiddenNarrow = (el: Element | null, stop: Element): boolean =>
+    el !== null &&
+    el !== stop &&
+    (el.classList.contains("hidden") ||
+      el.classList.contains("sr-only") ||
+      hiddenNarrow(el.parentElement, stop));
+
+  test.each([
+    ["custom icon", { icon: "clock", tones: { done: "success", failed: "danger" } }],
+    ["no tone map", {}],
+    ["custom icon and no tone map", { icon: "clock" }],
+  ])("a narrow pane keeps each status visible (%s)", async (_label, extra) => {
+    const { host } = await mountTimeline({
+      data,
+      statusField: "status",
+      ...extra,
+    } as Partial<TimelineProps>);
+    const visible = [...host.querySelectorAll('[data-testid="json-render-timeline-event"]')].map(
+      (event) =>
+        [...event.querySelectorAll('[data-testid="status"]')]
+          .filter((pill) => !hiddenNarrow(pill, event))
+          .map((pill) => pill.textContent),
+    );
+    expect(visible).toEqual([["failed"], ["done"]]);
+  });
 });

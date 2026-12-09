@@ -67,7 +67,6 @@ import {
   Copy,
   LayoutGrid,
   Maximize2,
-  Minimize2,
   RefreshCw,
   Settings,
 } from "lucide-react";
@@ -101,19 +100,21 @@ import {
 import { RefreshCWIcon } from "@/components/icons/refresh-cw";
 import { SettingsIcon } from "@/components/icons/settings";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
+import { FullScreenFrame } from "@/components/shared/full-screen-frame";
+import { HeaderIconButton } from "@/components/shared/header-icon-button";
 import { PageActions } from "@/components/shared/page-actions";
 import {
   showVersionUpdatedToast,
   useVersionUpdateToast,
 } from "@/components/shared/version-update-notice";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useAppRealtime } from "@/hooks/use-app-realtime";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { deriveStorageKey } from "@/hooks/use-dismissible-card-key";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
+import { useIsPhone } from "@/hooks/use-mobile";
 import { useVersionedAppReferences } from "@/hooks/use-versioned-app-references";
 import { useVersionedValue } from "@/hooks/use-versioned-value";
 import { getConfig } from "@/lib/config";
@@ -660,6 +661,14 @@ export function AppSurface({
     () =>
       assembled.spec && assembled.headerRoot
         ? { root: assembled.headerRoot, elements: assembled.spec.elements }
+        : null,
+    [assembled],
+  );
+  // ...and its `sidebarFooter` subtree, a third root at the bottom of the sidebar.
+  const footerSpec = useMemo(
+    () =>
+      assembled.spec && assembled.footerRoot
+        ? { root: assembled.footerRoot, elements: assembled.spec.elements }
         : null,
     [assembled],
   );
@@ -1244,6 +1253,7 @@ export function AppSurface({
     handlersRef.current = compiled.handlers;
   }, [compiled]);
   useEffect(() => installChainHaltGuard(), []);
+  const isPhone = useIsPhone();
 
   let renderedSpec: React.ReactNode;
   if (!activePage) {
@@ -1312,37 +1322,47 @@ export function AppSurface({
       ? `/apps/${encodeURIComponent(app.id)}${modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""}`
       : appPagePath(app.id, page, undefined, modeParam);
   const shellItems =
-    definition.layout === "sidebar" && activePage ? shellNavItems(pages, shellHref) : null;
+    definition.layout === "sidebar" && activePage
+      ? shellNavItems(pages, shellHref, defaultPage)
+      : null;
   const showPageCrumbs =
     Boolean(activePage) &&
     Object.keys(pages).length > 1 &&
     activePageName !== defaultPage &&
     !shellItems?.some((item) => item.name === activePageName);
-  const pageCrumbs = showPageCrumbs ? (
-    <nav
-      aria-label="App pages"
-      className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground"
-      data-testid="app-page-crumbs"
-    >
-      <button
-        type="button"
-        className="truncate hover:text-foreground hover:underline"
-        // Same semantics as `app.navigate` to the default page: history PUSH
-        // (Back returns here), params dropped, only `?mode` carried over.
-        onClick={() =>
-          navigate(
-            `/apps/${encodeURIComponent(app.id)}${
-              modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""
-            }`,
-          )
-        }
+  // In the sidebar header the crumbs replace the page title, so they take its size.
+  const crumbsFor = (inShell: boolean) =>
+    showPageCrumbs ? (
+      <nav
+        aria-label="App pages"
+        className={cn(
+          "flex min-w-0 items-center gap-1 text-muted-foreground",
+          inShell ? "shrink-0 text-sm" : "text-xs",
+        )}
+        data-testid="app-page-crumbs"
       >
-        {pages[defaultPage]?.title ?? defaultPage}
-      </button>
-      <ChevronRight className="size-3 shrink-0" />
-      <span className="truncate text-foreground">{activePage?.title ?? activePageName}</span>
-    </nav>
-  ) : null;
+        <button
+          type="button"
+          className="truncate hover:text-foreground hover:underline"
+          // Same semantics as `app.navigate` to the default page: history PUSH
+          // (Back returns here), params dropped, only `?mode` carried over.
+          onClick={() =>
+            navigate(
+              `/apps/${encodeURIComponent(app.id)}${
+                modeParam ? `?${new URLSearchParams({ mode: modeParam })}` : ""
+              }`,
+            )
+          }
+        >
+          {pages[defaultPage]?.title ?? defaultPage}
+        </button>
+        <ChevronRight className="size-3 shrink-0" />
+        <span className={cn("truncate text-foreground", inShell && "font-semibold")}>
+          {activePage?.title ?? activePageName}
+        </span>
+      </nav>
+    ) : null;
+  const pageCrumbs = crumbsFor(false);
 
   const surface = (
     <JsonRenderThemeProvider value={appThemeAttr ?? null}>
@@ -1369,6 +1389,27 @@ export function AppSurface({
 
   // Sidebar layout: the same providers around the shell, so the header's
   // actions slot reads and writes the page's state and runs its actions.
+  const headerActions = headerSpec ? (
+    <Renderer spec={headerSpec as never} registry={compiled.registry} />
+  ) : null;
+  // A phone keeps the shell header to one row: the page description and the page's
+  // header actions open from the More actions sheet, above the app's own rows.
+  const phoneSheetHeader =
+    isPhone && activePage && (activePage.description || headerActions) ? (
+      <div
+        className="mb-1 flex flex-col gap-3 border-b border-border px-3 pb-3"
+        data-testid="app-shell-sheet-header"
+      >
+        {activePage.description ? (
+          <p className="text-sm text-muted-foreground">{activePage.description}</p>
+        ) : null}
+        {headerActions ? (
+          <div className="flex flex-wrap items-center gap-2 [&>*]:flex-row! [&>*]:flex-wrap [&>*]:items-center!">
+            {headerActions}
+          </div>
+        ) : null}
+      </div>
+    ) : null;
   const shellSurface =
     shellItems && activePage ? (
       <JsonRenderThemeProvider value={appThemeAttr ?? null}>
@@ -1384,14 +1425,31 @@ export function AppSurface({
                 items={shellItems}
                 activePage={activePageName}
                 onNavigate={(href) => navigate(href)}
-                // The dashboard header names the app in the default view only.
-                appName={mode === "default" ? undefined : app.name}
+                appName={app.name}
+                appDescription={app.description ?? undefined}
+                // The default view has no page header above the canvas: the app's own
+                // controls move into the shell header as icon buttons.
+                appActions={
+                  mode === "default" ? (
+                    <AppHeaderActions
+                      title={app.name}
+                      appIds={[...definitionsByApp.keys()]}
+                      settingsApp={app}
+                      sheetHeader={phoneSheetHeader}
+                    />
+                  ) : phoneSheetHeader ? (
+                    <PageActions title={activePage.title ?? activePageName} more={phoneSheetHeader}>
+                      {null}
+                    </PageActions>
+                  ) : null
+                }
                 title={activePage.title ?? activePageName}
                 description={activePage.description}
-                crumbs={pageCrumbs}
-                actions={
-                  headerSpec ? (
-                    <Renderer spec={headerSpec as never} registry={compiled.registry} />
+                crumbs={crumbsFor(true) ?? undefined}
+                actions={isPhone ? null : headerActions}
+                footer={
+                  footerSpec ? (
+                    <Renderer spec={footerSpec as never} registry={compiled.registry} />
                   ) : null
                 }
                 surfaceClass={mode === "default" && !appThemeAttr ? "bg-card" : "bg-background"}
@@ -1437,7 +1495,7 @@ export function AppSurface({
         }}
         onInput={appVersion.markInteraction}
         onClickCapture={appVersion.markInteraction}
-        className="fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto bg-background p-4"
+        className="app-density fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto bg-background p-4"
         data-testid="app-runtime"
         data-theme={appThemeAttr}
       >
@@ -1446,36 +1504,30 @@ export function AppSurface({
     );
   }
 
-  // Full: same overlay, plus a slim identity/exit bar (mirrors pages/:id).
+  // Full: the app in a rounded frame under a slim title bar (shared with pages/:id).
   if (mode === "full") {
     return (
-      <div
+      <FullScreenFrame
         ref={appVersion.scopeRef}
         onInput={appVersion.markInteraction}
         onClickCapture={appVersion.markInteraction}
-        className="fixed inset-0 z-50 flex flex-col bg-background"
         data-testid="app-runtime"
         data-theme={appThemeAttr}
+        title={app.name}
+        icon={<LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />}
+        // Both keep the CURRENT page (and its params), not the default page.
+        exitTo={urlWithMode(location, null)}
+        chromelessHref={urlWithMode(location, "chromeless")}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <LayoutGrid className="size-3.5 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-medium">{app.name}</span>
-          </div>
-          <Button asChild variant="outline" size="sm">
-            {/* Exits full mode on the CURRENT page, not back to defaultPage. */}
-            <Link to={urlWithMode(location, null)}>
-              <Minimize2 className="size-3.5" />
-              Exit full
-            </Link>
-          </Button>
-        </div>
         {shellSurface ?? (
-          <div ref={scrollRef} className="flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto p-4">
+          <div
+            ref={scrollRef}
+            className="app-density flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto p-4"
+          >
             {surface}
           </div>
         )}
-      </div>
+      </FullScreenFrame>
     );
   }
 
@@ -1490,19 +1542,23 @@ export function AppSurface({
       {/* The header (title, open-full/chromeless actions) stays fixed; ONLY
           the app canvas below scrolls. The gear is unconditional: even a
           schema-less app has the per-viewer theme override to offer. */}
-      <PageHeader
-        // A phone folds the actions into one "more" button beside the
-        // description (`PageActions`), so the row stays a single line.
-        title={app.name}
-        description={app.description ?? undefined}
-        action={
-          <AppHeaderActions
-            title={app.name}
-            appIds={[...definitionsByApp.keys()]}
-            settingsApp={app}
-          />
-        }
-      />
+      {/* A sidebar app names itself in its own sidebar and carries these controls
+          in its header, so only the plain canvas keeps the page header row. */}
+      {shellSurface ? null : (
+        <PageHeader
+          // A phone folds the actions into one "more" button beside the
+          // description (`PageActions`), so the row stays a single line.
+          title={app.name}
+          description={app.description ?? undefined}
+          action={
+            <AppHeaderActions
+              title={app.name}
+              appIds={[...definitionsByApp.keys()]}
+              settingsApp={app}
+            />
+          }
+        />
+      )}
       {/* Bordered, self-scrolling canvas so the app's limits are visible
           against the dashboard chrome. Default view only — full/chromeless
           own the whole viewport and need no frame. */}
@@ -1512,7 +1568,7 @@ export function AppSurface({
         className={cn(
           shellSurface
             ? "flex flex-1 min-h-0 overflow-hidden rounded-lg border border-border"
-            : "flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto rounded-lg border border-border p-4",
+            : "app-density flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto rounded-lg border border-border p-4",
           // Below md the canvas bleeds through `<main>`'s gutter to the screen
           // edges, so a phone gives the app its full width.
           "max-md:-mx-4 max-md:w-[calc(100%+2rem)] max-md:max-w-none max-md:rounded-none max-md:border-x-0",
@@ -1542,9 +1598,12 @@ function AppHeaderActions({
   title,
   appIds,
   settingsApp,
+  sheetHeader,
 }: {
   /** The app's name: names the phone action sheet. */
   title: string;
+  /** Phone only: content above the sheet's rows (the page description and actions). */
+  sheetHeader?: React.ReactNode;
   appIds: string[];
   settingsApp: AppDetail | null;
 }) {
@@ -1575,6 +1634,7 @@ function AppHeaderActions({
         title={title}
         more={
           <>
+            {sheetHeader}
             <ActionSheetItem
               icon={Maximize2}
               label="Open full"
@@ -1594,7 +1654,8 @@ function AppHeaderActions({
             />
             <ActionSheetItem
               icon={RefreshCw}
-              label="Refresh"
+              // Named apart from a page's own Refresh, which the sheet can list above.
+              label="Refresh app"
               disabled={refreshing}
               onSelect={() => void handleRefresh()}
             />
@@ -1613,20 +1674,17 @@ function AppHeaderActions({
           </>
         }
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <Link to="/apps" className="text-sm text-muted-foreground hover:underline">
-            All apps
-          </Link>
-          <Button asChild variant="outline" size="sm" title="Maximize within the dashboard">
+        {/* Icon-only: these are app chrome, not the app's own actions, so they stay
+            quiet next to the page's buttons. The dashboard breadcrumb links All apps. */}
+        <div className="flex items-center gap-0.5">
+          <HeaderIconButton asChild label="Open full" tooltip="Full screen">
             <Link to={fullUrl}>
               <Maximize2 className="size-3.5" />
-              Open full
             </Link>
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            title="Copy a header-less URL for embedding this app"
+          </HeaderIconButton>
+          <HeaderIconButton
+            label="Copy chromeless link"
+            tooltip={copied ? "Copied" : "Copy a header-less link for embedding"}
             onClick={() => copy(chromelessUrl)}
           >
             {copied ? (
@@ -1634,29 +1692,24 @@ function AppHeaderActions({
             ) : (
               <Copy className="size-3.5" />
             )}
-            {copied ? "Copied" : "Copy chromeless link"}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            title="Re-read the app definition and re-run every query"
+          </HeaderIconButton>
+          <HeaderIconButton
+            label="Refresh app"
+            tooltip="Reload the app and re-run its queries"
             disabled={refreshing}
             onClick={handleRefresh}
           >
             <RefreshCWIcon size={14} className={cn(refreshing && "animate-spin")} />
-            Refresh
-          </Button>
+          </HeaderIconButton>
           {settingsApp && (
-            <Button
-              variant="outline"
-              size="icon"
-              aria-label="App settings"
-              title="Your settings for this app"
+            <HeaderIconButton
+              label="App settings"
+              tooltip="Your settings for this app"
               data-testid="app-settings-open"
               onClick={() => setSettingsOpen(true)}
             >
               <SettingsIcon size={14} />
-            </Button>
+            </HeaderIconButton>
           )}
         </div>
       </PageActions>
