@@ -23,6 +23,7 @@ import {
 } from "../be/db/tasks/human-free";
 import { completeTask, deleteTask } from "../be/db/tasks/write";
 import { startHumanFreeDrain, stopHumanFreeDrain } from "../be/human-free-drain";
+import { attachRole } from "../be/rbac-roles";
 import { expectFlagsMatchLegacy, legacyHumanFreeIds, storedFlags } from "./human-free-oracle";
 
 const TEST_DB_PATH = "./test-human-free-reclassify.sqlite";
@@ -80,6 +81,7 @@ describe("human-free flag stays correct when a classifying input changes", () =>
   test("deleteUser without a replacement reclassifies requester-cleared tasks and their descendants", async () => {
     const user = await createUser({ name: "Reclassify Deleted Requester" });
     const other = await createUser({ name: "Reclassify Other Requester" });
+    await attachRole(other.id, "admin");
     const agent = await createAgent({ name: "Reclassify Agent A", isLead: false, status: "idle" });
 
     const root = await task("scheduled by a person", {

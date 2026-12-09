@@ -242,7 +242,7 @@ layout.
 <main class="swarm-page">...</main>
 ```
 
-**`.swarm-eyebrow`**: a small uppercase label above a title.
+**`.swarm-eyebrow`**: a small uppercase label above the `h1` with the page's source and date. Use it once per page, never above a section heading.
 
 ```html
 <p class="swarm-eyebrow">Weekly report · 2026-10-31</p>
@@ -614,6 +614,8 @@ Most readers open a page on a phone from Slack. Build for 375px first, then let 
 - Spacing: more space between sections (`40px`) than inside them (`16px`), so groups read as groups.
 - Touch: on phones, buttons and links outside running text are at least 44px tall, with 8px between neighbours.
 - Contrast: text at least 4.5:1 against its background, large text 3:1. Muted text on a tinted panel or a status fill is the usual miss.
+- Words: write about the reader's question, never how the page was built. No ids in prose, debug text, field names, tool or stack names ("Generated with Tailwind"), or wording from the brief on the page. No marketing verbs (supercharge, unleash, elevate, empower, seamless).
+- Decoration: a status pill marks a state that changed or needs attention, never a normal, always-on one (Live, Active, Verified). No emoji in headings, buttons or nav. No eyebrow label above a section heading. No purple or violet accent unless it is the brand: colors come from the tokens.
 
 Before you hand the page to a person, run the browser gate from the `agent-browser` skill (`taste-gate.sh`, widths 375, 768, 1280 and 1920) on the published page and fix every FAIL. Put the clean result line in your output.
 

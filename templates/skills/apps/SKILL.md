@@ -902,7 +902,9 @@ From 768px the app canvas runs a step denser than the dashboard: 13.5px body tex
 - Side panels: a short card next to a long table or log (recent activity, a summary, a legend) sets `sticky: true`, so it stays in view while the table scrolls.
 - Card titles are labels (body size, semibold), not headings. Put a `Heading` above a group of cards only when the page has several groups.
 - Copy: headings are labels, in sentence case. A button names its action ("Run tick now", not "Submit"). Every Table and list has an `emptyState` that says what fills it.
+- Words: write about the person's task, never how the app is built. No ids, debug text, field names (`relation: known`), server states ("Not processed yet"), or wording from the brief or spec on screen. No marketing verbs (supercharge, unleash, elevate, empower, seamless) and no hint that repeats its button. A disabled button keeps its action name.
 - Restraint: a tone means a status, never decoration. One filled (default variant) button per view; the rest `outline` or `secondary`. No Card inside a Card.
+- Badges and decoration: a `Badge` marks a state that changed or needs attention (Failed, Syncing 3 left), never a normal, always-on one (Active, Live, Verified). No emoji in headings, buttons, tabs or nav. No eyebrow label above a heading. No purple or violet accent unless it is the brand; use the theme's primary.
 - A `PageFrame` page follows the Taste baseline of the `pages` skill, sized with container query units (see Gotchas).
 
 Before you hand the app to a person, run `taste-gate.sh` from the `agent-browser` skill on the `ui-dev` ready-line `url` plus `?mode=chromeless`, and fix every FAIL your definition causes. The dashboard's status chips render 9px text today: pass `IGNORE='text-status-'` and name it in the handoff, since that fix belongs to the dashboard. The gate does not look inside `PageFrame` iframes: run it on each framed page's own URL too.

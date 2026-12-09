@@ -31,6 +31,7 @@ import {
   updateWorkflowRun,
   updateWorkflowRunStep,
 } from "../be/db";
+import { attachRole } from "../be/rbac-roles";
 import type { Workflow, WorkflowDefinition } from "../types";
 import { getExecutorRegistry } from "../workflows";
 import { checkpointStep } from "../workflows/checkpoint";
@@ -499,6 +500,7 @@ describe("writers that rewrite replay state", () => {
     const workflow = await newWorkflow();
     const user = await createUser({ name: "replay requester" });
     const replacement = await createUser({ name: "replay replacement" });
+    await attachRole(replacement.id, "admin");
     // The engine writes created_by and context.swarm.requestedByUserId from
     // the same requester; deleteUser narrows its JSON pass by created_by.
     const runId = crypto.randomUUID();

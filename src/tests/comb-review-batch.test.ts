@@ -27,6 +27,7 @@ import {
   upsertKv,
   upsertPromptTemplate,
 } from "../be/db";
+import { ensureRbacSeedsSynced } from "../be/rbac-roles";
 import { findUserByExternalId, linkIdentity, mintToken } from "../be/users";
 import { AGENT_FS_IDENTITY_KIND } from "../comb/requester";
 import {
@@ -214,6 +215,7 @@ beforeAll(async () => {
   for (const key of ENV_KEYS) savedEnv.set(key, process.env[key]);
   await removeDbFiles();
   initDb(TEST_DB_PATH);
+  await ensureRbacSeedsSynced({ quiet: true });
   leadId = (await createAgent({ name: "comb-lead", isLead: true, status: "idle" })).id;
 
   fake = new FakeAgentFs();
