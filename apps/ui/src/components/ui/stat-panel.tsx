@@ -122,7 +122,10 @@ export function StatPanel({
   return (
     // Number-first tiles (no icon) drop the Card's own vertical padding and
     // top-align: label, value, and detail read as one block, about 96px tall.
-    <Card className={cn((!Icon || compact) && "py-0", compact && "gap-0", className)}>
+    // Compact tiles are a size container: a tile under 14rem (two columns on a
+    // phone) drops the icon chip for a small inline icon and wraps its label and
+    // detail instead of cutting them.
+    <Card className={cn((!Icon || compact) && "py-0", compact && "@container gap-0", className)}>
       <CardContent
         className={
           footer
@@ -132,13 +135,28 @@ export function StatPanel({
       >
         <StatPanelRow footer={footer} className={rowClass}>
           {Icon ? (
-            <div className={cn("rounded-md", compact ? "p-1.5" : "p-2", t.iconBg)}>
+            <div
+              className={cn("rounded-md", compact ? "p-1.5 @max-[14rem]:hidden" : "p-2", t.iconBg)}
+            >
               <Icon className={cn("h-4 w-4", t.iconText)} />
             </div>
           ) : null}
           <div className={cn("min-w-0", compact && "flex flex-1 flex-col gap-1")}>
-            <p className="flex items-center gap-1 text-xs text-muted-foreground">
-              <span className="truncate">{label}</span>
+            <p
+              className={cn(
+                "flex items-center gap-1 text-xs text-muted-foreground",
+                compact && "@max-[14rem]:items-start",
+              )}
+            >
+              {Icon && compact ? (
+                <Icon
+                  aria-hidden
+                  className={cn("mt-px hidden size-3.5 shrink-0 @max-[14rem]:block", t.iconText)}
+                />
+              ) : null}
+              <span className={cn("truncate", compact && "@max-[14rem]:whitespace-normal")}>
+                {label}
+              </span>
               {info ? <InfoTip content={info} /> : null}
             </p>
             <p

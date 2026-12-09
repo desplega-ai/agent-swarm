@@ -82,7 +82,8 @@ export function ChartComponent({ props }: { props: ChartProps }) {
   if (empty) {
     return (
       <div
-        className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border text-sm text-muted-foreground"
+        // A phone caps the empty box: a chart-height dashed frame filled the screen.
+        className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-border text-sm text-muted-foreground max-md:max-h-32"
         style={{ height }}
         data-testid="json-render-chart"
       >

@@ -224,3 +224,22 @@ test("ui.set writes app-wide /app/<name> state as well as /local", async () => {
   expect(isLocalStatePath("/app/__proto__")).toBe(false);
   expect(isLocalStatePath("/apps/x")).toBe(false);
 });
+
+test("a collapsible row Stack centers only from its breakpoint, never across a phone column", async () => {
+  const Stack = swarmComponents.Stack as (arg: {
+    props: unknown;
+    children?: ReactNode;
+  }) => ReactNode;
+  const root = mountRoot();
+  const classesOf = async (props: Record<string, unknown>) => {
+    await act(async () => root.render(<Stack props={props}>x</Stack>));
+    return (document.body.lastElementChild?.firstElementChild as HTMLElement).className.split(" ");
+  };
+  const collapsed = await classesOf({ direction: "row", align: "center", collapseBelow: "sm" });
+  expect(collapsed).toContain("items-start");
+  expect(collapsed).toContain("sm:items-center");
+  expect(collapsed).not.toContain("items-center");
+  // Positive control: a plain row keeps its align at every width.
+  expect(await classesOf({ direction: "row", align: "center" })).toContain("items-center");
+  await act(async () => root.unmount());
+});

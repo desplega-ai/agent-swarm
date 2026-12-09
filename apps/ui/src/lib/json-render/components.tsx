@@ -536,13 +536,15 @@ const stackGapClass: Record<SpacingToken, string> = {
   xl: "gap-8",
 };
 
+// Below `md` the larger steps shrink: a padded page root inside the padded canvas
+// otherwise leaves a phone ~32px of gutter a side before any card padding.
 const paddingClass: Record<SpacingToken, string> = {
   none: "p-0",
   xs: "p-1",
   sm: "p-2",
-  md: "p-4",
-  lg: "p-6",
-  xl: "p-8",
+  md: "p-2 md:p-4",
+  lg: "p-3 md:p-6",
+  xl: "p-4 md:p-8",
 };
 
 const alignClass = {
@@ -665,6 +667,31 @@ const stackRowFromClass: Record<"sm" | "md" | "lg", string> = {
  * run when an element is first inserted and never on a React re-render, so the
  * 5s poll cannot replay them.
  */
+/**
+ * `align` on a collapsible row applies from its breakpoint only: below it the row
+ * is a column, where "center" would center every child across the screen.
+ */
+const collapsedAlignClass: Record<"sm" | "md" | "lg", Record<keyof typeof alignClass, string>> = {
+  sm: {
+    start: "sm:items-start",
+    center: "sm:items-center",
+    end: "sm:items-end",
+    stretch: "sm:items-stretch",
+  },
+  md: {
+    start: "md:items-start",
+    center: "md:items-center",
+    end: "md:items-end",
+    stretch: "md:items-stretch",
+  },
+  lg: {
+    start: "lg:items-start",
+    center: "lg:items-center",
+    end: "lg:items-end",
+    stretch: "lg:items-stretch",
+  },
+};
+
 const stackMotionClass: Record<"rise" | "fade" | "none", string | undefined> = {
   rise: "json-render-motion-rise",
   fade: "json-render-motion-fade",
@@ -685,7 +712,14 @@ function StackComponent({ props, children }: { props: StackProps; children: Reac
             : "flex-row"
           : "flex-col",
         stackGapClass[props.gap ?? "md"],
-        props.align ? alignClass[props.align] : undefined,
+        props.align
+          ? collapse
+            ? cn(
+                props.align === "stretch" ? "items-stretch" : "items-start",
+                collapsedAlignClass[collapse][props.align],
+              )
+            : alignClass[props.align]
+          : undefined,
         props.justify ? justifyClass[props.justify] : undefined,
         props.wrap ? "flex-wrap" : undefined,
         props.padding ? paddingClass[props.padding] : undefined,
@@ -908,7 +942,8 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
       className="gap-3"
       data-testid="json-render-tabs"
     >
-      <TabsList>
+      {/* A tab row wider than a phone scrolls sideways instead of running off the edge. */}
+      <TabsList className="max-w-full justify-start overflow-x-auto [scrollbar-width:none]">
         {tabs.map((tab) => (
           <TabsTrigger key={tab.key} value={tab.key}>
             {tabLabel(tab)}
@@ -2804,19 +2839,20 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
             always={!!props.detail}
             content={props.detail ? `${trend.label} · ${props.detail}` : trend.label}
             className={cn(
-              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @max-[14rem]:items-start",
               trendStyle.text,
             )}
           >
-            <TrendIcon aria-hidden className="size-3 shrink-0" />
-            <span className="truncate">{trend.label}</span>
+            <TrendIcon aria-hidden className="size-3 shrink-0 @max-[14rem]:mt-0.5" />
+            {/* A narrow tile (`StatPanel`'s container) wraps the label rather than cut it. */}
+            <span className="truncate @max-[14rem]:whitespace-normal">{trend.label}</span>
             {props.detail ? <span className="sr-only">{props.detail}</span> : null}
           </OverflowTip>
         ) : (
           <OverflowTip
             interactive
             content={props.detail}
-            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @max-[14rem]:whitespace-normal"
           >
             {props.detail}
           </OverflowTip>

@@ -1,7 +1,8 @@
 import { expect, test } from "../fixtures";
 
-// The sidebar shell header on a phone: long page actions plus the app's More
-// actions must not squeeze the title to nothing or push a control offscreen.
+// The sidebar shell header on a phone is one row: navigation, the title and one
+// More actions button. The page description and the page's header actions open
+// from that button's sheet instead of stacking extra header rows.
 // happy-dom does no layout, so only a real browser proves it.
 
 const definition = {
@@ -50,10 +51,10 @@ for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await page.goto(`/apps/${app.id}`);
       const header = page.getByTestId("app-shell-header");
-      await expect(
-        header.getByRole("button", { name: "Ask swarm for weekly summary" }),
-      ).toBeVisible();
       await expect(header.getByRole("button", { name: "More actions" })).toBeVisible();
+      await expect(header.getByRole("button", { name: "Refresh" })).toHaveCount(0);
+      const headerBox = await header.boundingBox();
+      expect(headerBox?.height ?? 0, "header is one row").toBeLessThanOrEqual(56);
 
       const boxes: Box[] = await header.evaluate((el) =>
         Array.from(
@@ -73,9 +74,7 @@ for (const width of [375, 320]) {
         }),
       );
       const names = boxes.map((box) => box.name);
-      expect(names).toEqual(
-        expect.arrayContaining(["App pages", "Overview", "Refresh", "More actions"]),
-      );
+      expect(names).toEqual(expect.arrayContaining(["App pages", "Overview", "More actions"]));
       const title = boxes.find((box) => box.name === "Overview");
       expect(title?.width ?? 0, "title width").toBeGreaterThan(40);
       for (const box of boxes) {
@@ -93,6 +92,16 @@ for (const width of [375, 320]) {
           expect(overlap, `${a.name} overlaps ${b.name}`).toBe(false);
         }
       }
+
+      await header.getByRole("button", { name: "More actions" }).click();
+      const sheet = page.getByTestId("app-shell-sheet-header");
+      await expect(
+        sheet.getByText("Ticket volume, response times and the latest activity"),
+      ).toBeVisible();
+      await expect(sheet.getByRole("button", { name: "Refresh" })).toBeVisible();
+      await expect(
+        sheet.getByRole("button", { name: "Ask swarm for weekly summary" }),
+      ).toBeVisible();
       await clean.assertClean();
     } finally {
       await api.delete(`/api/apps/${app.id}`);

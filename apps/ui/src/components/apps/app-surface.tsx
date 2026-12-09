@@ -114,6 +114,7 @@ import { useAppRealtime } from "@/hooks/use-app-realtime";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { deriveStorageKey } from "@/hooks/use-dismissible-card-key";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
+import { useIsPhone } from "@/hooks/use-mobile";
 import { useVersionedAppReferences } from "@/hooks/use-versioned-app-references";
 import { useVersionedValue } from "@/hooks/use-versioned-value";
 import { getConfig } from "@/lib/config";
@@ -1252,6 +1253,7 @@ export function AppSurface({
     handlersRef.current = compiled.handlers;
   }, [compiled]);
   useEffect(() => installChainHaltGuard(), []);
+  const isPhone = useIsPhone();
 
   let renderedSpec: React.ReactNode;
   if (!activePage) {
@@ -1387,6 +1389,27 @@ export function AppSurface({
 
   // Sidebar layout: the same providers around the shell, so the header's
   // actions slot reads and writes the page's state and runs its actions.
+  const headerActions = headerSpec ? (
+    <Renderer spec={headerSpec as never} registry={compiled.registry} />
+  ) : null;
+  // A phone keeps the shell header to one row: the page description and the page's
+  // header actions open from the More actions sheet, above the app's own rows.
+  const phoneSheetHeader =
+    isPhone && activePage && (activePage.description || headerActions) ? (
+      <div
+        className="mb-1 flex flex-col gap-3 border-b border-border px-3 pb-3"
+        data-testid="app-shell-sheet-header"
+      >
+        {activePage.description ? (
+          <p className="text-sm text-muted-foreground">{activePage.description}</p>
+        ) : null}
+        {headerActions ? (
+          <div className="flex flex-wrap items-center gap-2 [&>*]:flex-row! [&>*]:flex-wrap [&>*]:items-center!">
+            {headerActions}
+          </div>
+        ) : null}
+      </div>
+    ) : null;
   const shellSurface =
     shellItems && activePage ? (
       <JsonRenderThemeProvider value={appThemeAttr ?? null}>
@@ -1412,17 +1435,18 @@ export function AppSurface({
                       title={app.name}
                       appIds={[...definitionsByApp.keys()]}
                       settingsApp={app}
+                      sheetHeader={phoneSheetHeader}
                     />
+                  ) : phoneSheetHeader ? (
+                    <PageActions title={activePage.title ?? activePageName} more={phoneSheetHeader}>
+                      {null}
+                    </PageActions>
                   ) : null
                 }
                 title={activePage.title ?? activePageName}
                 description={activePage.description}
                 crumbs={crumbsFor(true) ?? undefined}
-                actions={
-                  headerSpec ? (
-                    <Renderer spec={headerSpec as never} registry={compiled.registry} />
-                  ) : null
-                }
+                actions={isPhone ? null : headerActions}
                 footer={
                   footerSpec ? (
                     <Renderer spec={footerSpec as never} registry={compiled.registry} />
@@ -1574,9 +1598,12 @@ function AppHeaderActions({
   title,
   appIds,
   settingsApp,
+  sheetHeader,
 }: {
   /** The app's name: names the phone action sheet. */
   title: string;
+  /** Phone only: content above the sheet's rows (the page description and actions). */
+  sheetHeader?: React.ReactNode;
   appIds: string[];
   settingsApp: AppDetail | null;
 }) {
@@ -1607,6 +1634,7 @@ function AppHeaderActions({
         title={title}
         more={
           <>
+            {sheetHeader}
             <ActionSheetItem
               icon={Maximize2}
               label="Open full"
@@ -1626,7 +1654,8 @@ function AppHeaderActions({
             />
             <ActionSheetItem
               icon={RefreshCw}
-              label="Refresh"
+              // Named apart from a page's own Refresh, which the sheet can list above.
+              label="Refresh app"
               disabled={refreshing}
               onSelect={() => void handleRefresh()}
             />

@@ -185,11 +185,14 @@ export function AppShell({
             // When title and actions do not fit one line, the actions wrap to their
             // own row instead of squeezing the title to 0px or leaving the screen.
             "flex min-h-[var(--app-shell-header-h)] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2",
+            // A phone keeps one row: the caller moves page actions and the description
+            // into the More actions sheet, so nothing is left to wrap.
+            "max-md:flex-nowrap max-md:gap-x-1 max-md:py-1 max-md:pr-1 max-md:pl-3",
             surfaceClass,
           )}
           data-testid="app-shell-header"
         >
-          <div className="flex min-w-[min(12rem,100%)] flex-1 items-center gap-2">
+          <div className="flex min-w-[min(12rem,100%)] flex-1 items-center gap-2 max-md:min-w-0">
             {items.length > 0 ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -224,7 +227,10 @@ export function AppShell({
               <p className="truncate text-xs text-muted-foreground md:hidden">{appName}</p>
               {crumbs ?? <h2 className="shrink-0 truncate text-sm font-semibold">{title}</h2>}
               {description ? (
-                <p className="truncate text-xs text-muted-foreground" title={description}>
+                <p
+                  className="truncate text-xs text-muted-foreground max-md:hidden"
+                  title={description}
+                >
                   {description}
                 </p>
               ) : null}
@@ -251,7 +257,7 @@ export function AppShell({
             and scroll its own panes, while ordinary content scrolls the body. */}
         <div
           ref={scrollRef}
-          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4"
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3 md:p-4"
           data-testid="app-shell-body"
         >
           {children}
