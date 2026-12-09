@@ -1327,6 +1327,64 @@ export function workflowsContract(engine: ContractEngine): void {
         await repo.hasOtherSetupFailureRun("wf-a", "r1", start, "2026-11-21T12:00:00.000Z"),
       ).toBe(false);
       expect(await repo.hasOtherSetupFailureRun("wf-b", "x", start, end)).toBe(false);
+
+      // Schedule-scoped setup failure lookup keeps each schedule's failure row separate
+      // while workflow-wide hasOtherSetupFailureRun still detects earlier failures.
+      await repo.insertFailedRun({
+        id: "r-sched-a",
+        workflowId: "wf-a",
+        triggerType: "schedule",
+        triggerData: '{"scheduleId":"sched-a"}',
+        error: "needs_setup: github",
+        createdBy: null,
+        now: "2026-11-21T13:00:00.000Z",
+        scheduleId: "sched-a",
+      });
+      await repo.insertFailedRun({
+        id: "r-sched-b",
+        workflowId: "wf-a",
+        triggerType: "schedule",
+        triggerData: '{"scheduleId":"sched-b"}',
+        error: "needs_setup: github",
+        createdBy: null,
+        now: "2026-11-21T14:00:00.000Z",
+        scheduleId: "sched-b",
+      });
+      expect(await repo.findFirstTopLevelSetupFailureRunId("wf-a", start, end, "sched-a")).toBe(
+        "r-sched-a",
+      );
+      expect(await repo.findFirstTopLevelSetupFailureRunId("wf-a", start, end, "sched-b")).toBe(
+        "r-sched-b",
+      );
+      expect(
+        await repo.findFirstTopLevelSetupFailureRunId("wf-a", start, end, "sched-c"),
+      ).toBeNull();
+      expect(await repo.findFirstTopLevelSetupFailureRunId("wf-a", start, end, null)).toBe("r1");
+      expect(await repo.hasOtherSetupFailureRun("wf-a", "r-sched-b", start, end)).toBe(true);
+    });
+
+    test("listWorkflows filters by implicit scheduleId trigger across enabled and disabled rows", async () => {
+      await workflow("wf-bound-enabled", {
+        enabled: true,
+        triggers: JSON.stringify([
+          { type: "schedule", scheduleId: "sched-bind" },
+          { type: "schedule", scheduleId: "sched-bind" },
+        ]),
+      });
+      await workflow("wf-bound-disabled", {
+        enabled: false,
+        triggers: JSON.stringify([{ type: "schedule", scheduleId: "sched-bind" }]),
+      });
+      await workflow("wf-other", {
+        enabled: true,
+        triggers: JSON.stringify([{ type: "schedule", scheduleId: "sched-other" }]),
+      });
+
+      const bound = await repo.listWorkflows({ scheduleId: "sched-bind" });
+      expect(bound.map((w) => w.id).sort()).toEqual(["wf-bound-disabled", "wf-bound-enabled"]);
+      const enabledOnly = await repo.listWorkflows({ scheduleId: "sched-bind", enabled: true });
+      expect(enabledOnly.map((w) => w.id)).toEqual(["wf-bound-enabled"]);
+      expect(await repo.listWorkflows({ scheduleId: "sched-none" })).toEqual([]);
     });
 
     test("countCompletedRunsAll counts completed runs of every workflow", async () => {

@@ -20,6 +20,10 @@ export interface ScheduleAvgCost {
 
 export interface ScheduleRunStats {
   runCount: number | undefined;
+  /** Number of recent runs included in success-rate and duration averages. */
+  sampledCount: number;
+  /** True when `runCount` exceeds `sampledCount` (averages reflect only the latest window). */
+  sampleCapped: boolean;
   successRate: ScheduleSuccessRate | null;
   avgDurationMs: number | null;
   avgCostUsd: ScheduleAvgCost | null;
@@ -71,10 +75,32 @@ export function formatAvgRunDuration(ms: number): string {
   return formatDuration(ms);
 }
 
+/** Label the sample window behind the Success Rate KPI so recent-window averages stay clear beside all-time totals. */
+export function formatSuccessRateSublabel(stats: ScheduleRunStats): string {
+  if (!stats.successRate) return "No finished runs";
+  const { completed, terminal } = stats.successRate;
+  if (stats.sampleCapped) {
+    return `${completed}/${terminal} (latest ${stats.sampledCount})`;
+  }
+  return `${completed}/${terminal} (last ${stats.sampledCount})`;
+}
+
+/** Label the sample window behind the Avg Run Duration KPI. */
+export function formatAvgDurationSublabel(stats: ScheduleRunStats): string {
+  if (stats.avgDurationMs === null) return "No finished runs";
+  if (stats.sampleCapped) {
+    return `Latest ${stats.sampledCount} runs`;
+  }
+  return `Last ${stats.sampledCount} ${stats.sampledCount === 1 ? "run" : "runs"}`;
+}
+
 export function computeScheduleStats(input: {
   targetType: ScheduledTaskTargetType | undefined;
   workflowRuns?: ReadonlyArray<WorkflowRunSummary>;
   workflowRunsTotal?: number;
+  boundWorkflowRuns?: ReadonlyArray<WorkflowRunSummary>;
+  boundWorkflowRunsTotal?: number;
+  boundWorkflowCount?: number;
   scriptRuns?: ReadonlyArray<ScriptRunListItem>;
   scriptRunsTotal?: number;
   tasks?: ReadonlyArray<AgentTask>;
@@ -85,6 +111,8 @@ export function computeScheduleStats(input: {
 
   if (targetType === "workflow") {
     const runs = input.workflowRuns ?? [];
+    const runCount = input.workflowRunsTotal;
+    const sampledCount = runs.length;
     const avgCostUsd: ScheduleAvgCost | null =
       savingsRow && savingsRow.basis === "modelled" && savingsRow.runs > 0
         ? {
@@ -93,7 +121,9 @@ export function computeScheduleStats(input: {
           }
         : null;
     return {
-      runCount: input.workflowRunsTotal,
+      runCount,
+      sampledCount,
+      sampleCapped: runCount !== undefined && runCount > sampledCount,
       successRate: computeSuccessRate(
         runs.map((r) => r.status),
         WORKFLOW_TERMINAL_STATUSES,
@@ -105,6 +135,8 @@ export function computeScheduleStats(input: {
 
   if (targetType === "script") {
     const runs = input.scriptRuns ?? [];
+    const runCount = input.scriptRunsTotal;
+    const sampledCount = runs.length;
     const avgCostUsd: ScheduleAvgCost | null =
       savingsRow && savingsRow.basis === "modelled" && savingsRow.runs > 0
         ? {
@@ -113,7 +145,9 @@ export function computeScheduleStats(input: {
           }
         : null;
     return {
-      runCount: input.scriptRunsTotal,
+      runCount,
+      sampledCount,
+      sampleCapped: runCount !== undefined && runCount > sampledCount,
       successRate: computeSuccessRate(
         runs.map((r) => r.status),
         SCRIPT_TERMINAL_STATUSES,
@@ -124,11 +158,19 @@ export function computeScheduleStats(input: {
   }
 
   const tasks = input.tasks ?? [];
+  const boundWorkflowCount = input.boundWorkflowCount ?? 0;
+  const boundRuns = boundWorkflowCount > 0 ? (input.boundWorkflowRuns ?? []) : [];
+
   let avgCostUsd: ScheduleAvgCost | null = null;
   if (savingsRow && savingsRow.basis === "measured" && savingsRow.runs > 0) {
     avgCostUsd = {
       amount: savingsRow.actualUsd / savingsRow.runs,
       basis: "tasks-30d",
+    };
+  } else if (savingsRow && savingsRow.basis === "modelled" && savingsRow.runs > 0) {
+    avgCostUsd = {
+      amount: (savingsRow.measuredUsd + savingsRow.estimatedLlmUsd) / savingsRow.runs,
+      basis: "target-30d",
     };
   } else {
     let costSum = 0;
@@ -144,8 +186,34 @@ export function computeScheduleStats(input: {
     }
   }
 
+  if (boundWorkflowCount > 0) {
+    const tasksCount = input.tasksTotal ?? (input.tasks !== undefined ? tasks.length : 0);
+    const runCount =
+      input.boundWorkflowRunsTotal !== undefined
+        ? input.boundWorkflowRunsTotal + tasksCount
+        : undefined;
+    const sampledCount = boundRuns.length + tasks.length;
+    const statuses = [...boundRuns.map((r) => r.status), ...tasks.map((t) => t.status)];
+    const durations = [
+      ...boundRuns.map((r) => ({ startedAt: r.startedAt, finishedAt: r.finishedAt })),
+      ...tasks.map((t) => ({ startedAt: t.createdAt, finishedAt: t.finishedAt })),
+    ];
+    return {
+      runCount,
+      sampledCount,
+      sampleCapped: runCount !== undefined && runCount > sampledCount,
+      successRate: computeSuccessRate(statuses, WORKFLOW_TERMINAL_STATUSES),
+      avgDurationMs: averageDurationMs(durations),
+      avgCostUsd,
+    };
+  }
+
+  const runCount = input.tasksTotal ?? (input.tasks !== undefined ? tasks.length : undefined);
+  const sampledCount = tasks.length;
   return {
-    runCount: input.tasksTotal ?? (input.tasks !== undefined ? tasks.length : undefined),
+    runCount,
+    sampledCount,
+    sampleCapped: runCount !== undefined && runCount > sampledCount,
     successRate: computeSuccessRate(
       tasks.map((t) => t.status),
       TASK_TERMINAL_STATUSES,

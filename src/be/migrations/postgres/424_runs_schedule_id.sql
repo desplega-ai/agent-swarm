@@ -11,7 +11,8 @@ UPDATE "workflow_runs"
   WHERE "triggerType" = 'schedule'
     AND "triggerData" IS NOT NULL
     AND jsonb_typeof("triggerData") = 'object'
-    AND jsonb_typeof("triggerData"->'scheduleId') = 'string';
+    AND jsonb_typeof("triggerData"->'scheduleId') = 'string'
+    AND length("triggerData"->>'scheduleId') > 0;
 CREATE INDEX IF NOT EXISTS "idx_workflow_runs_workflow_schedule_started"
   ON "workflow_runs" ("workflowId", "scheduleId", "startedAt" DESC, "id" DESC)
   WHERE "scheduleId" IS NOT NULL;

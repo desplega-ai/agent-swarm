@@ -28,7 +28,12 @@ import {
 import { useScriptRuns } from "@/api/hooks/use-script-runs";
 import { useScripts } from "@/api/hooks/use-scripts";
 import { useTasks } from "@/api/hooks/use-tasks";
-import { useWorkflowRuns, useWorkflows } from "@/api/hooks/use-workflows";
+import {
+  useMultiWorkflowRuns,
+  useScheduleBoundWorkflows,
+  useWorkflowRuns,
+  useWorkflows,
+} from "@/api/hooks/use-workflows";
 import type {
   AgentTask,
   ScheduledTask,
@@ -37,6 +42,7 @@ import type {
   ScriptRunStatus,
   WorkflowRunStatus,
   WorkflowRunSummary,
+  WorkflowSummary,
 } from "@/api/types";
 import { AutomationParamsFields } from "@/components/automations/automation-params-fields";
 import { ScheduleSavingsHeaderAmount } from "@/components/savings/schedule-savings";
@@ -113,7 +119,12 @@ import { cn, formatElapsed, formatRelativeTime, formatSmartTime, formatUTCTime }
 import { formatCount } from "@/pages/usage/usage-format";
 import { ClampedDescription } from "../../skills/components/phone-detail";
 import { PhoneDetailHeader } from "../../templates/components/phone-detail-header";
-import { computeScheduleStats, formatAvgRunDuration } from "./schedule-stats";
+import {
+  computeScheduleStats,
+  formatAvgDurationSublabel,
+  formatAvgRunDuration,
+  formatSuccessRateSublabel,
+} from "./schedule-stats";
 
 const RUNS_PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
 const DEFAULT_RUNS_PAGE_SIZE = 50;
@@ -334,6 +345,266 @@ function ScheduleWorkflowRuns({
           page={resolvedPage}
           pageSize={pageSize}
           total={total}
+          pageSizeOptions={RUNS_PAGE_SIZE_OPTIONS}
+          onPageChange={(next) => {
+            setSearchParams(
+              (prev) => {
+                const copy = new URLSearchParams(prev);
+                if (next === 0) copy.delete("runsPage");
+                else copy.set("runsPage", String(next));
+                return copy;
+              },
+              { replace: true },
+            );
+          }}
+          onPageSizeChange={(size) => {
+            setSearchParams(
+              (prev) => {
+                const copy = new URLSearchParams(prev);
+                if (size === DEFAULT_RUNS_PAGE_SIZE) copy.delete("runsPageSize");
+                else copy.set("runsPageSize", String(size));
+                copy.delete("runsPage");
+                return copy;
+              },
+              { replace: true },
+            );
+          }}
+          emptyLabel="0 runs"
+          touch={isMobile}
+        />
+      )}
+    </div>
+  );
+}
+
+function ScheduleMultiWorkflowRuns({
+  workflows,
+  runsData,
+  isLoading,
+}: {
+  workflows: WorkflowSummary[];
+  runsData: { runs: WorkflowRunSummary[]; total: number; capped: boolean } | undefined;
+  isLoading: boolean;
+}) {
+  const navigate = useNavigate();
+  const isMobile = useIsMobile();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawPageSize = readIntParam(searchParams, "runsPageSize", DEFAULT_RUNS_PAGE_SIZE);
+  const pageSize = RUNS_PAGE_SIZE_OPTIONS.includes(
+    rawPageSize as (typeof RUNS_PAGE_SIZE_OPTIONS)[number],
+  )
+    ? rawPageSize
+    : DEFAULT_RUNS_PAGE_SIZE;
+  const requestedPage = readIntParam(searchParams, "runsPage", 0);
+
+  const workflowNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const wf of workflows) map.set(wf.id, wf.name);
+    return map;
+  }, [workflows]);
+
+  const allRuns = runsData?.runs ?? [];
+  const { page: resolvedPage, stale: pageStale } = resolveListPage(
+    requestedPage,
+    pageSize,
+    allRuns.length,
+  );
+
+  useEffect(() => {
+    if (!pageStale) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (resolvedPage === 0) next.delete("runsPage");
+        else next.set("runsPage", String(resolvedPage));
+        return next;
+      },
+      { replace: true },
+    );
+  }, [pageStale, resolvedPage, setSearchParams]);
+
+  const pageRuns = useMemo(
+    () => allRuns.slice(resolvedPage * pageSize, (resolvedPage + 1) * pageSize),
+    [allRuns, resolvedPage, pageSize],
+  );
+
+  const columns = useMemo<ColDef<WorkflowRunSummary>[]>(
+    () => [
+      {
+        field: "id",
+        headerName: "Run ID",
+        width: 140,
+        cellRenderer: (params: { value?: string }) =>
+          params.value ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Link
+                  to={`/workflow-runs/${params.value}`}
+                  onClick={(e) => e.stopPropagation()}
+                  className="font-mono text-xs text-primary hover:underline"
+                >
+                  {params.value.slice(0, 8)}
+                </Link>
+              </TooltipTrigger>
+              <TooltipContent className="font-mono text-xs">{params.value}</TooltipContent>
+            </Tooltip>
+          ) : null,
+      },
+      {
+        field: "workflowId",
+        headerName: "Workflow",
+        width: 210,
+        cellRenderer: (params: { value?: string }) =>
+          params.value ? (
+            <Link
+              to={`/workflows/${params.value}`}
+              onClick={(e) => e.stopPropagation()}
+              className="block truncate text-sm text-primary hover:underline"
+            >
+              {workflowNameById.get(params.value) ?? `${params.value.slice(0, 8)}...`}
+            </Link>
+          ) : null,
+      },
+      {
+        field: "status",
+        headerName: "Status",
+        width: 140,
+        cellRenderer: (params: { value?: WorkflowRunStatus; data?: WorkflowRunSummary }) =>
+          isAutomationSetupError(params.data?.error) ? (
+            <Badge
+              variant="outline"
+              size="tag"
+              className="border-status-pending/30 text-status-pending-strong"
+            >
+              Needs setup
+            </Badge>
+          ) : params.value ? (
+            <StatusBadge status={params.value} />
+          ) : null,
+      },
+      {
+        field: "startedAt",
+        headerName: "Started",
+        width: 170,
+        cellRenderer: (params: { value?: string }) =>
+          params.value ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="text-sm">{formatSmartTime(params.value)}</span>
+              </TooltipTrigger>
+              <TooltipContent className="font-mono text-xs">
+                {formatUTCTime(params.value)}
+              </TooltipContent>
+            </Tooltip>
+          ) : null,
+      },
+      {
+        headerName: "Duration",
+        width: 120,
+        cellRenderer: (params: { data?: WorkflowRunSummary }) => (
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            {params.data?.finishedAt
+              ? formatElapsed(params.data.startedAt, params.data.finishedAt)
+              : "-"}
+          </span>
+        ),
+      },
+      {
+        field: "error",
+        headerName: "Error",
+        flex: 1,
+        minWidth: 180,
+        cellRenderer: (params: { value?: string }) =>
+          params.value ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="block truncate text-xs text-status-error-strong">
+                  {params.value}
+                </span>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-md">{params.value}</TooltipContent>
+            </Tooltip>
+          ) : null,
+      },
+    ],
+    [workflowNameById],
+  );
+
+  const onRowClicked = useCallback(
+    (event: RowClickedEvent<WorkflowRunSummary>) => {
+      const target = event.event?.target as HTMLElement | null;
+      if (target?.closest("a, button")) return;
+      if (event.data) void navigate(`/workflow-runs/${event.data.id}`);
+    },
+    [navigate],
+  );
+
+  return (
+    <div className="flex flex-col gap-3">
+      {runsData?.capped && (
+        <p className="text-xs text-muted-foreground">
+          Showing the latest {DEFAULT_RUNS_PAGE_SIZE} runs per bound workflow ({allRuns.length} of{" "}
+          {formatCount(runsData.total)} total). Open a workflow for its complete history.
+        </p>
+      )}
+      {isMobile ? (
+        <MobileList
+          label="Workflow runs triggered by this schedule"
+          loading={isLoading || pageStale}
+          emptyMessage="No workflow runs triggered by this schedule yet"
+        >
+          {pageRuns.map((run) => (
+            <MobileListRow
+              key={run.id}
+              to={`/workflow-runs/${run.id}`}
+              live={run.status === "running" || run.status === "waiting"}
+              title={workflowNameById.get(run.workflowId) ?? formatSmartTime(run.startedAt)}
+              titleLines={1}
+              status={
+                isAutomationSetupError(run.error) ? (
+                  <Badge
+                    variant="outline"
+                    size="tag"
+                    className="border-status-pending/30 text-status-pending-strong"
+                  >
+                    Needs setup
+                  </Badge>
+                ) : (
+                  <StatusBadge status={run.status} />
+                )
+              }
+              meta={[
+                <span key="id" className="font-mono">
+                  {run.id.slice(0, 8)}
+                </span>,
+                formatSmartTime(run.startedAt),
+                run.finishedAt ? formatElapsed(run.startedAt, run.finishedAt) : null,
+                run.error ? (
+                  <span key="error" className="text-status-error-strong">
+                    {run.error}
+                  </span>
+                ) : null,
+              ]}
+            />
+          ))}
+        </MobileList>
+      ) : (
+        <DataGrid
+          rowData={pageRuns}
+          columnDefs={columns}
+          onRowClicked={onRowClicked}
+          loading={isLoading || pageStale}
+          emptyMessage="No workflow runs triggered by this schedule yet"
+          getRowId={(p) => p.data.id}
+          domLayout="autoHeight"
+          pagination={false}
+        />
+      )}
+      {allRuns.length > 0 && (
+        <ListPager
+          page={resolvedPage}
+          pageSize={pageSize}
+          total={allRuns.length}
           pageSizeOptions={RUNS_PAGE_SIZE_OPTIONS}
           onPageChange={(next) => {
             setSearchParams(
@@ -736,11 +1007,29 @@ export default function ScheduleDetailPage() {
 
   const targetType = schedule?.targetType ?? "agent-task";
 
+  // Discover workflows bound implicitly via triggers: [{ type: "schedule", scheduleId }].
+  const { data: implicitBoundWorkflows } = useScheduleBoundWorkflows(schedule?.id, {
+    enabled: !!schedule && targetType === "agent-task",
+  });
+  const boundWorkflows = useMemo(
+    () => (targetType === "agent-task" ? (implicitBoundWorkflows ?? []) : []),
+    [targetType, implicitBoundWorkflows],
+  );
+  const boundWorkflowIds = useMemo(() => boundWorkflows.map((w) => w.id), [boundWorkflows]);
+
   // Target-specific runs queries power both the KPI stats strip and the Runs tab badge.
   const { data: wfRunsSummary } = useWorkflowRuns(
     schedule?.workflowId ?? "",
     { limit: DEFAULT_RUNS_PAGE_SIZE, offset: 0, scheduleId: schedule?.id },
     { enabled: !!schedule && targetType === "workflow" && !!schedule.workflowId },
+  );
+  const { data: multiWfRunsSummary, isLoading: multiWfRunsLoading } = useMultiWorkflowRuns(
+    boundWorkflowIds,
+    {
+      scheduleId: schedule?.id,
+      limit: DEFAULT_RUNS_PAGE_SIZE,
+      enabled: !!schedule && targetType === "agent-task" && boundWorkflowIds.length > 0,
+    },
   );
   const { data: scriptRunsSummary } = useScriptRuns(
     { scheduleId: schedule?.id, limit: DEFAULT_RUNS_PAGE_SIZE, offset: 0 },
@@ -775,13 +1064,24 @@ export default function ScheduleDetailPage() {
         targetType,
         workflowRuns: wfRunsSummary?.runs,
         workflowRunsTotal: wfRunsSummary?.page.total,
+        boundWorkflowRuns: multiWfRunsSummary?.runs,
+        boundWorkflowRunsTotal: multiWfRunsSummary?.total,
+        boundWorkflowCount: boundWorkflowIds.length,
         scriptRuns: scriptRunsSummary?.runs,
         scriptRunsTotal: scriptRunsSummary?.total,
         tasks: taskRunsSummary?.tasks,
         tasksTotal: taskRunsSummary?.total,
         savingsRow,
       }),
-    [targetType, wfRunsSummary, scriptRunsSummary, taskRunsSummary, savingsRow],
+    [
+      targetType,
+      wfRunsSummary,
+      multiWfRunsSummary,
+      boundWorkflowIds.length,
+      scriptRunsSummary,
+      taskRunsSummary,
+      savingsRow,
+    ],
   );
 
   if (isLoading) {
@@ -822,12 +1122,19 @@ export default function ScheduleDetailPage() {
     />
   );
 
+  const hasHistoricalTasks = (taskRunsSummary?.total ?? taskRunsSummary?.tasks.length ?? 0) > 0;
   const runUnitLabel =
     targetType === "workflow"
       ? "Workflow runs"
       : targetType === "script"
         ? "Script runs"
-        : "Agent tasks";
+        : boundWorkflows.length > 0
+          ? hasHistoricalTasks
+            ? "Workflow runs & tasks"
+            : boundWorkflows.length === 1
+              ? "Workflow runs"
+              : `Workflow runs (${boundWorkflows.length} workflows)`
+          : "Agent tasks";
 
   const successRateClassName =
     stats.successRate == null
@@ -1037,17 +1344,13 @@ export default function ScheduleDetailPage() {
             <StatCell
               label="Success Rate"
               value={stats.successRate ? `${stats.successRate.percent}%` : "-"}
-              sublabel={
-                stats.successRate
-                  ? `${stats.successRate.completed}/${stats.successRate.terminal} finished`
-                  : "No finished runs"
-              }
+              sublabel={formatSuccessRateSublabel(stats)}
               valueClassName={successRateClassName}
             />
             <StatCell
               label="Avg Run Duration"
               value={stats.avgDurationMs !== null ? formatAvgRunDuration(stats.avgDurationMs) : "-"}
-              sublabel={stats.avgDurationMs !== null ? "Avg wall time" : "No finished runs"}
+              sublabel={formatAvgDurationSublabel(stats)}
               valueClassName={stats.avgDurationMs === null ? "text-muted-foreground" : undefined}
             />
             <StatCell
@@ -1249,9 +1552,50 @@ export default function ScheduleDetailPage() {
             ) : (
               <Card className="gap-3">
                 <CardHeader className="pb-0">
-                  <CardTitle className="text-sm text-muted-foreground">Task Target</CardTitle>
+                  <CardTitle className="text-sm text-muted-foreground">
+                    {boundWorkflows.length > 0 ? "Bound Workflows & Task Fallback" : "Task Target"}
+                  </CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  {boundWorkflows.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs text-muted-foreground">
+                        Workflows subscribed to this schedule run when it fires instead of creating
+                        a standalone task.
+                      </p>
+                      <div className="space-y-2">
+                        {boundWorkflows.map((wf) => (
+                          <Link
+                            key={wf.id}
+                            to={`/workflows/${wf.id}`}
+                            className="group flex items-start justify-between gap-3 rounded-lg border border-border bg-surface px-3.5 py-2.5 transition-colors hover:border-primary/40 hover:bg-accent"
+                          >
+                            <div className="flex min-w-0 items-start gap-2.5">
+                              <Workflow className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                              <div className="min-w-0 space-y-0.5">
+                                <p className="truncate text-sm font-medium text-foreground group-hover:text-primary">
+                                  {wf.name}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                  <Badge variant="outline" size="tag">
+                                    {wf.enabled ? "Enabled" : "Disabled"}
+                                  </Badge>
+                                  <Badge
+                                    variant="outline"
+                                    size="tag"
+                                    className="font-mono tabular-nums"
+                                  >
+                                    {wf.nodeCount} {wf.nodeCount === 1 ? "node" : "nodes"}
+                                  </Badge>
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+                          </Link>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {schedule.targetAgentId ? (
                     <Link
                       to={`/agents/${schedule.targetAgentId}`}
@@ -1412,6 +1756,26 @@ export default function ScheduleDetailPage() {
               <ScheduleWorkflowRuns scheduleId={id} workflowId={schedule.workflowId} />
             ) : targetType === "script" ? (
               <ScheduleScriptRuns scheduleId={id} />
+            ) : boundWorkflows.length > 0 ? (
+              <div className="space-y-6">
+                {boundWorkflows.length === 1 ? (
+                  <ScheduleWorkflowRuns scheduleId={id} workflowId={boundWorkflows[0].id} />
+                ) : (
+                  <ScheduleMultiWorkflowRuns
+                    workflows={boundWorkflows}
+                    runsData={multiWfRunsSummary}
+                    isLoading={multiWfRunsLoading}
+                  />
+                )}
+                {hasHistoricalTasks && (
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      Historical Agent Tasks
+                    </h3>
+                    <ScheduleTaskRuns scheduleId={id} agentMap={agentMap} />
+                  </div>
+                )}
+              </div>
             ) : (
               <ScheduleTaskRuns scheduleId={id} agentMap={agentMap} />
             ))}

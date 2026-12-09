@@ -32972,6 +32972,7 @@ export interface paths {
                     /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
                     keyPrefix?: string;
                     q?: string;
+                    scheduleId?: string;
                     limit?: number;
                     fields?: "full" | "slim";
                 };

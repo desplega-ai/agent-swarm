@@ -160,6 +160,8 @@ const listWorkflowsRoute = route({
     keyPrefix: AssetKeySchema.optional(),
     /** Matches the name, description or key anywhere, case-insensitive. */
     q: z.string().trim().min(1).max(200).optional(),
+    /** Matches workflows with a schedule trigger bound to this schedule ID. */
+    scheduleId: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(500).optional(),
     /** `full` restores the legacy shape (includes `definition`); default is slim. */
     fields: z.enum(["full", "slim"]).optional(),
@@ -712,6 +714,7 @@ export async function handleWorkflows(
       key: parsed.query.key,
       keyPrefix: parsed.query.keyPrefix,
       q: parsed.query.q,
+      scheduleId: parsed.query.scheduleId,
       limit: parsed.query.limit,
     };
     // List responses default to slim (no `definition`); `?fields=full` restores it.

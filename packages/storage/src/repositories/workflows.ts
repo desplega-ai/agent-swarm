@@ -213,6 +213,8 @@ export type WorkflowListFilter = {
   consecutiveErrorsMin?: number;
   /** A LIKE pattern with `\` escapes, matched against name, description and key. */
   textPattern?: string;
+  /** Matches workflows whose `triggers` array contains a `schedule` trigger for this schedule ID. */
+  scheduleId?: string;
   limit?: number;
 };
 
@@ -785,10 +787,16 @@ export interface WorkflowsRepository {
     end: string,
   ): Promise<boolean>;
   /** The earliest top-level failed `needs_setup:` run started in `[start, end)`, or null. */
+  /**
+   * Earliest failed top-level `needs_setup:` run in `[start, end)`.
+   * When `scheduleId` is provided (string or null), scopes reuse to that schedule
+   * (or unscheduled runs when `null`) so distinct schedules keep separate failure history.
+   */
   findFirstTopLevelSetupFailureRunId(
     workflowId: string,
     start: string,
     end: string,
+    scheduleId?: string | null,
   ): Promise<string | null>;
   /** Inserts a top-level run that is already `failed` and finished at `now`. */
   insertFailedRun(run: {
@@ -1169,6 +1177,9 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.get<WorkflowRow>(sql`SELECT * FROM workflows WHERE id = ${id}`);
   }
 
+  /** Dialect-specific predicate matching workflows with a `schedule` trigger on `scheduleId`. */
+  protected abstract scheduleTriggerCondition(scheduleId: string): SqlQuery;
+
   listWorkflows(f: WorkflowListFilter): Promise<WorkflowRow[]> {
     const conditions: SqlQuery[] = [];
     if (f.enabled !== undefined) conditions.push(sql`enabled = ${f.enabled}`);
@@ -1200,6 +1211,9 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       conditions.push(
         sql`(${likeAsciiCi(sql`name`, p, "\\")} OR ${likeAsciiCi(sql`description`, p, "\\")} OR ${likeAsciiCi(sql`"key"`, p, "\\")})`,
       );
+    }
+    if (f.scheduleId !== undefined) {
+      conditions.push(this.scheduleTriggerCondition(f.scheduleId));
     }
     const limit = f.limit === undefined ? EMPTY : sql` LIMIT ${f.limit}`;
     return this.db.query<WorkflowRow>(sql`
@@ -1811,12 +1825,19 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     workflowId: string,
     start: string,
     end: string,
+    scheduleId?: string | null,
   ): Promise<string | null> {
+    const scheduleClause =
+      scheduleId === undefined
+        ? EMPTY
+        : scheduleId === null
+          ? sql` AND "scheduleId" IS NULL`
+          : sql` AND "scheduleId" = ${scheduleId}`;
     const row = await this.db.get<{ id: string }>(sql`
       SELECT id FROM workflow_runs
        WHERE "workflowId" = ${workflowId} AND status = 'failed' AND "parentStepId" IS NULL
          AND ${likeAsciiCi(sql`error`, sql`'needs_setup:%'`)}
-         AND "startedAt" >= ${start} AND "startedAt" < ${end}
+         AND "startedAt" >= ${start} AND "startedAt" < ${end}${scheduleClause}
        ORDER BY "startedAt" ASC LIMIT 1`);
     return row?.id ?? null;
   }

@@ -320,6 +320,7 @@ import {
   isTerminalWorkflowRunStatus,
   rowToWorkflowRun,
   rowToWorkflowRunStep,
+  scheduleIdFromTriggerData,
   WorkflowStepNotExecutableError,
   wakeParentsOfDeletedRuns,
 } from "./db/workflow-runs";
@@ -6084,6 +6085,8 @@ export interface WorkflowFilters {
   keyPrefix?: string;
   /** Matches the name, description or key anywhere, case-insensitive. */
   q?: string;
+  /** Matches workflows with an implicit schedule trigger bound to this schedule ID. */
+  scheduleId?: string;
   /** At most this many rows, newest first. */
   limit?: number;
 }
@@ -6105,6 +6108,7 @@ export async function listWorkflows(
     lastRunStatus: filters?.lastRunStatus,
     consecutiveErrorsMin: filters?.consecutiveErrorsMin,
     textPattern: filters?.q ? `%${literalPrefixPattern(filters.q)}` : undefined,
+    scheduleId: filters?.scheduleId,
     limit: filters?.limit,
   });
   return opts?.slim ? rows.map(rowToWorkflowSummary) : rows.map(rowToWorkflow);
@@ -6220,12 +6224,6 @@ export async function getWorkflowsByScheduleId(scheduleId: string): Promise<Work
 // ============================================================================
 // Workflow Run CRUD
 // ============================================================================
-
-function scheduleIdFromTriggerData(triggerData: unknown): string | null {
-  if (!triggerData || typeof triggerData !== "object" || Array.isArray(triggerData)) return null;
-  const raw = (triggerData as Record<string, unknown>).scheduleId;
-  return typeof raw === "string" && raw.length > 0 ? raw : null;
-}
 
 export async function createWorkflowRun(data: {
   id: string;
