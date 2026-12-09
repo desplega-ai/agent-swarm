@@ -348,7 +348,7 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     const chat = this.chat;
     const generation = this.generation;
     const roomId = message.raw.roomId;
-    let isDM: boolean;
+    let isDM: boolean | undefined;
     try {
       const info = await this.request<RocketChatRoomInfoResponse>("GET", "/rooms.info", {
         query: { roomId },
@@ -356,22 +356,26 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
         suppressErrorDetails: true,
       });
       if (
-        info?.success !== true ||
-        info.room?._id !== roomId ||
-        !["c", "p", "d"].includes(info.room.t)
+        info?.success === true &&
+        info.room?._id === roomId &&
+        ["c", "p", "d"].includes(info.room.t)
       ) {
-        return { response: new Response("Room metadata unavailable", { status: 503 }) };
+        isDM = info.room.t === "d";
       }
-      isDM = info.room.t === "d";
     } catch {
-      // Metadata may contain protected platform bodies. No guessing, logging
-      // those bodies or admission on failure; the webhook can be retried later.
+      // Metadata may contain protected platform bodies; never log them or
+      // infer a DM from webhook hints when verification fails.
+    }
+    // Metadata failure must not block an explicit mention (for example when
+    // ordinary channel traffic exhausts rooms.info's quota). Only verified
+    // metadata may enable DM-only admission; mentions use the non-DM path.
+    if (isDM === undefined && !message.isMention) {
       return { response: new Response("Room metadata unavailable", { status: 503 }) };
     }
     if (!chat || chat !== this.chat || generation !== this.generation) {
       return { response: new Response("Adapter unavailable", { status: 503 }) };
     }
-    const processing = this.inboundRoom.run({ roomId, isDM }, () =>
+    const processing = this.inboundRoom.run({ roomId, isDM: isDM ?? false }, () =>
       chat.processMessage(this, message.threadId, message, options),
     );
     return { response: new Response("ok", { status: 200 }), processing };

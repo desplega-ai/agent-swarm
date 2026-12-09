@@ -525,8 +525,13 @@ test("verified DM facts survive delayed identity resolution and overlapping same
   }
 });
 
-for (const replace of [false, true]) {
-  test(`metadata completing after ${replace ? "adapter replacement" : "shutdown"} cannot dispatch stale ingress`, async () => {
+for (const [replace, metadataOk] of [
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+] as const) {
+  test(`metadata ${metadataOk ? "success" : "failure"} completing after ${replace ? "adapter replacement" : "shutdown"} cannot dispatch stale ingress`, async () => {
     const original = globalThis.fetch;
     const oldAdapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
     let release!: () => void;
@@ -542,12 +547,13 @@ for (const replace of [false, true]) {
         if (new URL(String(input)).pathname !== "/api/v1/rooms.info") return original(input, init);
         entered();
         await held;
+        if (!metadataOk) return new Response("protected-stale-body", { status: 429 });
         return Response.json({ success: true, room: { _id: "room", t: "d" } });
       },
       original,
     );
     const before = harness.calls.length;
-    const root = `stale-metadata-${replace}`;
+    const root = `stale-metadata-${replace}-${metadataOk}`;
     const pending = postChatWebhook(
       "rocketchat",
       JSON.stringify(
@@ -677,7 +683,10 @@ test("room metadata has a deadline, no retry, and never exposes protected refusa
     original,
   );
   try {
-    expect((await postRocketChatUpdate(rocketChatUpdate("metadata-timeout"))).status).toBe(503);
+    expect(
+      (await postRocketChatUpdate(rocketChatUpdate("metadata-timeout", { text: "plain ask" })))
+        .status,
+    ).toBe(503);
     expect(attempts).toBe(1);
     expect(signal?.aborted).toBe(true);
     globalThis.fetch = original;
@@ -685,7 +694,9 @@ test("room metadata has a deadline, no retry, and never exposes protected refusa
       path === "/api/v1/rooms.info"
         ? new Response("protected-platform-body", { status: 401 })
         : undefined;
-    const response = await postRocketChatUpdate(rocketChatUpdate("protected-metadata"));
+    const response = await postRocketChatUpdate(
+      rocketChatUpdate("protected-metadata", { text: "plain ask" }),
+    );
     expect(response.status).toBe(503);
     expect(response.body).not.toContain("protected-platform-body");
     expect(debug.mock.calls.flat().join(" ")).not.toContain("protected-platform-body");
@@ -698,12 +709,114 @@ test("room metadata has a deadline, no retry, and never exposes protected refusa
   }
 });
 
-for (const failure of ["401", "500", "mismatch", "unknown", "refused", "malformed"] as const) {
-  test(`room metadata ${failure}: retryable refusal with no admission or fallback`, async () => {
+test("an explicit mention survives a metadata timeout without unverified DM admission", async () => {
+  const original = globalThis.fetch;
+  let attempts = 0;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (new URL(String(input)).pathname !== "/api/v1/rooms.info") return original(input, init);
+      attempts++;
+      const signal = init?.signal;
+      if (!signal) throw new Error("Metadata request has no deadline");
+      await new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      return Response.json({});
+    },
+    original,
+  );
+  try {
+    const response = await postRocketChatUpdate(
+      rocketChatUpdate("mention-metadata-timeout", { tmid: undefined }),
+    );
+    expect(response.status).toBe(200);
+    expect(attempts).toBe(1);
+    await flushChatBuffers();
+    expect(await tasks("mention-metadata-timeout")).toHaveLength(1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("an explicit mention still replies in its thread after ten ordinary messages exhaust the metadata quota", async () => {
+  let lookups = 0;
+  const before = harness.calls.length;
+  harness.respond = (path) => {
+    if (path !== "/api/v1/rooms.info") return;
+    lookups++;
+    return lookups <= 10
+      ? Response.json({ success: true, room: { _id: "room", t: "c" } })
+      : new Response("protected-quota-body", { status: 429 });
+  };
+  try {
+    for (let index = 0; index < 10; index++) {
+      expect(
+        (
+          await postRocketChatUpdate(
+            rocketChatUpdate(`quota-plain-${index}`, {
+              tmid: undefined,
+              text: "ordinary channel chatter",
+            }),
+          )
+        ).status,
+      ).toBe(200);
+    }
+    expect(lookups).toBe(10);
+    const response = await postRocketChatUpdate(
+      rocketChatUpdate("quota-mention", { tmid: undefined }),
+    );
+    expect(response.status).toBe(200);
+    expect(response.body).not.toContain("protected-quota-body");
+    expect(lookups).toBe(11);
+    expect(
+      (
+        await postRocketChatUpdate(
+          rocketChatUpdate("quota-unverified-dm", {
+            tmid: undefined,
+            text: "plain DM ask",
+            channel_name: "direct",
+            room_type: "d",
+          }),
+        )
+      ).status,
+    ).toBe(503);
+    await flushChatBuffers();
+    for (let index = 0; index < 10; index++) {
+      expect(await tasks(`quota-plain-${index}`)).toEqual([]);
+    }
+    expect(await tasks("quota-unverified-dm")).toEqual([]);
+    const [task] = await tasks("quota-mention");
+    expect(task).toBeDefined();
+    await completeTask(task!.id, "Quota-safe result");
+    await processPendingChatRelays();
+    const posts = harness.calls
+      .slice(before)
+      .filter((call) => call.path === "/api/v1/chat.postMessage");
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body).toMatchObject({ roomId: "room", tmid: "quota-mention" });
+    expect(String(posts[0]!.body.text)).toContain("Quota-safe result");
+  } finally {
+    harness.respond = undefined;
+  }
+});
+
+for (const { failure, mentioned } of (
+  ["401", "429", "500", "mismatch", "unknown", "refused", "malformed"] as const
+).flatMap((failure) => [false, true].map((mentioned) => ({ failure, mentioned })))) {
+  test(`room metadata ${failure}: ${mentioned ? "explicit mention survives" : "plain message is refused"} without DM fallback`, async () => {
     const before = harness.calls.length;
+    const root = `metadata-${failure}-${mentioned}`;
+    const adapter = getChatInstance("rocketchat")!.getAdapter("rocketchat");
+    const dmFacts: boolean[] = [];
+    const originalIsDM = adapter.isDM!.bind(adapter);
+    const isDM = spyOn(adapter, "isDM").mockImplementation((threadId) => {
+      const fact = originalIsDM(threadId);
+      dmFacts.push(fact);
+      return fact;
+    });
     harness.respond = (path) => {
       if (path !== "/api/v1/rooms.info") return;
-      if (failure === "401" || failure === "500")
+      if (failure === "401" || failure === "429" || failure === "500")
         return Response.json({}, { status: Number(failure) });
       if (failure === "malformed") return new Response("not JSON");
       return Response.json({
@@ -716,14 +829,30 @@ for (const failure of ["401", "500", "mismatch", "unknown", "refused", "malforme
     };
     try {
       const response = await postRocketChatUpdate(
-        rocketChatUpdate(`metadata-${failure}`, { tmid: undefined }),
+        rocketChatUpdate(root, {
+          tmid: undefined,
+          text: mentioned ? "@swarm help" : "plain ask",
+          channel_name: "direct",
+          room_type: "d",
+        }),
       );
-      expect(response.status).toBe(503);
+      expect(response.status).toBe(mentioned ? 200 : 503);
       await flushChatBuffers();
-      expect(await tasks(`metadata-${failure}`)).toEqual([]);
-      expect(harness.calls).toHaveLength(before);
+      expect(await tasks(root)).toHaveLength(mentioned ? 1 : 0);
+      if (mentioned) {
+        expect(reactions(root)).toHaveLength(1);
+        expect(dmFacts.length).toBeGreaterThan(0);
+        expect(dmFacts.every((fact) => fact === false)).toBe(true);
+        expect(
+          harness.calls.slice(before).every((call) => call.path === "/api/v1/chat.react"),
+        ).toBe(true);
+      } else {
+        expect(dmFacts).toEqual([]);
+        expect(harness.calls).toHaveLength(before);
+      }
     } finally {
       harness.respond = undefined;
+      isDM.mockRestore();
     }
   });
 }
