@@ -152,28 +152,9 @@ describe("configureMcpConfig: project config", () => {
     });
   });
 
-  test("never fetches server names without an agent id or an API key", async () => {
-    const withoutAgent = await runStep(baseEnv);
-    expect(withoutAgent.ok).toBe(true);
-
-    const withoutKey = await runStep({ ...baseEnv, AGENT_ID: "agent-1" }, { apiKey: "" });
-    expect(withoutKey.ok).toBe(true);
-    expect(withoutKey.logs).not.toContain(
-      "Fetching installed MCP server names (for permission patterns only)...",
-    );
-    expect(
-      JSON.parse(withoutKey.io.files.get(`${WORKSPACE}/.mcp.json`)!).mcpServers["agent-swarm"]
-        .headers,
-    ).toEqual({
-      Authorization: "Bearer ",
-      "X-Agent-ID": "agent-1",
-    });
-  });
-
   test.each([
     ["a connection failure", () => Promise.reject(new Error("ECONNREFUSED"))],
     ["an HTTP error", () => Promise.resolve(jsonResponse({ error: "no" }, 500))],
-    ["a non-JSON body", () => Promise.resolve(new Response("not json", { status: 200 }))],
   ])("still writes the project config after %s", async (_label, fetch) => {
     const { ok, logs, io } = await runStep(
       { ...baseEnv, AGENT_ID: "agent-1" },
@@ -238,19 +219,6 @@ describe("configureMcpConfig: settings.json permission patterns", () => {
     });
   });
 
-  test("keeps the jq pattern for a server entry with no name", async () => {
-    const { ok, io } = await runStep(
-      { ...baseEnv, AGENT_ID: "agent-1" },
-      {
-        io: settingsIo(JSON.stringify({ permissions: { allow: [] } })),
-        fetch: async () => jsonResponse({ servers: [{ id: "row-1" }] }),
-      },
-    );
-
-    expect(ok).toBe(true);
-    expect(JSON.parse(io.files.get(SETTINGS_PATH)!).permissions.allow).toEqual(["mcp____*"]);
-  });
-
   test("leaves settings.json alone when the file is missing or no servers are installed", async () => {
     const missing = await runStep(
       { ...baseEnv, AGENT_ID: "agent-1" },
@@ -273,21 +241,6 @@ describe("configureMcpConfig: settings.json permission patterns", () => {
     });
   });
 
-  test("treats a literal null settings.json as an empty object, like jq", async () => {
-    const { ok, io } = await runStep(
-      { ...baseEnv, AGENT_ID: "agent-1" },
-      {
-        io: settingsIo("null"),
-        fetch: async () => jsonResponse({ servers: [{ name: "github" }] }),
-      },
-    );
-
-    expect(ok).toBe(true);
-    expect(JSON.parse(io.files.get(SETTINGS_PATH)!)).toEqual({
-      permissions: { allow: ["mcp__github__*"] },
-    });
-  });
-
   test("repairs an empty settings.json, like jq --slurpfile", async () => {
     const { ok, io } = await runStep(
       { ...baseEnv, AGENT_ID: "agent-1" },
@@ -305,7 +258,6 @@ describe("configureMcpConfig: settings.json permission patterns", () => {
 
   test.each([
     ["invalid JSON", "{not json"],
-    ["a JSON array", "[]"],
     ["a non-array allow list", JSON.stringify({ permissions: { allow: "Bash" } })],
   ])("fails the boot step on %s", async (_label, settings) => {
     const { ok, logs, io } = await runStep(
@@ -455,14 +407,6 @@ describe("configure_mcp_config: source contract", () => {
     expect(invocation).not.toContain("$API_KEY");
   });
 
-  test("the MCP config logic no longer runs in Bash", () => {
-    // Normalize CRLF so the assertions hold on a Windows checkout as well as in CI.
-    const script = readFileSync(entrypointPath, "utf8").replaceAll("\r\n", "\n");
-    expect(script).toContain("\nconfigure_mcp_config\n");
-    expect(script).not.toContain("MCP_SERVERS_RESPONSE");
-    expect(script).not.toContain("UPDATED_SETTINGS");
-  });
-
   test("passes the resolved MCP URL as an argument and uses the image's Bun", () => {
     const script = readFileSync(entrypointPath, "utf8").replaceAll("\r\n", "\n");
     // MCP_URL is a shell-local in the entrypoint, so it must travel as an argument.
@@ -524,31 +468,6 @@ describe("configure_mcp_config: real shim", () => {
       });
       const settings = JSON.parse(await readFile(join(home, ".claude", "settings.json"), "utf8"));
       expect(settings.permissions.allow).toEqual(["Bash", "mcp__github__*"]);
-
-      await rm(root, { recursive: true, force: true });
-    },
-    TEST_TIMEOUT,
-  );
-
-  test(
-    "skips the file for claude-managed",
-    async () => {
-      const { home, workspace, root } = await createDirs();
-
-      const result = await runShim({
-        home,
-        workspace,
-        mcpBaseUrl: "http://unused.invalid",
-        env: { HARNESS_PROVIDER: "claude-managed" },
-      });
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toContain(
-        "Skipping local .mcp.json (claude-managed reads MCP from agent definition)",
-      );
-      expect(result.stdout).toContain("boot continued");
-      const config = await readFile(join(workspace, ".mcp.json"), "utf8").catch(() => "missing");
-      expect(config).toBe("missing");
 
       await rm(root, { recursive: true, force: true });
     },

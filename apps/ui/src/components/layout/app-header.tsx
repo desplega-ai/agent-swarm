@@ -8,7 +8,6 @@ import { ImprovementHeaderButton } from "@/components/improvements/improvement-h
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { SetupPill } from "@/components/onboarding/setup-pill";
 import { useOpenCommandMenu } from "@/components/shared/command-menu";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -128,30 +127,29 @@ function DesktopHeader() {
   // fall back to `/health`'s. `null` here means "still loading", not "ok".
   const connectionErrorMessage = statusError?.message || healthError?.message || null;
 
-  // Aggregate health (components/layout/health-badge.tsx), with dev mode
-  // folded in. `/status` 404 (older API) → the binary /health probe.
+  // Aggregate health (components/layout/health-badge.tsx), seated inside the
+  // right-hand utility group so there is no loose floating dot next to DEV.
+  // `/status` 404 (older API) falls back to the binary /health probe.
   const healthEl = status ? (
-    <HealthBadge status={status} devMode={devMode} compact />
+    <HealthBadge status={status} compact className="size-7 justify-center px-0" />
   ) : (
     <Tooltip>
       <TooltipTrigger asChild>
-        <div className="flex cursor-default items-center gap-2 text-xs text-muted-foreground">
-          <div
+        <output
+          className="flex size-7 cursor-default items-center justify-center rounded-md text-muted-foreground"
+          aria-label={isHealthy ? "Swarm health: API online" : "Swarm health: Disconnected"}
+        >
+          <span
             className={cn(
               "size-2 rounded-full",
               isHealthy ? "bg-status-success" : "bg-status-error",
             )}
           />
-          {devMode ? (
-            <Badge variant="outline" size="tag" title="Dev mode: UI version checks are bypassed">
-              Dev
-            </Badge>
-          ) : null}
-        </div>
+        </output>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-xs text-balance">
         {isHealthy
-          ? "Connected"
+          ? "API online"
           : connectionErrorMessage
             ? `Connection failed: ${connectionErrorMessage}${activeConnection ? ` (${activeConnection.apiUrl})` : ""}`
             : "Connecting…"}
@@ -159,11 +157,25 @@ function DesktopHeader() {
     </Tooltip>
   );
 
+  const devBadge = devMode ? (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className="inline-flex h-8 shrink-0 cursor-default items-center rounded-lg border border-border bg-card px-2.5 font-mono text-[11px] font-medium uppercase tracking-wide text-muted-foreground shadow-xs"
+          title="Dev mode: UI version checks are bypassed"
+        >
+          Dev
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">Dev mode: UI version checks are bypassed</TooltipContent>
+    </Tooltip>
+  ) : null;
+
   const icons = (
     <>
-      <ImprovementHeaderButton />
-      <NotificationBell />
-      <ContextPanelToggle />
+      <ImprovementHeaderButton className="size-7" />
+      <NotificationBell className="size-7 [&_[data-slot=badge]]:-top-0.5 [&_[data-slot=badge]]:-right-0.5" />
+      <ContextPanelToggle className="size-7" />
       <GitHubLink />
       <ThemeToggle />
     </>
@@ -211,8 +223,10 @@ function DesktopHeader() {
       <div className="flex items-center justify-end gap-2">
         <WrappedHeaderButton />
         <SetupPill />
-        {healthEl}
-        <div className="flex items-center gap-0.5 rounded-lg border border-border bg-card p-0.5 shadow-xs">
+        {devBadge}
+        <div className="flex h-8 items-center gap-0.5 rounded-lg border border-border bg-card p-px shadow-xs">
+          {healthEl}
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border-subtle" />
           {icons}
         </div>
       </div>
@@ -229,7 +243,7 @@ function GitHubLink() {
           asChild
           variant="ghost"
           size="icon"
-          className="size-8 max-sm:hidden"
+          className="size-7 max-sm:hidden"
           aria-label="Open agent-swarm on GitHub"
         >
           <a
@@ -257,7 +271,7 @@ function ThemeToggle() {
           variant="ghost"
           size="icon"
           onClick={toggleTheme}
-          className="size-8"
+          className="size-7"
           aria-label={label}
         >
           {/* Animated icons (lucide-animated): rays fade in / moon tilts on hover. */}

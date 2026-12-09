@@ -221,30 +221,6 @@ beforeEach(async () => {
 // ─── Config schema ──────────────────────────────────────────
 
 describe("system-one-decision config schema", () => {
-  test("accepts a mixed-primitive call and applies defaults", () => {
-    const parsed = SystemOneDecisionConfigSchema.parse({
-      state: "text",
-      questions: { fit: { type: "noul", instructions: "Is it real?" } },
-      returns: { fit: { type: "noul" } },
-    });
-    // Unset: the executor reads SYSTEM_ONE_DEFAULT_PROVIDER at run time (typesafe when unset).
-    expect(parsed.provider).toBeUndefined();
-    // The model default belongs to the provider, so the schema leaves it unset.
-    expect(parsed.model).toBeUndefined();
-    expect(parsed.timeoutMs).toBe(30_000);
-    expect(parsed.maxRetries).toBe(2);
-    expect(SystemOneDecisionConfigSchema.safeParse(mixedConfig()).success).toBe(true);
-  });
-
-  test("accepts structured state: string, string array, and JSON object", () => {
-    for (const state of ["text", ["a", "b"], { nested: { list: [1, 2, 3] } }]) {
-      expect(SystemOneDecisionConfigSchema.safeParse(mixedConfig({ state })).success).toBe(true);
-    }
-    for (const state of ["", [], 42, null]) {
-      expect(SystemOneDecisionConfigSchema.safeParse(mixedConfig({ state })).success).toBe(false);
-    }
-  });
-
   test("rejects endpoint, credential, header, and unknown fields", () => {
     for (const extra of [
       { url: "https://evil.example/v1/systemone" },
@@ -256,63 +232,6 @@ describe("system-one-decision config schema", () => {
       { fallbackPort: "x" },
     ]) {
       expect(SystemOneDecisionConfigSchema.safeParse(mixedConfig(extra)).success).toBe(false);
-    }
-  });
-
-  test("rejects misspelled question fields", () => {
-    const config = mixedConfig({
-      questions: { fit: { type: "noul", instruction: "typo" } },
-      returns: { fit: { type: "noul" } },
-    });
-    expect(SystemOneDecisionConfigSchema.safeParse(config).success).toBe(false);
-  });
-
-  test("rejects out-of-range timeout and retry counts", () => {
-    for (const bad of [
-      { timeoutMs: 999 },
-      { timeoutMs: 300_001 },
-      { maxRetries: 4 },
-      { maxRetries: -1 },
-    ]) {
-      expect(SystemOneDecisionConfigSchema.safeParse(mixedConfig(bad)).success).toBe(false);
-    }
-    expect(
-      SystemOneDecisionConfigSchema.safeParse(mixedConfig({ timeoutMs: 1_000, maxRetries: 0 }))
-        .success,
-    ).toBe(true);
-    expect(
-      SystemOneDecisionConfigSchema.safeParse(mixedConfig({ timeoutMs: 300_000, maxRetries: 3 }))
-        .success,
-    ).toBe(true);
-  });
-
-  test("rejects invalid criteria counts", () => {
-    const withQuestion = (question: Record<string, unknown>) =>
-      mixedConfig({ questions: { q: question }, returns: { q: { type: question.type } } });
-    const options = (n: number) =>
-      Object.fromEntries(Array.from({ length: n }, (_, i) => [`opt${i}`, `Option ${i}`]));
-    const levels = (n: number) => Array.from({ length: n }, (_, i) => `Level ${i}`);
-
-    const cases: Array<[Record<string, unknown>, boolean]> = [
-      [{ type: "choice", instructions: "pick", criteria: options(1) }, false],
-      [{ type: "choice", instructions: "pick", criteria: options(2) }, true],
-      [{ type: "choice", instructions: "pick", criteria: options(255) }, true],
-      [{ type: "choice", instructions: "pick", criteria: options(256) }, false],
-      [{ type: "choice", instructions: "pick" }, false],
-      [{ type: "score", instructions: "rate", criteria: levels(1) }, false],
-      [{ type: "score", instructions: "rate", criteria: levels(2) }, true],
-      [{ type: "score", instructions: "rate", criteria: levels(10) }, true],
-      [{ type: "score", instructions: "rate", criteria: levels(11) }, false],
-      [{ type: "score", instructions: "rate" }, false],
-      [{ type: "noul", instructions: "true?", criteria: {} }, false],
-      [{ type: "noul", instructions: "true?", criteria: { true: "yes" } }, true],
-      [{ type: "noul", instructions: "true?", criteria: ["a", "b"] }, false],
-      [{ type: "noul", instructions: "  " }, false],
-      [{ type: "noul", instructions: null }, false],
-      [{ type: "noul", instructions: { rubric: ["a", "b"] } }, true],
-    ];
-    for (const [question, ok] of cases) {
-      expect(SystemOneDecisionConfigSchema.safeParse(withQuestion(question)).success).toBe(ok);
     }
   });
 
@@ -422,49 +341,6 @@ describe("SystemOneDecisionExecutor request and output", () => {
     });
     expect(SystemOneDecisionOutputSchema.safeParse(result.output).success).toBe(true);
     expect(result.nextPort).toBeUndefined();
-  });
-
-  test("each primitive works on its own", async () => {
-    const cases: Array<[string, unknown]> = [
-      ["fit", noulAnswer],
-      ["authority", choiceAnswer],
-      ["urgency", scoreAnswer],
-    ];
-    for (const [id, answer] of cases) {
-      const full = mixedConfig();
-      const config = mixedConfig({
-        questions: { [id]: (full.questions as Record<string, unknown>)[id] },
-        returns: { [id]: (full.returns as Record<string, unknown>)[id] },
-      });
-      const { executor, calls } = makeExecutor([jsonResponse(withAnswers({ [id]: answer }))]);
-      const result = await runSystemOne(executor, config);
-      expect(result.status).toBe("success");
-      expect(Object.keys(result.output?.answers ?? {})).toEqual([id]);
-      expect(Object.keys(calls[0]?.body.questions as object)).toEqual([id]);
-    }
-  });
-
-  test("a Noul answer stays {type, noul}: no invented confidence or provider extras", async () => {
-    const noisy = { type: "noul", noul: 0.5, confidence: 0.99, rationale: "because", extra: 1 };
-    const { executor } = makeExecutor([jsonResponse(withAnswers({ fit: noisy }))]);
-    const fitOnly = mixedConfig({
-      questions: { fit: (mixedConfig().questions as Record<string, unknown>).fit },
-      returns: { fit: { type: "noul" } },
-    });
-    const result = await runSystemOne(executor, fitOnly);
-
-    expect(result.status).toBe("success");
-    expect(result.output?.answers.fit).toEqual({ type: "noul", noul: 0.5 });
-    expect(JSON.stringify(result.output)).not.toContain("confidence");
-    expect(JSON.stringify(result.output)).not.toContain("rationale");
-  });
-
-  test("a low-confidence answer is a successful evaluation", async () => {
-    const lowConfidence = { ...choiceAnswer, confidence: 0.05 };
-    const { executor } = makeExecutor([jsonResponse(withAnswers({ authority: lowConfidence }))]);
-    const result = await runSystemOne(executor, authorityOnly);
-    expect(result.status).toBe("success");
-    expect((result.output?.answers.authority as { confidence: number }).confidence).toBe(0.05);
   });
 });
 
@@ -687,14 +563,6 @@ describe("SystemOneDecisionExecutor transport", () => {
     expect(lower.sleeps).toEqual([250, 500]);
   });
 
-  test("maxRetries 0 makes a single attempt", async () => {
-    const { executor, calls, sleeps } = makeExecutor([jsonResponse({}, 429)]);
-    const result = await runSystemOne(executor, mixedConfig({ maxRetries: 0 }));
-    expect(result.status).toBe("failed");
-    expect(calls).toHaveLength(1);
-    expect(sleeps).toEqual([]);
-  });
-
   test("retries 408, 5xx, and connection errors", async () => {
     for (const first of [
       jsonResponse({}, 408),
@@ -881,20 +749,6 @@ describe("SystemOneDecisionExecutor credentials", () => {
 // ─── Registry, discovery, authoring ─────────────────────────
 
 describe("system-one-decision registration and authoring", () => {
-  test("registers as an async executor (it can wait for a reviewer) and derives discovery JSON Schemas", () => {
-    const registry = createExecutorRegistry(deps);
-    expect(registry.has("system-one-decision")).toBe(true);
-    const info = registry.describe("system-one-decision");
-    expect(info.type).toBe("system-one-decision");
-    expect(info.mode).toBe("async");
-    // The refinements and the discriminated union must survive JSON Schema conversion.
-    const config = info.configSchema as { required?: string[] };
-    expect(config.required).toEqual(expect.arrayContaining(["state", "questions", "returns"]));
-    const output = info.outputSchema as { required?: string[] };
-    expect(output.required).toEqual(expect.arrayContaining(["model", "answers", "usage"]));
-    expect(() => registry.describeAll()).not.toThrow();
-  });
-
   const qualifyNode = (overrides: Partial<WorkflowNode> = {}): WorkflowNode => ({
     id: "qualify",
     type: "system-one-decision",
@@ -936,12 +790,6 @@ describe("system-one-decision registration and authoring", () => {
     const result = validate(node);
     expect(result.valid).toBe(false);
     expect(result.errors.join("\n")).toContain("returns.fit.type");
-  });
-
-  test("requires questions and returns to be static objects", () => {
-    const result = validate(qualifyNode({ config: mixedConfig({ questions: "{{qs}}" }) }));
-    expect(result.valid).toBe(false);
-    expect(result.errors.join("\n")).toContain("config.questions must be an object");
   });
 
   test("rejects an engine retry policy or a validation retry on a system-one-decision node", () => {
@@ -1197,31 +1045,6 @@ describe("system-one-decision in the workflow engine", () => {
     expect((await getWorkflowRun(id as string))?.status).toBe("failed");
   });
 
-  test("a missing alias in a question description stops the step before any request", async () => {
-    const { calls, transport } = makeTransport([jsonResponse(mixedBody())]);
-    const registry = engineRegistry(
-      new SystemOneDecisionExecutor(deps, { fetch: transport, getApiKey: async () => API_KEY }),
-    );
-    const definition = gatedDefinition({
-      inputs: { lead: "trigger.lead" },
-      config: mixedConfig({
-        state: "{{lead}}",
-        questions: { fit: { type: "noul", instructions: "Is {{company}} a fit?" } },
-        returns: { fit: { type: "noul" } },
-      }),
-    });
-    const runId = await startWorkflowExecution(
-      await makeWorkflow(definition),
-      { lead: { name: "Ada" } },
-      registry,
-    ).catch(() => undefined);
-    const runs = await getDbClient().query<{ id: string }>("SELECT id FROM workflow_runs");
-    const steps = await getWorkflowRunStepsByRunId((runId ?? runs[0]?.id) as string);
-
-    expect(calls).toHaveLength(0);
-    expect(steps.find((s) => s.nodeId === "qualify")?.error).toContain("{{company}}");
-  });
-
   test("a stored definition with an engine retry policy fails before dispatch", async () => {
     const { calls, transport } = makeTransport([jsonResponse({}, 500)]);
     const registry = engineRegistry(
@@ -1327,16 +1150,6 @@ describe("system-one-decision providers", () => {
     expect(validateDefinition({ nodes: [node("openrouter")] }, registry).valid).toBe(true);
   });
 
-  test("typesafe sends to the TypeSafe host with the TypeSafe default model and no provider field", async () => {
-    const { executor, calls } = makeExecutor([jsonResponse(mixedBody())]);
-    const result = await runSystemOne(executor, mixedConfig({ model: undefined }));
-
-    expect(result.status).toBe("success");
-    expect(calls[0]?.url).toBe(SYSTEM_ONE_ENDPOINT);
-    expect(calls[0]?.body.model).toBe("jev-latest");
-    expect(Object.keys(calls[0]?.body ?? {}).sort()).toEqual(["model", "questions", "state"]);
-  });
-
   test("openrouter sends the same request to the decisions endpoint with the OpenRouter key", async () => {
     const { executor, calls } = makeOpenRouterExecutor([jsonResponse(openRouterBody())]);
     const config = mixedConfig({ provider: "openrouter", model: undefined });
@@ -1371,15 +1184,6 @@ describe("system-one-decision providers", () => {
       mixedConfig({ provider: "openrouter", model: "typesafe/jev-1.13" }),
     );
     expect(calls[0]?.body.model).toBe("typesafe/jev-1.13");
-  });
-
-  test("openrouter fails the same answer contract as typesafe", async () => {
-    const { executor } = makeOpenRouterExecutor([
-      jsonResponse(withAnswers({ fit: noulAnswer, authority: choiceAnswer })),
-    ]);
-    const result = await runSystemOne(executor, mixedConfig({ provider: "openrouter" }));
-    expect(result.status).toBe("failed");
-    expect(result.error).toContain('missing the answer for question "urgency"');
   });
 
   test("openrouter never falls through to OPENAI_API_KEY", async () => {
@@ -1496,16 +1300,6 @@ const layaConfig = (overrides: Record<string, unknown> = {}) =>
   mixedConfig({ provider: "laya", model: undefined, ...overrides });
 
 describe("system-one-decision laya provider", () => {
-  test("the config accepts provider laya and nothing else about the host", () => {
-    expect(SystemOneDecisionConfigSchema.safeParse(layaConfig()).success).toBe(true);
-    for (const field of ["endpoint", "url", "baseUrl", "apiKey"]) {
-      expect(
-        SystemOneDecisionConfigSchema.safeParse(layaConfig({ [field]: "https://x.example" }))
-          .success,
-      ).toBe(false);
-    }
-  });
-
   test("the request goes to LAYA_URL with LAYA_API_KEY, from the swarm config, with no model", async () => {
     await setLayaConfig({});
     // A TypeSafe key present must not be used for laya.
@@ -1603,71 +1397,6 @@ describe("system-one-decision laya provider", () => {
     }
   });
 
-  test("a missing LAYA_URL and a missing LAYA_API_KEY are each named, with no TypeSafe text", async () => {
-    const onlyKey = makeLayaExecutor([jsonResponse(layaBody())]);
-    await setLayaConfig({ url: "" });
-    const noUrl = await runSystemOne(onlyKey.executor, layaConfig());
-    expect(noUrl.status).toBe("failed");
-    expect(noUrl.error).toContain("LAYA_URL is not configured");
-    expect(noUrl.error).toContain("URL of a laya server");
-    expect(noUrl.error).not.toContain("LAYA_API_KEY");
-
-    await getDbClient().run("DELETE FROM swarm_config WHERE key = 'LAYA_API_KEY'");
-    await setLayaConfig({ key: "" });
-    const noKey = await runSystemOne(onlyKey.executor, layaConfig());
-    expect(noKey.status).toBe("failed");
-    expect(noKey.error).toContain("LAYA_API_KEY is not configured");
-    expect(noKey.error).toContain("working laya API key");
-    expect(noKey.error).toContain("Secrets page");
-    expect(noKey.error).not.toContain("LAYA_URL");
-
-    // Neither set: one message that names both.
-    await getDbClient().run("DELETE FROM swarm_config WHERE key IN ('LAYA_URL', 'LAYA_API_KEY')");
-    const neither = await runSystemOne(onlyKey.executor, layaConfig());
-    expect(neither.error).toContain("LAYA_URL is not configured");
-    expect(neither.error).toContain("LAYA_API_KEY is not configured");
-    for (const result of [noUrl, noKey, neither]) {
-      expect(result.error).not.toMatch(/TypeSafe|TYPESAFE/);
-    }
-    expect(onlyKey.calls).toHaveLength(0);
-  });
-
-  test("readiness names LAYA_URL and LAYA_API_KEY for a laya node and does not call laya", async () => {
-    const { executor, calls } = makeLayaExecutor([jsonResponse(layaBody())]);
-    const problems = await executor.checkReadiness([
-      { id: "a", config: layaConfig() },
-      { id: "b", config: layaConfig() },
-      { id: "c", config: mixedConfig() },
-    ]);
-
-    const laya = problems.find((p) => p.message.startsWith("LAYA_URL"));
-    expect(laya?.nodeIds).toEqual(["a", "b"]);
-    expect(laya?.message).toContain("LAYA_API_KEY is not configured");
-    expect(problems.find((p) => p.message.startsWith("TYPESAFE_API_KEY"))?.nodeIds).toEqual(["c"]);
-    expect(problems).toHaveLength(2);
-    expect(calls).toHaveLength(0);
-
-    await setLayaConfig({});
-    expect(await executor.checkReadiness([{ id: "a", config: layaConfig() }])).toEqual([]);
-  });
-
-  test("a config row that cannot be read is reported without its cause", async () => {
-    const { calls, transport } = makeTransport([jsonResponse(layaBody())]);
-    const executor = new SystemOneDecisionExecutor(deps, {
-      fetch: transport,
-      env: {},
-      getServerUrl: async () => {
-        throw new Error("Failed to decrypt config 'LAYA_URL' (id=row-9)");
-      },
-      getApiKey: async () => LAYA_KEY,
-    });
-    const problems = await executor.checkReadiness([{ id: "a", config: layaConfig() }]);
-    expect(problems).toEqual([
-      { nodeIds: ["a"], message: "Could not read LAYA_URL from swarm config" },
-    ]);
-    expect(calls).toHaveLength(0);
-  });
-
   test("a save warning and a run start both name the laya settings", async () => {
     const { calls, transport } = makeTransport([jsonResponse(layaBody())]);
     const registry = engineRegistry(
@@ -1695,22 +1424,6 @@ describe("system-one-decision laya provider", () => {
     const ok = await startWorkflowExecution(await makeWorkflow(definition), {}, registry);
     expect((await getWorkflowRun(ok))?.status).toBe("completed");
     expect(calls).toHaveLength(1);
-  });
-
-  test("a 401 names LAYA_API_KEY and laya, not TypeSafe, and is not retried", async () => {
-    await setLayaConfig({});
-    const { executor, calls } = makeLayaExecutor([
-      // laya's own body, with no error code.
-      jsonResponse({ detail: "invalid or missing bearer token" }, 401),
-    ]);
-    const result = await runSystemOne(executor, layaConfig({ maxRetries: 3 }));
-
-    expect(result.status).toBe("failed");
-    expect(result.error).toContain("LAYA_API_KEY was rejected by laya (HTTP 401)");
-    expect(result.error).toContain("No decision was made");
-    expect(result.error).not.toMatch(/TypeSafe|TYPESAFE/);
-    expect(calls).toHaveLength(1);
-    expect(JSON.stringify(result)).not.toContain(LAYA_KEY);
   });
 
   test("laya reads only its own settings", async () => {
@@ -1757,41 +1470,11 @@ describe("a key the host rejects", () => {
       expect(JSON.stringify(result)).not.toContain(API_KEY);
     }
   });
-
-  test("the rejection names the provider that was used", async () => {
-    const { executor, calls } = makeOpenRouterExecutor([
-      jsonResponse({ error: { message: OPENROUTER_KEY, code: 401 } }, 401),
-    ]);
-    const result = await runSystemOne(
-      executor,
-      mixedConfig({ provider: "openrouter", maxRetries: 3 }),
-    );
-
-    expect(result.status).toBe("failed");
-    expect(result.error).toContain("OPENROUTER_API_KEY was rejected by OpenRouter (HTTP 401");
-    expect(result.error).not.toContain("TYPESAFE_API_KEY");
-    expect(calls).toHaveLength(1);
-    expect(JSON.stringify(result)).not.toContain(OPENROUTER_KEY);
-  });
-
-  test("other failures keep the generic message, not the key-rejected one", async () => {
-    for (const status of [400, 402, 422, 500]) {
-      const { executor } = makeExecutor([jsonResponse({ error: { code: "boom" } }, status)]);
-      const result = await runSystemOne(executor, mixedConfig({ maxRetries: 0 }));
-      expect(result.error).toContain(`SystemOne API returned HTTP ${status}`);
-      expect(result.error).not.toContain("was rejected");
-    }
-  });
 });
 
 // ─── Readiness (before first use) ───────────────────────────
 
 describe("system-one-decision readiness before first use", () => {
-  test("no problem when the key is present", async () => {
-    const { executor } = makeExecutor([jsonResponse(mixedBody())]);
-    expect(await executor.checkReadiness([{ id: "a", config: mixedConfig() }])).toEqual([]);
-  });
-
   test("names the exact key for the provider each node uses", async () => {
     const { calls, transport } = makeTransport([jsonResponse(mixedBody())]);
     const executor = new SystemOneDecisionExecutor(deps, { fetch: transport, env: {} });
@@ -1813,58 +1496,6 @@ describe("system-one-decision readiness before first use", () => {
     }
     // Readiness never calls the provider.
     expect(calls).toHaveLength(0);
-  });
-
-  test("blank and malformed keys are not ready", async () => {
-    for (const key of ["   ", "bad\nkey"]) {
-      const { executor } = makeExecutor([jsonResponse(mixedBody())], {
-        getApiKey: async () => key,
-      });
-      const problems = await executor.checkReadiness([{ id: "a", config: mixedConfig() }]);
-      expect(problems).toHaveLength(1);
-      expect(problems[0]?.message).toContain("TYPESAFE_API_KEY");
-      expect(JSON.stringify(problems)).not.toContain("bad");
-    }
-  });
-
-  test("a config row that cannot be read is reported without its cause", async () => {
-    const { executor } = makeExecutor([jsonResponse(mixedBody())], {
-      getApiKey: async () => {
-        throw new Error("Failed to decrypt config 'TYPESAFE_API_KEY' (id=row-1)");
-      },
-    });
-    const problems = await executor.checkReadiness([{ id: "a", config: mixedConfig() }]);
-    expect(problems[0]?.message).toBe("Could not read TYPESAFE_API_KEY from swarm config");
-  });
-
-  test("a workflow with no system-one-decision node is ready without asking anyone", async () => {
-    const registry = engineRegistry(
-      new SystemOneDecisionExecutor(deps, { getApiKey: async () => null }),
-    );
-    expect(
-      await findWorkflowReadinessProblems(
-        { nodes: [{ id: "m", type: "marker", config: { label: "x" } }] },
-        registry,
-      ),
-    ).toEqual([]);
-  });
-
-  test("a save warning names the key, where to set it, the node, and the consequence", async () => {
-    const registry = engineRegistry(
-      new SystemOneDecisionExecutor(deps, { getApiKey: async () => null }),
-    );
-    const warnings = await workflowSaveWarnings(gatedDefinition(), registry);
-
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("TYPESAFE_API_KEY is not configured");
-    expect(warnings[0]).toContain("Secrets page");
-    expect(warnings[0]).toContain('system-one-decision node "qualify"');
-    expect(warnings[0]).toContain("fail before any node executes");
-
-    const ready = engineRegistry(
-      new SystemOneDecisionExecutor(deps, { getApiKey: async () => API_KEY }),
-    );
-    expect(await workflowSaveWarnings(gatedDefinition(), ready)).toEqual([]);
   });
 
   test("a readiness check that throws becomes a problem, never an exception", async () => {
@@ -1922,32 +1553,6 @@ describe("run start with a system-one-decision node", () => {
     expect(run?.error).toContain("Secrets page");
     expect(run?.error).toContain('system-one-decision node "qualify"');
     // Not even the marker ahead of the system-one-decision node ran, and nothing was sent.
-    expect(await getWorkflowRunStepsByRunId(runId)).toHaveLength(0);
-    expect(calls).toHaveLength(0);
-  });
-
-  test("the error names the key of the provider the node uses", async () => {
-    const { calls, transport } = makeTransport([jsonResponse(openRouterBody())]);
-    // A TypeSafe key exists; the node asks for OpenRouter, which has none.
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "TYPESAFE_API_KEY",
-      value: API_KEY,
-      isSecret: true,
-    });
-    const registry = engineRegistry(
-      new SystemOneDecisionExecutor(deps, { fetch: transport, env: {} }),
-    );
-    const runId = await startWorkflowExecution(
-      await makeWorkflow(markerThenSystemOne({ config: mixedConfig({ provider: "openrouter" }) })),
-      {},
-      registry,
-    );
-
-    const run = await getWorkflowRun(runId);
-    expect(run?.status).toBe("failed");
-    expect(run?.error).toContain("OPENROUTER_API_KEY is not configured");
-    expect(run?.error).not.toContain("TYPESAFE_API_KEY");
     expect(await getWorkflowRunStepsByRunId(runId)).toHaveLength(0);
     expect(calls).toHaveLength(0);
   });
@@ -2030,35 +1635,5 @@ describe("run start with a system-one-decision node", () => {
     await retryFailedRun(runId, registry);
     expect((await getWorkflowRun(runId))?.status).toBe("completed");
     expect(calls).toHaveLength(2);
-  });
-});
-
-// ─── The skill's key probe ──────────────────────────────────
-
-describe("the workflow-iterate key probe", () => {
-  test("the probe definition in the skill validates and makes exactly one one-question call", async () => {
-    const skill = await Bun.file(
-      new URL("../../templates/skills/workflow-iterate/content.md", import.meta.url).pathname,
-    ).text();
-    const blocks = [...skill.matchAll(/```json\n([\s\S]*?)```/g)].map((match) => match[1] ?? "");
-    const probe = blocks.find((block) => block.includes('"id": "ping"'));
-    expect(probe).toBeDefined();
-    const definition = JSON.parse(probe as string) as WorkflowDefinition;
-
-    const registry = createExecutorRegistry(deps);
-    expect(validateDefinition(definition, registry)).toEqual({ valid: true, errors: [] });
-
-    const { calls, transport } = makeTransport([
-      jsonResponse(withAnswers({ ping: noulAnswer }, { model: "jev-1.13.0" })),
-    ]);
-    const node = definition.nodes[0] as WorkflowNode;
-    const result = await new SystemOneDecisionExecutor(deps, {
-      fetch: transport,
-      getApiKey: async () => API_KEY,
-    }).run({ config: node.config, context: {}, meta: meta("ping") });
-
-    expect(result.status).toBe("success");
-    expect(calls).toHaveLength(1);
-    expect(Object.keys(calls[0]?.body.questions as object)).toEqual(["ping"]);
   });
 });

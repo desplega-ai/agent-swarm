@@ -1756,6 +1756,8 @@ class ApiClient {
     timezone?: string;
     model?: string;
     modelTier?: string;
+    profile?: string;
+    modelGroup?: string;
     enabled?: boolean;
   }): Promise<ScheduledTask> {
     const url = `${this.getBaseUrl()}/api/schedules`;

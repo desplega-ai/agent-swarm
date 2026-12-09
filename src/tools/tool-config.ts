@@ -179,9 +179,10 @@ export const DEFERRED_TOOLS = new Set([
   "mcp-server-uninstall",
   "mcp-server-update",
 
-  // User Identity (2)
+  // User Identity (3)
   "resolve-user",
   "manage-user",
+  "user-roles",
 
   // Pages and apps (11)
   "app-catalog",

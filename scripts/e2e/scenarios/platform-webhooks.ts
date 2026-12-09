@@ -110,20 +110,40 @@ async function checkGitLabSenders(ctx: ScenarioContext, token: string): Promise<
     "no user is created for an email no user owns",
   );
 
-  // A mention opens a task only for a linked (or allowed) sender. The SUT keeps the default bot name.
-  const mention = "@agent-swarm-bot please look";
+  // A mention opens a task only for a linked (or allowed) sender.
+  const mention = "@swarm.bot please look";
   const strangerMention = await note(5, stranger, `${stranger}@example.test`, mention);
   expectStatus(strangerMention, [200], "gitlab mention, unknown sender");
   expect(
     asRecord(strangerMention.json).created === false,
     "a mention from an unknown sender creates no task",
   );
-  const linkedMention = await note(6, real, `${real}@example.test`, mention);
-  expectStatus(linkedMention, [200], "gitlab mention, linked sender");
-  expect(
-    asRecord(linkedMention.json).created === true,
-    "a mention from a linked sender creates a task",
-  );
+  for (const [id, text, context] of [
+    [6, mention, "please look"],
+    [7, "@swarm.bot-two please look", null],
+    [8, "@swarmXbot please look", null],
+    [9, "@swarm.bot, please look", ", please look"],
+    [10, "@swarm.bot: please look", ": please look"],
+    [
+      11,
+      "@SWARM.BOT ask @swarm.bot-two and @swarmXbot to help @swarm.bot",
+      "ask @swarm.bot-two and @swarmXbot to help",
+    ],
+  ] as const) {
+    const response = await note(id, real, `${real}@example.test`, text);
+    expectStatus(response, [200], `gitlab note: ${text}`);
+    const { created, taskId } = asRecord(response.json);
+    expect(created === (context !== null), `unexpected task creation for ${text}: ${created}`);
+    if (context !== null) {
+      const task = ctx.db.get<{ task: string }>(
+        sql`SELECT task FROM agent_tasks WHERE id = ${String(taskId)}`,
+      );
+      expect(
+        task?.task.includes(`\nComment:\n${context}\n`) === true,
+        `expected comment: ${context}`,
+      );
+    }
+  }
 
   const first = `gl-redacted-a-${ctx.nonce}`;
   const second = `gl-redacted-b-${ctx.nonce}`;
@@ -286,6 +306,7 @@ export const platformWebhooks: Scenario = {
 
       const agentmailSecret = `whsec_${Buffer.from(`e2e-agentmail-secret-${ctx.nonce}`).toString("base64")}`;
       await set("GITLAB_WEBHOOK_SECRET", secret("gitlab"), true);
+      await set("GITLAB_BOT_NAME", "swarm.bot");
       await set("BITBUCKET_WEBHOOK_SECRET", secret("bitbucket"), true);
       await set("AZURE_DEVOPS_WEBHOOK_SECRET", secret("azure"), true);
       await set("GITHUB_DISABLE", "false");

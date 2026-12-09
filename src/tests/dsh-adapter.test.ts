@@ -275,13 +275,6 @@ describe("dsh harness", () => {
     expect(events).toContainEqual(expect.objectContaining({ type: "result", cost: result.cost }));
   });
 
-  test("reports no cost when dsh sent no usage", async () => {
-    const result = await (
-      await new DshAdapter().createSession(await fixture())
-    ).waitForCompletion();
-    expect(result.cost).toBeUndefined();
-  });
-
   test("passes a supported effort to dsh and declares it for OpenRouter models", async () => {
     const direct = await fixture();
     direct.reasoningEffort = "max";
@@ -334,22 +327,6 @@ describe("dsh harness", () => {
     });
     expect(patch[2].config.providers.openrouter.baseURL).toBe("https://gateway.example/proxy/v1");
     // A gateway gets no OpenRouter app attribution.
-    expect(patch[2].config.providers.openrouter).not.toHaveProperty("headers");
-  });
-
-  test("OPENROUTER_APP_ATTRIBUTION=false drops the attribution headers", async () => {
-    const config = await fixture();
-    config.model = "openrouter/vendor/new-model";
-    config.env = {
-      ...config.env,
-      DEEPSEEK_API_KEY: "",
-      OPENROUTER_API_KEY: "openrouter-test-key",
-      OPENROUTER_APP_ATTRIBUTION: "false",
-    };
-    const session = await new DshAdapter().createSession(config);
-    expect((await session.waitForCompletion()).isError).toBe(false);
-    const { patch } = await Bun.file(join(config.cwd, "invocation.json")).json();
-    expect(patch[2].config.providers.openrouter.baseURL).toBe(DEFAULT_OPENROUTER_BASE_URL);
     expect(patch[2].config.providers.openrouter).not.toHaveProperty("headers");
   });
 

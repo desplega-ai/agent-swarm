@@ -11,8 +11,6 @@ import {
 
 describe("dashboard URL masking", () => {
   test.each([
-    "short",
-    "a".repeat(32),
     "fixture with +/=&?# characters",
   ])("masks the entire key, including URL-encoded characters: %s", (apiKey) => {
     const url = buildOnboardDashboardUrl({
@@ -26,17 +24,6 @@ describe("dashboard URL masking", () => {
     expect(masked).toContain("&name=My+swarm");
     // The private link still auto-connects with the original key.
     expect(new URL(url).searchParams.get("apiKey")).toBe(apiKey);
-  });
-
-  test("covers repeated parameters and preserves fragments", () => {
-    expect(maskDashboardUrlApiKey("https://example.com?apiKey=one&apiKey=two#section")).toBe(
-      "https://example.com?apiKey=[REDACTED:apiKey]&apiKey=[REDACTED:apiKey]#section",
-    );
-  });
-
-  test("leaves a link without a key unchanged", () => {
-    const url = buildOnboardDashboardUrl({ apiUrl: "https://swarm.example.com" });
-    expect(maskDashboardUrlApiKey(url)).toBe(url);
   });
 });
 

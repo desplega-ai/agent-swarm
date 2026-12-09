@@ -40,6 +40,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { formatRelativeTime } from "@/lib/utils";
 import { ClampedDescription, ConfirmDialog, OverflowMenu } from "../components/phone-detail";
+import { SkillTypeBadge } from "../components/skill-type-badge";
 import { SkillUsagePanel } from "../components/skill-usage-panel";
 import {
   formatCount,
@@ -199,9 +200,7 @@ export default function SkillDetailPage() {
 
   const badges = (
     <>
-      <Badge variant="outline" size="tag">
-        {skill.type}
-      </Badge>
+      <SkillTypeBadge type={skill.type} />
       <Badge
         variant="outline"
         size="tag"

@@ -102,6 +102,7 @@ beforeAll(async () => {
   owner = await createUser({ name: "Owner" });
   eze = await createUser({ name: "Eze" });
   mar = await createUser({ name: "Mar" });
+  await setUserRoles(eze.id, ["admin"], null);
   ezeAuth = { kind: "user", userId: eze.id, user: eze as never };
 });
 
@@ -541,8 +542,8 @@ describe("all-users read scope", () => {
   };
 
   test("a default-created admin is denied the scope: grant-all is not session.read.all", async () => {
-    // Every new user is admin (trg_users_default_role), so admin alone must not opt in.
     const fresh = await createUser({ name: "Fresh" });
+    await setUserRoles(fresh.id, ["admin"], null);
     expect((await getUserGrant(fresh.id)).grantsAll).toBe(true);
     const freshAuth: HttpRequestAuth = { kind: "user", userId: fresh.id, user: fresh as never };
     const { root, child } = await session(owner.id);
@@ -569,7 +570,7 @@ describe("all-users read scope", () => {
     });
     const fresh = await createUser({ name: "Fresh default" });
     const roles = await call("roles", "GET", `/api/users/${fresh.id}/roles`);
-    expect(roles.body.roles.map((r: { name: string }) => r.name)).toEqual(["admin"]);
+    expect(roles.body.roles.map((r: { name: string }) => r.name)).toEqual(["requester"]);
     // Not a primary role: it cannot stand alone.
     const alone = await call("roles", "PUT", `/api/users/${fresh.id}/roles`, {
       body: { roles: ["auditor"] },
@@ -579,6 +580,7 @@ describe("all-users read scope", () => {
 
   test("only the operator key adds auditor via PUT /api/users/{id}/roles; it then opts a default admin in", async () => {
     const admin = await createUser({ name: "Admin to audit" });
+    await setUserRoles(admin.id, ["admin"], null);
     const adminAuth: HttpRequestAuth = { kind: "user", userId: admin.id, user: admin as never };
     const { root, child } = await session(owner.id);
     const scoped = { auth: adminAuth, sessionScope: "all" };

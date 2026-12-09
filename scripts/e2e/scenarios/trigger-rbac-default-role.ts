@@ -1,8 +1,10 @@
 // Trigger group: RBAC default role.
-// Covers: trg_users_default_role (users AFTER INSERT: a new user gets the admin role row).
+// Covers: trg_users_default_role (users AFTER INSERT: a new user gets the requester role row,
+// while the first active user on a fresh install receives admin).
 //
-// A user created over the API holds the built-in admin role at once, with no role write of
-// its own. An invite names its role, and that role replaces the default.
+// Once an active admin exists, a user created over the API holds the built-in requester role
+// at once, with no role write of its own. An invite names its role, and that role replaces
+// the default.
 import { sql } from "../db";
 import { asRecord, asRecords, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
@@ -48,6 +50,24 @@ export const triggerRbacDefaultRole: Scenario = {
       );
     }
 
+    const existingAdmin = ctx.db.get<{ id: string }>(sql`
+      SELECT u.id FROM users u
+      JOIN principal_roles pr ON pr."principalType" = 'user' AND pr."principalId" = u.id
+      JOIN roles r ON r.id = pr."roleId" AND r."grantsAll" = ${true}
+      WHERE u.status = 'active' AND u."mergedIntoUserId" IS NULL
+      LIMIT 1`);
+    if (!existingAdmin) {
+      const bootstrap = await ctx.api("POST", "/api/users", {
+        body: { name: `Trigger rbac bootstrap ${ctx.nonce}`, status: "active" },
+      });
+      expectStatus(bootstrap, [200], "create the first active admin");
+      const bootstrapId = String(asRecord(asRecord(bootstrap.json).user).id);
+      expect(
+        roleIds(ctx, bootstrapId).join() === "rbac-role-admin",
+        `the first active user holds admin, got ${JSON.stringify(roleIds(ctx, bootstrapId))}`,
+      );
+    }
+
     const created = await ctx.api("POST", "/api/users", {
       body: { name: `Trigger rbac ${ctx.nonce}`, status: "active" },
     });
@@ -57,16 +77,16 @@ export const triggerRbacDefaultRole: Scenario = {
 
     const ids = roleIds(ctx, userId);
     expect(
-      ids.join() === "rbac-role-admin",
-      `a new user holds exactly the admin role row, got ${JSON.stringify(ids)}`,
+      ids.join() === "rbac-role-requester",
+      `a new user holds exactly the requester role row, got ${JSON.stringify(ids)}`,
     );
     const roles = await ctx.api("GET", `/api/users/${userId}/roles`);
     expectStatus(roles, [200], "read the new user's roles");
     expect(
       asRecords(roles.json, "roles")
         .map((role) => role.name)
-        .join() === "admin",
-      `the roles route reports admin: ${roles.text}`,
+        .join() === "requester",
+      `the roles route reports requester: ${roles.text}`,
     );
 
     // A second user gets its own default row; the first keeps one row only.
@@ -75,7 +95,10 @@ export const triggerRbacDefaultRole: Scenario = {
     });
     expectStatus(second, [200], "create a second user");
     const secondId = String(asRecord(asRecord(second.json).user).id);
-    expect(roleIds(ctx, secondId).join() === "rbac-role-admin", "the second user is an admin");
+    expect(
+      roleIds(ctx, secondId).join() === "rbac-role-requester",
+      "the second user is a requester",
+    );
     expect(roleIds(ctx, userId).length === 1, "the first user still has exactly one role row");
 
     // An explicit role write replaces the default.
@@ -84,8 +107,8 @@ export const triggerRbacDefaultRole: Scenario = {
     });
     expectStatus(demoted, [200], "set the second user to viewer");
     expect(
-      !roleIds(ctx, secondId).includes("rbac-role-admin"),
-      "the admin default stays after an explicit role change",
+      !roleIds(ctx, secondId).includes("rbac-role-requester"),
+      "the requester default is replaced after an explicit role change",
     );
 
     // An invite carries its own role: the invited user ends with that role only.

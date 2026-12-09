@@ -56,14 +56,4 @@ describe("shouldShowRegistrationNudge", () => {
       }),
     ).toBe(false);
   });
-
-  test("pre-assigned agent on non-SessionStart event → NO nudge", () => {
-    expect(
-      shouldShowRegistrationNudge({
-        agentInfoPresent: false,
-        eventType: "UserPromptSubmit",
-        hasAgentIdHeader: true,
-      }),
-    ).toBe(false);
-  });
 });

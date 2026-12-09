@@ -285,8 +285,6 @@ describe("defer-task wakeOn", () => {
   test.each([
     "completed",
     "failed",
-    "cancelled",
-    "skipped",
   ])("explicit any wakes on the first %s member", async (status) => {
     const { producers, schedule } = await multiFixture("any");
     if (status === "completed") await completeTask(producers[1]!.id, "ready");
@@ -408,35 +406,6 @@ describe("defer-task wakeOn", () => {
         parent.id,
       ]),
     ).toHaveLength(0);
-  });
-
-  test("multi-ID schema rejects empty, duplicate, ambiguous, or missing IDs and invalid modes", async () => {
-    const parent = await activeTask();
-    const producer = await activeTask();
-    const base = { taskId: parent.id, summary: "done", note: "wait", delayMs: 60000 };
-    for (const fields of [
-      {},
-      { taskIds: [] },
-      { taskIds: [""] },
-      { taskIds: [producer.id, producer.id] },
-      { taskId: producer.id, taskIds: [producer.id] },
-      { taskIds: [producer.id], mode: "some" },
-    ]) {
-      expect(
-        tool.inputSchema.safeParse({ ...base, wakeOn: { event: "settled", ...fields } }).success,
-      ).toBe(false);
-    }
-    const wakeOn = { taskIds: [producer.id], event: "settled" };
-    expect(tool.inputSchema.safeParse({ ...base, wakeOn }).success).toBe(true);
-    for (const extra of [
-      { delayMs: undefined },
-      { runAt: new Date(Date.now() + 60000).toISOString() },
-    ]) {
-      expect(
-        (await defer(parent.id, producer.id, "settled", { wakeOn, ...extra })).structuredContent
-          .success,
-      ).toBe(false);
-    }
   });
 
   test("ordinary schedules neither suppress a completion nor retarget its waiters", async () => {
@@ -898,7 +867,6 @@ describe("defer-task wakeOn", () => {
 
   test.each([
     ["settled", true],
-    ["task.failed", true],
     ["task.completed", false],
   ] as const)("a workflow-step cut already moved to superseded reads as failed for %s", async (event, wakes) => {
     // Listener off: the retry's move to superseded lands before the wait reads

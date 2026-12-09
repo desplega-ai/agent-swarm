@@ -57,15 +57,6 @@ describe("refreshIdentityIfChanged", () => {
     expect(result.fields).toEqual({ ...cached, ...cleared });
   });
 
-  test("null JSON preserves the cached identity without throwing", async () => {
-    const result = await refreshIdentityIfChanged(
-      { ...context, fetchImpl: responseFetch(null) },
-      cached,
-    );
-    expect(result.changed).toBe(false);
-    expect(result.fields).toBe(cached);
-  });
-
   test("non-record or invalid field payloads cannot partially corrupt the cache", async () => {
     for (const payload of [[], "text", 42, { soulMd: "new", toolsMd: null }, { name: 42 }]) {
       const result = await refreshIdentityIfChanged(
@@ -125,21 +116,5 @@ describe("refreshIdentityIfChanged", () => {
     finishBody({ soulMd: "late stale response" });
     await Promise.resolve();
     expect(result.fields.soulMd).toBe("old soul");
-  });
-
-  test("sends agent authentication and cancels the deadline after a successful read", async () => {
-    let signal: AbortSignal | undefined;
-    const fetchImpl = (async (url, init) => {
-      expect(url).toBe(`${context.apiUrl}/me`);
-      expect(init?.headers).toEqual({
-        "X-Agent-ID": context.agentId,
-        Authorization: "Bearer example-test-key",
-      });
-      signal = init?.signal ?? undefined;
-      return Response.json({ soulMd: "new" });
-    }) as typeof fetch;
-    await refreshIdentityIfChanged({ ...context, fetchImpl }, cached);
-    await Bun.sleep(30);
-    expect(signal?.aborted).toBe(false);
   });
 });

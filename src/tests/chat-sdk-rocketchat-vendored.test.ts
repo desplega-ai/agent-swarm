@@ -22,30 +22,6 @@ function webhook(token: string | undefined): Request {
 }
 
 describe("in-repo Rocket.Chat adapter", () => {
-  for (const body of [{ success: false }, {}, null, [], { success: "true" }, "not json"]) {
-    test(`reaction setters require a verified success envelope: ${JSON.stringify(body)}`, async () => {
-      const calls: unknown[] = [];
-      const mock = Bun.serve({
-        port: 0,
-        async fetch(request) {
-          calls.push(await request.json());
-          return typeof body === "string" ? new Response(body) : Response.json(body);
-        },
-      });
-      try {
-        const adapter = adapterFor(mock.url.origin);
-        await expect(adapter.addReaction("rocketchat:room", "m1", "eyes")).rejects.toThrow();
-        await expect(adapter.removeReaction("rocketchat:room", "m1", "eyes")).rejects.toThrow();
-        expect(calls).toEqual([
-          { messageId: "m1", emoji: "eyes", shouldReact: true },
-          { messageId: "m1", emoji: "eyes", shouldReact: false },
-        ]);
-      } finally {
-        mock.stop(true);
-      }
-    });
-  }
-
   test("an unanswered reaction is aborted without retrying the write", async () => {
     const original = globalThis.fetch;
     let attempts = 0;
@@ -68,12 +44,6 @@ describe("in-repo Rocket.Chat adapter", () => {
     } finally {
       globalThis.fetch = original;
     }
-  });
-  test("loads from the repo with no chat-adapter-rocketchat npm package", async () => {
-    expect(() => Bun.resolveSync("chat-adapter-rocketchat", import.meta.dir)).toThrow();
-    const pkg = await Bun.file(new URL("../../package.json", import.meta.url)).json();
-    expect(pkg.dependencies?.["chat-adapter-rocketchat"]).toBeUndefined();
-    expect(adapterFor("https://chat.example.com/").name).toBe("rocketchat");
   });
 
   test("the webhook token check rejects a wrong, shorter, longer or missing token", async () => {

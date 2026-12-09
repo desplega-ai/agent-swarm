@@ -29,6 +29,7 @@ import { CREDENTIAL_SELECTION_STRATEGIES } from "../utils/key-usage";
 import { normalizeOrgWebsite } from "../utils/org-website";
 import { systemOneEndpointFromBase } from "../utils/system-one-url";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
+import { TEST_MODE_ENV_KEY } from "../utils/test-mode";
 import { isTierConfigKey, validateTierConfigValue } from "./model-tier-keys";
 
 /**
@@ -74,6 +75,8 @@ const RESERVED_KEYS = new Set([
   "API_KEY",
   // getApiKey() reads this name before API_KEY, so it is just as env-only.
   "AGENT_SWARM_API_KEY",
+  // Fast polling is a deployment-only switch for disposable e2e stacks.
+  TEST_MODE_ENV_KEY,
   "SECRETS_ENCRYPTION_KEY",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -341,7 +344,7 @@ export const SCHEDULER_INTERVAL_MS_BOUNDS = { min: 1, max: 2_147_483_647 } as co
  * module's credential readers would pull the LLM stack into every `db.ts` import.
  * A test keeps the two lists equal.
  */
-export const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
+const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
   "typesafe",
   "openrouter",
   "laya",
@@ -355,7 +358,7 @@ export const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
  * module's credential readers would pull the LLM stack into every `db.ts` import.
  * A test keeps the two lists equal.
  */
-export const SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS = ["cloudflare"] as const;
+const SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS = ["cloudflare"] as const;
 
 /** Build `{ KEY: validator }` entries accepting only boolean literals. */
 function booleanValidators(keys: string[]): Record<string, ConfigValidator> {

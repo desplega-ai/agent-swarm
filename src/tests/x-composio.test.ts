@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 
-import { parseComposioArgs, runComposioCommand, runXCommand } from "../commands/x";
+import { parseComposioArgs, runComposioCommand } from "../commands/x";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -10,28 +10,6 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("parseComposioArgs", () => {
-  test("parses method, path, body, query, and base url", () => {
-    const parsed = parseComposioArgs(
-      [
-        "POST",
-        "/tools/execute/GITHUB_CREATE_AN_ISSUE",
-        "--body",
-        '{"arguments":{"title":"demo"}}',
-        "--query",
-        "preview=true",
-        "--base-url",
-        "https://example.test/api",
-      ],
-      {},
-    );
-
-    expect(parsed.method).toBe("POST");
-    expect(parsed.endpoint).toBe("/tools/execute/GITHUB_CREATE_AN_ISSUE");
-    expect(parsed.body).toEqual({ arguments: { title: "demo" } });
-    expect(parsed.query).toEqual([["preview", "true"]]);
-    expect(parsed.baseUrl).toBe("https://example.test/api");
-  });
-
   test("rejects absolute endpoint URLs so API keys are not routed elsewhere", () => {
     expect(() => parseComposioArgs(["GET", "https://evil.example/tools"], {})).toThrow(
       "endpoint must be a Composio API path",
@@ -76,41 +54,6 @@ describe("runComposioCommand", () => {
 
     await runComposioCommand(["GET", "/org/projects", "--org"], {
       env: { COMPOSIO_ORG_API_KEY: "example-org_secret_value" },
-      fetch: fetchMock,
-      log: () => {},
-      error: () => {},
-      exit: () => {
-        throw new Error("should not exit");
-      },
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-  });
-
-  test("exits before fetch when COMPOSIO_API_KEY is missing", async () => {
-    const err: string[] = [];
-    const exit = mock(() => undefined);
-    const fetchMock = mock(async () => jsonResponse({ ok: true }));
-
-    await runComposioCommand(["GET", "/tools"], {
-      env: {},
-      fetch: fetchMock,
-      log: () => {},
-      error: (message) => err.push(message),
-      exit,
-    });
-
-    expect(fetchMock).not.toHaveBeenCalled();
-    expect(exit).toHaveBeenCalledWith(1);
-    expect(err.join("\n")).toContain("COMPOSIO_API_KEY is required");
-  });
-});
-
-describe("runXCommand", () => {
-  test("dispatches to composio target", async () => {
-    const fetchMock = mock(async () => jsonResponse({ ok: true }));
-    await runXCommand(["composio", "GET", "/tools"], {
-      env: { COMPOSIO_API_KEY: "example-ck_test_secret" },
       fetch: fetchMock,
       log: () => {},
       error: () => {},

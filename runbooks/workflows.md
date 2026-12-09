@@ -1068,6 +1068,8 @@ A `wait` node pauses a workflow until either a duration elapses or a named event
 
 `timeoutMs` accepts integers from `1` to `31_536_000_000` (1 year). Effective resolution is ~5s (poller cadence). Omit it for an unbounded wait (no `timeout` port needed).
 
+For disposable e2e stacks, `AGENT_SWARM_TEST_MODE=true` at API boot changes both the wait and retry poller ticks from 5000 ms to 50 ms. It does not shorten `durationMs`, `timeoutMs` or a retry policy's computed backoff. The flag is deployment-only and is not for production.
+
 `scope` semantics:
 
 - `scope: run` (default): the listener requires the payload to carry `_runId` or `workflowRunId` matching this run's id. Run-scoped HTTP signals inject `_runId` automatically; built-in lifecycle events (`task.completed` and friends emitted from `src/be/db.ts`) already include `workflowRunId` in their payload, so they correlate naturally.

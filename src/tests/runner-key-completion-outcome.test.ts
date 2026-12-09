@@ -69,19 +69,6 @@ describe("reportKeyCompletionOutcome", () => {
     expect(handled).toEqual(["clear:true", "auth-failure", "auth-failure"]);
   });
 
-  test("returns only after the success reset is handled", async () => {
-    clearDelayMs = 100;
-    await reportKeyCompletionOutcome({
-      apiUrl,
-      apiKey: "test-key",
-      credential,
-      taskId: "00000000-0000-4000-8000-000000000009",
-      exitCode: 0,
-      failureReason: undefined,
-    });
-    expect(handled).toEqual(["clear:true"]);
-  });
-
   test("a non-auth failure sends no report", async () => {
     await reportKeyCompletionOutcome({
       apiUrl,

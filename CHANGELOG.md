@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.17.4] - 2026-12-08
+
+### Added
+- Dashboard: choosing "Other" in the Home card or the feedback popup asks "Where?" (optional, 120 characters), stored in `SWARM_ORG_ACQUISITION_DETAIL` like the setup step (#4010).
+
+### Changed
+- Worker image: amp and antigravity bumped (#4000); amp, gemini and copilot bumped (#4016).
+- Docs site: dompurify pinned to 3.5.0 to clear two Dependabot alerts (#4004).
+- Specs: TLA+ heartbeat and workflows specs synced with main (#4001).
+- Tests: about 7,600 low-value unit and evals tests removed (test cuts 1-5); symbols only those tests used are no longer exported (#4007, #4008, #4009, #4011, #4012, #4014).
+
+### Fixed
+- Dashboard e2e: T13 waits for the composer's focus before opening the palette (#3999).
+
 ## [2.17.3] - 2026-12-07
 
 ### Added

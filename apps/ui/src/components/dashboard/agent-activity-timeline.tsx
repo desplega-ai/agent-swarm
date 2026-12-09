@@ -601,7 +601,7 @@ export function AgentActivityTimeline({
   viewToggle,
   tv,
 }: {
-  /** Home's Density / Detail switch, first in the header actions. */
+  /** Home's Density / Detail switch, pinned to the right end of the header actions. */
   viewToggle?: ReactNode;
   /**
    * TV mode (`/activity/tv`): only zoom in/out next to the live toggle, the
@@ -1169,9 +1169,9 @@ export function AgentActivityTimeline({
       }
       action={
         <div className="flex shrink-0 items-center gap-1.5">
-          {viewToggle}
           {liveButton}
           {zoomRow ? null : zoomControls}
+          {viewToggle}
         </div>
       }
       actionHidden={tv?.controlsHidden}

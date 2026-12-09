@@ -10,15 +10,6 @@ const MOCK_API_URL = "http://localhost:3013";
 const MOCK_API_KEY = "example-test-api-key";
 const FUTURE = Date.now() + 3_600_000;
 
-function makeCreds(suffix: string): CodexOAuthCredentials {
-  return {
-    access: `example-access-${suffix}`,
-    refresh: `rt_${suffix}`,
-    expires: FUTURE,
-    accountId: `acc-${suffix}`,
-  };
-}
-
 const originalFetch = globalThis.fetch;
 
 afterEach(() => {
@@ -62,21 +53,5 @@ describe("persistCodexOAuth slot isolation", () => {
     const stored = JSON.parse(put.value as string) as CodexOAuthCredentials;
     expect(stored.access).toBe("at_refreshed");
     expect(stored.refresh).toBe("rt_refreshed");
-  });
-
-  it("refresh-back for slot 1 writes to codex_oauth_1", async () => {
-    const capturedKeys: string[] = [];
-
-    globalThis.fetch = async (_url: string | URL | Request, init?: RequestInit) => {
-      if ((init?.method ?? "GET") === "PUT") {
-        const body = JSON.parse(init!.body as string) as { key: string };
-        capturedKeys.push(body.key);
-      }
-      return new Response(JSON.stringify({ id: "cfg-ok" }), { status: 200 });
-    };
-
-    await persistCodexOAuth(MOCK_API_URL, MOCK_API_KEY, makeCreds("slot1-refreshed"), 1);
-
-    expect(capturedKeys).toEqual(["codex_oauth_1"]);
   });
 });

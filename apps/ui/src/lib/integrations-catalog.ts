@@ -99,13 +99,33 @@ const AI_TAB_OF: Record<string, string> = {
 };
 
 /**
+ * Routes whose URL prefix differs from the sidebar item that owns them
+ * (for example `/workflow-runs/:id` belongs to Workflows, and `/people`
+ * renders inside Settings).
+ */
+const NAV_PATH_PREFIXES: readonly [prefix: string, target: string][] = [
+  ["/workflow-runs", "/workflows"],
+  ["/script-runs", "/scripts"],
+  ["/people", "/settings"],
+  ["/templates", "/settings"],
+  ["/repos", "/settings"],
+];
+
+function matchesPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
+
+/**
  * The path the sidebar highlights for `pathname`: an integration's own page
- * (`/integrations/slack`) counts as the Connect page that lists it.
+ * (`/integrations/slack`) counts as the Connect page that lists it, and nested
+ * or standalone routes map back to the top-level sidebar section that owns them.
  */
 export function navActivePath(pathname: string): string {
   const match = /^\/integrations\/([^/]+)\/?$/.exec(pathname);
   const def = match ? INTEGRATIONS.find((item) => item.id === match[1]) : undefined;
-  return def ? connectPagePath(def.category) : pathname;
+  if (def) return connectPagePath(def.category);
+  const alias = NAV_PATH_PREFIXES.find(([prefix]) => matchesPathPrefix(pathname, prefix));
+  return alias ? alias[1] : pathname;
 }
 
 /** The Connect page (and tab) that lists one integration. */

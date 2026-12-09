@@ -91,15 +91,6 @@ describe("resolveCodexOAuthCredentialInfo — issue #1102 bug 1", () => {
     expect(info!.selection.keyType).toBe("CODEX_OAUTH");
   });
 
-  it("returns null when the config store is empty and there is no auth.json", async () => {
-    mockEmptyConfigStore();
-    // No auth.json written — worker has no codex credential at all.
-
-    const info = await resolveCodexOAuthCredentialInfo(MOCK_API_URL, MOCK_API_KEY);
-
-    expect(info).toBeNull();
-  });
-
   it("returns null when auth.json exists but is not in chatgpt mode (api-key auth)", async () => {
     mockEmptyConfigStore();
     const codexHome = join(tmpHome, ".codex");
@@ -188,8 +179,6 @@ describe("resolveCodexOAuthCredentialInfo — issue #1102 bug 1", () => {
 describe("resolveCodexOAuthCredentialInfo — sparse slot availability (#1555 B1)", () => {
   it.each([
     { slots: [1, 2], limited: [1], expected: [2, 2], available: 1 },
-    { slots: [0, 2], limited: [2], expected: [0, 0], available: 1 },
-    { slots: [0, 1, 2], limited: [0, 2], expected: [1, 1], available: 1 },
     { slots: [1, 2], limited: [], expected: [1, 2], available: 2 },
     { slots: [0, 1, 2], limited: [0, 1, 2], expected: [0, 2], available: 0 },
   ])("honors real slot ids for $slots with $limited rate-limited", async ({

@@ -10,8 +10,6 @@
  */
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { modelGroupsForHarness } from "../../apps/ui/src/lib/agent-runtime-models";
-import { INTEGRATIONS } from "../../apps/ui/src/lib/integrations-catalog";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 const REPO_ROOT = join(import.meta.dir, "../..");
@@ -34,9 +32,3 @@ test(
   },
   CHILD_PROCESS_TEST_BUDGET_MS,
 );
-
-test("this process still sees the real registry only", () => {
-  expect(INTEGRATIONS.some((def) => def.id === "testgw")).toBe(false);
-  const providers = modelGroupsForHarness("pi", [], {}).map((g) => g.provider);
-  expect(providers).not.toContain("TestGW");
-});

@@ -52,6 +52,10 @@ export type NewAgent = {
   maxTasks: number;
   provider: string | null;
   harnessProvider: string | null;
+  description?: string | null;
+  role?: string | null;
+  /** JSON text; absent stores `[]`. */
+  capabilities?: string | null;
 };
 
 /** Profile columns an update may set. `undefined`/`null` keeps the stored value. */
@@ -548,9 +552,11 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
   insertAgent(a: NewAgent): Promise<AgentRow | null> {
     return this.db.get<AgentRow>(sql`
       INSERT INTO agents (
-        id, name, "isLead", status, "maxTasks", provider, harness_provider, "createdAt", "lastUpdatedAt"
+        id, name, "isLead", status, "maxTasks", provider, harness_provider, description, role,
+        capabilities, "createdAt", "lastUpdatedAt"
       ) VALUES (
         ${a.id}, ${a.name}, ${a.isLead}, ${a.status}, ${a.maxTasks}, ${a.provider}, ${a.harnessProvider},
+        ${a.description ?? null}, ${a.role ?? null}, ${jsonText(a.capabilities ?? "[]")},
         ${nowIso}, ${nowIso}
       ) RETURNING *`);
   }

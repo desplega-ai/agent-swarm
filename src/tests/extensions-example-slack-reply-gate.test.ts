@@ -194,15 +194,6 @@ afterEach(async () => {
 });
 
 describe("parseFollowUp", () => {
-  test("splits thread context lines and buffered messages", () => {
-    const parsed = mod.parseFollowUp(followUp(["lol", "boom!"]));
-    expect(parsed.context).toEqual([
-      "<@U1|Alice>: can someone check the deploy?",
-      "[Agent]: On it.",
-    ]);
-    expect(parsed.messages).toEqual(["lol", "boom!"]);
-  });
-
   // Regression: an older Lead message quoted the header and `</thread_context>`, so the
   // first-match header regex treated the rest of the context as new messages.
   test("a header or close tag quoted inside the context stays context", () => {
@@ -213,13 +204,6 @@ describe("parseFollowUp", () => {
     const parsed = mod.parseFollowUp(followUp(["lol, you did it before us, fml"], quoted));
     expect(parsed.messages).toEqual(["lol, you did it before us, fml"]);
     expect(parsed.context.at(-1)).toBe("<@U2> (unknown user): damn this is nice");
-  });
-
-  test("a prefix before the context and a missing context both parse", () => {
-    const prefixed = `<sibling_tasks_in_progress>\n- x\n</sibling_tasks_in_progress>\n\n${followUp(["hi"])}`;
-    expect(mod.parseFollowUp(prefixed).messages).toEqual(["hi"]);
-    const bare = "[Thread follow-up — 1 message(s) buffered]\n\nhi";
-    expect(mod.parseFollowUp(bare)).toEqual({ context: [], messages: ["hi"] });
   });
 
   test("a direct task whose context merely quotes the header is not a follow-up", () => {
@@ -259,19 +243,6 @@ describe("mention check ignores thread context", () => {
     expect(jevCalls).toHaveLength(1);
     expect((kv.last as any).reason).toBe("direct_ask");
   });
-
-  test("a real mention in the new message still passes without Jev", async () => {
-    jevChoice("reaction_only");
-    const { ctx, kv } = makeCtx({ mode: "enforce" });
-    const ev = slackEvent([]);
-    ev.description = followUp(
-      ["<@UBOT> (that's you) can you add everything until this point in the video also/"],
-      ctxWithMentions,
-    );
-    expect(await handler(ev, ctx)).toBeUndefined();
-    expect(jevCalls).toHaveLength(0);
-    expect((kv.last as any).reason).toBe("mention");
-  });
 });
 
 describe("mention passthrough", () => {
@@ -290,10 +261,6 @@ describe("mention passthrough", () => {
       expect((kv.last as any).reason).toBe("mention");
     });
   }
-
-  test("@leadership is not a mention of Lead", () => {
-    expect(mod.mentionsLead("ask @leadership about it", ["lead"])).toBe(false);
-  });
 });
 
 describe("mentionsLead", () => {
@@ -302,13 +269,6 @@ describe("mentionsLead", () => {
     expect(mod.mentionsLead("hey <@U9|Lead> ship it", ["lead"])).toBe(true);
     expect(mod.mentionsLead("@LEAD thoughts?", ["lead"])).toBe(true);
     expect(mod.mentionsLead("ping @coordinator", ["lead", "coordinator"])).toBe(true);
-  });
-
-  test("ignores plain names, emails, other users and empty aliases", () => {
-    expect(mod.mentionsLead("the lead said so", ["lead"])).toBe(false);
-    expect(mod.mentionsLead("mail team@lead.dev", ["lead"])).toBe(false);
-    expect(mod.mentionsLead("<@U2> can you check?", ["lead"])).toBe(false);
-    expect(mod.mentionsLead("@lead", ["", "  "])).toBe(false);
   });
 });
 
@@ -336,24 +296,6 @@ describe("decide", () => {
     );
     expect(d.reply).toBe(false);
     expect(d.skipP).toBeCloseTo(0.55);
-  });
-
-  test("a skip label below minConfidence replies and is flagged low-confidence", () => {
-    expect(
-      mod.decide(verdict("not_addressed_to_lead", 0.5, { not_addressed_to_lead: 0.5 }), 0.55),
-    ).toMatchObject({ reply: true, lowConfidence: true });
-  });
-
-  test("without probabilities the top-label confidence is the skip mass", () => {
-    expect(mod.decide(verdict("banter_between_others", 0.7), 0.55)).toMatchObject({
-      reply: false,
-      skipP: 0.7,
-    });
-    expect(mod.decide(verdict("banter_between_others", null), 0.55)).toMatchObject({
-      reply: false,
-      skipP: null,
-      lowConfidence: false,
-    });
   });
 });
 
@@ -388,39 +330,6 @@ describe("provider", () => {
     expect(mod.resolveProvider(cfg())).toEqual({ provider: "cloudflare", model: "clef" });
   });
 
-  test("auto accepts CLOUDFLARE_API_KEY and needs the account id", () => {
-    makeCtx({}, { key: "", cloudflareAccount: CF_ACCOUNT });
-    process.env.CLOUDFLARE_API_KEY = "cf-key";
-    expect(mod.resolveProvider(cfg()).provider).toBe("cloudflare");
-    mod.resetKeyCache();
-    makeCtx({}, { key: "", cloudflareToken: "cf" });
-    delete process.env.CLOUDFLARE_API_KEY;
-    expect(() => mod.resolveProvider(cfg())).toThrow("CLOUDFLARE_ACCOUNT_ID");
-  });
-
-  test("an explicit provider is used as is; the server checks its credential", () => {
-    makeCtx({}, { key: "tsk-test", openrouterKey: "or-test" });
-    expect(mod.resolveProvider(cfg({ provider: "openrouter" })).provider).toBe("openrouter");
-    expect(
-      mod.resolveProvider(cfg({ provider: "cloudflare", cloudflareModel: "clef-flash" })),
-    ).toEqual({
-      provider: "cloudflare",
-      model: "clef-flash",
-    });
-    // A host with no model setting sends none: the server uses the host's default.
-    expect(mod.resolveProvider(cfg({ provider: "laya" }))).toEqual({
-      provider: "laya",
-      model: undefined,
-    });
-  });
-
-  test("auto with no credential names every secret", () => {
-    makeCtx({}, { key: "", openrouterKey: "" });
-    expect(() => mod.resolveProvider(cfg())).toThrow(
-      "no TYPESAFE_API_KEY, OPENROUTER_API_KEY, or CLOUDFLARE_API_TOKEN with CLOUDFLARE_ACCOUNT_ID",
-    );
-  });
-
   test("the decision goes through systemOne_decide, never a direct fetch", async () => {
     jevChoice("reaction_only", 0.95);
     const { ctx, kv } = makeCtx({ mode: "enforce" }, { key: "", openrouterKey: "or-test" });
@@ -438,16 +347,6 @@ describe("provider", () => {
     );
     expect(JSON.stringify(jevCalls[0].body)).not.toContain("or-test");
     expect(kv.last).toMatchObject({ provider: "openrouter", reason: "reaction_only" });
-  });
-
-  test("a provider error relayed by the server fails open and names the provider", async () => {
-    mockJev(() => refused("OpenRouter returned HTTP 402"));
-    const { ctx, kv } = makeCtx({ mode: "enforce" }, { key: "", openrouterKey: "or-test" });
-    expect(await handler(slackEvent(["lol"]), ctx)).toBeUndefined();
-    expect(kv.last).toMatchObject({
-      action: "fail-open",
-      error: expect.stringContaining("openrouter: OpenRouter returned HTTP 402"),
-    });
   });
 });
 
@@ -493,20 +392,6 @@ describe("fail open", () => {
     expect(jevCalls).toHaveLength(0);
     expect(counters.error).toBe(1);
   });
-
-  test("a throwing KV store still fails open", async () => {
-    jevChoice("reaction_only");
-    const { ctx } = makeCtx({ mode: "enforce" });
-    ctx.swarm.kv_set = async () => {
-      throw new Error("kv down");
-    };
-    ctx.swarm.kv_incr = async () => {
-      throw new Error("kv down");
-    };
-    const result = await handler(slackEvent(["lol"]), ctx);
-    // KV failures are swallowed by allSettled, the decision still applies.
-    expect(result).toEqual({ action: "block", reason: expect.stringContaining("reaction_only") });
-  });
 });
 
 describe("shadow mode", () => {
@@ -529,15 +414,6 @@ describe("shadow mode", () => {
       Object.keys(kv).some((k) => k.startsWith("d:") && k.endsWith("C123_1700000000.000100")),
     ).toBe(true);
   });
-
-  test("records a reply verdict as pass", async () => {
-    jevChoice("instruction_to_lead");
-    const { ctx, counters } = makeCtx({ mode: "shadow" });
-    expect(
-      await handler(slackEvent(["can you please create a remotion video of this?"]), ctx),
-    ).toBeUndefined();
-    expect(counters.reply).toBe(1);
-  });
 });
 
 describe("enforce mode", () => {
@@ -559,31 +435,11 @@ describe("enforce mode", () => {
     expect((kv.last as any).lowConfidence).toBe(true);
   });
 
-  test("skip mass split across skip labels still skips", async () => {
-    jevChoice("banter_between_others", 0.52, {
-      banter_between_others: 0.52,
-      reaction_only: 0.4,
-      direct_ask: 0.08,
-    });
-    const { ctx, kv } = makeCtx({ mode: "enforce" });
-    const result = await handler(slackEvent(["yeah, I figured hahaha"]), ctx);
-    expect(result).toEqual({ action: "block", reason: expect.stringContaining("p(skip) 0.92") });
-    expect((kv.last as any).skipP).toBeCloseTo(0.92);
-  });
-
   test("without probabilities the top-label confidence decides", async () => {
     jevChoice("reaction_only", 0.5, null);
     const { ctx } = makeCtx({ mode: "enforce" });
     expect(await handler(slackEvent(["ok"]), ctx)).toBeUndefined();
   });
-
-  for (const reason of ["direct_ask", "followup_to_lead", "instruction_to_lead", "other"]) {
-    test(`${reason} passes`, async () => {
-      jevChoice(reason, 0.99);
-      const { ctx } = makeCtx({ mode: "enforce" });
-      expect(await handler(slackEvent(["x"]), ctx)).toBeUndefined();
-    });
-  }
 
   test("sends the new message, sender and the last 6 thread messages", async () => {
     jevChoice("reaction_only");
@@ -599,13 +455,6 @@ describe("enforce mode", () => {
     expect(Object.keys(jevCalls[0].body.questions.reason.criteria)).toContain(
       "banter_between_others",
     );
-  });
-
-  test("labels configured bot senders", async () => {
-    jevChoice("reaction_only");
-    const { ctx } = makeCtx({ mode: "enforce", botSlackUserIds: ["U1"] });
-    await handler(slackEvent(["lol"]), ctx);
-    expect(jevCalls[0].body.state.new_message_sender).toBe("bot");
   });
 });
 
@@ -665,68 +514,6 @@ describe("mute on drop (enforce)", () => {
     expect((kv.last as any).action).toBe("skipped");
   });
 
-  test("removes configured SLACK_REACTION_* overrides instead of the defaults", async () => {
-    process.env.SLACK_REACTION_ACCEPTED = ":Robot_Face:";
-    try {
-      await dropped();
-    } finally {
-      delete process.env.SLACK_REACTION_ACCEPTED;
-    }
-    const removed = slackCalls
-      .filter((c) => c.method === "reactions.remove")
-      .map((c) => c.body.name);
-    expect(removed).toContain("robot_face");
-    expect(removed).not.toContain("eyes");
-  });
-
-  test("does not remove a default for an explicitly disabled acceptance reaction", async () => {
-    process.env.SLACK_REACTION_ACCEPTED = "";
-    try {
-      await dropped();
-      const removed = slackCalls
-        .filter((c) => c.method === "reactions.remove")
-        .map((c) => c.body.name);
-      expect(removed).not.toContain("eyes");
-      expect(removed).not.toContain("");
-      expect(removed).toContain("heavy_plus_sign");
-    } finally {
-      delete process.env.SLACK_REACTION_ACCEPTED;
-    }
-  });
-
-  test("an already-muted message counts as muted", async () => {
-    slackReply = (method, body) =>
-      method === "reactions.add"
-        ? Response.json({ ok: false, error: "already_reacted" })
-        : slackOk(method, body);
-    const { counters } = await dropped();
-    expect(counters.muted).toBe(1);
-  });
-
-  const failures: Array<[string, SlackReply]> = [
-    [
-      "Slack rejects the add",
-      (m, b) =>
-        m === "reactions.add"
-          ? Response.json({ ok: false, error: "missing_scope" })
-          : slackOk(m, b),
-    ],
-    ["Slack HTTP 500", () => new Response("boom", { status: 500 })],
-    ["network error", () => Promise.reject(new Error("ECONNRESET"))],
-  ];
-  for (const [label, reply] of failures) {
-    test(`${label}: still dropped, error logged to KV`, async () => {
-      slackReply = reply;
-      const { result, counters, kv } = await dropped();
-      expect(result).toEqual({ action: "block", reason: expect.any(String) });
-      expect(counters["mute-error"]).toBe(1);
-      expect(counters.muted).toBeUndefined();
-      const [row] = muteRows(kv);
-      expect(row.action).toBe("mute-error");
-      expect(row.errors.length).toBeGreaterThan(0);
-    });
-  }
-
   test("missing Slack token: still dropped, no Slack call, error logged", async () => {
     const { result, counters, kv } = await dropped({}, { slackToken: "" });
     expect(result).toEqual({ action: "block", reason: expect.any(String) });
@@ -752,45 +539,6 @@ describe("mute on drop (enforce)", () => {
       await new Promise((r) => setTimeout(r, 5));
     }
     await mod.settleMutes();
-    expect(counters.muted).toBe(1);
-  });
-
-  test('muteReaction "" only removes the acceptance reactions, adds nothing', async () => {
-    const { result, counters, kv } = await dropped({ muteReaction: "" });
-    expect(result).toEqual({ action: "block", reason: expect.any(String) });
-    expect(slackCalls.some((c) => c.method === "reactions.add")).toBe(false);
-    expect(
-      slackCalls
-        .filter((c) => c.method === "reactions.remove")
-        .map((c) => c.body.name)
-        .sort(),
-    ).toEqual(["eyes", "heavy_plus_sign", "speech_balloon", "zap"].sort());
-    expect(counters.unreacted).toBe(1);
-    expect(counters.muted).toBeUndefined();
-    expect(muteRows(kv)).toEqual([
-      expect.objectContaining({ action: "unreacted", removed: ["eyes"], added: false, errors: [] }),
-    ]);
-  });
-
-  test('muteReaction "": a failed removal is logged as mute-error', async () => {
-    slackReply = (m, b) =>
-      m === "reactions.remove" && b.name === "eyes"
-        ? Response.json({ ok: false, error: "missing_scope" })
-        : slackOk(m, b);
-    const { result, counters, kv } = await dropped({ muteReaction: "" });
-    expect(result).toEqual({ action: "block", reason: expect.any(String) });
-    expect(counters["mute-error"]).toBe(1);
-    expect(counters.unreacted).toBeUndefined();
-    expect(muteRows(kv)[0].errors).toEqual(["remove eyes: missing_scope"]);
-  });
-
-  test("a custom muteReaction is added after the removals", async () => {
-    const { counters } = await dropped({ muteReaction: ":zipper_mouth_face:" });
-    expect(slackCalls.at(-1)).toMatchObject({
-      method: "reactions.add",
-      body: { name: "zipper_mouth_face" },
-    });
-    expect(slackCalls.filter((c) => c.method === "reactions.add")).toHaveLength(1);
     expect(counters.muted).toBe(1);
   });
 

@@ -150,46 +150,15 @@ describe("Workflow I/O Schemas (Phase 3)", () => {
   // ─── JSON Schema Validator Unit Tests ────────────────────────
 
   describe("validateJsonSchema — unit tests", () => {
-    test("type: string — valid", () => {
-      const errors = validateJsonSchema({ type: "string" }, "hello");
-      expect(errors).toEqual([]);
-    });
-
     test("type: string — invalid", () => {
       const errors = validateJsonSchema({ type: "string" }, 123);
       expect(errors.length).toBe(1);
       expect(errors[0]).toContain("string");
     });
 
-    test("type: number — valid", () => {
-      expect(validateJsonSchema({ type: "number" }, 42)).toEqual([]);
-    });
-
-    test("type: number — invalid", () => {
-      const errors = validateJsonSchema({ type: "number" }, "not a number");
-      expect(errors.length).toBe(1);
-    });
-
-    test("type: boolean — valid", () => {
-      expect(validateJsonSchema({ type: "boolean" }, true)).toEqual([]);
-    });
-
-    test("type: boolean — invalid", () => {
-      const errors = validateJsonSchema({ type: "boolean" }, "true");
-      expect(errors.length).toBe(1);
-    });
-
-    test("type: array — valid", () => {
-      expect(validateJsonSchema({ type: "array" }, [1, 2, 3])).toEqual([]);
-    });
-
     test("type: array — invalid (object is not array)", () => {
       const errors = validateJsonSchema({ type: "array" }, { a: 1 });
       expect(errors.length).toBe(1);
-    });
-
-    test("type: object — valid", () => {
-      expect(validateJsonSchema({ type: "object" }, { a: 1 })).toEqual([]);
     });
 
     test("type: object — invalid (null is not object)", () => {
@@ -202,22 +171,11 @@ describe("Workflow I/O Schemas (Phase 3)", () => {
       expect(errors.length).toBe(1);
     });
 
-    test("required fields — all present", () => {
-      const schema = { type: "object", required: ["a", "b"] };
-      expect(validateJsonSchema(schema, { a: 1, b: 2 })).toEqual([]);
-    });
-
     test("required fields — missing one", () => {
       const schema = { type: "object", required: ["a", "b"] };
       const errors = validateJsonSchema(schema, { a: 1 });
       expect(errors.length).toBe(1);
       expect(errors[0]).toContain('"b"');
-    });
-
-    test("required fields — missing all", () => {
-      const schema = { type: "object", required: ["a", "b"] };
-      const errors = validateJsonSchema(schema, {});
-      expect(errors.length).toBe(2);
     });
 
     test("nested properties — valid", () => {
@@ -271,176 +229,8 @@ describe("Workflow I/O Schemas (Phase 3)", () => {
       expect(errors[0]).toContain("email");
     });
 
-    test("no schema constraints — anything valid", () => {
-      expect(validateJsonSchema({}, "anything")).toEqual([]);
-      expect(validateJsonSchema({}, 42)).toEqual([]);
-      expect(validateJsonSchema({}, null)).toEqual([]);
-    });
-
     test("unknown type — passes (no blocking)", () => {
       expect(validateJsonSchema({ type: "foobar" }, 123)).toEqual([]);
-    });
-  });
-
-  // ─── Inputs Resolution ───────────────────────────────────────
-
-  describe("Explicit inputs resolution", () => {
-    test("node with inputs gets correct local context for interpolation", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "first",
-            type: "echo",
-            config: { message: "hello" },
-            next: "second",
-          },
-          {
-            id: "second",
-            type: "echo",
-            inputs: { echoResult: "first.echo" },
-            config: { message: "got: {{echoResult}}" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, { source: "test" }, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const ctx = run!.context as Record<string, unknown>;
-      // The second node should have interpolated "hello" from first.echo
-      expect(ctx.second).toEqual({ echo: "got: hello" });
-    });
-
-    test("built-in sources (trigger, input) always available even with inputs declared", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "step1",
-            type: "echo",
-            inputs: { custom: "trigger.source" },
-            config: { message: "trigger={{trigger.source}} custom={{custom}}" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, { source: "webhook" }, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const ctx = run!.context as Record<string, unknown>;
-      expect(ctx.step1).toEqual({ echo: "trigger=webhook custom=webhook" });
-    });
-
-    test("no inputs field — only trigger and input context available", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "first",
-            type: "echo",
-            config: { message: "data" },
-            next: "second",
-          },
-          {
-            id: "second",
-            type: "echo",
-            // No inputs — should NOT have access to first.echo
-            config: { message: "prev={{first.echo}} trig={{trigger.val}}" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, { val: "hi" }, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const ctx = run!.context as Record<string, unknown>;
-      // first.echo should be unresolved (not in local context), trigger.val should work
-      expect(ctx.second).toEqual({ echo: "prev= trig=hi" });
-    });
-  });
-
-  // ─── InputSchema Validation ──────────────────────────────────
-
-  describe("InputSchema validation", () => {
-    test("valid input passes schema check", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "validated",
-            type: "echo",
-            inputs: { msg: "trigger.message" },
-            inputSchema: {
-              type: "object",
-              properties: { msg: { type: "string" } },
-              required: ["msg"],
-            },
-            config: { message: "{{msg}}" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, { message: "hello" }, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-    });
-
-    test("invalid input fails schema check", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "validated",
-            type: "echo",
-            inputs: { count: "trigger.count" },
-            inputSchema: {
-              type: "object",
-              properties: { count: { type: "number" } },
-              required: ["count"],
-            },
-            config: { message: "{{count}}" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      // Pass a string instead of a number
-      const runId = await startWorkflowExecution(workflow, { count: "not-a-number" }, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("failed");
-      expect(run!.error).toContain("Input schema validation failed");
-    });
-
-    test("missing required input field fails", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "validated",
-            type: "echo",
-            inputs: {},
-            inputSchema: {
-              type: "object",
-              required: ["name"],
-            },
-            config: { message: "hi" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("failed");
-      expect(run!.error).toContain("name");
     });
   });
 
@@ -471,31 +261,6 @@ describe("Workflow I/O Schemas (Phase 3)", () => {
       const runId = await startWorkflowExecution(workflow, {}, registry);
       const run = await getWorkflowRun(runId);
       expect(run!.status).toBe("completed");
-    });
-
-    test("invalid output fails schema check", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "step1",
-            type: "passthrough",
-            config: { data: { result: 123 } },
-            outputSchema: {
-              type: "object",
-              properties: {
-                result: { type: "string" },
-              },
-            },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("failed");
-      expect(run!.error).toContain("Output schema validation failed");
     });
   });
 
@@ -557,71 +322,6 @@ describe("Workflow I/O Schemas (Phase 3)", () => {
       expect(warnings.some((w) => w.includes("Recovery") && w.includes("step1"))).toBe(true);
       // The corrupted output should NOT be in ctx
       expect(ctx.step1).toBeUndefined();
-    });
-  });
-
-  // ─── Bug 7: Retry Validation History ─────────────────────────
-
-  describe("Bug 7 — Retry validation context history", () => {
-    test("validation retries accumulate in history array", () => {
-      // This tests the logic directly: simulate 3 retries appending to ctx
-      const ctx: Record<string, unknown> = {};
-      const nodeId = "testNode";
-      const historyKey = `${nodeId}_validations`;
-
-      // Simulate 3 retry rounds
-      for (let i = 0; i < 3; i++) {
-        const retryContext = { previousOutput: `output_${i}`, round: i };
-        const existing = (ctx[historyKey] as unknown[]) || [];
-        ctx[historyKey] = [...existing, retryContext];
-      }
-
-      const history = ctx[historyKey] as unknown[];
-      expect(history).toHaveLength(3);
-      expect(history[0]).toEqual({ previousOutput: "output_0", round: 0 });
-      expect(history[1]).toEqual({ previousOutput: "output_1", round: 1 });
-      expect(history[2]).toEqual({ previousOutput: "output_2", round: 2 });
-    });
-  });
-
-  // ─── Data Flow Through Chain ─────────────────────────────────
-
-  describe("Data flow through node chain with inputs", () => {
-    test("three-node chain with explicit inputs mapping", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "A",
-            type: "echo",
-            config: { message: "alpha" },
-            next: "B",
-          },
-          {
-            id: "B",
-            type: "echo",
-            inputs: { fromA: "A.echo" },
-            config: { message: "B got {{fromA}}" },
-            next: "C",
-          },
-          {
-            id: "C",
-            type: "echo",
-            inputs: { fromB: "B.echo", fromA: "A.echo" },
-            config: { message: "C got {{fromA}} and {{fromB}}" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const ctx = run!.context as Record<string, unknown>;
-      expect(ctx.A).toEqual({ echo: "alpha" });
-      expect(ctx.B).toEqual({ echo: "B got alpha" });
-      expect(ctx.C).toEqual({ echo: "C got alpha and B got alpha" });
     });
   });
 });

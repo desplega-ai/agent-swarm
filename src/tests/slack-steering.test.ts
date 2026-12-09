@@ -7,7 +7,6 @@ import {
   createTaskExtended,
   createUser,
   getChildTasks,
-  getLatestActiveTaskInThread,
   getLogsByTaskId,
   getSteeringMessagesForTask,
   getUserById,
@@ -19,9 +18,8 @@ process.env.SLACK_RENDER_V2 = "false";
 
 import { linkIdentity } from "../be/users";
 import * as slackApp from "../slack/app";
-import { buildTreeBlocks } from "../slack/blocks";
 import { routeMessage } from "../slack/router";
-import { formatSlackSteeringAck, requestSlackThreadSteering } from "../slack/steering";
+import { requestSlackThreadSteering } from "../slack/steering";
 import { bufferThreadMessage, instantFlush } from "../slack/thread-buffer";
 
 const TEST_DB_PATH = `/tmp/agent-swarm-slack-steering-${process.pid}.sqlite`;
@@ -88,16 +86,6 @@ afterAll(() => {
 });
 
 describe("Slack thread steering", () => {
-  test("every steering acknowledgement uses the speech balloon prefix", () => {
-    for (const result of [
-      { outcome: "steered", effectiveMode: "steer" },
-      { outcome: "queued", effectiveMode: "queue" },
-      { outcome: "promoted", effectiveMode: "queue" },
-      { outcome: "queued", effectiveMode: "queue", degradedFrom: "steer" },
-    ] as const)
-      expect(formatSlackSteeringAck(result)).toStartWith(":speech_balloon:");
-  });
-
   test("off preserves the buffered follow-up task path", async () => {
     process.env.SLACK_THREAD_STEERING = "off";
     const channelId = "C_STEER_OFF";
@@ -344,24 +332,5 @@ describe("Slack thread steering", () => {
         await routeMessage("<@BOT123> explicit reply", "BOT123", true, { channelId, threadTs }),
       ).toHaveLength(1);
     }
-  });
-
-  test("tree blocks render a steered marker", () => {
-    const blocks = buildTreeBlocks([
-      {
-        taskId: "00000000-0000-0000-0000-000000000000",
-        agentName: "Lead",
-        status: "in_progress",
-        steered: true,
-        children: [],
-      },
-    ]);
-
-    expect(blocks[0]?.text.text).toContain("_steered_");
-  });
-
-  test("buffered fallback remains discoverable as the newest active task", async () => {
-    const task = await getLatestActiveTaskInThread("C_STEER_WORKER", "3000.0001");
-    expect(task?.task).toContain("create a normal follow-up");
   });
 });

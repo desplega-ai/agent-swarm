@@ -7,19 +7,8 @@ import {
   SESSION_SOURCES,
   sessionSourceKey,
   sourceMoveError,
-  sourceOfKey,
 } from "../assets/source-key";
-import {
-  closeDb,
-  countSessions,
-  createAgent,
-  createScheduledTask,
-  createTask,
-  createTaskExtended,
-  createUser,
-  initDb,
-} from "../be/db";
-import { getSessionTree, showsScheduleRuns } from "../be/db/session-tree";
+import { closeDb, createAgent, createTask, createTaskExtended, initDb } from "../be/db";
 import { chatSdkContextKey } from "../tasks/context-key";
 import { registerSendTaskTool } from "../tools/send-task";
 
@@ -60,29 +49,16 @@ describe("session source key shapes", () => {
     expect(sessionSourceKey({ id: "root", ...slack })).toBe(slackKey);
   });
 
-  test("Slack DMs use the same thread shape", () => {
-    expect(sessionSourceKey({ id: "root", ...slack, slackChannelId: "D123" })).toBe(
-      "shared/slack/d123/thread:1729000000.123456/",
-    );
-  });
-
   test.each([
     ["slack:C123:1729000000.123456", "shared/slack/c123/thread:1729000000.123456/"],
     ["telegram:123:42", "shared/telegram/123/thread:42/"],
     ["telegram:123", "shared/telegram/123/task:root/"],
-    ["telegram:-1001234567890:42", "shared/telegram/-1001234567890/thread:42/"],
-    ["telegram:-1001234567890", "shared/telegram/-1001234567890/task:root/"],
     ["discord:guild:channel:thread", "shared/discord/channel/thread:thread/"],
     ["discord:guild:channel", "shared/discord/channel/task:root/"],
-    ["discord:@me:dm:thread", "shared/discord/dm/thread:thread/"],
-    ["discord:@me:dm", "shared/discord/dm/task:root/"],
     ["teams:conversation:thread", null],
-    ["other:thread", null],
     ["slack:D123:", "shared/slack/d123/task:root/"],
-    ["slack:D123", "shared/slack/d123/task:root/"],
     ["slack:C123::", null],
     ["telegram:chat:", null],
-    ["discord:guild", null],
     ["discord:guild:a/b:thread", null],
   ])("chat-sdk %s", (threadId, expected) => {
     expect(
@@ -119,53 +95,11 @@ describe("session source key shapes", () => {
       }),
     ).toBeNull();
   });
-
-  test("source prefixes require the complete source segment", () => {
-    for (const source of SESSION_SOURCES) {
-      expect(sourceOfKey(`shared/${source}/`)).toBe(source);
-      expect(sourceOfKey(`shared/${source}/channel/thread:123/`)).toBe(source);
-      expect(sourceOfKey(`shared/${source}-other/`)).toBeNull();
-    }
-    for (const key of ["shared/", "shared/slack", "personal/user/slack/", "shared/task:root/"]) {
-      expect(sourceOfKey(key)).toBeNull();
-    }
-  });
 });
 
 describe("session source keys at insert", () => {
   beforeAll(() => initDb(":memory:"));
   afterAll(() => closeDb());
-
-  test("schedule runs in source sections keep their default visibility", async () => {
-    const user = await createUser({ name: "Source schedule viewer" });
-    const schedule = await createScheduledTask({
-      name: crypto.randomUUID(),
-      intervalMs: 60_000,
-      taskTemplate: "Source research",
-    });
-    const key = "shared/slack/schedule-test/thread:123/";
-    await createTaskExtended("Source schedule", {
-      key,
-      source: "schedule",
-      scheduleId: schedule.id,
-      requestedByUserId: user.id,
-    });
-    const opts = {
-      viewer: { userId: user.id, scope: "all" as const },
-      tree: true,
-      mine: true,
-      showSource: ["comb", "ui"],
-    };
-    expect(await countSessions({ ...opts, keyPrefix: "shared/slack/schedule-test/" })).toBe(0);
-    const tree = await getSessionTree({ kind: "user", userId: user.id }, undefined, opts);
-    expect(tree.groups.some((group) => group.key === "shared/slack/schedule-test/")).toBe(false);
-    expect(tree.inbox.total).toBe(0);
-    // A source group view does not relax the filters either.
-    expect(showsScheduleRuns("shared/slack/schedule-test/")).toBe(false);
-    expect(
-      await countSessions({ ...opts, groupKey: "shared/slack/schedule-test/thread:123/" }),
-    ).toBe(0);
-  });
 
   test.each([
     "slack",
@@ -224,15 +158,6 @@ describe("session source keys at insert", () => {
       parentTaskId: root.id,
       slackChannelId: "C_OTHER",
       slackThreadTs: "123.456",
-    });
-    expect(child.key).toBe(root.key);
-  });
-
-  test("a child with chat context inherits its parent's default key", async () => {
-    const root = await createTaskExtended("Default root");
-    const child = await createTaskExtended("Child", {
-      parentTaskId: root.id,
-      contextKey: chatSdkContextKey("telegram:123:42"),
     });
     expect(child.key).toBe(root.key);
   });

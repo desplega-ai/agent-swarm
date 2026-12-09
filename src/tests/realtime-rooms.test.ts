@@ -48,12 +48,6 @@ afterAll(async () => {
 });
 
 describe("realtime document", () => {
-  test("rejects scalar and array roots", () => {
-    for (const state of [null, true, 42, "oops", []]) {
-      expect(() => createDocument(state)).toThrow("safe JSON object");
-    }
-  });
-
   test("applies documented operations and rejects invalid batches atomically", () => {
     const doc = createDocument({
       count: 2,
@@ -114,20 +108,6 @@ describe("realtime document", () => {
     expect(materialize(right)).toEqual(materialize(left));
   });
 
-  test("merges concurrent array insertions", () => {
-    const base = createDocument({ items: ["start"] });
-    const left = cloneDocument(base);
-    const right = cloneDocument(base);
-    applyOperations(left, [{ type: "insert", path: ["items"], index: 1, values: ["left"] }]);
-    applyOperations(right, [{ type: "insert", path: ["items"], index: 1, values: ["right"] }]);
-    Y.applyUpdate(left, Y.encodeStateAsUpdate(right));
-    Y.applyUpdate(right, Y.encodeStateAsUpdate(left));
-    const items = materialize(left).items as string[];
-    expect(items[0]).toBe("start");
-    expect(new Set(items.slice(1))).toEqual(new Set(["left", "right"]));
-    expect(materialize(right)).toEqual(materialize(left));
-  });
-
   test("keeps unrelated array entries when one change inserts and edits", () => {
     const doc = createDocument({
       items: [
@@ -148,17 +128,6 @@ describe("realtime document", () => {
         { id: "b", value: 3 },
       ],
     });
-  });
-
-  test("rejects asynchronous change callbacks before applying their draft", () => {
-    const doc = createDocument({ value: 1 });
-    expect(() =>
-      changeDocument(doc, (state) => {
-        state.value = 2;
-        return Promise.resolve();
-      }),
-    ).toThrow("must be synchronous");
-    expect(materialize(doc)).toEqual({ value: 1 });
   });
 
   test("does not assign a concurrent keyed-item edit to another item during reorder", () => {

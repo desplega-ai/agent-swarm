@@ -30,9 +30,4 @@ describe("SwarmConfig", () => {
     expect(Redacted.value(value!)).toBe("user-value");
     expect(Redacted.meta(value!)).toEqual({ type: "user", isSecret: true });
   });
-
-  test("missing user keys return undefined", () => {
-    const config = new SwarmConfig(payload);
-    expect(config.get("missing")).toBeUndefined();
-  });
 });

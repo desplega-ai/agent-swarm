@@ -300,6 +300,10 @@
       "description": "User identity, personal key creation, pending membership and unsupported agent-fs servers",
       "scenarios": ["platformb-fs-keys"]
     },
+    "agentfs-task-uploads": {
+      "description": "Task uploads through the agent-fs provider: the version message header for plain names, names beyond Latin-1 and names with a percent sign",
+      "scenarios": ["platformb-fs-agentfs-upload"]
+    },
     "agentfs-continue": {
       "description": "Continue with your swarm: origin allowlist, org match, a named key in the redirect fragment only, pending membership and unsupported agent-fs servers",
       "scenarios": ["platformb-fs-continue"]
@@ -663,6 +667,10 @@
       "description": "Create, edit and delete custom roles. Validate level and page tuning, assign and invite a holder, and verify changes on the holder's next HTTP and MCP requests.",
       "scenarios": ["rbac-role-management", "rbac-default-role"]
     },
+    "lead-user-roles": {
+      "description": "The lead inspects roles, user grants and missing permissions over MCP. Workers are refused.",
+      "scenarios": ["lead-user-roles"]
+    },
     "rbac-last-admin": {
       "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
       "scenarios": ["rbac-last-admin"]
@@ -690,6 +698,10 @@
     "rbac-creation-defaults": {
       "description": "REST, Slack and AgentMail person creation use the configured default role once an active admin exists.",
       "scenarios": ["rbac-default-role"]
+    },
+    "rbac-can-user-roles": {
+      "description": "Handler-level can() checks for user principals enforce role verbs and ownership over HTTP and user MCP while preserving RBAC_ENABLED=false behavior.",
+      "scenarios": ["rbac-can-user-roles"]
     },
     "script-sandbox-identity": {
       "description": "Durable script runs and argsSchema extraction at upsert run user code under the native executor's sandbox identity, and both still complete.",
@@ -943,6 +955,7 @@
         "workflow-engine-control",
         "workflow-retry-fanout",
         "workflow-retry-deadline",
+        "workflow-test-mode",
         "workflow-event-subscriber-isolation",
         "workflow-github-jira-event-triggers",
         "workflow-engine-cancel",

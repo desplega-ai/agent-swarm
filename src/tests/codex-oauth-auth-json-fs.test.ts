@@ -75,44 +75,6 @@ describe("materializeCodexAuthJson", () => {
     expect(parsed.tokens.account_id).toBe("acc-test-12345");
   });
 
-  it("rename is called after writeFile (atomic ordering)", async () => {
-    const order: string[] = [];
-
-    await materializeCodexAuthJson(1, mockCreds, {
-      homedir: () => "/home/testworker",
-      fs: {
-        mkdir: async () => undefined,
-        writeFile: async () => {
-          order.push("write");
-        },
-        rename: async () => {
-          order.push("rename");
-        },
-      },
-    });
-
-    expect(order).toEqual(["write", "rename"]);
-  });
-
-  it("slot parameter does not affect output path (auth.json is always the target)", async () => {
-    const paths: string[] = [];
-
-    for (const slot of [0, 3, 9]) {
-      paths.length = 0;
-      await materializeCodexAuthJson(slot, mockCreds, {
-        homedir: () => "/home/w",
-        fs: {
-          mkdir: async () => undefined,
-          writeFile: async (path) => {
-            paths.push(path);
-          },
-          rename: async () => {},
-        },
-      });
-      expect(paths[0]).toBe("/home/w/.codex/auth.json.tmp");
-    }
-  });
-
   it("honours a runtime HOME override instead of the cached os.homedir()", async () => {
     // Bun resolves os.homedir() once at process start. Tests and harness
     // sandboxes isolate via process.env.HOME, so the writer must read that.

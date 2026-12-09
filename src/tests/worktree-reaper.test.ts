@@ -1,12 +1,25 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { checkCompletedProcesses, type RunnerState, type RunningTask } from "../commands/runner";
 import {
   type ActiveTaskRef,
+  latestUnsavedChangeAt,
   resolveWorktreeReaperConfig,
   WorktreeReaper,
   type WorktreeReaperConfig,
@@ -266,6 +279,120 @@ describe("WorktreeReaper decisions", () => {
     statuses.set("B", "completed");
     expect((await r.onTaskEnded("B", [])).decisions[0]?.action).toBe("remove");
     expect(await exists(path)).toBe(false);
+  });
+});
+
+describe("latestUnsavedChangeAt", () => {
+  beforeEach(setupRepo, GIT_FIXTURE_TIMEOUT_MS);
+  afterEach(teardownRepo);
+
+  test("null when clean and pushed; otherwise the newest unsaved change", async () => {
+    const wt = await addWorktree("wt", ["-b", "feature"]);
+    await writeFile(join(wt, "node_modules"), "ignored\n");
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+
+    // A tracked edit (" M" entry) in a linked worktree.
+    const before = Date.now() - 1_000;
+    await writeFile(join(wt, "README.md"), "edited\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+
+    // Committed but unpushed, plus a rename and a deletion: still unsaved, never a throw.
+    await git(wt, ["commit", "-qam", "wip"]);
+    await git(wt, ["mv", "README.md", "MOVED.md"]);
+    await rm(join(wt, ".gitignore"));
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+
+    // Pushed and clean again; an untracked file in the main worktree, found via `extraDirs`.
+    await git(wt, ["reset", "-q", "--hard"]);
+    await git(wt, ["push", "-q", "origin", "feature"]);
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    await writeFile(join(repo, "new.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([], [repo])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("an unpushed branch counts after the checkout switches back to pushed main", async () => {
+    const before = Date.now() - 1_000;
+    await git(repo, ["switch", "-q", "-c", "local-only"]);
+    await writeFile(join(repo, "wip.ts"), "x\n");
+    await git(repo, ["add", "wip.ts"]);
+    await git(repo, ["commit", "-q", "-m", "wip"]);
+    await git(repo, ["switch", "-q", "main"]);
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a rename of an old file on an old HEAD reflog counts now, not at its mtime", async () => {
+    const old = new Date("2000-01-01T00:00:00Z");
+    await utimes(join(repo, "README.md"), old, old);
+    await utimes(join(repo, ".git", "logs", "HEAD"), old, old);
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    const before = Date.now() - 1_000;
+    await git(repo, ["mv", "README.md", "MOVED.md"]);
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("finds nested, bare-linked and unreadable checkouts", async () => {
+    const origin = join(root, "origin.git");
+    const nested = join(root, "repos", "org", "nested");
+    await git(root, ["clone", "-q", origin, nested]);
+    const bare = join(root, "bare.git");
+    await git(root, ["clone", "-q", "--bare", origin, bare]);
+    await git(bare, ["fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
+    const bareLinked = join(root, "bare-linked");
+    await git(bare, ["worktree", "add", "-q", bareLinked, "main"]);
+    await mkdir(join(root, "plain"));
+    expect(await latestUnsavedChangeAt([root], [join(root, "plain")])).toBeNull();
+
+    const before = Date.now() - 1_000;
+    await writeFile(join(nested, "README.md"), "edited\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+    await git(nested, ["checkout", "-q", "README.md"]);
+    await writeFile(join(bareLinked, "new.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+    expect(await latestUnsavedChangeAt([], [bareLinked])).toBeGreaterThanOrEqual(before);
+    // The task dir is the bare repo itself, outside the scan roots: its linked checkout's edit counts.
+    const newAt = (await stat(join(bareLinked, "new.ts"))).ctimeMs;
+    expect(await latestUnsavedChangeAt([], [bare])).toBe(newAt);
+
+    await rm(join(bareLinked, "new.ts"));
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    // A checkout whose repo is gone still holds its files: they count, never skipped.
+    await mkdir(join(root, "broken"));
+    await writeFile(join(root, "broken", ".git"), "gitdir: /nonexistent/.git/worktrees/x\n");
+    await writeFile(join(root, "broken", "wip.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a checkout with HEAD gone counts its new work", async () => {
+    const headless = join(root, "repos", "headless");
+    await git(root, ["clone", "-q", join(root, "origin.git"), headless]);
+    await mkdir(join(root, "plain"));
+    expect(await latestUnsavedChangeAt([root], [join(root, "plain")])).toBeNull();
+    const before = Date.now() - 1_000;
+    await rm(join(headless, ".git", "HEAD"));
+    await writeFile(join(headless, "wip.ts"), "x\n");
+    expect(await latestUnsavedChangeAt([root], [join(root, "plain")])).toBeGreaterThanOrEqual(
+      before,
+    );
+  });
+
+  test("a checkout moved with mv counts its new work", async () => {
+    const moved = await addWorktree("to-move", ["-b", "to-move"]);
+    expect(await latestUnsavedChangeAt([root])).toBeNull();
+    const before = Date.now() - 1_000;
+    // Git still reads the moved checkout, but registers it (prunable) at its old path only.
+    const movedTo = join(root, "elsewhere");
+    await rename(moved, movedTo);
+    await writeFile(join(movedTo, "work.ts"), "x\n");
+    expect(await git(movedTo, ["status", "--porcelain"])).toBe("?? work.ts");
+    expect(await latestUnsavedChangeAt([root])).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a fresh symlink to an old target counts at the link's own ctime", async () => {
+    const link = join(repo, "link");
+    await symlink(process.execPath, link);
+    const linkAt = (await lstat(link)).ctimeMs;
+    expect((await stat(process.execPath)).ctimeMs).toBeLessThan(linkAt);
+    expect(await latestUnsavedChangeAt([root])).toBe(linkAt);
   });
 });
 

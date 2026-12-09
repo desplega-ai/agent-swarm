@@ -19,6 +19,8 @@ import {
   ScheduleSavingsHeaderAmount,
   ScheduleSavingsStats,
 } from "@/components/savings/schedule-savings";
+import { type ModelPick, ModelPickSelect } from "@/components/schedules/model-pick-select";
+import { ScheduleTargetBadge, ScheduleTypeBadge } from "@/components/schedules/schedule-badges";
 import {
   EMPTY_SCHEDULE_TARGET,
   isScheduleTargetInvalid,
@@ -81,6 +83,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { findModelOption, modelGroupsForSchedule } from "@/lib/agent-runtime-models";
+import { modelPickPatch, NO_MODEL_PICK } from "@/lib/model-pick";
 import { MODEL_TIER_OPTIONS, modelTierLabel } from "@/lib/model-tiers";
 import { cronTimezone, describeCron, formatInterval } from "@/lib/schedule-format";
 import { taskListTitle } from "@/lib/task-title";
@@ -220,24 +223,8 @@ export default function ScheduleDetailPage() {
 
   const headerBadges = (
     <>
-      <Badge
-        variant="outline"
-        size="tag"
-        className={`${
-          schedule.scheduleType === "one_time"
-            ? "border-status-active/30 text-status-active-strong"
-            : "border-status-success/30 text-status-success-strong"
-        }`}
-      >
-        {schedule.scheduleType === "one_time" ? "One-time" : "Recurring"}
-      </Badge>
-      <Badge variant="outline" size="tag">
-        {schedule.targetType === "workflow"
-          ? "Workflow"
-          : schedule.targetType === "script"
-            ? "Script"
-            : "Agent Task"}
-      </Badge>
+      <ScheduleTypeBadge scheduleType={schedule.scheduleType} />
+      <ScheduleTargetBadge targetType={schedule.targetType} />
       {schedule.taskType && (
         <Badge variant="outline" size="tag">
           {schedule.taskType}
@@ -558,7 +545,18 @@ export default function ScheduleDetailPage() {
                     <CardTitle className="text-sm text-muted-foreground">Linked Script</CardTitle>
                   </CardHeader>
                   <CardContent className="space-y-2">
-                    <p className="text-sm font-mono">{schedule.scriptName ?? "—"}</p>
+                    {linkedScript ? (
+                      <Link
+                        to={`/scripts/${linkedScript.id}`}
+                        className="inline-block text-sm font-mono text-primary hover:underline"
+                      >
+                        {schedule.scriptName ?? linkedScript.name}
+                      </Link>
+                    ) : schedule.scriptName ? (
+                      <p className="text-sm font-mono">{schedule.scriptName}</p>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">No script linked.</p>
+                    )}
                     {schedule.scriptArgs && Object.keys(schedule.scriptArgs).length > 0 && (
                       <pre className="whitespace-pre-wrap text-xs font-mono leading-relaxed rounded-md bg-muted p-3 text-muted-foreground">
                         {JSON.stringify(schedule.scriptArgs, null, 2)}
@@ -605,11 +603,18 @@ export default function ScheduleDetailPage() {
                 value={schedule.lastRunAt ? formatSmartTime(schedule.lastRunAt) : "Never"}
               />
               <ScheduleSavingsStats scheduleId={schedule.id} />
-              {(schedule.model || schedule.modelTier) && (
+              {(schedule.model ||
+                schedule.modelTier ||
+                schedule.profile ||
+                schedule.modelGroup) && (
                 <QuickStat
                   label="Model"
                   value={
-                    schedule.model ? (
+                    schedule.modelGroup ? (
+                      `group: ${schedule.modelGroup}`
+                    ) : schedule.profile ? (
+                      `profile: ${schedule.profile}`
+                    ) : schedule.model ? (
                       <span title={schedule.model}>
                         <ModelLabel model={schedule.model} />
                       </span>
@@ -638,7 +643,7 @@ export default function ScheduleDetailPage() {
                 {schedule.scriptName && (
                   <Relationship
                     label="Script"
-                    to={linkedScript ? `/scripts/${linkedScript.id}` : "#"}
+                    to={linkedScript ? `/scripts/${linkedScript.id}` : undefined}
                   >
                     {schedule.scriptName}
                   </Relationship>
@@ -657,8 +662,8 @@ export default function ScheduleDetailPage() {
           open={editOpen}
           focusParam={focusedParam}
           onOpenChange={setEditOpen}
-          onSubmit={(data) => {
-            updateSchedule.mutate({ id: schedule.id, data });
+          onSubmit={async (data) => {
+            await updateSchedule.mutateAsync({ id: schedule.id, data });
             setEditOpen(false);
           }}
         />
@@ -691,7 +696,7 @@ export default function ScheduleDetailPage() {
   );
 }
 
-function EditScheduleDialog({
+export function EditScheduleDialog({
   schedule,
   agents,
   open,
@@ -704,7 +709,8 @@ function EditScheduleDialog({
   open: boolean;
   focusParam?: string;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (data: Record<string, unknown>) => void;
+  /** Rejects to keep the dialog open, showing the error with the values kept. */
+  onSubmit: (data: Record<string, unknown>) => Promise<unknown>;
 }) {
   const [name, setName] = useState(schedule.name);
   const [target, setTarget] = useState<ScheduleTargetFormValue>({
@@ -736,18 +742,27 @@ function EditScheduleDialog({
     [modelsCatalog?.providers],
   );
   const [modelTier, setModelTier] = useState(schedule.modelTier ?? "");
+  const storedPick: ModelPick = {
+    profile: schedule.profile ?? "",
+    modelGroup: schedule.modelGroup ?? "",
+  };
+  const [pick, setPick] = useState<ModelPick>(storedPick);
+  const clearPick = () => setPick(NO_MODEL_PICK);
   const [params, setParams] = useState<Record<string, unknown>>(schedule.params ?? {});
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const tagList = tags
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean);
-    onSubmit({
+    const data = {
       name,
       targetType: target.targetType,
-      taskTemplate: target.targetType === "agent-task" ? target.taskTemplate : null,
+      // The update API takes no null template; "" clears it off a workflow or script.
+      taskTemplate: target.targetType === "agent-task" ? target.taskTemplate : "",
       workflowId: target.targetType === "workflow" ? target.workflowId : null,
       scriptName: target.targetType === "script" ? target.scriptName : null,
       scriptArgs:
@@ -757,27 +772,46 @@ function EditScheduleDialog({
       ...(scheduleType === "cron"
         ? { cronExpression, intervalMs: null }
         : { intervalMs: intervalMinutes * 60000, cronExpression: null }),
-      description: description || null,
-      taskType: taskType || null,
+      // The update API takes no null here; "" clears them.
+      description,
+      taskType,
       tags: tagList,
       priority,
       targetAgentId: targetAgentId || null,
       timezone,
       model: model || null,
       modelTier: modelTier || null,
+      // Only an agent task uses a pick; another target clears a stored one.
+      ...modelPickPatch(storedPick, target.targetType === "agent-task" ? pick : NO_MODEL_PICK),
       params,
-    });
+    };
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSubmit(data);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  // A save in flight holds the dialog open and its fields read-only: its completion
+  // closes the dialog, so it must never land on a draft typed after it was sent.
+  function close(next: boolean) {
+    if (!saving) onOpenChange(next);
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
         <form onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>Edit Schedule</DialogTitle>
             <DialogDescription>Update schedule configuration.</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-4">
+          {/* inert too: Radix Select, Combobox and Switch ignore a disabled fieldset. */}
+          <fieldset disabled={saving} inert={saving} className="min-w-0 space-y-4 py-4">
             <div className="space-y-2">
               <Label>Name *</Label>
               <Input value={name} onChange={(e) => setName(e.target.value)} required />
@@ -875,9 +909,30 @@ function EditScheduleDialog({
                 />
               </div>
             </div>
+            {target.targetType === "agent-task" && (
+              <div className="space-y-2">
+                <Label>Model group or profile</Label>
+                <ModelPickSelect
+                  value={pick}
+                  onChange={(next) => {
+                    setPick(next);
+                    if (next.profile || next.modelGroup) {
+                      setModel("");
+                      setModelTier("");
+                    }
+                  }}
+                />
+              </div>
+            )}
             <div className="space-y-2">
               <Label>Model Tier</Label>
-              <Select value={modelTier} onValueChange={(v) => setModelTier(v === "_none" ? "" : v)}>
+              <Select
+                value={modelTier}
+                onValueChange={(v) => {
+                  setModelTier(v === "_none" ? "" : v);
+                  if (v !== "_none") clearPick();
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="Default" />
                 </SelectTrigger>
@@ -900,7 +955,10 @@ function EditScheduleDialog({
                 <Label>Model</Label>
                 <ModelCombobox
                   value={model}
-                  onChange={setModel}
+                  onChange={(next) => {
+                    setModel(next);
+                    if (next) clearPick();
+                  }}
                   groups={modelGroups}
                   selected={findModelOption(model, modelGroups)}
                   placeholder="Default"
@@ -923,15 +981,20 @@ function EditScheduleDialog({
               <Label>Description</Label>
               <Input value={description} onChange={(e) => setDescription(e.target.value)} />
             </div>
-          </div>
+          </fieldset>
+          {saveError && (
+            <p role="alert" className="pb-4 text-sm text-destructive">
+              {saveError}
+            </p>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button type="button" variant="outline" onClick={() => close(false)}>
               Cancel
             </Button>
             <Button
               type="submit"
               className="bg-primary hover:bg-primary/90"
-              disabled={!name.trim() || isScheduleTargetInvalid(target)}
+              disabled={saving || !name.trim() || isScheduleTargetInvalid(target)}
             >
               Update
             </Button>

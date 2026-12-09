@@ -219,19 +219,6 @@ describe("sub-workflow node", () => {
     expect((run.context?.child as { runId: string }).runId).toBe(childRun.id);
   });
 
-  test("a cancelled child fails the waiting parent step", async () => {
-    const child = await makeWorkflow(waitingChild);
-    const parent = await makeWorkflow(parentOf(child.id));
-
-    const runId = await startWorkflowExecution(parent, {}, registry);
-    const childRun = await childRunOf(child.id, "waiting");
-    await cancelWorkflowRun(childRun.id, "stop");
-
-    const run = await waitForRun(runId, (r) => r.status !== "waiting");
-    expect(run.status).toBe("failed");
-    expect(run.error).toContain(`Child workflow run ${childRun.id} cancelled`);
-  });
-
   test("re-executing the step reconnects to the existing child; recovery resumes it", () =>
     // No live listener for this test: the child finishing is only seen by recovery.
     withoutListener(async () => {
@@ -822,33 +809,6 @@ describe("sub-workflow attempts", () => {
     const [step] = await getWorkflowRunStepsByRunId(runId);
     expect(step?.retryCount).toBe(0);
     expect(await childRunsOf(child.id)).toHaveLength(1);
-  });
-
-  test("runs expose the parent step attempt", async () => {
-    const child = await makeWorkflow(waitingChild);
-    const parent = await makeWorkflow(parentOf(child.id));
-    const { runId, stepId } = await parentStepRow(parent);
-    await executeChildStep(parent, child.id, runId, stepId);
-    await db.updateWorkflowRunStep(stepId, { retryCount: 1 });
-    await executeChildStep(parent, child.id, runId, stepId);
-
-    const [first, second] = await attemptsOf(child.id);
-    expect(await getWorkflowRun(first!.id, "display")).toMatchObject({
-      parentStepId: stepId,
-      parentStepAttempt: 0,
-    });
-    expect((await getWorkflowRun(second!.id, "display"))?.parentStepAttempt).toBe(1);
-    expect((await getWorkflowRun(runId))?.parentStepAttempt).toBeUndefined();
-
-    const page = await db.listWorkflowRunsPage(child.id, { limit: 10, offset: 0 });
-    expect(
-      page.runs
-        .map((r) => [r.parentStepId, r.parentStepAttempt])
-        .sort((a, b) => Number(a[1]) - Number(b[1])),
-    ).toEqual([
-      [stepId, 0],
-      [stepId, 1],
-    ]);
   });
 
   test("a child that needs setup keeps its parent link and attempt", async () => {

@@ -25,6 +25,7 @@ export { startWaitPoller, stopWaitPoller } from "./wait-poller";
 import * as db from "../be/db";
 import { WORKFLOW_EVENT_TRIGGER_NAMES } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { resolveTestModePollIntervalMs } from "../utils/test-mode.ts";
 import { workflowEventBus } from "./event-bus";
 import type { ExecutorRegistry } from "./executors/registry";
 import { createExecutorRegistry } from "./executors/registry";
@@ -97,11 +98,13 @@ export async function initWorkflows(): Promise<void> {
     console.error("[workflows] Failed to recover incomplete runs on startup:", err);
   });
 
+  const pollerIntervalMs = resolveTestModePollIntervalMs(5000);
+
   // 4. Start retry poller for failed steps with nextRetryAt
-  startRetryPoller(_registry);
+  startRetryPoller(_registry, pollerIntervalMs);
 
   // 5. Start wait poller for time-mode waits + event-mode timeouts
-  startWaitPoller(_registry);
+  startWaitPoller(_registry, pollerIntervalMs);
 
   // 6. Initialize wait-bus subscriptions for event-mode waits (Phase 3).
   // Re-attaches one bus listener per distinct pending eventName from the DB.

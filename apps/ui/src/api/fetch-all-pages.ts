@@ -1,6 +1,6 @@
 import type { PagesListResponse } from "./types";
 
-export interface PagesBatchFilters {
+interface PagesBatchFilters {
   agentId?: string;
   limit?: number;
   offset?: number;
@@ -10,7 +10,7 @@ type PagesBatchFetcher = (filters: PagesBatchFilters) => Promise<PagesListRespon
 
 // The pages endpoint caps individual requests at 500 rows. Keep each request
 // bounded while walking the complete result set needed by client-side filters.
-export const PAGES_BATCH_SIZE = 500;
+const PAGES_BATCH_SIZE = 500;
 
 export async function fetchAllPages(
   fetchBatch: PagesBatchFetcher,

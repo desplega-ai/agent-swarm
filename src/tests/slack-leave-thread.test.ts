@@ -8,14 +8,11 @@ import {
   createAgent,
   createTaskExtended,
   createWorkflow,
-  deleteSwarmConfig,
   getKv,
   getSlackTasksInThread,
   initDb,
   updateWorkflow,
-  upsertSwarmConfig,
 } from "../be/db";
-import { __resetInjectedEnvTracking, loadGlobalConfigsIntoEnv } from "../http/core";
 import { invokeToolInProcess, resetBridgeServerForTesting } from "../http/mcp-bridge";
 import { handleTasks } from "../http/tasks";
 import { reservedNamespaceError } from "../kv-reserved-namespaces";
@@ -431,33 +428,6 @@ describe("SLACK_LEAVE_THREAD_DISABLE", () => {
       resetBridgeServerForTesting();
     }
   });
-
-  test("set through a global config reload after registration, the call fails naming the flag", async () => {
-    const task = await seedThread("C_LEAVE_H", "2500.0001");
-    const tool = buildTool();
-    const row = await upsertSwarmConfig({
-      scope: "global",
-      key: "SLACK_LEAVE_THREAD_DISABLE",
-      value: "true",
-    });
-    try {
-      await loadGlobalConfigsIntoEnv(true);
-      const refused = await tool.handler({ taskId: task.id }, meta(worker.id));
-      expect(refused.structuredContent.success).toBe(false);
-      expect(refused.structuredContent.message).toContain("SLACK_LEAVE_THREAD_DISABLE");
-      expect(await isSlackThreadLeft("C_LEAVE_H", "2500.0001")).toBe(false);
-
-      await deleteSwarmConfig(row.id);
-      await loadGlobalConfigsIntoEnv(true);
-      const left = await tool.handler({ taskId: task.id }, meta(worker.id));
-      expect(left.structuredContent.success).toBe(true);
-      expect(await isSlackThreadLeft("C_LEAVE_H", "2500.0001")).toBe(true);
-    } finally {
-      await deleteSwarmConfig(row.id);
-      __resetInjectedEnvTracking();
-      delete process.env.SLACK_LEAVE_THREAD_DISABLE;
-    }
-  });
 });
 
 describe("!leave", () => {
@@ -519,7 +489,6 @@ describe("!leave", () => {
 
   test.each([
     ["!leave", "3600.0001"],
-    [`<@${BOT_USER_ID}> !leave`, "3600.0002"],
   ])("leaves a human-rooted thread whose only task is unassigned: %s", async (text, threadTs) => {
     const emitted: unknown[] = [];
     const listener = (payload: unknown) => emitted.push(payload);

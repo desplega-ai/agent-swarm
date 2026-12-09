@@ -26,6 +26,7 @@ import {
   type PageContext,
   pageContextLabel,
 } from "@/lib/page-context";
+import { cn } from "@/lib/utils";
 import { useContextPanel } from "./context-panel-state";
 
 const DOCK_QUERY = "(min-width: 1280px)";
@@ -105,7 +106,7 @@ export function useContextPanelOffered(): boolean {
 }
 
 /** Header button next to the notification bell. Hidden where the panel is not offered. */
-export function ContextPanelToggle() {
+export function ContextPanelToggle({ className }: { className?: string } = {}) {
   const { supported, open, toggle } = useContextPanel();
   const pageCtx = usePageContext();
   if (!supported || !pageCtx) return null;
@@ -115,7 +116,7 @@ export function ContextPanelToggle() {
         <Button
           variant={open ? "secondary" : "ghost"}
           size="icon"
-          className="size-8"
+          className={cn("size-8", className)}
           onClick={toggle}
           aria-label="Session about this page"
           aria-pressed={open}

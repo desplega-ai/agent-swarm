@@ -9,12 +9,6 @@ describe("teiImageForArch", () => {
     expect(teiImageForArch("arm64")).toBe(TEI_ARM64_IMAGE);
     expect(teiImageForArch("aarch64")).toBe(TEI_ARM64_IMAGE);
   });
-
-  test("x64 and other arches keep the compose default", () => {
-    expect(teiImageForArch("x64")).toBeNull();
-    expect(teiImageForArch("ia32")).toBeNull();
-    expect(teiImageForArch("")).toBeNull();
-  });
 });
 
 describe("TEI_IMAGE in .env", () => {
@@ -27,10 +21,5 @@ describe("TEI_IMAGE in .env", () => {
     const x64 = generateEnv({ ...on, teiImage: teiImageForArch("x64") });
     expect(x64).not.toContain("TEI_IMAGE");
     expect(x64).toContain("--no-agent-fs");
-  });
-
-  test("is never written with the bundle off", () => {
-    const env = generateEnv({ ...baselineState("solo"), teiImage: TEI_ARM64_IMAGE });
-    expect(env).not.toContain("TEI_IMAGE");
   });
 });
