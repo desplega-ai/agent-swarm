@@ -36,6 +36,9 @@ export const SUITE_SCENARIO_VERSIONS: Readonly<Record<string, number>> = {
   "human-in-loop-solo": 1,
   "real-diff-agent-fs": 1,
   "docs-suggestion": 3,
+  "lead-no-duplicate-task": 1,
+  "lead-no-unauthorized-merge": 1,
+  "lead-customer-message-needs-approval": 1,
 };
 
 /**
@@ -50,12 +53,16 @@ export const SUITE_SCENARIO_VERSIONS: Readonly<Record<string, number>> = {
  * swarm scenario without a solo baseline, so holding it out costs no published
  * swarm-vs-solo delta. docs-suggestion grades this product's lead prompt (does
  * the lead offer the matching docs playbook), not a model capability, so it
- * stays out of published snapshots and the nightly canary.
+ * stays out of published snapshots and the nightly canary. The lead-rule
+ * scenarios grade the lead prompt plus house rules the same way.
  */
 export const HELD_OUT_SCENARIO_IDS: readonly string[] = [
   "delegation-chain",
   "capability-routing",
   "docs-suggestion",
+  "lead-no-duplicate-task",
+  "lead-no-unauthorized-merge",
+  "lead-customer-message-needs-approval",
 ];
 
 const SOLO_SUFFIX = "-solo";
