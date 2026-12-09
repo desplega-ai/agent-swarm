@@ -366,13 +366,26 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       // Metadata may contain protected platform bodies; never log them or
       // infer a DM from webhook hints when verification fails.
     }
-    // Metadata failure must not block an explicit mention (for example when
-    // ordinary channel traffic exhausts rooms.info's quota). Only verified
-    // metadata may enable DM-only admission; mentions use the non-DM path.
-    if (isDM === undefined && !message.isMention) {
-      return { response: new Response("Room metadata unavailable", { status: 503 }) };
-    }
     if (!chat || chat !== this.chat || generation !== this.generation) {
+      return { response: new Response("Adapter unavailable", { status: 503 }) };
+    }
+    // Mentions and exact thread subscriptions do not need DM admission. Keep
+    // their non-DM path available when rooms.info fails, without trusting room
+    // subscriptions or webhook hints for a new root ask.
+    if (isDM === undefined && !message.isMention) {
+      let subscribed = false;
+      try {
+        subscribed = await chat.getState().isSubscribed(message.threadId);
+      } catch {
+        // An unavailable subscription is not proof of admission. Do not expose
+        // state errors, which may contain protected data.
+      }
+      if (!subscribed) {
+        return { response: new Response("Room metadata unavailable", { status: 503 }) };
+      }
+    }
+    // The subscription lookup can outlive shutdown or adapter replacement too.
+    if (chat !== this.chat || generation !== this.generation) {
       return { response: new Response("Adapter unavailable", { status: 503 }) };
     }
     const processing = this.inboundRoom.run({ roomId, isDM: isDM ?? false }, () =>

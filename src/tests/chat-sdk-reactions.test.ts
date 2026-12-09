@@ -800,6 +800,200 @@ test("an explicit mention still replies in its thread after ten ordinary message
   }
 });
 
+for (const failure of ["429", "500", "timeout"] as const) {
+  test(`subscribed follow-up survives metadata ${failure} with worker continuity and threaded result`, async () => {
+    const root = `subscribed-metadata-${failure}`;
+    await postRocketChatUpdate(
+      rocketChatUpdate(root, {
+        tmid: undefined,
+        text: `@swarm swarm#${worker.id} plan it`,
+      }),
+    );
+    await flushChatBuffers();
+    const [first] = await tasks(root);
+    expect(first).toBeDefined();
+    await completeTask(first!.id, "Which branch should I use?");
+    await processPendingChatRelays();
+    const chat = getChatInstance("rocketchat")!;
+    expect(await chat.getState().isSubscribed(`rocketchat:room:${root}`)).toBe(true);
+    const before = harness.calls.length;
+    const original = globalThis.fetch;
+    const dmFacts: boolean[] = [];
+    const adapter = chat.getAdapter("rocketchat");
+    const originalIsDM = adapter.isDM!.bind(adapter);
+    const isDM = spyOn(adapter, "isDM").mockImplementation((threadId) => {
+      const fact = originalIsDM(threadId);
+      dmFacts.push(fact);
+      return fact;
+    });
+    globalThis.fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (new URL(String(input)).pathname !== "/api/v1/rooms.info") return original(input, init);
+        if (failure !== "timeout")
+          return new Response("protected-body", { status: Number(failure) });
+        const signal = init?.signal;
+        if (!signal) throw new Error("Metadata request has no deadline");
+        await new Promise((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+        return Response.json({});
+      },
+      original,
+    );
+    try {
+      expect(
+        (
+          await postRocketChatUpdate(
+            rocketChatUpdate(`${root}-reply`, {
+              tmid: root,
+              text: "Use the release branch",
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      await flushChatBuffers();
+      const followUps = (await tasks(root)).filter((row) => row.id !== first!.id);
+      expect(followUps).toHaveLength(1);
+      expect(await getTaskById(followUps[0]!.id)).toMatchObject({
+        agentId: worker.id,
+        routingReason: "continuity",
+        contextKey: chatSdkContextKey(`rocketchat:room:${root}`),
+        mentionMessageId: `${root}-reply`,
+        mentionChannelId: "rocketchat:room",
+      });
+      expect(dmFacts.length).toBeGreaterThan(0);
+      expect(dmFacts.every((fact) => fact === false)).toBe(true);
+      await completeTask(followUps[0]!.id, "Follow-up result");
+      await processPendingChatRelays();
+      const posts = harness.calls
+        .slice(before)
+        .filter((call) => call.path === "/api/v1/chat.postMessage");
+      expect(posts).toHaveLength(1);
+      expect(posts[0]!.body).toMatchObject({ roomId: "room", tmid: root });
+      expect(String(posts[0]!.body.text)).toContain("Follow-up result");
+    } finally {
+      globalThis.fetch = original;
+      isDM.mockRestore();
+    }
+  });
+}
+
+test("metadata failure requires the exact thread subscription, not a room or another root", async () => {
+  const state = getChatInstance("rocketchat")!.getState();
+  await state.subscribe("rocketchat:room");
+  await state.subscribe("rocketchat:room:other-subscribed-root");
+  harness.respond = (path) =>
+    path === "/api/v1/rooms.info" ? new Response("protected-body", { status: 429 }) : undefined;
+  const before = harness.calls.length;
+  try {
+    for (const tmid of [undefined, "unsubscribed-root"]) {
+      expect(
+        (
+          await postRocketChatUpdate(
+            rocketChatUpdate("unverified-subscription", {
+              tmid,
+              text: "plain ask",
+              channel_name: "direct",
+              room_type: "d",
+            }),
+          )
+        ).status,
+      ).toBe(503);
+    }
+    await flushChatBuffers();
+    expect(await tasks("unverified-subscription")).toEqual([]);
+    expect(await tasks("unsubscribed-root")).toEqual([]);
+    expect(harness.calls).toHaveLength(before);
+  } finally {
+    harness.respond = undefined;
+    await state.unsubscribe("rocketchat:room");
+    await state.unsubscribe("rocketchat:room:other-subscribed-root");
+  }
+});
+
+for (const replace of [false, true]) {
+  test(`subscription lookup completing after ${replace ? "replacement" : "shutdown"} cannot admit stale follow-up`, async () => {
+    const chat = getChatInstance("rocketchat")!;
+    const root = `stale-subscription-${replace}`;
+    await chat.getState().subscribe(`rocketchat:room:${root}`);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let entered!: () => void;
+    const waiting = new Promise<true>((resolve) => {
+      entered = () => resolve(true);
+    });
+    const subscribed = spyOn(chat.getState(), "isSubscribed").mockImplementation(async () => {
+      entered();
+      await held;
+      return true;
+    });
+    harness.respond = (path) =>
+      path === "/api/v1/rooms.info" ? new Response("protected-body", { status: 429 }) : undefined;
+    const before = harness.calls.length;
+    const pending = postChatWebhook(
+      "rocketchat",
+      JSON.stringify(
+        rocketChatUpdate(`${root}-reply`, {
+          tmid: root,
+          text: "plain follow-up",
+        }),
+      ),
+      { "content-type": "application/json" },
+    );
+    try {
+      expect(await Promise.race([waiting, pending.then(() => false)])).toBe(true);
+      await stopChatSdk(25);
+      if (replace) {
+        await startChatSdk();
+        await stopChatRelayWatcher();
+      }
+      release();
+      expect((await pending).status).toBe(503);
+      expect(await drainBackground(5_000)).toBe(true);
+      await flushChatBuffers();
+      expect(await tasks(root)).toEqual([]);
+      expect(harness.calls).toHaveLength(before);
+    } finally {
+      release();
+      await pending;
+      subscribed.mockRestore();
+      harness.respond = undefined;
+      if (!getChatInstance("rocketchat")) {
+        await startChatSdk();
+        await stopChatRelayWatcher();
+      }
+    }
+  });
+}
+
+test("subscription lookup failure refuses plain ingress without exposing state errors", async () => {
+  const state = getChatInstance("rocketchat")!.getState();
+  const subscribed = spyOn(state, "isSubscribed").mockRejectedValue(
+    new Error("protected-state-error"),
+  );
+  harness.respond = (path) =>
+    path === "/api/v1/rooms.info" ? new Response("protected-body", { status: 429 }) : undefined;
+  const before = harness.calls.length;
+  try {
+    const response = await postRocketChatUpdate(
+      rocketChatUpdate("subscription-refused", {
+        tmid: "subscription-refused-root",
+        text: "plain follow-up",
+      }),
+    );
+    expect(response.status).toBe(503);
+    expect(response.body).not.toContain("protected-state-error");
+    await flushChatBuffers();
+    expect(await tasks("subscription-refused-root")).toEqual([]);
+    expect(harness.calls).toHaveLength(before);
+  } finally {
+    subscribed.mockRestore();
+    harness.respond = undefined;
+  }
+});
+
 for (const { failure, mentioned } of (
   ["401", "429", "500", "mismatch", "unknown", "refused", "malformed"] as const
 ).flatMap((failure) => [false, true].map((mentioned) => ({ failure, mentioned })))) {
