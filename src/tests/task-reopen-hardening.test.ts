@@ -242,6 +242,8 @@ describe("task reopen Slack outcome refresh (B4) and deferred wake settlement ma
       creatorAgentId: leadId,
       parentTaskId: leadTask.id,
       source: "mcp",
+      // A person waits on an email thread, so a clean completion still gets a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
 
     // Lead defers waiting on workerTask settling.

@@ -182,7 +182,10 @@ describe("follow-up gate shadow runner", () => {
     const ungated = await workerTask({ scheduleId: NOT_GATED });
     const unscheduled = await workerTask({ scheduleId: undefined });
     await finish(ungated);
-    await finish(unscheduled);
+    // A clean unscheduled completion creates no follow-up at all.
+    expect(
+      await createWorkerTaskFollowUp({ task: unscheduled, status: "completed", output: "done" }),
+    ).toBeNull();
     expect(await shadowRows(ungated.id)).toHaveLength(0);
     expect(await shadowRows(unscheduled.id)).toHaveLength(0);
     expect(calls).toEqual({ getVerifier: 0, runVerifier: 0 });
@@ -459,5 +462,41 @@ describe("follow-up gate enforce", () => {
     await finish(task);
     expect(await shadowRows(task.id)).toHaveLength(0);
     expect(calls.runVerifier).toBe(0);
+  });
+});
+
+describe("clean completions", () => {
+  async function unscheduled(options: Parameters<typeof createTaskExtended>[1] = {}) {
+    return workerTask({ scheduleId: undefined, ...options });
+  }
+
+  test("a clean completion creates no follow-up and logs why", async () => {
+    const task = await unscheduled();
+    expect(
+      await createWorkerTaskFollowUp({ task, status: "completed", output: "done" }),
+    ).toBeNull();
+    const logs = await getLogsByTaskIdAndEventType(task.id, "task_follow_up_suppressed");
+    expect(logs.map((log) => JSON.parse(log.metadata ?? "{}"))).toEqual([
+      { reason: "clean_completion", status: "completed" },
+    ]);
+  });
+
+  test("a failure, instructions, a blocked Slack card or a conversation keep the follow-up", async () => {
+    const failed = await finish(await unscheduled(), "failed");
+    expect(failed.taskType).toBe("follow-up");
+
+    const instructed = await finish(
+      await unscheduled({ followUpConfig: { onCompleted: "Dispatch the reviewer." } }),
+    );
+    expect(instructed.task).toContain("Dispatch the reviewer.");
+
+    // No Slack ask in the chain, so the engine posts no card and the Lead must know.
+    const blocked = await finish(
+      await unscheduled({ slackChannelId: "C123", slackThreadTs: "1700000000.000100" }),
+    );
+    expect(blocked.task).toContain("Result card NOT posted");
+
+    const emailed = await finish(await unscheduled({ contextKey: "task:agentmail:thread-1" }));
+    expect(emailed.taskType).toBe("follow-up");
   });
 });

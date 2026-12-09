@@ -708,6 +708,9 @@ async function findDeferredWakeFor(task: AgentTask, agentId: string): Promise<De
   return null;
 }
 
+/** Context-key families (`task:<family>:…`) where a person reads the Lead follow-up as the answer. */
+const CONVERSATION_KEY_FAMILIES = new Set(["slack", "agentmail", "chat-sdk", "ui"]);
+
 /**
  * Create the lead follow-up for a finished worker task.
  *
@@ -721,6 +724,11 @@ async function findDeferredWakeFor(task: AgentTask, agentId: string): Promise<De
  * A `followUpConfig.onCompleted` / `onFailed` instruction for this status also
  * keeps the follow-up, because the wake-up task does not carry that text. A
  * rejected `chainedTaskId` keeps it for the same reason.
+ *
+ * A clean completion creates no follow-up: no instructions, no rejected
+ * chain, no extension `modify`, no schedule, and no conversation (Slack,
+ * email, chat, dashboard session) a person reads the result in. Failures
+ * always create one.
  *
  * With `FOLLOW_UP_GATE_MODE=shadow`, a gated scheduled run also records a
  * verifier's would-skip decision after commit; the follow-up is never skipped.
@@ -921,6 +929,29 @@ export async function createWorkerTaskFollowUp(args: {
     );
     return null;
   }
+  const chatContextKey = await deferredWorkChatContextKey(task);
+  // A clean completion asks nothing of the Lead. A person waiting in a
+  // conversation reads the follow-up's answer, and the follow-up gate owns scheduled runs.
+  if (
+    status === "completed" &&
+    !instructions &&
+    !chainRejection &&
+    preFollowUp.action !== "modify" &&
+    !task.scheduleId &&
+    !(task.slackChannelId && task.slackThreadTs) &&
+    !CONVERSATION_KEY_FAMILIES.has(task.contextKey?.split(":")[1] ?? "") &&
+    !chatContextKey
+  ) {
+    try {
+      await createLogEntry({
+        eventType: "task_follow_up_suppressed",
+        taskId: task.id,
+        agentId: followUpAgentId ?? undefined,
+        metadata: { reason: "clean_completion", status },
+      });
+    } catch {}
+    return null;
+  }
   const createFollowUp = async () =>
     createTaskWithSiblingAwareness(
       changes.description ?? followUpDescription,
@@ -932,7 +963,7 @@ export async function createWorkerTaskFollowUp(args: {
         taskType: "follow-up",
         priority: changes.priority,
         parentTaskId: task.id,
-        contextKey: await deferredWorkChatContextKey(task),
+        contextKey: chatContextKey,
         slackChannelId: task.slackChannelId,
         slackThreadTs: task.slackThreadTs,
         slackUserId: task.slackUserId,
