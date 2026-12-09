@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createServer, type Server } from "node:http";
 import WebSocket from "ws";
 import { closeDb, createTaskExtended, createUser, initDb } from "../be/db";
+import { ensureRbacSeedsSynced } from "../be/rbac-roles";
 import { setSessionShares } from "../be/session-shares";
 import { mintToken } from "../be/users";
 import { resolveHttpRequestAuth } from "../http/auth";
@@ -22,6 +23,7 @@ let port: number;
 
 beforeAll(async () => {
   initDb(":memory:");
+  await ensureRbacSeedsSynced({ quiet: true });
   server = createServer(async (req, res) => {
     beginRequestAuthScope();
     const auth = await resolveHttpRequestAuth(req, undefined);

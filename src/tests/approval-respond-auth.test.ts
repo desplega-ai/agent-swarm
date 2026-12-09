@@ -19,6 +19,7 @@ import {
   getApprovalRequestById,
   initDb,
 } from "../be/db";
+import { attachRole, ensureRbacSeedsSynced } from "../be/rbac-roles";
 import { type IdentityActor, mintSessionToken, mintToken } from "../be/users";
 import { handleApprovalRequests } from "../http/approval-requests";
 import { resolveHttpRequestAuth } from "../http/auth";
@@ -99,6 +100,7 @@ beforeAll(async () => {
     await unlink(TEST_DB_PATH);
   } catch {}
   initDb(TEST_DB_PATH);
+  await ensureRbacSeedsSynced({ quiet: true });
 
   workerId = crypto.randomUUID();
   leadId = crypto.randomUUID();
@@ -112,6 +114,8 @@ beforeAll(async () => {
   });
   const b = await createUser({ name: "Bob", email: "bob@example.com" });
   const c = await createUser({ name: "Carol", role: "engineer" });
+  await attachRole(b.id, "admin");
+  await attachRole(c.id, "admin");
   alice = {
     id: a.id,
     email: "alice@example.com",

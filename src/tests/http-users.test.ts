@@ -188,7 +188,7 @@ describe("GET /api/users", () => {
     expect(three.count).toBe(one.count);
     // The list includes roles alongside the single-user fields.
     for (const { roles, ...listed } of three.users) {
-      expect(roles).toEqual(["admin"]);
+      expect(roles).toEqual([listed.id === u.id ? "admin" : "requester"]);
       const single = await authedFetch(`/api/users/${listed.id}?recentEvents=5`);
       expect(listed).toEqual(((await single.json()) as { user: unknown }).user);
     }
@@ -323,7 +323,12 @@ describe("PATCH /api/users/:id", () => {
       status: "active",
     });
     // A second active admin, so suspending Patcher does not hit the last-admin guard.
-    await createUser({ name: "Other admin", email: "other-admin@x.com", status: "active" });
+    const otherAdmin = await createUser({
+      name: "Other admin",
+      email: "other-admin@x.com",
+      status: "active",
+    });
+    await setUserRoles(otherAdmin.id, ["admin"], null);
 
     const r = await authedFetch(`/api/users/${u.id}`, {
       method: "PATCH",
