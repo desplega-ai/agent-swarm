@@ -311,3 +311,47 @@ test("Stack.maxWidth caps the width and centers it; no maxWidth adds nothing", a
   expect(plain.className).not.toContain("mx-auto");
   await act(async () => root.unmount());
 });
+
+test("Form.submitOnEnter submits on Enter only; maxRows caps a text field's height", async () => {
+  const Form = swarmComponents.Form as Renderable;
+  const root = mountRoot();
+  const host = document.body.lastElementChild as HTMLElement;
+  let submits = 0;
+  const render = (props: Record<string, unknown>) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <StateProvider store={createStateStore({})}>
+            <ActionProvider handlers={{ count: async () => void submits++ }}>
+              <Form props={{ id: "p", onSubmit: [{ action: "count" }], ...props }} />
+            </ActionProvider>
+          </StateProvider>
+        </QueryClientProvider>,
+      ),
+    );
+  const press = (init: KeyboardEventInit) =>
+    act(async () => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      host.querySelector("textarea")?.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  await render({
+    fields: [{ name: "idea", kind: "text", rows: 2, maxRows: 8 }],
+    submitOnEnter: true,
+  });
+  const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+  expect(textarea.style.minHeight).toBe("calc(2lh + 1rem + 2px)");
+  expect(textarea.style.maxHeight).toBe("calc(8lh + 1rem + 2px)");
+  // Shift+Enter and an Enter that confirms an IME composition stay newlines.
+  expect(await press({ key: "Enter", shiftKey: true })).toBe(false);
+  expect(await press({ key: "Enter", isComposing: true })).toBe(false);
+  expect(submits).toBe(0);
+  expect(await press({ key: "Enter" })).toBe(true);
+  expect(submits).toBe(1);
+  // Off by default: Enter is a plain newline and the box has no cap.
+  await render({ fields: [{ name: "idea", kind: "text", rows: 2 }] });
+  expect(await press({ key: "Enter" })).toBe(false);
+  expect(submits).toBe(1);
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.maxHeight).toBe("");
+  await act(async () => root.unmount());
+});

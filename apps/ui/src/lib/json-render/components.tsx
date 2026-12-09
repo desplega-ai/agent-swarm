@@ -3103,7 +3103,16 @@ function FormComponent({ props }: { props: FormProps }) {
                 value={value === undefined || value === null ? "" : String(value)}
                 placeholder={field.placeholder}
                 rows={field.rows}
+                maxRows={field.maxRows}
                 onChange={(next) => set(`${basePath}/${field.name}`, next)}
+                onSubmitKey={
+                  props.submitOnEnter
+                    ? () => {
+                        // Same gate as the disabled submit button: no double submit mid-chain.
+                        if (!submitting && !blockedByConnection) void submit();
+                      }
+                    : undefined
+                }
                 inlineAction={field.name === inlineField ? submitButton : undefined}
               />
             ) : kind === "boolean" ? (
@@ -3149,36 +3158,54 @@ function FormComponent({ props }: { props: FormProps }) {
 }
 
 /**
- * A Form `text` field. `rows` is a floor in lines (`lh`), since the textarea
- * sizes to its content; `inlineAction` docks in the bottom-right corner, with
- * bottom padding so text never runs under it.
+ * A Form `text` field. `rows` is a floor and `maxRows` a cap in lines (`lh`),
+ * since the textarea sizes to its content and scrolls past the cap;
+ * `inlineAction` docks in the bottom-right corner, with bottom padding so text
+ * never runs under it. `onSubmitKey` makes Enter submit and Shift+Enter a new line.
  */
 function FormTextarea({
   id,
   value,
   placeholder,
   rows,
+  maxRows,
   onChange,
+  onSubmitKey,
   inlineAction,
 }: {
   id: string;
   value: string;
   placeholder?: string;
   rows?: number;
+  maxRows?: number;
   onChange: (value: string) => void;
+  onSubmitKey?: () => void;
   inlineAction?: ReactNode;
 }) {
   // py-2 (1rem) or pt-2 + pb-12 (3.5rem) of padding, plus the 2px border. The resize grip
   // would sit under the docked button, so an inline box does not resize.
   const padding = inlineAction ? "3.5rem" : "1rem";
+  const lines = (count: number | undefined) =>
+    count ? `calc(${count}lh + ${padding} + 2px)` : undefined;
   const textarea = (
     <Textarea
       id={id}
       value={value}
       placeholder={placeholder}
       className={inlineAction ? "resize-none pb-12" : undefined}
-      style={rows ? { minHeight: `calc(${rows}lh + ${padding} + 2px)` } : undefined}
+      style={rows || maxRows ? { minHeight: lines(rows), maxHeight: lines(maxRows) } : undefined}
       onChange={(event) => onChange(event.target.value)}
+      onKeyDown={
+        onSubmitKey
+          ? (event) => {
+              // keyCode 229: Safari's Enter that confirms an IME composition.
+              const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+              if (event.key !== "Enter" || event.shiftKey || composing) return;
+              event.preventDefault();
+              onSubmitKey();
+            }
+          : undefined
+      }
     />
   );
   if (!inlineAction) return textarea;

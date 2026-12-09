@@ -1159,6 +1159,11 @@ const formFieldSchema = z.object({
   span: z.enum(["half", "full"]).optional(),
   /** `kind: "text"` — minimum height in lines; the box still grows with longer text. */
   rows: z.number().int().min(1).max(20).optional(),
+  /**
+   * `kind: "text"` — height cap in lines: the box grows with its text up to it,
+   * then scrolls inside. `rows` equal to `maxRows` gives a fixed height.
+   */
+  maxRows: z.number().int().min(1).max(20).optional(),
 });
 
 const formProps = z.object({
@@ -1174,6 +1179,11 @@ const formProps = z.object({
    * button; any other last field falls back to `end`).
    */
   submitAlign: z.enum(["start", "end", "inline"]).optional(),
+  /**
+   * Chat-box keys: Enter in a `text` field submits, Shift+Enter adds a new line.
+   * Off by default (Enter adds a new line).
+   */
+  submitOnEnter: z.boolean().optional(),
   /**
    * Prefill: `{ <field>: value }`, usually bound to a row (`{ "$state": "/queries/q/data/0" }`).
    * Written into the fields on mount; a later change re-seeds only fields the user has not
@@ -1704,7 +1714,7 @@ export const swarmCatalogSpec = {
     Form: {
       props: formProps,
       description:
-        'Field form. Two columns on desktop: short fields (string, number, date, enum, boolean) pair up, `text` and `file` fields span the row, and `span: "half" | "full"` on a field overrides that; order fields so related pairs sit side by side. `enum` fields are searchable. Values live in state under `/forms/<id>/<field>`; `onSubmit` chains receive `$form` (all collected values) and `$form: "<field>"` for one. `app.mutate` failures in the chain surface inline under the fields (not the page banner), and the submit button shows a pending spinner while the chain runs. `kind: "file"` attaches agent-fs files with the VIEWER\'s own agent-fs key (swarm default drive): `source: "upload"` (default) picks local files and uploads them on submit, before the chain, to `<dir>/<timestamp>-<id>-<n>-<name>` (unique per file, across fields and submits); `"pick"` opens a browser of `dir` (or `/`) to attach a file that already exists; `"both"` offers both. `$form.<name>` is the path, or an array of paths with `multiple: true`. `accept` filters the file picker. An upload failure stops the chain and keeps the values. After an `app.mutate` create step, later steps read the new row\'s id as `{ "$chain": "createdRowId" }` (to open it, or as an `app.action` session key); before one runs the key is null and its param is dropped. Use it, not `$state`: the renderer resolves a chain\'s `$state` reads when the form renders. Without an agent-fs connection the field shows a "Connect agent-fs" card, and a required file field disables submit. `submitAlign`: `start` (default), `end` (right on its own row) or `inline` (inside the bottom-right corner of a last `text` field, chat-style). `rows` on a `text` field sets its minimum height in lines.',
+        'Field form. Two columns on desktop: short fields (string, number, date, enum, boolean) pair up, `text` and `file` fields span the row, and `span: "half" | "full"` on a field overrides that; order fields so related pairs sit side by side. `enum` fields are searchable. Values live in state under `/forms/<id>/<field>`; `onSubmit` chains receive `$form` (all collected values) and `$form: "<field>"` for one. `app.mutate` failures in the chain surface inline under the fields (not the page banner), and the submit button shows a pending spinner while the chain runs. `kind: "file"` attaches agent-fs files with the VIEWER\'s own agent-fs key (swarm default drive): `source: "upload"` (default) picks local files and uploads them on submit, before the chain, to `<dir>/<timestamp>-<id>-<n>-<name>` (unique per file, across fields and submits); `"pick"` opens a browser of `dir` (or `/`) to attach a file that already exists; `"both"` offers both. `$form.<name>` is the path, or an array of paths with `multiple: true`. `accept` filters the file picker. An upload failure stops the chain and keeps the values. After an `app.mutate` create step, later steps read the new row\'s id as `{ "$chain": "createdRowId" }` (to open it, or as an `app.action` session key); before one runs the key is null and its param is dropped. Use it, not `$state`: the renderer resolves a chain\'s `$state` reads when the form renders. Without an agent-fs connection the field shows a "Connect agent-fs" card, and a required file field disables submit. `submitAlign`: `start` (default), `end` (right on its own row) or `inline` (inside the bottom-right corner of a last `text` field, chat-style). `rows` on a `text` field sets its minimum height in lines and `maxRows` its cap (it grows with its text up to it, then scrolls; equal values fix the height). `submitOnEnter: true` makes Enter in a `text` field submit and Shift+Enter add a new line.',
     },
     Dialog: {
       props: dialogProps,
