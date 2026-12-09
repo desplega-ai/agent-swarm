@@ -87,7 +87,7 @@ function isCitationTargetKind(kind: string): kind is TaskCitationTargetKind {
   return CITATION_TARGET_KINDS.includes(kind);
 }
 
-export function memoryQuoteMatches(body: string, quote: string): boolean {
+function memoryQuoteMatches(body: string, quote: string): boolean {
   const normalize = (value: string) => value.replace(/\s+/g, " ").trim();
   return normalize(body).includes(normalize(quote));
 }

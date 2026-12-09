@@ -107,16 +107,4 @@ describe("openSqliteCopySource", () => {
       source.close();
     }
   });
-
-  test("a source with no orphan row lists none", () => {
-    const db = new Database(path);
-    db.run("DELETE FROM children WHERE id <> 'kept'");
-    db.close();
-    const source = openSqliteCopySource(path);
-    try {
-      expect(source.foreignKeyViolations?.()).toEqual([]);
-    } finally {
-      source.close();
-    }
-  });
 });

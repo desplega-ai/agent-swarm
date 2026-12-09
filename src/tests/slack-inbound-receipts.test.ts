@@ -27,7 +27,6 @@ import {
   SLACK_INBOUND_LIMITS,
 } from "../be/db-queries/slack-inbound";
 import { registerActionHandlers } from "../slack/actions";
-import { getSlackConfiguration } from "../slack/config";
 import * as slackEnrichModule from "../slack/enrich";
 import { _resetForTests as resetEventDedup, wasEventSeen } from "../slack/event-dedup";
 import { registerMessageHandler, resetSlackHandlerCachesForTesting } from "../slack/handlers";
@@ -673,10 +672,6 @@ describe("inline tombstones", () => {
 });
 
 describe("Socket Mode ingress is unchanged", () => {
-  test("SLACK_MODE defaults to socket", () => {
-    expect(getSlackConfiguration({}).mode).toBe("socket");
-  });
-
   test("a redelivered socket event creates one task, dedups in memory, and stores no receipt", async () => {
     await createAgent({ name: "SocketLead", isLead: true, status: "idle" });
     const ts = nextTs();

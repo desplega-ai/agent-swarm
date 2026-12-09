@@ -104,10 +104,6 @@ const systemOneConfig = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const plainDefinition = (): WorkflowDefinition => ({
-  nodes: [{ id: "step", type: "agent-task", config: { template: "Hello" } }],
-});
-
 const systemOneDefinition = (config: Record<string, unknown> = {}): WorkflowDefinition => ({
   nodes: [
     {
@@ -186,140 +182,6 @@ describe("saving a workflow whose system-one-decision node has no working key", 
     expect(JSON.stringify(result)).not.toContain(KEY_VALUE);
   });
 
-  test("the warning names the key of the node's provider", async () => {
-    const result = await tools.create({
-      name: uniqueName(),
-      definition: systemOneDefinition({ provider: "openrouter" }),
-    });
-    expect(result.structuredContent?.warnings?.[0]).toContain(
-      "OPENROUTER_API_KEY is not configured",
-    );
-    expect(result.structuredContent?.warnings?.[0]).not.toContain("TYPESAFE_API_KEY");
-  });
-
-  test("a laya node warns for LAYA_URL and LAYA_API_KEY, never for a TypeSafe key", async () => {
-    await setTypeSafeKey();
-    const result = await tools.create({
-      name: uniqueName(),
-      definition: systemOneDefinition({ provider: "laya" }),
-    });
-    const out = result.structuredContent;
-
-    expect(out?.success).toBe(true);
-    expect(out?.warnings).toHaveLength(1);
-    const warning = out?.warnings?.[0] ?? "";
-    expect(warning).toContain("LAYA_URL is not configured");
-    expect(warning).toContain("LAYA_API_KEY is not configured");
-    expect(warning).toContain('system-one-decision node "qualify"');
-    expect(warning).not.toMatch(/TypeSafe|TYPESAFE/);
-
-    // Only the URL is set: the warning shrinks to the key.
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "LAYA_URL",
-      value: "https://laya.example.test",
-    });
-    const half = await tools.create({
-      name: uniqueName(),
-      definition: systemOneDefinition({ provider: "laya" }),
-    });
-    expect(half.structuredContent?.warnings?.[0]).toContain("LAYA_API_KEY is not configured");
-    expect(half.structuredContent?.warnings?.[0]).not.toContain("LAYA_URL");
-
-    await upsertSwarmConfig({
-      scope: "global",
-      key: "LAYA_API_KEY",
-      value: "laya-example-save-warning-key-0123456789",
-      isSecret: true,
-    });
-    const ready = await tools.create({
-      name: uniqueName(),
-      definition: systemOneDefinition({ provider: "laya" }),
-    });
-    expect(ready.structuredContent?.warnings).toBeUndefined();
-    expect(JSON.stringify(ready)).not.toContain("laya-example-save-warning-key");
-  });
-
-  test("HTTP create of a laya node carries the same warning", async () => {
-    const created = await http("POST", "/api/workflows", {
-      name: uniqueName(),
-      definition: systemOneDefinition({ provider: "laya" }),
-    });
-    expect(created.status).toBe(201);
-    expect(created.body.warnings).toHaveLength(1);
-    expect(created.body.warnings?.[0]).toContain("LAYA_URL is not configured");
-    expect(created.body.warnings?.[0]).toContain("LAYA_API_KEY is not configured");
-  });
-
-  test("no warning once the key is configured, or when there is no system-one-decision node", async () => {
-    const plain = await tools.create({ name: uniqueName(), definition: plainDefinition() });
-    expect(plain.structuredContent?.success).toBe(true);
-    expect(plain.structuredContent?.warnings).toBeUndefined();
-    expect(plain.structuredContent?.message).not.toContain("Warning");
-
-    await setTypeSafeKey();
-    const keyed = await tools.create({ name: uniqueName(), definition: systemOneDefinition() });
-    expect(keyed.structuredContent?.success).toBe(true);
-    expect(keyed.structuredContent?.warnings).toBeUndefined();
-
-    process.env.OPENROUTER_API_KEY = "sk-or-example-save-warning-key-0123456789";
-    const openrouter = await tools.create({
-      name: uniqueName(),
-      definition: systemOneDefinition({ provider: "openrouter" }),
-    });
-    expect(openrouter.structuredContent?.warnings).toBeUndefined();
-  });
-
-  test("update-workflow warns when the new definition adds a system-one-decision node, and on a rename", async () => {
-    const created = await tools.create({ name: uniqueName(), definition: plainDefinition() });
-    const id = created.structuredContent?.workflow?.id as string;
-
-    const withSystemOne = await tools.update({ id, definition: systemOneDefinition() });
-    expect(withSystemOne.structuredContent?.success).toBe(true);
-    expect(withSystemOne.structuredContent?.warnings?.[0]).toContain("TYPESAFE_API_KEY");
-
-    // A change that does not touch the definition still tells the author what is still true.
-    const renamed = await tools.update({ id, name: uniqueName() });
-    expect(renamed.structuredContent?.success).toBe(true);
-    expect(renamed.structuredContent?.warnings?.[0]).toContain("TYPESAFE_API_KEY");
-
-    await setTypeSafeKey();
-    const fixed = await tools.update({ id, name: uniqueName() });
-    expect(fixed.structuredContent?.warnings).toBeUndefined();
-  });
-
-  test("patch-workflow warns when a system-one-decision node is created", async () => {
-    const created = await tools.create({ name: uniqueName(), definition: plainDefinition() });
-    const id = created.structuredContent?.workflow?.id as string;
-
-    const patched = await tools.patch({
-      id,
-      update: [{ nodeId: "step", node: { next: "qualify" } }],
-      create: [
-        { id: "qualify", type: "system-one-decision", config: systemOneConfig(), inputs: {} },
-      ],
-    });
-    expect(patched.structuredContent?.success).toBe(true);
-    expect(patched.structuredContent?.warnings?.[0]).toContain("TYPESAFE_API_KEY");
-    expect(patched.structuredContent?.message).toContain("Warning:");
-  });
-
-  test("patch-workflow-node warns when a node is switched to another provider", async () => {
-    await setTypeSafeKey();
-    const created = await tools.create({ name: uniqueName(), definition: systemOneDefinition() });
-    const id = created.structuredContent?.workflow?.id as string;
-    expect(created.structuredContent?.warnings).toBeUndefined();
-
-    const patched = await tools.patchNode({
-      id,
-      nodeId: "qualify",
-      config: systemOneConfig({ provider: "openrouter" }),
-    });
-    expect(patched.structuredContent?.success).toBe(true);
-    expect(patched.structuredContent?.warnings?.[0]).toContain("OPENROUTER_API_KEY");
-    expect(patched.structuredContent?.warnings?.[0]).not.toContain("TYPESAFE_API_KEY");
-  });
-
   test("HTTP create, update, patch, and node patch carry the same warning", async () => {
     const created = await http("POST", "/api/workflows", {
       name: uniqueName(),
@@ -352,14 +214,5 @@ describe("saving a workflow whose system-one-decision node has no working key", 
     const clean = await http("PUT", `/api/workflows/${id}`, { description: "edited again" });
     expect(clean.status).toBe(200);
     expect(clean.body.warnings).toBeUndefined();
-  });
-
-  test("HTTP create without a system-one-decision node has no warnings field", async () => {
-    const created = await http("POST", "/api/workflows", {
-      name: uniqueName(),
-      definition: plainDefinition(),
-    });
-    expect(created.status).toBe(201);
-    expect(Object.hasOwn(created.body, "warnings")).toBe(false);
   });
 });

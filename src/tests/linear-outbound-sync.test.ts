@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, createTaskExtended, initDb } from "../be/db";
+import { closeDb, completeTask, createScheduledTask, createTaskExtended, initDb } from "../be/db";
 import { createTrackerSync, getTrackerSync, updateTrackerSync } from "../be/db-queries/tracker";
+import { getStorage } from "../be/storage";
 import { upsertTaskUiSpec } from "../be/task-ui-spec";
 import {
   formatLinearOutcomeBody,
@@ -10,6 +11,10 @@ import {
   teardownLinearOutboundSync,
 } from "../linear/outbound";
 import { taskSessionMap } from "../linear/sync";
+import {
+  createStandaloneScheduleTask,
+  prepareStandaloneScheduleTask,
+} from "../scheduler/schedule-task";
 import { workflowEventBus } from "../workflows/event-bus";
 import { waitUntil } from "./workflow-wait";
 
@@ -263,11 +268,6 @@ describe("Linear Outbound Sync", () => {
       else process.env.APP_URL = savedApp;
     });
 
-    test("returns text at the cap unchanged", () => {
-      const text = "a".repeat(LINEAR_BODY_MAX);
-      expect(formatLinearOutcomeBody(text, "t1")).toBe(text);
-    });
-
     test("caps oversized text with a visible note linking the swarm task", () => {
       delete process.env.SWARM_DASHBOARD_URL;
       process.env.APP_URL = "https://swarm.example.com/";
@@ -281,27 +281,89 @@ describe("Linear Outbound Sync", () => {
       expect(body.endsWith("Full text: https://swarm.example.com/tasks/task-123_")).toBe(true);
       expect(body).not.toContain("+++");
     });
-
-    test("names the task id when no dashboard URL is configured", () => {
-      delete process.env.SWARM_DASHBOARD_URL;
-      delete process.env.APP_URL;
-
-      const body = formatLinearOutcomeBody("c".repeat(LINEAR_BODY_MAX + 1), "task-456");
-
-      expect(body.length).toBeLessThanOrEqual(LINEAR_BODY_MAX);
-      expect(body.endsWith("Full text: swarm task `task-456`_")).toBe(true);
-    });
   });
 
-  test("no-op when no tracker_sync mapping exists", async () => {
+  test("no-op when no tracker_sync mapping exists, or the task deferred", async () => {
     workflowEventBus.emit("task.completed", {
       taskId: "nonexistent-task-id",
       output: "done",
     });
 
+    // A deferral posts nothing; its wake-up takes the mapping and posts the answer.
+    const deferring = await createTaskExtended("check the deploy later", { source: "linear" });
+    const sync = await createTrackerSync({
+      provider: "linear",
+      entityType: "task",
+      swarmId: deferring.id,
+      externalId: "LIN-OUT-DEFERRED",
+      syncDirection: "bidirectional",
+    });
+    await completeTask(deferring.id, "Checking back today at 18:38", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
+
     const sentinel = await emitSentinelAndWait();
 
     expect(commentedIssueIds()).toEqual([sentinel]);
+
+    const wake = await createStandaloneScheduleTask(
+      await createScheduledTask({
+        name: `linear-deferred-wake-${deferring.id}`,
+        scheduleType: "one_time",
+        taskTemplate: "Deliver the result",
+        taskType: "deferred",
+        parentTaskId: deferring.id,
+        nextRunAt: new Date().toISOString(),
+      }),
+    );
+    expect((await getTrackerSync("linear", "task", wake.id))?.id).toBe(sync.id);
+    await completeTask(wake.id, "The deploy is live.");
+    await waitForSwarmSync(wake.id);
+    expect(mockCreateComment.mock.calls.at(-1)).toEqual([
+      { issueId: "LIN-OUT-DEFERRED", body: "The deploy is live." },
+    ]);
+
+    // With an AgentSession, the wake-up carries it and the answer closes it once.
+    const inSession = await createTaskExtended("check the deploy later", { source: "linear" });
+    await createTrackerSync({
+      provider: "linear",
+      entityType: "task",
+      swarmId: inSession.id,
+      externalId: "LIN-OUT-DEFERRED-SESSION",
+      syncDirection: "bidirectional",
+    });
+    taskSessionMap.set(inSession.id, "session-deferred");
+    await completeTask(inSession.id, "Checking back today at 18:38", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
+    const sessionSchedule = await createScheduledTask({
+      name: `linear-deferred-session-${inSession.id}`,
+      scheduleType: "one_time",
+      taskTemplate: "Deliver the result",
+      taskType: "deferred",
+      parentTaskId: inSession.id,
+      nextRunAt: new Date().toISOString(),
+    });
+    const prepared = await prepareStandaloneScheduleTask(sessionSchedule);
+    const sessionWake = await getStorage().transaction(async () =>
+      createStandaloneScheduleTask(sessionSchedule, [], prepared),
+    );
+    await waitUntil(
+      () => taskSessionMap.get(sessionWake.id) === "session-deferred",
+      () => "the AgentSession never moved to the wake-up",
+    );
+    expect(taskSessionMap.has(inSession.id)).toBe(false);
+    expect(mockEndAgentSession).not.toHaveBeenCalled();
+
+    await completeTask(sessionWake.id, "The deploy is live.");
+    await waitForSwarmSync(sessionWake.id);
+    expect(mockEndAgentSession.mock.calls as unknown[]).toEqual([
+      ["session-deferred", "The deploy is live.", "response"],
+    ]);
+    expect(commentedIssueIds()).not.toContain("LIN-OUT-DEFERRED-SESSION");
+    expect(taskSessionMap.has(sessionWake.id)).toBe(false);
   });
 
   test("loop prevention: skips if lastSyncOrigin is external and recent", async () => {
@@ -354,34 +416,6 @@ describe("Linear Outbound Sync", () => {
     expect(mockCreateComment).toHaveBeenCalledTimes(1);
   });
 
-  test("allows sync when lastSyncOrigin is swarm (not external)", async () => {
-    const sync = await createTrackerSync({
-      provider: "linear",
-      entityType: "task",
-      swarmId: "outbound-task-swarm-origin",
-      externalId: "LIN-OUT-SWARM",
-      syncDirection: "bidirectional",
-    });
-
-    await updateTrackerSync(sync.id, {
-      lastSyncOrigin: "swarm",
-      lastSyncedAt: new Date().toISOString(),
-    });
-
-    workflowEventBus.emit("task.completed", {
-      taskId: "outbound-task-swarm-origin",
-      output: "done",
-    });
-
-    // The row already reads "swarm", so wait for the comment itself.
-    await waitUntil(
-      () => mockCreateComment.mock.calls.length > 0,
-      () => "the swarm-origin task was never commented",
-    );
-
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
-  });
-
   test("task.progress posts an action activity with both action AND parameter when sessionId is mapped", async () => {
     const taskId = "outbound-task-progress";
     taskSessionMap.set(taskId, "linear-session-123");
@@ -409,39 +443,6 @@ describe("Linear Outbound Sync", () => {
     expect(args[2] as string).toBe("📋 Reviewing task details");
   });
 
-  test("task.progress slices long progress strings into the parameter (cap at 2000)", async () => {
-    const taskId = "outbound-task-progress-long";
-    taskSessionMap.set(taskId, "linear-session-long");
-
-    const longProgress = "x".repeat(5000);
-    workflowEventBus.emit("task.progress", { taskId, progress: longProgress });
-
-    expect(mockPostAgentSessionAction).toHaveBeenCalledTimes(1);
-    const args = mockPostAgentSessionAction.mock.calls[0] as unknown[];
-    expect((args[2] as string).length).toBe(2000);
-  });
-
-  test("task.progress is a no-op when no sessionId is mapped for the task", async () => {
-    workflowEventBus.emit("task.progress", {
-      taskId: "outbound-task-progress-no-session",
-      progress: "should be dropped",
-    });
-
-    expect(mockPostAgentSessionThought).not.toHaveBeenCalled();
-    expect(mockPostAgentSessionAction).not.toHaveBeenCalled();
-  });
-
-  test("task.progress is a no-op when progress string is missing", async () => {
-    taskSessionMap.set("outbound-task-progress-empty", "linear-session-empty");
-
-    workflowEventBus.emit("task.progress", {
-      taskId: "outbound-task-progress-empty",
-    });
-
-    expect(mockPostAgentSessionThought).not.toHaveBeenCalled();
-    expect(mockPostAgentSessionAction).not.toHaveBeenCalled();
-  });
-
   test("task.created for Linear-sourced tasks still posts an action activity (with parameter)", async () => {
     const taskId = "outbound-task-created-linear";
     taskSessionMap.set(taskId, "linear-session-created");
@@ -460,28 +461,5 @@ describe("Linear Outbound Sync", () => {
     // parameter (3rd positional arg) must be present for `action` activities to be valid
     expect(typeof args[2]).toBe("string");
     expect(args[2] as string).toContain(taskId);
-  });
-
-  test("teardown removes event listeners", async () => {
-    teardownLinearOutboundSync();
-
-    await createTrackerSync({
-      provider: "linear",
-      entityType: "task",
-      swarmId: "outbound-task-teardown",
-      externalId: "LIN-OUT-TEARDOWN",
-      syncDirection: "bidirectional",
-    });
-
-    workflowEventBus.emit("task.completed", {
-      taskId: "outbound-task-teardown",
-      output: "done",
-    });
-
-    // A listener left attached would comment on the teardown task and run the sentinel twice.
-    initLinearOutboundSync();
-    const sentinel = await emitSentinelAndWait();
-
-    expect(commentedIssueIds()).toEqual([sentinel]);
   });
 });

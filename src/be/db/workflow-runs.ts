@@ -22,6 +22,13 @@ const workflowsRepo = () => getStorage().repos.workflows;
 
 export type { WorkflowRunRow, WorkflowRunStepRow };
 
+/** Extract a non-empty `scheduleId` from a workflow run's trigger data, if present. */
+export function scheduleIdFromTriggerData(triggerData: unknown): string | null {
+  if (!triggerData || typeof triggerData !== "object" || Array.isArray(triggerData)) return null;
+  const raw = (triggerData as Record<string, unknown>).scheduleId;
+  return typeof raw === "string" && raw.length > 0 ? raw : null;
+}
+
 /**
  * `view` picks the `context` copy: `replay` (default) is the exact sealed value
  * the engine resumes from; `display` is the scrubbed column for API, MCP and UI
@@ -44,6 +51,7 @@ export function rowToWorkflowRun(
     finishedAt: normalizeDate(row.finishedAt) ?? undefined,
     parentStepId: row.parentStepId ?? undefined,
     parentStepAttempt: row.parentStepId ? (row.parentStepAttempt ?? 0) : undefined,
+    scheduleId: row.scheduleId ?? undefined,
   };
   return defineWorkflowPayload(run, "context", row.context, row.context_replay, view, {
     runId: row.id,

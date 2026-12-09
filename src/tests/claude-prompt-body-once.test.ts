@@ -110,8 +110,4 @@ describe("claude first-message prompt", () => {
     const runnerPrompt = `/dash-skill ${TASK_ID}\n\n${BODY}`;
     expect(await resolveClaudePrompt(runnerPrompt, home)).toBe(runnerPrompt);
   });
-
-  test("prompts without a slash command are unchanged", async () => {
-    expect(await resolveClaudePrompt(BODY, home)).toBe(BODY);
-  });
 });

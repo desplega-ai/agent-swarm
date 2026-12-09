@@ -182,21 +182,25 @@ export async function denyParentAttach(
   parentTask: Pick<AgentTask, "id" | "requestedByUserId" | "creatorAgentId" | "agentId">,
   principal: RbacPrincipal,
 ): Promise<boolean> {
-  const attach = can({
-    principal,
-    verb: "task.parent.attach",
-    resource: {
-      kind: "task",
-      taskId: parentTask.id,
-      requestedByUserId: parentTask.requestedByUserId,
-      creatorAgentId: parentTask.creatorAgentId,
-      agentId: parentTask.agentId,
-    },
-    source: "http",
-  });
-  if (!attach.allow) {
-    jsonError(res, `You don't have context for parent task ${parentTask.id}.`, 403);
-    return true;
+  // task.parent.attach checks agent ownership; users are gated by route admission plus the
+  // session write and task ownership checks below.
+  if (principal.kind !== "user") {
+    const attach = can({
+      principal,
+      verb: "task.parent.attach",
+      resource: {
+        kind: "task",
+        taskId: parentTask.id,
+        requestedByUserId: parentTask.requestedByUserId,
+        creatorAgentId: parentTask.creatorAgentId,
+        agentId: parentTask.agentId,
+      },
+      source: "http",
+    });
+    if (!attach.allow) {
+      jsonError(res, `You don't have context for parent task ${parentTask.id}.`, 403);
+      return true;
+    }
   }
   if (!(await hasSessionWrite(req, myAgentId, parentTask.id))) {
     jsonError(res, SESSION_WRITE_DENIED, 403);

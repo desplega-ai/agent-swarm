@@ -70,7 +70,7 @@ function hash(str: string): number {
   return h >>> 0;
 }
 
-export function getAgentColorToken(input: {
+function getAgentColorToken(input: {
   agentId?: string | null;
   agentName?: string | null;
   role?: string | null;

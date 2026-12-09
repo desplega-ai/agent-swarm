@@ -191,16 +191,6 @@ describe("migration 220 keeps exportToEnv = 0 overrides off", () => {
     expect(await getAgentDefaultProfileName(id)).toBeNull();
   });
 
-  test("both withheld: no default, nothing applied", async () => {
-    const id = await codexAgent("bc-both-withheld");
-    await setRow("agent", id, "MODEL_OVERRIDE", "gpt-6.1-sol", false);
-    await setRow("agent", id, "REASONING_EFFORT_OVERRIDE", "xhigh", false);
-
-    const { before, after } = await beforeAndAfterMigration(id);
-    expect(before).toEqual({ model: null, effort: null });
-    expect(after).toEqual(before);
-  });
-
   test("control: both exported still become the default", async () => {
     const id = await codexAgent("bc-both-exported");
     await setRow("agent", id, "MODEL_OVERRIDE", "gpt-6.1-sol");

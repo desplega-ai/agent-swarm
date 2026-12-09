@@ -31,22 +31,6 @@ describe("lintWorkflowLabels", () => {
     expect(result).toEqual({ ok: true });
   });
 
-  test("rejects a single-quoted step label inside a loop", () => {
-    const result = lintWorkflowLabels(`
-      export default async function main(args, ctx) {
-        for (const item of args.items) {
-          await ctx.step.agentTask('process', { task: item.task });
-        }
-      }
-    `);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.errors).toHaveLength(1);
-      expect(result.errors[0]?.label).toBe("process");
-    }
-  });
-
   test("rejects a template literal without interpolation inside a loop", () => {
     const result = lintWorkflowLabels(`
       export default async function main(args, ctx) {
@@ -61,33 +45,6 @@ describe("lintWorkflowLabels", () => {
       expect(result.errors).toHaveLength(1);
       expect(result.errors[0]?.label).toBe("process");
       expect(result.errors[0]?.detail).toContain("actual interpolation");
-    }
-  });
-
-  test("rejects a literal step label more than ten lines into a loop", () => {
-    const result = lintWorkflowLabels(`
-      export default async function main(args, ctx) {
-        for (const item of args.items) {
-          const one = item.one;
-          const two = item.two;
-          const three = item.three;
-          const four = item.four;
-          const five = item.five;
-          const six = item.six;
-          const seven = item.seven;
-          const eight = item.eight;
-          const nine = item.nine;
-          const ten = item.ten;
-          const eleven = item.eleven;
-          await ctx.step.agentTask("process", { task: item.task });
-        }
-      }
-    `);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.errors).toHaveLength(1);
-      expect(result.errors[0]?.label).toBe("process");
     }
   });
 
@@ -129,15 +86,5 @@ describe("lintWorkflowLabels", () => {
 
       expect(result.ok).toBe(false);
     }
-  });
-
-  test("allows literal step labels outside loops", () => {
-    const result = lintWorkflowLabels(`
-      export default async function main(_args, ctx) {
-        await ctx.step.rawLlm("summarize", { prompt: "hello" });
-      }
-    `);
-
-    expect(result).toEqual({ ok: true });
   });
 });

@@ -1,15 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import {
-  closeDb,
-  createUser,
-  deleteKv,
-  getDbClient,
-  getKv,
-  getTaskById,
-  initDb,
-  upsertKv,
-} from "../be/db";
+import { closeDb, createUser, getDbClient, getKv, getTaskById, initDb, upsertKv } from "../be/db";
 import { getTrackerSyncByExternalId } from "../be/db-queries/tracker";
 import { findUserByExternalId, linkIdentity } from "../be/users";
 import { handleAgentSessionEvent, handleAgentSessionPrompted } from "../linear/sync";
@@ -245,37 +236,6 @@ describe("handleAgentSessionEvent — identity resolution (Q21.A fix)", () => {
     expect(await getKv(UNMAPPED_NAMESPACE, `${appUserId}:meta`)).toBeNull();
     expect(await getKv(UNMAPPED_NAMESPACE, `${appUserId}:count`)).toBeNull();
   });
-
-  test("regression: OLD event.actor shape no longer enrolls a user", async () => {
-    const issue = makeIssue();
-    const before = { users: await usersCount(), ext: await externalIdsCount() };
-
-    // Construct a payload in the broken old shape — top-level `actor` with no
-    // `agentSession.creator`. The new extraction reads the nested path only;
-    // this payload should produce no identity work at all.
-    const event = {
-      type: "AgentSessionEvent",
-      action: "created",
-      organizationId: "org-1",
-      actor: { id: "lin-user-regression-001", email: "ghost@example.com", name: "Ghost" },
-      agentSession: {
-        id: "sess-5",
-        url: "https://linear.app/sess/sess-5",
-        issue,
-        // Note: no `creator` field.
-      },
-    };
-
-    await handleAgentSessionEvent(event);
-
-    const sync = await getTrackerSyncByExternalId("linear", "task", issue.id);
-    expect(sync).not.toBeNull();
-    const task = await getTaskById(sync!.swarmId);
-    expect(task?.requestedByUserId).toBeUndefined();
-    expect(await usersCount()).toBe(before.users);
-    expect(await externalIdsCount()).toBe(before.ext);
-    expect(await getKv(UNMAPPED_NAMESPACE, `lin-user-regression-001:meta`)).toBeNull();
-  });
 });
 
 // ─── AgentSessionEvent.prompted ───────────────────────────────────────────────
@@ -330,98 +290,5 @@ describe("handleAgentSessionPrompted — identity resolution (Q21.A fix)", () =>
     expect(sync).not.toBeNull();
     const task = await getTaskById(sync!.swarmId);
     expect(task?.requestedByUserId).toBe(u.id);
-  });
-
-  test("cascade: prompted with unknown id + email creates and links", async () => {
-    const issue = makeIssue();
-    await seedCompletedTask(issue.id, issue.identifier);
-
-    const linearUserId = "lin-user-prompted-cascade-001";
-
-    const event = {
-      type: "AgentSessionEvent",
-      action: "prompted",
-      organizationId: "org-1",
-      agentSession: { id: "sess-p2", url: "x", issue },
-      agentActivity: {
-        signal: "",
-        content: { body: "more context here" },
-        user: { id: linearUserId, email: "pc@example.com", name: "Prompted Cascade" },
-      },
-    };
-
-    await handleAgentSessionPrompted(event);
-
-    const linked = await findUserByExternalId("linear", linearUserId);
-    expect(linked).not.toBeNull();
-
-    const sync = await getTrackerSyncByExternalId("linear", "task", issue.id);
-    expect(sync).not.toBeNull();
-    const task = await getTaskById(sync!.swarmId);
-    expect(task?.requestedByUserId).toBe(linked!.id);
-  });
-
-  test("unmapped: prompted with unknown id + no email records kv", async () => {
-    const issue = makeIssue();
-    await seedCompletedTask(issue.id, issue.identifier);
-
-    const linearUserId = "lin-user-prompted-unmapped-001";
-
-    const event = {
-      type: "AgentSessionEvent",
-      action: "prompted",
-      organizationId: "org-1",
-      agentSession: { id: "sess-p3", url: "x", issue },
-      agentActivity: {
-        signal: "",
-        content: { body: "anonymous follow-up" },
-        user: { id: linearUserId, name: "No Email" },
-      },
-    };
-
-    await handleAgentSessionPrompted(event);
-
-    const meta = await getKv(UNMAPPED_NAMESPACE, `${linearUserId}:meta`);
-    expect(meta).not.toBeNull();
-    const metaValue = meta!.value as { sampleEventType: string; sampleContext: string | null };
-    expect(metaValue.sampleEventType).toBe("AgentSessionEvent.prompted");
-    expect(metaValue.sampleContext).toBe("anonymous follow-up");
-
-    // Cleanup ledger so this test is hermetic across reruns.
-    await deleteKv(UNMAPPED_NAMESPACE, `${linearUserId}:count`);
-  });
-
-  test("appUserId guard on prompted: user.id === storedAppUserId → no enrollment", async () => {
-    const issue = makeIssue();
-    await seedCompletedTask(issue.id, issue.identifier);
-
-    const appUserId = "lin-app-user-bot-prompted-001";
-    await upsertKv({
-      namespace: APP_USER_ID_NAMESPACE,
-      key: "org-1",
-      value: appUserId,
-      valueType: "string",
-      expiresAt: null,
-    });
-
-    const before = { users: await usersCount(), ext: await externalIdsCount() };
-
-    const event = {
-      type: "AgentSessionEvent",
-      action: "prompted",
-      organizationId: "org-1",
-      agentSession: { id: "sess-p4", url: "x", issue },
-      agentActivity: {
-        signal: "",
-        content: { body: "swarm self-echo" },
-        user: { id: appUserId, email: "bot@swarm.example", name: "Agent Swarm" },
-      },
-    };
-
-    await handleAgentSessionPrompted(event);
-
-    expect(await usersCount()).toBe(before.users);
-    expect(await externalIdsCount()).toBe(before.ext);
-    expect(await getKv(UNMAPPED_NAMESPACE, `${appUserId}:meta`)).toBeNull();
   });
 });

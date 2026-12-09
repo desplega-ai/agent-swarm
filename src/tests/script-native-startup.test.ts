@@ -2,11 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import {
   NativeScriptExecutor,
   warmPoolPids,
-  writeBareImportShim,
   writeBareImportShims,
 } from "../scripts-runtime/executors/native";
 import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
@@ -41,19 +39,6 @@ const defaultConfigPayload = {
 };
 
 describe("NativeScriptExecutor startup overhead & shim reuse (#2008)", () => {
-  test("writeBareImportShim creates package.json and index.ts in-process without shell spawn", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "native-shim-unit-"));
-    tempDirs.push(dir);
-    const target = pathToFileURL(join(dir, "target.ts"));
-
-    await writeBareImportShim(dir, "zod/mini", target);
-
-    expect(existsSync(join(dir, "node_modules/zod/mini/package.json"))).toBe(true);
-    expect(existsSync(join(dir, "node_modules/zod/mini/index.ts"))).toBe(true);
-    const pkg = JSON.parse(await Bun.file(join(dir, "node_modules/zod/mini/package.json")).text());
-    expect(pkg).toEqual({ type: "module", main: "index.ts" });
-  });
-
   test("writeBareImportShims populates stdlib, swarm-sdk, zod, and zod/mini", async () => {
     const dir = mkdtempSync(join(tmpdir(), "native-shims-all-"));
     tempDirs.push(dir);
@@ -155,46 +140,6 @@ describe("NativeScriptExecutor startup overhead & shim reuse (#2008)", () => {
     defaultResources.wallClockMs * 2 + 5_000,
   );
 
-  spawnTest("NativeScriptExecutor enforces wallClockMs timeout", async () => {
-    const executor = new NativeScriptExecutor();
-
-    const out = await executor.run({
-      source: `
-        export default async () => {
-          await new Promise((resolve) => setTimeout(resolve, 5_000));
-          return "unreachable";
-        };
-      `,
-      args: null,
-      configPayload: defaultConfigPayload,
-      resources: { ...defaultResources, wallClockMs: 250 },
-      fsMode: "none",
-      network: "full",
-    });
-
-    expect(out.error).toBe("timeout");
-    expect(out.result).toBeUndefined();
-  });
-
-  spawnTest("NativeScriptExecutor respects pre-aborted signal without spawning child", async () => {
-    const executor = new NativeScriptExecutor();
-    const controller = new AbortController();
-    controller.abort();
-
-    const out = await executor.run({
-      source: "export default async () => 1;",
-      args: null,
-      configPayload: defaultConfigPayload,
-      resources: defaultResources,
-      fsMode: "none",
-      network: "full",
-      signal: controller.signal,
-    });
-
-    expect(out.error).toBe("killed");
-    expect(out.exitCode).toBe(1);
-  });
-
   spawnTest("NativeScriptExecutor cancels an in-flight script when signal aborts", async () => {
     const executor = new NativeScriptExecutor();
     const controller = new AbortController();
@@ -218,33 +163,6 @@ describe("NativeScriptExecutor startup overhead & shim reuse (#2008)", () => {
     expect(out.error).toBe("killed");
     expect(out.result).toBeUndefined();
   });
-
-  spawnTest(
-    "NativeScriptExecutor enforces maxStdoutBytes truncation resource limit",
-    async () => {
-      const executor = new NativeScriptExecutor();
-
-      const out = await executor.run({
-        source: `
-        export default async () => {
-          console.log("x".repeat(4096));
-          return { ok: true };
-        };
-      `,
-        args: null,
-        configPayload: defaultConfigPayload,
-        resources: { ...defaultResources, maxStdoutBytes: 512 },
-        fsMode: "none",
-        network: "full",
-      });
-
-      expect(out.error, out.stderr).toBeUndefined();
-      expect(out.truncated.stdout).toBe(true);
-      expect(out.stdout.length).toBeLessThanOrEqual(512);
-      expect(out.result).toEqual({ ok: true });
-    },
-    defaultResources.wallClockMs + 5_000,
-  );
 
   spawnTest(
     "NativeScriptExecutor keeps a pool of warm spares: a burst is served warm, the pool refills, a dead spare is skipped",

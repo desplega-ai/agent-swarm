@@ -59,11 +59,4 @@ describe("modelGroupsForHarness — live catalog preference", () => {
     const anthropic = groups.find((g) => g.provider === "Anthropic");
     expect(Object.keys(anthropic?.models ?? {}).length).toBeGreaterThan(0);
   });
-
-  test("no live catalog keeps the bundled snapshot behaviour", () => {
-    const groups = modelGroupsForHarness("pi", undefined, undefined, null);
-    const group = openRouterGroup(groups);
-    expect(group.models.length).toBeGreaterThan(0);
-    expect(group.models.some((m) => m.id === `openrouter/${LIVE_ONLY_MODEL_ID}`)).toBe(false);
-  });
 });

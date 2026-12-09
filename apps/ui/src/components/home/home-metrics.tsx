@@ -103,7 +103,7 @@ function HomeMetricsStrip({ className }: { className?: string }) {
       <Metric
         label="Sessions today"
         to="/sessions"
-        value={totals ? totals.totalSessions.toLocaleString() : null}
+        value={totals ? totals.totalSessions.toLocaleString("en-US") : null}
         detail={
           failedCount === null ? null : (
             <span className={cn(failures.tasks.length > 0 && "text-status-error-strong")}>
@@ -150,7 +150,7 @@ function HomeMetricsStrip({ className }: { className?: string }) {
       <Metric
         label="Running now"
         to="/tasks?status=in_progress"
-        value={running === undefined ? null : running.toLocaleString()}
+        value={running === undefined ? null : running.toLocaleString("en-US")}
         detail={
           running === undefined ? null : running === 1 ? "task in progress" : "tasks in progress"
         }

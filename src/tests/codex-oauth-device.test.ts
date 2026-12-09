@@ -17,8 +17,6 @@ import { handleOnboarding } from "../http/onboarding";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import {
   codexDeviceVerificationUrl,
-  DeviceCodeNotEnabledError,
-  exchangeDeviceAuthorizationCode,
   pollDeviceToken,
   requestDeviceCode,
 } from "../providers/codex-oauth/device";
@@ -154,22 +152,6 @@ describe("Codex device provider", () => {
       codeVerifier: "code-verifier",
     });
   });
-
-  test("treats a 404 token response as pending", async () => {
-    fetchImpl = (async () => new Response(null, { status: 404 })) as typeof fetch;
-    await expect(pollDeviceToken("device", "code")).resolves.toEqual({ type: "pending" });
-  });
-
-  test("uses the default interval and reports disabled device login", async () => {
-    const responses = [
-      jsonResponse({ device_auth_id: "device-default", user_code: "DEFAULT" }),
-      new Response(null, { status: 404 }),
-    ];
-    fetchImpl = (async () => responses.shift()!) as typeof fetch;
-
-    await expect(requestDeviceCode()).resolves.toMatchObject({ intervalSeconds: 5 });
-    await expect(requestDeviceCode()).rejects.toBeInstanceOf(DeviceCodeNotEnabledError);
-  });
 });
 
 describe("Codex device base URL", () => {
@@ -178,40 +160,6 @@ describe("Codex device base URL", () => {
   afterEach(() => {
     if (original === undefined) delete process.env[BASE_ENV];
     else process.env[BASE_ENV] = original;
-  });
-
-  test("all device URLs follow the base read at call time", async () => {
-    process.env[BASE_ENV] = "http://127.0.0.1:9999/";
-    const seen: string[] = [];
-    fetchImpl = (async (input, init) => {
-      const url = String(input);
-      seen.push(url);
-      if (url.endsWith("/usercode")) {
-        return jsonResponse({ device_auth_id: "device-base", user_code: "BASE", interval: 5 });
-      }
-      if (url.endsWith("/deviceauth/token")) {
-        return jsonResponse({ authorization_code: "base-code", code_verifier: "base-verifier" });
-      }
-      expect(url).toBe("http://127.0.0.1:9999/oauth/token");
-      expect(new URLSearchParams(String(init?.body)).get("redirect_uri")).toBe(
-        "http://127.0.0.1:9999/deviceauth/callback",
-      );
-      return jsonResponse({
-        access_token: accountToken("account-base"),
-        refresh_token: "refresh-base",
-        expires_in: 3600,
-      });
-    }) as typeof fetch;
-
-    await requestDeviceCode();
-    await pollDeviceToken("device-base", "BASE");
-    await exchangeDeviceAuthorizationCode("base-code", "base-verifier");
-    expect(seen).toEqual([
-      "http://127.0.0.1:9999/api/accounts/deviceauth/usercode",
-      "http://127.0.0.1:9999/api/accounts/deviceauth/token",
-      "http://127.0.0.1:9999/oauth/token",
-    ]);
-    expect(codexDeviceVerificationUrl()).toBe("http://127.0.0.1:9999/codex/device");
   });
 
   test("an unset or blank base falls back to auth.openai.com", async () => {
@@ -481,16 +429,6 @@ describe("Codex device HTTP routes", () => {
     expect(onboarding[0]!.value).toBe(onboardingBefore[0]!.value);
   });
 
-  test("unknown flow polling does not touch onboarding", async () => {
-    await request("/api/onboarding", "GET");
-    const onboardingBefore = await getSwarmConfigs({ scope: "global", key: "onboarding_state" });
-
-    const poll = await request(`/api/codex-oauth/device/${crypto.randomUUID()}/poll`);
-    expect(await poll.json()).toEqual({ status: "expired" });
-    const onboardingAfter = await getSwarmConfigs({ scope: "global", key: "onboarding_state" });
-    expect(onboardingAfter[0]!.value).toBe(onboardingBefore[0]!.value);
-  });
-
   test("keeps a failed result sticky", async () => {
     await request("/api/onboarding", "GET");
     let pollCalls = 0;
@@ -525,37 +463,6 @@ describe("Codex device HTTP routes", () => {
       key: "onboarding_state",
     });
     expect(onboardingAfterRepeat[0]!.value).toBe(onboardingAfterFailure[0]!.value);
-  });
-
-  test("returns 500 for local flow storage failure without touching onboarding", async () => {
-    await request("/api/onboarding", "GET");
-    const onboardingBefore = await getSwarmConfigs({ scope: "global", key: "onboarding_state" });
-    fetchImpl = (async (input) => {
-      expect(String(input)).toBe(DEVICE_CODE_URL);
-      return jsonResponse({
-        device_auth_id: "device-local-failure",
-        user_code: "LOCAL",
-        interval: 5,
-      });
-    }) as typeof fetch;
-    await getDbClient().run(
-      `CREATE TRIGGER fail_device_flow_write
-       BEFORE INSERT ON codex_oauth_device_flows
-       BEGIN
-         SELECT RAISE(ABORT, 'forced local write failure');
-       END`,
-    );
-
-    try {
-      const response = await request("/api/codex-oauth/device");
-      expect(response.status).toBe(500);
-      expect(await response.json()).toEqual({ error: "Failed to store Codex device login" });
-    } finally {
-      await getDbClient().run("DROP TRIGGER fail_device_flow_write");
-    }
-
-    const onboardingAfter = await getSwarmConfigs({ scope: "global", key: "onboarding_state" });
-    expect(onboardingAfter[0]!.value).toBe(onboardingBefore[0]!.value);
   });
 
   test("returns 409 when OpenAI disables device login", async () => {

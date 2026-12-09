@@ -111,6 +111,17 @@ export class PostgresWorkflowsRepository extends BaseWorkflowsRepository {
     return sql`OFFSET ${offset}`;
   }
 
+  protected scheduleTriggerCondition(scheduleId: string): SqlQuery {
+    return sql`EXISTS (
+      SELECT 1 FROM jsonb_array_elements(
+        CASE WHEN jsonb_typeof(workflows.triggers) = 'array'
+          THEN workflows.triggers ELSE '[]'::jsonb END
+      ) AS t(value)
+       WHERE t.value->>'type' = 'schedule'
+         AND t.value->>'scheduleId' = ${scheduleId}
+    )`;
+  }
+
   listEnabledByScheduleId(scheduleId: string): Promise<WorkflowRow[]> {
     return this.db.query<WorkflowRow>(sql`
       SELECT w.* FROM workflows w

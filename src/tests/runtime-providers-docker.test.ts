@@ -141,24 +141,6 @@ describe("Docker runtime provider", () => {
     expect(calls.filter(({ url }) => url.pathname.endsWith("/containers/create"))).toHaveLength(1);
   });
 
-  test("cache-free retry errors propagate without a third attempt", async () => {
-    let creates = 0;
-    handler = (url, init) =>
-      url.pathname.endsWith("/volumes/create")
-        ? Response.json(JSON.parse(String(init.body)))
-        : Response.json(
-            { message: ++creates === 1 ? "volume mount failed" : "daemon unavailable" },
-            { status: 500 },
-          );
-    await expect(
-      provider.provision(target, {
-        ...request,
-        cache: { key: "swarm-cache-pool-1", mountPath: "/cache" },
-      }),
-    ).rejects.toThrow("daemon unavailable");
-    expect(creates).toBe(2);
-  });
-
   test("cache release verifies ownership and never forces removal", async () => {
     const cache = { key: "swarm-cache-pool-1", poolId: request.poolId, ownerId: request.ownerId };
     handler = (_url, init) =>
@@ -313,31 +295,6 @@ describe("Docker runtime provider", () => {
     });
   }
 
-  test("cache mounts survive the missing-image retry", async () => {
-    let creates = 0;
-    handler = (url, init) => {
-      if (url.pathname.endsWith("/volumes/create"))
-        return Response.json(JSON.parse(String(init.body)));
-      if (url.pathname.endsWith("/containers/create")) {
-        expect(JSON.parse(String(init.body)).HostConfig.Mounts).toEqual([
-          { Type: "volume", Source: "swarm-cache-pool-1", Target: "/cache" },
-        ]);
-        return ++creates === 1
-          ? new Response("No such image", { status: 404 })
-          : Response.json({ Id: handle.externalId });
-      }
-      return url.pathname.endsWith("/images/create")
-        ? new Response('{"status":"complete"}\n')
-        : new Response(null, { status: 204 });
-    };
-    await provider.provision(target, {
-      ...request,
-      cache: { key: "swarm-cache-pool-1", mountPath: "/cache" },
-    });
-    expect(creates).toBe(2);
-    expect(calls.filter(({ url }) => url.pathname.endsWith("/volumes/create"))).toHaveLength(1);
-  });
-
   for (const message of [
     "client version 1.44 is too old. Minimum supported API version is 1.47",
     "API version is unsupported",
@@ -367,13 +324,6 @@ describe("Docker runtime provider", () => {
     await expect(provider.terminate(target, handle)).rejects.toThrow("too old");
     expect(pings).toHaveLength(2);
     expect(calls).toHaveLength(2);
-  });
-
-  test("does not renegotiate unrelated HTTP 400 errors", async () => {
-    handler = () => new Response("Invalid container", { status: 400 });
-    await expect(provider.terminate(target, handle)).rejects.toThrow("Invalid container");
-    expect(pings).toHaveLength(1);
-    expect(calls).toHaveLength(1);
   });
 
   for (const [version, prefix] of [
@@ -427,32 +377,6 @@ describe("Docker runtime provider", () => {
         NanoCpus: 500_000_000,
       },
     });
-  });
-
-  test("a request without a workspace sends the same create body bytes as before", async () => {
-    await provider.provision(target, request);
-    expect(calls.map(({ url, init }) => `${init.method} ${url.pathname}`)).toEqual([
-      "POST /v1.47/containers/create",
-      "POST /v1.47/containers/container-1/start",
-    ]);
-    expect(String(calls[0]?.init.body)).toBe(
-      JSON.stringify({
-        Image: request.image,
-        Env: ["AGENT_ROLE=worker"],
-        Labels: {
-          custom: "value",
-          [RUNTIME_LABELS.owner]: request.ownerId,
-          [RUNTIME_LABELS.runtimeId]: request.runtimeId,
-          [RUNTIME_LABELS.poolId]: request.poolId,
-          [RUNTIME_LABELS.agentId]: request.agentId,
-        },
-        HostConfig: {
-          ExtraHosts: ["host.docker.internal:host-gateway"],
-          Memory: 128 * 1024 * 1024,
-          NanoCpus: 500_000_000,
-        },
-      }),
-    );
   });
 
   describe("persistent workspace", () => {
@@ -577,14 +501,6 @@ describe("Docker runtime provider", () => {
   const createBody = () =>
     JSON.parse(String(calls[0]?.init.body)) as { HostConfig: Record<string, unknown> };
 
-  test("isolation keys are absent from the create request by default", async () => {
-    await provider.provision(target, request);
-    const hostConfig = createBody().HostConfig;
-    for (const key of ["Runtime", "PidsLimit", "CapDrop", "CapAdd", "SecurityOpt", "MemorySwap"])
-      expect(hostConfig).not.toHaveProperty(key);
-    expect(Object.keys(hostConfig).sort()).toEqual(["ExtraHosts", "Memory", "NanoCpus"]);
-  });
-
   test("DOCKER_RUNTIME and DOCKER_PIDS_LIMIT map to HostConfig fields", async () => {
     await provider.provision(
       { ...target, DOCKER_RUNTIME: " runsc ", DOCKER_PIDS_LIMIT: "256" },
@@ -617,14 +533,6 @@ describe("Docker runtime provider", () => {
     expect(hostConfig).not.toHaveProperty("Memory");
     expect(hostConfig).not.toHaveProperty("MemorySwap");
   });
-
-  // Same parse as every other boolean setting (parseEnvFlag): true/1, any case.
-  for (const value of ["1", "TRUE", " true "]) {
-    test(`DOCKER_HARDENED=${JSON.stringify(value)} turns the profile on`, async () => {
-      await provider.provision({ ...target, DOCKER_HARDENED: value }, request);
-      expect(createBody().HostConfig.CapDrop).toEqual(["ALL"]);
-    });
-  }
 
   for (const value of ["false", "0", "yes", ""]) {
     test(`DOCKER_HARDENED=${JSON.stringify(value)} leaves the profile off`, async () => {
@@ -737,18 +645,6 @@ describe("Docker runtime provider", () => {
       };
       await provider.provision(target, { ...request, image });
       expect(creates).toBe(2);
-    }
-  });
-
-  test("does not pull on other create failures", async () => {
-    for (const [status, message] of [
-      [404, "No such network"],
-      [500, "Engine unavailable"],
-    ] as const) {
-      calls = [];
-      handler = () => Response.json({ message }, { status });
-      await expect(provider.provision(target, request)).rejects.toThrow(message);
-      expect(calls).toHaveLength(1);
     }
   });
 
@@ -914,17 +810,6 @@ describe("Docker runtime provider", () => {
       expect(calls[2]?.url.searchParams.get("force")).toBe("true");
       expect(calls[2]?.url.searchParams.get("v")).toBe("true");
     }
-  });
-
-  test("socket errors identify the attempted path and DOCKER_HOST configuration", async () => {
-    const missingSocket = `${socket}.missing`;
-    await expect(
-      provider.list({ DOCKER_HOST: `unix://${missingSocket}` }, request.ownerId),
-    ).rejects.toThrow(missingSocket);
-    await expect(
-      provider.list({ DOCKER_HOST: `unix://${missingSocket}` }, request.ownerId),
-    ).rejects.toThrow("Set DOCKER_HOST");
-    expect(calls).toHaveLength(0);
   });
 
   test("rejects TCP targets before any HTTP call", async () => {

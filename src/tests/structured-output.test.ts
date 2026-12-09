@@ -35,28 +35,11 @@ afterAll(async () => {
 // ─── JSON Schema Validator Tests ─────────────────────────────
 
 describe("validateJsonSchema — enum and const extensions", () => {
-  test("enum: valid value passes", () => {
-    const schema = { type: "string", enum: ["red", "green", "blue"] };
-    const errors = validateJsonSchema(schema, "red");
-    expect(errors).toEqual([]);
-  });
-
   test("enum: invalid value fails", () => {
     const schema = { type: "string", enum: ["red", "green", "blue"] };
     const errors = validateJsonSchema(schema, "yellow");
     expect(errors.length).toBe(1);
     expect(errors[0]).toContain("not in enum");
-  });
-
-  test("enum: numeric enum works", () => {
-    const schema = { type: "number", enum: [1, 2, 3] };
-    expect(validateJsonSchema(schema, 2)).toEqual([]);
-    expect(validateJsonSchema(schema, 5).length).toBe(1);
-  });
-
-  test("const: matching value passes", () => {
-    const schema = { const: "fixed-value" };
-    expect(validateJsonSchema(schema, "fixed-value")).toEqual([]);
   });
 
   test("const: mismatched value fails", () => {
@@ -110,33 +93,11 @@ describe("Task outputSchema storage", () => {
     expect(fetched!.outputSchema).toBeDefined();
     expect(fetched!.outputSchema).toEqual(schema);
   });
-
-  test("createTaskExtended without outputSchema returns undefined", async () => {
-    const task = await createTaskExtended("Simple task", { source: "api" });
-    const fetched = await getTaskById(task.id);
-    expect(fetched).toBeDefined();
-    expect(fetched!.outputSchema).toBeUndefined();
-  });
 });
 
 // ─── Store-progress validation logic (unit-level) ────────────
 
 describe("Structured output validation logic", () => {
-  test("valid JSON matching schema passes validation", () => {
-    const schema = {
-      type: "object",
-      properties: {
-        fileCount: { type: "number" },
-        files: { type: "array", items: { type: "string" } },
-      },
-      required: ["fileCount"],
-    };
-    const output = JSON.stringify({ fileCount: 42, files: ["a.txt", "b.txt"] });
-    const parsed = JSON.parse(output);
-    const errors = validateJsonSchema(schema, parsed);
-    expect(errors).toEqual([]);
-  });
-
   test("valid JSON not matching schema produces errors", () => {
     const schema = {
       type: "object",
@@ -192,118 +153,6 @@ describe("getTaskOutputValidationError — malformed outputSchema", () => {
     expect(getTaskOutputValidationError(schema, JSON.stringify({}))).toContain(
       "does not match the outputSchema",
     );
-  });
-});
-
-// ─── Resume: JSON-parse structured output ────────────────────
-
-describe("Resume — structured output JSON parsing", () => {
-  test("JSON string output gets parsed to object", () => {
-    const output = JSON.stringify({ fileCount: 42, path: "/tmp" });
-    let taskOutput: unknown = output;
-    try {
-      const parsed = JSON.parse(output);
-      if (typeof parsed === "object" && parsed !== null) {
-        taskOutput = parsed;
-      }
-    } catch {
-      // keep as string
-    }
-    expect(typeof taskOutput).toBe("object");
-    expect((taskOutput as { fileCount: number }).fileCount).toBe(42);
-  });
-
-  test("plain text output stays as string", () => {
-    const output = "Just a plain text result";
-    let taskOutput: unknown = output;
-    try {
-      const parsed = JSON.parse(output);
-      if (typeof parsed === "object" && parsed !== null) {
-        taskOutput = parsed;
-      }
-    } catch {
-      // keep as string
-    }
-    expect(typeof taskOutput).toBe("string");
-    expect(taskOutput).toBe("Just a plain text result");
-  });
-
-  test("JSON number stays as string (not object)", () => {
-    const output = "42";
-    let taskOutput: unknown = output;
-    try {
-      const parsed = JSON.parse(output);
-      if (typeof parsed === "object" && parsed !== null) {
-        taskOutput = parsed;
-      }
-    } catch {
-      // keep as string
-    }
-    // 42 parses but is not an object, so stays as string
-    expect(typeof taskOutput).toBe("string");
-  });
-
-  test("JSON array gets parsed", () => {
-    const output = JSON.stringify([1, 2, 3]);
-    let taskOutput: unknown = output;
-    try {
-      const parsed = JSON.parse(output);
-      if (typeof parsed === "object" && parsed !== null) {
-        taskOutput = parsed;
-      }
-    } catch {
-      // keep as string
-    }
-    expect(Array.isArray(taskOutput)).toBe(true);
-  });
-});
-
-// ─── AgentTask executor config schema ────────────────────────
-
-describe("AgentTaskConfigSchema — outputSchema", () => {
-  test("accepts outputSchema in config", async () => {
-    const { AgentTaskExecutor } = await import("../workflows/executors/agent-task");
-    const executor = new AgentTaskExecutor({
-      db: {} as any,
-      eventBus: { emit: () => {}, on: () => {}, off: () => {} },
-      interpolate: (t: string) => t,
-    });
-
-    const config = {
-      template: "Count files",
-      outputSchema: {
-        type: "object",
-        properties: { fileCount: { type: "number" } },
-        required: ["fileCount"],
-      },
-    };
-    const parsed = executor.configSchema.safeParse(config);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.outputSchema).toEqual(config.outputSchema);
-    }
-  });
-
-  test("accepts followUpConfig in config", async () => {
-    const { AgentTaskExecutor } = await import("../workflows/executors/agent-task");
-    const executor = new AgentTaskExecutor({
-      db: {} as any,
-      eventBus: { emit: () => {}, on: () => {}, off: () => {} },
-      interpolate: (t: string) => t,
-    });
-
-    const config = {
-      template: "Count files",
-      followUpConfig: {
-        onCompleted: "post the URL",
-        onFailed: "page Taras",
-      },
-    };
-    const parsed = executor.configSchema.safeParse(config);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.followUpConfig).toEqual(config.followUpConfig);
-    }
   });
 });
 

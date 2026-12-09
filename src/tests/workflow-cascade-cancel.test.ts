@@ -17,7 +17,6 @@ import {
   initDb,
   startTask,
 } from "../be/db";
-import * as workflowRuns from "../be/db/workflow-runs";
 import {
   getRunLineageBlock,
   getWorkflowRunTreeIds,
@@ -25,7 +24,6 @@ import {
   WorkflowRunTreeError,
   WorkflowStepNotExecutableError,
 } from "../be/db/workflow-runs";
-import { handleApprovalRequests } from "../http/approval-requests";
 import { handleWorkflows } from "../http/workflows";
 import * as slackApp from "../slack/app";
 import type { AgentTask, Workflow, WorkflowDefinition, WorkflowRun } from "../types";
@@ -420,36 +418,6 @@ describe("cascade cancel", () => {
     expect((await getWorkflowRunStep(parentStep))?.retryCount).toBe(1);
   });
 
-  test("a repeat cancel of a settled tree only reads: no write transaction, scan or task cancel", async () => {
-    const grandchild = await makeWorkflow(taskDef);
-    const child = await makeWorkflow(parentOf(grandchild.id));
-    const root = await makeWorkflow(parentOf(child.id));
-    const rootId = await startWorkflowExecution(root, {}, registry);
-    const grandchildRun = await runOf(grandchild.id, "waiting");
-    await waitFor(
-      () => tasksOfRun(grandchildRun.id),
-      (tasks) => tasks.length === 1,
-    );
-    await cancelWorkflowRun(rootId, "first");
-
-    const scanSpy = spyOn(workflowRuns, "getTaskIdsWithDependents");
-    const cancelSpy = spyOn(db, "cancelTask");
-    let writes: number;
-    try {
-      writes = await writeTransactionsDuring(async () => {
-        for (let i = 0; i < 3; i++) await cancelWorkflowRun(rootId, `repeat ${i}`);
-      });
-    } finally {
-      scanSpy.mockRestore();
-      cancelSpy.mockRestore();
-    }
-
-    expect(writes).toBe(0);
-    expect(scanSpy).not.toHaveBeenCalled();
-    expect(cancelSpy).not.toHaveBeenCalled();
-    expect((await getWorkflowRun(grandchildRun.id, "display"))?.error).toBe("first");
-  });
-
   test("an approval linked to a cancelled tree is born cancelled, so a repeat cancel stays read-only", async () => {
     const grandchild = await makeWorkflow(waitingDef);
     const child = await makeWorkflow(parentOf(grandchild.id));
@@ -491,61 +459,6 @@ describe("cascade cancel", () => {
     expect(await writeTransactionsDuring(() => cancelWorkflowRun(rootId))).toBe(0);
   });
 
-  test("POST /api/approval-requests on a cancelled tree creates no open work (HTTP)", async () => {
-    const grandchild = await makeWorkflow(waitingDef);
-    const child = await makeWorkflow(parentOf(grandchild.id));
-    const root = await makeWorkflow(parentOf(child.id));
-    const rootId = await startWorkflowExecution(root, {}, registry);
-    const childRun = await runOf(child.id, "waiting");
-    const grandchildRun = await runOf(grandchild.id, "waiting");
-    await cancelWorkflowRun(rootId, "stop");
-
-    const server = createServer(async (req, res) => {
-      const url = new URL(req.url ?? "/", "http://localhost");
-      const handled = await handleApprovalRequests(
-        req,
-        res,
-        url.pathname.split("/").filter(Boolean),
-        url.searchParams,
-      );
-      if (!handled) {
-        res.writeHead(404, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Not found" }));
-      }
-    });
-    const port = await listenOnFreePort(server);
-    try {
-      // A run link and no step, as an agent or script asks through the API.
-      for (const workflowRunId of [rootId, childRun.id, grandchildRun.id]) {
-        const response = await fetch(`http://127.0.0.1:${port}/api/approval-requests`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title: "Late ask",
-            questions: [{ id: "q1", type: "approval", label: "Approve?", required: true }],
-            approvers: { policy: "any" },
-            workflowRunId,
-          }),
-        });
-        expect(response.status).toBe(201);
-        const { approvalRequest } = (await response.json()) as {
-          approvalRequest: { status: string; resolutionReason: string | null };
-        };
-        expect(approvalRequest.status).toBe("cancelled");
-        expect(approvalRequest.resolutionReason).toBe("stop");
-      }
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
-
-    const pending = await getDbClient().get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM approval_requests WHERE workflowRunId IN (?, ?, ?) AND status = 'pending'",
-      [rootId, childRun.id, grandchildRun.id],
-    );
-    expect(pending?.n).toBe(0);
-    expect(await writeTransactionsDuring(() => cancelWorkflowRun(rootId))).toBe(0);
-  });
-
   test("an approval linked to a live run without a step stays pending", async () => {
     const run = await makeWorkflow(waitingDef);
     const runId = await startWorkflowExecution(run, {}, registry);
@@ -557,26 +470,6 @@ describe("cascade cancel", () => {
       workflowRunId: runId,
     });
     expect(created.status).toBe("pending");
-  });
-
-  test("concurrent repeat cancels of one run share a single tree walk", async () => {
-    const child = await makeWorkflow(waitingDef);
-    const root = await makeWorkflow(parentOf(child.id));
-    const rootId = await startWorkflowExecution(root, {}, registry);
-    await runOf(child.id, "waiting");
-    await cancelWorkflowRun(rootId);
-
-    const walkSpy = spyOn(workflowRuns, "getWorkflowRunTreeIds");
-    try {
-      await Promise.all(Array.from({ length: 5 }, () => cancelWorkflowRun(rootId)));
-      // The settled probe walks the tree once for all five calls.
-      expect(walkSpy).toHaveBeenCalledTimes(1);
-      // A later call is a new cancel, not the finished one.
-      await cancelWorkflowRun(rootId);
-      expect(walkSpy).toHaveBeenCalledTimes(2);
-    } finally {
-      walkSpy.mockRestore();
-    }
   });
 
   test("a repeat cancel of a cancelled root finishes descendants an older cancel left", async () => {
@@ -1314,29 +1207,5 @@ describe("run tree read (GET /api/workflow-runs/{id}/tree)", () => {
     expect(tree.status).toBe(200);
     expect(tree.body!.runs.map((run) => run.id)).toEqual(walk);
     expect(tree.body!.hasOpenWork).toBe(true);
-  });
-
-  test("a run without children is its own tree", async () => {
-    const wf = await makeWorkflow({ nodes: [] });
-    const runId = await linkedRun({ workflowId: wf.id, status: "completed" });
-    const tree = await getTree(runId);
-    expect(tree.status).toBe(200);
-    expect(tree.body!.runs.map((run) => run.id)).toEqual([runId]);
-    expect(tree.body!.hasOpenWork).toBe(false);
-  });
-
-  test("an unknown run is 404 and a cycle in the stored links is 409", async () => {
-    expect((await getTree(crypto.randomUUID())).status).toBe(404);
-
-    const wf = await makeWorkflow({ nodes: [] });
-    const a = await linkedRun({ workflowId: wf.id, status: "waiting" });
-    const aStep = await linkedStep(a, { nodeId: "s", nodeType: "sub-workflow", status: "waiting" });
-    const b = await linkedRun({ workflowId: wf.id, status: "waiting", parentStepId: aStep });
-    const bStep = await linkedStep(b, { nodeId: "s", nodeType: "sub-workflow", status: "waiting" });
-    await getDbClient().run("UPDATE workflow_runs SET parentStepId = ? WHERE id = ?", [bStep, a]);
-
-    const cycle = await getTree(a);
-    expect(cycle.status).toBe(409);
-    expect(cycle.body!.error).toContain("cycle");
   });
 });

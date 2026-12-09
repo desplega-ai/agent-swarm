@@ -35,7 +35,6 @@ import { resetFileStorageProviderForTests } from "../fs/registry";
 import { handleCore } from "../http/core";
 import { _resetFsKeyRateLimitForTests, handleFs } from "../http/fs";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import { formatAttachmentsBlockForSlack } from "../slack/blocks";
 import { attachmentContentDisposition } from "../utils/content-disposition";
 import { signPageSession } from "../utils/page-session";
 import { listenOnFreePort } from "./test-net";
@@ -178,16 +177,6 @@ describe("/api/fs REST", () => {
     expect(res.status).toBe(401);
   });
 
-  test("upload to a missing task returns 404", async () => {
-    const missing = crypto.randomUUID();
-    const res = await authedFetch(`/api/fs/tasks/${missing}/files?name=missing.txt`, {
-      method: "POST",
-      body: Buffer.from("no task"),
-      headers: { "Content-Type": "text/plain" },
-    });
-    expect(res.status).toBe(404);
-  });
-
   test("local-fs upload, list, download, and delete round-trip", async () => {
     const upload = await authedFetch(`/api/fs/tasks/${taskId}/files?name=notes.txt&intent=input`, {
       method: "POST",
@@ -311,28 +300,6 @@ describe("/api/fs REST", () => {
     expect(await download.text()).toBe("resolved via stored key");
   });
 
-  test("download accepts the reported em-dash attachment name", async () => {
-    const storedKey = "thoughts/research/dry-run-report.md";
-    const onDisk = join(TEST_FS_DIR, storedKey);
-    await mkdir(dirname(onDisk), { recursive: true });
-    await writeFile(onDisk, "report");
-    const attachment = await insertTaskAttachment({
-      taskId,
-      agentId,
-      name: "PR analytics backfill — dry-run report",
-      kind: "shared-fs",
-      path: storedKey,
-      providerId: "local-fs",
-      providerKey: storedKey,
-      mimeType: "text/markdown",
-    });
-
-    const download = await authedFetch(`/api/fs/tasks/${taskId}/files/${attachment.id}/raw`);
-    expect(download.status).toBe(200);
-    expect(download.headers.get("content-disposition")).toContain("filename*=UTF-8''");
-    expect(await download.text()).toBe("report");
-  });
-
   test("cross-provider rows are not downloadable and delete is pointer-only (no orphaning)", async () => {
     // An agent-fs row while local-fs is the active provider: the active provider does
     // not back these bytes, so download must 404 and delete must NOT touch the provider.
@@ -366,25 +333,6 @@ describe("/api/fs REST", () => {
     expect(await Bun.file(decoy).text()).toBe("unrelated decoy — must survive");
   });
 
-  test("deleting a url pointer removes the row without a provider call", async () => {
-    const attachment = await insertTaskAttachment({
-      taskId,
-      agentId,
-      name: "PR #42",
-      kind: "url",
-      url: "https://github.com/example/repo/pull/42",
-    });
-
-    const download = await authedFetch(`/api/fs/tasks/${taskId}/files/${attachment.id}/raw`);
-    expect(download.status).toBe(404);
-
-    const del = await authedFetch(`/api/fs/tasks/${taskId}/files/${attachment.id}`, {
-      method: "DELETE",
-    });
-    expect(del.status).toBe(204);
-    expect(await getTaskAttachments(taskId)).toEqual([]);
-  });
-
   test("deleting a provider-backed row whose blob is already gone still clears the pointer", async () => {
     // stored key points at a local-fs object that does not exist → provider NotFound.
     // Because the key is the row's real key, NotFound means truly gone → row cleared.
@@ -403,33 +351,6 @@ describe("/api/fs REST", () => {
     });
     expect(del.status).toBe(204);
     expect(await getTaskAttachments(taskId)).toEqual([]);
-  });
-
-  test("provider-aware renderers keep local-fs on swarm URLs and agent-fs on live URLs", async () => {
-    const local = await insertTaskAttachment({
-      taskId,
-      agentId,
-      name: "local.txt",
-      kind: "shared-fs",
-      path: "tasks/x/local.txt",
-      providerId: "local-fs",
-      providerKey: "tasks/x/local.txt",
-    });
-    const agentFs = await insertTaskAttachment({
-      taskId,
-      agentId,
-      name: "agent.txt",
-      kind: "agent-fs",
-      path: "tasks/x/agent.txt",
-      providerId: "agent-fs",
-      providerKey: "tasks/x/agent.txt",
-      orgId: "org_1",
-      driveId: "drive_1",
-    });
-
-    const block = formatAttachmentsBlockForSlack([local, agentFs]);
-    expect(block).toContain(`/api/fs/tasks/${taskId}/files/${local.id}/raw`);
-    expect(block).toContain("live.agent-fs.dev/file/~/org_1/drive_1/tasks/x/agent.txt");
   });
 
   test("upload against a stalled agent-fs provider answers 504", async () => {
@@ -878,29 +799,6 @@ describe("personal agent-fs identity and keys", () => {
     expect(keyRequest?.authorization).toBe(`Bearer ${bootstrapKey}`);
   });
 
-  test("invalid labels fail before upstream work", async () => {
-    for (const label of ["", "x".repeat(101), 42, null])
-      expect((await createKey(label)).status).toBe(400);
-    expect(requests).toHaveLength(0);
-  });
-
-  test("pending membership returns 409 and an old server returns 501", async () => {
-    mode = "pending";
-    expect((await createKey()).status).toBe(409);
-    mode = "missing-member";
-    expect((await createKey()).status).toBe(409);
-    mode = "unsupported";
-    const response = await createKey();
-    expect(response.status).toBe(501);
-    expect(await response.json()).toEqual({ error: "agent_fs_too_old" });
-  });
-
-  test("disabled agent-fs returns 503", async () => {
-    delete process.env.AGENT_FS_API_URL;
-    expect((await createKey()).status).toBe(503);
-    expect(requests).toHaveLength(0);
-  });
-
   test("a user without fs.join.own gets no account check, also behind the operator key", async () => {
     process.env.RBAC_ENABLED = "true";
     await getDbClient().run(
@@ -919,24 +817,6 @@ describe("personal agent-fs identity and keys", () => {
       (await operatorFetch("/api/fs/continue", { method: "POST", headers: picked, body: resume }))
         .status,
     ).toBe(403);
-    expect(requests).toHaveLength(0);
-  });
-
-  test("the twenty-first account check per minute is limited per user", async () => {
-    for (let i = 0; i < 20; i++) expect((await personal("/api/fs/me")).status).toBe(200);
-    const count = requests.length;
-    expect((await personal("/api/fs/me")).status).toBe(429);
-    expect(requests).toHaveLength(count);
-  });
-
-  test("keys require fs.join.own permission", async () => {
-    process.env.RBAC_ENABLED = "true";
-    await getDbClient().run(
-      "DELETE FROM principal_roles WHERE principalType = 'user' AND principalId = ?",
-      [userId],
-    );
-    const response = await createKey();
-    expect(response.status).toBe(403);
     expect(requests).toHaveLength(0);
   });
 

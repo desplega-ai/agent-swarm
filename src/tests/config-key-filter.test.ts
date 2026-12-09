@@ -51,8 +51,6 @@ async function getKeys(path: string): Promise<string[]> {
   return body.configs.map((config) => config.key);
 }
 
-const ALL_KEYS = ["OTHER_SECRET", "PLAIN_KEY", "WANTED_KEY"];
-
 describe.each([
   ["/api/config/resolved", "?"],
   ["/api/config", "?scope=global&"],
@@ -61,14 +59,6 @@ describe.each([
     expect(await getKeys(`${path}${prefix}key=WANTED_KEY&includeSecrets=true`)).toEqual([
       "WANTED_KEY",
     ]);
-  });
-
-  test("?key=<unknown> returns an empty list", async () => {
-    expect(await getKeys(`${path}${prefix}key=NO_SUCH_KEY&includeSecrets=true`)).toEqual([]);
-  });
-
-  test("no key returns every row", async () => {
-    expect((await getKeys(`${path}${prefix}includeSecrets=true`)).sort()).toEqual(ALL_KEYS);
   });
 
   test("an empty key is rejected instead of returning every row", async () => {

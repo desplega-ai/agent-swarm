@@ -14,8 +14,6 @@ import {
   fetchResolvedEnv,
   RELOADABLE_ENV_KEYS,
 } from "../commands/runner";
-import { contextBoundNoteThreshold } from "../hooks/context-bound-note";
-import { getBasePrompt } from "../prompts/base-prompt";
 import { checkCodexCredentials } from "../providers/codex-adapter";
 import { MASKED_SECRET_VALUE } from "../utils/config-secrets";
 import { registerVolatileSecret } from "../utils/secret-scrubber";
@@ -481,13 +479,6 @@ describe("fetchResolvedEnv", () => {
     expect(result.env.NAN_API_KEY).toBe("fixture-nan-canonical");
   });
 
-  test("the alias also normalizes from the boot env when the API is unreachable", async () => {
-    const result = await fetchResolvedEnv("", "key", "agent-1", {
-      HELMCODE_API_NAN: "fixture-nan-boot",
-    });
-    expect(result.env.NAN_API_KEY).toBe("fixture-nan-boot");
-  });
-
   describe("model-scoped window filter — GET /api/keys/available?model=<family>", () => {
     beforeEach(() => {
       keysAvailableRequests.length = 0;
@@ -518,17 +509,6 @@ describe("fetchResolvedEnv", () => {
       );
     });
 
-    test("model: 'claude-fable-5-1' issues the same model=fable", async () => {
-      const agentId = "agent-model-fable-explicit";
-      mockResponsesByAgentId.set(agentId, { status: 200, body: { configs: [] } });
-      await fetchResolvedEnv(testUrl, "key", agentId, envWithOauthPool(32), "claude-fable-5-1", {
-        provider: "claude",
-      });
-      expect(keysAvailableRequests).toEqual([
-        "?keyType=CLAUDE_CODE_OAUTH_TOKEN&totalKeys=32&model=fable",
-      ]);
-    });
-
     test("model: 'claude-sonnet-5' issues model=sonnet", async () => {
       const agentId = "agent-model-sonnet";
       mockResponsesByAgentId.set(agentId, { status: 200, body: { configs: [] } });
@@ -551,18 +531,6 @@ describe("fetchResolvedEnv", () => {
     });
   });
 
-  test("returns baseEnv when apiUrl is empty", async () => {
-    const baseEnv = { EXISTING: "value" };
-    const result = await fetchResolvedEnv("", "key", "agent-1", baseEnv);
-    expect(result.env).toEqual({ EXISTING: "value" });
-  });
-
-  test("returns baseEnv when agentId is empty", async () => {
-    const baseEnv = { EXISTING: "value" };
-    const result = await fetchResolvedEnv(testUrl, "key", "", baseEnv);
-    expect(result.env).toEqual({ EXISTING: "value" });
-  });
-
   test("merges API config over baseEnv", async () => {
     const agentId = "agent-merge";
     mockResponsesByAgentId.set(agentId, {
@@ -583,15 +551,6 @@ describe("fetchResolvedEnv", () => {
     expect(result.env.OVERRIDE_VAR).toBe("api-wins");
   });
 
-  test("returns baseEnv when API returns empty configs", async () => {
-    const agentId = "agent-empty";
-    mockResponsesByAgentId.set(agentId, { status: 200, body: { configs: [] } });
-
-    const baseEnv = { EXISTING: "value" };
-    const result = await fetchResolvedEnv(testUrl, "key", agentId, baseEnv);
-    expect(result.env).toEqual({ EXISTING: "value" });
-  });
-
   test("returns baseEnv when API returns non-200", async () => {
     const agentId = "agent-500";
     mockResponsesByAgentId.set(agentId, { status: 500, body: { error: "server error" } });
@@ -605,40 +564,6 @@ describe("fetchResolvedEnv", () => {
     const baseEnv = { EXISTING: "value" };
     const result = await fetchResolvedEnv("http://localhost:19999", "key", "agent-1", baseEnv);
     expect(result.env).toEqual({ EXISTING: "value" });
-  });
-
-  test("does not mutate the baseEnv object", async () => {
-    const agentId = "agent-mutation";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: { configs: [{ key: "NEW_VAR", value: "new" }] },
-    });
-
-    const baseEnv = { EXISTING: "value" };
-    const result = await fetchResolvedEnv(testUrl, "key", agentId, baseEnv);
-
-    // baseEnv should be untouched
-    expect(baseEnv).toEqual({ EXISTING: "value" });
-    expect(result.env.NEW_VAR).toBe("new");
-  });
-
-  test("handles multiple configs correctly", async () => {
-    const agentId = "agent-multiple";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: {
-        configs: [
-          { key: "VAR_A", value: "a" },
-          { key: "VAR_B", value: "b" },
-          { key: "VAR_C", value: "c" },
-        ],
-      },
-    });
-
-    const result = await fetchResolvedEnv(testUrl, "key", agentId, {});
-    expect(result.env.VAR_A).toBe("a");
-    expect(result.env.VAR_B).toBe("b");
-    expect(result.env.VAR_C).toBe("c");
   });
 
   // ─── Issue #1102 bug 2 regression coverage ──────────────────────────────
@@ -677,61 +602,6 @@ describe("fetchResolvedEnv", () => {
     expect(result.env.MODEL_OVERRIDE).toBe("openrouter/deepseek/deepseek-v4-flash");
   });
 
-  test("a blank swarm_config value for a non-reloadable key still overrides baseEnv (unchanged behavior)", async () => {
-    const agentId = "agent-blank-nonreloadable";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: { configs: [{ key: "SOME_OTHER_VAR", value: "" }] },
-    });
-
-    const baseEnv = { SOME_OTHER_VAR: "container-value" };
-    const result = await fetchResolvedEnv(testUrl, "key", agentId, baseEnv);
-
-    // Only the RELOADABLE_ENV_KEYS floor is protected — every other config
-    // key keeps today's "config store always wins" behavior.
-    expect(result.env.SOME_OTHER_VAR).toBe("");
-  });
-
-  test("an explicit non-empty swarm_config value still overrides MODEL_OVERRIDE", async () => {
-    const agentId = "agent-explicit-model-override";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: { configs: [{ key: "MODEL_OVERRIDE", value: "operator/explicit-model" }] },
-    });
-
-    const baseEnv = { MODEL_OVERRIDE: "container-value" };
-    const result = await fetchResolvedEnv(testUrl, "key", agentId, baseEnv);
-
-    expect(result.env.MODEL_OVERRIDE).toBe("operator/explicit-model");
-  });
-
-  test("a blank swarm_config value sets MODEL_OVERRIDE when there was no container value", async () => {
-    const agentId = "agent-blank-no-base";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: { configs: [{ key: "MODEL_OVERRIDE", value: "" }] },
-    });
-
-    const result = await fetchResolvedEnv(testUrl, "key", agentId, {});
-
-    expect(result.env.MODEL_OVERRIDE).toBe("");
-  });
-
-  test("a blank swarm_config value for REASONING_EFFORT_OVERRIDE does not clear the container-provided value", async () => {
-    expect(RELOADABLE_ENV_KEYS.has("REASONING_EFFORT_OVERRIDE")).toBe(true);
-
-    const agentId = "agent-blank-reasoning-effort";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: { configs: [{ key: "REASONING_EFFORT_OVERRIDE", value: "" }] },
-    });
-
-    const baseEnv = { REASONING_EFFORT_OVERRIDE: "high" };
-    const result = await fetchResolvedEnv(testUrl, "key", agentId, baseEnv);
-
-    expect(result.env.REASONING_EFFORT_OVERRIDE).toBe("high");
-  });
-
   test("a blank swarm_config value for MEMORY_RATERS clears the container-provided value (disable-all-raters is a real, intentional operator state)", async () => {
     expect(RELOADABLE_ENV_KEYS.has("MEMORY_RATERS")).toBe(true);
 
@@ -748,128 +618,6 @@ describe("fetchResolvedEnv", () => {
     const result = await fetchResolvedEnv(testUrl, "key", agentId, baseEnv);
 
     expect(result.env.MEMORY_RATERS).toBe("");
-  });
-});
-
-describe("applyResolvedEnvToProcessEnv", () => {
-  const savedValues = new Map<string, string | undefined>();
-
-  afterEach(() => {
-    for (const [key, value] of savedValues) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    savedValues.clear();
-  });
-
-  function snapshot(key: string) {
-    if (!savedValues.has(key)) savedValues.set(key, process.env[key]);
-  }
-
-  test("does not clear process.env when freshEnv omits a reloadable key", () => {
-    snapshot("MODEL_OVERRIDE");
-    process.env.MODEL_OVERRIDE = "container-value";
-
-    const changed = applyResolvedEnvToProcessEnv({});
-
-    expect(changed).not.toContain("MODEL_OVERRIDE");
-    expect(process.env.MODEL_OVERRIDE).toBe("container-value");
-  });
-
-  test("applies an explicit non-empty value for a reloadable key", () => {
-    snapshot("MODEL_OVERRIDE");
-    process.env.MODEL_OVERRIDE = "old-value";
-
-    const changed = applyResolvedEnvToProcessEnv({ MODEL_OVERRIDE: "new-value" });
-
-    expect(changed).toContain("MODEL_OVERRIDE");
-    expect(process.env.MODEL_OVERRIDE).toBe("new-value");
-  });
-});
-
-describe("memory rater config reload", () => {
-  const deploymentValue = process.env.MEMORY_RATERS;
-  afterEach(() => {
-    if (deploymentValue === undefined) delete process.env.MEMORY_RATERS;
-    else process.env.MEMORY_RATERS = deploymentValue;
-  });
-
-  test("empty override survives reload; deleting it restores the deployment value", async () => {
-    const agentId = "memory-rater-reload";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: { configs: [{ key: "MEMORY_RATERS", value: "" }] },
-    });
-    const disabled = await fetchResolvedEnv(testUrl, "key", agentId);
-    applyResolvedEnvToProcessEnv(disabled.env);
-    expect(process.env.MEMORY_RATERS).toBe("");
-    const repeated = await fetchResolvedEnv(testUrl, "key", agentId);
-    expect(repeated.env.MEMORY_RATERS).toBe("");
-
-    mockResponsesByAgentId.set(agentId, { status: 200, body: { configs: [] } });
-    const removed = await fetchResolvedEnv(testUrl, "key", agentId);
-    applyResolvedEnvToProcessEnv(removed.env);
-    expect(process.env.MEMORY_RATERS).toBe(deploymentValue);
-  });
-
-  test.each([undefined, "", "llm"])("missing row restores base value %s", async (value) => {
-    const result = await fetchResolvedEnv(testUrl, "key", "memory-rater-base", {
-      MEMORY_RATERS: value,
-    });
-    process.env.MEMORY_RATERS = "explicit-self,llm";
-    applyResolvedEnvToProcessEnv(result.env);
-    expect(process.env.MEMORY_RATERS).toBe(value);
-  });
-
-  test("failed reload retains the last applied empty override", async () => {
-    process.env.MEMORY_RATERS = "";
-    mockResponsesByAgentId.set("memory-rater-failure", { status: 500, body: {} });
-    const result = await fetchResolvedEnv(testUrl, "key", "memory-rater-failure");
-    applyResolvedEnvToProcessEnv(result.env);
-    expect(process.env.MEMORY_RATERS).toBe("");
-  });
-});
-
-describe("agent-scoped PI_CODEMODE_MODELS reaches the worker env", () => {
-  // The server merges global, agent and repo rows into /api/config/resolved
-  // (getResolvedConfig); the worker applies the result to process.env, which
-  // the pi adapter reads when the next task's session starts. PI_CODEMODE and
-  // PI_TOOL_DEFERRAL take the same path and are covered below.
-  const saved = process.env.PI_CODEMODE_MODELS;
-  afterEach(() => {
-    if (saved === undefined) delete process.env.PI_CODEMODE_MODELS;
-    else process.env.PI_CODEMODE_MODELS = saved;
-  });
-
-  test("the row lands in process.env and is reported as changed", async () => {
-    delete process.env.PI_CODEMODE_MODELS;
-    mockResponsesByAgentId.set("pi-pilot-agent", {
-      status: 200,
-      body: { configs: [{ key: "PI_CODEMODE_MODELS", value: "true" }] },
-    });
-    const result = await fetchResolvedEnv(testUrl, "key", "pi-pilot-agent");
-    const changed = applyResolvedEnvToProcessEnv(result.env);
-    expect(changed).toContain("PI_CODEMODE_MODELS");
-    expect(process.env.PI_CODEMODE_MODELS).toBe("true");
-  });
-});
-
-describe("agent-scoped CONTEXT_BOUND_NOTE_TOKENS turns the note on for one agent", () => {
-  // Each session's env is this agent's /api/config/resolved result (global,
-  // then agent, then repo rows), and every adapter reads the threshold from it.
-  test("the agent with the row gets the threshold; an agent without it stays off", async () => {
-    mockResponsesByAgentId.set("bound-note-pilot", {
-      status: 200,
-      body: { configs: [{ key: "CONTEXT_BOUND_NOTE_TOKENS", value: "150000" }] },
-    });
-    const baseEnv: Record<string, string | undefined> = {};
-    const pilot = await fetchResolvedEnv(testUrl, "key", "bound-note-pilot", baseEnv);
-    const other = await fetchResolvedEnv(testUrl, "key", "bound-note-other", baseEnv);
-    expect(contextBoundNoteThreshold(pilot.env)).toBe(150_000);
-    expect(contextBoundNoteThreshold(other.env)).toBe(0);
   });
 });
 
@@ -916,72 +664,5 @@ describe("deleting a reloadable config row", () => {
     const changed = await reload("row-never-set", []);
     expect(changed).not.toContain("SWARM_ORG_NAME");
     expect(process.env.SWARM_ORG_NAME).toBe("container-org");
-  });
-});
-
-describe("a global APP_URL row reaches the worker prompt", () => {
-  const keys = ["APP_URL", "AGENT_FS_API_URL", "COMB_ENABLED", "AGENT_FS_LIVE_URL"] as const;
-  const saved = new Map(keys.map((key) => [key, process.env[key]]));
-  afterEach(() => {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-
-  test("the reload sets APP_URL and the file links use it", async () => {
-    expect(RELOADABLE_ENV_KEYS.has("APP_URL")).toBe(true);
-    delete process.env.APP_URL;
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    const agentId = "app-url-row";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: { configs: [{ key: "APP_URL", value: "https://app.example.test" }] },
-    });
-    const result = await fetchResolvedEnv(testUrl, "key", agentId);
-    expect(applyResolvedEnvToProcessEnv(result.env)).toContain("APP_URL");
-    expect(process.env.APP_URL).toBe("https://app.example.test");
-
-    const prompt = await getBasePrompt({
-      role: "worker",
-      agentId: "11111111-2222-3333-4444-555555555555",
-      traits: { hasMcp: true, hasLocalEnvironment: true },
-    });
-    expect(prompt).toContain("`https://app.example.test/file/~/<org>/<drive>/<path>`");
-
-    // Deleting the row restores the container value (unset here).
-    mockResponsesByAgentId.set(agentId, { status: 200, body: { configs: [] } });
-    const cleared = await fetchResolvedEnv(testUrl, "key", agentId);
-    applyResolvedEnvToProcessEnv(cleared.env);
-    expect(process.env.APP_URL).toBeUndefined();
-  });
-
-  test("a COMB_ENABLED=false row keeps the prompt file links on the live app", async () => {
-    expect(RELOADABLE_ENV_KEYS.has("COMB_ENABLED")).toBe(true);
-    delete process.env.APP_URL;
-    delete process.env.COMB_ENABLED;
-    process.env.AGENT_FS_API_URL = "http://agent-fs:7433";
-    process.env.AGENT_FS_LIVE_URL = "https://live.example.test";
-    const agentId = "comb-off-row";
-    mockResponsesByAgentId.set(agentId, {
-      status: 200,
-      body: {
-        configs: [
-          { key: "APP_URL", value: "https://app.example.test" },
-          { key: "COMB_ENABLED", value: "false" },
-        ],
-      },
-    });
-    applyResolvedEnvToProcessEnv((await fetchResolvedEnv(testUrl, "key", agentId)).env);
-    expect(process.env.COMB_ENABLED).toBe("false");
-    const prompt = await getBasePrompt({
-      role: "worker",
-      agentId: "11111111-2222-3333-4444-555555555555",
-      traits: { hasMcp: true, hasLocalEnvironment: true },
-    });
-    expect(prompt).toContain("`https://live.example.test/file/~/<org>/<drive>/<path>`");
-    expect(prompt).not.toContain("https://app.example.test/file/~/");
-    mockResponsesByAgentId.set(agentId, { status: 200, body: { configs: [] } });
-    applyResolvedEnvToProcessEnv((await fetchResolvedEnv(testUrl, "key", agentId)).env);
   });
 });

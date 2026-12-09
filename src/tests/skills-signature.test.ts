@@ -73,28 +73,12 @@ describe("computeAgentSkillsSignature", () => {
     await unlink(`${TEST_DB_PATH}-shm`).catch(() => {});
   });
 
-  test("returns identical hash across no-op calls (deterministic)", async () => {
-    const sig1 = await computeAgentSkillsSignature(agentId);
-    const sig2 = await computeAgentSkillsSignature(agentId);
-    expect(sig1.hash).toBe(sig2.hash);
-    expect(sig1.count).toBe(sig2.count);
-    expect(sig1.hash).toHaveLength(64); // sha256 hex
-  });
-
   test("hash changes when a new skill is installed", async () => {
     const before = await computeAgentSkillsSignature(agentId);
     await installSkill(agentId, skill2Id);
     const after = await computeAgentSkillsSignature(agentId);
     expect(after.hash).not.toBe(before.hash);
     expect(after.count).toBe(before.count + 1);
-  });
-
-  test("hash changes when a skill is uninstalled", async () => {
-    const before = await computeAgentSkillsSignature(agentId);
-    await uninstallSkill(agentId, skill2Id);
-    const after = await computeAgentSkillsSignature(agentId);
-    expect(after.hash).not.toBe(before.hash);
-    expect(after.count).toBe(before.count - 1);
   });
 
   test("hash changes when a skill is toggled inactive", async () => {

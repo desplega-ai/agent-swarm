@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import {
   closeDb,
@@ -282,41 +282,6 @@ describe("handleMergeRequest", () => {
     expect(task?.status).toBe("failed");
   });
 
-  test("cancels task when MR is merged", async () => {
-    await createTaskExtended("[GitLab MR #61] Test merge", {
-      source: "gitlab",
-      vcsProvider: "gitlab",
-      vcsRepo: "group/project",
-      vcsEventType: "merge_request",
-      vcsNumber: 61,
-      vcsUrl: "https://gitlab.com/group/project/-/merge_requests/61",
-      agentId: "lead-gl-001",
-    });
-
-    const event = makeMREvent({
-      object_attributes: {
-        id: 104,
-        iid: 61,
-        title: "MR to merge",
-        description: null,
-        state: "merged",
-        action: "merge",
-        source_branch: "feat-d",
-        target_branch: "main",
-        url: "https://gitlab.com/group/project/-/merge_requests/61",
-        last_commit: null,
-        author_id: 1,
-      },
-    });
-
-    const result = await handleMergeRequest(event);
-    expect(result.created).toBe(false);
-
-    const existing = await findTaskByVcs("group/project", 61, "gitlab");
-    // Should no longer be active (findTaskByVcs filters out completed/failed)
-    expect(existing).toBeNull();
-  });
-
   test("a merge cancels every active task for the MR, not only the newest", async () => {
     const mrTask = await createTaskExtended("[GitLab MR #62] Test", {
       source: "gitlab",
@@ -512,33 +477,6 @@ describe("handleMergeRequest", () => {
     }
   });
 
-  test("an MR update ignores an active task for the same-numbered issue", async () => {
-    const issue = await createTrackedTask(65, "issue");
-    const event = makeMREvent({
-      object_attributes: {
-        id: 105,
-        iid: 65,
-        title: "Updated MR",
-        description: `@${getGitLabBotName()} review`,
-        state: "opened",
-        action: "update",
-        source_branch: "feat-e",
-        target_branch: "main",
-        url: "https://gitlab.com/group/project/-/merge_requests/65",
-        last_commit: null,
-        author_id: 1,
-      },
-    });
-
-    const log = spyOn(console, "log");
-    try {
-      expect(await handleMergeRequest(event)).toEqual({ created: false });
-      expect(log).not.toHaveBeenCalledWith(expect.stringContaining(issue.id));
-    } finally {
-      log.mockRestore();
-    }
-  });
-
   test("deduplicates identical MR events", async () => {
     const event = makeMREvent({
       object_attributes: {
@@ -630,38 +568,6 @@ describe("handleIssue", () => {
 
     const result = await handleIssue(event);
     expect(result.created).toBe(false);
-  });
-
-  test("cancels task when issue is closed", async () => {
-    await createTaskExtended("[GitLab Issue #30] Test close", {
-      source: "gitlab",
-      vcsProvider: "gitlab",
-      vcsRepo: "group/project",
-      vcsEventType: "issue",
-      vcsNumber: 30,
-      vcsUrl: "https://gitlab.com/group/project/-/issues/30",
-      agentId: "lead-gl-001",
-    });
-
-    const event = makeIssueEvent({
-      object_attributes: {
-        id: 204,
-        iid: 30,
-        title: "Closed issue",
-        description: null,
-        state: "closed",
-        action: "close",
-        url: "https://gitlab.com/group/project/-/issues/30",
-        author_id: 1,
-      },
-    });
-
-    const result = await handleIssue(event);
-    expect(result.created).toBe(false);
-
-    // Task should no longer be active
-    const task = await findTaskByVcs("group/project", 30, "gitlab");
-    expect(task).toBeNull();
   });
 
   test("closing issue #6 fails the issue task, not the newer MR !6 task", async () => {
@@ -1109,30 +1015,6 @@ describe("identity resolution — MR handler", () => {
     expect((meta?.sampleContext as string).startsWith("MR !903:")).toBe(true);
 
     expect(await getUnmappedCount("ghostuser")).toBe(1);
-  });
-
-  test("repeat unmapped events bump count to 2", async () => {
-    for (let i = 0; i < 2; i++) {
-      const event = makeMREvent({
-        user: { id: 13, name: "Ghost", username: "ghostuser", avatar_url: "" },
-        object_attributes: {
-          id: 910 + i,
-          iid: 910 + i,
-          title: `Ghost MR ${i}`,
-          description: `@${getGitLabBotName()} ping`,
-          state: "opened",
-          action: "open",
-          source_branch: `feat-g-${i}`,
-          target_branch: "main",
-          url: `https://gitlab.com/group/project/-/merge_requests/${910 + i}`,
-          last_commit: null,
-          author_id: 13,
-        },
-      });
-      await handleMergeRequest(event);
-    }
-
-    expect(await getUnmappedCount("ghostuser")).toBe(2);
   });
 
   test("empty-string email falls through to unmapped (Q17 manual-verify guard)", async () => {

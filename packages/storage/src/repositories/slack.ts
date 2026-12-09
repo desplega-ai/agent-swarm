@@ -9,6 +9,35 @@ import type { TaskRow } from "./tasks";
  * (timestamps as the text the column stores).
  */
 
+/**
+ * The Slack ask that owns `taskId`: the task itself or the first task with
+ * source 'slack' up its chain (NULL when none). Each step follows the task
+ * that dispatched it, else its parent: a worker sent for ask B but parented to
+ * an older task for context belongs to B. A later ask parented to an earlier
+ * one owns itself, as in buildAskClosure. The walk has no depth cap; UNION
+ * drops a repeated row, so a cycle ends it.
+ */
+export function slackOwningAsk(taskId: SqlQuery): SqlQuery {
+  return sql`(WITH RECURSIVE up(id, next_id, source) AS (
+    SELECT id, COALESCE("dispatchedByTaskId", "parentTaskId"), source
+    FROM agent_tasks WHERE id = ${taskId}
+    UNION
+    SELECT p.id, COALESCE(p."dispatchedByTaskId", p."parentTaskId"), p.source
+    FROM agent_tasks p JOIN up ON p.id = up.next_id
+    WHERE up.source <> 'slack'
+  ) SELECT id FROM up WHERE source = 'slack' LIMIT 1)`;
+}
+
+/**
+ * A Lead wake's reply check: true only when `replyTaskId` belongs to the same
+ * Slack ask as `wakeTaskId`; a reply with no known ask does not count. A wake
+ * with no known ask keeps counting any reply.
+ */
+export function slackReplyOnSameAsk(replyTaskId: SqlQuery, wakeTaskId: SqlQuery): SqlQuery {
+  const wakeAsk = slackOwningAsk(wakeTaskId);
+  return sql`COALESCE(${slackOwningAsk(replyTaskId)} = ${wakeAsk}, ${wakeAsk} IS NULL)`;
+}
+
 export type SlackInboundReceiptRow = {
   id: string;
   dedup_key: string;
@@ -171,7 +200,10 @@ export interface SlackRepository {
   listTreesNeedingRender(thread?: SlackThreadRef): Promise<SlackMessageRow[]>;
   /** Closes the tree when the sweep has nothing left to do for it. True when closed. */
   closeTreeIfSettled(id: string, now: string): Promise<boolean>;
-  /** True when the bot replied in the thread at or after `since`, other than `taskId`'s card. */
+  /**
+   * True when the bot replied in the thread at or after `since`, other than
+   * `taskId`'s card and replies owned by another, independent Slack ask.
+   */
   threadHasBotReplySince(
     channelId: string,
     threadTs: string,
@@ -549,6 +581,7 @@ export abstract class BaseSlackRepository implements SlackRepository {
           AND reply.created_at >= ${since}
           AND (reply.kind = 'agent'
             OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != ${taskId}))
+          AND ${slackReplyOnSameAsk(sql`reply.task_id`, sql`${taskId}`)}
       ) AS found`);
     return !!row?.found;
   }

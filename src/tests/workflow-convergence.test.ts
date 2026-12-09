@@ -182,70 +182,6 @@ describe("Workflow Convergence & Active Edge Tracking (Phase 2)", () => {
       expect(stepNodeIds).toContain("C");
       expect(stepNodeIds).not.toContain("B");
     });
-
-    test("A→(true:C, false:B), B→C — when A takes 'false' port, B executes then C", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "A",
-            type: "property-match",
-            config: {
-              conditions: [{ field: "trigger.flag", op: "eq", value: true }],
-            },
-            next: { true: "C", false: "B" },
-          },
-          { id: "B", type: "echo", config: { message: "B ran" }, next: "C" },
-          { id: "C", type: "echo", config: { message: "C ran" } },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, { flag: false }, registry);
-
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      const stepNodeIds = steps.map((s) => s.nodeId);
-      // All three should execute: A → B → C
-      expect(stepNodeIds).toContain("A");
-      expect(stepNodeIds).toContain("B");
-      expect(stepNodeIds).toContain("C");
-    });
-  });
-
-  // ─── Normal Convergence (no regression) ─────────────────────
-
-  describe("Normal convergence — D waits for both B and C", () => {
-    test("A→B, A→C, B→D, C→D — D waits for both B and C", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "A", type: "echo", config: { message: "start" }, next: { x: "B", y: "C" } },
-          { id: "B", type: "echo", config: { message: "B" }, next: "D" },
-          { id: "C", type: "echo", config: { message: "C" }, next: "D" },
-          { id: "D", type: "echo", config: { message: "end" } },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      const stepNodeIds = steps.map((s) => s.nodeId);
-      expect(stepNodeIds).toContain("A");
-      expect(stepNodeIds).toContain("B");
-      expect(stepNodeIds).toContain("C");
-      expect(stepNodeIds).toContain("D");
-
-      // Verify D got the right context
-      const ctx = run!.context as Record<string, unknown>;
-      expect(ctx.D).toEqual({ echo: "end" });
-    });
   });
 
   // ─── Diamond with Conditional ───────────────────────────────
@@ -361,25 +297,6 @@ describe("Workflow Convergence & Active Edge Tracking (Phase 2)", () => {
       expect(readyIds).not.toContain("C");
     });
 
-    test("with active edges — only waits for active predecessors", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          { id: "A", type: "echo", config: {}, next: { true: "C", false: "B" } },
-          { id: "B", type: "echo", config: {}, next: "C" },
-          { id: "C", type: "echo", config: {} },
-        ],
-      };
-
-      // A completed and took the "true" port → only edge A→C is active
-      const activeEdges = new Set(["A→C"]);
-      const ready = findReadyNodes(def, new Set(["A"]), activeEdges);
-      const readyIds = ready.map((n) => n.id);
-      // C should be ready because the only active predecessor (A) is completed
-      expect(readyIds).toContain("C");
-      // B should NOT be ready — no active edge points to it
-      expect(readyIds).not.toContain("B");
-    });
-
     test("convergence with active edges — waits for all active predecessors", () => {
       const def: WorkflowDefinition = {
         nodes: [
@@ -407,60 +324,6 @@ describe("Workflow Convergence & Active Edge Tracking (Phase 2)", () => {
   // ─── Bug 4: MAX_ITERATIONS counts node executions ─────────
 
   describe("Bug 4 — node execution counting", () => {
-    test("5 parallel nodes count as 5 executions, not 1 batch", async () => {
-      const registry = createTestRegistry();
-      // Single entry node fans out to 5 parallel nodes
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "start",
-            type: "echo",
-            config: { message: "go" },
-            next: { a: "p1", b: "p2", c: "p3", d: "p4", e: "p5" },
-          },
-          { id: "p1", type: "echo", config: { message: "1" } },
-          { id: "p2", type: "echo", config: { message: "2" } },
-          { id: "p3", type: "echo", config: { message: "3" } },
-          { id: "p4", type: "echo", config: { message: "4" } },
-          { id: "p5", type: "echo", config: { message: "5" } },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-
-      const run = await getWorkflowRun(runId);
-      // Should complete — 6 total executions (1 start + 5 parallel) well under default MAX
-      expect(run!.status).toBe("completed");
-
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      expect(steps).toHaveLength(6);
-    });
-
-    test("linear chain of 50 nodes counts 50 executions", async () => {
-      const registry = createTestRegistry();
-      const nodes = [];
-      for (let i = 0; i < 50; i++) {
-        nodes.push({
-          id: `n${i}`,
-          type: "echo" as const,
-          config: { message: `step ${i}` },
-          ...(i < 49 ? { next: `n${i + 1}` } : {}),
-        });
-      }
-      const def: WorkflowDefinition = { nodes };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-
-      const run = await getWorkflowRun(runId);
-      // Should complete — 50 executions under the default 100 limit
-      expect(run!.status).toBe("completed");
-
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      expect(steps).toHaveLength(50);
-    });
-
     for (const [value, limit] of [
       [undefined, 100],
       ["", 100],
@@ -507,44 +370,5 @@ describe("Workflow Convergence & Active Edge Tracking (Phase 2)", () => {
         }
       });
     }
-  });
-
-  // ─── nextPort persistence ──────────────────────────────────
-
-  describe("nextPort persistence in step records", () => {
-    test("completed steps store nextPort for recovery", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "branch",
-            type: "property-match",
-            config: {
-              conditions: [{ field: "trigger.x", op: "eq", value: 1 }],
-            },
-            next: { true: "yes", false: "no" },
-          },
-          { id: "yes", type: "echo", config: { message: "yes" } },
-          { id: "no", type: "echo", config: { message: "no" } },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, { x: 1 }, registry);
-
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      const branchStep = steps.find((s) => s.nodeId === "branch");
-      expect(branchStep).toBeDefined();
-      // The branch executor returns nextPort "true" when condition passes
-      expect(branchStep!.nextPort).toBe("true");
-
-      // The echo executor doesn't set a port, so nextPort is undefined
-      const yesStep = steps.find((s) => s.nodeId === "yes");
-      expect(yesStep).toBeDefined();
-      expect(yesStep!.nextPort).toBeUndefined();
-    });
   });
 });

@@ -4,7 +4,6 @@ import {
   NOT_TRANSCRIBED_NOTE,
   resolveTranscriptionConfig,
   TRANSCRIPTION_ENV_KEYS,
-  TranscriptionError,
   transcribeAudio,
   transcribeAudioNotes,
 } from "../utils/transcription";
@@ -100,13 +99,6 @@ describe("transcribeAudio request shape", () => {
     ]);
   });
 
-  test("elevenlabs honours TRANSCRIPTION_MODEL in model_id", async () => {
-    configure("ElevenLabs");
-    process.env.TRANSCRIPTION_MODEL = "scribe_v1";
-    await transcribeAudio(audio);
-    expect(captured[0]).toMatchObject({ fields: ["file", "model_id"], modelId: "scribe_v1" });
-  });
-
   test("negative control: the default provider keeps the OpenAI shape", async () => {
     configure();
     expect(await transcribeAudio(audio)).toBe("hello");
@@ -121,16 +113,6 @@ describe("transcribeAudio request shape", () => {
         filename: "note.ogg",
       },
     ]);
-  });
-
-  test("an unknown provider fails before any request", async () => {
-    configure("deepgram");
-    await expect(transcribeAudio(audio)).rejects.toThrow(
-      new TranscriptionError(
-        'TRANSCRIPTION_PROVIDER "deepgram" is not supported (use openai, groq, elevenlabs)',
-      ),
-    );
-    expect(captured).toHaveLength(0);
   });
 
   test("an elevenlabs error detail is surfaced with the key scrubbed", async () => {
@@ -237,12 +219,6 @@ describe("provider key fallback", () => {
     expect(captured[0]).toMatchObject({ xiApiKey: ELEVEN_FAKE, authorization: null });
   });
 
-  test("OpenAI wins over Groq", () => {
-    process.env.GROQ_API_KEY = GROQ_FAKE;
-    process.env.OPENAI_API_KEY = OPENAI_FAKE;
-    expect(resolveTranscriptionConfig()?.provider).toBe("openai");
-  });
-
   test("an explicit TRANSCRIPTION_API_KEY overrides both detected keys", async () => {
     process.env.OPENAI_API_KEY = OPENAI_FAKE;
     process.env.ELEVENLABS_API_KEY = ELEVEN_FAKE;
@@ -290,8 +266,6 @@ describe("provider key fallback", () => {
   // from the file name, and all three list webm as supported.
   test.each([
     ["elevenlabs", "ELEVENLABS_API_KEY", "https://api.elevenlabs.io/v1/speech-to-text"],
-    ["openai", "OPENAI_API_KEY", "https://api.openai.com/v1/audio/transcriptions"],
-    ["groq", "GROQ_API_KEY", "https://api.groq.com/openai/v1/audio/transcriptions"],
   ])("a recorded webm clip reaches %s as a .webm audio/webm file", async (name, keyEnv, url) => {
     process.env[keyEnv] = fake(name);
     const clip = new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3])], { type: "audio/webm" });

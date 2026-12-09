@@ -2,6 +2,7 @@ import { Network, Timer } from "lucide-react";
 import { AgentAvatar } from "@/components/shared/agent-avatar";
 import { harnessLabel } from "@/components/shared/harness-cell";
 import { HarnessIcon } from "@/components/shared/harness-icon";
+import { formatUsdFixed } from "@/lib/cost-format";
 import { cn } from "@/lib/utils";
 import { fmtInt } from "../format";
 import { Award, BigNumber, Caption, CountUp, Kicker, Reveal } from "../parts";
@@ -25,7 +26,7 @@ function MemberLine({ member }: { member: CastMember }) {
         </span>
       ) : null}
       {member.costPerTaskUsd != null ? (
-        <span className="tabular-nums">${member.costPerTaskUsd.toFixed(2)} / task</span>
+        <span className="tabular-nums">{formatUsdFixed(member.costPerTaskUsd)} / task</span>
       ) : null}
     </div>
   );

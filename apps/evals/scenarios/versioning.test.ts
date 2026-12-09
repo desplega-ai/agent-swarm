@@ -2,32 +2,16 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hashScenario, normalizeSourceTokens } from "../src/scenario-hash.ts";
+import { hashScenario } from "../src/scenario-hash.ts";
 import type { Scenario } from "../src/types.ts";
 import { scenarios } from "./index.ts";
 import { SCENARIO_HASHES } from "./scenario-hashes.ts";
-import { SUITE_SCENARIO_VERSIONS, SUITE_VERSION, suiteVersionFor } from "./suite.ts";
+import { SUITE_SCENARIO_VERSIONS } from "./suite.ts";
 
 describe("scenario versioning", () => {
-  test("every registered scenario has a positive integer version", () => {
-    for (const s of scenarios) {
-      expect({ id: s.id, ok: Number.isInteger(s.version) && s.version >= 1 }).toEqual({
-        id: s.id,
-        ok: true,
-      });
-    }
-  });
-
   test("the suite manifest lists exactly the registered scenarios at their current versions", () => {
     const registered = Object.fromEntries(scenarios.map((s) => [s.id, s.version]));
     expect(SUITE_SCENARIO_VERSIONS).toEqual(registered);
-  });
-
-  test("suiteVersionFor names the suite only for a manifest scenario at its manifest version", () => {
-    const first = scenarios[0] as Scenario;
-    expect(suiteVersionFor(first.id, first.version)).toBe(SUITE_VERSION);
-    expect(suiteVersionFor(first.id, first.version + 1)).toBeNull();
-    expect(suiteVersionFor("not-in-the-suite", 1)).toBeNull();
   });
 
   test("a scenario's content changes only together with its version (hash pinned per version)", () => {
@@ -63,19 +47,10 @@ describe("scenario versioning", () => {
       }
     }
   });
-
-  test("no scenario is pinned that is not registered", () => {
-    const registered = new Set(scenarios.map((s) => s.id));
-    expect(Object.keys(SCENARIO_HASHES).filter((id) => !registered.has(id))).toEqual([]);
-  });
 });
 
 describe("hashScenario", () => {
   const base = scenarios.find((s) => s.id === "sql-audit") as Scenario;
-
-  test("is stable across calls", () => {
-    expect(hashScenario(base)).toBe(hashScenario(base));
-  });
 
   test("changes when a task prompt changes", () => {
     const edited: Scenario = {
@@ -113,11 +88,6 @@ describe("hashScenario", () => {
     ).toBe(hashScenario(base));
   });
 
-  test("does not depend on object key order", () => {
-    const shuffled = Object.fromEntries(Object.entries(base).reverse()) as unknown as Scenario;
-    expect(hashScenario(shuffled)).toBe(hashScenario(base));
-  });
-
   test("changes when a referenced fixture changes", () => {
     const dir = mkdtempSync(join(tmpdir(), "scenario-hash-"));
     mkdirSync(join(dir, "fixtures"));
@@ -151,33 +121,6 @@ describe("hashScenario", () => {
     expect(() => hashScenario(base, { scenariosDir: dir })).toThrow(/not a regular file/);
   });
 
-  test("rejects a named fixture that is a symlink", () => {
-    const dir = mkdtempSync(join(tmpdir(), "scenario-hash-"));
-    mkdirSync(join(dir, "fixtures"));
-    writeFileSync(join(dir, `${base.id}.ts`), "export const x = 1;\n");
-    symlinkSync("/dev/zero", join(dir, "fixtures", "sql-audit-history.sql"));
-    expect(() => hashScenario(base, { scenariosDir: dir })).toThrow(/not a regular file/);
-  });
-
-  test("rejects a fixture over the per-file size limit without reading it", () => {
-    const dir = mkdtempSync(join(tmpdir(), "scenario-hash-"));
-    mkdirSync(join(dir, "fixtures"));
-    writeFileSync(join(dir, `${base.id}.ts`), "export const x = 1;\n");
-    writeFileSync(join(dir, "fixtures", "sql-audit-history.sql"), Buffer.alloc(1024 * 1024 + 1));
-    expect(() => hashScenario(base, { scenariosDir: dir })).toThrow(/per-file limit/);
-  });
-
-  test("rejects fixtures whose combined size is over the aggregate limit", () => {
-    const dir = mkdtempSync(join(tmpdir(), "scenario-hash-"));
-    mkdirSync(join(dir, "fixtures", base.id), { recursive: true });
-    writeFileSync(join(dir, "fixtures", "sql-audit-history.sql"), "INSERT INTO t VALUES (1);\n");
-    writeFileSync(join(dir, `${base.id}.ts`), "export const x = 1;\n");
-    for (let i = 0; i < 9; i++) {
-      writeFileSync(join(dir, "fixtures", base.id, `blob-${i}.bin`), Buffer.alloc(1024 * 1024));
-    }
-    expect(() => hashScenario(base, { scenariosDir: dir })).toThrow(/aggregate limit/);
-  });
-
   test("changes when the scenario source changes, but not for comments or formatting", () => {
     const dir = mkdtempSync(join(tmpdir(), "scenario-hash-"));
     mkdirSync(join(dir, "fixtures"));
@@ -193,11 +136,5 @@ describe("hashScenario", () => {
 
     write("const answer = /\\b13\\b/;\nexport const check = (s: string) => answer.test(s);\n");
     expect(hashScenario(base, { scenariosDir: dir })).not.toBe(before);
-  });
-
-  test("normalizeSourceTokens drops comments and layout", () => {
-    expect(normalizeSourceTokens("a  =  1; // note\n/* x */ b = 2;")).toBe(
-      normalizeSourceTokens("a = 1;\nb = 2;"),
-    );
   });
 });

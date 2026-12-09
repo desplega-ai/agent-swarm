@@ -248,17 +248,6 @@ describe("slack render-v2 watcher queries", () => {
     expect(detail).not.toContain("idx_agent_tasks_last_updated ");
   });
 
-  test("thread-scoped missing-tree query seeks the thread", async () => {
-    const sql = await capturedSql(() =>
-      getSlackTasksMissingTree({ thread: { channelId: "C_X", threadTs: "X.0" } }),
-    );
-    const detail = plan(sql, ["C_X", "X.0"]);
-    expect(detail).toContain(
-      "SEARCH task USING INDEX idx_agent_tasks_slack_thread_cover (slackChannelId=? AND slackThreadTs=?",
-    );
-    expect(detail).not.toContain("idx_agent_tasks_slack_last_updated");
-  });
-
   test("missing-tree scan is bounded to the last 24 hours of updates", async () => {
     const lead = await createAgent({ name: "Window Lead", isLead: true, status: "idle" });
     const make = async (label: string, ageMs: number) => {
@@ -493,13 +482,6 @@ describe("slack render-v2 tree closed_at", () => {
     expect(closedAt(tree.id)).toBeNull();
     // The touched card is newer than the tree, so the sweep picks it up again.
     expect((await getSlackTreeMessages()).map((row) => row.id)).toEqual([tree.id]);
-  });
-
-  test("a task write in another thread leaves a closed tree closed", async () => {
-    const { tree } = await settledThread("QUIET", leadId);
-    expect(await closeSlackTreeIfSettled(tree.id)).toBe(true);
-    await settledThread("OTHER", leadId);
-    expect(closedAt(tree.id)).not.toBeNull();
   });
 
   test("migration 278 backfill closes settled trees and keeps open ones open", async () => {

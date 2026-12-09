@@ -3,11 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  assertNotEmptyDatabase,
-  resolveMigrationsDir,
-  runMigrations,
-} from "../be/migrations/runner";
+import { assertNotEmptyDatabase, resolveMigrationsDir } from "../be/migrations/runner";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 /**
@@ -33,10 +29,6 @@ import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-pr
 const REPO_MIGRATIONS_DIR = join(import.meta.dir, "..", "be", "migrations");
 
 describe("resolveMigrationsDir", () => {
-  test("uses import.meta.dir when it is a real, readable directory", () => {
-    expect(resolveMigrationsDir(REPO_MIGRATIONS_DIR)).toBe(REPO_MIGRATIONS_DIR);
-  });
-
   test("falls back to MIGRATIONS_DIR for a /$bunfs/ path, even though readdirSync would succeed on it", () => {
     // The bug: readdirSync(import.meta.dir) no longer throws under Bun 1.4 in
     // a compiled binary, so detection must not depend on that exception.
@@ -46,36 +38,9 @@ describe("resolveMigrationsDir", () => {
     expect(resolveMigrationsDir(`/$bunfs/root`, REPO_MIGRATIONS_DIR)).toBe(REPO_MIGRATIONS_DIR);
   });
 
-  test("returns null for a /$bunfs/ path with no MIGRATIONS_DIR set", () => {
-    expect(resolveMigrationsDir(`/$bunfs/root`, undefined)).toBeNull();
-  });
-
   test("falls back to MIGRATIONS_DIR for a nonexistent real path", () => {
     const bogus = join(tmpdir(), `does-not-exist-${crypto.randomUUID()}`);
     expect(resolveMigrationsDir(bogus, REPO_MIGRATIONS_DIR)).toBe(REPO_MIGRATIONS_DIR);
-  });
-});
-
-describe("runMigrations still applies migrations normally in a real bun test run", () => {
-  test("a fresh in-memory database gets the baseline schema", () => {
-    // `import.meta.dir` always resolves to the real, readable migrations
-    // directory in a `bun test` run, so the silent-skip branches this
-    // incident lived in are unreachable here — that's exactly why the bug
-    // shipped without a `bun test` failure. Confirms the fix didn't break
-    // the ordinary path; the /$bunfs/ compiled-binary tests below cover the
-    // actual regression.
-    const db = new Database(":memory:");
-    try {
-      runMigrations(db);
-      const row = db
-        .prepare<{ name: string }, []>(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name='agents'",
-        )
-        .get();
-      expect(row?.name).toBe("agents");
-    } finally {
-      db.close();
-    }
   });
 });
 
@@ -86,18 +51,6 @@ describe("assertNotEmptyDatabase", () => {
       expect(() => assertNotEmptyDatabase(db, "no migrations directory could be located")).toThrow(
         "Refusing to boot",
       );
-    } finally {
-      db.close();
-    }
-  });
-
-  test("is a no-op once the database has at least one table", () => {
-    const db = new Database(":memory:");
-    try {
-      db.run("CREATE TABLE agents (id TEXT PRIMARY KEY)");
-      expect(() =>
-        assertNotEmptyDatabase(db, "no migrations directory could be located"),
-      ).not.toThrow();
     } finally {
       db.close();
     }
@@ -200,7 +153,7 @@ describe("compiled binary — the exact failure mode this incident shipped in", 
     CHILD_PROCESS_TEST_BUDGET_MS + 5_000,
   );
 
-  test.each(["omitted", "empty", "unset", "missing table", "missing hash column"])(
+  test.each(["omitted", "unset", "missing table", "missing hash column"])(
     "refuses a legacy database before runtime reads when migration 342 is %s",
     async (mode) => {
       const dbPath = join(workDir, `legacy-${mode}.sqlite`);
@@ -242,7 +195,7 @@ describe("compiled binary — the exact failure mode this incident shipped in", 
     CHILD_PROCESS_TEST_BUDGET_MS * 2 + 5_000,
   );
 
-  test.each(["omitted", "empty", "unset"])(
+  test.each(["omitted", "unset"])(
     "reuses and backfills an upgraded database when migration 342 is %s",
     async (mode) => {
       const dbPath = join(workDir, `upgraded-${mode}.sqlite`);

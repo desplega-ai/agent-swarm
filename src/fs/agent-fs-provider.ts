@@ -174,7 +174,14 @@ export class AgentFsProvider implements FileStorageProvider {
       headers.set("if-match", options.ifMatch);
     }
     if (options.message) {
-      headers.set("x-agent-fs-message", options.message);
+      // Headers reject a value beyond Latin-1, so a non-ASCII message (it carries
+      // the file name) goes percent-encoded, flagged as the agent-fs CLI flags it.
+      if (/^[\x20-\x7e]*$/.test(options.message)) {
+        headers.set("x-agent-fs-message", options.message);
+      } else {
+        headers.set("x-agent-fs-message", encodeURIComponent(options.message));
+        headers.set("x-agent-fs-message-encoding", "percent");
+      }
     }
 
     const sizeBytes = options.sizeBytes ?? knownByteLength(body);

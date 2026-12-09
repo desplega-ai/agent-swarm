@@ -10,6 +10,7 @@ export function useScriptRuns(
     scriptName?: string;
     objectScriptId?: string;
     objectId?: string;
+    scheduleId?: string;
     limit?: number;
     offset?: number;
   },

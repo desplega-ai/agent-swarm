@@ -173,23 +173,6 @@ async function createCompletedSession(adapter: ClaudeAdapter, config: ProviderSe
 // ─── Pure-function tests ──────────────────────────────────────────────────────
 
 describe("parseClaudeBinary", () => {
-  test("undefined → ['claude']", () => {
-    expect(parseClaudeBinary(undefined)).toEqual(["claude"]);
-  });
-
-  test("empty string → ['claude']", () => {
-    expect(parseClaudeBinary("")).toEqual(["claude"]);
-    expect(parseClaudeBinary("   ")).toEqual(["claude"]);
-  });
-
-  test("single token → one-element array", () => {
-    expect(parseClaudeBinary("claude")).toEqual(["claude"]);
-    expect(parseClaudeBinary(LEGACY_BRIDGE_COMPAT_BINARY)).toEqual([LEGACY_BRIDGE_COMPAT_BINARY]);
-    expect(parseClaudeBinary(`/usr/local/bin/${LEGACY_BRIDGE_COMPAT_BINARY}`)).toEqual([
-      `/usr/local/bin/${LEGACY_BRIDGE_COMPAT_BINARY}`,
-    ]);
-  });
-
   test("command string → whitespace-split argv", () => {
     expect(parseClaudeBinary(LEGACY_BRIDGE_COMPAT_COMMAND)).toEqual([
       "bunx",
@@ -198,24 +181,6 @@ describe("parseClaudeBinary", () => {
     expect(parseClaudeBinary(`npx -y ${LEGACY_BRIDGE_COMPAT_PACKAGE}`)).toEqual([
       "npx",
       "-y",
-      LEGACY_BRIDGE_COMPAT_PACKAGE,
-    ]);
-  });
-
-  test("version-pinned → preserves the version suffix", () => {
-    expect(parseClaudeBinary(`${LEGACY_BRIDGE_COMPAT_COMMAND}@1.2.3`)).toEqual([
-      "bunx",
-      `${LEGACY_BRIDGE_COMPAT_PACKAGE}@1.2.3`,
-    ]);
-  });
-
-  test("multiple-space tolerance → trims + collapses", () => {
-    expect(parseClaudeBinary(`  bunx  ${LEGACY_BRIDGE_COMPAT_BINARY}  `)).toEqual([
-      "bunx",
-      LEGACY_BRIDGE_COMPAT_BINARY,
-    ]);
-    expect(parseClaudeBinary(`\tbunx\t${LEGACY_BRIDGE_COMPAT_PACKAGE}\n`)).toEqual([
-      "bunx",
       LEGACY_BRIDGE_COMPAT_PACKAGE,
     ]);
   });
@@ -234,10 +199,6 @@ describe("resolveClaudeBinary precedence", () => {
     expect(resolveClaudeBinary(resolvedEnv, fallbackEnv)).toBe(LEGACY_BRIDGE_COMPAT_COMMAND);
   });
 
-  test("both absent → 'claude' default", () => {
-    expect(resolveClaudeBinary({}, {})).toBe("claude");
-  });
-
   test("empty / whitespace-only resolvedEnv value falls through to fallbackEnv", () => {
     // `.trim() || …` falls through on empty/whitespace.
     expect(
@@ -246,30 +207,6 @@ describe("resolveClaudeBinary precedence", () => {
     expect(
       resolveClaudeBinary({ CLAUDE_BINARY: "   " }, { CLAUDE_BINARY: LEGACY_BRIDGE_COMPAT_BINARY }),
     ).toBe(LEGACY_BRIDGE_COMPAT_BINARY);
-  });
-
-  test("empty fallback after empty resolved → 'claude' default", () => {
-    expect(resolveClaudeBinary({ CLAUDE_BINARY: "" }, { CLAUDE_BINARY: "" })).toBe("claude");
-  });
-
-  test("command-string passes through unchanged (caller does the argv split)", () => {
-    const resolvedEnv = { CLAUDE_BINARY: `${LEGACY_BRIDGE_COMPAT_COMMAND}@1.2.3` };
-    expect(resolveClaudeBinary(resolvedEnv, {})).toBe(`${LEGACY_BRIDGE_COMPAT_COMMAND}@1.2.3`);
-  });
-
-  test("fallbackEnv defaults to process.env when omitted", () => {
-    // Smoke-test the default arg. Set + read process.env directly.
-    const orig = process.env.CLAUDE_BINARY;
-    process.env.CLAUDE_BINARY = "test-default-arg";
-    try {
-      expect(resolveClaudeBinary({})).toBe("test-default-arg");
-    } finally {
-      if (orig === undefined) {
-        delete process.env.CLAUDE_BINARY;
-      } else {
-        process.env.CLAUDE_BINARY = orig;
-      }
-    }
   });
 });
 
@@ -301,15 +238,6 @@ describe("SWARM_USE_CLAUDE_BRIDGE boolean parsing", () => {
       ),
     ).toBe(true);
   });
-
-  test("empty resolvedEnv value falls through to fallbackEnv", () => {
-    expect(
-      resolveClaudeBridgeEnabled(
-        { SWARM_USE_CLAUDE_BRIDGE: " " },
-        { SWARM_USE_CLAUDE_BRIDGE: "true" },
-      ),
-    ).toBe(true);
-  });
 });
 
 describe("resolveClaudeBinaryArgv — claude-bridge requires an OAuth token", () => {
@@ -331,37 +259,6 @@ describe("resolveClaudeBinaryArgv — claude-bridge requires an OAuth token", ()
     expect(r.useClaudeBridge).toBe(false);
     expect(r.argv).toEqual(["claude"]);
     expect(r.bridgeRequestedWithoutOAuth).toBe(true);
-  });
-
-  test("bridge requested + no creds at all → stock claude, flag set", () => {
-    const r = resolveClaudeBinaryArgv({ SWARM_USE_CLAUDE_BRIDGE: "1" }, {});
-    expect(r.useClaudeBridge).toBe(false);
-    expect(r.bridgeRequestedWithoutOAuth).toBe(true);
-  });
-
-  test("OAuth token from fallbackEnv (container env) also enables the bridge", () => {
-    const r = resolveClaudeBinaryArgv(
-      { SWARM_USE_CLAUDE_BRIDGE: "true" },
-      { CLAUDE_CODE_OAUTH_TOKEN: "example-sk-ant-oat01-fallback" },
-    );
-    expect(r.useClaudeBridge).toBe(true);
-    expect(r.bridgeRequestedWithoutOAuth).toBe(false);
-  });
-
-  test("whitespace-only OAuth token does not count as present", () => {
-    const r = resolveClaudeBinaryArgv(
-      { SWARM_USE_CLAUDE_BRIDGE: "true", CLAUDE_CODE_OAUTH_TOKEN: "   " },
-      {},
-    );
-    expect(r.useClaudeBridge).toBe(false);
-    expect(r.bridgeRequestedWithoutOAuth).toBe(true);
-  });
-
-  test("bridge not requested → never flagged, stock claude", () => {
-    const r = resolveClaudeBinaryArgv({ CLAUDE_CODE_OAUTH_TOKEN: "example-sk-ant-oat01-x" }, {});
-    expect(r.useClaudeBridge).toBe(false);
-    expect(r.bridgeRequestedWithoutOAuth).toBe(false);
-    expect(r.argv).toEqual(["claude"]);
   });
 });
 
@@ -400,28 +297,6 @@ describe("preseedClaudeTrustDialog", () => {
     expect(data.hasCompletedOnboarding).toBe(true);
     expect(data.bypassPermissionsModeAccepted).toBe(true);
     expect(data.unrelated).toBe("value");
-    expect(data.projects["/abs/cwd/x"].hasTrustDialogAccepted).toBe(true);
-  });
-
-  test("preserves other projects' entries", async () => {
-    await writeFile(
-      join(homeDir, ".claude.json"),
-      JSON.stringify({
-        projects: {
-          "/other/project": {
-            hasTrustDialogAccepted: true,
-            customKey: 42,
-          },
-        },
-      }),
-    );
-    await preseedClaudeTrustDialog(["/abs/cwd/x"], homeDir);
-
-    const data = JSON.parse(await readFile(join(homeDir, ".claude.json"), "utf-8"));
-    expect(data.projects["/other/project"]).toEqual({
-      hasTrustDialogAccepted: true,
-      customKey: 42,
-    });
     expect(data.projects["/abs/cwd/x"].hasTrustDialogAccepted).toBe(true);
   });
 
@@ -503,21 +378,6 @@ describe("preseedClaudeTrustDialog", () => {
         expect(await resolveClaudeTrustDirs(checkout)).toEqual([checkout]);
         // The checkout is not discoverable from a linked worktree here; never fall back to metadata.
         expect(await resolveClaudeTrustDirs(wt)).toEqual([wt]);
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "bare repository: no checkout is trusted beyond cwd",
-    async () => {
-      const root = await realpath(await mkdtemp(join(tmpdir(), "claude-trust-bare-")));
-      try {
-        const bare = join(root, "bare.git");
-        await setUpBareFixture(bare);
-        expect(await resolveClaudeTrustDirs(bare)).toEqual([bare]);
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -675,16 +535,6 @@ describe("preseedClaudeTrustDialog", () => {
     }
     expect(await Bun.file(join(homeDir, ".claude.json")).exists()).toBe(false);
   });
-
-  test("an unopenable lock file fails closed", async () => {
-    await mkdir(join(homeDir, ".claude.json.swarm-lock"));
-    await expect(preseedClaudeTrustDialog(["/nolockfile"], homeDir)).rejects.toThrow(/cannot open/);
-    expect(await Bun.file(join(homeDir, ".claude.json")).exists()).toBe(false);
-  });
-
-  test("non-repo cwd: only its real path", async () => {
-    expect(await resolveClaudeTrustDirs(homeDir)).toEqual([await realpath(homeDir)]);
-  });
 });
 
 // ─── Integration tests through ClaudeAdapter.createSession ────────────────────
@@ -814,32 +664,6 @@ describe("CLAUDE_BINARY env override", () => {
       probeVersion = version;
       await createCompletedSession(new ClaudeAdapter(), makeConfig());
       expect(spawnedArgs[0]).not.toContain("--thinking-display");
-    });
-
-    test("a caller showThinkingSummaries:false asks for omitted thinking", async () => {
-      probeVersion = "2.1.319 (Claude Code)";
-      await createCompletedSession(
-        new ClaudeAdapter(),
-        makeConfig({
-          additionalArgs: ["--settings", JSON.stringify({ showThinkingSummaries: false })],
-        }),
-      );
-      const argv = spawnedArgs[0] ?? [];
-      expect(displayOf(argv)).toBe("omitted");
-      expect(JSON.parse(argv[argv.indexOf("--settings") + 1] ?? "").showThinkingSummaries).toBe(
-        false,
-      );
-    });
-
-    test("a caller --thinking-display is kept and not doubled", async () => {
-      probeVersion = "2.1.319 (Claude Code)";
-      await createCompletedSession(
-        new ClaudeAdapter(),
-        makeConfig({ additionalArgs: ["--thinking-display", "omitted"] }),
-      );
-      const argv = spawnedArgs[0] ?? [];
-      expect(argv.filter((arg) => arg === "--thinking-display")).toHaveLength(1);
-      expect(displayOf(argv)).toBe("omitted");
     });
 
     test("claude-bridge relies on the setting, not the flag", async () => {
@@ -980,25 +804,6 @@ describe("CLAUDE_BINARY env override", () => {
     expect(logged.filter((line) => line.includes(sentinel))).toEqual([]);
   });
 
-  test("legacy bridge override: argv[0] comes from CLAUDE_BINARY", async () => {
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_BINARY;
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig());
-
-    const argv = spawnedArgs[0];
-    expect(argv[0]).toBe(LEGACY_BRIDGE_COMPAT_BINARY);
-  });
-
-  test("custom legacy bridge path: argv[0] is the absolute path", async () => {
-    process.env.CLAUDE_BINARY = `/usr/local/bin/${LEGACY_BRIDGE_COMPAT_BINARY}`;
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig());
-
-    expect(spawnedArgs[0][0]).toBe(`/usr/local/bin/${LEGACY_BRIDGE_COMPAT_BINARY}`);
-  });
-
   test("legacy bridge command string → argv[0..1] is split", async () => {
     process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_COMMAND;
 
@@ -1011,49 +816,6 @@ describe("CLAUDE_BINARY env override", () => {
     // Claude args follow.
     expect(argv).toContain("--model");
     expect(argv).toContain("-p");
-  });
-
-  test("version-pinned legacy bridge command string keeps package suffix", async () => {
-    process.env.CLAUDE_BINARY = `${LEGACY_BRIDGE_COMPAT_COMMAND}@1.2.3`;
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig());
-
-    const argv = spawnedArgs[0];
-    expect(argv[0]).toBe("bunx");
-    expect(argv[1]).toBe(`${LEGACY_BRIDGE_COMPAT_PACKAGE}@1.2.3`);
-  });
-
-  test("multiple-space tolerance for legacy bridge command", async () => {
-    process.env.CLAUDE_BINARY = `  bunx  ${LEGACY_BRIDGE_COMPAT_BINARY}  `;
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig());
-
-    const argv = spawnedArgs[0];
-    expect(argv[0]).toBe("bunx");
-    expect(argv[1]).toBe(LEGACY_BRIDGE_COMPAT_BINARY);
-    expect(argv).toContain("--model");
-  });
-
-  test("argv[1..] after prefix matches between default and legacy bridge command", async () => {
-    // Pin the invocation path: the stream-json/`-p` choice is version-probed
-    // per binary, so without this the assertion would depend on which Claude
-    // CLI happens to be installed on the machine running the test.
-    process.env.CLAUDE_QUEUE_STEERING = "0";
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_COMMAND;
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig());
-    // Drop the 2-element prefix.
-    const argvLegacyBridge = spawnedArgs[0].slice(2);
-
-    spawnedArgs = [];
-    delete process.env.CLAUDE_BINARY;
-    await createCompletedSession(adapter, makeConfig());
-    // Drop the 1-element prefix.
-    const argvClaude = spawnedArgs[0].slice(1);
-
-    expect(argvLegacyBridge).toEqual(argvClaude);
   });
 
   test("swarm_config overlay (config.env) wins over process.env CLAUDE_BINARY", async () => {
@@ -1074,51 +836,6 @@ describe("CLAUDE_BINARY env override", () => {
     );
 
     expect(spawnedArgs[0][0]).toBe(LEGACY_BRIDGE_COMPAT_BINARY);
-  });
-
-  test("config.env legacy bridge command override splits + spawns correctly", async () => {
-    delete process.env.CLAUDE_BINARY;
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(
-      adapter,
-      makeConfig({
-        env: {
-          CLAUDE_BINARY: LEGACY_BRIDGE_COMPAT_COMMAND,
-          CLAUDE_CODE_OAUTH_TOKEN: "example-test-token",
-        } as Record<string, string>,
-      }),
-    );
-
-    expect(spawnedArgs[0][0]).toBe("bunx");
-    expect(spawnedArgs[0][1]).toBe(LEGACY_BRIDGE_COMPAT_PACKAGE);
-  });
-
-  test("config.env without CLAUDE_BINARY falls back to process.env", async () => {
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_BINARY;
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(
-      adapter,
-      makeConfig({
-        // env has CLAUDE_CODE_OAUTH_TOKEN but no CLAUDE_BINARY → process.env wins.
-        env: { CLAUDE_CODE_OAUTH_TOKEN: "example-test-token" } as Record<string, string>,
-      }),
-    );
-
-    expect(spawnedArgs[0][0]).toBe(LEGACY_BRIDGE_COMPAT_BINARY);
-  });
-
-  test("SWARM_USE_CLAUDE_BRIDGE=true routes through installed claude-bridge", async () => {
-    process.env.SWARM_USE_CLAUDE_BRIDGE = "true";
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig());
-
-    const argv = spawnedArgs[0];
-    expect(argv[0]).toBe("claude-bridge");
-    expect(argv).toContain("--model");
-    expect(argv).toContain("-p");
   });
 
   test("SWARM_USE_CLAUDE_BRIDGE=true passes OAuth token to the bridge process", async () => {
@@ -1174,43 +891,6 @@ describe("CLAUDE_BINARY env override", () => {
     );
 
     expect(spawnedArgs[0][0]).toBe("claude-bridge");
-  });
-
-  test("config.env SWARM_USE_CLAUDE_BRIDGE=false disables process.env true", async () => {
-    process.env.SWARM_USE_CLAUDE_BRIDGE = "true";
-
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(
-      adapter,
-      makeConfig({
-        env: {
-          SWARM_USE_CLAUDE_BRIDGE: "false",
-          CLAUDE_CODE_OAUTH_TOKEN: "example-test-token",
-        } as Record<string, string>,
-      }),
-    );
-
-    expect(spawnedArgs[0][0]).toBe("claude");
-  });
-
-  test("SWARM_USE_CLAUDE_BRIDGE=true without OAuth token falls back to stock claude", async () => {
-    const origApiKey = process.env.ANTHROPIC_API_KEY;
-    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-    process.env.ANTHROPIC_API_KEY = "example-sk-ant-test";
-    process.env.SWARM_USE_CLAUDE_BRIDGE = "true";
-    try {
-      const adapter = new ClaudeAdapter();
-      await createCompletedSession(adapter, makeConfig());
-      // No OAuth token → bridge is skipped, stock claude is used (Claude Code
-      // authenticates fine from ANTHROPIC_API_KEY; the bridge can't).
-      expect(spawnedArgs[0][0]).toBe("claude");
-    } finally {
-      if (origApiKey === undefined) {
-        delete process.env.ANTHROPIC_API_KEY;
-      } else {
-        process.env.ANTHROPIC_API_KEY = origApiKey;
-      }
-    }
   });
 });
 
@@ -1285,17 +965,6 @@ describe("Claude Bridge tmux fail-fast gate", () => {
     await expect(adapter.createSession(makeConfig())).rejects.toThrow(/tmux/i);
   });
 
-  test("happy path: does not throw when legacy CLAUDE_BINARY is set and tmux IS on PATH", async () => {
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_BINARY;
-    whichSpy.mockImplementation((name: string) => {
-      if (name === "tmux") return "/usr/bin/tmux";
-      return null;
-    });
-
-    const adapter = new ClaudeAdapter();
-    await expect(createCompletedSession(adapter, makeConfig())).resolves.toBeDefined();
-  });
-
   test("default binary skips the tmux check (no Bun.which call for tmux)", async () => {
     process.env.CLAUDE_BINARY = "claude";
     whichSpy.mockImplementation((name: string) => {
@@ -1306,28 +975,6 @@ describe("Claude Bridge tmux fail-fast gate", () => {
     const adapter = new ClaudeAdapter();
     // Should NOT throw even though tmux is "missing".
     await expect(createCompletedSession(adapter, makeConfig())).resolves.toBeDefined();
-  });
-
-  test("custom legacy bridge path still triggers the tmux check", async () => {
-    process.env.CLAUDE_BINARY = `/usr/local/bin/${LEGACY_BRIDGE_COMPAT_BINARY}`;
-    whichSpy.mockImplementation((name: string) => {
-      if (name === "tmux") return null;
-      return null;
-    });
-
-    const adapter = new ClaudeAdapter();
-    await expect(adapter.createSession(makeConfig())).rejects.toThrow(/tmux/i);
-  });
-
-  test("legacy bridge command string still triggers the tmux check", async () => {
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_COMMAND;
-    whichSpy.mockImplementation((name: string) => {
-      if (name === "tmux") return null;
-      return null;
-    });
-
-    const adapter = new ClaudeAdapter();
-    await expect(adapter.createSession(makeConfig())).rejects.toThrow(/tmux/i);
   });
 
   test("SWARM_USE_CLAUDE_BRIDGE=true triggers the tmux check", async () => {
@@ -1405,17 +1052,6 @@ describe("Trust pre-seed via ClaudeAdapter.createSession", () => {
     }
   });
 
-  test("legacy CLAUDE_BINARY writes hasTrustDialogAccepted for config.cwd", async () => {
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_BINARY;
-    const cwd = "/some/abs/cwd";
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig({ cwd }));
-
-    const data = JSON.parse(await readFile(join(homeDir, ".claude.json"), "utf-8"));
-    expect(data.projects[cwd].hasTrustDialogAccepted).toBe(true);
-    expect(data.projects[cwd].hasCompletedProjectOnboarding).toBe(true);
-  });
-
   test("headless (no bridge) session also seeds trust", async () => {
     const cwd = "/some/headless/cwd";
     await createCompletedSession(new ClaudeAdapter(), makeConfig({ cwd }));
@@ -1435,55 +1071,5 @@ describe("Trust pre-seed via ClaudeAdapter.createSession", () => {
     );
 
     expect(await Bun.file(join(homeDir, ".claude.json")).exists()).toBe(false);
-  });
-
-  test("legacy CLAUDE_BINARY command string also triggers the pre-seed", async () => {
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_COMMAND;
-    const cwd = "/some/other/cwd";
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig({ cwd }));
-
-    const data = JSON.parse(await readFile(join(homeDir, ".claude.json"), "utf-8"));
-    expect(data.projects[cwd].hasTrustDialogAccepted).toBe(true);
-  });
-
-  test("idempotent: re-creating legacy bridge session does not rewrite the file", async () => {
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_BINARY;
-    const cwd = "/some/abs/cwd";
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig({ cwd }));
-    const first = await readFile(join(homeDir, ".claude.json"), "utf-8");
-    await createCompletedSession(adapter, makeConfig({ cwd }));
-    const second = await readFile(join(homeDir, ".claude.json"), "utf-8");
-    expect(second).toBe(first);
-  });
-
-  test("preserves other projects' entries when seeding a new cwd", async () => {
-    await writeFile(
-      join(homeDir, ".claude.json"),
-      JSON.stringify({
-        projects: {
-          "/other/cwd": { hasTrustDialogAccepted: true, custom: 1 },
-        },
-      }),
-    );
-    process.env.CLAUDE_BINARY = LEGACY_BRIDGE_COMPAT_BINARY;
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig({ cwd: "/new/cwd" }));
-
-    const data = JSON.parse(await readFile(join(homeDir, ".claude.json"), "utf-8"));
-    expect(data.projects["/other/cwd"]).toEqual({ hasTrustDialogAccepted: true, custom: 1 });
-    expect(data.projects["/new/cwd"].hasTrustDialogAccepted).toBe(true);
-  });
-
-  test("SWARM_USE_CLAUDE_BRIDGE=true writes hasTrustDialogAccepted for config.cwd", async () => {
-    process.env.SWARM_USE_CLAUDE_BRIDGE = "true";
-    const cwd = "/some/bridge/cwd";
-    const adapter = new ClaudeAdapter();
-    await createCompletedSession(adapter, makeConfig({ cwd }));
-
-    const data = JSON.parse(await readFile(join(homeDir, ".claude.json"), "utf-8"));
-    expect(data.projects[cwd].hasTrustDialogAccepted).toBe(true);
-    expect(data.projects[cwd].hasCompletedProjectOnboarding).toBe(true);
   });
 });

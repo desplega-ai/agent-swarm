@@ -106,7 +106,7 @@ export function bootTransactionViolations(
   return { transactions, violations };
 }
 
-export function applyBootBaseline(
+function applyBootBaseline(
   violations: readonly (Violation & { file: string })[],
   scanned: ReadonlySet<string>,
 ): { failures: string[]; exceptions: number } {

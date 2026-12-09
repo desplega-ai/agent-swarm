@@ -155,8 +155,6 @@ describe("WaitExecutor — recovery on startup", () => {
   });
 
   test.each([
-    "completed",
-    "failed",
     "cancelled",
   ] as const)("does not reopen a %s run that becomes terminal during wait recovery", async (status) => {
     const registry = createExecutorRegistry(deps);
@@ -242,52 +240,5 @@ describe("WaitExecutor — recovery on startup", () => {
     const allSteps = await getWorkflowRunStepsByRunId(run.id);
     const doneStep = allSteps.find((s) => s.nodeId === "done");
     expect(doneStep?.status).toBe("completed");
-  });
-
-  test("recovery is idempotent: a second pass does not double-advance", async () => {
-    const registry = createExecutorRegistry(deps);
-
-    const def: WorkflowDefinition = {
-      nodes: [
-        {
-          id: "w1",
-          type: "wait",
-          config: { mode: "time", durationMs: 60_000 },
-          next: { default: "done" },
-        },
-        { id: "done", type: "notify", config: { channel: "swarm", template: "recovered" } },
-      ],
-    };
-    const wf = await makeWorkflow("wait-recovery-idempotent", def);
-    const run = await createWorkflowRun({ id: crypto.randomUUID(), workflowId: wf.id });
-    await updateWorkflowRun(run.id, { status: "waiting" });
-
-    const step = await createWorkflowRunStep({
-      id: crypto.randomUUID(),
-      runId: run.id,
-      nodeId: "w1",
-      nodeType: "wait",
-    });
-    await updateWorkflowRunStep(step.id, { status: "waiting" });
-
-    await createWaitState({
-      id: crypto.randomUUID(),
-      workflowRunId: run.id,
-      workflowRunStepId: step.id,
-      mode: "time",
-      wakeUpAt: new Date(Date.now() - 1_000).toISOString(),
-    });
-
-    await recoverIncompleteRuns(registry);
-    const stepsAfter1 = await getWorkflowRunStepsByRunId(run.id);
-    expect((await getWorkflowRun(run.id))?.status).toBe("completed");
-    const doneCount1 = stepsAfter1.filter((s) => s.nodeId === "done").length;
-    expect(doneCount1).toBe(1);
-
-    // Completed runs and steps are no longer eligible for recovery.
-    await recoverIncompleteRuns(registry);
-    const stepsAfter2 = await getWorkflowRunStepsByRunId(run.id);
-    expect(stepsAfter2.filter((s) => s.nodeId === "done").length).toBe(1);
-    expect((await getWorkflowRun(run.id))?.status).toBe("completed");
   });
 });

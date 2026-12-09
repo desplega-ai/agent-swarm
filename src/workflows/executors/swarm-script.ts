@@ -21,11 +21,11 @@ import { findInterpolationTokens } from "../../utils/template";
 import { resolveWorkflowRunPrincipal } from "../run-principal";
 import { BaseExecutor, type ExecutorInput, type ExecutorResult } from "./base";
 
-export const SWARM_SCRIPT_DEFAULT_TIMEOUT_MS = DEFAULT_SCRIPT_RESOURCES.wallClockMs;
-export const SWARM_SCRIPT_MIN_TIMEOUT_MS = MIN_SCRIPT_WALL_CLOCK_MS;
-export const SWARM_SCRIPT_MAX_TIMEOUT_MS = MAX_SCRIPT_WALL_CLOCK_MS;
+const SWARM_SCRIPT_DEFAULT_TIMEOUT_MS = DEFAULT_SCRIPT_RESOURCES.wallClockMs;
+const SWARM_SCRIPT_MIN_TIMEOUT_MS = MIN_SCRIPT_WALL_CLOCK_MS;
+const SWARM_SCRIPT_MAX_TIMEOUT_MS = MAX_SCRIPT_WALL_CLOCK_MS;
 
-export const SwarmScriptConfigSchema = z.object({
+const SwarmScriptConfigSchema = z.object({
   scriptName: z.string().min(1),
   scope: z.enum(["global", "agent"]).optional(),
   pinHash: z.string().min(1).optional(),

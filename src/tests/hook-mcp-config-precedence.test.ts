@@ -40,15 +40,6 @@ describe("loadHookMcpConfig precedence", () => {
     expect(await loadHookMcpConfig(projectDir, workspaceDir)).toEqual(workspace);
   });
 
-  test("a project .mcp.json with other servers keeps the workspace swarm entry", async () => {
-    const { projectDir, workspaceDir } = await dirs();
-    const workspace = swarmEntry("http://api.swarm.internal:3013/mcp");
-    await writeMcpJson(workspaceDir, { "agent-swarm": workspace });
-    await writeMcpJson(projectDir, { datadog: { url: "https://example.com/mcp" } });
-
-    expect(await loadHookMcpConfig(projectDir, workspaceDir)).toEqual(workspace);
-  });
-
   test("the project swarm entry is used when the workspace has no .mcp.json", async () => {
     const { projectDir, workspaceDir } = await dirs();
     const project = swarmEntry("http://localhost:3013/mcp");

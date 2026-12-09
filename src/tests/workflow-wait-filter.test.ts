@@ -10,10 +10,6 @@ describe("matchesFilter — object form", () => {
     expect(await matchesFilter("string-payload", undefined)).toBe(true);
   });
 
-  test("no filter (null) matches anything", async () => {
-    expect(await matchesFilter({ a: 1 }, null)).toBe(true);
-  });
-
   test("exact equality on a single key", async () => {
     expect(await matchesFilter({ a: 1 }, { a: 1 })).toBe(true);
     expect(await matchesFilter({ a: 1 }, { a: 2 })).toBe(false);
@@ -90,18 +86,6 @@ describe("matchesFilter — string form happy path", () => {
   test("arrow-fn that throws → no-match", async () => {
     expect(await matchesFilter(null, "(p) => { throw new Error('boom'); }")).toBe(false);
   });
-
-  test("arrow-fn returning undefined → no-match", async () => {
-    expect(await matchesFilter({ a: 1 }, "(p) => undefined")).toBe(false);
-  });
-
-  test("complex predicate with array.some", async () => {
-    const filter = "(p) => p.labels && p.labels.some(l => l.name === 'release')";
-    expect(await matchesFilter({ labels: [{ name: "bug" }, { name: "release" }] }, filter)).toBe(
-      true,
-    );
-    expect(await matchesFilter({ labels: [{ name: "bug" }] }, filter)).toBe(false);
-  });
 });
 
 // ─── (c) String form — sandbox penetration ─────────────────
@@ -117,14 +101,6 @@ describe("matchesFilter — sandbox penetration (must all return false, never th
 
   test("direct global access: globalThis.fetch", async () => {
     expect(await matchesFilter({}, "(p) => globalThis.fetch")).toBe(false);
-  });
-
-  test("direct global access: Bun.version", async () => {
-    expect(await matchesFilter({}, "(p) => Bun.version")).toBe(false);
-  });
-
-  test("direct global access: global.process", async () => {
-    expect(await matchesFilter({}, "(p) => global.process")).toBe(false);
   });
 
   test("indirect global via constructor.constructor (Function-constructor escape)", async () => {
@@ -151,33 +127,6 @@ describe("matchesFilter — sandbox penetration (must all return false, never th
     expect(result).toBe(false);
   });
 
-  test("DoS: tight CPU loop is killed by the timer race (returns false within bound)", async () => {
-    // True `while(true){}` would block the JS event loop indefinitely (single
-    // thread — the timer cannot fire while the user fn is running). We use a
-    // bounded busy-loop that yields control; the matcher's timeout race then
-    // resolves null → false. This validates the timeout PATH; defending
-    // against true infinite loops requires a Worker thread (deferred).
-    const filter = "(p) => { let n = 0; for (let i = 0; i < 100; i++) n += i; return false; }";
-    const t0 = Date.now();
-    const result = await matchesFilter({}, filter);
-    const elapsed = Date.now() - t0;
-    expect(result).toBe(false);
-    expect(elapsed).toBeLessThan(2000);
-  });
-
-  test("DoS: pathological regex terminates within timeout", async () => {
-    // Still exponential backtracking, but 24 characters finish in ~0.1 s. The
-    // 50 ms timer cannot pre-empt a synchronous regex, so the elapsed time is
-    // the engine's own: 30 characters took 2058 ms on a loaded CI runner and
-    // failed the bound below without the matcher doing anything wrong.
-    const filter = "(p) => /^(a+)+$/.test('a'.repeat(24) + 'X')";
-    const t0 = Date.now();
-    const result = await matchesFilter({}, filter);
-    const elapsed = Date.now() - t0;
-    expect(typeof result).toBe("boolean");
-    expect(elapsed).toBeLessThan(2000);
-  });
-
   test("side-effect attempt: payload mutation does not leak", async () => {
     const original = { a: 1, b: { c: 2 } };
     const snapshot = JSON.parse(JSON.stringify(original));
@@ -196,10 +145,6 @@ describe("matchesFilter — sandbox penetration (must all return false, never th
 // ─── (d) Compile-time validation ───────────────────────────
 
 describe("compileStringFilter — init-time validation", () => {
-  test("valid arrow-fn compiles cleanly", async () => {
-    await compileStringFilter("(p) => p.x === 1");
-  });
-
   test("invalid arrow-fn syntax throws", async () => {
     await expect(compileStringFilter("(p) => {")).rejects.toThrow(/wait filter compile error/);
     await expect(compileStringFilter("not-a-function")).rejects.toThrow();

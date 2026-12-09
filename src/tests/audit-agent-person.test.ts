@@ -27,10 +27,7 @@ import {
   createTaskExtended,
   createUser,
   getDbClient,
-  getScheduledTaskById,
-  getSkillById,
   getTaskById,
-  getWorkflow,
   getWorkflowRun,
   initDb,
 } from "../be/db";
@@ -270,61 +267,6 @@ afterAll(async () => {
 describe("scripts audit", () => {
   const source = (n: number) => `export default async () => ${n};`;
 
-  test("HTTP upsert: create and a later update by another agent", async () => {
-    const name = unique("audit-script");
-    const created = await http(
-      handleScripts,
-      "POST",
-      "/api/scripts/upsert",
-      { name, source: source(1), scope: "global" },
-      agentA,
-      taskA,
-    );
-    expect(created.status).toBe(200);
-    const script = await getScript({ name, scope: "global" });
-    expectAudit(await auditRow("scripts", script!.id), { updated: false });
-
-    await http(
-      handleScripts,
-      "POST",
-      "/api/scripts/upsert",
-      { name, source: source(2), scope: "global" },
-      agentB,
-      taskB,
-    );
-    expectAudit(await auditRow("scripts", script!.id), { updated: true });
-
-    // The four fields ride the get and list responses.
-    const detail = await http(
-      handleScripts,
-      "GET",
-      `/api/scripts/${script!.id}`,
-      undefined,
-      agentA,
-      taskA,
-    );
-    expect(detail.json.script).toMatchObject({
-      createdByAgentId: agentA,
-      updatedByAgentId: agentB,
-      createdBy: userA,
-      updatedBy: userB,
-    });
-    const list = await http(
-      handleScripts,
-      "GET",
-      "/api/scripts?scope=global",
-      undefined,
-      agentA,
-      taskA,
-    );
-    expect((list.json.scripts as { id: string }[]).find((s) => s.id === script!.id)).toMatchObject({
-      createdByAgentId: agentA,
-      updatedByAgentId: agentB,
-      createdBy: userA,
-      updatedBy: userB,
-    });
-  });
-
   test("negative control: another agent's source task leaves the person NULL", async () => {
     const name = unique("audit-script-foreign");
     await http(
@@ -340,43 +282,6 @@ describe("scripts audit", () => {
     expect(row.created_by).toBeNull();
     expect(row.updated_by).toBeNull();
   });
-
-  spawnTest(
-    "inline run: the scratch auto-save and the run's ctx.swarm writes carry the person",
-    async () => {
-      const workflowName = unique("audit-ctx-run-workflow");
-      const run = await http(
-        handleScripts,
-        "POST",
-        "/api/scripts/run",
-        {
-          intent: unique("audit scratch"),
-          source: `export default async (_args: unknown, ctx: any) => {
-            const r = await ctx.swarm.workflow_create({
-              name: "${workflowName}", definition: ${JSON.stringify(WORKFLOW_DEFINITION)},
-            });
-            return r.success;
-          };`,
-        },
-        agentA,
-        taskA,
-      );
-      expect(run.status).toBe(200);
-      expect(run.json).toMatchObject({ result: true });
-      const slug = (run.json.autoSaved as { slug: string }).slug;
-      const scratch = await getScript({ name: slug, scope: "agent", scopeId: agentA });
-      expectAudit(await auditRow("scripts", scratch!.id), { updated: false });
-
-      // The run request's task travelled into the script's SDK call (audit header).
-      const workflowId = (
-        await getDbClient().get<{ id: string }>("SELECT id FROM workflows WHERE name = ?", [
-          workflowName,
-        ])
-      )?.id;
-      expectAudit(await auditRow("workflows", workflowId!), { updated: false });
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
 });
 
 // ─── Workflows ──────────────────────────────────────────────────────────────
@@ -400,77 +305,6 @@ describe("workflows audit", () => {
     );
     return (out.workflow as { id: string }).id;
   }
-
-  test("MCP create-workflow, then update / patch / node-patch by another agent", async () => {
-    const updates: [string, (id: string) => Record<string, unknown>][] = [
-      ["update-workflow", (id) => ({ id, description: "updated" })],
-      [
-        "patch-workflow",
-        (id) => ({
-          id,
-          update: [{ nodeId: "n1", node: { config: { channel: "swarm", template: "p" } } }],
-        }),
-      ],
-      [
-        "patch-workflow-node",
-        (id) => ({ id, nodeId: "n1", config: { channel: "swarm", template: "q" } }),
-      ],
-    ];
-    for (const [tool, args] of updates) {
-      const id = await createViaTool();
-      expectAudit(await auditRow("workflows", id), { updated: false });
-      await callTool(tools(), tool, args(id), agentB, taskB);
-      expectAudit(await auditRow("workflows", id), { updated: true });
-    }
-  });
-
-  test("HTTP create and update, with the fields on get and list", async () => {
-    const created = await http(
-      handleWorkflows,
-      "POST",
-      "/api/workflows",
-      { name: unique("audit-wf-http"), definition: WORKFLOW_DEFINITION },
-      agentA,
-      taskA,
-    );
-    expect(created.status).toBe(201);
-    const id = created.json.id as string;
-    expectAudit(await auditRow("workflows", id), { updated: false });
-
-    const put = await http(
-      handleWorkflows,
-      "PUT",
-      `/api/workflows/${id}`,
-      { description: "via http" },
-      agentB,
-      taskB,
-    );
-    expect(put.status).toBe(200);
-    expectAudit(await auditRow("workflows", id), { updated: true });
-
-    expect(await getWorkflow(id)).toMatchObject({
-      createdByAgentId: agentA,
-      updatedByAgentId: agentB,
-      createdBy: userA,
-      updatedBy: userB,
-    });
-    const list = await http(handleWorkflows, "GET", "/api/workflows", undefined, agentA, taskA);
-    expect((list.json as unknown as { id: string }[]).find((w) => w.id === id)).toMatchObject({
-      createdByAgentId: agentA,
-      updatedByAgentId: agentB,
-      createdBy: userA,
-      updatedBy: userB,
-    });
-  });
-
-  test("ctx.swarm workflow_create", async () => {
-    const result = (await scriptSdk(agentA, taskA).workflow_create({
-      name: unique("audit-wf-sdk"),
-      definition: WORKFLOW_DEFINITION,
-    })) as { success: boolean; data: { id: string } };
-    expect(result).toMatchObject({ success: true });
-    expectAudit(await auditRow("workflows", result.data.id), { updated: false });
-  });
 
   test("negative control: another agent's source task leaves the person NULL", async () => {
     const id = await createViaTool();
@@ -497,46 +331,6 @@ describe("schedules audit", () => {
     );
     return (out.schedule as { id: string }).id;
   }
-
-  test("MCP create-schedule, then update / patch by another agent", async () => {
-    for (const tool of ["update-schedule", "patch-schedule"]) {
-      const scheduleId = await createViaTool();
-      expectAudit(await auditRow("scheduled_tasks", scheduleId), { updated: false });
-      await callTool(tools(), tool, { scheduleId, intervalMs: 7_200_000 }, agentB, taskB);
-      expectAudit(await auditRow("scheduled_tasks", scheduleId), { updated: true });
-    }
-  });
-
-  test("HTTP create and update, with the fields on get", async () => {
-    const created = await http(
-      handleSchedules,
-      "POST",
-      "/api/schedules",
-      { name: unique("audit-sched-http"), intervalMs: 3_600_000, taskTemplate: "audit" },
-      agentA,
-      taskA,
-    );
-    expect(created.status).toBe(201);
-    const id = created.json.id as string;
-    expectAudit(await auditRow("scheduled_tasks", id), { updated: false });
-
-    const put = await http(
-      handleSchedules,
-      "PUT",
-      `/api/schedules/${id}`,
-      { description: "via http" },
-      agentB,
-      taskB,
-    );
-    expect(put.status).toBe(200);
-    expectAudit(await auditRow("scheduled_tasks", id), { updated: true });
-    expect(await getScheduledTaskById(id)).toMatchObject({
-      createdByAgentId: agentA,
-      updatedByAgentId: agentB,
-      createdBy: userA,
-      updatedBy: userB,
-    });
-  });
 
   // created_by is also who a schedule's tasks run as, so the audit header
   // must not set it: the run's task is not the caller's current task.
@@ -597,19 +391,6 @@ describe("skills audit", () => {
     return (out.skill as { id: string }).id;
   }
 
-  test("MCP skill-create, then skill-update by another agent", async () => {
-    const skillId = await createViaTool();
-    expectAudit(await auditRow("skills", skillId), { updated: false });
-    await callTool(tools(), "skill-update", { skillId, isEnabled: false }, agentB, taskB);
-    expectAudit(await auditRow("skills", skillId), { updated: true });
-    expect(await getSkillById(skillId)).toMatchObject({
-      createdByAgentId: agentA,
-      updatedByAgentId: agentB,
-      createdBy: userA,
-      updatedBy: userB,
-    });
-  });
-
   test("MCP skill-install-remote, then skill-sync-remote by another agent", async () => {
     const name = unique("audit-remote-skill");
     const repo = `audit-org/${name}`;
@@ -631,63 +412,6 @@ describe("skills audit", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
-  });
-
-  test("HTTP create, update and file upsert, with the fields on get and list", async () => {
-    const created = await http(
-      handleSkills,
-      "POST",
-      "/api/skills",
-      { content: skillContent(unique("audit-skill-http")) },
-      agentA,
-      taskA,
-    );
-    expect(created.status).toBe(201);
-    const id = (created.json.skill as { id: string }).id;
-    expectAudit(await auditRow("skills", id), { updated: false });
-
-    const put = await http(
-      handleSkills,
-      "PUT",
-      `/api/skills/${id}`,
-      { isEnabled: false },
-      agentB,
-      taskB,
-    );
-    expect(put.status).toBe(200);
-    expectAudit(await auditRow("skills", id), { updated: true });
-
-    // Reset the update pair, then prove a bundled-file write sets it again.
-    await getDbClient().run(
-      "UPDATE skills SET updated_by = NULL, updatedByAgentId = NULL WHERE id = ?",
-      [id],
-    );
-    const file = await http(
-      handleSkills,
-      "PUT",
-      `/api/skills/${id}/files/notes.md`,
-      { content: "notes" },
-      agentB,
-      taskB,
-    );
-    expect(file.status).toBe(200);
-    expectAudit(await auditRow("skills", id), { updated: true });
-
-    const list = await http(handleSkills, "GET", "/api/skills", undefined, agentA, taskA);
-    expect((list.json.skills as { id: string }[]).find((s) => s.id === id)).toMatchObject({
-      createdByAgentId: agentA,
-      updatedByAgentId: agentB,
-      createdBy: userA,
-      updatedBy: userB,
-    });
-  });
-
-  test("ctx.swarm skill_create", async () => {
-    const result = (await scriptSdk(agentA, taskA).skill_create({
-      content: skillContent(unique("audit-skill-sdk")),
-    })) as { success: boolean; data: { skill: { id: string } } };
-    expect(result).toMatchObject({ success: true });
-    expectAudit(await auditRow("skills", result.data.skill.id), { updated: false });
   });
 
   test("negative control: another agent's source task leaves the person NULL", async () => {

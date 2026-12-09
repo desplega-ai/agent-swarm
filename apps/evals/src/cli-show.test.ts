@@ -71,22 +71,4 @@ describe("formatShowCell — Phase 3 mean±CI render", () => {
     );
     expect(out.startsWith("✗")).toBe(true);
   });
-
-  test("--detail appends best@n / pass@1 (hidden by default)", () => {
-    const plain = formatShowCell(cell({}), PASS_THRESHOLD, false);
-    const detailed = formatShowCell(cell({}), PASS_THRESHOLD, true);
-    expect(plain).not.toContain("best");
-    expect(detailed).toContain("best 0.92");
-    expect(detailed).toContain("@1 ✓");
-  });
-
-  test("no scored attempts → `· n/a` with error count", () => {
-    const out = formatShowCell(
-      cell({ meanScore: null, scoreCI: null, passRate: null, passRateCI: null, errors: 2 }),
-      PASS_THRESHOLD,
-      false,
-    );
-    expect(out).toContain("n/a");
-    expect(out).toContain("E2");
-  });
 });

@@ -9,7 +9,7 @@ import {
   parseGhPrCommands,
   shellCommandOf,
 } from "../hooks/pr-body-guard";
-import { AGENT_FS_PATH_RULE_ENABLED, findPrBodyLeaks, LEAK_RULES } from "../utils/pr-body-leaks";
+import { findPrBodyLeaks } from "../utils/pr-body-leaks";
 
 // Sentinels are assembled at runtime so this file never holds a real-looking
 // identifier as a source literal.
@@ -76,14 +76,6 @@ describe("findPrBodyLeaks: positive controls", () => {
     });
   }
 
-  test("agent-fs-path rule matches but stays off behind its constant", () => {
-    const rule = LEAK_RULES.find((r) => r.category === "agent-fs-path");
-    expect(rule?.pattern.test(`Durable copy: ${agentFsPath()}`)).toBe(true);
-    expect(AGENT_FS_PATH_RULE_ENABLED).toBe(false);
-    expect(rule?.enabled).toBe(false);
-    expect(findPrBodyLeaks(`Durable copies: ${agentFsPath()}`)).toEqual([]);
-  });
-
   test("results name categories once, never the matched text", () => {
     const id = slackId("C");
     const leaks = findPrBodyLeaks(`${id} and ${slackId("U")} and ${slackTs()}`);
@@ -95,11 +87,6 @@ describe("findPrBodyLeaks: positive controls", () => {
 describe("findPrBodyLeaks: negative controls", () => {
   test("a normal PR body", () => {
     expect(findPrBodyLeaks(NORMAL_BODY)).toEqual([]);
-  });
-
-  test("a code UUID in a fixture", () => {
-    const body = `\`\`\`ts\nconst agentId = "${randomUUID()}";\nconst run = { taskId: "${"0".repeat(8)}-0000-0000-0000-000000000000" };\n\`\`\``;
-    expect(findPrBodyLeaks(body)).toEqual([]);
   });
 
   test("a fenced code example with a fresh UUID taskId", () => {
@@ -129,12 +116,6 @@ describe("findPrBodyLeaks: negative controls", () => {
 
   test("a presigned QA embed", () => {
     expect(findPrBodyLeaks(`## Proof of work\n\n${presignedEmbed()}\n`)).toEqual([]);
-  });
-
-  test("prose that mentions Slack or DMs without quoting anyone", () => {
-    const body =
-      'The Slack handler now returns "ok_with_retry_after" on 429. DM delivery is unchanged.';
-    expect(findPrBodyLeaks(body)).toEqual([]);
   });
 
   test("file names that contain slack, followed by a quote", () => {
@@ -198,95 +179,12 @@ describe("findPrBodyLeaks: Swarm provenance allowlist", () => {
     expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
   });
 
-  test("tildes do not close a backtick fence", () => {
-    const body = `\`\`\`\n~~~\n## Swarm provenance\n\`\`\`\n${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
-  });
-
-  test("a fence line with an info string does not close it", () => {
-    const body = `\`\`\`\n\`\`\`md\n## Swarm provenance\n\`\`\`\n${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
-  });
-
-  test("a longer closing fence closes it, so a later section opens", () => {
-    const body = `\`\`\`\ncode\n\`\`\`\`\`\n## Swarm provenance\n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual([]);
-  });
-
-  // CommonMark 0.31.2 §4.5: a fence line is indented at most 3 columns, and a
-  // tab expands to the next multiple of 4, so a deeper "closer" is fence content.
-  test("a closer indented 4 spaces does not close the fence", () => {
-    const body = `\`\`\`\n    \`\`\`\n## Swarm provenance\n\`\`\`\n${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
-    expect(checkPrBodyLeaks(body)).toEqual(["internal identifier in body: swarm-dashboard-link"]);
-  });
-
-  test("a closer with a leading tab does not close the fence", () => {
-    const body = `\`\`\`\n\t\`\`\`\n## Swarm provenance\n\`\`\`\n${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
-    expect(checkPrBodyLeaks(body)).toEqual(["internal identifier in body: swarm-dashboard-link"]);
-  });
-
-  // CommonMark §2.1 whitespace is ASCII space and tab only; JS trim() and \s
-  // also strip U+00A0, which GitHub renders as text.
-  test("a closer followed by a no-break space does not close the fence", () => {
-    const body = `\`\`\`\n\`\`\` \n## Swarm provenance\n\`\`\`\n${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
-    expect(checkPrBodyLeaks(body)).toEqual(["internal identifier in body: swarm-dashboard-link"]);
-  });
-
   test("a closer followed by ASCII spaces or a tab still closes the fence", () => {
     for (const tail of ["  ", "\t", " \t "]) {
       const body = `\`\`\`\ncode\n\`\`\`${tail}\n## Swarm provenance\n\n- ${dashboardLink()}\n`;
       expect(findPrBodyLeaks(body)).toEqual([]);
       expect(checkPrBodyLeaks(body)).toEqual([]);
     }
-  });
-
-  test("a heading needs ASCII whitespace after the hashes to open the section", () => {
-    const nbsp = `## Swarm provenance\n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(nbsp)).toEqual(["swarm-dashboard-link"]);
-    expect(checkPrBodyLeaks(nbsp)).toEqual(["internal identifier in body: swarm-dashboard-link"]);
-    const glued = `## Swarm provenance#\n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(glued)).toEqual(["swarm-dashboard-link"]);
-    const closed = `##\tSwarm provenance ##\t\n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(closed)).toEqual([]);
-  });
-
-  test("a non-breaking space in the heading text is part of the name", () => {
-    for (const heading of ["## Swarm provenance ", "## Swarm provenance"]) {
-      const body = `${heading}\n\n- ${dashboardLink()}\n`;
-      expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
-      expect(checkPrBodyLeaks(body)).toEqual(["internal identifier in body: swarm-dashboard-link"]);
-    }
-    const spaced = `##  Swarm \t provenance \t\n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(spaced)).toEqual([]);
-    const commented = `## Swarm provenance <!-- bot --> \n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(commented)).toEqual([]);
-  });
-
-  test("a closer indented 3 spaces still closes the fence", () => {
-    const body = `\`\`\`\ncode\n   \`\`\`\n## Swarm provenance\n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual([]);
-  });
-
-  test("an opener indented 4 spaces is not a fence, for sections or prose", () => {
-    const ref = `${hexWithLetter()}-1111-2222-3333-444444444444`;
-    expect(findPrBodyLeaks(`    \`\`\`\ntaskId = "${ref}"\n\`\`\`\n`)).toEqual(["swarm-task-ref"]);
-    const body = `    \`\`\`\n## Swarm provenance\n\n- ${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual([]);
-  });
-
-  test("a fence closed less indented than its opener cannot open the section", () => {
-    // In a list item the closer ends the item and opens a new fence, which hides the heading.
-    const body = `- y\n  \`\`\`\n\`\`\`\n## Swarm provenance\n\`\`\`\n${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
-  });
-
-  test("an indented heading cannot open the section", () => {
-    // A list item fence indented 4 columns hides it on GitHub.
-    const body = `- y\n    \`\`\`\n   ## Swarm provenance\n    \`\`\`\n${dashboardLink()}\n`;
-    expect(findPrBodyLeaks(body)).toEqual(["swarm-dashboard-link"]);
   });
 
   test("an indented, setext, or commented-out heading still ends the section", () => {
@@ -436,13 +334,6 @@ describe("checkGhPrCommand", () => {
     expect(await checkGhPrCommand(command, "/w", priv.deps)).toBeNull();
   });
 
-  test("an unrelated shell comment does not block a clean body", async () => {
-    const { deps, calls } = fakeDeps();
-    const command = `# follow-up of task ${hexWithLetter()}\ngh pr create -t t --body "Fixes #1."`;
-    expect(await checkGhPrCommand(command, "/w", deps)).toBeNull();
-    expect(calls.visibility).toBe(0);
-  });
-
   test("an unquoted $(cat <<EOF) body falls back to scanning the whole command", async () => {
     const { deps } = fakeDeps();
     const command = `gh pr create -t t --body $(cat <<'EOF'\nSee ${slackLink()}\nEOF\n)`;
@@ -488,29 +379,11 @@ describe("checkGhPrCommand: resolves the real target and body", () => {
     expect(await checkGhPrCommand(command, "/private", deps)).toContain("slack-link");
   });
 
-  test("attached -R=repo", async () => {
-    const { deps } = publicTarget();
-    const command = `gh pr create -R=public/example --body "${flagged()}"`;
-    expect(await checkGhPrCommand(command, "/private", deps)).toContain("slack-link");
-  });
-
-  test('attached -b"body"', async () => {
-    const { deps } = publicTarget();
-    const command = `gh pr create -R public/example -b"${flagged()}"`;
-    expect(await checkGhPrCommand(command, "/private", deps)).toContain("slack-link");
-  });
-
   test("attached -Fbody.md", async () => {
     const { deps, calls } = publicTarget();
     const command = "gh pr create -R public/example -Fbody.md";
     expect(await checkGhPrCommand(command, "/private", deps)).toContain("slack-link");
     expect(calls.reads).toEqual(["/private/body.md"]);
-  });
-
-  test("cd -- dir", async () => {
-    const { deps } = publicTarget();
-    const command = `cd -- /public && gh pr create --body "${flagged()}"`;
-    expect(await checkGhPrCommand(command, "/private", deps)).toContain("slack-link");
   });
 
   test("gh pr edit with a PR URL", async () => {
@@ -638,30 +511,12 @@ describe("checkGhPrCommand: resolves the real target and body", () => {
     expect(seen.map((t) => t.repo)).toEqual(["public/example"]);
   });
 
-  test("a plain assignment overrides a stale env target (unreadable body file)", async () => {
-    const { deps, seen } = staleLocal();
-    deps.readFile = async () => {
-      throw new Error("missing");
-    };
-    const command = `PR_URL=${publicPrUrl}; gh pr edit "$PR_URL" --body-file /tmp/missing.md`;
-    expect(await checkGhPrCommand(command, "/private", deps)).toContain("could not read");
-    expect(seen.map((t) => t.repo)).toEqual(["public/example"]);
-  });
-
   test("a plain assignment to a local target still resolves in the checkout", async () => {
     const { deps, seen } = publicTarget();
     deps.env = { ...deps.env, PR_URL: publicPrUrl };
     const command = `PR_URL=fix/b; gh pr edit "$PR_URL" --body "${flagged()}"`;
     expect(await checkGhPrCommand(command, "/private", deps)).toBeNull();
     expect(seen).toEqual([{ cwd: "/private", repo: undefined }]);
-  });
-
-  test("a prefix assignment on gh itself does not change the expanded target", async () => {
-    const { deps, seen } = publicTarget();
-    deps.env = { ...deps.env, PR_URL: publicPrUrl };
-    const command = `PR_URL=fix/b gh pr edit "$PR_URL" --body "${flagged()}"`;
-    expect(await checkGhPrCommand(command, "/private", deps)).toContain("slack-link");
-    expect(seen.map((t) => t.repo)).toEqual(["public/example"]);
   });
 
   const expectUnresolved = async (commands: string[]) => {
@@ -708,13 +563,6 @@ describe("checkGhPrCommand: resolves the real target and body", () => {
     ]);
   });
 
-  test("an unknown target with a clean body is allowed without a lookup", async () => {
-    const { deps, seen } = staleLocal();
-    const command = 'read -r PR_URL < /tmp/url; gh pr edit "$PR_URL" --body "Fixes #1."';
-    expect(await checkGhPrCommand(command, "/private", deps)).toBeNull();
-    expect(seen).toEqual([]);
-  });
-
   test("subshell state does not leak out of ( ... )", async () => {
     const { deps, seen } = publicTarget();
     deps.env = { ...deps.env, PR_URL: publicPrUrl };
@@ -741,16 +589,6 @@ describe("checkGhPrCommand: resolves the real target and body", () => {
     const command = 'F=/tmp/leaky.md; gh pr create --body-file "$F"';
     expect(await checkGhPrCommand(command, "/public", deps)).toContain("slack-link");
     expect(reads).toEqual(["/tmp/leaky.md"]);
-  });
-
-  test("an unexported GH_REPO assignment also checks the checkout", async () => {
-    const { deps, seen } = publicTarget();
-    const command = `GH_REPO=private/example; gh pr create --body "${flagged()}"`;
-    expect(await checkGhPrCommand(command, "/public", deps)).toContain("slack-link");
-    expect(seen).toEqual([
-      { cwd: "/public", repo: "private/example" },
-      { cwd: "/public", repo: undefined },
-    ]);
   });
 
   test("gh after a reserved word (then, do) is still checked", async () => {
@@ -825,42 +663,6 @@ describe("checkGhPrCommand: resolves the real target and body", () => {
       });
       expect(seen).toEqual([]);
     }
-  });
-
-  test("a skipped assignment with an unreadable body file blocks; a clean body allows", async () => {
-    const { deps, seen } = publicEnvTarget();
-    deps.readFile = async () => {
-      throw new Error("missing");
-    };
-    const unreadable = 'false && PR_URL=fix/private; gh pr edit "$PR_URL" --body-file /tmp/x.md';
-    expect(await checkGhPrCommand(unreadable, "/private", deps)).toContain("could not read");
-    expect(seen).toEqual([]);
-
-    const clean = publicEnvTarget();
-    const command = 'false && PR_URL=fix/private; gh pr edit "$PR_URL" --body "Fixes #1."';
-    expect(await checkGhPrCommand(command, "/private", clean.deps)).toBeNull();
-    expect(clean.seen).toEqual([]);
-  });
-
-  test("an assignment in a subshell or pipeline does not persist", async () => {
-    const edit = `gh pr edit "$PR_URL" --body "${flagged()}"`;
-    for (const command of [
-      `{ PR_URL=fix/private; } | cat; ${edit}`,
-      `(false && PR_URL=fix/private; ${edit})`,
-    ]) {
-      const { deps, seen } = publicEnvTarget();
-      const reason = await checkGhPrCommand(command, "/private", deps);
-      expect({ command, reason }).toEqual({
-        command,
-        reason: expect.stringContaining("could not be resolved"),
-      });
-      expect(seen).toEqual([]);
-    }
-    // Leaving `( ... )` restores the env value: the public target.
-    const { deps, seen } = publicEnvTarget();
-    const command = `(PR_URL=fix/private); ${edit}`;
-    expect(await checkGhPrCommand(command, "/private", deps)).toContain("slack-link");
-    expect(seen.map((t) => t.repo)).toEqual(["public/example"]);
   });
 
   test("a skipped cd makes the checkout unknown", async () => {

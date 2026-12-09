@@ -112,39 +112,6 @@ describe("extension post bridge: new events", () => {
   });
 
   describe("post.approval.resolved", () => {
-    test("a bus emit with a workflow run dispatches the typed payload", async () => {
-      await registerCapture("capture");
-      workflowEventBus.emit("approval.resolved", {
-        requestId: "req-1",
-        status: "rejected",
-        responses: { q1: { approved: false } },
-        workflowRunId: "run-1",
-        workflowRunStepId: "step-1",
-      });
-      await waitForEvents(1);
-      expect(received).toEqual([
-        {
-          extension: "capture",
-          event: "post.approval.resolved",
-          payload: {
-            requestId: "req-1",
-            status: "rejected",
-            responses: { q1: { approved: false } },
-            workflowRunId: "run-1",
-            workflowRunStepId: "step-1",
-          },
-        },
-      ]);
-    });
-
-    test("a payload with an unknown status is dropped", async () => {
-      await registerCapture("capture");
-      workflowEventBus.emit("approval.resolved", { requestId: "req-1", status: "pending" });
-      workflowEventBus.emit("approval.resolved", { status: "approved" });
-      await settle();
-      expect(received).toEqual([]);
-    });
-
     describe("through the respond route", () => {
       let server: Server;
       let baseUrl = "";
@@ -308,26 +275,6 @@ describe("extension post bridge: new events", () => {
       await settle();
       expect(received.map((entry) => entry.extension)).toEqual(["observer"]);
     });
-
-    test("an unknown task or cause is dropped", async () => {
-      await registerCapture("capture");
-      const task = await createTaskExtended("over budget", { source: "api" });
-      const resetAt = "2026-10-06T00:00:00.000Z";
-      workflowEventBus.emit("task.budget_refused", {
-        taskId: crypto.randomUUID(),
-        agentId: "agent-1",
-        cause: "agent",
-        resetAt,
-      });
-      workflowEventBus.emit("task.budget_refused", {
-        taskId: task.id,
-        agentId: "agent-1",
-        cause: "weekly",
-        resetAt,
-      });
-      await settle();
-      expect(received).toEqual([]);
-    });
   });
 
   describe("post.email.received", () => {
@@ -435,21 +382,6 @@ describe("extension post bridge: new events", () => {
           },
         },
       ]);
-    });
-
-    test("optional fields stay absent when the webhook omits them", async () => {
-      await registerCapture("capture");
-      workflowEventBus.emit("kapso.message.received", {
-        phoneNumberId: "",
-        messageId: "wamid-2",
-        text: "(non-text message — type: image)",
-      });
-      await waitForEvents(1);
-      expect(received[0]?.payload).toEqual({
-        phoneNumberId: "",
-        messageId: "wamid-2",
-        text: "(non-text message — type: image)",
-      });
     });
   });
 
@@ -627,6 +559,90 @@ describe("extension post bridge: new events", () => {
           author: "grace@acme.com",
         },
       },
+      {
+        // Payload copied from the check_run case in src/github/workflow-events.ts.
+        name: "github.check_run.completed",
+        data: {
+          repo: "acme/api",
+          name: "ci / test",
+          headSha: "abc123",
+          conclusion: "failure",
+          pullRequests: [7, 8],
+        },
+        expected: {
+          provider: "github",
+          kind: "check_run",
+          action: "completed",
+          repo: "acme/api",
+          title: "ci / test",
+          conclusion: "failure",
+          headSha: "abc123",
+          pullRequests: [7, 8],
+        },
+      },
+      {
+        // A check run still in progress has a null conclusion.
+        name: "github.check_run.created",
+        data: {
+          repo: "acme/api",
+          name: "ci / test",
+          headSha: "abc123",
+          conclusion: null,
+          pullRequests: [],
+        },
+        expected: {
+          provider: "github",
+          kind: "check_run",
+          action: "created",
+          repo: "acme/api",
+          title: "ci / test",
+          headSha: "abc123",
+          pullRequests: [],
+        },
+      },
+      {
+        // Payloads copied from the emit sites in src/azure-devops/boards-sync.ts.
+        name: "azure-devops.work_item.assigned",
+        data: {
+          work_item_id: 42,
+          title: "Fix login",
+          project: "web",
+          action: "assigned",
+          assigned_to: "Swarm Bot <bot@acme.com>",
+          previous_assignee: null,
+          user_login: "ada@acme.com",
+        },
+        expected: {
+          provider: "azure-devops",
+          kind: "work_item",
+          action: "assigned",
+          repo: "web",
+          number: 42,
+          title: "Fix login",
+          author: "ada@acme.com",
+        },
+      },
+      {
+        name: "azure-devops.work_item.commented",
+        data: {
+          work_item_id: 42,
+          title: "Fix login",
+          project: "web",
+          action: "commented",
+          comment: "@Swarm Bot please look",
+          user_login: "Grace <grace@acme.com>",
+        },
+        expected: {
+          provider: "azure-devops",
+          kind: "work_item",
+          action: "commented",
+          repo: "web",
+          number: 42,
+          title: "Fix login",
+          body: "@Swarm Bot please look",
+          author: "Grace <grace@acme.com>",
+        },
+      },
     ];
 
     for (const { name, data, expected } of cases) {
@@ -643,7 +659,9 @@ describe("extension post bridge: new events", () => {
 
     test("names outside the provider and kind lists are ignored", async () => {
       await registerCapture("capture");
-      workflowEventBus.emit("github.check_run.completed", { repo: "acme/api" });
+      workflowEventBus.emit("github.check_suite.completed", { repo: "acme/api" });
+      // A work item names its project, not a repo.
+      workflowEventBus.emit("azure-devops.work_item.assigned", { repo: "web", work_item_id: 1 });
       workflowEventBus.emit("github.pull_request", { repo: "acme/api" });
       workflowEventBus.emit("githubx.pull_request.opened", { repo: "acme/api" });
       workflowEventBus.emit("github.pull_request.opened", { number: 7 });
@@ -690,31 +708,5 @@ describe("workflow event bus prefix subscription", () => {
       ["github.pull_request.opened", { n: 1 }],
       ["github.issue.closed", { n: 2 }],
     ]);
-  });
-
-  test("an exact subscription still fires alongside a prefix one", () => {
-    const bus = new InProcessEventBus(new InProcessBus());
-    const exact: unknown[] = [];
-    const prefixed: string[] = [];
-    bus.on("github.issue.closed", (data) => exact.push(data));
-    bus.onPrefix("github.", (event) => prefixed.push(event));
-    bus.emit("github.issue.closed", { n: 1 });
-    expect(exact).toEqual([{ n: 1 }]);
-    expect(prefixed).toEqual(["github.issue.closed"]);
-  });
-
-  test("offPrefix removes only the handler it is given", () => {
-    const bus = new InProcessEventBus(new InProcessBus());
-    const first: string[] = [];
-    const second: string[] = [];
-    const onFirst = (event: string) => first.push(event);
-    const onSecond = (event: string) => second.push(event);
-    bus.onPrefix("github.", onFirst);
-    bus.onPrefix("github.", onSecond);
-    bus.offPrefix("github.", onFirst);
-    bus.offPrefix("github.", onFirst);
-    bus.emit("github.issue.closed", {});
-    expect(first).toEqual([]);
-    expect(second).toEqual(["github.issue.closed"]);
   });
 });

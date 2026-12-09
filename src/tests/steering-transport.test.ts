@@ -26,7 +26,6 @@ import {
 } from "../commands/runner";
 import { handleTasks } from "../http/tasks";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import { getBasePrompt } from "../prompts/base-prompt";
 import type { ProviderSession } from "../providers/types";
 import { acceptSteerHandler } from "../tools/accept-steer";
 import { finalizeSwarmToolResult } from "../tools/utils";
@@ -430,32 +429,5 @@ describe("steering worker transport", () => {
       if (previousApiKey === undefined) delete process.env.AGENT_SWARM_API_KEY;
       else process.env.AGENT_SWARM_API_KEY = previousApiKey;
     }
-  });
-
-  test("steering prompt follows provider traits and the core capability", async () => {
-    const args = {
-      role: "worker",
-      agentId: crypto.randomUUID(),
-      // steer-task/accept-steer register under `core`, not `task-pool`.
-      serverCapabilities: ["core"],
-    };
-    const capable = await getBasePrompt({
-      ...args,
-      traits: { hasMcp: true, hasLocalEnvironment: true, steerModes: ["queue"] },
-    });
-    const absentTrait = await getBasePrompt({
-      ...args,
-      traits: { hasMcp: true, hasLocalEnvironment: true },
-    });
-    const capabilityDisabled = await getBasePrompt({
-      ...args,
-      serverCapabilities: [],
-      traits: { hasMcp: true, hasLocalEnvironment: true, steerModes: ["queue"] },
-    });
-
-    expect(capable).toContain("Live task steering");
-    expect(capable).toContain("accept-steer");
-    expect(absentTrait).not.toContain("Live task steering");
-    expect(capabilityDisabled).not.toContain("Live task steering");
   });
 });

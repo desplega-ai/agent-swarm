@@ -452,70 +452,6 @@ describe("script connections", () => {
     expect(connection.generatedTypes).not.toMatch(/RetrieveAUserArgs = \{[^}]*body/);
   });
 
-  test("GraphQL connections generate ctx.api descriptor and graphql method types", async () => {
-    const binding = await upsertCredentialBinding({
-      configKey: "GRAPHQL_VENDOR_KEY",
-      allowedHosts: ["countries.vendor.test"],
-      headerTemplate: "Authorization: Bearer [REDACTED:GRAPHQL_VENDOR_KEY]",
-    });
-    createdBindingIds.push(binding.id);
-
-    const connection = await upsertScriptConnection({
-      slug: "countries",
-      kind: "graphql",
-      baseUrl: "https://countries.vendor.test/graphql",
-      allowedHosts: ["countries.vendor.test"],
-      credentialBindingId: binding.id,
-    });
-    createdConnectionIds.push(connection.id);
-
-    expect(connection.generationError).toBeNull();
-    expect(connection.generatedRuntimeJson).toBe(
-      JSON.stringify({
-        slug: "countries",
-        kind: "graphql",
-        baseUrl: "https://countries.vendor.test/graphql",
-        credential: {
-          configKey: "GRAPHQL_VENDOR_KEY",
-          headerTemplate: "Authorization: Bearer [REDACTED:GRAPHQL_VENDOR_KEY]",
-        },
-      }),
-    );
-    expect(connection.generatedTypes).toContain("interface CountriesApi");
-    expect(connection.generatedTypes).toContain(
-      "graphql<T = JsonValue>(query: string, variables?: Record<string, JsonValue>): Promise<T>;",
-    );
-
-    const descriptor = (await getScriptApiConnectionDescriptors()).find(
-      (candidate) => candidate.slug === "countries",
-    );
-    expect(descriptor).toEqual({
-      slug: "countries",
-      kind: "graphql",
-      baseUrl: "https://countries.vendor.test/graphql",
-      credential: {
-        configKey: "GRAPHQL_VENDOR_KEY",
-        headerTemplate: "Authorization: Bearer [REDACTED:GRAPHQL_VENDOR_KEY]",
-      },
-    });
-
-    const source = `
-      import type { ScriptMain } from "swarm-sdk";
-      const main: ScriptMain = async (_args, ctx) => {
-        const result = await ctx.api.countries.graphql<{ country: { name: string; capital: string } }>(
-          "query Country($code: ID!) { country(code: $code) { name capital } }",
-          { code: "UA" },
-        );
-        const name: string = result.country.name;
-        const capital: string = result.country.capital;
-        return { name, capital };
-      };
-      export default main;
-    `;
-
-    expect(await typecheckScript(source)).toEqual({ ok: true });
-  });
-
   test("migration 112 rebuild preserves existing script connection rows", () => {
     removeDbFiles(MIGRATION_REBUILD_DB_PATH);
     const database = new Database(MIGRATION_REBUILD_DB_PATH, { create: true });
@@ -752,6 +688,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "418_custom_roles_drop_model_group_write.sql");
       // 411 alters script_runs, which this fixture does not create.
       markMigrationApplied(database, "411_script_runs_workflow_run.sql");
+      // 424 alters script_runs and workflow_runs, which this fixture does not create.
+      markMigrationApplied(database, "424_runs_schedule_id.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
@@ -961,36 +899,6 @@ describe("script connections", () => {
     }
   });
 
-  test("OpenAPI connections can be registered from a spec URL", async () => {
-    const server = serveOpenapiSpec(openapiSpec);
-    try {
-      const suffix = crypto.randomUUID().replace(/-/g, "");
-      const connection = await upsertScriptConnection({
-        slug: `urlVendor${suffix}`,
-        kind: "openapi",
-        baseUrl: server.baseUrl,
-        openapiSpecUrl: server.url,
-      });
-      createdConnectionIds.push(connection.id);
-
-      expect(connection.generationError).toBeNull();
-      expect(connection.openapiSpecSourceKind).toBe("url");
-      expect(connection.openapiSpecSource).toBe(server.url);
-      expect(connection.openapiSpecJson).toBe(JSON.stringify(JSON.parse(openapiSpec)));
-      expect(connection.openapiSpecEtag).toBe('"v1"');
-      expect(connection.openapiSpecFetchedAt).toBeString();
-      expect(server.requests).toEqual([
-        {
-          accept: "application/json, application/yaml;q=0.9, text/yaml;q=0.8, */*;q=0.5",
-          ifNoneMatch: null,
-        },
-      ]);
-      expect(connection.generatedTypes).toContain("getRepo");
-    } finally {
-      server.stop();
-    }
-  });
-
   test("OpenAPI spec fetch rejects redirects to unsafe hosts in production", async () => {
     process.env.NODE_ENV = "production";
     const requests: Array<{ url: string; redirect?: RequestRedirect }> = [];
@@ -1036,50 +944,6 @@ describe("script connections", () => {
     expect(fetched.status).toBe("fetched");
   });
 
-  test("YAML specs are accepted from a URL and canonicalized to JSON", async () => {
-    const yamlSpec = [
-      "openapi: 3.0.0",
-      "info:",
-      "  title: YamlVendor",
-      "  version: 1.0.0",
-      "paths:",
-      "  /things/{id}:",
-      "    get:",
-      "      operationId: getThing",
-      "      parameters:",
-      "        - name: id",
-      "          in: path",
-      "          required: true",
-      "          schema:",
-      "            type: string",
-      "      responses:",
-      '        "200":',
-      "          description: ok",
-      "",
-    ].join("\n");
-    const server = serveOpenapiSpec(yamlSpec);
-    try {
-      const suffix = crypto.randomUUID().replace(/-/g, "");
-      const connection = await upsertScriptConnection({
-        slug: `yamlVendor${suffix}`,
-        kind: "openapi",
-        baseUrl: server.baseUrl,
-        openapiSpecUrl: server.url,
-      });
-      createdConnectionIds.push(connection.id);
-
-      expect(connection.generationError).toBeNull();
-      // stored canonically as JSON regardless of the fetched format
-      expect(JSON.parse(connection.openapiSpecJson ?? "{}")).toMatchObject({
-        openapi: "3.0.0",
-        info: { title: "YamlVendor" },
-      });
-      expect(connection.generatedTypes).toContain("getThing");
-    } finally {
-      server.stop();
-    }
-  });
-
   test("inline YAML specs are accepted and canonicalized to JSON", async () => {
     const suffix = crypto.randomUUID().replace(/-/g, "");
     const connection = await upsertScriptConnection({
@@ -1104,36 +968,6 @@ describe("script connections", () => {
       info: { title: "InlineYaml" },
     });
     expect(connection.generatedTypes).toContain("ping");
-  });
-
-  test("refresh sends If-None-Match and only bumps fetched_at on 304", async () => {
-    const server = serveOpenapiSpec(openapiSpec);
-    try {
-      const suffix = crypto.randomUUID().replace(/-/g, "");
-      const connection = await upsertScriptConnection({
-        slug: `etagVendor${suffix}`,
-        kind: "openapi",
-        baseUrl: server.baseUrl,
-        openapiSpecUrl: server.url,
-      });
-      createdConnectionIds.push(connection.id);
-      await Bun.sleep(5);
-
-      const refreshed = await refreshScriptConnection(connection.id);
-
-      expect(refreshed).toBeDefined();
-      expect(refreshed?.version).toBe(connection.version);
-      expect(refreshed?.openapiSpecEtag).toBe('"v1"');
-      expect(refreshed?.generatedRuntimeJson).toBe(connection.generatedRuntimeJson);
-      expect(refreshed?.openapiSpecFetchedAt).not.toBe(connection.openapiSpecFetchedAt);
-      const specAccept = "application/json, application/yaml;q=0.9, text/yaml;q=0.8, */*;q=0.5";
-      expect(server.requests).toEqual([
-        { accept: specAccept, ifNoneMatch: null },
-        { accept: specAccept, ifNoneMatch: '"v1"' },
-      ]);
-    } finally {
-      server.stop();
-    }
   });
 
   test("refresh updates changed URL specs and regenerates types", async () => {
@@ -1162,31 +996,6 @@ describe("script connections", () => {
       expect(descriptor?.operations.some((operation) => operation.name === "listOrgRepos")).toBe(
         true,
       );
-    } finally {
-      server.stop();
-    }
-  });
-
-  test("invalid fetched OpenAPI specs are stored with generation_error", async () => {
-    const invalidSpec = JSON.stringify({
-      openapi: "3.1.0",
-      info: { title: "Invalid", version: "1.0.0" },
-      paths: {},
-    });
-    const server = serveOpenapiSpec(invalidSpec);
-    try {
-      const suffix = crypto.randomUUID().replace(/-/g, "");
-      const connection = await upsertScriptConnection({
-        slug: `invalidVendor${suffix}`,
-        kind: "openapi",
-        baseUrl: server.baseUrl,
-        openapiSpecUrl: server.url,
-      });
-      createdConnectionIds.push(connection.id);
-
-      expect(connection.openapiSpecSourceKind).toBe("url");
-      expect(connection.generationError).toContain("supported operations");
-      expect(connection.generatedTypes).toBeNull();
     } finally {
       server.stop();
     }

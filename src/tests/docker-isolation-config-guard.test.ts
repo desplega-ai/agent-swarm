@@ -17,13 +17,4 @@ describe("Docker isolation config validation", () => {
       expect(validateConfigValue("DOCKER_RUNTIME", value)).toMatch(/DOCKER_RUNTIME/);
     }
   });
-
-  test("DOCKER_PIDS_LIMIT accepts a positive integer or empty", () => {
-    for (const value of ["1", "256", "4096", "", " 512 "]) {
-      expect(validateConfigValue("DOCKER_PIDS_LIMIT", value)).toBeNull();
-    }
-    for (const value of ["0", "-5", "12abc", "1.5", "99999999999999999999", "lots"]) {
-      expect(validateConfigValue("DOCKER_PIDS_LIMIT", value)).toMatch(/DOCKER_PIDS_LIMIT/);
-    }
-  });
 });

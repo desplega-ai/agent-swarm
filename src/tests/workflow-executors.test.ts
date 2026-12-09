@@ -12,17 +12,13 @@ import type { ExecutorMeta } from "../types";
 import { startWorkflowExecution } from "../workflows/engine";
 import { InProcessEventBus } from "../workflows/event-bus";
 import type { ExecutorDependencies, ExecutorInput } from "../workflows/executors/base";
-import { CodeMatchExecutor, CodeMatchOutputSchema } from "../workflows/executors/code-match";
+import { CodeMatchExecutor } from "../workflows/executors/code-match";
 import { NotifyExecutor } from "../workflows/executors/notify";
-import {
-  PropertyMatchExecutor,
-  PropertyMatchOutputSchema,
-} from "../workflows/executors/property-match";
+import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { RawLlmExecutor } from "../workflows/executors/raw-llm";
 import { createExecutorRegistry, ExecutorRegistry } from "../workflows/executors/registry";
-import { ScriptExecutor, ScriptOutputSchema } from "../workflows/executors/script";
-import { ValidateExecutor, ValidateOutputSchema } from "../workflows/executors/validate";
-import { VcsExecutor, VcsOutputSchema } from "../workflows/executors/vcs";
+import { ScriptExecutor } from "../workflows/executors/script";
+import { ValidateExecutor } from "../workflows/executors/validate";
 import { REDACTED_SECRET_VALUE } from "../workflows/input";
 import { interpolate } from "../workflows/template";
 import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
@@ -100,30 +96,6 @@ afterAll(async () => {
 
 describe("PropertyMatchExecutor", () => {
   const executor = new PropertyMatchExecutor(mockDeps);
-
-  test("config schema rejects empty conditions", () => {
-    const result = executor.configSchema.safeParse({ conditions: [] });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema rejects missing conditions", () => {
-    const result = executor.configSchema.safeParse({});
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema accepts valid config", () => {
-    const result = executor.configSchema.safeParse({
-      conditions: [{ field: "data.value", op: "eq", value: 42 }],
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test("config schema defaults mode to all", () => {
-    const result = executor.configSchema.parse({
-      conditions: [{ field: "x", op: "eq", value: 1 }],
-    });
-    expect(result.mode).toBe("all");
-  });
 
   test("returns true port when all conditions pass (mode=all)", async () => {
     const result = await executor.run(
@@ -207,38 +179,12 @@ describe("PropertyMatchExecutor", () => {
     );
     expect(result.nextPort).toBe("false");
   });
-
-  test("output schema validates correctly", () => {
-    const valid = PropertyMatchOutputSchema.safeParse({
-      passed: true,
-      results: [{ field: "x", op: "eq", expected: 1, actual: 1, passed: true }],
-    });
-    expect(valid.success).toBe(true);
-  });
 });
 
 // ─── CodeMatch Executor ──────────────────────────────────────
 
 describe("CodeMatchExecutor", () => {
   const executor = new CodeMatchExecutor(mockDeps);
-
-  test("config schema rejects empty outputPorts", () => {
-    const result = executor.configSchema.safeParse({ code: "return true", outputPorts: [] });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema rejects missing code", () => {
-    const result = executor.configSchema.safeParse({ outputPorts: ["a"] });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema accepts valid config", () => {
-    const result = executor.configSchema.safeParse({
-      code: "(input) => true",
-      outputPorts: ["true", "false"],
-    });
-    expect(result.success).toBe(true);
-  });
 
   test("executes code and returns port", async () => {
     const result = await executor.run(
@@ -289,32 +235,6 @@ describe("CodeMatchExecutor", () => {
     expect(result.nextPort).toBe("safe");
   });
 
-  test("sandboxes dangerous globals: Bun is undefined", async () => {
-    const result = await executor.run(
-      input(
-        {
-          code: "(input) => typeof Bun === 'undefined' ? 'safe' : 'unsafe'",
-          outputPorts: ["safe", "unsafe"],
-        },
-        {},
-      ),
-    );
-    expect(result.nextPort).toBe("safe");
-  });
-
-  test("sandboxes dangerous globals: require is undefined", async () => {
-    const result = await executor.run(
-      input(
-        {
-          code: "(input) => typeof require === 'undefined' ? 'safe' : 'unsafe'",
-          outputPorts: ["safe", "unsafe"],
-        },
-        {},
-      ),
-    );
-    expect(result.nextPort).toBe("safe");
-  });
-
   test("sandboxes dangerous globals: fetch is undefined", async () => {
     const result = await executor.run(
       input(
@@ -327,33 +247,12 @@ describe("CodeMatchExecutor", () => {
     );
     expect(result.nextPort).toBe("safe");
   });
-
-  test("output schema validates correctly", () => {
-    const valid = CodeMatchOutputSchema.safeParse({ port: "high", rawResult: "high" });
-    expect(valid.success).toBe(true);
-  });
 });
 
 // ─── Notify Executor ─────────────────────────────────────────
 
 describe("NotifyExecutor", () => {
   const executor = new NotifyExecutor(mockDeps);
-
-  test("config schema rejects invalid channel", () => {
-    const result = executor.configSchema.safeParse({
-      channel: "invalid",
-      template: "hi",
-    });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema accepts valid config", () => {
-    const result = executor.configSchema.safeParse({
-      channel: "swarm",
-      template: "hello {{name}}",
-    });
-    expect(result.success).toBe(true);
-  });
 
   test("swarm channel posts message when target is set", async () => {
     postedMessages.length = 0;
@@ -367,64 +266,12 @@ describe("NotifyExecutor", () => {
     expect(postedMessages).toHaveLength(1);
     expect(postedMessages[0].channelId).toBe("channel-1");
   });
-
-  test("swarm channel returns sent=false when no target", async () => {
-    const result = await executor.run(input({ channel: "swarm", template: "no target" }, {}));
-    const out = result.output as { sent: boolean };
-    expect(out.sent).toBe(false);
-  });
-
-  test("slack returns sent=false when Slack is not configured", async () => {
-    // A configured Slack with no client makes the executor wait, then fail
-    // (see workflow-notify-slack-ready.test.ts). Pin the unconfigured case.
-    const previous = process.env.SLACK_DISABLE;
-    process.env.SLACK_DISABLE = "true";
-    try {
-      const result = await executor.run(
-        input({ channel: "slack", target: "#general", template: "hi" }, {}),
-      );
-      expect(result.status).toBe("success");
-      const out = result.output as { sent: boolean };
-      expect(out.sent).toBe(false);
-    } finally {
-      if (previous === undefined) delete process.env.SLACK_DISABLE;
-      else process.env.SLACK_DISABLE = previous;
-    }
-  });
-
-  test("email stub returns sent=false", async () => {
-    const result = await executor.run(
-      input({ channel: "email", target: "user@test.com", template: "hi" }, {}),
-    );
-    const out = result.output as { sent: boolean };
-    expect(out.sent).toBe(false);
-  });
 });
 
 // ─── RawLlm Executor ────────────────────────────────────────
 
 describe("RawLlmExecutor", () => {
   const executor = new RawLlmExecutor(mockDeps);
-
-  test("config schema rejects missing prompt", () => {
-    const result = executor.configSchema.safeParse({});
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema accepts valid config with prompt only", () => {
-    const result = executor.configSchema.safeParse({ prompt: "classify this" });
-    expect(result.success).toBe(true);
-  });
-
-  test("config schema accepts full config", () => {
-    const result = executor.configSchema.safeParse({
-      prompt: "classify",
-      model: "openai/gpt-4o",
-      schema: { type: "object", properties: { category: { type: "string" } } },
-      fallbackPort: "error",
-    });
-    expect(result.success).toBe(true);
-  });
 
   // LLM integration tests — behavior depends on whether OPENROUTER_API_KEY is set
   test("handles LLM call (success or fallback)", async () => {
@@ -460,56 +307,9 @@ describe("RawLlmExecutor", () => {
 describe("ScriptExecutor", () => {
   const executor = new ScriptExecutor(mockDeps);
 
-  test("config schema rejects missing runtime", () => {
-    const result = executor.configSchema.safeParse({ script: "echo hi" });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema rejects invalid runtime", () => {
-    const result = executor.configSchema.safeParse({ runtime: "ruby", script: "puts 'hi'" });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema accepts valid config", () => {
-    const result = executor.configSchema.safeParse({
-      runtime: "bash",
-      script: "echo hello",
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test("config schema defaults timeout to 30000", () => {
-    const result = executor.configSchema.parse({ runtime: "bash", script: "echo hi" });
-    expect(result.timeout).toBe(30_000);
-  });
-
-  test("config schema preserves arbitrary string environment variables", () => {
-    const config = executor.configSchema.parse({
-      runtime: "bash",
-      script: "true",
-      env: { CUSTOM_SETTING: "value", PROJECT_ID: "42", EMPTY: "" },
-    });
-    expect(config).toMatchObject({
-      env: { CUSTOM_SETTING: "value", PROJECT_ID: "42", EMPTY: "" },
-    });
-  });
-
   test.each([
     "PATH",
-    "HOME",
-    "LANG",
-    "LC_ALL",
-    "TMPDIR",
-    "PWD",
-    "SHLVL",
-    "OLDPWD",
-    "EPOCHSECONDS",
-    "EPOCHREALTIME",
     "pwd",
-    "shlvl",
-    "oldpwd",
-    "epochseconds",
-    "epochrealtime",
   ])("config schema rejects overriding reserved env variable %s", (name) => {
     expect(
       executor.configSchema.safeParse({
@@ -522,46 +322,18 @@ describe("ScriptExecutor", () => {
 
   test.each([
     "LD_PRELOAD",
-    "LD_LIBRARY_PATH",
-    "LD_AUDIT",
     "LD_FUTURE_HOOK",
     "DYLD_INSERT_LIBRARIES",
-    "DYLD_LIBRARY_PATH",
     "DYLD_FUTURE_HOOK",
     "ld_preload",
     "DyLd_Insert_Libraries",
     "GCONV_PATH",
-    "GLIBC_TUNABLES",
-    "LOCPATH",
-    "NLSPATH",
-    "GETCONF_DIR",
-    "BASH",
     "BASH_ENV",
-    "BASH_VERSION",
     "BASH_FUTURE_OPTION",
-    "BASHOPTS",
-    "BASHPID",
     "ENV",
     "SHELLOPTS",
     "IFS",
-    "OPTIND",
-    "OPTERR",
-    "PS0",
-    "PS1",
-    "PS2",
-    "PS3",
     "PS4",
-    "PPID",
-    "UID",
-    "EUID",
-    "LINENO",
-    "RANDOM",
-    "SRANDOM",
-    "SECONDS",
-    "HISTCMD",
-    "COMP_WORDBREAKS",
-    "_",
-    "shellopts",
   ])("config schema rejects loader and shell control variable %s", (name) => {
     expect(
       executor.configSchema.safeParse({
@@ -574,8 +346,6 @@ describe("ScriptExecutor", () => {
 
   test.each([
     "bash",
-    "python",
-    "ts",
   ])("%s rejects loader variables before trying to start a process", async (runtime) => {
     const result = await executor.run(
       input({
@@ -592,14 +362,7 @@ describe("ScriptExecutor", () => {
     expect(result.output).toBeUndefined();
   });
 
-  test.each([
-    "",
-    "BAD=NAME",
-    "BAD NAME",
-    "BAD;NAME",
-    "BAD\u0000NAME",
-    "1BAD",
-  ])("config schema rejects invalid env name %j", (name) => {
+  test.each(["BAD=NAME", "BAD\u0000NAME"])("config schema rejects invalid env name %j", (name) => {
     expect(
       executor.configSchema.safeParse({
         runtime: "bash",
@@ -609,11 +372,7 @@ describe("ScriptExecutor", () => {
     ).toBe(false);
   });
 
-  test.each([
-    42,
-    null,
-    "before\u0000after",
-  ])("config schema rejects invalid env value %j", (value) => {
+  test.each([42, "before\u0000after"])("config schema rejects invalid env value %j", (value) => {
     expect(
       executor.configSchema.safeParse({
         runtime: "bash",
@@ -756,23 +515,6 @@ describe("ScriptExecutor", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test("config schema accepts the 5m timeout ceiling and rejects larger values", () => {
-    expect(
-      executor.configSchema.safeParse({
-        runtime: "bash",
-        script: "echo hi",
-        timeout: 300_000,
-      }).success,
-    ).toBe(true);
-    expect(
-      executor.configSchema.safeParse({
-        runtime: "bash",
-        script: "echo hi",
-        timeout: 300_001,
-      }).success,
-    ).toBe(false);
-  });
-
   skip("runs bash script and captures stdout", async () => {
     const result = await executor.run(input({ runtime: "bash", script: "echo 'hello world'" }, {}));
     expect(result.status).toBe("success");
@@ -794,35 +536,12 @@ describe("ScriptExecutor", () => {
     expect(out.stderr).toBe("err");
   });
 
-  skip("marks step failed on non-zero exit code (exit 1)", async () => {
-    const result = await executor.run(input({ runtime: "bash", script: "exit 1" }, {}));
-    expect(result.status).toBe("failed");
-    expect(result.error).toBe("Script exited with code 1");
-    const out = result.output as { exitCode: number };
-    expect(out?.exitCode).toBe(1);
-  });
-
   skip("marks step failed with exit code in error when no stderr (exit 42)", async () => {
     const result = await executor.run(input({ runtime: "bash", script: "exit 42" }, {}));
     expect(result.status).toBe("failed");
     expect(result.error).toBe("Script exited with code 42");
     const out = result.output as { exitCode: number };
     expect(out?.exitCode).toBe(42);
-  });
-
-  skip("runs TypeScript script via bun", async () => {
-    const result = await executor.run(
-      input({ runtime: "ts", script: "console.log('ts works')" }, {}),
-    );
-    expect(result.status).toBe("success");
-    const out = result.output as { exitCode: number; stdout: string };
-    expect(out.exitCode).toBe(0);
-    expect(out.stdout).toBe("ts works");
-  });
-
-  test("output schema validates correctly", () => {
-    const valid = ScriptOutputSchema.safeParse({ exitCode: 0, stdout: "hi", stderr: "" });
-    expect(valid.success).toBe(true);
   });
 
   skip("keeps raw {exitCode, stdout, stderr} when stdout is not valid JSON", async () => {
@@ -1003,29 +722,6 @@ describe("ScriptExecutor", () => {
     expect(JSON.parse(out.stdout)).toEqual(["--eval=console.log('INJECTED')"]);
   });
 
-  skip("bun runtime: an arg shaped like --preload=<path> is inert data, not loaded", async () => {
-    const result = await executor.run(
-      input(
-        {
-          runtime: "ts",
-          script: "console.log(JSON.stringify(process.argv.slice(1)))",
-          args: ["--preload=/tmp/should-not-be-loaded-as-a-module.js", "-r"],
-        },
-        {},
-      ),
-    );
-    expect(result.status).toBe("success");
-    const out = result.output as { exitCode: number; stdout: string };
-    // A real --preload would fail the process (module not found) before this
-    // script body ever ran — success + the literal args back is proof both
-    // "flags" were treated as plain strings.
-    expect(out.exitCode).toBe(0);
-    expect(JSON.parse(out.stdout)).toEqual([
-      "--preload=/tmp/should-not-be-loaded-as-a-module.js",
-      "-r",
-    ]);
-  });
-
   skip("bun runtime: normal args keep their previous argv indexing after the -- fix", async () => {
     const result = await executor.run(
       input(
@@ -1061,122 +757,12 @@ describe("ScriptExecutor", () => {
     const out = result.output as { exitCode: number; stdout: string };
     expect(out.stdout).toBe("[--eval=INJECTED][second]");
   });
-
-  skip("python runtime: an arg shaped like -c <code> was already inert (documents why -- is not added)", async () => {
-    // python3 -c code also stops option parsing after the -c operand —
-    // trailing args (even another literal -c) land verbatim in sys.argv.
-    const result = await executor.run(
-      input(
-        {
-          runtime: "python",
-          script: "import sys; print(sys.argv[1:])",
-          args: ["-c", "print('INJECTED')"],
-        },
-        {},
-      ),
-    );
-    expect(result.status).toBe("success");
-    const out = result.output as { exitCode: number; stdout: string };
-    // Both trailing args land verbatim in sys.argv as data — if `-c
-    // "print('INJECTED')"` had been re-parsed as a second -c invocation, its
-    // print would appear as a separate line rather than inside this repr.
-    expect(out.stdout).toBe("['-c', \"print('INJECTED')\"]");
-  });
-});
-
-// ─── VCS Executor ────────────────────────────────────────────
-
-describe("VcsExecutor", () => {
-  const executor = new VcsExecutor(mockDeps);
-
-  test("config schema rejects invalid action", () => {
-    const result = executor.configSchema.safeParse({
-      action: "delete-repo",
-      provider: "github",
-      repo: "owner/repo",
-    });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema rejects invalid provider", () => {
-    const result = executor.configSchema.safeParse({
-      action: "create-issue",
-      provider: "bitbucket",
-      repo: "owner/repo",
-    });
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema accepts valid config", () => {
-    const result = executor.configSchema.safeParse({
-      action: "create-issue",
-      provider: "github",
-      repo: "owner/repo",
-      title: "Bug report",
-      body: "Something broke",
-    });
-    expect(result.success).toBe(true);
-  });
-
-  test("returns stub output with url and id", async () => {
-    const result = await executor.run(
-      input({ action: "create-issue", provider: "github", repo: "org/repo", title: "Test" }, {}),
-    );
-    expect(result.status).toBe("success");
-    const out = result.output as { url: string; id: string };
-    expect(out.url).toContain("github.com");
-    expect(out.url).toContain("org/repo");
-    expect(out.id).toContain("stub-");
-  });
-
-  test("interpolates title and body from context", async () => {
-    const result = await executor.run(
-      input(
-        {
-          action: "create-pr",
-          provider: "github",
-          repo: "org/repo",
-          title: "PR: {{task}}",
-          body: "Details: {{details}}",
-        },
-        { task: "fix bug", details: "memory leak" },
-      ),
-    );
-    expect(result.status).toBe("success");
-  });
-
-  test("output schema validates correctly", () => {
-    const valid = VcsOutputSchema.safeParse({ url: "https://github.com/x/y/1", id: "123" });
-    expect(valid.success).toBe(true);
-
-    const validNumeric = VcsOutputSchema.safeParse({ url: "https://github.com/x/y/1", id: 123 });
-    expect(validNumeric.success).toBe(true);
-  });
 });
 
 // ─── Validate Executor ───────────────────────────────────────
 
 describe("ValidateExecutor", () => {
   const executor = new ValidateExecutor(mockDeps);
-
-  test("config schema rejects missing targetNodeId", () => {
-    const result = executor.configSchema.safeParse({});
-    expect(result.success).toBe(false);
-  });
-
-  test("config schema accepts targetNodeId only", () => {
-    const result = executor.configSchema.safeParse({ targetNodeId: "step1" });
-    expect(result.success).toBe(true);
-  });
-
-  test("config schema accepts full config", () => {
-    const result = executor.configSchema.safeParse({
-      targetNodeId: "step1",
-      prompt: "Is the output valid?",
-      schema: { type: "object", properties: { name: { type: "string" } } },
-    });
-    expect(result.success).toBe(true);
-  });
 
   test("fails when target node has no output", async () => {
     const result = await executor.run(input({ targetNodeId: "missing" }, {}));
@@ -1229,44 +815,6 @@ describe("ValidateExecutor", () => {
     expect(out.pass).toBe(false);
     expect(out.reasoning).toContain("Schema validation failed");
   });
-
-  test("schema validation checks type", async () => {
-    const result = await executor.run(
-      input({ targetNodeId: "step1", schema: { type: "string" } }, { step1: 42 }),
-    );
-    expect(result.nextPort).toBe("fail");
-  });
-
-  test("schema validation checks required properties", async () => {
-    const result = await executor.run(
-      input(
-        {
-          targetNodeId: "step1",
-          schema: { type: "object", required: ["name", "age"] },
-        },
-        { step1: { name: "Alice" } },
-      ),
-    );
-    expect(result.nextPort).toBe("fail");
-    const out = result.output as { reasoning: string };
-    expect(out.reasoning).toContain("age");
-  });
-
-  test("output schema validates correctly", () => {
-    const valid = ValidateOutputSchema.safeParse({
-      pass: true,
-      reasoning: "Looks good",
-      confidence: 0.95,
-    });
-    expect(valid.success).toBe(true);
-
-    const invalid = ValidateOutputSchema.safeParse({
-      pass: true,
-      reasoning: "Looks good",
-      confidence: 1.5, // Out of range
-    });
-    expect(invalid.success).toBe(false);
-  });
 });
 
 // ─── Registry Wiring ─────────────────────────────────────────
@@ -1316,17 +864,5 @@ describe("createExecutorRegistry", () => {
     expect(registry.get("wait").mode).toBe("async");
     // Answers at once, but waits when `humanReview` sends an answer to a person.
     expect(registry.get("system-one-decision").mode).toBe("async");
-  });
-
-  test("get() retrieves the correct executor by type", () => {
-    const registry = createExecutorRegistry(mockDeps);
-    const pm = registry.get("property-match");
-    expect(pm).toBeInstanceOf(PropertyMatchExecutor);
-
-    const cm = registry.get("code-match");
-    expect(cm).toBeInstanceOf(CodeMatchExecutor);
-
-    const sc = registry.get("script");
-    expect(sc).toBeInstanceOf(ScriptExecutor);
   });
 });

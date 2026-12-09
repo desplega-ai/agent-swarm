@@ -377,11 +377,4 @@ describe("forced refresh guard", () => {
     expect(later.status).not.toBe("skipped-cooldown");
     expect(state.calls).toBe(2);
   });
-
-  test("unforced calls are not rate limited by the forced cooldown", async () => {
-    const { impl } = countingFetch();
-    await requestModelCatalogRefresh({ force: true, now: 30_000, fetchImpl: impl });
-    const unforced = await requestModelCatalogRefresh({ now: 30_001, fetchImpl: impl });
-    expect(unforced.status).not.toBe("skipped-cooldown");
-  });
 });

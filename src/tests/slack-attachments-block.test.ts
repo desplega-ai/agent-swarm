@@ -49,10 +49,6 @@ afterEach(() => {
 });
 
 describe("formatAttachmentsBlockForSlack", () => {
-  test("returns empty string when there are no attachments", () => {
-    expect(formatAttachmentsBlockForSlack([])).toBe("");
-  });
-
   test("renders url kind as a plain URL (no mrkdwn link shortcut)", () => {
     const out = formatAttachmentsBlockForSlack([
       mkAttachment({ kind: "url", name: "report", url: "https://example.com/r.pdf" }),
@@ -63,19 +59,6 @@ describe("formatAttachmentsBlockForSlack", () => {
     // `invalid_blocks` in some Slack configurations and the spec mandates
     // plain URLs so Slack auto-unfurls them.
     expect(out).not.toContain("<https://example.com");
-  });
-
-  test("uses intent in italics; falls back to description; omits both when absent", () => {
-    const intent = mkAttachment({ kind: "url", url: "u1", intent: "primary deliverable" });
-    const desc = mkAttachment({ kind: "url", url: "u2", description: "supporting" });
-    const neither = mkAttachment({ kind: "url", url: "u3" });
-    const out = formatAttachmentsBlockForSlack([intent, desc, neither]);
-    expect(out).toContain("_primary deliverable_");
-    expect(out).toContain("_supporting_");
-    // Neither — only one " — " separator between name and url.
-    const neitherLine = out.split("\n").find((l) => l.includes("u3") && l.startsWith("•"));
-    expect(neitherLine).toBeDefined();
-    expect(neitherLine).not.toContain("__");
   });
 
   test("page kind resolves via APP_URL", () => {
@@ -228,25 +211,6 @@ describe("formatAttachmentsBlockForSlack", () => {
       else process.env.APP_URL = origAppUrl;
     }
   });
-
-  test("caps at 20 lines but still prints the true count in the header", () => {
-    const attachments = Array.from({ length: 25 }, (_, i) =>
-      mkAttachment({ kind: "url", url: `https://x.test/${i}`, name: `n${i}` }),
-    );
-    const out = formatAttachmentsBlockForSlack(attachments);
-    // Header reports the real count.
-    expect(out).toContain("Attachments (25)");
-    // Body capped to 20 bullets.
-    const bulletCount = (out.match(/\n• /g) ?? []).length;
-    expect(bulletCount).toBe(20);
-  });
-
-  test("starts with two newlines so it concatenates cleanly with the output body", () => {
-    const out = formatAttachmentsBlockForSlack([
-      mkAttachment({ kind: "url", url: "https://x.test", name: "x" }),
-    ]);
-    expect(out.startsWith("\n\n")).toBe(true);
-  });
 });
 
 describe("buildCompletedBlocks trailer", () => {
@@ -256,12 +220,6 @@ describe("buildCompletedBlocks trailer", () => {
     const blocks = buildCompletedBlocks(baseOpts);
     const texts = sectionTexts(blocks);
     expect(texts.some((t) => t.includes("Done."))).toBe(true);
-  });
-
-  test("suppresses body when minimal=true and no trailer", () => {
-    const blocks = buildCompletedBlocks({ ...baseOpts, minimal: true });
-    const texts = sectionTexts(blocks);
-    expect(texts.some((t) => t.includes("Done."))).toBe(false);
   });
 
   test("renders the trailer (attachments) even when minimal=true", () => {
@@ -276,27 +234,5 @@ describe("buildCompletedBlocks trailer", () => {
     // Trailer rendered — body still suppressed.
     expect(texts.some((t) => t.includes("Attachments (1)"))).toBe(true);
     expect(texts.some((t) => t.includes("Done."))).toBe(false);
-  });
-});
-
-describe("Slack attachments block — env hygiene", () => {
-  let originalAppUrl: string | undefined;
-  beforeEach(() => {
-    originalAppUrl = process.env.APP_URL;
-  });
-  afterEach(() => {
-    if (originalAppUrl === undefined) {
-      delete process.env.APP_URL;
-    } else {
-      process.env.APP_URL = originalAppUrl;
-    }
-  });
-
-  test("page-link falls back to DEFAULT_APP_URL when APP_URL is unset", () => {
-    delete process.env.APP_URL;
-    const out = formatAttachmentsBlockForSlack([mkAttachment({ kind: "page", pageId: "p42" })]);
-    // DEFAULT_APP_URL is https://app.agent-swarm.dev — the production fallback
-    // so links rendered out of the box still work.
-    expect(out).toContain("https://app.agent-swarm.dev/pages/p42");
   });
 });

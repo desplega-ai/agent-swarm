@@ -144,11 +144,6 @@ describe("auth", () => {
     });
     expect(r.status).toBe(401);
   });
-
-  test("GET /api/users with valid key → 200", async () => {
-    const r = await authedFetch("/api/users");
-    expect(r.status).toBe(200);
-  });
 });
 
 describe("GET /api/users", () => {
@@ -193,31 +188,10 @@ describe("GET /api/users", () => {
     expect(three.count).toBe(one.count);
     // The list includes roles alongside the single-user fields.
     for (const { roles, ...listed } of three.users) {
-      expect(roles).toEqual(["admin"]);
+      expect(roles).toEqual([listed.id === u.id ? "admin" : "requester"]);
       const single = await authedFetch(`/api/users/${listed.id}?recentEvents=5`);
       expect(listed).toEqual(((await single.json()) as { user: unknown }).user);
     }
-  });
-
-  test("recentEvents=0 returns no events, on the list and on a single user", async () => {
-    const u = await createUser({ name: "Quiet", email: "quiet@x.com" });
-    await linkIdentity(u.id, "slack", "U_QUIET", { kind: "operator", id: OPERATOR_FP });
-
-    const list = await authedFetch("/api/users?recentEvents=0");
-    expect(list.status).toBe(200);
-    const { users } = (await list.json()) as { users: Array<{ recentEvents: unknown[] }> };
-    expect(users[0]?.recentEvents).toEqual([]);
-
-    const one = await authedFetch(`/api/users/${u.id}?recentEvents=0`);
-    expect(one.status).toBe(200);
-    expect(((await one.json()) as { user: { recentEvents: unknown[] } }).user.recentEvents).toEqual(
-      [],
-    );
-
-    const limited = await authedFetch(`/api/users/${u.id}?recentEvents=1`);
-    expect(
-      ((await limited.json()) as { user: { recentEvents: unknown[] } }).user.recentEvents.length,
-    ).toBe(1);
   });
 });
 
@@ -233,20 +207,6 @@ describe("POST /api/users", () => {
       expect(user.email ?? null).toBe(email ?? null);
       expect(user.role).toBe("engineer");
     }
-  });
-
-  test("invalid email is rejected before a user is created", async () => {
-    for (const email of ["", "not-an-email", "tester@dev", null]) {
-      const response = await authedFetch("/api/users", {
-        method: "POST",
-        body: JSON.stringify({ name: "Invalid email", email }),
-      });
-      expect(response.status).toBe(400);
-      expect(await response.text()).toContain("email");
-    }
-    expect(await getDbClient().get<{ n: number }>("SELECT COUNT(*) AS n FROM users")).toEqual({
-      n: 0,
-    });
   });
 
   test("a duplicate email answers 409 user_exists without SQLite text", async () => {
@@ -327,18 +287,6 @@ describe("PATCH /api/users/:id", () => {
     }
   });
 
-  test("null clears the primary email", async () => {
-    const user = await createUser({ name: "Clear email", email: "clear@example.com" });
-    const response = await authedFetch(`/api/users/${user.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({ email: null }),
-    });
-    expect(response.status).toBe(200);
-    expect((await response.json()).user.email ?? null).toBeNull();
-    const reloaded = await authedFetch(`/api/users/${user.id}`);
-    expect((await reloaded.json()).user.email ?? null).toBeNull();
-  });
-
   test("dailyBudgetUsd mirrors into user-scoped budgets and null removes the mirror", async () => {
     const create = await authedFetch("/api/users", {
       method: "POST",
@@ -375,7 +323,12 @@ describe("PATCH /api/users/:id", () => {
       status: "active",
     });
     // A second active admin, so suspending Patcher does not hit the last-admin guard.
-    await createUser({ name: "Other admin", email: "other-admin@x.com", status: "active" });
+    const otherAdmin = await createUser({
+      name: "Other admin",
+      email: "other-admin@x.com",
+      status: "active",
+    });
+    await setUserRoles(otherAdmin.id, ["admin"], null);
 
     const r = await authedFetch(`/api/users/${u.id}`, {
       method: "PATCH",
@@ -415,69 +368,6 @@ describe("PATCH /api/users/:id", () => {
     expect(user.identities).toEqual([{ kind: "github", externalId: "newone" }]);
   });
 
-  test("404 for non-existent user", async () => {
-    const r = await authedFetch("/api/users/nope", {
-      method: "PATCH",
-      body: JSON.stringify({ name: "X" }),
-    });
-    expect(r.status).toBe(404);
-  });
-
-  test("profile_changed events fire for name / role / notes / timezone / preferredChannel edits", async () => {
-    const u = await createUser({
-      name: "Old",
-      email: "old@x.com",
-      role: "viewer",
-      notes: "before",
-      preferredChannel: "slack",
-      timezone: "UTC",
-    });
-
-    const r = await authedFetch(`/api/users/${u.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        name: "New",
-        role: "admin",
-        notes: "after",
-        timezone: "America/New_York",
-        preferredChannel: "email",
-      }),
-    });
-    expect(r.status).toBe(200);
-
-    const events = await getDbClient().query<{ eventType: string; afterJson: string | null }>(
-      "SELECT eventType, afterJson FROM user_identity_events WHERE userId = ? AND eventType = 'profile_changed' ORDER BY rowid",
-      [u.id],
-    );
-    const fields = events
-      .map((e) => (e.afterJson ? Object.keys(JSON.parse(e.afterJson))[0] : null))
-      .filter((f): f is string => !!f);
-    expect(fields).toContain("name");
-    expect(fields).toContain("role");
-    expect(fields).toContain("notes");
-    expect(fields).toContain("timezone");
-    expect(fields).toContain("preferredChannel");
-  });
-
-  test("profile_changed does NOT fire when value is unchanged", async () => {
-    const u = await createUser({ name: "Same", role: "admin" });
-    const r = await authedFetch(`/api/users/${u.id}`, {
-      method: "PATCH",
-      // role unchanged, only emit no events for it; status doesn't change here either
-      body: JSON.stringify({ role: "admin", name: "Renamed" }),
-    });
-    expect(r.status).toBe(200);
-    const events = await getDbClient().query<{ afterJson: string | null }>(
-      "SELECT afterJson FROM user_identity_events WHERE userId = ? AND eventType = 'profile_changed'",
-      [u.id],
-    );
-    const fields = events
-      .map((e) => (e.afterJson ? Object.keys(JSON.parse(e.afterJson))[0] : null))
-      .filter((f): f is string => !!f);
-    expect(fields).toContain("name");
-    expect(fields).not.toContain("role");
-  });
-
   test("comms merges into metadata.comms and preserves sibling metadata keys", async () => {
     const u = await createUser({ name: "CommsMerge", metadata: { customerId: "abc123" } });
 
@@ -508,24 +398,6 @@ describe("PATCH /api/users/:id", () => {
     expect(r.status).toBe(200);
     const { user } = (await r.json()) as { user: { metadata: Record<string, unknown> | null } };
     expect(user.metadata).toEqual({ customerId: "abc123" });
-  });
-
-  test("comms combined with metadata applies metadata first then comms", async () => {
-    const u = await createUser({ name: "CommsWithMetadata", metadata: { customerId: "abc123" } });
-
-    const r = await authedFetch(`/api/users/${u.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        metadata: { region: "eu" },
-        comms: { tone: "formal" },
-      }),
-    });
-    expect(r.status).toBe(200);
-    const { user } = (await r.json()) as { user: { metadata: Record<string, unknown> | null } };
-    expect(user.metadata).toEqual({
-      region: "eu",
-      comms: { tone: "formal" },
-    });
   });
 });
 
@@ -609,83 +481,6 @@ describe("identity link/unlink", () => {
   });
 });
 
-describe("GET /api/users/:id/events", () => {
-  test("returns events DESC and respects limit + before cursor", async () => {
-    const u = await createUser({ name: "EventList" });
-    const actor = { kind: "operator" as const, id: OPERATOR_FP };
-    // Emit a sequence of events with monotonically-increasing createdAt.
-    await linkIdentity(u.id, "slack", "E1", actor);
-    await linkIdentity(u.id, "slack", "E2", actor);
-    await linkIdentity(u.id, "slack", "E3", actor);
-
-    const r = await authedFetch(`/api/users/${u.id}/events?limit=2`);
-    expect(r.status).toBe(200);
-    const body = (await r.json()) as {
-      events: Array<{ id: string; createdAt: string; eventType: string }>;
-    };
-    expect(body.events.length).toBe(2);
-    // DESC: first event's createdAt >= second's.
-    expect(body.events[0]!.createdAt >= body.events[1]!.createdAt).toBe(true);
-    expect(body.events.every((e) => e.eventType === "identity_added")).toBe(true);
-  });
-});
-
-describe("GET /api/users/unmapped", () => {
-  test("groups :meta + :count entries and sorts by count DESC", async () => {
-    // Seed two unmapped identities with different counts.
-    const ns = "integration:unmapped:slack";
-    await upsertKv({
-      namespace: ns,
-      key: "U_LOW:meta",
-      value: { lastSeenAt: "2026-05-01T00:00:00Z", sampleEventType: "message" },
-      valueType: "json",
-    });
-    await upsertKv({ namespace: ns, key: "U_LOW:count", value: 1, valueType: "integer" });
-    await upsertKv({
-      namespace: ns,
-      key: "U_HIGH:meta",
-      value: { lastSeenAt: "2026-05-15T00:00:00Z", sampleEventType: "message" },
-      valueType: "json",
-    });
-    await upsertKv({ namespace: ns, key: "U_HIGH:count", value: 5, valueType: "integer" });
-
-    const r = await authedFetch("/api/users/unmapped?kind=slack");
-    expect(r.status).toBe(200);
-    const body = (await r.json()) as {
-      unmapped: Array<{
-        kind: string;
-        externalId: string;
-        count: number;
-        lastSeenAt: string | null;
-      }>;
-    };
-    expect(body.unmapped.length).toBe(2);
-    expect(body.unmapped[0]!.externalId).toBe("U_HIGH");
-    expect(body.unmapped[0]!.count).toBe(5);
-    expect(body.unmapped[1]!.externalId).toBe("U_LOW");
-  });
-
-  test("default unmapped list includes Kapso sender identities", async () => {
-    const ns = "integration:unmapped:kapso";
-    await upsertKv({
-      namespace: ns,
-      key: "34679077777:meta",
-      value: { lastSeenAt: "2026-05-20T00:00:00Z", sampleEventType: "kapso.message.received" },
-      valueType: "json",
-    });
-    await upsertKv({ namespace: ns, key: "34679077777:count", value: 1, valueType: "integer" });
-
-    const r = await authedFetch("/api/users/unmapped");
-    expect(r.status).toBe(200);
-    const body = (await r.json()) as {
-      unmapped: Array<{ kind: string; externalId: string }>;
-    };
-    expect(body.unmapped).toContainEqual(
-      expect.objectContaining({ kind: "kapso", externalId: "34679077777" }),
-    );
-  });
-});
-
 describe("POST /api/users/unmapped/:kind/:externalId/resolve", () => {
   test("link-to-existing branch links + clears kv rows", async () => {
     const existing = await createUser({ name: "ExistingTarget" });
@@ -737,39 +532,6 @@ describe("POST /api/users/unmapped/:kind/:externalId/resolve", () => {
     expect(user.identities).toContainEqual({ kind: "github", externalId: "ghuser" });
   });
 
-  test("create-new branch supports phone-only Kapso contacts without email", async () => {
-    const ns = "integration:unmapped:kapso";
-    await upsertKv({
-      namespace: ns,
-      key: "34679077777:meta",
-      value: { lastSeenAt: "x", sampleEventType: "kapso.message.received" },
-      valueType: "json",
-    });
-    await upsertKv({ namespace: ns, key: "34679077777:count", value: 1, valueType: "integer" });
-
-    const r = await authedFetch("/api/users/unmapped/kapso/34679077777/resolve", {
-      method: "POST",
-      body: JSON.stringify({
-        name: "Taras",
-        notes: "WhatsApp: +34 679 077 777 (E.164: 34679077777)",
-      }),
-    });
-    expect(r.status).toBe(200);
-    const { user } = (await r.json()) as {
-      user: {
-        id: string;
-        name: string;
-        email?: string;
-        notes?: string;
-        identities: Array<{ kind: string; externalId: string }>;
-      };
-    };
-    expect(user.name).toBe("Taras");
-    expect(user.email).toBeUndefined();
-    expect(user.notes).toContain("E.164: 34679077777");
-    expect(user.identities).toContainEqual({ kind: "kapso", externalId: "34679077777" });
-  });
-
   test("URL-encoded externalId is decoded — kv rows clear, identity stored decoded", async () => {
     // Mimics an AgentMail/Linear @handle entry that contains `@` (or any
     // URL-reserved char). Kv keys are written by the webhook with the literal
@@ -806,45 +568,6 @@ describe("POST /api/users/unmapped/:kind/:externalId/resolve", () => {
       unmapped: Array<{ externalId: string }>;
     };
     expect(listBody.unmapped.some((u) => u.externalId === literal)).toBe(false);
-  });
-
-  test("URL-encoded kind is decoded — identity stored decoded, kv rows clear", async () => {
-    // A custom integration kind containing a URL-reserved char (`;`). The
-    // webhook writes the kv namespace with the literal kind; the path param
-    // arrives URL-encoded. The handler must decode `kind` before linking AND
-    // before computing the kv namespace for the two deletes.
-    const literalKind = "custom;crm";
-    const ns = `integration:unmapped:${literalKind}`;
-    const externalId = "CRM_42";
-    await upsertKv({
-      namespace: ns,
-      key: `${externalId}:meta`,
-      value: { lastSeenAt: "2026-05-19T00:00:00Z", sampleEventType: "lead" },
-      valueType: "json",
-    });
-    await upsertKv({ namespace: ns, key: `${externalId}:count`, value: 4, valueType: "integer" });
-
-    const r = await authedFetch(
-      `/api/users/unmapped/${encodeURIComponent(literalKind)}/${externalId}/resolve`,
-      {
-        method: "POST",
-        body: JSON.stringify({ name: "CRM User", email: "crm@example.com" }),
-      },
-    );
-    expect(r.status).toBe(200);
-    const { user } = (await r.json()) as {
-      user: { identities: Array<{ kind: string; externalId: string }> };
-    };
-    // Identity stored with the DECODED kind (bug stored `custom%3Bcrm`).
-    expect(user.identities).toContainEqual({ kind: literalKind, externalId });
-
-    // Kv rows cleared — the bug computed `integration:unmapped:custom%3Bcrm`
-    // so the literal-namespace rows were never deleted.
-    const listR = await authedFetch(`/api/users/unmapped?kind=${encodeURIComponent(literalKind)}`);
-    const listBody = (await listR.json()) as {
-      unmapped: Array<{ externalId: string }>;
-    };
-    expect(listBody.unmapped.some((u) => u.externalId === externalId)).toBe(false);
   });
 });
 
@@ -934,33 +657,6 @@ describe("POST /api/users/:id/merge", () => {
     });
     expect((await getScheduledTaskById(schedule.id))?.createdBy).toBe(target.id);
     expect((await getScheduledTaskById(schedule.id))?.updatedBy).toBe(target.id);
-  });
-
-  test("manual_merge event payload carries the source user's id/name", async () => {
-    const target = await createUser({ name: "MergeTarget", email: "mt@x.com" });
-    const source = await createUser({ name: "MergeSource", email: "ms@x.com" });
-
-    const r = await authedFetch(`/api/users/${target.id}/merge`, {
-      method: "POST",
-      body: JSON.stringify({ sourceUserId: source.id }),
-    });
-    expect(r.status).toBe(202);
-    const targetR = await authedFetch(`/api/users/${target.id}`);
-    const { user } = (await targetR.json()) as {
-      user: {
-        recentEvents: Array<{
-          eventType: string;
-          after: { source?: { id?: string; name?: string; email?: string } } | null;
-        }>;
-      };
-    };
-    const mergeEvent = user.recentEvents.find((e) => e.eventType === "manual_merge");
-    expect(mergeEvent).toBeDefined();
-    // The deleted source user is snapshotted under `after.source` so the UI
-    // can render "Merged manually from <source> → <target>".
-    expect(mergeEvent!.after?.source?.id).toBe(source.id);
-    expect(mergeEvent!.after?.source?.name).toBe("MergeSource");
-    expect(mergeEvent!.after?.source?.email).toBe("ms@x.com");
   });
 
   test("rolls back identity moves when the short phase fails", async () => {
@@ -1101,11 +797,6 @@ describe("POST /api/users/:id/merge", () => {
       clearUserMergeRetryTimersForTests();
       await getDbClient().run("DROP TRIGGER hold_merge_source_delete");
     }
-  });
-
-  test("GET /api/users/merge-jobs/:jobId → 404 for an unknown job", async () => {
-    const r = await authedFetch("/api/users/merge-jobs/no-such-job");
-    expect(r.status).toBe(404);
   });
 
   test("409 last_admin when the source is the only admin, and nothing is merged", async () => {

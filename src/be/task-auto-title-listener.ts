@@ -23,7 +23,7 @@ import { setTaskTitleIfUnset } from "./db/tasks/write";
 /** Titles generated at once. Bursts (a workflow fan-out) queue behind this. */
 export const TASK_AUTO_TITLE_CONCURRENCY = 3;
 
-export function isTaskAutoTitleEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+function isTaskAutoTitleEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return parseEnvFlag(env.TASK_AUTO_TITLE_ENABLED, true);
 }
 

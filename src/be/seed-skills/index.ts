@@ -226,6 +226,12 @@ import tasteMinimalistSkillContent from "../../../templates/skills/taste-minimal
 };
 import uiSpecConfig from "../../../templates/skills/ui-spec/config.json" with { type: "text" };
 import uiSpecContent from "../../../templates/skills/ui-spec/content.md" with { type: "text" };
+import userRolesConfig from "../../../templates/skills/user-roles/config.json" with {
+  type: "text",
+};
+import userRolesContent from "../../../templates/skills/user-roles/content.md" with {
+  type: "text",
+};
 import workOnTaskConfig from "../../../templates/skills/work-on-task/config.json" with {
   type: "text",
 };
@@ -350,6 +356,7 @@ const BUILT_IN_SKILL_SOURCES = [
   { config: swarmScriptsConfig, body: swarmScriptsContent },
   { config: tasteMinimalistSkillConfig, body: tasteMinimalistSkillContent },
   { config: uiSpecConfig, body: uiSpecContent },
+  { config: userRolesConfig, body: userRolesContent },
   { config: workOnTaskConfig, body: workOnTaskContent },
   { config: workflowIterateConfig, body: workflowIterateContent },
   { config: workflowSuggestionConfig, body: workflowSuggestionContent },
@@ -515,7 +522,7 @@ async function syncSeededSkillFiles(skillId: string, files: SeedSkillFile[]): Pr
  * keep reading instructions for a removed feature. `artifacts` documented the
  * PM2 + localtunnel serving path, removed together with PM2.
  */
-export const RETIRED_SEED_SKILLS: readonly string[] = [
+const RETIRED_SEED_SKILLS: readonly string[] = [
   "artifacts",
   // Dropped upstream in ai-toolbox v3.3.0 (desplega plugin); wts-expert left with the wts plugin.
   "design-docs",

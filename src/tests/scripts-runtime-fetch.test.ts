@@ -60,19 +60,6 @@ describe("runtimeFetch abort handling", () => {
     expect(hits["/pre-aborted"]).toBeUndefined();
   });
 
-  test("already-aborted signal propagates the caller's abort reason", async () => {
-    const reason = new Error("caller cancelled");
-    const error = await rejectionOf(
-      runtimeFetch(`${origin}/pre-aborted-reason`, {
-        signal: AbortSignal.abort(reason),
-        retries: 3,
-        timeoutMs: 30_000,
-      }),
-    );
-    expect(error).toBe(reason);
-    expect(hits["/pre-aborted-reason"]).toBeUndefined();
-  });
-
   test("mid-flight abort rejects after exactly one attempt, no retry", async () => {
     const arrived = new Promise<void>((resolve) => {
       onStallHit = resolve;

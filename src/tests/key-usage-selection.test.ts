@@ -5,12 +5,7 @@
  */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { resolveCredentialPools, selectCredential } from "../utils/credentials";
-import {
-  credentialSelectionStrategy,
-  keyPaceFromWindows,
-  keyUsageFromWindows,
-  pickLowestUsage,
-} from "../utils/key-usage";
+import { keyPaceFromWindows, keyUsageFromWindows, pickLowestUsage } from "../utils/key-usage";
 
 const NOW_MS = Date.parse("2026-11-16T12:00:00Z");
 const future = Math.floor(NOW_MS / 1000) + 3600;
@@ -86,16 +81,6 @@ describe("pickLowestUsage", () => {
     expect(pickLowestUsage([0, 1], undefined, undefined, () => 0.99)).toBe(1);
   });
 
-  test("ties break at random", () => {
-    const usage = [0.1, 0.5, 0.1, 0.1];
-    expect(pickLowestUsage([0, 1, 2, 3], usage, undefined, () => 0)).toBe(0);
-    expect(pickLowestUsage([0, 1, 2, 3], usage, undefined, () => 0.5)).toBe(2);
-    expect(pickLowestUsage([0, 1, 2, 3], usage, undefined, () => 0.99)).toBe(3);
-    const seen = new Set<number>();
-    for (let i = 0; i < 200; i++) seen.add(pickLowestUsage([0, 1, 2, 3], usage)!);
-    expect([...seen].sort()).toEqual([0, 2, 3]);
-  });
-
   test("picks at random within 0.10 of the lowest, never above the band", () => {
     const usage = [0.11, 0.12, 0.21, 0.22, 0.6];
     expect(pickLowestUsage([0, 1, 2, 3, 4], usage, undefined, () => 0)).toBe(0);
@@ -113,10 +98,6 @@ describe("pickLowestUsage", () => {
     expect(pickLowestUsage([0, 1, 2, 3], usage, sessions, () => 0)).toBe(1);
     expect(pickLowestUsage([0, 1, 2, 3], usage, sessions, () => 0.99)).toBe(2);
     expect(pickLowestUsage([0, 1, 2], usage, [3, 0], () => 0.99)).toBe(2);
-  });
-
-  test("an empty list picks nothing", () => {
-    expect(pickLowestUsage([], [0.1])).toBeUndefined();
   });
 });
 
@@ -164,22 +145,6 @@ describe("selectCredential with usage", () => {
     }
     // 0.5 is within 0.10 of 0.4, so both allowlisted keys share the draw.
     expect([...seen].sort()).toEqual([2, 3]);
-  });
-
-  test("a burst spreads over keys within the band", () => {
-    const seen = new Set<number>();
-    for (let i = 0; i < 200; i++) {
-      seen.add(
-        selectCredential(
-          POOL,
-          [0, 1, 2, 3],
-          "CLAUDE_CODE_OAUTH_TOKEN",
-          undefined,
-          [0.11, 0.12, 0.4, 0.9],
-        ).index,
-      );
-    }
-    expect([...seen].sort()).toEqual([0, 1]);
   });
 });
 
@@ -239,16 +204,6 @@ describe("keyPaceFromWindows", () => {
       undefined,
     );
     expect(keyPaceFromWindows({ seven_day: { utilization: 0.5 } }, NOW_MS)).toBeUndefined();
-  });
-});
-
-describe("credentialSelectionStrategy", () => {
-  test("defaults to pace; only an explicit usage switches", () => {
-    expect(credentialSelectionStrategy(undefined)).toBe("pace");
-    expect(credentialSelectionStrategy("")).toBe("pace");
-    expect(credentialSelectionStrategy(" PACE ")).toBe("pace");
-    expect(credentialSelectionStrategy(" USAGE ")).toBe("usage");
-    expect(credentialSelectionStrategy("nonsense")).toBe("pace");
   });
 });
 

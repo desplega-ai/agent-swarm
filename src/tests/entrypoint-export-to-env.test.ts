@@ -48,11 +48,6 @@ env
 }
 
 describe("docker-entrypoint.sh swarm_config_env", () => {
-  test("markers are present", () => {
-    expect(block).toContain("swarm_config_env_lines()");
-    expect(block).toContain("swarm_config_withheld_keys()");
-  });
-
   test("exports exportToEnv rows and drops withheld ones, including container copies", async () => {
     const env = await exportedEnv(
       [

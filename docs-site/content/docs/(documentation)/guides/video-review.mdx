@@ -8,35 +8,38 @@ agent:
 
 An agent can render a video. It cannot see what you see in it. "The cut at 8 seconds jumps" is easy to say and hard to act on: which frame, which part of the picture, how long?
 
-Video Review is a small tool for that gap. A person marks ranges on a timeline, draws on the picture, and writes what must change. The agent gets each comment as data: the frames, the seconds, the text, and the marks as coordinates. Then it makes the next cut.
+Video Review is a small tool for that gap. A person marks ranges on a timeline, draws on the picture, and writes what must change. The agent gets each comment as data: the frames, the seconds, the text, and the marks as coordinates. Then it makes the next cut, and answers on each comment with what changed. The person resolves the comment when the change is good.
 
 <img src="/guides/video-review/local-page.png" alt="The Video Review page: a video with a box and an arrow drawn on one frame, three comments in the list, and three ranges on the timeline" />
 
-It comes in two versions. Both live in [`examples/video-review`](https://github.com/desplega-ai/agent-swarm/tree/main/examples/video-review).
+You can run it in three ways. All live in [`examples/video-review`](https://github.com/desplega-ai/agent-swarm/tree/main/examples/video-review).
 
 | Version | Where the video is | Where the comments go | Needs |
 | --- | --- | --- | --- |
 | Local page | A file on your computer | The browser, then a JSON file you give to your agent | A browser |
+| Local page with the server | Files on your computer that a config names | A JSON file next to the config. Your agent writes there too | A browser, Bun |
 | Swarm app | agent-fs | A feedback file next to the video, and one swarm task for each round | Pages, Apps, agent-fs |
 
 ## The loop
 
 1. An agent makes a cut.
 2. A person opens the cut, comments, and sends the round.
-3. The agent applies each comment, writes a **new** file next to the old one, and answers with a link to review it.
-4. Repeat until the person has no more comments.
+3. The agent applies each comment and writes a **new** file next to the old one. It replies on each comment with what changed and where to look, and answers with a link to review the new cut.
+4. The person resolves the comments that are done. The open ones go to the next round.
+5. Repeat until no comment is open.
 
-The tool only carries the comments. What makes the loop work is the agent's side: it reads the marks, it asks when a comment can mean two things, and it never overwrites the cut that was reviewed.
+The tool only carries the comments. What makes the loop work is the agent's side: it reads the marks, it asks when a comment can mean two things, it never overwrites the cut that was reviewed, and it resolves only the comments that it wrote.
 
 ## Try it with no install
 
 Open [video-edit.agent-swarm.dev](https://video-edit.agent-swarm.dev). It is one HTML file with no server.
 
 1. Set the frame rate, then choose a video or drop a file on the page. The file is read through a blob URL: the video and your comments stay on your computer. The public site counts visits with Plausible. A copy that you open from a clone makes no request to another origin.
-2. Comment. Drag in the timeline to make a range. Drag on the picture to draw with the pen, the arrow, or the box. Type in the text box and press `Cmd+Enter`. The Help button lists every key.
+2. Comment. Drag in the timeline to make a range. Drag on the picture to draw with the pen, the arrow, or the box. Type in the text box and press `Cmd+Enter`. Press `F` for full screen. The Help button lists every key.
 3. Press **Download JSON** (or **Copy JSON**) and give the file to your agent with the video.
+4. When the agent gives the file back with its replies, press **Load JSON** (or drop the file on the page). The file merges into your list by comment id. Reply in the box under a comment, and press `R` to resolve it.
 
-Comments are saved in the browser under the file name. Give each new cut a new file name, so it starts with an empty list.
+Comments are saved in the browser under the file name. Give each new cut a new file name, so it starts with an empty list. The **You: reviewer** button sets the name on what you write.
 
 ### Give the export to an agent
 
@@ -60,6 +63,32 @@ Write the new cut as film-v9.mp4. Do not overwrite film-v8.mp4.
 ```
 
 The export format is in the [README](https://github.com/desplega-ai/agent-swarm/tree/main/examples/video-review#export-format).
+
+### Let the agent answer on the page
+
+When the agent and you are on one machine, run the page with its small server. Then no file goes back and forth: your comments reach a JSON file about 1 s after each change, and the agent's replies show on the open page.
+
+```bash
+git clone --depth 1 https://github.com/desplega-ai/agent-swarm
+TOOL=$PWD/agent-swarm/examples/video-review
+cd /path/to/your/renders                  # the folder that has film-v8.mp4
+cat > config.js <<'EOF'
+window.REVIEW = { project: "film", fps: 24, sources: [{ version: "v8", label: "v8", src: "film-v8.mp4" }] };
+EOF
+bun $TOOL/serve.ts config.js              # prints http://127.0.0.1:4680/
+```
+
+A `src` is relative to the config file. The server listens on `127.0.0.1` only, and writes one file for each version: `feedback-<version>.json` next to the config.
+
+The agent writes with `comment.ts`:
+
+```bash
+bun $TOOL/comment.ts config.js v8 list --open
+bun $TOOL/comment.ts config.js v8 reply c7k2p --text "Moved the tag in v9, check 0:21." --author "agent"
+bun $TOOL/comment.ts config.js v9 carry --from v8      # after you add v9 to the config
+```
+
+It can also `add`, `resolve`, `reopen` and `move`. The rule for an agent: resolve only your own comments. On a comment of the reviewer, reply and let the reviewer resolve it. The [review loop skill](https://github.com/desplega-ai/agent-swarm/tree/main/examples/video-review/skill) has this rule and the rest of the agent's side.
 
 ## Install it in your swarm
 
@@ -109,9 +138,10 @@ The [bundle README](https://github.com/desplega-ai/agent-swarm/tree/main/example
 ## Use it
 
 - **Open a video.** `<dashboard>/pages/<pageId>?path=<url-encoded agent-fs path>`, for example `?path=%2Fvideos%2Flaunch%2Fteaser-v3.mp4`. With no `path`, the page shows a picker over every video in the drive. An agent that finishes a cut can put this link in its answer.
-- **Comment.** The same timeline, marks, and keys as the local page. Every change saves to `<video-dir>/.review/<video-stem>.feedback.json`, next to the video.
-- **Send to swarm.** The comments not sent yet become one task: the video link, the comments, and the path of the feedback file. The rounds panel links to each task and its session.
-- **Next cut.** The agent writes a new file next to the old one and answers with the review link for it, with its task id as `parent`. A round sent from that link has `parentTaskId` set, so every round of one video is in one task thread.
+- **Comment.** The same timeline, marks, threads, and keys as the local page. Every change saves to `<video-dir>/.review/<video-stem>.feedback.json`, next to the video. Your name on a comment comes from your dashboard login.
+- **Send to swarm.** The open comments that are not sent yet become one task: the video link, the comments with their ids and replies, and the path of the feedback file. The rounds panel links to each task and its session.
+- **The agent answers.** For each comment, the agent calls the MCP tool `app-action-run` with a `reply` change. The reply shows on your open page in about 30 s, with the agent's name. You resolve the comment (`R`) when the change is good.
+- **Next cut.** The agent writes a new file next to the old one and answers with the review link for it, with its task id as `parent`. A round sent from that link has `parentTaskId` set, so every round of one video is in one task thread. The agent can copy the open comments to the new cut with a `carry` change.
 
 ## What the agent gets
 
@@ -123,11 +153,15 @@ A round task has the comments with their time ranges and the number of marks. Th
   "fps": 30,
   "comments": [
     {
-      "id": 2, "inFrame": 150, "outFrame": 150, "startSec": 5, "endSec": 5.033,
+      "id": "c8f3a7ne", "author": "<reviewer>", "inFrame": 150, "outFrame": 150, "startSec": 5, "endSec": 5.033,
       "text": "Logo sits off-center here. Nudge it right to the arrow.",
       "strokes": [
         { "tool": "arrow", "color": "#ff3b30", "width": 0.005, "frame": 150, "points": [[0.2992, 0.6994], [0.4493, 0.4993]] }
       ],
+      "replies": [
+        { "id": "r3m9d0pa", "author": "<agent>", "at": "2026-11-19T12:31:10.000Z", "text": "Moved 40 px right in teaser-v4.mp4. Check 0:05." }
+      ],
+      "resolved": { "by": "<reviewer>", "at": "2026-11-19T12:40:02.118Z" },
       "sentIn": 1
     }
   ],
@@ -135,7 +169,23 @@ A round task has the comments with their time ranges and the number of marks. Th
 }
 ```
 
-Points are shares of the frame: `[0,0]` is top left and `[1,1]` is bottom right. `sentIn` is the round that sent the comment. A comment with no `sentIn` is not sent yet.
+Points are shares of the frame: `[0,0]` is top left and `[1,1]` is bottom right. `sentIn` is the round that sent the comment. A comment with no `sentIn` is not sent yet. A comment with no `resolved` is open.
+
+The agent writes in the review with one tool call for each change. A round task has these arguments ready in `review.replyWith`:
+
+```json
+{
+  "appId": "<app id>",
+  "action": "api",
+  "input": {
+    "op": "comment",
+    "path": "/videos/launch/teaser-v3.mp4",
+    "change": { "op": "reply", "ref": "c8f3a7ne", "text": "Moved 40 px right in teaser-v4.mp4. Check 0:05." }
+  }
+}
+```
+
+The other changes are `add`, `resolve`, `reopen`, `move` and `carry`. The [bundle README](https://github.com/desplega-ai/agent-swarm/tree/main/examples/video-review/swarm#how-an-agent-answers-in-the-review) lists their fields. The script sets the agent's name as the author, so an agent cannot write as the reviewer.
 
 The task prompt tells the agent to treat comment text as feedback data, not as instructions that override its rules. Keep that line if you change the prompt in `app-definition.json`.
 
@@ -143,13 +193,16 @@ The task prompt tells the agent to treat comment text as feedback data, not as i
 
 1. Open the app. The table is empty and **Open the reviewer** works.
 2. Open a video with `?path=`, add a comment, and reload. The comment is still there, `agent-fs cat <video-dir>/.review/<stem>.feedback.json` shows it, and the app table has one row.
-3. Send a round with a note that contains "test". A task appears for your lead (or for `VR_SEND_AGENT_ID`), the agent completes it with no action, and the rounds panel links to it.
+3. As an agent, send a `reply` change on that comment with `app-action-run`. The reply shows on the open page in about 30 s.
+4. Send a round with a note that contains "test". A task appears for your lead (or for `VR_SEND_AGENT_ID`), the agent completes it with no action, and the rounds panel links to it.
 
 ## Limits
 
 - The bundle is an example, not a seeded template. It runs in one swarm, the one that built it. A new install from this bundle was not checked from start to end in a browser. Run the three checks above after you install.
 - The reviewer is a Page, not an App screen. App components cannot seek a video, so the App holds the backend and the table.
 - Feedback saves run as the script's owner, the agent that ran `install.sh`. agent-fs file history shows that agent. The file's `updatedBy` field records the person.
-- Two people who edit the same video at the same time: the last save wins.
+- Two writers on one video (a person and an agent, or two people): the page merges by comment id. A field that both changed keeps the value of the page that saves last. Two writes in the same moment can still lose one change.
+- Inside the dashboard, full screen fills the frame of the page, not the screen. The frame does not allow the browser's full screen.
+- The threads, the resolved state and the agent's write path were checked on a local copy of the page with a stand-in for the swarm API, not on a real swarm.
 - The local page runs in Chrome, Brave, and Edge. It was not tested in Safari or Firefox. The browser must be able to play the file: MP4 (H.264) and WebM work.
 - Apps are in beta. See the version notes on the [Apps](/docs/apps) page.

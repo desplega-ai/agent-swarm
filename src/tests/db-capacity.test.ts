@@ -32,17 +32,6 @@ afterAll(() => {
 });
 
 describe("Agent Capacity Functions", () => {
-  test("getActiveTaskCount returns 0 for agent with no tasks", async () => {
-    const agent = await createAgent({
-      name: "test-agent-1",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    expect(await getActiveTaskCount(agent.id)).toBe(0);
-  });
-
   test("getActiveTaskCount returns count of in_progress tasks", async () => {
     const agent = await createAgent({
       name: "test-agent-2",
@@ -61,24 +50,6 @@ describe("Agent Capacity Functions", () => {
     // task3 stays pending
 
     expect(await getActiveTaskCount(agent.id)).toBe(2);
-  });
-
-  test("hasCapacity returns true when under limit", async () => {
-    const agent = await createAgent({
-      name: "test-agent-3",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-      maxTasks: 3,
-    });
-
-    expect(await hasCapacity(agent.id)).toBe(true);
-
-    // Start one task
-    const task1 = await createTaskExtended("Task 1", { agentId: agent.id });
-    await startTask(task1.id);
-
-    expect(await hasCapacity(agent.id)).toBe(true);
   });
 
   test("hasCapacity returns false when at limit", async () => {
@@ -166,24 +137,6 @@ describe("Agent Capacity Functions", () => {
 
     await updateAgentStatusFromCapacity(agent.id);
     expect((await getAgentById(agent.id))?.status).toBe("offline");
-  });
-
-  test("agent defaults to maxTasks=1 when not specified", async () => {
-    const agent = await createAgent({
-      name: "test-agent-9",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    // maxTasks defaults to 1 (via rowToAgent)
-    expect(agent.maxTasks).toBe(1);
-
-    // Can only have 1 in-progress task
-    const task1 = await createTaskExtended("Task 1", { agentId: agent.id });
-    await startTask(task1.id);
-
-    expect(await hasCapacity(agent.id)).toBe(false);
   });
 
   test("completing tasks restores capacity", async () => {

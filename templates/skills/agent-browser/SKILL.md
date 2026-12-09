@@ -48,7 +48,7 @@ agent-browser close
 
 ## Taste gate: before a page or app reaches a person
 
-`taste-gate.sh` ships next to this skill. It opens a page at 375, 768, 1280 and 1920 px wide and lists every fault a reader would hit: the page scrolls sideways, text under 11px, text under 4.5:1 contrast (3:1 when large), crowded tap targets under 24px at phone width, broken images, console errors, a 4xx/5xx answer, and a page still loading after 15 s. It waits for a loading state to clear before it checks. Run it on every page or app before you hand it to a human, fix each FAIL, and run it again until it exits 0.
+`taste-gate.sh` ships next to this skill. It opens a page at 375, 768, 1280 and 1920 px wide and lists every fault a reader would hit: the page scrolls sideways, text under 11px, text under 4.5:1 contrast (3:1 when large), crowded tap targets under 24px at phone width, broken images, console errors, a 4xx/5xx answer, a page still loading after 15 s, an emoji in a heading or control, an uppercase eyebrow label above a section heading, and a purple or violet accent on a control. It waits for a loading state to clear before it checks. Run it on every page or app before you hand it to a human, fix each FAIL, and run it again until it exits 0.
 
 ```bash
 bash <skill-dir>/taste-gate.sh "<url>" /tmp/<topic>/taste-gate   # exit 0 clean, 1 FAIL findings, 2 could not run

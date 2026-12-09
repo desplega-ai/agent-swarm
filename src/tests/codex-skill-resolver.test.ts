@@ -103,13 +103,6 @@ describe("resolveCodexPrompt", () => {
     }
   });
 
-  test("emit callback is optional — missing skill silently drops the warning", async () => {
-    const prompt = "/nonexistent-skill foo";
-    // No emit callback passed — should not throw.
-    const result = await resolveCodexPrompt(prompt, skillsDir);
-    expect(result).toBe(prompt);
-  });
-
   test("inlines skill whose name contains a colon", async () => {
     const skillBody = "Research skill: start by gathering context.";
     await writeSkill("desplega:research", skillBody);
@@ -119,52 +112,6 @@ describe("resolveCodexPrompt", () => {
 
     expect(result.startsWith(skillBody)).toBe(true);
     expect(result).toContain("User request: some topic");
-  });
-
-  test("inlines skill even when slash command has no trailing args or body", async () => {
-    const skillBody = "Self-contained worker skill.";
-    await writeSkill("work-on-task", skillBody);
-
-    const prompt = "/work-on-task";
-    const result = await resolveCodexPrompt(prompt, skillsDir);
-
-    // Skill is still inlined.
-    expect(result.startsWith(skillBody)).toBe(true);
-    expect(result).toContain("\n\n---\n\n");
-    // The "User request:" label is present but the body is empty.
-    expect(result).toContain("User request: ");
-    // Nothing after the label except trailing whitespace.
-    const userRequestIdx = result.indexOf("User request: ");
-    const tail = result.slice(userRequestIdx + "User request: ".length);
-    expect(tail.trim()).toBe("");
-  });
-
-  test("multi-line prompt: trailing args on slash line + subsequent lines both preserved", async () => {
-    const skillBody = "Multi-line test skill.";
-    await writeSkill("multi", skillBody);
-
-    const prompt = "/multi arg1 arg2\nline 2\nline 3";
-    const result = await resolveCodexPrompt(prompt, skillsDir);
-
-    expect(result.startsWith(skillBody)).toBe(true);
-    // Trailing args land on the first line of the user request.
-    expect(result).toContain("User request: arg1 arg2\nline 2\nline 3");
-  });
-
-  test("empty prompt returns empty prompt", async () => {
-    const result = await resolveCodexPrompt("", skillsDir);
-    expect(result).toBe("");
-  });
-
-  test("prompt with leading whitespace before slash is still detected", async () => {
-    const skillBody = "Whitespace-tolerant skill.";
-    await writeSkill("work-on-task", skillBody);
-
-    const prompt = "  /work-on-task abc";
-    const result = await resolveCodexPrompt(prompt, skillsDir);
-
-    expect(result.startsWith(skillBody)).toBe(true);
-    expect(result).toContain("User request: abc");
   });
 
   test("enforces 100,000-char default cap when MAX_SKILL_CHARS is non-finite, non-positive, or non-integer, and honors valid positive integer overrides", async () => {

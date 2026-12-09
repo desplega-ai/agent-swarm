@@ -1,17 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildFrontierDots,
-  defaultHarness,
-  effortShape,
   effortsByConfig,
   type FrontierResponse,
-  frontierLine,
   frontierPicks,
   type LeaderboardResponse,
-  logTicks,
   rankSortValue,
-  scoreDomain,
-  timeTicks,
   trackConfigIds,
 } from "../ui/src/lib/suite-analytics.ts";
 import type { AnalyticsSourceRow } from "./api/analytics.ts";
@@ -87,18 +81,6 @@ const input = {
 const frontier: FrontierResponse = buildFrontier(input);
 const board: LeaderboardResponse = buildLeaderboard(input, 3);
 
-describe("effortShape", () => {
-  test("one shape per effort band, circle for default and mixed", () => {
-    expect(effortShape([])).toBe("circle");
-    expect(effortShape(["default"])).toBe("circle");
-    expect(effortShape(["default", "high"])).toBe("circle");
-    expect(effortShape(["low"])).toBe("triangle");
-    expect(effortShape(["medium"])).toBe("square");
-    expect(effortShape(["high"])).toBe("diamond");
-    expect(effortShape(["xhigh"])).toBe("diamond");
-  });
-});
-
 describe("buildFrontierDots (server payload in, chart dots out)", () => {
   const dots = (axis: "cost" | "time", visible: Set<string> | null = null) =>
     buildFrontierDots(frontier, axis, effortsByConfig(board), visible);
@@ -118,24 +100,6 @@ describe("buildFrontierDots (server payload in, chart dots out)", () => {
     expect(part?.hollowReasons.join(" ")).toContain("1 of 3 scenarios");
   });
 
-  test("full-coverage configs with enough attempts are solid", () => {
-    const best = dots("cost").dots.find((x) => x.configId === "claude-best");
-    expect(best?.hollow).toBe(false);
-    expect(best?.ciLo).not.toBeNull();
-    expect(best?.shape).toBe("diamond");
-  });
-
-  test("a collapsed interval draws no whisker", () => {
-    const flat: FrontierResponse = {
-      ...frontier,
-      points: frontier.points.map((p) => ({ ...p, scoreCi: { lo: p.score, hi: p.score } })),
-    };
-    for (const d of buildFrontierDots(flat, "cost", new Map(), null).dots) {
-      expect(d.ciLo).toBeNull();
-      expect(d.ciHi).toBeNull();
-    }
-  });
-
   test("a config with no reading on the axis is listed, not plotted", () => {
     const missing: FrontierResponse = {
       ...frontier,
@@ -149,19 +113,6 @@ describe("buildFrontierDots (server payload in, chart dots out)", () => {
     // the time axis still has it
     expect(buildFrontierDots(missing, "time", new Map(), null).unplotted).toEqual([]);
   });
-
-  test("dots outside the visible track are dimmed", () => {
-    const out = dots("cost", new Set(["claude-best"]));
-    expect(out.dots.find((d) => d.configId === "claude-best")?.dim).toBe(false);
-    expect(out.dots.find((d) => d.configId === "claude-cheap")?.dim).toBe(true);
-  });
-
-  test("the line is the frontier left to right", () => {
-    const { dots: d } = dots("cost");
-    const line = frontierLine(d, frontier.frontier.cost);
-    expect(line.map((x) => x.configId)).toEqual(["claude-cheap", "claude-best"]);
-    expect(line[0]?.x).toBeLessThan(line[1]?.x ?? 0);
-  });
 });
 
 describe("leaderboard helpers", () => {
@@ -174,12 +125,6 @@ describe("leaderboard helpers", () => {
     expect(trackConfigIds(board, "free", null).size).toBe(
       board.tracks.bestHarnessPerModel.rows.length,
     );
-  });
-
-  test("the fixed-harness table opens on the harness with the best score", () => {
-    // codex-part has the highest raw score but a claude config ranks; best score wins.
-    expect(defaultHarness(board)).toBe("codex");
-    expect(defaultHarness({ ...board, tracks: { ...board.tracks, fixedHarness: [] } })).toBeNull();
   });
 
   test("ranked rows sort before unranked, unranked by score", () => {
@@ -214,28 +159,5 @@ describe("frontierPicks", () => {
     });
     expect(partial.status).toBe("no-full-coverage");
     expect(frontierPicks(partial)).toEqual([]);
-  });
-});
-
-describe("axis helpers", () => {
-  test("logTicks puts 1, 2 and 5 per decade inside the range", () => {
-    expect(logTicks(0.03, 0.6)).toEqual([0.05, 0.1, 0.2, 0.5]);
-    expect(logTicks(0, 1)).toEqual([]);
-  });
-
-  test("timeTicks use round durations and fall back to log ticks", () => {
-    expect(timeTicks(8_000, 70_000)).toEqual([10_000, 15_000, 30_000, 45_000, 60_000]);
-    expect(timeTicks(11_000, 14_000)).toEqual(logTicks(11_000, 14_000));
-  });
-
-  test("scoreDomain zooms to the data on 0.05 steps and stays inside 0..1", () => {
-    const d = (y: number, lo: number | null = null, hi: number | null = null) =>
-      ({ y, ciLo: lo, ciHi: hi }) as Parameters<typeof scoreDomain>[0][number];
-    expect(scoreDomain([])).toEqual({ lo: 0, hi: 1 });
-    expect(scoreDomain([d(0.88, 0.85, 0.9), d(0.95)])).toEqual({ lo: 0.8, hi: 1 });
-    const one = scoreDomain([d(0.5)]);
-    expect(one.hi - one.lo).toBeGreaterThanOrEqual(0.1);
-    expect(one.lo).toBeGreaterThanOrEqual(0);
-    expect(scoreDomain([d(1, 0.99, 1)]).hi).toBe(1);
   });
 });

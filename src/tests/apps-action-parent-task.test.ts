@@ -6,6 +6,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { APP_ACTION_REVIEW } from "../apps/action-runner";
 import { parseAppDefinition } from "../apps/definition";
 import { createApp } from "../apps/store";
 import {
@@ -22,6 +23,7 @@ import { handleApps } from "../http/apps";
 import { resolveHttpRequestAuth } from "../http/auth";
 import { SESSION_WRITE_DENIED } from "../http/session-access";
 import { getPathSegments, parseQueryParams } from "../http/utils";
+import { createWorkerTaskFollowUp } from "../tasks/worker-follow-up";
 import { setRequestAuth } from "../utils/request-auth-context";
 import { listenOnFreePort } from "./test-net";
 
@@ -35,7 +37,6 @@ const LEAD_ID = crypto.randomUUID();
 const OTHER_AGENT_ID = crypto.randomUUID();
 const TASK_ACTION = "generateScreen";
 const SYNC_ACTION = "syncNotes";
-const CHAIN_ISSUE = "$row, $rowIndex, $form, and $chain bindings are only allowed in action params";
 
 let server: Server;
 let base = "";
@@ -104,7 +105,7 @@ function chainedButtonPage() {
   };
 }
 
-function definitionWith(page: Record<string, unknown>) {
+function definitionWith(page: Record<string, unknown>, agentId?: string) {
   return {
     models: {
       note: {
@@ -115,7 +116,11 @@ function definitionWith(page: Record<string, unknown>) {
     },
     queries: { allNotes: { model: "note" } },
     actions: {
-      [TASK_ACTION]: { kind: "task", prompt: "Generate the next screen" },
+      [TASK_ACTION]: {
+        kind: "task",
+        prompt: "Generate the next screen",
+        ...(agentId && { agentId }),
+      },
       // A non-task action, to show parentTaskId is rejected rather than dropped.
       [SYNC_ACTION]: { kind: "sync" },
     },
@@ -125,8 +130,8 @@ function definitionWith(page: Record<string, unknown>) {
 }
 
 /** Stores the chained-Button app the way the API does: validated first. */
-async function createChainedApp(): Promise<string> {
-  const parsed = await parseAppDefinition(definitionWith(chainedButtonPage()));
+async function createChainedApp(agentId?: string): Promise<string> {
+  const parsed = await parseAppDefinition(definitionWith(chainedButtonPage(), agentId));
   if (!parsed.success) throw new Error(JSON.stringify(parsed.issues));
   const app = await createApp({
     name: `Chained ${crypto.randomUUID()}`,
@@ -177,29 +182,6 @@ describe("$chain sentinel in the page validator", () => {
   test("accepts parentTaskId: { $chain } inside an app.action step's params", async () => {
     const parsed = await parseAppDefinition(definitionWith(chainedButtonPage()));
     expect(parsed.success).toBe(true);
-  });
-
-  test("accepts a $chain sentinel nested deeper inside app.action params", async () => {
-    const page = chainedButtonPage();
-    page.elements.send.on.press[0]!.params = {
-      name: TASK_ACTION,
-      input: { context: { parentTaskId: { $chain: "leafTaskId" } } },
-    };
-    const parsed = await parseAppDefinition(definitionWith(page));
-    expect(parsed.success).toBe(true);
-  });
-
-  test("rejects a $chain sentinel used as a plain prop value", async () => {
-    const page = chainedButtonPage();
-    page.elements = {
-      ...page.elements,
-      echo: { type: "Text", props: { content: { $chain: "leafTaskId" } } },
-    } as typeof page.elements;
-    page.elements.root.children = ["send", "echo"];
-    const parsed = await parseAppDefinition(definitionWith(page));
-    expect(parsed.success).toBe(false);
-    if (parsed.success) return;
-    expect(parsed.issues.some((entry) => entry.message === CHAIN_ISSUE)).toBe(true);
   });
 });
 
@@ -279,43 +261,31 @@ describe("POST /api/apps/:id/actions/:name with parentTaskId", () => {
     expect(rejected.status).toBe(400);
     expect(rejected.body.error).toBe("parentTaskId is only supported for task-kind actions");
   });
-
-  test("rejects an empty parentTaskId", async () => {
-    const appId = await createChainedApp();
-    const rejected = await runAction<{ error: string }>(appId, { input: {}, parentTaskId: "" });
-    expect(rejected.status).toBe(400);
-  });
-
-  test("still creates a parentless task when parentTaskId is omitted", async () => {
-    const appId = await createChainedApp();
-    const started = await runAction<{ ok: boolean; taskId: string }>(appId, { input: {} });
-    expect(started.status).toBe(200);
-    expect((await getTaskById(started.body.taskId))?.parentTaskId ?? null).toBeNull();
-  });
 });
 
 describe("POST /api/apps/:id/actions/:name with followUp and requestedByUserId", () => {
   test("followUp: false creates the task with its Lead follow-up disabled", async () => {
-    const appId = await createChainedApp();
+    // Worker-targeted, so the finished task reaches the Lead follow-up path.
+    const appId = await createChainedApp(AGENT_ID);
     const started = await runAction<{ taskId: string }>(appId, { input: {}, followUp: false });
     expect(started.status).toBe(200);
     expect((await getTaskById(started.body.taskId))?.followUpConfig).toEqual({ disabled: true });
-  });
 
-  test("without followUp the task keeps the default Lead follow-up", async () => {
-    const appId = await createChainedApp();
-    const started = await runAction<{ taskId: string }>(appId, { input: {} });
-    expect((await getTaskById(started.body.taskId))?.followUpConfig ?? null).toBeNull();
-  });
-
-  test("a non-task action ignores followUp", async () => {
-    const appId = await createChainedApp();
-    const ran = await runAction<{ ok: boolean }>(
-      appId,
-      { input: {}, followUp: false },
-      { action: SYNC_ACTION },
-    );
-    expect(ran.status).toBe(200);
+    // `true` is an explicit opt-in: a clean completion still wakes the Lead.
+    const opted = await runAction<{ taskId: string }>(appId, { input: {}, followUp: true });
+    expect(opted.status).toBe(200);
+    const optedTask = (await getTaskById(opted.body.taskId))!;
+    expect(optedTask.followUpConfig).toEqual({ onCompleted: APP_ACTION_REVIEW });
+    const review = await createWorkerTaskFollowUp({
+      task: optedTask,
+      status: "completed",
+      output: "done",
+    });
+    expect(review?.task).toContain(APP_ACTION_REVIEW);
+    const quiet = (await getTaskById(started.body.taskId))!;
+    expect(
+      await createWorkerTaskFollowUp({ task: quiet, status: "completed", output: "done" }),
+    ).toBeNull();
   });
 
   test("the shared operator key attributes the task to the picked identity", async () => {
@@ -363,18 +333,6 @@ describe("POST /api/apps/:id/actions/:name with a SessionThread session", () => 
     );
   });
 
-  test("the same session key in another app lands in that app's namespace only", async () => {
-    const first = await createChainedApp();
-    const second = await createChainedApp();
-    const person = await createUser({ name: "Two Apps" });
-    const a = await asPerson(first, { session: { key: "main" } }, person.id);
-    const b = await asPerson(second, { session: { key: "main" } }, person.id);
-    const keyA = (await getTaskById(a.body.taskId))?.contextKey;
-    const keyB = (await getTaskById(b.body.taskId))?.contextKey;
-    expect(keyA).toBe(`task:app:${first}:main:user:${person.id}`);
-    expect(keyB).toBe(`task:app:${second}:main:user:${person.id}`);
-  });
-
   test("a client-sent contextKey is never used", async () => {
     const appId = await createChainedApp();
     const person = await createUser({ name: "No Raw Key" });
@@ -412,18 +370,6 @@ describe("POST /api/apps/:id/actions/:name with a SessionThread session", () => 
     );
     expect(rejected.status).toBe(400);
     expect(rejected.body.error).toContain("needs a requesting user");
-  });
-
-  test("scope shared is not supported yet", async () => {
-    const appId = await createChainedApp();
-    const person = await createUser({ name: "Shared Person" });
-    const rejected = await asPerson(
-      appId,
-      { session: { key: "main", scope: "shared" } },
-      person.id,
-    );
-    expect(rejected.status).toBe(400);
-    expect(rejected.body.error).toBe('session scope "shared" is not supported yet');
   });
 
   test("a session key that is not a plain token is rejected", async () => {

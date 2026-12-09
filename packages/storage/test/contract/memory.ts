@@ -32,6 +32,9 @@ function memory(overrides: Partial<NewMemory> & { id: string }): NewMemory {
   };
 }
 
+/** An expiry one second in the past, in the ISO format the memory store writes. */
+const secondAgo = () => new Date(Date.now() - 1000).toISOString();
+
 const searchAll = (agentId = AGENT): MemorySearchFilter => ({
   agentId,
   scope: "all",
@@ -226,15 +229,17 @@ export function memoryContract(engine: ContractEngine): void {
     test("expiry: expired ids come in id order and the recheck keeps only still-expired rows", async () => {
       await repo.insertMemory(memory({ id: "x2", expiresAt: "2000-01-01T00:00:00.000Z" }));
       await repo.insertMemory(memory({ id: "x1", expiresAt: "2000-01-01T00:00:00.000Z" }));
+      // Expired today: on the same UTC date only the time part tells it apart from now.
+      await repo.insertMemory(memory({ id: "x0", expiresAt: secondAgo() }));
       await repo.insertMemory(memory({ id: "live", expiresAt: "2999-01-01T00:00:00.000Z" }));
-      expect(await repo.listExpiredIds()).toEqual(["x1", "x2"]);
-      expect((await repo.filterStillExpired(["x1", "live"])).sort()).toEqual(["x1"]);
+      expect(await repo.listExpiredIds()).toEqual(["x0", "x1", "x2"]);
+      expect((await repo.filterStillExpired(["x0", "x1", "live"])).sort()).toEqual(["x0", "x1"]);
       expect(await repo.filterStillExpired([])).toEqual([]);
       const stats = await repo.getStatsRows(AGENT);
-      expect(stats.total).toBe(3);
-      expect(stats.expired).toBe(2);
+      expect(stats.total).toBe(4);
+      expect(stats.expired).toBe(3);
       expect(stats.withEmbeddings).toBe(0);
-      expect(stats.bySource).toEqual([{ source: "manual", count: 3 }]);
+      expect(stats.bySource).toEqual([{ source: "manual", count: 4 }]);
     });
 
     test("curation skips protected sources and /longterm keys", async () => {
@@ -316,13 +321,15 @@ export function memoryContract(engine: ContractEngine): void {
       await add("r2", "tagged-task", null);
       await add("p1", "plain-task", null);
       await add("gone", null, "2000-01-01T00:00:00.000Z");
+      await add("gone-today", null, secondAgo());
       const rule = { taskType: "review", tags: ["re-review", "pr-review-demo"] };
       const ids = async (filter: MemorySearchFilter) =>
         (await repo.listEmbeddedRows(filter)).map((r) => r.id).sort();
-      expect(await ids(searchAll())).toEqual(["gone", "p1", "r1", "r2"]);
+      expect(await ids(searchAll())).toEqual(["gone", "gone-today", "p1", "r1", "r2"]);
       expect(await ids({ ...searchAll(), includeExpired: false })).toEqual(["p1", "r1", "r2"]);
       expect(await ids({ ...searchAll(), excludeReviewTaskCompletions: rule })).toEqual([
         "gone",
+        "gone-today",
         "p1",
       ]);
       expect((await repo.listTaskKinds(["review-task"]))[0]).toEqual({

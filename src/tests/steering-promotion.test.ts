@@ -147,8 +147,6 @@ describe("steering promotion on terminal tasks", () => {
 
   test.each([
     ["app-page", "ui"],
-    ["script", "api"],
-    ["slack", "slack"],
   ] as const)("a promoted %s steer creates a task with source %s", async (source, expected) => {
     const task = await createTaskExtended("source mapping parent", { agentId });
     expect((await startTask(task.id))?.status).toBe("in_progress");

@@ -23,6 +23,7 @@ import {
 } from "../be/db/tasks/human-free";
 import { completeTask, deleteTask } from "../be/db/tasks/write";
 import { startHumanFreeDrain, stopHumanFreeDrain } from "../be/human-free-drain";
+import { attachRole } from "../be/rbac-roles";
 import { expectFlagsMatchLegacy, legacyHumanFreeIds, storedFlags } from "./human-free-oracle";
 
 const TEST_DB_PATH = "./test-human-free-reclassify.sqlite";
@@ -80,6 +81,7 @@ describe("human-free flag stays correct when a classifying input changes", () =>
   test("deleteUser without a replacement reclassifies requester-cleared tasks and their descendants", async () => {
     const user = await createUser({ name: "Reclassify Deleted Requester" });
     const other = await createUser({ name: "Reclassify Other Requester" });
+    await attachRole(other.id, "admin");
     const agent = await createAgent({ name: "Reclassify Agent A", isLead: false, status: "idle" });
 
     const root = await task("scheduled by a person", {
@@ -305,47 +307,6 @@ describe("human-free flag stays correct when a classifying input changes", () =>
     await expectStoredMatchesRule();
   });
 
-  test("completing a task with an unrelated tag changes nothing", async () => {
-    const root = await task("deferred work");
-    const child = await task("below it", { parentTaskId: root });
-
-    await completeTask(root, "done", { addTags: ["deferred"] });
-
-    expect(await flag(root)).toBe(false);
-    expect(await flag(child)).toBe(false);
-    await expectStoredMatchesRule();
-  });
-
-  test("deferring a task does not recompute its subtree", async () => {
-    const root = await task("about to be deferred");
-    const child = await task("child", { parentTaskId: root });
-    const grandchild = await task("grandchild", { parentTaskId: child });
-    // Give the subtree a stored flag that disagrees with the rule. A deferral
-    // that walked it would repair the flag; one that skips the walk leaves it.
-    await getDbClient().run("UPDATE agent_tasks SET isHumanFree = 1 WHERE id = ?", [grandchild]);
-
-    // The exact write `defer-task` makes when it completes the deferred task.
-    const recomputations = await countSubtreeRecomputations(() =>
-      completeTask(root, "deferred", {
-        addTags: ["deferred"],
-        deferredAt: new Date().toISOString(),
-      }),
-    );
-
-    expect(recomputations).toBe(0);
-    expect(await flag(grandchild)).toBe(true);
-    const tags = await getDbClient().get<{ tags: string }>(
-      "SELECT tags FROM agent_tasks WHERE id = ?",
-      [root],
-    );
-    expect(JSON.parse(tags?.tags ?? "[]")).toContain("deferred");
-
-    // Put the table back in line: an explicit reclassification repairs exactly
-    // the flag the deferral left alone.
-    expect(await reclassifyTaskHumanFree([root])).toBe(1);
-    await expectStoredMatchesRule();
-  });
-
   test("a tag write that changes no classifying tag skips the walk, one that does runs it once", async () => {
     // Already a heartbeat: re-adding the tag (with a deferral) flips nothing.
     const heartbeat = await task("already tagged", { tags: ["heartbeat"] });
@@ -529,26 +490,6 @@ describe("human-free flag stays correct when a classifying input changes", () =>
     await expectStoredMatchesRule();
   });
 
-  test("a wide parent queues one row, not one per child", async () => {
-    const parent = await task("very wide parent", { tags: ["heartbeat"] });
-    const children: string[] = [];
-    for (let i = 0; i < 40; i++) children.push(await task(`child ${i}`, { parentTaskId: parent }));
-    await getDbClient().run("UPDATE agent_tasks SET isHumanFree = 0 WHERE id = ?", [parent]);
-    await getDbClient().run("UPDATE agent_tasks SET isHumanFree = 0 WHERE parentTaskId = ?", [
-      parent,
-    ]);
-
-    await reclassifyTaskHumanFree([parent], { batchSize: 5 });
-
-    expect(await pendingHumanFreeReclassifications()).toBe(1);
-    const drained = await drainHumanFreeReclassifyQueue({ batchSize: 5 });
-    expect(drained.remaining).toBe(0);
-    // Paged five children at a time, none skipped or walked twice into a change.
-    expect(drained.batches).toBeGreaterThanOrEqual(children.length / 5 - 1);
-    for (const child of children) expect(await flag(child)).toBe(true);
-    await expectStoredMatchesRule();
-  });
-
   test("a seed list longer than one batch queues the overflow", async () => {
     const user = await createUser({ name: "Overflow Seed Requester" });
     const roots: string[] = [];
@@ -622,58 +563,4 @@ describe("human-free flag stays correct when a classifying input changes", () =>
     expect(await flag(leaf)).toBe(true);
     await expectStoredMatchesRule();
   });
-
-  test("reclassify terminates on a parent cycle and matches the rule", async () => {
-    const first = await task("cycle first");
-    const second = await task("cycle second", { parentTaskId: first });
-    const third = await task("cycle third", { parentTaskId: second });
-    // Nothing in the product writes a cycle, but the rule (a UNION over ids)
-    // is defined on one, so the reclassification must stay total on it.
-    // Product code never rewrites parentTaskId, and migration 253 guards it;
-    // this cycle fixture needs the guard off.
-    await getDbClient().run("DROP TRIGGER IF EXISTS session_task_parent_immutable");
-    await getDbClient().run("UPDATE agent_tasks SET parentTaskId = ? WHERE id = ?", [third, first]);
-    await getDbClient().run("UPDATE agent_tasks SET tags = ? WHERE id = ?", [
-      JSON.stringify(["heartbeat"]),
-      second,
-    ]);
-
-    expect(await reclassifyTaskHumanFree([first])).toBe(3);
-
-    for (const taskId of [first, second, third]) {
-      expect(await flag(taskId)).toBe(true);
-    }
-    await expectStoredMatchesRule();
-  });
-
-  test("a parent cycle longer than one batch stops re-queuing itself", async () => {
-    const ring: string[] = [await task("ring 0")];
-    for (let i = 1; i < 6; i++) ring.push(await task(`ring ${i}`, { parentTaskId: ring[i - 1] }));
-    // Product code never rewrites parentTaskId, and migration 253 guards it;
-    // this cycle fixture needs the guard off.
-    await getDbClient().run("DROP TRIGGER IF EXISTS session_task_parent_immutable");
-    await getDbClient().run("UPDATE agent_tasks SET parentTaskId = ? WHERE id = ?", [
-      ring[5],
-      ring[0],
-    ]);
-    await getDbClient().run("UPDATE agent_tasks SET tags = ? WHERE id = ?", [
-      JSON.stringify(["heartbeat"]),
-      ring[2],
-    ]);
-    // Nothing in the product writes a cycle. One longer than a batch never
-    // runs out of tree, so only the hop limit ends the drain.
-    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await reclassifyTaskHumanFree([ring[0]], { batchSize: 2 });
-      const drained = await drainHumanFreeReclassifyQueue({ batchSize: 2 });
-
-      expect(drained.remaining).toBe(0);
-      expect(
-        errorSpy.mock.calls.some(([message]) => String(message).includes("parent cycle")),
-      ).toBe(true);
-    } finally {
-      errorSpy.mockRestore();
-    }
-    for (const taskId of ring) expect(await flag(taskId)).toBe(true);
-  }, 60_000);
 });

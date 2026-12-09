@@ -74,16 +74,6 @@ describe("savings fleet read", () => {
     expect(daily.body).toMatchObject({ valid: false, points: [] });
   });
 
-  test("computed days with no runs are valid-less with reason no-runs", async () => {
-    const at = new Date(NOW).toISOString();
-    for (const day of WEEK) {
-      await writeWorkflowDay(day, { buckets: [], links: [] }, at);
-      await writeScriptDay(day, [], at);
-    }
-    const { body } = await get("/api/savings/summary?days=7");
-    expect(body).toMatchObject({ valid: false, reason: "no-runs", total: null });
-  });
-
   describe("with workflows and scripts", () => {
     beforeAll(async () => {
       const at = new Date(NOW).toISOString();

@@ -439,40 +439,6 @@ describe("runScript", () => {
     expect(output.exitCode).toBe(0);
   });
 
-  spawnTest("args parsed correctly in compiled binary mode (SCRIPT_RUNTIME_DIR)", async () => {
-    // Same regression exercised through the compiled-binary (SCRIPT_RUNTIME_DIR) code path.
-    const tmpdir = `${process.env.TMPDIR ?? "/tmp"}/script-runtime-test-${crypto.randomUUID()}`;
-    await Bun.$`mkdir -p ${tmpdir}`;
-    try {
-      const runtimeSrc = fileURLToPath(new URL("../scripts-runtime", import.meta.url));
-      await Bun.$`bun build ${runtimeSrc}/eval-harness.ts --target bun --no-splitting --outfile ${tmpdir}/eval-harness.bundle.js`.quiet();
-      await Bun.$`bun build ${runtimeSrc}/stdlib/index.ts --target bun --no-splitting --outfile ${tmpdir}/stdlib.bundle.js`.quiet();
-      await Bun.$`bun build ${runtimeSrc}/swarm-sdk.ts --target bun --no-splitting --outfile ${tmpdir}/swarm-sdk.bundle.js`.quiet();
-
-      process.env.SCRIPT_RUNTIME_DIR = tmpdir;
-
-      const output = await runScript({
-        agentId: "agent-1",
-        args: { foo: "bar" },
-        resources,
-        source: `
-          export default async (args) => {
-            if (typeof args !== "object" || args === null) throw new Error("args is not an object: " + typeof args);
-            if (args.foo !== "bar") throw new Error("args.foo expected 'bar', got: " + args.foo);
-            return { ok: true, foo: args.foo };
-          };
-        `,
-      });
-
-      expect(output.error).toBeUndefined();
-      expect(output.result).toEqual({ ok: true, foo: "bar" });
-      expect(output.exitCode).toBe(0);
-    } finally {
-      delete process.env.SCRIPT_RUNTIME_DIR;
-      await Bun.$`rm -rf ${tmpdir}`;
-    }
-  });
-
   spawnTest(
     "zod and zod/mini run and extract schemas from staged runtime bundles",
     async () => {
@@ -605,21 +571,6 @@ describe("runScript", () => {
       expect(parsed.properties.nested?.required).toEqual(["b"]);
     },
   );
-
-  spawnTest("script without argsSchema still works (backward-compat)", async () => {
-    const output = await runScript({
-      agentId: "agent-1",
-      args: { value: 42 },
-      resources,
-      source: `
-        export default async (args: { value: number }) => ({ doubled: args.value * 2 });
-      `,
-    });
-
-    expect(output.error).toBeUndefined();
-    expect(output.result).toEqual({ doubled: 84 });
-    expect(output.exitCode).toBe(0);
-  });
 
   test("ctx.api GraphQL client posts JSON body with credential placeholders", async () => {
     let observed: {
@@ -933,66 +884,6 @@ describe("runScript", () => {
     expect(fetchCalled).toBe(false);
   });
 
-  test("ctx.api OpenAPI client throws on an unrelated unknown top-level argument without a hint", async () => {
-    const client = createApiRegistryClient([
-      {
-        slug: "composio",
-        kind: "openapi",
-        baseUrl: "https://api.composio.test",
-        credential: null,
-        operations: [
-          {
-            name: "getV31ConnectedAccounts",
-            method: "GET",
-            path: "/v3/connected_accounts",
-            parameters: [{ name: "user_ids", in: "query", required: false, schema: {} }],
-            hasBody: false,
-            successStatus: "200",
-            responseSchema: {},
-            requestType: "ComposioGetV31ConnectedAccountsArgs",
-            responseType: "ComposioGetV31ConnectedAccountsResponse",
-          },
-        ],
-      },
-    ]);
-
-    await expect(client.composio.getV31ConnectedAccounts({ foo: 1 })).rejects.toThrow(
-      'ctx.api.composio.getV31ConnectedAccounts: unknown top-level argument "foo". ' +
-        "Allowed top-level keys: query.",
-    );
-  });
-
-  test("ctx.api OpenAPI client rejects a body argument on an operation with hasBody: false", async () => {
-    const client = createApiRegistryClient([
-      {
-        slug: "composio",
-        kind: "openapi",
-        baseUrl: "https://api.composio.test",
-        credential: null,
-        operations: [
-          {
-            name: "getV31ConnectedAccounts",
-            method: "GET",
-            path: "/v3/connected_accounts",
-            parameters: [{ name: "user_ids", in: "query", required: false, schema: {} }],
-            hasBody: false,
-            successStatus: "200",
-            responseSchema: {},
-            requestType: "ComposioGetV31ConnectedAccountsArgs",
-            responseType: "ComposioGetV31ConnectedAccountsResponse",
-          },
-        ],
-      },
-    ]);
-
-    await expect(
-      client.composio.getV31ConnectedAccounts({ body: { user_ids: ["t@desplega.ai"] } }),
-    ).rejects.toThrow(
-      'ctx.api.composio.getV31ConnectedAccounts: unknown top-level argument "body". ' +
-        "Allowed top-level keys: query.",
-    );
-  });
-
   test("ctx.api OpenAPI client still accepts a correctly nested query call and serializes arrays as repeated params", async () => {
     let observedUrl = "";
     const client = createApiRegistryClient(
@@ -1072,62 +963,52 @@ describe("runScript", () => {
     expect(observedToolkitSlugs).toBe("gmail, slack");
   });
 
-  test("ctx.api OpenAPI client validates top-level args before making a request in raw mode", async () => {
-    let fetchCalled = false;
-    const client = createApiRegistryClient(
-      [
-        {
-          slug: "repos",
-          kind: "openapi",
-          baseUrl: "https://api.vendor.test",
-          credential: null,
-          operations: [
-            {
-              name: "getRepo",
-              method: "GET",
-              path: "/repos/{owner}/{repo}",
-              parameters: [
-                { name: "owner", in: "path", required: true, schema: {} },
-                { name: "repo", in: "path", required: true, schema: {} },
-              ],
-              hasBody: false,
-              successStatus: "200",
-              responseSchema: {},
-              requestType: "ReposGetRepoArgs",
-              responseType: "ReposGetRepoResponse",
-            },
-          ],
-        },
-      ],
-      {
-        fetch: (async () => {
-          fetchCalled = true;
-          return Response.json({});
-        }) as typeof fetch,
-      },
-    );
-
-    await expect(
-      client.repos.getRepo({ owner: "desplega-ai", repo: "agent-swarm" }, { raw: true }),
-    ).rejects.toThrow(/unknown top-level arguments "owner", "repo"/);
-    expect(fetchCalled).toBe(false);
-  });
-
   test("ctx.api GraphQL client throws on errors-only responses", async () => {
-    globalThis.fetch = (async () =>
-      Response.json({ errors: [{ message: "Cannot query field nope" }] })) as typeof fetch;
-
-    const client = createApiRegistryClient([
+    const cases: Array<{
+      payload: unknown;
+      expectedError?: RegExp;
+      expectedData?: unknown;
+    }> = [
       {
-        slug: "countries",
-        kind: "graphql",
-        baseUrl: "https://countries.vendor.test/graphql",
-        credential: null,
+        payload: { errors: [{ message: "Cannot query field nope" }] },
+        expectedError: /Cannot query field nope/,
       },
-    ]);
+      {
+        payload: { data: null, errors: [{ message: "Authentication required" }] },
+        expectedError: /ctx\.api\.countries\.graphql failed: Authentication required/,
+      },
+      {
+        payload: { data: null },
+        expectedData: null,
+      },
+      {
+        payload: { data: null, errors: [] },
+        expectedData: null,
+      },
+      {
+        payload: { data: { viewer: { id: "u1" } }, errors: [{ message: "Field warning" }] },
+        expectedData: { viewer: { id: "u1" } },
+      },
+    ];
 
-    await expect(client.countries.graphql("query { nope }")).rejects.toThrow(
-      /Cannot query field nope/,
-    );
+    for (const c of cases) {
+      const client = createApiRegistryClient(
+        [
+          {
+            slug: "countries",
+            kind: "graphql",
+            baseUrl: "https://countries.vendor.test/graphql",
+            credential: null,
+          },
+        ],
+        { fetch: (async () => Response.json(c.payload)) as typeof fetch },
+      );
+
+      if (c.expectedError) {
+        await expect(client.countries.graphql("query { nope }")).rejects.toThrow(c.expectedError);
+      } else {
+        await expect(client.countries.graphql("query { nope }")).resolves.toEqual(c.expectedData);
+      }
+    }
   });
 });

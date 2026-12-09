@@ -528,6 +528,7 @@ export function QuestionField({
       const common = {
         placeholder: question.placeholder || "Type your answer…",
         value: typeof value === "string" ? value : "",
+        maxLength: question.maxLength,
         disabled,
         "aria-label": question.label,
         "aria-keyshortcuts": onSubmitShortcut ? "Control+Enter Meta+Enter" : undefined,

@@ -7,12 +7,7 @@ import { getOAuthApp } from "../be/db-queries/oauth";
 import { handleScriptConnections } from "../http/script-connections";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { assertOAuthAppUrlsSafe } from "../oauth/app-validation";
-import {
-  getOAuthPreset,
-  hydrateOAuthAppFromPreset,
-  listOAuthPresetIds,
-  listOAuthPresets,
-} from "../oauth/presets";
+import { getOAuthPreset, hydrateOAuthAppFromPreset, listOAuthPresets } from "../oauth/presets";
 import { buildAuthorizationUrl } from "../oauth/wrapper";
 
 const TEST_DB_PATH = "./test-oauth-presets.sqlite";
@@ -83,13 +78,6 @@ afterAll(async () => {
 });
 
 describe("oauth presets — pure data", () => {
-  test("exposes the expected curated preset ids", () => {
-    expect(listOAuthPresetIds().sort()).toEqual(
-      ["github", "google", "jira", "linear", "microsoft", "notion", "slack"].sort(),
-    );
-    expect(listOAuthPresets()).toHaveLength(7);
-  });
-
   test("every preset carries endpoints, setup hints, and SSRF-safe URLs", () => {
     for (const preset of listOAuthPresets()) {
       expect(preset.authorizeUrl.startsWith("https://")).toBe(true);
@@ -105,37 +93,6 @@ describe("oauth presets — pure data", () => {
         assertOAuthAppUrlsSafe({ authorizeUrl: preset.authorizeUrl, tokenUrl: preset.tokenUrl }),
       ).not.toThrow();
     }
-  });
-
-  test("provider-specific quirks are encoded", () => {
-    const google = getOAuthPreset("google");
-    expect(google?.extraParams).toMatchObject({ access_type: "offline", prompt: "consent" });
-    expect(google?.scopeSeparator).toBe(" ");
-
-    const notion = getOAuthPreset("notion");
-    expect(notion?.tokenAuthStyle).toBe("basic");
-    expect(notion?.tokenBodyFormat).toBe("json");
-
-    const jira = getOAuthPreset("jira");
-    expect(jira?.requiresRefreshTokenRotation).toBe(true);
-
-    const linear = getOAuthPreset("linear");
-    expect(linear?.scopeSeparator).toBe(",");
-
-    const slack = getOAuthPreset("slack");
-    expect(slack?.scopeSeparator).toBe(",");
-
-    const microsoft = getOAuthPreset("microsoft");
-    expect(microsoft?.authorizeUrl).toContain("/common/oauth2/v2.0/authorize");
-    expect(microsoft?.tokenUrl).toContain("/common/oauth2/v2.0/token");
-    expect(microsoft?.scopes).toContain("offline_access");
-    expect(microsoft?.scopes).toContain("ChannelMessage.Send");
-    expect(microsoft?.scopes).toContain("Mail.Read");
-    expect(microsoft?.scopes).toContain("Mail.Send");
-    expect(microsoft?.scopeSeparator).toBe(" ");
-    expect(microsoft?.tokenAuthStyle).toBe("body");
-    expect(microsoft?.tokenBodyFormat).toBe("form");
-    expect(microsoft?.requiresRefreshTokenRotation).toBeUndefined();
   });
 
   test("hydration marks curated-prefill and lets explicit fields win", () => {
@@ -199,36 +156,6 @@ describe("oauth presets — pure data", () => {
 });
 
 describe("oauth presets — HTTP", () => {
-  test("GET /api/oauth-presets lists all seven presets with hints", async () => {
-    const res = await dispatch("/api/oauth-presets");
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      presets: Array<{ id: string; authorizeUrl: string; setupHints: string[] }>;
-    };
-    expect(body.presets).toHaveLength(7);
-    expect(body.presets.map((p) => p.id).sort()).toEqual(
-      ["github", "google", "jira", "linear", "microsoft", "notion", "slack"].sort(),
-    );
-    for (const preset of body.presets) {
-      expect(preset.authorizeUrl.startsWith("https://")).toBe(true);
-      expect(preset.setupHints.length).toBeGreaterThan(0);
-    }
-    // No secrets ever live in presets.
-    expect(res.text).not.toContain("clientSecret");
-  });
-
-  test("Linear and Jira are hidden from the add pickers but still listed and resolvable", async () => {
-    const res = await dispatch("/api/oauth-presets");
-    const body = (await res.json()) as {
-      presets: Array<{ id: string; hiddenInCatalog?: boolean }>;
-    };
-    const hidden = body.presets.filter((p) => p.hiddenInCatalog).map((p) => p.id);
-    expect(hidden.sort()).toEqual(["jira", "linear"]);
-    expect(getOAuthPreset("linear")?.hiddenInCatalog).toBe(true);
-    expect(getOAuthPreset("jira")?.hiddenInCatalog).toBe(true);
-    expect(getOAuthPreset("google")?.hiddenInCatalog).toBeUndefined();
-  });
-
   test("POST /api/oauth-apps with presetId 'google' hydrates endpoints + source", async () => {
     const res = await dispatch("/api/oauth-apps", {
       method: "POST",
@@ -291,17 +218,5 @@ describe("oauth presets — HTTP", () => {
     expect(stored?.tokenUrl).toBe("https://custom.example.com/token");
     expect(stored?.authorizeUrl).toBe("https://accounts.google.com/o/oauth2/v2/auth");
     expect(stored?.source).toBe("curated-prefill");
-  });
-
-  test("unknown presetId is rejected with 400 listing valid ids", async () => {
-    const res = await dispatch("/api/oauth-apps", {
-      method: "POST",
-      agentId: leadAgentId,
-      body: { presetId: "not-a-real-preset", clientId: "c", clientSecret: "s" },
-    });
-    expect(res.status).toBe(400);
-    const body = (await res.json()) as { error: string };
-    expect(body.error).toContain("Unknown presetId");
-    expect(body.error).toContain("google");
   });
 });

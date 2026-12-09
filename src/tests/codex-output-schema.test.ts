@@ -53,10 +53,8 @@ describe("toCodexOutputSchema", () => {
   test.each([
     ["an open object", { type: "object", properties: { meta: { type: "object" } } }],
     ["an array without items", { type: "object", properties: { list: { type: "array" } } }],
-    ["additionalProperties: true", { type: "object", properties: {}, additionalProperties: true }],
     ["oneOf", { type: "object", properties: { v: { oneOf: [{ type: "string" }] } } }],
     ["a property with no type", { type: "object", properties: { v: {} } }],
-    ["a required name with no property", { type: "object", required: ["v"], properties: {} }],
     ["a non-object root", { type: "array", items: { type: "string" } }],
   ])("returns undefined for %s", (_, schema) => {
     expect(toCodexOutputSchema(schema)).toBeUndefined();

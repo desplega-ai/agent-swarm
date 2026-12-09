@@ -375,20 +375,18 @@ export default function ReposPage() {
   if (!isLoading && (!repos || repos.length === 0)) {
     return (
       <div className="flex flex-col flex-1 min-h-0 gap-4">
-        <PageHeader
-          title="Repos"
-          action={
-            <Button onClick={handleAdd} size="sm" className="gap-1 bg-primary hover:bg-primary/90">
-              <Plus className="h-3.5 w-3.5" /> Add Repo
-            </Button>
-          }
-        />
+        <PageHeader title="Repos" />
         <EmptyState
           icon={FolderGit2}
           title="No repositories registered"
           description="Registered repos are cloned into agent workspaces automatically."
           entity="repo"
           fullPage
+          action={
+            <Button onClick={handleAdd} size="sm" className="gap-1">
+              <Plus className="h-3.5 w-3.5" /> Add Repo
+            </Button>
+          }
         />
 
         <RepoDialog
@@ -404,17 +402,7 @@ export default function ReposPage() {
 
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-4">
-      {/* On a phone "Add Repo" moves into the search row as an icon */}
-      {isMobile ? null : (
-        <PageHeader
-          title="Repos"
-          action={
-            <Button onClick={handleAdd} size="sm" className="gap-1 bg-primary hover:bg-primary/90">
-              <Plus className="h-3.5 w-3.5" /> Add Repo
-            </Button>
-          }
-        />
-      )}
+      <PageHeader title="Repos" />
 
       <div className="flex items-center gap-3">
         <div className="relative flex-1 max-w-sm">
@@ -427,10 +415,19 @@ export default function ReposPage() {
           />
         </div>
         {isMobile ? (
-          <Button onClick={handleAdd} size="icon" className="shrink-0" aria-label="Add repo">
+          <Button
+            onClick={handleAdd}
+            size="icon"
+            className="ml-auto shrink-0"
+            aria-label="Add repo"
+          >
             <Plus className="h-4 w-4" />
           </Button>
-        ) : null}
+        ) : (
+          <Button onClick={handleAdd} size="sm" className="ml-auto h-9 shrink-0 gap-1">
+            <Plus className="h-3.5 w-3.5" /> Add Repo
+          </Button>
+        )}
       </div>
 
       {/* Phone list instead of the 7-column grid; Edit/Delete live on the detail page */}

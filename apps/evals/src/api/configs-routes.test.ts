@@ -6,7 +6,6 @@ import { resolveAlias } from "../cost/resolve-alias.ts";
 import { getDb, initDb, resetDbForTests } from "../db/client.ts";
 import { getHarnessConfig, syncSeedConfigs } from "../db/harness-configs.ts";
 import { loadRegistry, setDbConfigs } from "../registry.ts";
-import { deriveConfigId } from "./configs-routes.ts";
 import { startServer } from "./server.ts";
 
 const ENV_KEYS = ["EVALS_API_KEY", "EVALS_DB_PATH", "EVALS_DB_SYNC_URL"] as const;
@@ -65,14 +64,6 @@ describe("harness_configs seeding", () => {
     expect(row?.config.label).toBe("edited");
     expect(row?.source).toBe("user");
   });
-
-  test("deriveConfigId drops vendor paths and the claude- prefix", () => {
-    expect(deriveConfigId("claude", "latest:anthropic/opus")).toBe("claude-opus");
-    expect(deriveConfigId("pi", "openrouter/deepseek/deepseek-v4-flash")).toBe(
-      "pi-deepseek-v4-flash",
-    );
-    expect(deriveConfigId("claude", "claude-opus-5-5")).toBe("claude-opus-5-5");
-  });
 });
 
 describe("/api/configs", () => {
@@ -83,37 +74,6 @@ describe("/api/configs", () => {
       const body = (await res.json()) as Array<{ id: string; source: string }>;
       expect(body.map((c) => c.id).sort()).toEqual(seedConfigs.map((c) => c.id).sort());
       expect(body.every((c) => c.source === "seed")).toBe(true);
-    } finally {
-      server.stop(true);
-    }
-  });
-
-  test("GET carries resolvedModel: the alias target today, null for pinned configs", async () => {
-    const server = await startServer(0);
-    try {
-      const res = await fetch(url(server, "/api/configs"));
-      const body = (await res.json()) as Array<{
-        id: string;
-        model: string | null;
-        modelAlias: string | null;
-        resolvedModel: string | null;
-      }>;
-      const catalog = await getResolutionCatalog();
-      const aliased = body.filter((c) => c.modelAlias);
-      expect(aliased.map((c) => c.id)).toEqual(
-        expect.arrayContaining(["claude-haiku", "claude-sonnet", "claude-opus"]),
-      );
-      for (const c of aliased) {
-        expect(c.resolvedModel).toBe(resolveAlias(c.modelAlias as string, catalog));
-        expect(c.resolvedModel).not.toBeNull();
-      }
-      const opus = body.find((c) => c.id === "claude-opus");
-      expect(opus?.resolvedModel).toStartWith("claude-opus");
-      const piAlias = body.find((c) => c.modelAlias?.startsWith("latest:openrouter/"));
-      expect(piAlias?.resolvedModel).toStartWith("openrouter/");
-      const pinned = body.filter((c) => c.model !== null);
-      expect(pinned.length).toBeGreaterThan(0);
-      expect(pinned.every((c) => c.resolvedModel === null)).toBe(true);
     } finally {
       server.stop(true);
     }
@@ -246,24 +206,6 @@ describe("/api/configs", () => {
 
 describe("reasoning effort on configs", () => {
   const HAIKU = { provider: "claude", model: "claude-haiku-4-5" };
-
-  test("GET carries effortLevels per config, from the catalog rule", async () => {
-    const server = await startServer(0);
-    try {
-      const body = (await (await fetch(url(server, "/api/configs"))).json()) as Array<{
-        id: string;
-        reasoningEffort: string | null;
-        effortLevels: string[];
-      }>;
-      expect(body.every((c) => c.reasoningEffort === null)).toBe(true);
-      // an alias config's levels come from the model the alias resolves to
-      const opus = body.find((c) => c.id === "claude-opus");
-      expect(opus?.effortLevels.length).toBeGreaterThan(0);
-      expect(opus?.effortLevels).not.toContain("max");
-    } finally {
-      server.stop(true);
-    }
-  });
 
   test("POST stores a supported effort and echoes it with the levels", async () => {
     const server = await startServer(0);

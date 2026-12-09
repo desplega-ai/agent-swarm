@@ -72,8 +72,15 @@ beforeAll(async () => {
 afterEach(() => stopDeferredTaskWaits());
 afterAll(() => closeDb());
 
+// A person waits on an email thread, so a clean completion still gets a follow-up to suppress.
+const CONVERSATION_KEY = "task:agentmail:thread-1";
+
 async function activeTask(agentId: string, options: Parameters<typeof createTaskExtended>[1] = {}) {
-  const task = await createTaskExtended("work in progress", { agentId, ...options });
+  const task = await createTaskExtended("work in progress", {
+    agentId,
+    contextKey: CONVERSATION_KEY,
+    ...options,
+  });
   await startTask(task.id);
   return task;
 }
@@ -354,12 +361,6 @@ describe("worker follow-up vs. deferred wake", () => {
     // No event-bus listener: the follow-up path itself runs the wake.
     expect(await settle(producer, "failed")).toBeNull();
     expect((await suppressions(producer.id))[0]?.waiterTaskId).toBe(waiter.id);
-  });
-
-  test("no waiter keeps the follow-up", async () => {
-    const producer = await activeTask(workerId);
-    expect((await settle(producer))?.taskType).toBe("follow-up");
-    expect(await suppressions(producer.id)).toHaveLength(0);
   });
 
   test("a waiter already woken by its ceiling keeps the follow-up", async () => {

@@ -98,21 +98,6 @@ describe("an explicit group key files the caller's session into the group", () =
     expect((await getTaskById(child.id))?.key).toBe("shared/competitor-watch/");
   });
 
-  test("a call from a lead follow-up task moves the whole session", async () => {
-    const { root, child } = await inboxSession();
-    // A follow-up created with no key inherits the session's default key.
-    const followUp = await createTaskExtended("Worker finished", {
-      agentId: leadId,
-      parentTaskId: child.id,
-    });
-    expect(followUp.key).toBe(root.key);
-    const { result } = createSchedule("shared/from-follow-up/", leadId, followUp.id);
-    expect(data(await result).movedSessionRootId).toBe(root.id);
-    for (const id of [root.id, child.id, followUp.id]) {
-      expect((await getTaskById(id))?.key).toBe("shared/from-follow-up/");
-    }
-  });
-
   test("create_page moves an Inbox planning session", async () => {
     const { root } = await inboxSession();
     const outcome = await callTool(

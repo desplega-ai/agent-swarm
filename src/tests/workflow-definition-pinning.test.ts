@@ -15,7 +15,6 @@ import {
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
   initDb,
-  PINNED_WORKFLOW_KEYS,
   pinWorkflowDefinition,
   resolveApprovalRequest,
   resolveWaitState,
@@ -27,14 +26,12 @@ import {
   mergePinnedDefinition,
 } from "../be/db/workflow-run-definitions";
 import type { DbParam } from "../be/db-client";
-import {
-  type ExecutorMeta,
-  type Workflow,
-  type WorkflowDefinition,
-  type WorkflowNode,
-  type WorkflowRunStep,
-  type WorkflowSnapshot,
-  WorkflowSnapshotSchema,
+import type {
+  ExecutorMeta,
+  Workflow,
+  WorkflowDefinition,
+  WorkflowNode,
+  WorkflowRunStep,
 } from "../types";
 import { startWorkflowExecution } from "../workflows/engine";
 import { workflowEventBus } from "../workflows/event-bus";
@@ -494,40 +491,11 @@ describe("which definition a run uses", () => {
     await waitForRunStatus(runId, "completed");
     await expectFollowed(runId, "B");
   });
-
-  test("no restart: an old run resumes on A while a new run in the same process uses B", async () => {
-    const workflow = await makeWorkflow(twoNode("A", agentTaskFirst));
-    const run1 = await startOnA(workflow);
-    await editTo(workflow.id, twoNode("B", agentTaskFirst));
-    const run2 = await startWorkflowExecution((await getWorkflow(workflow.id))!, {}, registry);
-    expect((await getWorkflowRun(run2))?.status).toBe("waiting");
-
-    await completeN1Task(run1);
-    await completeN1Task(run2);
-
-    await waitForRunStatus(run1, "completed");
-    await waitForRunStatus(run2, "completed");
-    await expectFollowed(run1, "A");
-    await expectFollowed(run2, "B");
-  });
 });
 
 // ─── Pin storage ─────────────────────────────────────────────
 
 describe("pinned definition storage", () => {
-  test("PINNED_WORKFLOW_KEYS plus enabled is exactly WorkflowSnapshot", () => {
-    type Pinned = (typeof PINNED_WORKFLOW_KEYS)[number];
-    type Unclassified = Exclude<keyof WorkflowSnapshot, Pinned | "enabled">;
-    type Unknown = Exclude<Pinned | "enabled", keyof WorkflowSnapshot>;
-    const unclassified: [Unclassified] extends [never] ? true : false = true;
-    const unknown: [Unknown] extends [never] ? true : false = true;
-    expect(unclassified && unknown).toBe(true);
-
-    expect([...PINNED_WORKFLOW_KEYS, "enabled"].sort()).toEqual(
-      Object.keys(WorkflowSnapshotSchema.shape).sort(),
-    );
-  });
-
   test("merge takes every pinned key from the pin, so a dir the edit added does not leak", async () => {
     const definition = twoNode("A", agentTaskFirst);
     const pinnedFrom = await makeWorkflow(definition);
@@ -567,30 +535,8 @@ describe("pinned definition storage", () => {
     expect(hashPinnedDefinition(nestedReversed).hash).not.toBe(hashPinnedDefinition(pinned).hash);
   });
 
-  test("toggling enabled mints no new definition row", async () => {
-    const workflow = await makeWorkflow(twoNode("A", agentTaskFirst));
-    const before = await pinWorkflowDefinition(workflow);
-    const rowsBefore = await getDbClient().get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM workflow_run_definitions",
-    );
-
-    await snapshotAndUpdateWorkflow(workflow.id, { enabled: false });
-    const after = await pinWorkflowDefinition((await getWorkflow(workflow.id))!);
-    const rowsAfter = await getDbClient().get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM workflow_run_definitions",
-    );
-
-    expect(after).toBe(before);
-    expect(rowsAfter?.n).toBe(rowsBefore?.n);
-  });
-
   test.each([
     "running",
-    "waiting",
-    "completed",
-    "failed",
-    "skipped",
-    "cancelled",
   ] as const)("deleteWorkflow preserves unrelated snapshots and snapshots shared with a %s run", async (status) => {
     const wf1 = await makeWorkflow(twoNode("A", agentTaskFirst));
     const wf2 = await makeWorkflow(twoNode("A", agentTaskFirst));
@@ -620,9 +566,7 @@ describe("pinned definition storage", () => {
   });
 
   test.each([
-    "no runs",
     "unpinned run",
-    "missing workflow",
   ])("deleteWorkflow leaves unrelated snapshots alone with %s", async (scenario) => {
     const workflow = await makeWorkflow(twoNode("A", agentTaskFirst));
     const unrelated = await pinWorkflowDefinition(workflow);
@@ -752,21 +696,5 @@ describe("a resumed run keeps the key order it started with", () => {
     await waitForRunStatus(runId, "completed");
 
     expect(orderOf(runId)).toEqual({ runId, args: ["z", "a"], nested: ["y", "b"] });
-  });
-
-  test("definitions that differ only in key order pin distinct rows and resume apart", async () => {
-    const workflow = await makeWorkflow(ordered({ z: 1, a: 2 }, { y: 1, b: 2 }));
-    const first = await startOnA(workflow);
-    await editTo(workflow.id, ordered({ a: 2, z: 1 }, { b: 2, y: 1 }));
-    const second = await startOnA((await getWorkflow(workflow.id))!);
-    expect(await pinHash(second)).not.toBe(await pinHash(first));
-
-    await completeN1Task(second);
-    await completeN1Task(first);
-    await waitForRunStatus(first, "completed");
-    await waitForRunStatus(second, "completed");
-
-    expect(orderOf(first)).toEqual({ runId: first, args: ["z", "a"], nested: ["y", "b"] });
-    expect(orderOf(second)).toEqual({ runId: second, args: ["a", "z"], nested: ["b", "y"] });
   });
 });

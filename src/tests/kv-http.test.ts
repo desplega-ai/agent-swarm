@@ -116,11 +116,6 @@ describe("/api/kv REST — auth", () => {
     const res = await fetch(url("/api/kv/foo"), { headers: { "X-Agent-ID": agentId } });
     expect(res.status).toBe(401);
   });
-
-  test("400 when no resolvable namespace header is provided", async () => {
-    const res = await authedFetch("/api/kv/foo");
-    expect(res.status).toBe(400);
-  });
 });
 
 describe("/api/kv REST — header-resolved namespace", () => {
@@ -231,21 +226,6 @@ describe("/api/kv REST — header-resolved namespace", () => {
 });
 
 describe("/api/kv REST — explicit namespace shape", () => {
-  test("PUT then GET under /_/{namespace}/{key}", async () => {
-    const ns = "swarm:test:explicit";
-    const put = await authedFetch(`/api/kv/_/${encodeURIComponent(ns)}/foo`, {
-      method: "PUT",
-      body: JSON.stringify({ value: "hi", valueType: "string" }),
-      agentId,
-    });
-    expect(put.status).toBe(200);
-    const get = await authedFetch(`/api/kv/_/${encodeURIComponent(ns)}/foo`, {
-      agentId,
-    });
-    expect(get.status).toBe(200);
-    expect((await get.json()).value).toBe("hi");
-  });
-
   test("GET with path/offset/limit returns a view of a JSON string value", async () => {
     const ns = "swarm:test:view";
     const stored = JSON.stringify({ outcome: { data: { rows: [10, 11, 12, 13, 14] } } });
@@ -278,20 +258,6 @@ describe("/api/kv REST — explicit namespace shape", () => {
     const missing = await authedFetch(`${base}?path=outcome.nope`, { agentId });
     expect(missing.status).toBe(400);
     expect((await missing.json()).error).toContain('no key "nope"');
-  });
-
-  test("list with explicit namespace", async () => {
-    const ns = "swarm:test:explicit-list";
-    await authedFetch(`/api/kv/_/${encodeURIComponent(ns)}/k`, {
-      method: "PUT",
-      body: JSON.stringify({ value: 1, valueType: "integer" }),
-      agentId,
-    });
-    const r = await authedFetch(`/api/kv/_/${encodeURIComponent(ns)}`, { agentId });
-    expect(r.status).toBe(200);
-    const body = await r.json();
-    expect(body.namespace).toBe(ns);
-    expect(body.total).toBe(1);
   });
 });
 

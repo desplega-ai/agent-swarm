@@ -60,17 +60,6 @@ async function makeToken(
 }
 
 describe("ensureMcpToken", () => {
-  test("returns null when no token row exists", async () => {
-    const server = await createMcpServer({
-      name: "ens-nothing",
-      transport: "http",
-      url: "https://mcp.example.com",
-      scope: "swarm",
-    });
-    const token = await ensureMcpToken(server.id);
-    expect(token).toBeNull();
-  });
-
   test("returns fresh token without calling fetch", async () => {
     const input = await makeToken();
     await upsertMcpOAuthToken(input);

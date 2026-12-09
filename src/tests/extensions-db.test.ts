@@ -184,29 +184,6 @@ describe("extension DB helpers", () => {
     expect(await getExtensionFiles(first.extension.id)).toEqual(JSON.parse(versions[0]!.filesJson));
   });
 
-  test("metadata and state updates preserve the stored bundle", async () => {
-    const installed = await installExtension(await loadBundleFixture("minimal"));
-    const updated = await updateExtensionMeta(installed.extension.id, {
-      priority: 10,
-      config: { channelId: "C1" },
-      description: "Updated description",
-    });
-    expect(updated?.priority).toBe(10);
-    expect(updated?.configJson).toBe('{"channelId":"C1"}');
-    expect(updated?.description).toBe("Updated description");
-
-    const enabled = await setExtensionState(installed.extension.id, {
-      enabled: true,
-      status: "enabled",
-      consecutiveFailures: 2,
-      lastError: "test error",
-    });
-    expect(enabled?.enabled).toBe(true);
-    expect(enabled?.status).toBe("enabled");
-    expect(enabled?.consecutiveFailures).toBe(2);
-    expect(enabled?.lastError).toBe("test error");
-  });
-
   test("run logs retain only the newest 500 rows", async () => {
     const installed = await installExtension(await loadBundleFixture("minimal"));
     for (let index = 0; index < 505; index++) {

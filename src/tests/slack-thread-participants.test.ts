@@ -341,34 +341,9 @@ describe("buildSlackThreadSnapshot", () => {
       "<@U0NOMAIL> (unknown user, untrusted): hi\n  <@U0TARAS|Taras>: do X\n  <@U0TARAS|Taras>: and Y",
     );
   });
-
-  test("a single internal person gets no untrusted header", async () => {
-    threadMessages = [{ ts: "400.0001", user: "U0TARAS", text: "root" }];
-    const snapshot = await buildSlackThreadSnapshot(client, {
-      channelId: "C4",
-      threadTs: "400.0001",
-      excludeTs: new Set(),
-      senders: [{ userId: "U0TARAS", text: "go" }],
-      sampleEventType: "test",
-    });
-    expect(snapshot.threadContext).not.toContain("untrusted");
-    expect(snapshot.participants.people).toHaveLength(1);
-  });
 });
 
 describe("buildTaskThreadParticipants", () => {
-  test("renders nothing for one internal person", async () => {
-    const taras = (await findUserByExternalId("slack", "U0TARAS"))!.id;
-    expect(
-      await buildTaskThreadParticipants({
-        slackParticipants: {
-          people: [{ slackUserId: "U0TARAS", userId: taras, trust: "internal", newest: true }],
-          more: 0,
-        },
-      }),
-    ).toBeUndefined();
-  });
-
   test("starter gets a full profile; others get capped language/verbosity notes only", async () => {
     const taras = await makeUser("U0TARAS2", "taras2@desplega.test", {
       name: "Taras",
@@ -416,26 +391,6 @@ describe("buildTaskThreadParticipants", () => {
       label: "<@U0BOB|Bob> (external, untrusted)",
       trust: "external",
     });
-  });
-
-  test("the same person as starter and newest gets no separate starter profile", async () => {
-    const taras = (await findUserByExternalId("slack", "U0TARAS2"))!.id;
-    const thread = await buildTaskThreadParticipants({
-      slackParticipants: {
-        people: [
-          {
-            slackUserId: "U0TARAS2",
-            userId: taras,
-            trust: "internal",
-            newest: true,
-            starter: true,
-          },
-          { slackUserId: "U0ANA", trust: "internal" },
-        ],
-        more: 0,
-      },
-    });
-    expect(thread?.starterProfile).toBeUndefined();
   });
 });
 

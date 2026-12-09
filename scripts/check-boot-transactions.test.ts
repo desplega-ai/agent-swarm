@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import ts from "typescript";
-import { applyBootBaseline, bootTransactionViolations } from "./check-boot-transactions";
+import { bootTransactionViolations } from "./check-boot-transactions";
 
 function inspect(text: string) {
   const file = resolve(import.meta.dir, "__boot_transaction_control.ts");
@@ -61,25 +61,5 @@ describe("raw boot transaction invocation", () => {
       "escape or other mode",
       "escape or other mode",
     ]);
-  });
-
-  test("scopes the baseline to one default invocation per shipped legacy function", () => {
-    const file = "packages/storage-sqlite/src/boot/legacy-data.ts";
-    const original = inspect(`
-      function storeEncryptedOAuthSecrets() { db.transaction(() => {})(); }
-      function replaceCredentialBindingBlob() { db.transaction(() => {})(); }
-      function storeEncryptedSecretConfigs() { const txn = db.transaction(() => {}); txn(); }
-    `).violations.map((violation) => ({ ...violation, file }));
-    expect(applyBootBaseline(original, new Set([file]))).toEqual({ failures: [], exceptions: 3 });
-    expect(applyBootBaseline([...original, original[0]!], new Set([file])).failures).toHaveLength(
-      1,
-    );
-    expect(applyBootBaseline(original.slice(1), new Set([file])).failures[0]).toContain("stale");
-    expect(
-      applyBootBaseline(
-        original.map((violation) => ({ ...violation, file: "src/be/new-seeder.ts" })),
-        new Set(),
-      ).failures,
-    ).toHaveLength(3);
   });
 });

@@ -1,14 +1,12 @@
 import { ReactFlowProvider, useReactFlow, type Viewport } from "@xyflow/react";
-import { ChevronDown, Maximize2, ScanSearch, X, ZoomIn } from "lucide-react";
+import { Maximize2, ScanSearch, X, ZoomIn } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import type { WorkflowDefinition } from "@/api/types";
-import { MarkdownView } from "@/components/shared/markdown-view";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
-import { cn } from "@/lib/utils";
 import { PHONE_FIT_OPTIONS, PhoneGraphCanvas } from "./phone-graph";
 import { PhoneStepsList } from "./phone-steps";
 
@@ -226,39 +224,5 @@ export function PhoneNodeSheet({
         <div className="flex min-h-0 flex-1 flex-col border-t">{children}</div>
       </DrawerContent>
     </Drawer>
-  );
-}
-
-/**
- * Header description for a phone: one line, tap to read all of it. The stock
- * `CollapsibleDescription` spends a second row on its "Show more" link.
- */
-export function PhoneDescription({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const long = text.length > 60 || text.includes("\n");
-  if (!long) {
-    return <p className="text-sm leading-snug text-muted-foreground">{text}</p>;
-  }
-  return (
-    <div className="flex items-start gap-1 text-sm text-muted-foreground">
-      {open ? (
-        <div className="min-w-0 flex-1 leading-snug">
-          <MarkdownView text={text} />
-        </div>
-      ) : (
-        <button type="button" onClick={() => setOpen(true)} className="min-w-0 flex-1 text-left">
-          <span className="line-clamp-1 block leading-snug">{text.split("\n")[0]}</span>
-        </button>
-      )}
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={open ? "Collapse description" : "Expand description"}
-        onClick={() => setOpen(!open)}
-        className="-my-2 -mr-2 flex size-9 shrink-0 items-center justify-center"
-      >
-        <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
-      </button>
-    </div>
   );
 }

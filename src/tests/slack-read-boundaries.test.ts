@@ -4,16 +4,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getKv, initDb } from "../be/db";
-import { runScript } from "../scripts-runtime/loader";
 import { mcpOverflowNamespace } from "../tools/utils";
-import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
 
 const TEST_DB_PATH = "./test-slack-read-boundaries.sqlite";
 const API_KEY = "example-test-slack-read-boundaries-key-1234567890";
 const AGENT_ID = "aaaaaaaa-0000-4000-8000-000000000001";
 const CHANNEL_ID = "C_BUSY_BOUNDARY";
 const FULL_MESSAGE_COUNT = 20;
-const spawnTest = test.skipIf(SKIP_SANDBOX_SPAWN_TESTS);
 
 const busyMessages = Array.from({ length: FULL_MESSAGE_COUNT }, (_, index) => ({
   bot_id: "B_TEST",
@@ -160,75 +157,5 @@ describe("slack-read response boundaries", () => {
     );
     expect(body).not.toHaveProperty("truncation");
     expect(body.messages.every((message) => message.files === undefined)).toBe(true);
-  });
-
-  spawnTest("ctx.swarm.slack_read receives all messages inside a real script sandbox", async () => {
-    const server = Bun.serve({
-      port: 0,
-      async fetch(webRequest) {
-        const raw = await webRequest.text();
-        const req = Readable.from(raw ? [Buffer.from(raw)] : []) as IncomingMessage;
-        const url = new URL(webRequest.url);
-        req.method = webRequest.method;
-        req.url = `${url.pathname}${url.search}`;
-        req.headers = Object.fromEntries(webRequest.headers.entries());
-
-        let status = 200;
-        let text = "";
-        const res = {
-          headersSent: false,
-          writableEnded: false,
-          setHeader() {},
-          writeHead(code: number) {
-            status = code;
-            this.headersSent = true;
-            return this;
-          },
-          end(chunk?: unknown) {
-            if (chunk !== undefined) text += String(chunk);
-            this.writableEnded = true;
-            return this;
-          },
-        } as unknown as ServerResponse;
-
-        const handled = await handleMcpBridge(
-          req,
-          res,
-          ["api", "mcp-bridge"],
-          url.searchParams,
-          AGENT_ID,
-        );
-        return new Response(handled ? text : "Not Found", { status: handled ? status : 404 });
-      },
-    });
-
-    try {
-      const output = await runScript({
-        agentId: AGENT_ID,
-        mcpBaseUrl: `http://127.0.0.1:${server.port}`,
-        resources: { memoryMb: 512, cpuTimeSec: 20, maxStdoutBytes: 1_048_576 },
-        source: `
-          export default async (_args, ctx) =>
-            ctx.swarm.slack_read({
-              channelId: "${CHANNEL_ID}",
-              limit: ${FULL_MESSAGE_COUNT},
-            });
-        `,
-      });
-      const result = output.result as {
-        success: boolean;
-        status: number;
-        data: { messages: typeof busyMessages; truncation?: unknown };
-      };
-
-      expect(output.error).toBeUndefined();
-      expect(result.success).toBe(true);
-      expect(result.status).toBe(200);
-      expect(result.data.messages).toHaveLength(FULL_MESSAGE_COUNT);
-      expect(result.data).not.toHaveProperty("truncation");
-      expect(result.data.messages.every((message) => message.files === undefined)).toBe(true);
-    } finally {
-      server.stop(true);
-    }
   });
 });

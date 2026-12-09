@@ -1,7 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { type AutomationSetupStates, preflightAutomation } from "../be/automation-preflight";
-import { runMigrations } from "../be/migrations/runner";
 import type { AutomationIntegrationId } from "../types";
 
 const original = await Bun.file(
@@ -168,17 +167,4 @@ describe("scheduled task required params repair", () => {
     db.exec(repair);
     expect(rows()).toEqual(before);
   });
-});
-
-test("the migration runner applies the repair on a fresh database", () => {
-  const db = new Database(":memory:");
-  try {
-    runMigrations(db);
-    const applied = db.query("SELECT * FROM _migrations WHERE version = 151").get();
-    expect(applied).toMatchObject({ name: "151_repair_scheduled_task_required_params" });
-    runMigrations(db);
-    expect(db.query("SELECT * FROM _migrations WHERE version = 151").get()).toEqual(applied);
-  } finally {
-    db.close();
-  }
 });

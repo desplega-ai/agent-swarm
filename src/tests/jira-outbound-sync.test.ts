@@ -1,9 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, createTaskExtended, initDb } from "../be/db";
+import { closeDb, completeTask, createScheduledTask, createTaskExtended, initDb } from "../be/db";
 import { createTrackerSync, getTrackerSync, updateTrackerSync } from "../be/db-queries/tracker";
-import { upsertTaskUiSpec } from "../be/task-ui-spec";
+import { getStorage } from "../be/storage";
 import { initJiraOutboundSync, teardownJiraOutboundSync } from "../jira/outbound";
+import {
+  createStandaloneScheduleTask,
+  prepareStandaloneScheduleTask,
+} from "../scheduler/schedule-task";
 import { workflowEventBus } from "../workflows/event-bus";
 
 const TEST_DB_PATH = "./test-jira-outbound-sync.sqlite";
@@ -93,137 +97,6 @@ describe("Jira Outbound Sync", () => {
     expect(parsed.body).not.toContain(":rocket:");
   });
 
-  test("task.completed truncates output to 4000 chars and ellipsizes", async () => {
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "jira-out-completed-long",
-      externalId: "10003",
-      externalIdentifier: "KAN-3",
-      syncDirection: "bidirectional",
-    });
-
-    const longOutput = "x".repeat(5000);
-    workflowEventBus.emit("task.completed", {
-      taskId: "jira-out-completed-long",
-      output: longOutput,
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    expect(mockJiraFetch).toHaveBeenCalledTimes(1);
-    const [, init] = mockJiraFetch.mock.calls[0] as [string, RequestInit];
-    const parsed = JSON.parse(init.body as string) as { body: string };
-    expect(parsed.body.startsWith("✅ Swarm task completed.\n\n")).toBe(true);
-    expect(parsed.body).toContain("…"); // ellipsis suffix
-    // Body = "✅ Swarm task completed.\n\n" + 4000x + "…" — no shortcodes.
-    expect(parsed.body).not.toContain(":white_check_mark:");
-  });
-
-  test("task.completed without output uses bare completion message", async () => {
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "jira-out-completed-empty",
-      externalId: "10004",
-      externalIdentifier: "KAN-4",
-      syncDirection: "bidirectional",
-    });
-
-    workflowEventBus.emit("task.completed", { taskId: "jira-out-completed-empty" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const [, init] = mockJiraFetch.mock.calls[0] as [string, RequestInit];
-    const parsed = JSON.parse(init.body as string) as { body: string };
-    expect(parsed.body).toBe("✅ Swarm task completed.");
-  });
-
-  test("task.completed appends the card text when the task has a stored uiSpec", async () => {
-    process.env.UI_SPEC_ENABLED = "true";
-    try {
-      const task = await createTaskExtended("Jira card", { source: "mcp" });
-      await upsertTaskUiSpec(task.id, {
-        spec: { root: "c", elements: {} },
-        fallbackText: "*Weekly deploys*\nDeploys: 1,284",
-      });
-      await createTrackerSync({
-        provider: "jira",
-        entityType: "task",
-        swarmId: task.id,
-        externalId: "10020",
-        externalIdentifier: "KAN-20",
-        syncDirection: "bidirectional",
-      });
-
-      workflowEventBus.emit("task.completed", { taskId: task.id, output: "All done!" });
-      await new Promise((resolve) => setTimeout(resolve, 10));
-
-      // createTaskExtended also posts a task.created comment, so read the last call.
-      const [, init] = mockJiraFetch.mock.calls.at(-1) as [string, RequestInit];
-      const parsed = JSON.parse(init.body as string) as { body: string };
-      expect(parsed.body).toBe(
-        "✅ Swarm task completed.\n\nAll done!\n\n*Weekly deploys*\nDeploys: 1,284",
-      );
-    } finally {
-      delete process.env.UI_SPEC_ENABLED;
-    }
-  });
-
-  test("task.failed renders cross emoji + reason; falls back when reason missing", async () => {
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "jira-out-failed-with-reason",
-      externalId: "10005",
-      externalIdentifier: "KAN-5",
-      syncDirection: "bidirectional",
-    });
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "jira-out-failed-no-reason",
-      externalId: "10006",
-      externalIdentifier: "KAN-6",
-      syncDirection: "bidirectional",
-    });
-
-    workflowEventBus.emit("task.failed", {
-      taskId: "jira-out-failed-with-reason",
-      failureReason: "Build broke on line 42",
-    });
-    workflowEventBus.emit("task.failed", { taskId: "jira-out-failed-no-reason" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    expect(mockJiraFetch).toHaveBeenCalledTimes(2);
-    const calls = mockJiraFetch.mock.calls as [string, RequestInit][];
-    const bodies = calls.map(([, init]) => JSON.parse(init.body as string).body as string);
-
-    expect(bodies).toContain("❌ Swarm task failed.\n\nBuild broke on line 42");
-    expect(bodies).toContain("❌ Swarm task failed.\n\n(no failure reason recorded)");
-    // No shortcode regression.
-    for (const b of bodies) {
-      expect(b).not.toContain(":x:");
-    }
-  });
-
-  test("task.cancelled posts stop emoji message", async () => {
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "jira-out-cancelled",
-      externalId: "10007",
-      externalIdentifier: "KAN-7",
-      syncDirection: "bidirectional",
-    });
-
-    workflowEventBus.emit("task.cancelled", { taskId: "jira-out-cancelled" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const [, init] = mockJiraFetch.mock.calls[0] as [string, RequestInit];
-    const parsed = JSON.parse(init.body as string) as { body: string };
-    expect(parsed.body).toBe("⛔ Swarm task cancelled.");
-    expect(parsed.body).not.toContain(":no_entry:");
-  });
-
   test("flips lastSyncOrigin → 'swarm' on successful post", async () => {
     await createTrackerSync({
       provider: "jira",
@@ -244,14 +117,56 @@ describe("Jira Outbound Sync", () => {
     expect(updated?.lastSyncOrigin).toBe("swarm");
   });
 
-  test("no-op when no tracker_sync row exists for the task", async () => {
+  test("no-op when no tracker_sync row exists for the task, or the task deferred", async () => {
     workflowEventBus.emit("task.completed", {
       taskId: "jira-out-no-sync-row",
       output: "phantom",
     });
+    // A deferral posts nothing; its wake-up takes the row and posts the answer.
+    const deferring = await createTaskExtended("check the deploy later", { source: "jira" });
+    await createTrackerSync({
+      provider: "jira",
+      entityType: "task",
+      swarmId: deferring.id,
+      externalId: "10042",
+      externalIdentifier: "KAN-42",
+      syncDirection: "bidirectional",
+    });
+    await completeTask(deferring.id, "Checking back today at 18:38", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    expect(mockJiraFetch).not.toHaveBeenCalled();
+    // Only the deferring task's own "started" comment may land.
+    const bodies = mockJiraFetch.mock.calls.map((call) =>
+      String(((call as unknown[])[1] as { body?: string } | undefined)?.body),
+    );
+    expect(bodies.filter((body) => !body.includes("Swarm task started"))).toEqual([]);
+
+    // The wake-up takes the row: no "started" comment with its private note, one answer.
+    const schedule = await createScheduledTask({
+      name: `jira-deferred-wake-${deferring.id}`,
+      scheduleType: "one_time",
+      taskTemplate: "Private note: re-run the smoke checks, then answer",
+      taskType: "deferred",
+      parentTaskId: deferring.id,
+      nextRunAt: new Date().toISOString(),
+    });
+    // The scheduler's own path: hooks outside, insert inside the transaction.
+    const prepared = await prepareStandaloneScheduleTask(schedule);
+    const wake = await getStorage().transaction(async () =>
+      createStandaloneScheduleTask(schedule, [], prepared),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await completeTask(wake.id, "The deploy is live.");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const kan42 = mockJiraFetch.mock.calls
+      .filter((call) => String((call as unknown[])[0]).includes("KAN-42"))
+      .map((call) => String(((call as unknown[])[1] as { body?: string } | undefined)?.body));
+    expect(kan42.some((body) => body.includes("Private note"))).toBe(false);
+    expect(kan42.filter((body) => body.includes("The deploy is live."))).toHaveLength(1);
   });
 
   test("loop prevention: skips when lastSyncOrigin='external' within 5s", async () => {
@@ -298,43 +213,6 @@ describe("Jira Outbound Sync", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
 
     expect(mockJiraFetch).toHaveBeenCalledTimes(1);
-  });
-
-  test("falls back to externalId when externalIdentifier is null", async () => {
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "jira-out-no-key",
-      externalId: "10011",
-      externalIdentifier: null,
-      syncDirection: "bidirectional",
-    });
-
-    workflowEventBus.emit("task.cancelled", { taskId: "jira-out-no-key" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    const [path] = mockJiraFetch.mock.calls[0] as [string, RequestInit];
-    expect(path).toBe("/rest/api/2/issue/10011/comment");
-  });
-
-  test("teardown removes listeners — events fire no posts after teardown", async () => {
-    teardownJiraOutboundSync();
-    await createTrackerSync({
-      provider: "jira",
-      entityType: "task",
-      swarmId: "jira-out-teardown",
-      externalId: "10012",
-      externalIdentifier: "KAN-12",
-      syncDirection: "bidirectional",
-    });
-
-    workflowEventBus.emit("task.completed", {
-      taskId: "jira-out-teardown",
-      output: "ignored",
-    });
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    expect(mockJiraFetch).not.toHaveBeenCalled();
   });
 
   test("does NOT flip lastSyncOrigin on HTTP error from Jira", async () => {

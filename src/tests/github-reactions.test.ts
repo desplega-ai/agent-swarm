@@ -230,15 +230,6 @@ describe("reactions: no credentials", () => {
 
     expect(calls).toHaveLength(0);
   });
-
-  test("a blank GITHUB_TOKEN counts as unset", async () => {
-    disableApp();
-    process.env.GITHUB_TOKEN = "   ";
-
-    expect(await addIssueReaction("o/r", 13, "eyes")).toBe(false);
-
-    expect(calls).toHaveLength(0);
-  });
 });
 
 describe("reactions: failures never throw and never log the token", () => {

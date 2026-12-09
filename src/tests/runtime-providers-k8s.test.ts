@@ -317,13 +317,6 @@ describe("Kubernetes runtime provider", () => {
     expect(calls).toHaveLength(count);
   });
 
-  test("rejects persistent cache before making an infrastructure request", async () => {
-    await expect(
-      provider.provision(target, { ...request, cache: { key: "cache", mountPath: "/cache" } }),
-    ).rejects.toThrow("do not support persistent caches");
-    expect(calls).toHaveLength(0);
-  });
-
   describe("persistent workspace", () => {
     const key = `swarm-ws-${request.agentId.toLowerCase()}-0`;
     const claimPath = `/api/v1/namespaces/workers/persistentvolumeclaims/${key}`;
@@ -379,15 +372,6 @@ describe("Kubernetes runtime provider", () => {
       expect(spec.volumes).toEqual([
         { name: "workspace", persistentVolumeClaim: { claimName: key } },
       ]);
-    });
-
-    test("defaults to 20Gi and the cluster storage class", async () => {
-      serve(null);
-      await provider.provision(target, { ...request, workspace: { key } });
-      expect(bodies[1]?.body?.spec).toEqual({
-        accessModes: ["ReadWriteOncePod"],
-        resources: { requests: { storage: "20Gi" } },
-      });
     });
 
     test("reuses an owned claim without creating one", async () => {

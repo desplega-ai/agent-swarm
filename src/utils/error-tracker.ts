@@ -63,7 +63,7 @@ export interface SpendCap {
  * `utilization`, which the observed Fable event only carries on the unified
  * entry — is kept rather than dropped.
  */
-export function parseRateLimitWindowTelemetry(
+function parseRateLimitWindowTelemetry(
   json: Record<string, unknown>,
   lastSeenAt = new Date().toISOString(),
 ): Array<{ rateLimitType: string; info: RateLimitWindowInfo }> | null {

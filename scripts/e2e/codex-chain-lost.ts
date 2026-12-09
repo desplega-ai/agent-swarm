@@ -34,7 +34,7 @@ export function markCodexChainLost(result: E2eResult): E2eResult {
 }
 
 /** Rewrites the file in place. A missing file needs nothing: the report flags the leg as missing. */
-export async function markCodexChainLostFile(path: string): Promise<boolean> {
+async function markCodexChainLostFile(path: string): Promise<boolean> {
   const file = Bun.file(path);
   if (!(await file.exists())) return false;
   const marked = markCodexChainLost((await file.json()) as E2eResult);

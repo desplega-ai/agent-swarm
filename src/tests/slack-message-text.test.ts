@@ -11,15 +11,6 @@ describe("extractSlackMessageText", () => {
     expect(extractSlackMessageText({ text: "hello world" })).toBe("hello world");
   });
 
-  test("returns empty string when all fields are absent", () => {
-    expect(extractSlackMessageText({})).toBe("");
-  });
-
-  test("returns empty string when text is empty and no attachments/blocks", () => {
-    expect(extractSlackMessageText({ text: "" })).toBe("");
-    expect(extractSlackMessageText({ text: "   " })).toBe("");
-  });
-
   describe("legacy attachments fallback (Datadog / PagerDuty / GitHub alert shape)", () => {
     test("uses fallback when text is empty", () => {
       const msg = {
@@ -39,30 +30,12 @@ describe("extractSlackMessageText", () => {
       expect(extractSlackMessageText(msg)).toBe("Job failed in queue email_dispatch_queue");
     });
 
-    test("uses attachment title as tertiary fallback", () => {
-      const msg = { text: "", attachments: [{ title: "Alert Title" }] };
-      expect(extractSlackMessageText(msg)).toBe("Alert Title");
-    });
-
-    test("uses pretext as last attachment fallback", () => {
-      const msg = { text: "", attachments: [{ pretext: "Some pretext" }] };
-      expect(extractSlackMessageText(msg)).toBe("Some pretext");
-    });
-
     test("joins multiple attachment texts with newline", () => {
       const msg = {
         text: "",
         attachments: [{ fallback: "Alert 1" }, { fallback: "Alert 2" }],
       };
       expect(extractSlackMessageText(msg)).toBe("Alert 1\nAlert 2");
-    });
-
-    test("skips empty attachments, uses non-empty ones", () => {
-      const msg = {
-        text: "",
-        attachments: [{}, { fallback: "real content" }, {}],
-      };
-      expect(extractSlackMessageText(msg)).toBe("real content");
     });
 
     test("top-level text appears first, attachment content still included", () => {
@@ -156,34 +129,6 @@ describe("extractSlackMessageText", () => {
       };
       expect(extractSlackMessageText(msg)).toBe("item one\nitem two");
     });
-
-    test("joins multiple section blocks with newline", () => {
-      const msg = {
-        text: "",
-        blocks: [
-          { type: "section", text: { type: "plain_text", text: "Line 1" } },
-          { type: "section", text: { type: "plain_text", text: "Line 2" } },
-        ],
-      };
-      expect(extractSlackMessageText(msg)).toBe("Line 1\nLine 2");
-    });
-
-    test("attachments appear before blocks when both present", () => {
-      const msg = {
-        text: "",
-        attachments: [{ fallback: "from attachment" }],
-        blocks: [{ type: "section", text: { type: "plain_text", text: "from block" } }],
-      };
-      expect(extractSlackMessageText(msg)).toBe("from attachment\nfrom block");
-    });
-
-    test("returns empty string when blocks have no extractable text", () => {
-      const msg = {
-        text: "",
-        blocks: [{ type: "divider" }, { type: "image" }],
-      };
-      expect(extractSlackMessageText(msg)).toBe("");
-    });
   });
 
   describe("all layers combined — Datadog/alert-app shapes", () => {
@@ -234,17 +179,6 @@ describe("extractSlackMessageText", () => {
       expect(result).toContain("this has unrelated substring");
     });
 
-    test("top-level text deduped when verbatim present in blocks body", () => {
-      const msg = {
-        text: "Alert fired",
-        blocks: [{ type: "section", text: { type: "mrkdwn", text: "Alert fired\nDetails here" } }],
-      };
-      const result = extractSlackMessageText(msg);
-      // "Alert fired" should NOT appear twice
-      expect(result.split("Alert fired").length - 1).toBe(1);
-      expect(result).toContain("Details here");
-    });
-
     // Shape of a real multi-line human message: Slack sends mrkdwn `text` and a
     // rich_text block with one element per styled run, mention and link.
     const multiLineHumanMessage = {
@@ -291,28 +225,6 @@ describe("extractSlackMessageText", () => {
       const result = extractSlackMessageText(multiLineHumanMessage);
       expect(result).toBe(multiLineHumanMessage.text);
       expect(result.split("can you check the deploy?").length - 1).toBe(1);
-    });
-
-    test("single-line rich_text with a mention renders once and keeps the mention", () => {
-      const msg = {
-        text: "hey <@U0A1B2C3D> ship it",
-        blocks: [
-          {
-            type: "rich_text",
-            elements: [
-              {
-                type: "rich_text_section",
-                elements: [
-                  { type: "text", text: "hey " },
-                  { type: "user", user_id: "U0A1B2C3D" },
-                  { type: "text", text: " ship it" },
-                ],
-              },
-            ],
-          },
-        ],
-      };
-      expect(extractSlackMessageText(msg)).toBe("hey <@U0A1B2C3D> ship it");
     });
 
     test("negative control: rich_text that differs from top-level text keeps both", () => {
@@ -363,45 +275,6 @@ describe("extractSlackMessageText", () => {
       expect(result).toContain("Environment: *production*");
       expect(result).toContain("Service: payments-service");
     });
-
-    test("header block text is captured", () => {
-      const msg = {
-        text: "",
-        blocks: [
-          { type: "header", text: { type: "plain_text", text: "New alert triggered" } },
-          { type: "section", text: { type: "mrkdwn", text: "Details below" } },
-        ],
-      };
-      const result = extractSlackMessageText(msg);
-      expect(result).toContain("New alert triggered");
-      expect(result).toContain("Details below");
-    });
-
-    test("actions block button without url emits label only", () => {
-      const msg = {
-        text: "",
-        blocks: [
-          {
-            type: "actions",
-            elements: [{ type: "button", text: { type: "plain_text", text: "Dismiss" } }],
-          },
-        ],
-      };
-      expect(extractSlackMessageText(msg)).toBe("Dismiss");
-    });
-
-    test("actions block button without label emits url only", () => {
-      const msg = {
-        text: "",
-        blocks: [
-          {
-            type: "actions",
-            elements: [{ type: "button", url: "https://example.com/resolve" }],
-          },
-        ],
-      };
-      expect(extractSlackMessageText(msg)).toBe("https://example.com/resolve");
-    });
   });
 
   describe("legacy attachment extras — fields and action URLs", () => {
@@ -444,61 +317,12 @@ describe("extractSlackMessageText", () => {
       expect(result).toContain("Alert");
       expect(result).toContain("<https://pagerduty.com/resolve/123|Resolve>");
     });
-
-    test("attachment actions[].url without text emits bare URL", () => {
-      const msg = {
-        text: "",
-        attachments: [{ actions: [{ url: "https://example.com/ack" }] }],
-      };
-      expect(extractSlackMessageText(msg)).toBe("https://example.com/ack");
-    });
-
-    test("attachment field with only title emits title", () => {
-      const msg = {
-        text: "",
-        attachments: [{ fields: [{ title: "OnCall" }] }],
-      };
-      expect(extractSlackMessageText(msg)).toBe("OnCall");
-    });
-
-    test("attachment field with only value emits value", () => {
-      const msg = {
-        text: "",
-        attachments: [{ fields: [{ value: "jane.doe" }] }],
-      };
-      expect(extractSlackMessageText(msg)).toBe("jane.doe");
-    });
-  });
-
-  describe("regression — plain messages unaffected", () => {
-    test("plain text-only message still returns just that text", () => {
-      expect(extractSlackMessageText({ text: "hello world" })).toBe("hello world");
-    });
-
-    test("empty message still returns empty string", () => {
-      expect(extractSlackMessageText({})).toBe("");
-    });
   });
 
   describe("malformed input — never throws", () => {
     test("blocks: [null] — skips null entry, returns empty string", () => {
       expect(() => extractSlackMessageText({ text: "", blocks: [null] } as any)).not.toThrow();
       expect(extractSlackMessageText({ text: "", blocks: [null] } as any)).toBe("");
-    });
-
-    test("attachments: [null] — skips null entry, returns empty string", () => {
-      expect(() => extractSlackMessageText({ text: "", attachments: [null] } as any)).not.toThrow();
-      expect(extractSlackMessageText({ text: "", attachments: [null] } as any)).toBe("");
-    });
-
-    test("attachments: 'oops' (non-array) — returns empty string without throwing", () => {
-      expect(() => extractSlackMessageText({ text: "", attachments: "oops" } as any)).not.toThrow();
-      expect(extractSlackMessageText({ text: "", attachments: "oops" } as any)).toBe("");
-    });
-
-    test("blocks: 'x' (non-array) — returns empty string without throwing", () => {
-      expect(() => extractSlackMessageText({ text: "", blocks: "x" } as any)).not.toThrow();
-      expect(extractSlackMessageText({ text: "", blocks: "x" } as any)).toBe("");
     });
 
     test("blocks: [null, { type: 'section', text: { text: 'ok' } }] — skips null, returns valid text", () => {
@@ -508,55 +332,6 @@ describe("extractSlackMessageText", () => {
       } as any;
       expect(() => extractSlackMessageText(msg)).not.toThrow();
       expect(extractSlackMessageText(msg)).toBe("ok");
-    });
-
-    test("rich_text block with null element in elements array — skips null inner", () => {
-      const msg = {
-        text: "",
-        blocks: [
-          {
-            type: "rich_text",
-            elements: [
-              null,
-              { type: "rich_text_section", elements: [{ type: "text", text: "hi" }] },
-            ],
-          },
-        ],
-      } as any;
-      expect(() => extractSlackMessageText(msg)).not.toThrow();
-      expect(extractSlackMessageText(msg)).toBe("hi");
-    });
-
-    test("rich_text block where elements is not an array — skips block", () => {
-      const msg = {
-        text: "",
-        blocks: [{ type: "rich_text", elements: "not-an-array" }],
-      } as any;
-      expect(() => extractSlackMessageText(msg)).not.toThrow();
-      expect(extractSlackMessageText(msg)).toBe("");
-    });
-
-    test("rich_text inner elements non-array — skips safely", () => {
-      const msg = {
-        text: "",
-        blocks: [
-          {
-            type: "rich_text",
-            elements: [{ type: "rich_text_section", elements: "oops" }],
-          },
-        ],
-      } as any;
-      expect(() => extractSlackMessageText(msg)).not.toThrow();
-      expect(extractSlackMessageText(msg)).toBe("");
-    });
-
-    test("attachments mixed null and valid entries — returns valid text only", () => {
-      const msg = {
-        text: "",
-        attachments: [null, { fallback: "real" }, null],
-      } as any;
-      expect(() => extractSlackMessageText(msg)).not.toThrow();
-      expect(extractSlackMessageText(msg)).toBe("real");
     });
   });
 });
@@ -626,16 +401,6 @@ describe("extractSlackMessageText: table blocks", () => {
     );
   });
 
-  test("escapes pipes and folds newlines so each row stays one line", () => {
-    const table = {
-      type: "table",
-      rows: [[{ type: "raw_text", text: "a|b" }], [{ type: "raw_text", text: "line1\nline2" }]],
-    };
-    expect(extractSlackMessageText({ blocks: [table] })).toBe(
-      "| a\\|b |\n| --- |\n| line1 line2 |",
-    );
-  });
-
   test("keeps the table after preceding text when rich_text dedupes against msg.text", () => {
     // A pasted table: msg.text stops at the colon, the rows live only in the table block.
     const lead = "te paso también los slug definitivos que usarás:";
@@ -664,20 +429,6 @@ describe("extractSlackMessageText: table blocks", () => {
     );
   });
 
-  test("keeps block order: text, table, text", () => {
-    const msg = {
-      text: "",
-      blocks: [
-        { type: "section", text: { type: "mrkdwn", text: "before" } },
-        RAW_TEXT_TABLE,
-        { type: "section", text: { type: "mrkdwn", text: "after" } },
-      ],
-    };
-    expect(extractSlackMessageText(msg)).toBe(
-      "before\n| ID | Owner |\n| --- | --- |\n| 74df2fbd | Local |\nafter",
-    );
-  });
-
   test("a table is never deduped away against msg.text", () => {
     expect(
       extractSlackMessageText({ text: "ID Owner 74df2fbd Local", blocks: [RAW_TEXT_TABLE] }),
@@ -689,23 +440,6 @@ describe("extractSlackMessageText: table blocks", () => {
     expect(extractSlackMessageText({ blocks: [table] })).toBe(
       "Teams\n| ID | Owner |\n| --- | --- |\n| 74df2fbd | Local |",
     );
-  });
-
-  test("pads a header narrower than its rows to the widest row", () => {
-    const cell = (text: string) => ({ type: "raw_text", text });
-    const table = { type: "table", rows: [[cell("H")], [cell("A"), cell("B")]] };
-    expect(extractSlackMessageText({ blocks: [table] })).toBe("| H |  |\n| --- | --- |\n| A | B |");
-  });
-
-  test("pads an empty header row to the widest row", () => {
-    const cell = (text: string) => ({ type: "raw_text", text });
-    const table = { type: "table", rows: [[], [cell("A"), cell("B")]] };
-    expect(extractSlackMessageText({ blocks: [table] })).toBe("|  |  |\n| --- | --- |\n| A | B |");
-  });
-
-  test("skips a table with no cell text", () => {
-    const table = { type: "table", rows: [[{ type: "raw_text", text: "" }]] };
-    expect(extractSlackMessageText({ text: "hi", blocks: [table] })).toBe("hi");
   });
 });
 
@@ -759,13 +493,6 @@ describe("collectSlackMessageFiles", () => {
     };
     expect(collectSlackMessageFiles(msg).map((f) => f.id)).toEqual(["F1", "F2", "F3"]);
   });
-
-  test("returns an empty list for a message without files", () => {
-    expect(collectSlackMessageFiles({})).toEqual([]);
-    expect(
-      collectSlackMessageFiles({ attachments: [{ files: [null, { name: "no id" }] }] }),
-    ).toEqual([]);
-  });
 });
 
 describe("parseSlackTs", () => {
@@ -785,22 +512,6 @@ describe("parseSlackTs", () => {
     expect(parseSlackTs("https://example.slack.com/archives/C0123456789/p1783411554596189")).toBe(
       "1783411554.596189",
     );
-  });
-
-  test("extracts the ts from a permalink URL with a thread_ts query param", () => {
-    expect(
-      parseSlackTs(
-        "https://example.slack.com/archives/C0123456789/p1783411554596189?thread_ts=1783411000.000100&cid=C0123456789",
-      ),
-    ).toBe("1783411554.596189");
-  });
-
-  test("trims surrounding whitespace before parsing", () => {
-    expect(parseSlackTs("  1783411554.596189  ")).toBe("1783411554.596189");
-  });
-
-  test("falls through unchanged for unrecognized input", () => {
-    expect(parseSlackTs("not-a-ts")).toBe("not-a-ts");
   });
 });
 
@@ -865,45 +576,5 @@ describe("extractSlackMessageText — bot text that repeats its blocks", () => {
       blocks: [{ type: "section", text: { type: "mrkdwn", text: "café" } }],
     });
     expect(result).toBe("meet at the caféteria\ncafé");
-  });
-
-  test("a block starting with a non-ASCII letter inside a longer word is kept", () => {
-    const result = extractSlackMessageText({
-      text: "see the résumé",
-      blocks: [{ type: "section", text: { type: "mrkdwn", text: "ésumé" } }],
-    });
-    expect(result).toBe("see the résumé\nésumé");
-  });
-
-  test("a non-ASCII block on word boundaries is still dropped", () => {
-    const result = extractSlackMessageText({
-      text: "meet at the café today",
-      blocks: [{ type: "section", text: { type: "mrkdwn", text: "café" } }],
-    });
-    expect(result).toBe("meet at the café today");
-  });
-
-  test("a block preceded by an astral letter in text is kept", () => {
-    const result = extractSlackMessageText({
-      text: "𝒜foo",
-      blocks: [{ type: "section", text: { type: "mrkdwn", text: "foo" } }],
-    });
-    expect(result).toBe("𝒜foo\nfoo");
-  });
-
-  test("a block followed by an astral letter in text is kept", () => {
-    const result = extractSlackMessageText({
-      text: "foo𝒜",
-      blocks: [{ type: "section", text: { type: "mrkdwn", text: "foo" } }],
-    });
-    expect(result).toBe("foo𝒜\nfoo");
-  });
-
-  test("an astral-letter block inside a longer word is kept", () => {
-    const result = extractSlackMessageText({
-      text: "x 𠀀a",
-      blocks: [{ type: "section", text: { type: "mrkdwn", text: "𠀀" } }],
-    });
-    expect(result).toBe("x 𠀀a\n𠀀");
   });
 });

@@ -127,7 +127,7 @@ const OnboardingFirstTaskStepStateSchema = onboardingStepStateSchema(
   OnboardingFirstTaskMethodSchema,
 );
 
-export const OnboardingStateSchema = z.object({
+const OnboardingStateSchema = z.object({
   version: z.literal(1),
   startedAt: z.string().datetime(),
   currentStep: OnboardingStepIdSchema,

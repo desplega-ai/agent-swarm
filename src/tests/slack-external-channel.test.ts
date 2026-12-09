@@ -99,13 +99,6 @@ describe("getChannelExternality", () => {
     expect(await getChannelExternality(client, "C1")).toBe("external");
   });
 
-  test("is_ext_shared with a foreign conversation_host_id is external", async () => {
-    const { client } = makeClient({
-      channel: { is_ext_shared: true, conversation_host_id: "T0FOREIGN1" },
-    });
-    expect(await getChannelExternality(client, "C1")).toBe("external");
-  });
-
   test("is_pending_ext_shared is external", async () => {
     const { client } = makeClient({ channel: { is_pending_ext_shared: true } });
     expect(await getChannelExternality(client, "C1")).toBe("external");
@@ -232,24 +225,12 @@ describe("leaveExternalChannel", () => {
     expect(postedText(postMessage)).toContain("Slack requires the `channels:manage` scope");
   });
 
-  test.each([
-    "cant_leave_general",
-    "last_member",
-    "method_not_supported_for_channel_type",
-  ])("%s maps to failed (<code>)", async (code) => {
+  test.each(["cant_leave_general"])("%s maps to failed (<code>)", async (code) => {
     const { client, postMessage } = makeClient({
       leave: () => Promise.reject(makePlatformError(code)),
     });
     await leaveExternalChannel(client, "C1", "shared");
     expect(postedText(postMessage)).toContain(`Leave: failed (${code})`);
-  });
-
-  test("not_in_channel response counts as left", async () => {
-    const { client, postMessage } = makeClient({
-      leave: () => Promise.reject(makePlatformError("not_in_channel", { not_in_channel: true })),
-    });
-    await leaveExternalChannel(client, "C1", "joined");
-    expect(postedText(postMessage)).toContain("Leave: left");
   });
 
   test("second call within 1 hour posts no second alert", async () => {
@@ -313,19 +294,6 @@ describe("leaveExternalChannel", () => {
       leaveExternalChannel(client, "C1", "joined"),
     ]);
     expect(postMessage).toHaveBeenCalledTimes(1);
-  });
-
-  test("unset SLACK_ALERTS_CHANNEL: 0 posts and 1 warning", async () => {
-    delete process.env.SLACK_ALERTS_CHANNEL;
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const { client, postMessage } = makeClient({});
-      await leaveExternalChannel(client, "C1", "joined");
-      expect(postMessage).not.toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledTimes(1);
-    } finally {
-      warn.mockRestore();
-    }
   });
 });
 

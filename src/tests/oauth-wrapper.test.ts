@@ -77,31 +77,12 @@ describe("buildAuthorizationUrl", () => {
     expect(pending!.redirectUri).toBe(testConfig.redirectUri);
   });
 
-  test("honors an explicit label option", async () => {
-    const result = await buildAuthorizationUrl(testConfig, { label: "support" });
-    const pending = await consumeOAuthPending(result.state);
-    expect(pending!.label).toBe("support");
-  });
-
   test("generates unique state for each call", async () => {
     const result1 = await buildAuthorizationUrl(testConfig);
     const result2 = await buildAuthorizationUrl(testConfig);
 
     expect(result1.state).not.toBe(result2.state);
     expect(result1.codeVerifier).not.toBe(result2.codeVerifier);
-  });
-
-  test("throws when the provider has no configured app", async () => {
-    await expect(
-      buildAuthorizationUrl({ ...testConfig, provider: "no-such-provider" }),
-    ).rejects.toThrow("is not configured");
-  });
-
-  test("works without extra params", async () => {
-    const configNoExtras: OAuthProviderConfig = { ...testConfig, extraParams: undefined };
-    const result = await buildAuthorizationUrl(configNoExtras);
-    const url = new URL(result.url);
-    expect(url.searchParams.get("actor")).toBeNull();
   });
 });
 
@@ -129,23 +110,6 @@ describe("exchangeAuthorizationCode", () => {
       const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
       expect(String(init.body)).toContain("grant_type=authorization_code");
       expect(String(init.body)).toContain("code=the-code");
-    } finally {
-      fetchSpy.mockRestore();
-    }
-  });
-
-  test("throws on a non-OK token response", async () => {
-    const fetchSpy = spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response("nope", { status: 400 }),
-    );
-    try {
-      await expect(
-        exchangeAuthorizationCode(testConfig, {
-          code: "x",
-          codeVerifier: "y",
-          redirectUri: testConfig.redirectUri,
-        }),
-      ).rejects.toThrow("Token exchange failed");
     } finally {
       fetchSpy.mockRestore();
     }

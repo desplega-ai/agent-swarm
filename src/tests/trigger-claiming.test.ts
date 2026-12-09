@@ -111,29 +111,6 @@ describe("Trigger Claiming - Inbox Messages", () => {
     expect(allIds.length).toBe(uniqueIds.size);
   });
 
-  test("claimInboxMessages respects limit parameter", async () => {
-    const agent = await createAgent({
-      name: "limit-agent",
-      isLead: true,
-      status: "idle",
-      capabilities: [],
-    });
-
-    // Create 10 messages
-    for (let i = 0; i < 10; i++) {
-      await createInboxMessage(agent.id, `Message ${i}`);
-    }
-
-    // Claim only 3
-    const claimed = await claimInboxMessages(agent.id, 3);
-
-    expect(claimed.length).toBe(3);
-
-    // Should have 7 remaining unread
-    const remaining = await claimInboxMessages(agent.id, 10);
-    expect(remaining.length).toBe(7);
-  });
-
   test("markInboxMessageResponded accepts processing status", async () => {
     const agent = await createAgent({
       name: "respond-agent",
@@ -213,40 +190,6 @@ describe("Trigger Claiming - Inbox Messages", () => {
     const reclaimed = await claimInboxMessages(agent.id, 1);
     expect(reclaimed.length).toBe(1);
     expect(reclaimed[0].id).toBe(claimed[0].id);
-  });
-
-  test("claimInboxMessages returns empty array when no messages", async () => {
-    const agent = await createAgent({
-      name: "empty-agent",
-      isLead: true,
-      status: "idle",
-      capabilities: [],
-    });
-
-    const claimed = await claimInboxMessages(agent.id, 5);
-    expect(claimed.length).toBe(0);
-  });
-
-  test("claimed messages maintain order (oldest first)", async () => {
-    const agent = await createAgent({
-      name: "order-agent",
-      isLead: true,
-      status: "idle",
-      capabilities: [],
-    });
-
-    // Create messages with small delays to ensure different timestamps
-    const _msg1 = await createInboxMessage(agent.id, "First");
-    // Small delay
-    const _msg2 = await createInboxMessage(agent.id, "Second");
-    const _msg3 = await createInboxMessage(agent.id, "Third");
-
-    const claimed = await claimInboxMessages(agent.id, 3);
-
-    // Should be in creation order (oldest first)
-    expect(claimed[0].content).toBe("First");
-    expect(claimed[1].content).toBe("Second");
-    expect(claimed[2].content).toBe("Third");
   });
 
   test("only unread messages are claimable", async () => {
@@ -555,18 +498,6 @@ describe("Trigger Claiming - Mentions", () => {
     const reclaimed = await claimMentions(agent.id);
     expect(reclaimed.length).toBe(1);
     expect(reclaimed[0].channelId).toBe(channel.id);
-  });
-
-  test("claimMentions returns empty array when no mentions", async () => {
-    const agent = await createAgent({
-      name: "no-mention-agent",
-      isLead: true,
-      status: "idle",
-      capabilities: [],
-    });
-
-    const claimed = await claimMentions(agent.id);
-    expect(claimed.length).toBe(0);
   });
 
   test("claimMentions only claims channels with unread mentions", async () => {

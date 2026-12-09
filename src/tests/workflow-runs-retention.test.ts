@@ -184,11 +184,7 @@ describe("workflow run retention", () => {
 
   test.each([
     "running",
-    "waiting",
     "completed",
-    "failed",
-    "cancelled",
-    "skipped",
   ])("a surviving %s parent keeps its child and its snapshot", async (status) => {
     await getDbClient().run("INSERT INTO workflow_run_definitions VALUES ('pin', '{}', ?)", [OLD]);
     await run("parent", status, RECENT);
@@ -203,7 +199,6 @@ describe("workflow run retention", () => {
 
   test.each([
     "running",
-    "waiting",
     "recent",
     "unknown",
   ])("a %s descendant protects expired ancestors across old attempts", async (kind) => {

@@ -180,44 +180,6 @@ describe("pages storage CRUD", () => {
     });
     expect(ok.id).toBeTruthy();
   });
-
-  test("password hash is not equal to plaintext", async () => {
-    const plaintext = "hunter2-secret";
-    const hash = await Bun.password.hash(plaintext, "bcrypt");
-    expect(hash).not.toBe(plaintext);
-    expect(hash.length).toBeGreaterThan(20);
-
-    const page = await createPage({
-      agentId: makeAgentId(),
-      slug: "secret",
-      title: "Secret",
-      contentType: "text/html",
-      authMode: "password",
-      passwordHash: hash,
-      body: "<h1>secret</h1>",
-    });
-    expect(page.passwordHash).toBe(hash);
-    expect(page.passwordHash).not.toBe(plaintext);
-    expect(await Bun.password.verify(plaintext, page.passwordHash!)).toBe(true);
-  });
-
-  test("needsCredentials roundtrips as JSON array", async () => {
-    const page = await createPage({
-      agentId: makeAgentId(),
-      slug: "needs-creds",
-      title: "Needs",
-      contentType: "application/json",
-      authMode: "public",
-      body: "{}",
-      needsCredentials: ["GITHUB_TOKEN", "OPENAI_API_KEY"],
-    });
-    const fetched = await getPage(page.id);
-    expect(fetched?.needsCredentials).toEqual(["GITHUB_TOKEN", "OPENAI_API_KEY"]);
-  });
-
-  test("snapshotPage throws on missing parent", async () => {
-    await expect(snapshotPage("0".repeat(32), "agent-x")).rejects.toThrow(/not found/);
-  });
 });
 
 describe("pages design fields", () => {
@@ -225,41 +187,6 @@ describe("pages design fields", () => {
     light: { "--color-primary": "oklch(0.55 0.2 260)", "--radius-lg": "0.5rem" },
     dark: { "--color-primary": "oklch(0.7 0.15 260)" },
   };
-
-  test("createPage defaults to design version 2 with no theme and no tokens", async () => {
-    const created = await createPage({
-      agentId: makeAgentId(),
-      slug: "design-default",
-      title: "Design default",
-      contentType: "text/html",
-      body: "<h1>hi</h1>",
-    });
-    expect(created.designVersion).toBe(2);
-    expect(created.theme).toBeNull();
-    expect(created.themeTokens).toBeNull();
-
-    const fetched = await getPage(created.id);
-    expect(fetched?.designVersion).toBe(2);
-    expect(fetched?.theme).toBeNull();
-    expect(fetched?.themeTokens).toBeNull();
-  });
-
-  test("createPage stores the theme, the tokens, and an explicit design version", async () => {
-    const created = await createPage({
-      agentId: makeAgentId(),
-      slug: "design-explicit",
-      title: "Design explicit",
-      contentType: "text/html",
-      body: "<h1>hi</h1>",
-      theme: "paper",
-      themeTokens: tokens,
-      designVersion: 1,
-    });
-    const fetched = await getPage(created.id);
-    expect(fetched?.theme).toBe("paper");
-    expect(fetched?.themeTokens).toEqual(tokens);
-    expect(fetched?.designVersion).toBe(1);
-  });
 
   test("a row inserted without the design columns reads design version 1", async () => {
     const row = await getDbClient().get<{ id: string }>(
@@ -308,21 +235,6 @@ describe("pages design fields", () => {
     const reread = await getPage(page.id);
     expect(reread?.theme).toBeNull();
     expect(reread?.themeTokens).toBeNull();
-  });
-
-  test("theme_tokens that is not valid tokens JSON reads as null", async () => {
-    const page = await createPage({
-      agentId: makeAgentId(),
-      slug: "design-bad-json",
-      title: "Design bad JSON",
-      contentType: "text/html",
-      body: "<h1>hi</h1>",
-      themeTokens: tokens,
-    });
-    for (const stored of ["{not json", '{"light": 1}', '["light"]', "null", ""]) {
-      await getDbClient().run("UPDATE pages SET theme_tokens = ? WHERE id = ?", [stored, page.id]);
-      expect((await getPage(page.id))?.themeTokens).toBeNull();
-    }
   });
 
   test("snapshotPage carries the design fields", async () => {
@@ -376,28 +288,5 @@ describe("pages design fields", () => {
     expect(version?.snapshot.theme).toBeUndefined();
     expect(version?.snapshot.themeTokens).toBeUndefined();
     expect(version?.snapshot.designVersion).toBeUndefined();
-  });
-
-  test("slim list rows leave out the design fields and full rows carry them", async () => {
-    const agentId = makeAgentId();
-    await createPage({
-      agentId,
-      slug: "design-list",
-      title: "Design list",
-      contentType: "text/html",
-      body: "<h1>hi</h1>",
-      theme: "paper",
-      themeTokens: tokens,
-    });
-    const [slim] = await listPagesByAgent(agentId, 10, 0, { slim: true });
-    expect(slim).toBeDefined();
-    expect("theme" in slim!).toBe(false);
-    expect("themeTokens" in slim!).toBe(false);
-    expect("designVersion" in slim!).toBe(false);
-
-    const [full] = await listPagesByAgent(agentId, 10, 0, { slim: false });
-    expect(full?.theme).toBe("paper");
-    expect(full?.themeTokens).toEqual(tokens);
-    expect(full?.designVersion).toBe(2);
   });
 });

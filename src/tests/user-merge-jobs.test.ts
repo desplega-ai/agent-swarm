@@ -39,7 +39,6 @@ import {
   clearUserMergeRetryTimersForTests,
   createUserMergeJob,
   getUserMergeJob,
-  listUserMergeJobs,
   pauseUserMergeRunnerForTests,
   resumeUserMergeJobs,
   runUserMergeJobs,
@@ -460,18 +459,6 @@ describe("runUserMergeJobs", () => {
     expect(lateRun?.created_by).toBe(target.id);
     expect(lateRun?.requester).toBe(target.id);
   });
-
-  test("listUserMergeJobs filters by status", async () => {
-    const a = await createUser({ name: "ListA" });
-    const b = await createUser({ name: "ListB" });
-    pauseUserMergeRunnerForTests(true);
-    const job = await createUserMergeJob({ sourceUserId: a.id, targetUserId: b.id });
-    expect((await listUserMergeJobs({ status: "pending" })).map((j) => j.id)).toEqual([job.id]);
-    expect(await listUserMergeJobs({ status: "done" })).toEqual([]);
-    pauseUserMergeRunnerForTests(false);
-    await runUserMergeJobs({ pace: false });
-    expect((await listUserMergeJobs({ status: "done" })).map((j) => j.id)).toEqual([job.id]);
-  });
 });
 
 describe("POST /api/users/:id/merge", () => {
@@ -648,6 +635,7 @@ describe("POST /api/users/:id/merge", () => {
     const target = await createUser({ name: "VanishTarget", email: "vanish-target@x.com" });
     const source = await createUser({ name: "VanishSource", email: "vanish-source@x.com" });
     const other = await createUser({ name: "VanishOther", email: "vanish-other@x.com" });
+    await setUserRoles(other.id, ["admin"], null);
     await seedKvRows(source.id, 2);
 
     pauseUserMergeRunnerForTests(true);

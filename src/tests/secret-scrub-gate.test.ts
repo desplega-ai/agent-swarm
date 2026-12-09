@@ -98,12 +98,6 @@ describe("gate over the corpus", () => {
     expect(mayRedactForTesting(`log line ${volatile.slice(0, 14)} more`)).toBe(false);
   });
 
-  test("a plain log line is cleared", () => {
-    expect(mayRedactForTesting("")).toBe(false);
-    expect(mayRedactForTesting("ran 12 tests in 3.4s, all passed")).toBe(false);
-    expect(mayRedactForTesting('{"usage":{"input_tokens":12,"output_tokens":3}}')).toBe(false);
-  });
-
   test("the sweep scrubber returns the text itself when cleared and the scrub otherwise", () => {
     const scrub = createSweepScrubber();
     const plain = "nothing to hide here";

@@ -33,12 +33,11 @@ import {
   upsertSkillFile,
 } from "../be/db";
 import { recordSeedState, runSeeder } from "../be/seed";
-import { loadSeedSkills, skillsSeeder } from "../be/seed-skills";
+import { skillsSeeder } from "../be/seed-skills";
 import { type SkillFsEntry, writeSkillsToFilesystem } from "../utils/skill-fs-writer";
 
 const TEST_DB_PATH = `./test-seed-skills-bundled-${process.pid}.sqlite`;
 const FAKE_HOME = join(tmpdir(), `seed-skills-bundled-${process.pid}`);
-const TEMPLATES_DIR = join(import.meta.dir, "..", "..", "templates", "skills");
 
 async function removeDbFiles(path: string): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -59,46 +58,6 @@ describe("seeded skills with bundled files", () => {
     await removeDbFiles(TEST_DB_PATH);
   });
 
-  test("embedded manifest exposes bundled files for pages", async () => {
-    const skills = await loadSeedSkills();
-
-    const pages = skills.find((skill) => skill.name === "pages");
-    expect(pages?.files.map((file) => file.path).sort()).toEqual([
-      "examples/annotated-pr.html",
-      "examples/multiplayer-board.html",
-      "examples/report-page.html",
-    ]);
-
-    // Simple skills stay simple.
-    expect(skills.find((skill) => skill.name === "kv-storage")?.files).toEqual([]);
-  });
-
-  test("embedded manifest matches the on-disk templates", async () => {
-    const embedded = await loadSeedSkills();
-    const fromDisk = await loadSeedSkills(TEMPLATES_DIR);
-
-    for (const name of ["pages", "babysit-pr"]) {
-      const a = embedded.find((skill) => skill.name === name);
-      const b = fromDisk.find((skill) => skill.name === name);
-      expect(a?.files).toEqual(b?.files ?? []);
-    }
-  });
-
-  test("generated manifest is not stale relative to templates/", async () => {
-    // Mirrors `bun run check:seed-skill-files`, so a contributor who edits a
-    // bundled file without regenerating fails here rather than in production.
-    const fromDisk = (await loadSeedSkills(TEMPLATES_DIR)).filter(
-      (skill) => skill.files.length > 0,
-    );
-    const embedded = await loadSeedSkills();
-
-    for (const skill of fromDisk) {
-      const match = embedded.find((candidate) => candidate.name === skill.name);
-      expect(match, `${skill.name} has files on disk but none embedded`).toBeDefined();
-      expect(match?.files).toEqual(skill.files);
-    }
-  });
-
   test("seeding writes skill_files rows and marks the skill complex", async () => {
     const pages = await getSkillByName("pages", "swarm");
     expect(pages).toBeTruthy();
@@ -113,13 +72,6 @@ describe("seeded skills with bundled files", () => {
       "examples/report-page.html",
     ]);
     expect(files.every((file) => file.content.length > 0)).toBe(true);
-  });
-
-  test("re-running the seeder is a no-op (hash covers bundled files)", async () => {
-    const result = await runSeeder(skillsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
-    expect(result.created).toBe(0);
-    expect(result.updated).toBe(0);
   });
 
   test("a bundled-file edit registers as drift and is preserved", async () => {

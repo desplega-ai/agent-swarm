@@ -67,7 +67,12 @@ export type AppNodePatchResult =
   | AppDefinitionPatchResult
   | { success: false; issues: AppValidationIssue[]; closest: string[] };
 
-type NodeContainer = { root?: unknown; headerActions?: unknown; elements: Record<string, unknown> };
+type NodeContainer = {
+  root?: unknown;
+  headerActions?: unknown;
+  sidebarFooter?: unknown;
+  elements: Record<string, unknown>;
+};
 
 function reachableNodes(container: NodeContainer): Set<string> {
   const reachable = new Set<string>();
@@ -81,6 +86,7 @@ function reachableNodes(container: NodeContainer): Set<string> {
   };
   mark(container.root);
   mark(container.headerActions);
+  mark(container.sidebarFooter);
   return reachable;
 }
 
@@ -155,8 +161,12 @@ export function applyAppNodePatch(stored: AppDefinition, patch: AppNodePatch): A
   }
 
   if (patch.remove) {
-    if (container.root === patch.nodeId || container.headerActions === patch.nodeId) {
-      return fail(nodePath, "cannot remove the root or headerActions node");
+    if (
+      container.root === patch.nodeId ||
+      container.headerActions === patch.nodeId ||
+      container.sidebarFooter === patch.nodeId
+    ) {
+      return fail(nodePath, "cannot remove the root, headerActions or sidebarFooter node");
     }
     for (const node of Object.values(container.elements)) {
       if (isPlainObject(node) && Array.isArray(node.children)) {
@@ -287,6 +297,7 @@ export function appDefinitionOutline(definition: AppDefinition): Record<string, 
       ...(page.state ? { state: Object.keys(page.state) } : {}),
       root: page.root,
       ...(page.headerActions ? { headerActions: page.headerActions } : {}),
+      ...(page.sidebarFooter ? { sidebarFooter: page.sidebarFooter } : {}),
       nodes: nodeOutline(page.elements),
     };
   }

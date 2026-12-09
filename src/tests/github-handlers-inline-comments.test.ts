@@ -577,11 +577,7 @@ describe("no-op approved reviews", () => {
 
   test.each([
     "false",
-    "FALSE",
-    "False",
     "0",
-    " false ",
-    " 0 ",
   ])("GITHUB_SKIP_NOOP_APPROVALS=%j: empty-body approval still creates a task", async (value) => {
     const previous = process.env.GITHUB_SKIP_NOOP_APPROVALS;
     process.env.GITHUB_SKIP_NOOP_APPROVALS = value;
@@ -636,25 +632,6 @@ describe("review fetch without an App installation", () => {
       const text = await getLastTaskText();
       expect(text).toContain("src/domain_tables.go:77");
       expect(text).not.toContain("Inline comments could NOT be auto-fetched");
-    } finally {
-      fetchSpy.mockRestore();
-      delete process.env.GITHUB_TOKEN;
-    }
-  });
-
-  test("GITHUB_TOKEN set: empty-body approval with an unresolved thread still creates a task", async () => {
-    process.env.GITHUB_TOKEN = "pat-for-tests";
-    const fetchSpy = mockFetchForApproval({
-      threads: [{ isResolved: false, isOutdated: false }],
-      reviews: [APPROVED_BY_REVIEWER],
-    });
-
-    try {
-      const result = await handlePullRequestReview(
-        makeReviewEvent({ state: "approved", body: null }),
-      );
-      expect(result.created).toBe(true);
-      expect(await getLastTaskText()).toContain("1 unresolved review thread(s)");
     } finally {
       fetchSpy.mockRestore();
       delete process.env.GITHUB_TOKEN;

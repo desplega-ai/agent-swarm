@@ -121,7 +121,9 @@ export function ActivityDensity({
           </HomeWidgetCount>
         ) : null
       }
-      action={viewToggle}
+      action={
+        viewToggle ? <div className="flex shrink-0 items-center gap-1.5">{viewToggle}</div> : null
+      }
       actionHidden={tv?.controlsHidden}
       collapse={tv ? undefined : { id: "activity" }}
       footer={

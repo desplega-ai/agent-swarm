@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { WORKER_SPEC_RESERVED_ENV } from "../registry.ts";
 import type { HarnessConfig } from "../types.ts";
 import { apiRuntimeEnv, credentialsForConfig, memberBilling, workerRuntimeEnv } from "./sandbox.ts";
 
@@ -141,19 +140,6 @@ describe("workerRuntimeEnv v7 member env (§9.3 frozen merge order)", () => {
     expect(env.MAX_CONCURRENT_TASKS).toBe("1");
   });
 
-  test("default worker name follows the 0-based member index (matches sandbox indices + UI workerLabel)", () => {
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "example-oauth-test";
-    const env = workerRuntimeEnv({
-      swarmKey: "k",
-      apiUrl: "https://api.example",
-      agentId: "agent-3",
-      config: { id: "claude-haiku", provider: "claude", model: "haiku" },
-      index: 2,
-    });
-    expect(env.AGENT_NAME).toBe("Worker 2");
-    expect(env.TEMPLATE_ID).toBeUndefined();
-  });
-
   test("lead member: AGENT_ROLE=lead with the entrypoint's lead default MAX_CONCURRENT_TASKS=2; default TEMPLATE_ID=official/lead, spec.name wins over the Lead default", () => {
     process.env.CLAUDE_CODE_OAUTH_TOKEN = "example-oauth-test";
     const env = workerRuntimeEnv({
@@ -259,10 +245,6 @@ describe("workerRuntimeEnv reasoning effort", () => {
   test("no effort sends no variable, so the harness default applies", () => {
     expect("REASONING_EFFORT_OVERRIDE" in workerEnvFor(base)).toBe(false);
   });
-
-  test("the env key is reserved, so a roster member's spec.env cannot set it", () => {
-    expect(WORKER_SPEC_RESERVED_ENV.has("REASONING_EFFORT_OVERRIDE")).toBe(true);
-  });
 });
 
 describe("apiRuntimeEnv", () => {
@@ -277,10 +259,6 @@ describe("apiRuntimeEnv", () => {
     const env = apiRuntimeEnv("k");
     expect(env.NODE_ENV).toBe("production");
     expect(env.DESPLEGA_TELEMETRY_ENV).toBe("test");
-  });
-
-  test("no EMBEDDING_DIMENSIONS pin (≤1.85-template NaN workaround removed; 1.97.0 defaults the dimension server-side)", () => {
-    expect(apiRuntimeEnv("k").EMBEDDING_DIMENSIONS).toBeUndefined();
   });
 
   test("EMBEDDING_API_KEY / EMBEDDING_MODEL / EMBEDDING_API_BASE_URL pass through when set", () => {

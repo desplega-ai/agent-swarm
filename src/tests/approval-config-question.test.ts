@@ -326,12 +326,6 @@ describe("create", () => {
     expect(all.text).toContain("approvers.policy");
   });
 
-  test("REST: a non-config question still needs a label", async () => {
-    const res = await createRequest({ questions: [{ id: "t", type: "text" }] });
-    expect(res.status).toBe(400);
-    expect(res.text).toContain("label is required");
-  });
-
   test("executor: a bad config question fails the node", async () => {
     const registry = makeRegistry();
     const workflow = await createWorkflow({

@@ -40,10 +40,7 @@ function findOnPath(command: string): string | undefined {
  * path to the package.json that names `packageName`. `pi --version` prints exactly that file's
  * `version`, so this gives the same answer without starting a process.
  */
-export function readInstalledCliPackageVersion(
-  command: string,
-  packageName: string,
-): string | undefined {
+function readInstalledCliPackageVersion(command: string, packageName: string): string | undefined {
   const binPath = findOnPath(command);
   if (!binPath) return undefined;
 

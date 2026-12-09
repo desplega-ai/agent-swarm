@@ -68,7 +68,7 @@ export function isAllowed(target: string, allowlist: readonly AllowEntry[]): boo
  * `test(`, `it(` and their modifiers (`test.skip(`, `test.each(`, `test.if(x)(`), each
  * counted once. Comments that spell `test(` count too: the rule errs toward judging.
  */
-export function countTestCalls(source: string): number {
+function countTestCalls(source: string): number {
   return source.match(/(?<![\w.$])(?:test|it)(?:\.[A-Za-z]+)*\s*\(/g)?.length ?? 0;
 }
 

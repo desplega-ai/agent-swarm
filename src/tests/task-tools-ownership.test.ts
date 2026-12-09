@@ -10,6 +10,7 @@ import {
   getTaskById,
   initDb,
 } from "../be/db";
+import type { AdmissionGrant } from "../rbac";
 import { cancelTaskHandler } from "../tools/cancel-task";
 import { getTaskDetailsHandler } from "../tools/get-task-details";
 import { taskActionHandler } from "../tools/task-action";
@@ -69,6 +70,11 @@ beforeEach(async () => {
   await client.run("DELETE FROM users");
 });
 
+const OWN_TASK_GRANT: AdmissionGrant = {
+  grantsAll: false,
+  verbs: new Set(["task.read.own", "task.cancel.own", "task.action.own"]),
+};
+
 function expectForbidden(result: CallToolResult): void {
   expect(result.isError).toBe(true);
   expect(result.content[0]?.type).toBe("text");
@@ -82,9 +88,15 @@ describe("ownership-gated task tools", () => {
     const foreignUser = await createUser({ name: "Foreign User" });
     const task = await createTaskExtended("owned details", { requestedByUserId: owner.id });
 
-    expectForbidden(await callGetTaskDetails(userCtx(foreignUser), { taskId: task.id }));
+    expectForbidden(
+      await callGetTaskDetails(userCtx(foreignUser, undefined, OWN_TASK_GRANT), {
+        taskId: task.id,
+      }),
+    );
 
-    const userResult = await callGetTaskDetails(userCtx(owner), { taskId: task.id });
+    const userResult = await callGetTaskDetails(userCtx(owner, undefined, OWN_TASK_GRANT), {
+      taskId: task.id,
+    });
     expect(
       (userResult.structuredContent as { success: boolean; task?: { id: string } }).success,
     ).toBe(true);
@@ -105,14 +117,14 @@ describe("ownership-gated task tools", () => {
     const task = await createTaskExtended("owned cancellation", { requestedByUserId: owner.id });
 
     expectForbidden(
-      await callCancelTask(userCtx(foreignUser), {
+      await callCancelTask(userCtx(foreignUser, undefined, OWN_TASK_GRANT), {
         taskId: task.id,
         reason: "foreign attempt",
       }),
     );
     expect((await getTaskById(task.id))?.status).toBe("unassigned");
 
-    const userResult = await callCancelTask(userCtx(owner), {
+    const userResult = await callCancelTask(userCtx(owner, undefined, OWN_TASK_GRANT), {
       taskId: task.id,
       reason: "owned cancel",
     });
@@ -138,14 +150,14 @@ describe("ownership-gated task tools", () => {
     const task = await createTaskExtended("owned backlog move", { requestedByUserId: owner.id });
 
     expectForbidden(
-      await callTaskAction(userCtx(foreignUser), {
+      await callTaskAction(userCtx(foreignUser, undefined, OWN_TASK_GRANT), {
         action: "to_backlog",
         taskId: task.id,
       }),
     );
     expect((await getTaskById(task.id))?.status).toBe("unassigned");
 
-    const toBacklog = await callTaskAction(userCtx(owner), {
+    const toBacklog = await callTaskAction(userCtx(owner, undefined, OWN_TASK_GRANT), {
       action: "to_backlog",
       taskId: task.id,
     });
@@ -156,7 +168,7 @@ describe("ownership-gated task tools", () => {
       "backlog",
     );
 
-    const fromBacklog = await callTaskAction(userCtx(owner), {
+    const fromBacklog = await callTaskAction(userCtx(owner, undefined, OWN_TASK_GRANT), {
       action: "from_backlog",
       taskId: task.id,
     });
@@ -167,7 +179,7 @@ describe("ownership-gated task tools", () => {
       "unassigned",
     );
 
-    const rejected = await callTaskAction(userCtx(owner), {
+    const rejected = await callTaskAction(userCtx(owner, undefined, OWN_TASK_GRANT), {
       action: "create",
       task: "duplicate create path",
     });

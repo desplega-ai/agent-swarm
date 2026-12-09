@@ -230,6 +230,7 @@ import {
 } from "./tools/tracker";
 // Profiles capability
 import { registerUpdateProfileTool } from "./tools/update-profile";
+import { registerUserRolesTool } from "./tools/user-roles";
 import { setPreloadedTools } from "./tools/utils";
 import {
   registerReplyWhatsappMessageTool,
@@ -545,6 +546,7 @@ export async function createServer(
     // User identity tools
     registerResolveUserTool(server);
     registerManageUserTool(server); // self-guards with lead check
+    registerUserRolesTool(server); // self-guards with lead check
 
     // Debug tools. Neither has a lead check: both are open to every
     // authenticated agent. db-query refuses credential tables and its results

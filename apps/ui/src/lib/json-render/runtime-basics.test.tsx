@@ -224,3 +224,25 @@ test("ui.set writes app-wide /app/<name> state as well as /local", async () => {
   expect(isLocalStatePath("/app/__proto__")).toBe(false);
   expect(isLocalStatePath("/apps/x")).toBe(false);
 });
+
+test("a collapsible row Stack left-aligns only as a phone column and keeps its align from 768px", async () => {
+  const Stack = swarmComponents.Stack as (arg: {
+    props: unknown;
+    children?: ReactNode;
+  }) => ReactNode;
+  const root = mountRoot();
+  const classesOf = async (props: Record<string, unknown>) => {
+    await act(async () => root.render(<Stack props={props}>x</Stack>));
+    return (document.body.lastElementChild?.firstElementChild as HTMLElement).className.split(" ");
+  };
+  const sm = await classesOf({ direction: "row", align: "center", collapseBelow: "sm" });
+  expect(sm).toEqual(expect.arrayContaining(["items-center", "max-sm:items-start"]));
+  const lg = await classesOf({ direction: "row", align: "center", collapseBelow: "lg" });
+  expect(lg).toEqual(expect.arrayContaining(["items-center", "max-md:items-start"]));
+  expect(lg).not.toContain("items-start");
+  // Positive control: a plain row keeps its align at every width.
+  const plain = await classesOf({ direction: "row", align: "center" });
+  expect(plain).toContain("items-center");
+  expect(plain.some((c) => c.endsWith(":items-start"))).toBe(false);
+  await act(async () => root.unmount());
+});

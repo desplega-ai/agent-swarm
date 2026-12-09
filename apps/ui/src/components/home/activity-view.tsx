@@ -38,6 +38,7 @@ export function useActivityView() {
   const toggle = (
     <SegmentedControl
       size="sm"
+      className="h-8"
       aria-label="Activity view"
       value={view}
       onValueChange={pick}

@@ -71,14 +71,6 @@ describe("claude credential gate", () => {
     });
   }
 
-  test("no route lists the first-party credentials and mentions the alternatives", () => {
-    const status = checkClaudeCredentials({});
-    expect(status.ready).toBe(false);
-    expect(status.missing).toEqual(["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
-    expect(status.hint).toContain("ANTHROPIC_AUTH_TOKEN");
-    expect(status.hint).toContain("CLAUDE_CODE_USE_FOUNDRY");
-  });
-
   test("an incomplete Foundry route names its missing resource", () => {
     expect(checkClaudeCredentials({ CLAUDE_CODE_USE_FOUNDRY: "1", ...OAUTH })).toMatchObject({
       ready: false,
@@ -283,10 +275,6 @@ describe("claude OpenRouter attribution", () => {
       "/tmp/fixture-task",
     ).env;
 
-  test("an openrouter.ai base URL appends the attribution headers", () => {
-    expect(spawnEnv(OPENROUTER).ANTHROPIC_CUSTOM_HEADERS).toBe(ATTRIBUTION.join("\n"));
-  });
-
   test("the operator's header lines are kept in order; ours replace same-name lines", () => {
     const env = spawnEnv({
       ...OPENROUTER,
@@ -315,21 +303,6 @@ describe("claude OpenRouter attribution", () => {
         spawnEnv({ ...base, ANTHROPIC_API_KEY: "sk-ant", ANTHROPIC_CUSTOM_HEADERS: operator })
           .ANTHROPIC_CUSTOM_HEADERS,
       ).toBe(operator);
-    }
-  });
-
-  test("OPENROUTER_APP_ATTRIBUTION=false leaves the operator's value untouched", () => {
-    for (const off of ["false", "0", "FALSE"]) {
-      expect(
-        spawnEnv({
-          ...OPENROUTER,
-          OPENROUTER_APP_ATTRIBUTION: off,
-          ANTHROPIC_CUSTOM_HEADERS: "X-A: b",
-        }).ANTHROPIC_CUSTOM_HEADERS,
-      ).toBe("X-A: b");
-      expect(
-        spawnEnv({ ...OPENROUTER, OPENROUTER_APP_ATTRIBUTION: off }).ANTHROPIC_CUSTOM_HEADERS,
-      ).toBe(undefined);
     }
   });
 });

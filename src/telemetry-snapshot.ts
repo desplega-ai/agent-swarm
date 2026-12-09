@@ -38,7 +38,7 @@ const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const NAMED_LINK_KINDS = ["slack", "github", "gitlab", "linear", "jira"] as const;
 
 /** Read-only aggregates over the user, token, identity, task and agent tables. */
-export async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
+async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
   const users = getStorage().repos.users;
   const linked = (kind: string) => users.countActiveUsersLinked(kind);
   const since = new Date(now - ACTIVE_WINDOW_MS).toISOString();

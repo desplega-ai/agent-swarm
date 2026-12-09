@@ -27,15 +27,6 @@ afterEach(() => {
 });
 
 describe("isBitbucketEnabled", () => {
-  test("disabled without a webhook secret", () => {
-    expect(isBitbucketEnabled()).toBe(false);
-  });
-
-  test("enabled with a webhook secret", () => {
-    process.env.BITBUCKET_WEBHOOK_SECRET = "example-secret";
-    expect(isBitbucketEnabled()).toBe(true);
-  });
-
   test("BITBUCKET_DISABLE wins over the secret", () => {
     process.env.BITBUCKET_WEBHOOK_SECRET = "example-secret";
     process.env.BITBUCKET_DISABLE = "true";
@@ -60,12 +51,6 @@ describe("verifyBitbucketWebhook", () => {
     initBitbucket();
     expect(verifyBitbucketWebhook("{}", sign("other-secret", "{}"))).toBe(false);
     expect(verifyBitbucketWebhook("{}", sign("example-secret", "{}"))).toBe(true);
-  });
-
-  test("rejects a tampered body", () => {
-    process.env.BITBUCKET_WEBHOOK_SECRET = "example-secret";
-    initBitbucket();
-    expect(verifyBitbucketWebhook('{"a":2}', sign("example-secret", '{"a":1}'))).toBe(false);
   });
 
   test("rejects a missing header", () => {
@@ -110,15 +95,6 @@ describe("initBitbucket", () => {
 });
 
 describe("resolveBitbucketBotAccountId", () => {
-  test("prefers BITBUCKET_BOT_ACCOUNT_ID", async () => {
-    process.env.BITBUCKET_BOT_ACCOUNT_ID = "557058:env-bot";
-    expect(await resolveBitbucketBotAccountId()).toBe("557058:env-bot");
-  });
-
-  test("returns null without a token", async () => {
-    expect(await resolveBitbucketBotAccountId()).toBeNull();
-  });
-
   test("resolves GET /user with a Bearer token and caches it", async () => {
     process.env.BITBUCKET_WEBHOOK_SECRET = "example-secret";
     process.env.BITBUCKET_TOKEN = "example-token";

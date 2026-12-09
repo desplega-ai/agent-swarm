@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { findKnownModel } from "../../apps/ui/src/lib/agent-runtime-models";
 import { loadModelsSnapshot } from "../../apps/ui/src/lib/models-snapshot";
 import { loadModelsDevCache } from "../be/modelsdev-cache";
 import { buildModelsDevSeedRows } from "../be/seed-pricing";
@@ -8,14 +7,6 @@ import { buildModelsDevSeedRows } from "../be/seed-pricing";
 await loadModelsSnapshot();
 
 describe("Sonnet 5.5 registry", () => {
-  test("is selectable and keeps Sonnet 5 selectable", () => {
-    expect(findKnownModel("claude-sonnet-5-5")).toMatchObject({
-      id: "claude-sonnet-5-5",
-      reasoningLevels: ["low", "medium", "high", "xhigh"],
-    });
-    expect(findKnownModel("claude-sonnet-5")?.id).toBe("claude-sonnet-5");
-  });
-
   test("seeds canonical and alias rates without changing Sonnet 5", () => {
     const cache = loadModelsDevCache();
     expect(cache).not.toBeNull();

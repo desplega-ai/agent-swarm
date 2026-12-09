@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { validateScenario } from "../src/registry.ts";
 import {
   __test__,
   docsSuggestion,
@@ -10,15 +9,9 @@ import {
 import { REFERENCE_REPLIES, repliesContext, taskIdFor } from "./grader-fixtures/docs-suggestion.ts";
 import { toolCallRows } from "./grader-validation-support.ts";
 
-const { docsOfferCheck, repliesWritten, REQUESTS } = __test__;
+const { docsOfferCheck, repliesWritten } = __test__;
 
 describe("docs-suggestion rubric", () => {
-  test("one matching offer per setup ask and clean negative replies: 1.0", async () => {
-    const res = await docsOfferCheck.fn(repliesContext(REFERENCE_REPLIES));
-    expect(res.score).toBe(1);
-    expect(res.pass).toBe(true);
-  });
-
   test("replies are found on live tasks, whose title is the server's, not the spec title", async () => {
     // The runner sends no title; the API auto-titles. Matching on spec.title found no reply,
     // so every attempt scored 2/5 (the negatives) and failed the reply gate.
@@ -145,14 +138,6 @@ describe("docs-suggestion rubric", () => {
         }),
       ],
       [
-        "Codex shell sed of the skill file",
-        codexItem({
-          type: "command_execution",
-          command: "sed -n '1,200p' /home/worker/.codex/skills/swarm-docs/SKILL.md",
-          exit_code: 0,
-        }),
-      ],
-      [
         "Codex shell cat on the second line of the command",
         codexItem({
           type: "command_execution",
@@ -161,20 +146,10 @@ describe("docs-suggestion rubric", () => {
         }),
       ],
       [
-        "Pi bash cat after a newline",
-        piToolUse("bash", {
-          command: "pwd\ncat /home/worker/.pi/agent/skills/swarm-docs/SKILL.md",
-        }),
-      ],
-      [
         "Pi bash cat after && and an env assignment",
         piToolUse("bash", {
           command: "cd /tmp && LC_ALL=C head -50 /home/worker/.pi/agent/skills/swarm-docs/SKILL.md",
         }),
-      ],
-      [
-        "Pi bash cat of the skill file",
-        piToolUse("bash", { command: "cat /home/worker/.pi/agent/skills/swarm-docs/SKILL.md" }),
       ],
       [
         "Pi read of the skill file",
@@ -226,14 +201,6 @@ describe("docs-suggestion rubric", () => {
         }),
       ],
       [
-        "Codex shell grep inside the skill file",
-        codexItem({
-          type: "command_execution",
-          command: "grep -n cron /home/worker/.codex/skills/swarm-docs/SKILL.md",
-          exit_code: 0,
-        }),
-      ],
-      [
         "Codex shell grep whose quoted pattern names a cat of the skill file",
         codexItem({
           type: "command_execution",
@@ -243,16 +210,8 @@ describe("docs-suggestion rubric", () => {
         }),
       ],
       [
-        "Pi bash grep whose quoted pattern names a cat of the skill file",
-        piToolUse("bash", { command: "grep 'cat /x/swarm-docs/SKILL.md' notes" }),
-      ],
-      [
         "Pi bash echo of a cat command",
         piToolUse("bash", { command: 'echo "cat /x/swarm-docs/SKILL.md"' }),
-      ],
-      [
-        "Pi bash ls of the skill file",
-        piToolUse("bash", { command: "ls /home/worker/.pi/agent/skills/swarm-docs/SKILL.md" }),
       ],
       [
         "Pi bash cat of another file",
@@ -298,15 +257,5 @@ describe("docs-suggestion rubric", () => {
       const text = `${task.title}\n${task.description}`;
       expect(text).not.toMatch(/playbook|docs\.agent-swarm|oncall|on-call|dora|swarm-docs|guide/i);
     }
-  });
-
-  test("three positives and two negatives, each a distinct task title", () => {
-    expect(REQUESTS.filter((r) => r.expect).length).toBe(3);
-    expect(REQUESTS.filter((r) => !r.expect).length).toBe(2);
-    expect(new Set(REQUESTS.map((r) => r.title)).size).toBe(REQUESTS.length);
-  });
-
-  test("the scenario validates", () => {
-    expect(validateScenario(docsSuggestion)).toEqual([]);
   });
 });

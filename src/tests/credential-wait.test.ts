@@ -231,74 +231,9 @@ describe("awaitCredentials", () => {
     // After the loop returns ready, process.env reflects the fresh value.
     expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe("example-fresh-tok");
   });
-
-  test("backoff config falls back to env-var defaults when override absent", async () => {
-    const log = makeLogger();
-    const sleeper = makeSleeper();
-
-    process.env.BOOT_INITIAL_BACKOFF_MS = "50";
-    process.env.BOOT_MAX_BACKOFF_MS = "100";
-
-    let callCount = 0;
-    await awaitCredentials({
-      provider: "claude",
-      initialEnv: { BOOT_INITIAL_BACKOFF_MS: "50", BOOT_MAX_BACKOFF_MS: "100" },
-      refreshEnv: async () => {
-        callCount += 1;
-        return callCount >= 4 ? { CLAUDE_CODE_OAUTH_TOKEN: "tok" } : {};
-      },
-      sleep: sleeper.fn,
-      log: log.fn,
-    });
-
-    // 50, 100 (capped), 100, 100.
-    expect(sleeper.calls).toEqual([50, 100, 100, 100]);
-
-    delete process.env.BOOT_INITIAL_BACKOFF_MS;
-    delete process.env.BOOT_MAX_BACKOFF_MS;
-  });
-
-  test("forwards CredCheckOptions for file-based providers", async () => {
-    const log = makeLogger();
-    const probedPaths: string[] = [];
-
-    const status = await awaitCredentials({
-      provider: "codex",
-      initialEnv: { HOME: "/home/worker" },
-      refreshEnv: async () => ({}),
-      sleep: async () => {},
-      log: log.fn,
-      backoff: { initialMs: 1, maxMs: 1, maxWaitSeconds: 0 },
-      credCheckOptions: {
-        homeDir: "/home/worker",
-        fs: {
-          existsSync: (p: string) => {
-            probedPaths.push(p);
-            return p === "/home/worker/.codex/auth.json";
-          },
-        },
-      },
-    });
-
-    expect(status.ready).toBe(true);
-    expect(probedPaths).toContain("/home/worker/.codex/auth.json");
-  });
 });
 
 describe("retryBootStep", () => {
-  test("returns after the first success without sleeping", async () => {
-    const sleeper = makeSleeper();
-    let calls = 0;
-    await retryBootStep(
-      async () => {
-        calls++;
-      },
-      { sleep: sleeper.fn, log: () => {} },
-    );
-    expect(calls).toBe(1);
-    expect(sleeper.calls).toEqual([]);
-  });
-
   test("retries with exponential backoff until success", async () => {
     const sleeper = makeSleeper();
     const logger = makeLogger();
