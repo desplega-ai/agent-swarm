@@ -16,8 +16,8 @@ export function ShowMore({
   children: ReactNode;
   /** The clamped height, as a CSS length. */
   maxHeight?: string;
-  /** Fade the clamped bottom. Off for text clamped to whole lines, where a fade reads as a cut line. */
-  fade?: boolean;
+  /** Fade the clamped bottom. "md": from 768px only, for text clamped to whole lines on a phone, where a fade reads as a cut line. */
+  fade?: boolean | "md";
   className?: string;
 }) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -45,7 +45,9 @@ export function ShowMore({
           fade &&
             clamped &&
             overflows &&
-            "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]",
+            (fade === "md"
+              ? "md:[mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
+              : "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]"),
         )}
       >
         <div>{children}</div>

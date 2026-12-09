@@ -122,10 +122,11 @@ export function StatPanel({
   return (
     // Number-first tiles (no icon) drop the Card's own vertical padding and
     // top-align: label, value, and detail read as one block, about 96px tall.
-    // Compact tiles are a size container: a tile under 14rem (two columns on a
-    // phone) drops the icon chip for a small inline icon and wraps its label and
-    // detail instead of cutting them.
-    <Card className={cn((!Icon || compact) && "py-0", compact && "@container gap-0", className)}>
+    // On a phone, a compact tile in a Grid cell (the `tile` container) under 14rem
+    // drops the icon chip for a small inline icon and wraps its label and detail.
+    // The Card is not the container itself: size containment would zero its
+    // intrinsic width and collapse it in a row Stack.
+    <Card className={cn((!Icon || compact) && "py-0", compact && "gap-0", className)}>
       <CardContent
         className={
           footer
@@ -136,7 +137,11 @@ export function StatPanel({
         <StatPanelRow footer={footer} className={rowClass}>
           {Icon ? (
             <div
-              className={cn("rounded-md", compact ? "p-1.5 @max-[14rem]:hidden" : "p-2", t.iconBg)}
+              className={cn(
+                "rounded-md",
+                compact ? "p-1.5 max-md:@max-[14rem]/tile:hidden" : "p-2",
+                t.iconBg,
+              )}
             >
               <Icon className={cn("h-4 w-4", t.iconText)} />
             </div>
@@ -145,16 +150,21 @@ export function StatPanel({
             <p
               className={cn(
                 "flex items-center gap-1 text-xs text-muted-foreground",
-                compact && "@max-[14rem]:items-start",
+                compact && "max-md:@max-[14rem]/tile:items-start",
               )}
             >
               {Icon && compact ? (
                 <Icon
                   aria-hidden
-                  className={cn("mt-px hidden size-3.5 shrink-0 @max-[14rem]:block", t.iconText)}
+                  className={cn(
+                    "mt-px hidden size-3.5 shrink-0 max-md:@max-[14rem]/tile:block",
+                    t.iconText,
+                  )}
                 />
               ) : null}
-              <span className={cn("truncate", compact && "@max-[14rem]:whitespace-normal")}>
+              <span
+                className={cn("truncate", compact && "max-md:@max-[14rem]/tile:whitespace-normal")}
+              >
                 {label}
               </span>
               {info ? <InfoTip content={info} /> : null}

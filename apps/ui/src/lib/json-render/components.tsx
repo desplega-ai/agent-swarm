@@ -667,31 +667,6 @@ const stackRowFromClass: Record<"sm" | "md" | "lg", string> = {
  * run when an element is first inserted and never on a React re-render, so the
  * 5s poll cannot replay them.
  */
-/**
- * `align` on a collapsible row applies from its breakpoint only: below it the row
- * is a column, where "center" would center every child across the screen.
- */
-const collapsedAlignClass: Record<"sm" | "md" | "lg", Record<keyof typeof alignClass, string>> = {
-  sm: {
-    start: "sm:items-start",
-    center: "sm:items-center",
-    end: "sm:items-end",
-    stretch: "sm:items-stretch",
-  },
-  md: {
-    start: "md:items-start",
-    center: "md:items-center",
-    end: "md:items-end",
-    stretch: "md:items-stretch",
-  },
-  lg: {
-    start: "lg:items-start",
-    center: "lg:items-center",
-    end: "lg:items-end",
-    stretch: "lg:items-stretch",
-  },
-};
-
 const stackMotionClass: Record<"rise" | "fade" | "none", string | undefined> = {
   rise: "json-render-motion-rise",
   fade: "json-render-motion-fade",
@@ -712,13 +687,14 @@ function StackComponent({ props, children }: { props: StackProps; children: Reac
             : "flex-row"
           : "flex-col",
         stackGapClass[props.gap ?? "md"],
-        props.align
-          ? collapse
-            ? cn(
-                props.align === "stretch" ? "items-stretch" : "items-start",
-                collapsedAlignClass[collapse][props.align],
-              )
-            : alignClass[props.align]
+        props.align ? alignClass[props.align] : undefined,
+        // A row collapsed to a column on a phone starts its children at the left:
+        // "center" there would center every child across the screen. From 768px
+        // (or a row at `sm`) the author's align holds.
+        collapse && props.align && props.align !== "stretch"
+          ? collapse === "sm"
+            ? "max-sm:items-start"
+            : "max-md:items-start"
           : undefined,
         props.justify ? justifyClass[props.justify] : undefined,
         props.wrap ? "flex-wrap" : undefined,
@@ -775,7 +751,9 @@ function GridComponent({ props, children }: { props: GridProps; children: ReactN
   return (
     <div
       className={cn(
-        "grid min-w-0",
+        // Each cell is a `tile` size container: its track sets its width, so the
+        // containment is safe here and lets a narrow phone Metric reflow.
+        "grid min-w-0 *:@container/tile",
         ...gridColumnClasses(props.columns as GridColumns),
         stackGapClass[props.gap ?? "md"],
         props.padding ? paddingClass[props.padding] : undefined,
@@ -942,8 +920,8 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
       className="gap-3"
       data-testid="json-render-tabs"
     >
-      {/* A tab row wider than a phone scrolls sideways instead of running off the edge. */}
-      <TabsList className="max-w-full justify-start overflow-x-auto [scrollbar-width:none]">
+      {/* On a phone a tab row wider than the screen scrolls sideways instead of running off the edge. */}
+      <TabsList className="max-md:max-w-full max-md:justify-start max-md:overflow-x-auto max-md:[scrollbar-width:none]">
         {tabs.map((tab) => (
           <TabsTrigger key={tab.key} value={tab.key}>
             {tabLabel(tab)}
@@ -2839,20 +2817,22 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
             always={!!props.detail}
             content={props.detail ? `${trend.label} · ${props.detail}` : trend.label}
             className={cn(
-              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @max-[14rem]:items-start",
+              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:@max-[14rem]/tile:items-start",
               trendStyle.text,
             )}
           >
-            <TrendIcon aria-hidden className="size-3 shrink-0 @max-[14rem]:mt-0.5" />
-            {/* A narrow tile (`StatPanel`'s container) wraps the label rather than cut it. */}
-            <span className="truncate @max-[14rem]:whitespace-normal">{trend.label}</span>
+            <TrendIcon aria-hidden className="size-3 shrink-0 max-md:@max-[14rem]/tile:mt-0.5" />
+            {/* A narrow phone tile (a Grid cell's `tile` container) wraps the label rather than cut it. */}
+            <span className="truncate max-md:@max-[14rem]/tile:whitespace-normal">
+              {trend.label}
+            </span>
             {props.detail ? <span className="sr-only">{props.detail}</span> : null}
           </OverflowTip>
         ) : (
           <OverflowTip
             interactive
             content={props.detail}
-            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring @max-[14rem]:whitespace-normal"
+            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:@max-[14rem]/tile:whitespace-normal"
           >
             {props.detail}
           </OverflowTip>

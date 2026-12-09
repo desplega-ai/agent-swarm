@@ -12,7 +12,7 @@ function Description({ children, className }: { children: ReactNode; className?:
   return (
     <ShowMore
       maxHeight="calc(1.25rem * var(--clamp-lines))"
-      fade={false}
+      fade="md"
       className={cn("min-w-0 [--clamp-lines:2] md:[--clamp-lines:3]", className)}
     >
       <p className="text-sm leading-5 text-muted-foreground">{children}</p>
