@@ -321,6 +321,10 @@ export const knowledgePages: Scenario = {
       expect(
         response.headers.get("www-authenticate") === null &&
           (response.headers.get("content-type") ?? "").includes("text/html") &&
+          (response.headers.get("content-security-policy") ?? "").includes(
+            "frame-ancestors 'none'",
+          ) &&
+          response.headers.get("x-frame-options") === "DENY" &&
           response.text.includes("Password required") &&
           response.text.includes(`/p/${locked.id}/unlock`) &&
           response.text.includes('searchParams.set("unlocked", "1")') &&
@@ -330,7 +334,7 @@ export const knowledgePages: Scenario = {
           (initialErrorEl[2] ?? "").trim() === "" &&
           !response.text.includes(`${marker}-locked`) &&
           !response.text.includes("Password page"),
-        "browser password prompt renders HTML with hidden empty #unlock-error, unlocked=1 redirect, and no JSON pre-fetch",
+        "browser password prompt renders non-frameable HTML with hidden empty #unlock-error, unlocked=1 redirect, and no JSON pre-fetch",
       );
       response = await ctx.api("GET", `/p/${locked.id}?key=wrong`, {
         apiKey: null,
@@ -389,8 +393,12 @@ export const knowledgePages: Scenario = {
       expectStatus(response, [401], "form unlock rejects wrong password");
       expect(
         response.headers.get("www-authenticate") === null &&
+          (response.headers.get("content-security-policy") ?? "").includes(
+            "frame-ancestors 'none'",
+          ) &&
+          response.headers.get("x-frame-options") === "DENY" &&
           response.text.includes("Incorrect password"),
-        "form unlock wrong password renders HTML without WWW-Authenticate",
+        "form unlock wrong password renders non-frameable HTML without WWW-Authenticate",
       );
       response = await ctx.api("POST", `/p/${locked.id}/unlock`, {
         apiKey: null,

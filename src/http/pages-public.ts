@@ -558,9 +558,9 @@ function extractPasswordCandidate(
 }
 
 function buildPromptCsp(): string {
-  const configured = getConfiguredAppUrls();
-  const devFallbacks = getLocalDevAppOrigins();
-  const ancestors = Array.from(new Set([...configured, ...devFallbacks]));
+  // Never allow framing of the password prompt (not even 'self'): agent-authored
+  // public pages run scripts on the same API origin and could read the framed
+  // password input DOM. The dashboard renders its own React unlock card.
   return [
     "default-src 'none'",
     "base-uri 'none'",
@@ -568,8 +568,19 @@ function buildPromptCsp(): string {
     "style-src 'unsafe-inline'",
     "connect-src 'self'",
     "form-action 'self'",
-    `frame-ancestors 'self' ${ancestors.join(" ")}`.trim(),
+    "frame-ancestors 'none'",
   ].join("; ");
+}
+
+function sendPasswordPromptHtml(res: ServerResponse, pageId: string, errorMessage?: string): void {
+  res.writeHead(401, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": buildPromptCsp(),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(renderPasswordPromptHtml(pageId, errorMessage));
 }
 
 /**
@@ -857,13 +868,7 @@ function sendPasswordChallenge(
         : queryParams.get("unlocked") === "1"
           ? COOKIE_BLOCKED_ERROR
           : undefined;
-    res.writeHead(401, {
-      "Content-Type": "text/html; charset=utf-8",
-      "Cache-Control": "no-store",
-      "Content-Security-Policy": buildPromptCsp(),
-      "X-Content-Type-Options": "nosniff",
-    });
-    res.end(renderPasswordPromptHtml(pageId, message));
+    sendPasswordPromptHtml(res, pageId, message);
     return;
   }
   res.writeHead(401, {
@@ -908,13 +913,7 @@ export async function handlePagesPublic(
           res.end(JSON.stringify({ error: "Page is not password-protected" }));
           return true;
         }
-        res.writeHead(401, {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-          "Content-Security-Policy": buildPromptCsp(),
-          "X-Content-Type-Options": "nosniff",
-        });
-        res.end(renderPasswordPromptHtml(missingPage.id, "Password is required."));
+        sendPasswordPromptHtml(res, missingPage.id, "Password is required.");
         return true;
       }
       password = formResult.password;
@@ -940,13 +939,7 @@ export async function handlePagesPublic(
     const matched = await verifyPagePassword(password, page.passwordHash);
     if (!matched) {
       if (isFormSubmit) {
-        res.writeHead(401, {
-          "Content-Type": "text/html; charset=utf-8",
-          "Cache-Control": "no-store",
-          "Content-Security-Policy": buildPromptCsp(),
-          "X-Content-Type-Options": "nosniff",
-        });
-        res.end(renderPasswordPromptHtml(page.id, "Incorrect password. Please try again."));
+        sendPasswordPromptHtml(res, page.id, "Incorrect password. Please try again.");
       } else {
         res.writeHead(401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
         res.end(JSON.stringify({ error: "incorrect password" }));
