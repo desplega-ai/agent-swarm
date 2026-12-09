@@ -41,6 +41,11 @@ TITLED='<div style="width:40px;height:40px;border-radius:12px;background:#e0e7ff
 page icon-tiles-titled '' "<h1>Features</h1>$TITLED$TITLED$TITLED"
 SRONLY='<div style="width:40px;height:40px;border-radius:12px;background:#e0e7ff;position:relative"><svg width="20" height="20"><circle cx="10" cy="10" r="8" fill="#4f46e5"/></svg><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)">Speed</span></div>'
 page icon-tiles-sr-only '' "<h1>Features</h1>$SRONLY$SRONLY$SRONLY"
+HIDDEN='<div class="tile"><svg aria-hidden="true" width="20" height="20"><circle cx="10" cy="10" r="8" fill="#4f46e5"/></svg></div>'
+TILECSS='.tile{width:40px;height:40px;border-radius:12px;background:#e0e7ff;display:grid;place-items:center}'
+page icon-tiles-aria-hidden "$TILECSS" "<h1>Features</h1>$HIDDEN$HIDDEN$HIDDEN"
+SWATCH='<div class="tile"><span style="display:block;width:20px;height:20px;background:#dc2626"></span><svg style="display:none" width="20" height="20"><circle cx="10" cy="10" r="8"/></svg></div>'
+page swatch-tiles "$TILECSS" "<h1>Colors</h1>$SWATCH$SWATCH$SWATCH"
 page icon-tile-one '' "<h1>Acme</h1>$TILE"
 CARDS='<div style="display:grid;gap:16px"><div class="card" style="border:1px solid #ccc;padding:16px"><h3>Fast</h3><p>Runs in seconds.</p></div><div class="card" style="border:1px solid #ccc;padding:16px"><h3>Safe</h3><p>Runs in seconds.</p></div><div class="card" style="border:1px solid #ccc;padding:16px"><h3>Open</h3><p>Runs in seconds.</p></div></div>'
 page card-grids '' "<h1>Product</h1>$CARDS<h2>More</h2>$CARDS"
@@ -92,6 +97,8 @@ expect 0 gray-shadow-passes gray-shadow             # control: a gray drop shado
 expect 1 icon-tiles-fail icon-tiles; saw icon-tiles-fail 1 '^FAIL icon-tile'
 expect 1 titled-icon-tiles-fail icon-tiles-titled; saw titled-icon-tiles-fail 1 '^FAIL icon-tile'   # an SVG <title> is not a visible label
 expect 1 sr-only-icon-tiles-fail icon-tiles-sr-only; saw sr-only-icon-tiles-fail 1 '^FAIL icon-tile'   # nor is an sr-only span
+expect 1 aria-hidden-icon-tiles-fail icon-tiles-aria-hidden; saw aria-hidden-icon-tiles-fail 1 '^FAIL icon-tile'   # aria-hidden icons still paint
+expect 0 swatch-tiles-pass swatch-tiles          # the painted child is a swatch; the SVG beside it is display:none
 expect 0 one-icon-tile-passes icon-tile-one         # control: one tile is a logo, not a pattern
 expect 1 card-grids-fail card-grids; saw card-grids-fail 1 '^FAIL card-grid'
 expect 0 one-card-grid-passes card-grid-one         # control: one grid of items that compare is allowed

@@ -63,8 +63,9 @@ read -r -d '' CHECKS <<'JS'
     return parts.join(' > ');
   };
   const add = (check, sev, e, detail) => out.push({ check, sev, sel: e ? sel(e) : '', detail });
-  const shown = (e) => {
-    if (e.closest('[hidden], [aria-hidden="true"], [inert], dialog:not([open])')) return false;
+  // `aria` false asks only whether it paints: an aria-hidden or inert element is still on screen.
+  const shown = (e, aria = true) => {
+    if (e.closest(aria ? '[hidden], [aria-hidden="true"], [inert], dialog:not([open])' : '[hidden], dialog:not([open])')) return false;
     const s = cs(e), r = e.getBoundingClientRect();
     if (s.display === 'none' || s.visibility === 'hidden') return false;
     for (let p = e; p; p = p.parentElement) if (+cs(p).opacity === 0) return false; // a closed tooltip hides through its parent
@@ -259,13 +260,16 @@ read -r -d '' CHECKS <<'JS'
   }
 
   // icon-tile: three or more icons each alone in a tinted rounded square (the AI feature-card icon).
-  // One tile (a logo) passes. A circle is an avatar, not a tile. "Alone" counts what is on screen:
-  // an SVG <title> or an sr-only label does not make the tile a labelled control.
-  const onScreen = new Set(els);
-  const tiles = els.filter((e) => {
+  // One tile (a logo) passes. A circle is an avatar, not a tile. Everything here is what paints, ARIA aside:
+  // an SVG <title> or an sr-only label does not make the tile a labelled control, an aria-hidden icon
+  // still shows, and the one painted child must be (or hold) a painted icon, not a hidden sibling's.
+  const onScreen = new Set(els), paints = (e) => shown(e, false), ICON = 'svg, img, i';
+  const tiles = [...document.body.querySelectorAll('*')].filter((e) => {
     const r = e.getBoundingClientRect(), s = cs(e), rad = parseFloat(s.borderTopLeftRadius);
     if (r.width < 24 || r.width > 72 || Math.abs(r.width - r.height) > 4 || rad < 6 || rad >= r.width / 2 - 1) return false;
-    if (label(e) || [...e.children].filter((k) => onScreen.has(k)).length !== 1 || !e.querySelector('svg, img, i')) return false;
+    if (!paints(e) || label(e)) return false;
+    const kids = [...e.children].filter(paints);
+    if (kids.length !== 1 || !(kids[0].matches(ICON) || [...kids[0].querySelectorAll(ICON)].some(paints))) return false;
     const bg = rgba(s.backgroundColor), { s: sat, l } = hue(bg);
     return bg[3] > 0 && sat >= 0.25 && (bg[3] < 0.4 || l > 0.8); // a see-through tint or an opaque pastel
   });
