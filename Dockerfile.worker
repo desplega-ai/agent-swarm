@@ -81,7 +81,7 @@ RUN bun build ./src/cli.tsx ./src/providers/pi-binary-root/src/extensions/codemo
 FROM ubuntu:24.04 AS worker-base
 
 # Bump on each Node security release.
-ARG NODE_VERSION=22.23.5-1nodesource1
+ARG NODE_VERSION=22.24.0-1nodesource1
 # NodeSource apt signing key (NSolid <nsolid-gpg@nodesource.com>). The build fails
 # when the served key file holds any other primary key.
 ARG NODESOURCE_GPG_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
@@ -126,7 +126,7 @@ RUN apt-get update && apt-get install -y curl ca-certificates gnupg \
     postgresql-client-18 \
     nodejs=${NODE_VERSION} \
     gh \
-    && test "$(node -v)" = "v22.23.5" \
+    && test "$(node -v)" = "v22.24.0" \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Bun once, system-wide at /usr/local/bin (shared by root and worker —
@@ -869,7 +869,7 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.123
+ARG COPILOT_CLI_VERSION=1.0.124
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796788838-g1aacbc
-ARG AMP_SHA512_AMD64=58d62fbbd943b6e233de71ff7e1432067d8537ecea26d00be9987f09a1d0929f8ac5810f1aba2b8f2fd6933f90e1f735d8ff0f2a7d3e764810c3f28539758172
-ARG AMP_SHA512_ARM64=28e4501c0c7853881242b6f0e42de18c58a37a8011a3db7470405986edee7dfa393b15fe3cad6df321bf6728e23b5d3f9fe092ffdc4a80c1f3047576ca5f349a
+ARG AMP_VERSION=0.0.1796817645-g356eb0
+ARG AMP_SHA512_AMD64=ee41b1f229458435fe84061f4f008f7327f7256a96b075f52e5359aa77767b6495a624672030bfddac3b99d6e46097bfba6ba2328348077bd3cf7c6ca08fc9aa
+ARG AMP_SHA512_ARM64=31d3e855582b34f6cb4888744496f0724ef85b17ed685550ae831e9cb68b73e7188db3e8aa7809b5761cfff54ff954a79d645ccb64180682fe85da60e30ec2a9
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \

@@ -257,6 +257,18 @@ Most readers open a page on a phone from Slack. Build for 375px first, then let 
 - Words: write about the reader's question, never how the page was built. No ids in prose, debug text, field names, tool or stack names ("Generated with Tailwind"), or wording from the brief on the page. No marketing verbs (supercharge, unleash, elevate, empower, seamless).
 - Decoration: a status pill marks a state that changed or needs attention, never a normal, always-on one (Live, Active, Verified). No emoji in headings, buttons or nav. No eyebrow label above a section heading. No purple or violet accent unless it is the brand: colors come from the tokens.
 
+### Anti-slop bans
+
+Whatever the brief does not decide, the model fills with the same default taste as every other generated page. So ban these by name, and do not swap one for a look-alike:
+
+- Icons inside pastel or tinted rounded squares. Show a real screenshot or a number, or use text alone.
+- Blurred gradient blobs and glow or neon shadows. Use a plain background and solid fills; shadows stay gray and only where something floats.
+- Repeated grids of identical cards. Keep at most one, where the items really compare; make the rest a list or one lead item.
+- One default font everywhere (Inter, Geist, system-ui, Poppins).
+- Invented content: stats, testimonials, customer logos, quotes or dates the sources do not hold. Ask, or leave the slot out.
+
+A page that carries its own look (no org design system, or a `theme` plus `themeTokens`) picks these hard values before the first line of HTML: a font pair (`--font-sans` for text plus one heading face), the palette as hex or oklch values in `themeTokens` for both modes, a spacing scale, one radius per role (controls, panels), and one layout idea that is not a three-card grid. Under the org design system, only the layout idea is yours to pick. `taste-gate.sh` fails on blobs, glow, three or more icon tiles, and two or more identical card grids.
+
 ### Theming
 
 The preset of an HTML page comes from, in order: the page `theme`, the org
