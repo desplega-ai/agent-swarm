@@ -7,6 +7,7 @@ import type {
   KapsoMessageEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
+  TaskReopenedEvent,
   VcsEvent,
   VcsEventKind,
   VcsProvider,
@@ -119,6 +120,27 @@ const onTaskProgress = observed("task.progress", async (data) => {
   );
 });
 
+const onTaskSkipped = observed("task.skipped", async (data) => {
+  const task = await taskFrom(data);
+  if (!task) return;
+  const reason = (data as { failureReason?: unknown }).failureReason;
+  await dispatchPost(
+    "post.task.skipped",
+    { task, reason: typeof reason === "string" ? reason : (task.failureReason ?? "") },
+    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+  );
+});
+
+const onTaskUnassigned = observed("task.unassigned", async (data) => {
+  const task = await taskFrom(data);
+  if (task)
+    await dispatchPost(
+      "post.task.unassigned",
+      { task },
+      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    );
+});
+
 const onSlackMessage = observed("slack.message", async (data) => {
   const source = data as {
     channel?: unknown;
@@ -169,6 +191,25 @@ function count(value: unknown): number | undefined {
 function compact<T extends object>(fields: T): T {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
 }
+
+const onTaskReopened = observed("task.reopened", async (data) => {
+  const task = await taskFrom(data);
+  if (!task) return;
+  const source = data as Record<string, unknown>;
+  const previousStatus = text(source.previousStatus);
+  if (!previousStatus) return;
+  await dispatchPost(
+    "post.task.reopened",
+    compact<TaskReopenedEvent>({
+      task,
+      previousStatus: previousStatus as TaskReopenedEvent["previousStatus"],
+      previousAgentId: text(source.previousAgentId),
+      previousFailureReason: text(source.previousFailureReason),
+      reason: text(source.reason),
+    }),
+    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+  );
+});
 
 const onApprovalResolved = observed("approval.resolved", async (data) => {
   const source = (data ?? {}) as Record<string, unknown>;
@@ -382,6 +423,9 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["task.cancelled", onTaskCancelled],
   ["task.superseded", onTaskSuperseded],
   ["task.progress", onTaskProgress],
+  ["task.skipped", onTaskSkipped],
+  ["task.reopened", onTaskReopened],
+  ["task.unassigned", onTaskUnassigned],
   ["slack.message", onSlackMessage],
   ["approval.resolved", onApprovalResolved],
   ["task.budget_refused", onTaskBudgetRefused],

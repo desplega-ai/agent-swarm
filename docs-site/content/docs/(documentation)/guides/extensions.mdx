@@ -218,6 +218,9 @@ The Slack post event fires after authorization and before routing.
 | `post.task.cancelled` | Task event bus after commit | `{ task }` | None | None |
 | `post.task.superseded` | Task event bus after commit | `{ task, supersededBy }` | None | None |
 | `post.task.progress` | Task event bus after commit | `{ task, progress }` | None | None |
+| `post.task.skipped` | Task event bus after commit | `{ task, reason }` | None | None |
+| `post.task.reopened` | Task event bus after a finished task is reopened in place | `{ task, previousStatus, previousAgentId?, previousFailureReason?, reason? }` | None | None |
+| `post.task.unassigned` | Task event bus after a task returns to the pool, with runtime pools on | `{ task }` | None | None |
 | `post.slack.message` | Slack message handler after authorization, before routing | `{ channelId, userId, text, threadTs?, taskId? }` | None | None |
 | `post.chat.message` | Chat SDK message received (before buffering) or sent | `{ adapter, channelId, threadId, userId?, text, direction, taskId?, messageId? }` | None | None |
 | `post.tool.call` | Agent-facing MCP call after finalization, or a reported native call | `{ tool, args, result, requestInfo, durationMs, isError? }` plus the native fields | None | None |

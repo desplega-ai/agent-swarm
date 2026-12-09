@@ -780,6 +780,18 @@ declare module "swarm-extension" {
   export interface TaskProgressEvent extends TaskEvent {
     progress: string;
   }
+  export interface TaskSkippedEvent extends TaskEvent {
+    /** Why the task was skipped. */
+    reason: string;
+  }
+  /** A finished task was reopened in place. `task` is the reopened row. */
+  export interface TaskReopenedEvent extends TaskEvent {
+    previousStatus: AgentTask["status"];
+    previousAgentId?: string;
+    previousFailureReason?: string;
+    /** The reason given for the reopen. */
+    reason?: string;
+  }
   export interface SlackMessageEvent {
     channelId: string;
     userId: string;
@@ -983,6 +995,21 @@ declare module "swarm-extension" {
     };
     "post.task.progress": {
       event: TaskProgressEvent;
+      modify: never;
+      result: void;
+    };
+    "post.task.skipped": {
+      event: TaskSkippedEvent;
+      modify: never;
+      result: void;
+    };
+    "post.task.reopened": {
+      event: TaskReopenedEvent;
+      modify: never;
+      result: void;
+    };
+    "post.task.unassigned": {
+      event: TaskEvent;
       modify: never;
       result: void;
     };
