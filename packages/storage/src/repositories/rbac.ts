@@ -91,6 +91,8 @@ export interface RbacRepository {
   /** Attaches the role; a role the user already holds is left as it is. */
   attachUserRole(userId: string, roleId: string, createdBy: string | null): Promise<void>;
   detachUserRole(userId: string, roleId: string): Promise<void>;
+  /** Removes every role binding of `userId` (`principal_roles` has no user FK). */
+  detachAllUserRoles(userId: string): Promise<number>;
   /**
    * Distinct names of the roles among `roleIds` that list one of `verbs`, by
    * name (unique).
@@ -288,6 +290,13 @@ export abstract class BaseRbacRepository implements RbacRepository {
     await this.db.run(sql`
       DELETE FROM principal_roles
       WHERE "principalType" = 'user' AND "principalId" = ${userId} AND "roleId" = ${roleId}`);
+  }
+
+  async detachAllUserRoles(userId: string): Promise<number> {
+    const result = await this.db.run(sql`
+      DELETE FROM principal_roles
+      WHERE "principalType" = 'user' AND "principalId" = ${userId}`);
+    return result.changes;
   }
 
   async listRoleNamesWithVerbs(roleIds: string[], verbs: readonly string[]): Promise<string[]> {

@@ -15,10 +15,12 @@ import {
 } from "@/be/rbac-roles";
 import { getStorage } from "@/be/storage";
 import {
+  assertUserNotDeleting,
   getUserIdentities,
   type IdentityActor,
   linkIdentity,
   recordIdentityEvent,
+  UserDeletingError,
   unlinkIdentity,
 } from "@/be/users";
 import { can } from "@/rbac";
@@ -277,6 +279,7 @@ export const registerManageUserTool = (server: McpServer) => {
               input.email !== undefined ||
               input.emailAliases !== undefined;
             const user = await getStorage().transaction(async () => {
+              await assertUserNotDeleting(userId);
               if (bindsIdentity) {
                 await assertMayActOnOperatorGrantedTarget(
                   { kind: "agent", id: callerAgent.id },
@@ -362,6 +365,11 @@ export const registerManageUserTool = (server: McpServer) => {
             if (err instanceof LastAdminError) {
               return toolErr("The last active admin must stay active.", {
                 data: { error: "last_admin" },
+              });
+            }
+            if (err instanceof UserDeletingError) {
+              return toolErr("User is currently being deleted.", {
+                data: { error: "delete_in_progress" },
               });
             }
             const message = err instanceof Error ? err.message : String(err);

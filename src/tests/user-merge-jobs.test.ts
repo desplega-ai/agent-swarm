@@ -15,8 +15,10 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { createConnectorCode } from "../be/connector-codes";
 import {
   closeDb,
+  createMcpServer,
   createScheduledTask,
   createTaskExtended,
   createUser,
@@ -30,16 +32,24 @@ import {
   getUserById,
   getWorkflowRun,
   initDb,
+  updateUser,
   updateWorkflowRun,
   upsertBudget,
 } from "../be/db";
 import { drainHumanFreeReclassifyQueue } from "../be/db/tasks/human-free";
+import {
+  getMcpOAuthToken,
+  insertMcpOAuthPending,
+  upsertMcpOAuthToken,
+} from "../be/db-queries/mcp-oauth";
 import {
   assertNotLastAdmin,
   ensureRbacSeedsSynced,
   LastAdminError,
   setUserRoles,
 } from "../be/rbac-roles";
+import { listActiveSessionShares, sessionAccess, setSessionShares } from "../be/session-shares";
+import { getStorage } from "../be/storage";
 import {
   clearUserMergeRetryTimersForTests,
   createUserDeleteJob,
@@ -57,6 +67,7 @@ import {
   fingerprintApiKey,
   linkIdentity,
   mintToken,
+  UserDeletingError,
 } from "../be/users";
 import { handleCore } from "../http/core";
 import { handleUserRoles } from "../http/user-roles";
@@ -993,5 +1004,205 @@ describe("DELETE /api/users/:id and batched background delete jobs", () => {
       pauseUserMergeRunnerForTests(false);
     }
     await runUserMergeJobs({ pace: false });
+  });
+
+  test("deletion protects personal OAuth, private sessions, named shares, role bindings, in-tx write guards, and paged workflow task reclassification", async () => {
+    await ensureRbacSeedsSynced({ quiet: true });
+    const admin = await createUser({ name: "SecAdmin", email: "sec-admin@x.com" });
+    const victim = await createUser({ name: "SecVictim", email: "sec-victim@x.com" });
+    const sharedPeer = await createUser({ name: "SecSharedPeer", email: "sec-peer@x.com" });
+    const stranger = await createUser({ name: "SecStranger", email: "sec-stranger@x.com" });
+    await setUserRoles(admin.id, ["admin"], null);
+    await setUserRoles(victim.id, ["requester"], null);
+    await setUserRoles(sharedPeer.id, ["requester"], null);
+    await setUserRoles(stranger.id, ["requester"], null);
+
+    // B1: Personal MCP OAuth token + pending flow alongside a shared MCP OAuth token.
+    const mcpSrv = await createMcpServer({
+      name: `sec-oauth-srv-${crypto.randomUUID().slice(0, 8)}`,
+      scope: "global",
+      transport: "http",
+      url: "https://mcp.example.test",
+    });
+    const oauthBase = {
+      mcpServerId: mcpSrv.id,
+      resourceUrl: "https://mcp.example.test",
+      authorizationServerIssuer: "https://auth.example.test",
+      authorizeUrl: "https://auth.example.test/authorize",
+      tokenUrl: "https://auth.example.test/token",
+      clientSource: "preregistered" as const,
+      redirectUri: "https://swarm.example.test/cb",
+    };
+    await upsertMcpOAuthToken({
+      ...oauthBase,
+      userId: null,
+      accessToken: "shared-secret-token",
+    });
+    await upsertMcpOAuthToken({
+      ...oauthBase,
+      userId: victim.id,
+      accessToken: "victim-personal-token",
+    });
+    await insertMcpOAuthPending({
+      ...oauthBase,
+      state: `victim-pending-${crypto.randomUUID()}`,
+      userId: victim.id,
+      codeVerifier: "verifier-123",
+    });
+
+    // B2: Private session owned by victim, shared read-only with sharedPeer (not stranger).
+    const privateRoot = await createTaskExtended("victim private session", {
+      source: "ui",
+      requestedByUserId: victim.id,
+    });
+    await setSessionShares(
+      { id: privateRoot.id, requestedByUserId: victim.id },
+      { everyone: "none", users: [{ userId: sharedPeer.id, access: "read" }] },
+      victim.id,
+    );
+
+    // B3: Victim holds a named share on admin's private session (no everyone share) AND
+    // another named share on a session that ALREADY has an active everyone share.
+    const adminPrivateRoot = await createTaskExtended("admin private session", {
+      source: "ui",
+      requestedByUserId: admin.id,
+    });
+    await setSessionShares(
+      { id: adminPrivateRoot.id, requestedByUserId: admin.id },
+      { everyone: "none", users: [{ userId: victim.id, access: "write" }] },
+      admin.id,
+    );
+    const adminEveryoneRoot = await createTaskExtended("admin everyone session", {
+      source: "ui",
+      requestedByUserId: admin.id,
+    });
+    await setSessionShares(
+      { id: adminEveryoneRoot.id, requestedByUserId: admin.id },
+      { everyone: "read", users: [{ userId: victim.id, access: "write" }] },
+      admin.id,
+    );
+
+    // B7: Scheduled workflow run created by victim with 5 tasks to verify paged reclassification.
+    const wf = await createWorkflow({
+      name: `paged-wf-${crypto.randomUUID()}`,
+      definition: { nodes: [] },
+    });
+    const pagedRunId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: pagedRunId,
+      workflowId: wf.id,
+      triggerType: "schedule",
+      createdBy: victim.id,
+    });
+    const wfTaskIds: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const t = await createTaskExtended(`wf task ${i}`, {
+        source: "workflow",
+        workflowRunId: pagedRunId,
+      });
+      wfTaskIds.push(t.id);
+    }
+
+    const beforeRequesterCount =
+      (await getStorage().repos.rbac.listRoleSummaries()).find((r) => r.name === "requester")
+        ?.attachedUserCount ?? 0;
+
+    pauseUserMergeRunnerForTests(true);
+    try {
+      const delRes = await deleteViaRoute(victim.id);
+      expect(delRes.status).toBe(202);
+
+      // B1: Personal OAuth token and pending flow are deleted immediately; shared token stays intact.
+      expect(await getMcpOAuthToken(mcpSrv.id, victim.id)).toBeNull();
+      expect((await getMcpOAuthToken(mcpSrv.id, null))?.accessToken).toBe("shared-secret-token");
+      const pendingCount = await getDbClient().get<{ n: number }>(
+        'SELECT COUNT(*) AS n FROM oauth_pending WHERE "userId" = ?',
+        [victim.id],
+      );
+      expect(pendingCount?.n).toBe(0);
+
+      // B8: Role summaries drop victim immediately (polymorphic principal_roles detached in Phase A).
+      const duringRequesterCount =
+        (await getStorage().repos.rbac.listRoleSummaries()).find((r) => r.name === "requester")
+          ?.attachedUserCount ?? 0;
+      expect(duringRequesterCount).toBe(beforeRequesterCount - 1);
+
+      // B5: In-transaction write guards reject profile, role, credential, identity, and OAuth writes.
+      await expect(updateUser(victim.id, { email: "restored@x.com" })).rejects.toBeInstanceOf(
+        UserDeletingError,
+      );
+      await expect(linkIdentity(victim.id, "slack", "U_LATE", OPERATOR)).rejects.toBeInstanceOf(
+        UserDeletingError,
+      );
+      await expect(mintToken(victim.id, "late", OPERATOR)).rejects.toBeInstanceOf(
+        UserDeletingError,
+      );
+      await expect(setUserRoles(victim.id, ["admin"], null)).rejects.toBeInstanceOf(
+        UserDeletingError,
+      );
+      await expect(createConnectorCode(victim.id, "late", OPERATOR)).rejects.toBeInstanceOf(
+        UserDeletingError,
+      );
+      await expect(upsertBudget("user", victim.id, 10)).rejects.toBeInstanceOf(UserDeletingError);
+      await expect(
+        upsertMcpOAuthToken({ ...oauthBase, userId: victim.id, accessToken: "late-token" }),
+      ).rejects.toBeInstanceOf(UserDeletingError);
+      await expect(
+        insertMcpOAuthPending({
+          ...oauthBase,
+          state: `late-pending-${crypto.randomUUID()}`,
+          userId: victim.id,
+          codeVerifier: "late-verifier",
+        }),
+      ).rejects.toBeInstanceOf(UserDeletingError);
+    } finally {
+      pauseUserMergeRunnerForTests(false);
+    }
+
+    const batches: Array<{ phase: string; changes: number }> = [];
+    await runUserMergeJobs({
+      batchSize: 2,
+      pace: false,
+      afterBatch: ({ phase, changes }) => {
+        batches.push({ phase, changes });
+      },
+    });
+    await drainHumanFreeReclassifyQueue();
+
+    expect(await getUserById(victim.id)).toBeNull();
+
+    // B1: Shared MCP OAuth token is still the original shared token, never replaced by victim's.
+    expect((await getMcpOAuthToken(mcpSrv.id, null))?.accessToken).toBe("shared-secret-token");
+
+    // B2: Victim's private session remains private to unrelated viewers and guests,
+    // while sharedPeer retains only read access (not owner).
+    expect(await sessionAccess(stranger.id, privateRoot.id)).toBe("none");
+    expect(await sessionAccess(null, privateRoot.id)).toBe("none");
+    expect(await sessionAccess(sharedPeer.id, privateRoot.id)).toBe("read");
+
+    // B3: Victim's named shares did NOT become everyone grants and did NOT collide with existing ones.
+    expect(await listActiveSessionShares(adminPrivateRoot.id)).toEqual([]);
+    expect(await sessionAccess(stranger.id, adminPrivateRoot.id)).toBe("none");
+    const activeEveryone = await listActiveSessionShares(adminEveryoneRoot.id);
+    expect(activeEveryone).toHaveLength(1);
+    expect(activeEveryone[0]?.userId).toBeNull();
+    expect(activeEveryone[0]?.access).toBe("read");
+
+    // B7: Workflow task reclassification was paged at <= 2 tasks per transaction and matches oracle.
+    const reclassifyBatches = batches.filter(
+      (b) => b.phase === "workflow_runs.created_by:reclassify",
+    );
+    expect(reclassifyBatches.length).toBeGreaterThanOrEqual(3);
+    expect(reclassifyBatches.every((b) => b.changes <= 2)).toBe(true);
+    const flags = await storedFlags();
+    for (const id of wfTaskIds) expect(flags.get(id)).toBe(true);
+    expectFlagsMatchLegacy(flags, await legacyHumanFreeIds());
+
+    // B8: No orphan principal_roles rows remain for victim.
+    const orphanRoles = await getDbClient().get<{ n: number }>(
+      'SELECT COUNT(*) AS n FROM principal_roles WHERE "principalType" = \'user\' AND "principalId" = ?',
+      [victim.id],
+    );
+    expect(orphanRoles?.n).toBe(0);
   });
 });

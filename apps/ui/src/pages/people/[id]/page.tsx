@@ -63,6 +63,7 @@ const CHANNEL_OPTIONS = [
   { value: "linear", label: "Linear" },
   { value: "github", label: "GitHub" },
   { value: "gitlab", label: "GitLab" },
+  { value: "azure-devops", label: "Azure DevOps" },
   { value: "bitbucket", label: "Bitbucket" },
   { value: "jira", label: "Jira" },
 ];
@@ -338,8 +339,8 @@ function ProfileCard({ user }: { user: User }) {
               htmlFor="f-title"
               helper={
                 titleKey === "title"
-                  ? "Shown in task prompts. Grants nothing."
-                  : "Shown in task prompts. APIs before 2.16.5 also match it in approvals."
+                  ? "Shown to agents in task prompts. It grants nothing."
+                  : "Shown to agents in task prompts. An API before 2.16.5 can also match it against the roles that an approval lists."
               }
             >
               <Input
@@ -818,7 +819,11 @@ export default function PersonDetailPage() {
         user={user}
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        onDeleted={() => void navigate("/people")}
+        onDeleted={(job) =>
+          void navigate("/people", {
+            state: { deleteJob: { id: job.id, name: user.name } },
+          })
+        }
       />
     </div>
   );

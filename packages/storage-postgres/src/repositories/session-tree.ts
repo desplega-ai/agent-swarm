@@ -133,9 +133,9 @@ export function sessionViewerSql(viewer: SessionViewerSpec): SqlQuery {
   if (viewer.scope === "all" && viewer.readAll) return sql`TRUE`;
   if (viewer.scope === "mine") return sql`r."requestedByUserId" = ${viewer.userId}`;
   if (viewer.scope === "shared") {
-    return sql`(r."requestedByUserId" IS NOT NULL AND r."requestedByUserId" IS DISTINCT FROM CAST(${viewer.userId} AS text) AND ${sharedWithSql(viewer.userId)})`;
+    return sql`(((r."requestedByUserId" IS NOT NULL AND r."requestedByUserId" IS DISTINCT FROM CAST(${viewer.userId} AS text)) OR r."ownerDeleted" != 0) AND ${sharedWithSql(viewer.userId)})`;
   }
-  return sql`(r."requestedByUserId" IS NULL OR r."requestedByUserId" = ${viewer.userId} OR r."scheduleId" IS NOT NULL OR ${sharedWithSql(viewer.userId)})`;
+  return sql`((r."requestedByUserId" IS NULL AND r."ownerDeleted" = 0) OR r."requestedByUserId" = ${viewer.userId} OR r."scheduleId" IS NOT NULL OR ${sharedWithSql(viewer.userId)})`;
 }
 
 /** The Mine view on roots `r`: human-started roots of the user, plus shared ones. */
@@ -193,7 +193,10 @@ export function sessionRootFilterSql(
   }
   if (spec.viewer) {
     conditions.push(sessionViewerSql(spec.viewer));
-    if (spec.tree) conditions.push(includeScheduled(sql`r."requestedByUserId" IS NOT NULL`));
+    if (spec.tree)
+      conditions.push(
+        includeScheduled(sql`(r."requestedByUserId" IS NOT NULL OR r."ownerDeleted" != 0)`),
+      );
     if (spec.mine) {
       conditions.push(
         includeScheduled(sessionMineSql(rules, spec.viewer.userId, spec.viewer.readAll)),

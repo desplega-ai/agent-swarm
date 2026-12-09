@@ -43,3 +43,10 @@ CREATE INDEX IF NOT EXISTS idx_user_merge_jobs_created_by ON user_merge_jobs(cre
 CREATE INDEX IF NOT EXISTS idx_user_merge_jobs_updated_by ON user_merge_jobs(updated_by) WHERE updated_by IS NOT NULL;
 
 ALTER TABLE users ADD COLUMN deletingAt TEXT;
+ALTER TABLE agent_tasks ADD COLUMN ownerDeleted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE session_summaries ADD COLUMN ownerDeleted INTEGER NOT NULL DEFAULT 0;
+
+-- Keep idx_agent_tasks_session_owner covering for readableSessionSql (which checks ownerDeleted).
+DROP INDEX IF EXISTS idx_agent_tasks_session_owner;
+CREATE INDEX idx_agent_tasks_session_owner
+  ON agent_tasks(scheduleId, parentTaskId, requestedByUserId, ownerDeleted, id);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type NewUser, type Storage, sql, type UsersRepository } from "../../src";
+import { jsonText, type NewUser, type Storage, sql, type UsersRepository } from "../../src";
 import type { ContractEngine } from "./env";
 
 const T0 = "2026-11-21T10:00:00.000Z";
@@ -610,6 +610,64 @@ export function usersContract(engine: ContractEngine): void {
       await repo.insertUser(newUser({ id: "e2", name: "Two", email: "aa@x.co" }));
       await repo.insertUser(newUser({ id: "e3", name: "Three", email: null }));
       expect(await repo.listUserEmails()).toEqual(["aa@x.co", "zz@x.co"]);
+    });
+
+    test("delete helpers preserve private session ownership, revoke named shares safely, and keyset-page run tasks", async () => {
+      await repo.insertUser(newUser({ id: "u-del", name: "Del" }));
+      await repo.insertUser(newUser({ id: "u-other", name: "Other" }));
+      await storage.executor.run(sql`
+        INSERT INTO agent_tasks (id, task, status, "requestedByUserId", "createdAt", "lastUpdatedAt")
+        VALUES ('t-root', 'private root', 'pending', 'u-del', ${T0}, ${T0})`);
+
+      // Seed both an active everyone share AND an active named share for u-del on the same root.
+      await storage.executor.run(sql`
+        INSERT INTO session_shares (id, "rootTaskId", "userId", access, "createdAt")
+        VALUES
+          ('sh-all', 't-root', NULL, 'read', ${T0}),
+          ('sh-del', 't-root', 'u-del', 'write', ${T0})`);
+
+      // Revoking and clearing u-del's share must not conflict with sh-all or create a new everyone share.
+      expect(await repo.revokeAndClearSessionSharesForUserBatch("u-del", T1, 10)).toBe(1);
+      const delShare = await storage.executor.get<{ userId: string | null; revokedAt: string | null }>(
+        sql`SELECT "userId", "revokedAt" FROM session_shares WHERE id = 'sh-del'`,
+      );
+      expect(delShare).toEqual({ userId: null, revokedAt: T1 });
+      const allShare = await storage.executor.get<{ userId: string | null; revokedAt: string | null }>(
+        sql`SELECT "userId", "revokedAt" FROM session_shares WHERE id = 'sh-all'`,
+      );
+      expect(allShare).toEqual({ userId: null, revokedAt: null });
+
+      // Clearing requestedByUserId marks ownerDeleted = 1 on both agent_tasks and session_summaries.
+      expect(await repo.clearTaskRequestedByUserBatch("u-del", 10)).toEqual(["t-root"]);
+      const taskRow = await storage.executor.get<{
+        requestedByUserId: string | null;
+        ownerDeleted: number | string;
+      }>(sql`SELECT "requestedByUserId", "ownerDeleted" FROM agent_tasks WHERE id = 't-root'`);
+      expect(taskRow?.requestedByUserId).toBeNull();
+      expect(Number(taskRow?.ownerDeleted)).toBe(1);
+      const summaryRow = await storage.executor.get<{ ownerDeleted: number | string }>(
+        sql`SELECT "ownerDeleted" FROM session_summaries WHERE "rootId" = 't-root'`,
+      );
+      expect(Number(summaryRow?.ownerDeleted)).toBe(1);
+
+      // Keyset paging of tasks attached to workflow runs.
+      await storage.executor.run(sql`
+        INSERT INTO workflows (id, name, definition, "createdAt", "lastUpdatedAt")
+        VALUES ('wf-p', 'wf-p', ${jsonText('{"nodes":[]}')}, ${T0}, ${T0})`);
+      await storage.executor.run(sql`
+        INSERT INTO workflow_runs (id, "workflowId", status, "startedAt", "lastUpdatedAt", created_by)
+        VALUES ('run-p', 'wf-p', 'completed', ${T0}, ${T0}, 'u-del')`);
+      for (const tid of ["wt-1", "wt-2", "wt-3", "wt-4", "wt-5"]) {
+        await storage.executor.run(sql`
+          INSERT INTO agent_tasks (id, task, status, "workflowRunId", "createdAt", "lastUpdatedAt")
+          VALUES (${tid}, ${tid}, 'pending', 'run-p', ${T0}, ${T0})`);
+      }
+      const p1 = await repo.listTaskIdsByWorkflowRunIdsPage(["run-p"], null, 2);
+      const p2 = await repo.listTaskIdsByWorkflowRunIdsPage(["run-p"], p1[p1.length - 1] ?? null, 2);
+      const p3 = await repo.listTaskIdsByWorkflowRunIdsPage(["run-p"], p2[p2.length - 1] ?? null, 2);
+      expect(p1).toEqual(["wt-1", "wt-2"]);
+      expect(p2).toEqual(["wt-3", "wt-4"]);
+      expect(p3).toEqual(["wt-5"]);
     });
   });
 }

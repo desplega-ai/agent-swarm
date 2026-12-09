@@ -1244,6 +1244,30 @@ export const platformUsersAccess: Scenario = {
       "del-victim token works before delete",
     );
 
+    // Seed a private session owned by delVictim AND a named share for delVictim
+    // on delAdmin's private session to verify privacy and share revocation over HTTP.
+    const victimPrivateTaskRes = await ctx.api("POST", "/api/tasks", {
+      apiKey: delVictimToken,
+      body: { task: `Victim private session ${ctx.nonce}` },
+    });
+    expectStatus(victimPrivateTaskRes, [201], "create victim private session");
+    const victimPrivateRootId = String(asRecord(victimPrivateTaskRes.json).id);
+
+    const adminPrivateTaskRes = await ctx.api("POST", "/api/tasks", {
+      apiKey: delAdminToken,
+      body: { task: `Admin private session ${ctx.nonce}` },
+    });
+    expectStatus(adminPrivateTaskRes, [201], "create admin private session");
+    const adminPrivateRootId = String(asRecord(adminPrivateTaskRes.json).id);
+    expectStatus(
+      await ctx.api("PUT", `/api/sessions/${adminPrivateRootId}/shares`, {
+        apiKey: delAdminToken,
+        body: { everyone: "none", users: [{ userId: delVictim.id, access: "read" }] },
+      }),
+      [200],
+      "share admin private session with delVictim",
+    );
+
     expectStatus(
       await ctx.api("DELETE", `/api/users/${delVictim.id}`, { apiKey: delReqToken }),
       [403],
@@ -1305,6 +1329,34 @@ export const platformUsersAccess: Scenario = {
       await ctx.api("GET", `/api/users/${delVictim.id}`),
       [404],
       "deleted user returns 404 after job completes",
+    );
+
+    // Victim's formerly private session stays private to unrelated non-admin viewers,
+    // and victim's named share on admin's session did NOT become an everyone grant.
+    expectStatus(
+      await ctx.api("GET", `/api/sessions/${victimPrivateRootId}`, { apiKey: delReqToken }),
+      [403],
+      "unrelated viewer cannot access deleted owner's private session",
+    );
+    expectStatus(
+      await ctx.api("GET", `/api/sessions/${adminPrivateRootId}`, { apiKey: delReqToken }),
+      [403],
+      "revoked named share of deleted user does not become an everyone grant",
+    );
+    const adminSharesAfter = await ctx.api("GET", `/api/sessions/${adminPrivateRootId}/shares`, {
+      apiKey: delAdminToken,
+    });
+    expectStatus(adminSharesAfter, [200], "read admin shares after victim delete");
+    expect(
+      asRecord(adminSharesAfter.json).everyone === "none" &&
+        asRecords(adminSharesAfter.json, "users").length === 0,
+      "deleted user's named share was revoked cleanly",
+    );
+    expect(
+      ctx.db.get(
+        sql`SELECT 1 AS one FROM principal_roles WHERE "principalType" = 'user' AND "principalId" = ${delVictim.id}`,
+      ) === null,
+      "delete removes polymorphic principal_roles rows",
     );
 
     // Operator key can delete a user holding an operator-granted auditor role.

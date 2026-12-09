@@ -1,7 +1,7 @@
 import { AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { useDeleteUser } from "@/api/hooks/use-users";
-import type { User } from "@/api/types";
+import type { User, UserMergeJob } from "@/api/types";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import {
   AlertDialog,
@@ -34,7 +34,7 @@ export function DeletePersonDialog({
   user: Pick<User, "id" | "name" | "email"> | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onDeleted?: () => void;
+  onDeleted?: (job: UserMergeJob) => void;
 }) {
   const remove = useDeleteUser();
 
@@ -77,10 +77,12 @@ export function DeletePersonDialog({
               event.preventDefault();
               if (!user) return;
               remove.mutate(user.id, {
-                onSuccess: () => {
-                  toast.success(`Deleted ${user.name}`);
+                onSuccess: (job) => {
+                  toast.success(`Deletion queued for ${user.name}`, {
+                    description: `Removed from People. Cleanup job ${job.id.slice(0, 8)} is running in the background.`,
+                  });
                   onOpenChange(false);
-                  onDeleted?.();
+                  onDeleted?.(job);
                 },
               });
             }}

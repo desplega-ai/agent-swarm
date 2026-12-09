@@ -934,7 +934,12 @@ const putSessionShares = route({
 /** The actor's access to the session rooted at `root`; `owner` when the actor bypasses checks. */
 async function accessForRoot(
   actor: SessionActor,
-  root: { id: string; requestedByUserId: string | null },
+  root: {
+    id: string;
+    requestedByUserId: string | null;
+    ownerDeleted?: boolean;
+    scheduleId?: string | null;
+  },
 ): Promise<SessionAccess> {
   return actor.kind === "bypass"
     ? "owner"
@@ -1402,11 +1407,14 @@ export async function handleSessions(
       jsonError(res, "Root task not found", 404);
       return true;
     }
-    if (!root.requestedByUserId) {
+    if (!root.requestedByUserId && !root.ownerDeleted) {
       jsonError(res, "This session has no owner, so it is already open to everyone", 409);
       return true;
     }
-    if (actor.kind === "user" && actor.userId !== root.requestedByUserId) {
+    if (
+      actor.kind === "user" &&
+      (!root.requestedByUserId || actor.userId !== root.requestedByUserId)
+    ) {
       jsonError(res, "Only the session owner can share it", 403);
       return true;
     }
@@ -1416,7 +1424,8 @@ export async function handleSessions(
       return true;
     }
     for (const userId of userIds) {
-      if (!(await findUserById(userId))) {
+      const targetUser = await findUserById(userId);
+      if (!targetUser || targetUser.deletingAt) {
         jsonError(res, `Unknown user ${userId}`, 400);
         return true;
       }

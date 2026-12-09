@@ -461,9 +461,26 @@ export async function fillMissingUserTimezone(id: string, timezone: string): Pro
 // Identity link/unlink
 // ---------------------------------------------------------------------------
 
+/** Thrown when a write targets a user already queued for background deletion. */
+export class UserDeletingError extends Error {
+  constructor() {
+    super("delete_in_progress");
+  }
+}
+
+/**
+ * Asserts inside a transaction that `userId` is not marked for background
+ * deletion (`deletingAt` set). Prevents concurrent profile, role, credential,
+ * identity, or OAuth writes from recreating state after Phase A cleanup.
+ */
+export async function assertUserNotDeleting(userId: string, storage = getStorage()): Promise<void> {
+  const row = await storage.repos.users.findUserById(userId);
+  if (row?.deletingAt) throw new UserDeletingError();
+}
+
 /**
  * Map an external identity to a user. PK collision on `(kind, externalId)`
- * throws (Q14 — replaces old UNIQUE-constraint behaviour). Caller decides
+ * throws (Q14 - replaces old UNIQUE-constraint behaviour). Caller decides
  * whether to surface that as a merge prompt.
  *
  * Atomic: INSERT + event in one transaction.
@@ -475,6 +492,7 @@ export async function linkIdentity(
   actor: IdentityActor,
 ): Promise<void> {
   await getStorage().transaction(async () => {
+    await assertUserNotDeleting(userId);
     await usersRepo().insertExternalId(userId, kind, externalId);
     await recordIdentityEvent(userId, "identity_added", actor, null, { kind, externalId });
   });
@@ -532,6 +550,7 @@ export async function mintToken(
   const now = new Date().toISOString();
 
   await getStorage().transaction(async () => {
+    await assertUserNotDeleting(userId);
     await usersRepo().insertUserToken({
       id: tokenId,
       userId,
@@ -566,14 +585,17 @@ export async function mintUserScriptRunToken(
   const plaintext = `${TOKEN_PREFIX}${randomChars(TOKEN_ALPHABET, 24)}`;
   const tokenId = randomUUID().replace(/-/g, "");
   const now = new Date();
-  await usersRepo().insertUserToken({
-    id: tokenId,
-    userId,
-    label: "script-run",
-    tokenHash: sha256Hex(plaintext),
-    tokenPreview: plaintext.slice(-4),
-    createdAt: now.toISOString(),
-    expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
+  await getStorage().transaction(async () => {
+    await assertUserNotDeleting(userId);
+    await usersRepo().insertUserToken({
+      id: tokenId,
+      userId,
+      label: "script-run",
+      tokenHash: sha256Hex(plaintext),
+      tokenPreview: plaintext.slice(-4),
+      createdAt: now.toISOString(),
+      expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
+    });
   });
   return { tokenId, plaintext };
 }

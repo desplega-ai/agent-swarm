@@ -25,6 +25,7 @@ export type { SessionShareRow };
 export type SessionRoot = {
   id: string;
   requestedByUserId: string | null;
+  ownerDeleted?: boolean;
   scheduleId?: string | null;
 };
 
@@ -89,6 +90,7 @@ export async function getSessionRoots(taskIds: string[]): Promise<Map<string, Se
         root = {
           id: current.id,
           requestedByUserId: current.requestedByUserId,
+          ownerDeleted: Boolean(current.ownerDeleted),
           scheduleId: current.scheduleId,
         };
         break;
@@ -127,7 +129,7 @@ export async function sessionAccessForRoot(
   actingUserId: string | null,
   root: SessionRoot,
 ): Promise<SessionAccess> {
-  if (!root.requestedByUserId) return "owner";
+  if (!root.requestedByUserId && !root.ownerDeleted) return "owner";
   if (actingUserId && root.requestedByUserId === actingUserId) return "owner";
   const rows = await sessionsRepo().listShareAccess(root.id, actingUserId);
   if (rows.some((row) => row.access === "write")) return "write";

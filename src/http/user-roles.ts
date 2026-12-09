@@ -28,7 +28,7 @@ import {
   setUserRoles,
 } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
-import { recordIdentityEvent } from "../be/users";
+import { recordIdentityEvent, UserDeletingError } from "../be/users";
 import { can, isRbacEnabled } from "../rbac";
 import { AREAS, expandLevels, type Level } from "../rbac/permission-areas";
 import { RoleNameSchema } from "../rbac/role-name";
@@ -495,6 +495,10 @@ async function handleRoleRoutes(
       }
       if (err instanceof OperatorGrantedRoleError) {
         jsonError(res, err.message, 403);
+        return true;
+      }
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
         return true;
       }
       throw err;

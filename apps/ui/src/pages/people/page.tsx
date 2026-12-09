@@ -1,9 +1,22 @@
 import type { ColDef } from "ag-grid-community";
-import { GitMerge, Inbox, Search, Send, Trash2, UserPlus, Users } from "lucide-react";
-import { useDeferredValue, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  GitMerge,
+  Inbox,
+  Loader2,
+  Search,
+  Send,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { useInvitesSupport } from "@/api/hooks/use-invites-support";
-import { useUnmapped, useUsers } from "@/api/hooks/use-users";
+import { useDeleteUser, useUnmapped, useUserMergeJob, useUsers } from "@/api/hooks/use-users";
 import type { User } from "@/api/types";
 import { DataGridColumnsMenu } from "@/components/shared/columns-menu";
 import {
@@ -14,6 +27,7 @@ import {
 } from "@/components/shared/data-grid";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { UserAvatar } from "@/components/shared/user-avatar";
+import { AlertCallout } from "@/components/ui/alert-callout";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -350,6 +364,17 @@ export default function PeoplePage() {
   const [mergeOpen, setMergeOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
+  const routeDeleteJob =
+    (location.state as { deleteJob?: { id: string; name: string } } | null)?.deleteJob ?? null;
+  const [trackedDeleteJob, setTrackedDeleteJob] = useState<{ id: string; name: string } | null>(
+    routeDeleteJob,
+  );
+  useEffect(() => {
+    if (routeDeleteJob) setTrackedDeleteJob(routeDeleteJob);
+  }, [routeDeleteJob]);
+  const deleteJobQuery = useUserMergeJob(trackedDeleteJob?.id ?? null);
+  const retryDelete = useDeleteUser();
+  const deleteJob = deleteJobQuery.data ?? null;
   // Invites assign a role: admins only, on an API that serves them.
   const isAdmin = useIsAdmin();
   const { operatorTab } = useGrantsState();
@@ -465,7 +490,75 @@ export default function PeoplePage() {
           ) : null}
         </div>
 
-        <TabsContent value="people" className="flex-1 min-h-0 flex flex-col">
+        <TabsContent value="people" className="flex-1 min-h-0 flex flex-col gap-3">
+          {trackedDeleteJob ? (
+            <AlertCallout
+              tone={
+                deleteJob?.status === "failed"
+                  ? "error"
+                  : deleteJob?.status === "done"
+                    ? "success"
+                    : "info"
+              }
+              icon={
+                deleteJob?.status === "failed"
+                  ? AlertCircle
+                  : deleteJob?.status === "done"
+                    ? CheckCircle2
+                    : Loader2
+              }
+              className="items-center"
+            >
+              <div className="flex flex-1 flex-wrap items-center justify-between gap-2 text-xs">
+                <span>
+                  {deleteJob?.status === "failed"
+                    ? `Background cleanup failed for ${trackedDeleteJob.name} (job ${trackedDeleteJob.id.slice(0, 8)}): ${deleteJob.error ?? "unknown error"}`
+                    : deleteJob?.status === "done"
+                      ? `Background cleanup finished for ${trackedDeleteJob.name} (job ${trackedDeleteJob.id.slice(0, 8)}).`
+                      : `Cleaning up ${trackedDeleteJob.name} in the background (job ${trackedDeleteJob.id.slice(0, 8)}${deleteJob?.phase ? `, ${deleteJob.phase}` : ""})…`}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {deleteJob?.status === "failed" ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      disabled={retryDelete.isPending}
+                      onClick={() => {
+                        retryDelete.mutate(deleteJob.sourceUserId, {
+                          onSuccess: (nextJob) => {
+                            setTrackedDeleteJob({
+                              id: nextJob.id,
+                              name: trackedDeleteJob.name,
+                            });
+                            toast.success(`Re-queued cleanup for ${trackedDeleteJob.name}`);
+                          },
+                          onError: (err) => {
+                            toast.error(
+                              err instanceof Error ? err.message : "Failed to retry cleanup",
+                            );
+                          },
+                        });
+                      }}
+                    >
+                      {retryDelete.isPending ? "Retrying…" : "Retry"}
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-6"
+                    aria-label="Dismiss cleanup status"
+                    onClick={() => setTrackedDeleteJob(null)}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </AlertCallout>
+          ) : null}
           <PeopleTable
             users={filteredUsers}
             isLoading={isLoading}
@@ -491,6 +584,11 @@ export default function PeoplePage() {
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null);
+        }}
+        onDeleted={(job) => {
+          if (deleteTarget) {
+            setTrackedDeleteJob({ id: job.id, name: deleteTarget.name });
+          }
         }}
       />
     </div>

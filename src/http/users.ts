@@ -85,6 +85,7 @@ import {
   runUserMergeJobs,
 } from "../be/user-merge-jobs";
 import {
+  assertUserNotDeleting,
   findUserByEmail,
   getUserIdentities,
   type IdentityActor,
@@ -98,6 +99,7 @@ import {
   recordIdentityEvent,
   revokeAllUserCredentials,
   revokeToken,
+  UserDeletingError,
   unlinkIdentity,
   withUserListDetails,
 } from "../be/users";
@@ -1120,7 +1122,11 @@ class UserJobConflictError extends Error {
   }
 }
 
-class UserNotFoundError extends Error {}
+class UserNotFoundError extends Error {
+  constructor(message = "User not found") {
+    super(message);
+  }
+}
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
@@ -1319,6 +1325,10 @@ export async function handleUsers(
       resolveUnmapped.respond(res, 200, { user });
     } catch (err) {
       if (respondOperatorGrantedRefusal(res, err)) return true;
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
+        return true;
+      }
       jsonError(res, err instanceof Error ? err.message : "Failed to resolve unmapped", 500);
     }
     return true;
@@ -1367,6 +1377,10 @@ export async function handleUsers(
       });
     } catch (err) {
       if (respondOperatorGrantedRefusal(res, err)) return true;
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
+        return true;
+      }
       jsonError(res, err instanceof Error ? err.message : "Failed to mint token", 500);
     }
     return true;
@@ -1417,6 +1431,10 @@ export async function handleUsers(
     } catch (err) {
       // createConnectorCode runs the operator-granted check with its insert.
       if (respondOperatorGrantedRefusal(res, err)) return true;
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
+        return true;
+      }
       jsonError(res, err instanceof Error ? err.message : "Failed to create connector code", 500);
     }
     return true;
@@ -1667,6 +1685,10 @@ export async function handleUsers(
       });
     } catch (err) {
       if (respondOperatorGrantedRefusal(res, err)) return true;
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
+        return true;
+      }
       if (isUniqueViolation(err, "user_external_ids")) {
         jsonError(res, "identity_taken", 409);
         return true;
@@ -1774,11 +1796,42 @@ export async function handleUsers(
     if (sourceBefore.mergedIntoUserId) {
       const failed = await findFailedUserMergeJob(sourceId, targetId);
       if (failed) {
-        const requeued = await requeueUserMergeJob(failed.id);
-        if (requeued) {
-          void runUserMergeJobs();
-          mergeUsersRoute.respond(res, 202, { job: requeued });
-          return true;
+        try {
+          const requeued = await getStorage().transaction(async () => {
+            const freshTarget = await getUserById(targetId);
+            const freshSource = await getUserById(sourceId);
+            if (!freshTarget) throw new UserNotFoundError("Target user not found");
+            if (!freshSource) throw new UserNotFoundError("Source user not found");
+            if (freshTarget.deletingAt || freshSource.deletingAt) {
+              throw new UserJobConflictError("delete_in_progress");
+            }
+            if (freshTarget.mergedIntoUserId) {
+              throw new UserJobConflictError("merge_in_progress");
+            }
+            const raced =
+              (await findActiveUserMergeJob(sourceId)) ?? (await findActiveUserMergeJob(targetId));
+            if (raced) {
+              throw new UserJobConflictError(
+                raced.targetUserId === null ? "delete_in_progress" : "merge_in_progress",
+              );
+            }
+            return requeueUserMergeJob(failed.id);
+          });
+          if (requeued) {
+            void runUserMergeJobs();
+            mergeUsersRoute.respond(res, 202, { job: requeued });
+            return true;
+          }
+        } catch (err) {
+          if (err instanceof UserNotFoundError) {
+            jsonError(res, err.message, 404);
+            return true;
+          }
+          if (err instanceof UserJobConflictError) {
+            jsonError(res, err.code, 409);
+            return true;
+          }
+          throw err;
         }
       }
     }
@@ -1788,6 +1841,23 @@ export async function handleUsers(
       // background job (src/be/user-merge-jobs.ts): on a large database
       // they held the event loop for minutes (incident 2026-11-09).
       const job = await getStorage().transaction(async () => {
+        const freshTarget = await getUserById(targetId);
+        const freshSource = await getUserById(sourceId);
+        if (!freshTarget) throw new UserNotFoundError("Target user not found");
+        if (!freshSource) throw new UserNotFoundError("Source user not found");
+        if (freshTarget.deletingAt || freshSource.deletingAt) {
+          throw new UserJobConflictError("delete_in_progress");
+        }
+        if (freshTarget.mergedIntoUserId) {
+          throw new UserJobConflictError("merge_in_progress");
+        }
+        const racedJob =
+          (await findActiveUserMergeJob(sourceId)) ?? (await findActiveUserMergeJob(targetId));
+        if (racedJob) {
+          throw new UserJobConflictError(
+            racedJob.targetUserId === null ? "delete_in_progress" : "merge_in_progress",
+          );
+        }
         await assertMayActOnOperatorGrantedTarget(actor, targetId);
         // Move every identity from source → target.
         for (const ident of sourceBefore.identities) {
@@ -1858,8 +1928,20 @@ export async function handleUsers(
       mergeUsersRoute.respond(res, 202, { job });
     } catch (err) {
       if (respondOperatorGrantedRefusal(res, err)) return true;
+      if (err instanceof UserNotFoundError) {
+        jsonError(res, err.message, 404);
+        return true;
+      }
       if (err instanceof LastAdminError) {
         jsonError(res, "last_admin", 409);
+        return true;
+      }
+      if (err instanceof UserJobConflictError) {
+        jsonError(res, err.code, 409);
+        return true;
+      }
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
         return true;
       }
       jsonError(res, err instanceof Error ? err.message : "Failed to merge users", 500);
@@ -1920,9 +2002,10 @@ export async function handleUsers(
       } else if (metadata !== undefined) {
         update.metadata = metadata as Record<string, unknown> | null;
       }
-      // One write transaction: the operator-granted check for identity, email
-      // and alias changes, then every write, so a grant cannot land between.
+      // One write transaction: recheck deletingAt and operator-granted guards
+      // alongside every write so a concurrent delete or grant cannot race them.
       const found = await getStorage().transaction(async () => {
+        await assertUserNotDeleting(parsed.params.id);
         if (bindsIdentity) await assertMayActOnOperatorGrantedTarget(actor, parsed.params.id);
         if (update.status !== undefined && update.status !== "active") {
           await assertNotLastAdmin(parsed.params.id);
@@ -2039,6 +2122,10 @@ export async function handleUsers(
         jsonError(res, "last_admin", 409);
         return true;
       }
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
+        return true;
+      }
       jsonError(res, err instanceof Error ? err.message : "Failed to update user", 500);
     }
     return true;
@@ -2117,6 +2204,16 @@ export async function handleUsers(
           await unlinkIdentity(userId, ident.kind, ident.externalId, actor);
         }
         await revokeAllUserCredentials(userId, actor);
+        const now = new Date().toISOString();
+        const storage = getStorage();
+        // Remove personal OAuth authorizations and pending flows immediately so
+        // clearing userId can never turn a personal credential into a shared one.
+        await storage.repos.oauth.deletePersonalAuthorizationsForUser(userId);
+        await storage.repos.oauth.deletePendingForUser(userId);
+        // Revoke active named session shares immediately; Phase 2/3 clears userId.
+        await storage.repos.users.revokeActiveSessionSharesForUser(userId, now);
+        // Detach polymorphic RBAC bindings so role summaries drop the person immediately.
+        await storage.repos.rbac.detachAllUserRoles(userId);
         await deleteBudget("user", userId);
         await markUserDeleting(userId);
 
@@ -2124,7 +2221,7 @@ export async function handleUsers(
           sourceUserId: userId,
           createdBy: authUser(getRequestAuth(req))?.id ?? null,
         });
-        getStorage().afterCommit(() => {
+        storage.afterCommit(() => {
           void runUserMergeJobs();
         });
         return queued;

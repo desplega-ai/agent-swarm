@@ -32,6 +32,7 @@ export const INTEGRATION_LABELS: Record<string, string> = {
   github: "GitHub",
   linear: "Linear",
   gitlab: "GitLab",
+  "azure-devops": "Azure DevOps",
   bitbucket: "Bitbucket",
   jira: "Jira",
   "email-alias": "Email alias",
@@ -199,6 +200,20 @@ function WhatsAppIcon({ className }: IconProps) {
   );
 }
 
+function AzureDevOpsIcon({ className }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      className={className}
+      role="img"
+      aria-label="Azure DevOps"
+    >
+      <path d="M0 8.877L2.247 5.91l8.405-3.416V.022l7.37 5.393L2.966 8.338v8.225L0 15.707zm24-4.45v14.651l-5.753 4.9-9.303-3.057v3.056l-5.978-7.416 15.057 1.798V5.415z" />
+    </svg>
+  );
+}
+
 /**
  * Render a brand/integration mark by `kind`. Renders monochrome: apply color
  * via the surrounding text-color class.
@@ -224,6 +239,8 @@ export function IntegrationIcon({ kind, className }: { kind: string; className?:
       return <LinearIcon className={cls} />;
     case "gitlab":
       return <GitLabIcon className={cls} />;
+    case "azure-devops":
+      return <AzureDevOpsIcon className={cls} />;
     case "bitbucket":
       return (
         <BitbucketMark className={cls} role="img" aria-hidden={false} aria-label="Bitbucket" />

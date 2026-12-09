@@ -1,6 +1,6 @@
 import { jsonText } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { type SqlQuery, sql, sqlJoin, sqlList, sqlWhere } from "../sql";
+import { EMPTY, type SqlQuery, sql, sqlJoin, sqlList, sqlWhere } from "../sql";
 
 /**
  * Domain: users (`users`, `user_external_ids`, `user_identity_events`,
@@ -380,17 +380,41 @@ export interface UsersRepository {
     limit?: number,
   ): Promise<number>;
   /**
-   * Clear `agent_tasks.requestedByUserId` to NULL for up to `limit` rows of
-   * `userId` and return the affected task ids for human-free reclassification.
+   * Clear `agent_tasks.requestedByUserId` to NULL and mark `ownerDeleted = 1`
+   * (on both `agent_tasks` and matching `session_summaries` roots so formerly
+   * private sessions stay private) for up to `limit` rows (or all rows when
+   * omitted). Returns the affected task ids for human-free reclassification.
    */
-  clearTaskRequestedByUserBatch(userId: string, limit: number): Promise<string[]>;
+  clearTaskRequestedByUserBatch(userId: string, limit?: number): Promise<string[]>;
   /**
-   * Clear `workflow_runs.created_by` to NULL for up to `limit` rows of
-   * `userId` and return the affected run ids for human-free reclassification.
+   * Clear `workflow_runs.created_by` to NULL for up to `limit` rows (or all
+   * rows when omitted) of `userId` and return the affected run ids for
+   * human-free reclassification.
    */
-  clearWorkflowRunCreatedByBatch(userId: string, limit: number): Promise<string[]>;
-  /** Task ids attached to any of `runIds`, ordered by id. */
-  listTaskIdsByWorkflowRunIds(runIds: readonly string[]): Promise<string[]>;
+  clearWorkflowRunCreatedByBatch(userId: string, limit?: number): Promise<string[]>;
+  /**
+   * Keyset-paged task ids attached to any of `runIds`, ordered by id, strictly
+   * after `afterId` when supplied.
+   */
+  listTaskIdsByWorkflowRunIdsPage(
+    runIds: readonly string[],
+    afterId: string | null,
+    limit: number,
+  ): Promise<string[]>;
+  /**
+   * Marks every active named session share targeting `userId` as revoked at `now`.
+   */
+  revokeActiveSessionSharesForUser(userId: string, now: string): Promise<number>;
+  /**
+   * Atomically revokes any still-active `session_shares` rows targeting `userId`
+   * and clears `userId` to NULL for up to `limit` rows (or all rows when omitted),
+   * preventing a personal share from becoming an everyone (`userId IS NULL`) grant.
+   */
+  revokeAndClearSessionSharesForUserBatch(
+    userId: string,
+    now: string,
+    limit?: number,
+  ): Promise<number>;
   /** Ids of the workflow runs whose context names `userId` as the requester, ordered by id. */
   listWorkflowRunIdsRequestedBy(userId: string, limit?: number): Promise<string[]>;
   /** Sealed replay copies of the given runs whose context names `userId` (no order). */
@@ -473,13 +497,13 @@ export abstract class BaseUsersRepository implements UsersRepository {
   async fillMissingTimezone(id: string, timezone: string, now: string): Promise<void> {
     await this.db.run(sql`
       UPDATE users SET timezone = ${timezone}, "lastUpdatedAt" = ${now}
-      WHERE id = ${id} AND (timezone IS NULL OR timezone = '')`);
+      WHERE id = ${id} AND "deletingAt" IS NULL AND (timezone IS NULL OR timezone = '')`);
   }
 
   async activateInvitedUser(id: string, now: string): Promise<number> {
     const result = await this.db.run(sql`
       UPDATE users SET status = 'active', "lastUpdatedAt" = ${now}
-      WHERE id = ${id} AND status = 'invited'`);
+      WHERE id = ${id} AND status = 'invited' AND "deletingAt" IS NULL AND "mergedIntoUserId" IS NULL`);
     return result.changes;
   }
 
@@ -890,32 +914,81 @@ export abstract class BaseUsersRepository implements UsersRepository {
     limit?: number,
   ): Promise<number>;
 
-  async clearTaskRequestedByUserBatch(userId: string, limit: number): Promise<string[]> {
-    const rows = await this.db.query<{ id: string }>(sql`
-      UPDATE agent_tasks SET "requestedByUserId" = NULL
-      WHERE id IN (SELECT id FROM agent_tasks WHERE "requestedByUserId" = ${userId} LIMIT ${limit})
-      RETURNING id`);
-    return rows.map((row) => row.id);
-  }
-
-  async clearWorkflowRunCreatedByBatch(userId: string, limit: number): Promise<string[]> {
-    const rows = await this.db.query<{ id: string }>(sql`
-      UPDATE workflow_runs SET created_by = NULL
-      WHERE id IN (SELECT id FROM workflow_runs WHERE created_by = ${userId} LIMIT ${limit})
-      RETURNING id`);
-    return rows.map((row) => row.id);
-  }
-
-  async listTaskIdsByWorkflowRunIds(runIds: readonly string[]): Promise<string[]> {
-    if (runIds.length === 0) return [];
-    const ids: string[] = [];
-    for (let i = 0; i < runIds.length; i += 500) {
-      const chunk = runIds.slice(i, i + 500);
-      const rows = await this.db.query<{ id: string }>(sql`
-        SELECT id FROM agent_tasks WHERE "workflowRunId" IN (${sqlList(chunk)}) ORDER BY id`);
-      for (const row of rows) ids.push(row.id);
+  async clearTaskRequestedByUserBatch(userId: string, limit?: number): Promise<string[]> {
+    const rows =
+      limit !== undefined
+        ? await this.db.query<{ id: string }>(sql`
+            UPDATE agent_tasks SET "requestedByUserId" = NULL, "ownerDeleted" = 1
+            WHERE id IN (SELECT id FROM agent_tasks WHERE "requestedByUserId" = ${userId} LIMIT ${limit})
+            RETURNING id`)
+        : await this.db.query<{ id: string }>(sql`
+            UPDATE agent_tasks SET "requestedByUserId" = NULL, "ownerDeleted" = 1
+            WHERE "requestedByUserId" = ${userId}
+            RETURNING id`);
+    const ids = rows.map((row) => row.id);
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      await this.db.run(sql`
+        UPDATE session_summaries SET "ownerDeleted" = 1
+        WHERE "rootId" IN (${sqlList(chunk)})`);
     }
     return ids;
+  }
+
+  async clearWorkflowRunCreatedByBatch(userId: string, limit?: number): Promise<string[]> {
+    const rows =
+      limit !== undefined
+        ? await this.db.query<{ id: string }>(sql`
+            UPDATE workflow_runs SET created_by = NULL
+            WHERE id IN (SELECT id FROM workflow_runs WHERE created_by = ${userId} LIMIT ${limit})
+            RETURNING id`)
+        : await this.db.query<{ id: string }>(sql`
+            UPDATE workflow_runs SET created_by = NULL
+            WHERE created_by = ${userId}
+            RETURNING id`);
+    return rows.map((row) => row.id);
+  }
+
+  async listTaskIdsByWorkflowRunIdsPage(
+    runIds: readonly string[],
+    afterId: string | null,
+    limit: number,
+  ): Promise<string[]> {
+    if (runIds.length === 0) return [];
+    const rows = await this.db.query<{ id: string }>(sql`
+      SELECT id FROM agent_tasks
+      WHERE "workflowRunId" IN (${sqlList(runIds)})
+        ${afterId !== null ? sql`AND id > ${afterId}` : EMPTY}
+      ORDER BY id
+      LIMIT ${limit}`);
+    return rows.map((row) => row.id);
+  }
+
+  async revokeActiveSessionSharesForUser(userId: string, now: string): Promise<number> {
+    const result = await this.db.run(sql`
+      UPDATE session_shares SET "revokedAt" = ${now}
+      WHERE "userId" = ${userId} AND "revokedAt" IS NULL`);
+    return result.changes;
+  }
+
+  async revokeAndClearSessionSharesForUserBatch(
+    userId: string,
+    now: string,
+    limit?: number,
+  ): Promise<number> {
+    const result =
+      limit !== undefined
+        ? await this.db.run(sql`
+            UPDATE session_shares
+            SET "revokedAt" = COALESCE("revokedAt", ${now}),
+                "userId" = NULL
+            WHERE id IN (SELECT id FROM session_shares WHERE "userId" = ${userId} LIMIT ${limit})`)
+        : await this.db.run(sql`
+            UPDATE session_shares
+            SET "revokedAt" = COALESCE("revokedAt", ${now}),
+                "userId" = NULL
+            WHERE "userId" = ${userId}`);
+    return result.changes;
   }
 
   abstract listWorkflowRunIdsRequestedBy(userId: string, limit?: number): Promise<string[]>;

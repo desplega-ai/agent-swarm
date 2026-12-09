@@ -18,7 +18,7 @@ import { getSwarmConfigs, upsertSwarmConfig } from "./db";
 import { getStorage } from "./storage";
 import { openTitleReportStorage } from "./storage-root";
 import { RBAC_DEFAULT_ROLE_KEY } from "./swarm-config-guard";
-import { isLiveUserToken, revokeAllUserCredentials } from "./users";
+import { assertUserNotDeleting, isLiveUserToken, revokeAllUserCredentials } from "./users";
 
 const rbacRepo = () => getStorage().repos.rbac;
 
@@ -566,6 +566,7 @@ export async function setUserRoles(
   const repo = storage.repos.rbac;
   return storage.transaction(async () => {
     if (actorUserId !== null) await assertActorManagesRoles(actorUserId, storage);
+    await assertUserNotDeleting(userId, storage);
     const wanted: RoleRow[] = [];
     for (const name of names) {
       const row = await repo.findRoleByName(name);

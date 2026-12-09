@@ -260,6 +260,16 @@ export interface OAuthRepository {
   ): Promise<void>;
   deleteAuthorization(id: string): Promise<boolean>;
   deleteAuthorizationsForApp(appId: string): Promise<number>;
+  /**
+   * Deletes every personal OAuth authorization owned by `userId` and removes
+   * any MCP app left without authorizations or pending flows. Returns deleted count.
+   */
+  deletePersonalAuthorizationsForUser(userId: string): Promise<number>;
+  /**
+   * Deletes every pending OAuth flow initiated for `userId` and removes any
+   * orphaned MCP app. Returns deleted count.
+   */
+  deletePendingForUser(userId: string): Promise<number>;
   /** Marks `refresh-failed` unless the row is `revoked`. True when updated. */
   markRefreshFailed(id: string, message: string | null): Promise<boolean>;
   /**
@@ -517,6 +527,30 @@ export abstract class BaseOAuthRepository implements OAuthRepository {
     const result = await this.db.run(
       sql`DELETE FROM oauth_authorizations WHERE "appId" = ${appId}`,
     );
+    return result.changes;
+  }
+
+  async deletePersonalAuthorizationsForUser(userId: string): Promise<number> {
+    const apps = await this.db.query<{ appId: string }>(
+      sql`SELECT DISTINCT "appId" FROM oauth_authorizations WHERE "userId" = ${userId}`,
+    );
+    const result = await this.db.run(
+      sql`DELETE FROM oauth_authorizations WHERE "userId" = ${userId}`,
+    );
+    for (const { appId } of apps) {
+      await this.deleteOrphanMcpApp(appId);
+    }
+    return result.changes;
+  }
+
+  async deletePendingForUser(userId: string): Promise<number> {
+    const apps = await this.db.query<{ appId: string }>(
+      sql`SELECT DISTINCT "appId" FROM oauth_pending WHERE "userId" = ${userId}`,
+    );
+    const result = await this.db.run(sql`DELETE FROM oauth_pending WHERE "userId" = ${userId}`);
+    for (const { appId } of apps) {
+      await this.deleteOrphanMcpApp(appId);
+    }
     return result.changes;
   }
 

@@ -349,6 +349,7 @@ import {
   validateConfigEntry,
 } from "./swarm-config-guard";
 import { emitTaskStarted } from "./task-lifecycle-events";
+import { assertUserNotDeleting } from "./users";
 import { publishWorkerConfigNudge, publishWorkerNudge } from "./worker-nudges";
 import type { WorkflowPayloadView } from "./workflow-replay";
 
@@ -9541,16 +9542,20 @@ export async function updateUser(
   if (Object.keys(update).length === 0) return getUserById(id);
 
   const storage = getStorage();
-  const row = await storage.repos.users.updateUser(id, update, new Date().toISOString());
-  if (row) {
-    storage.afterCommit(() => {
-      invalidateTelemetryUserRole(id);
-      scheduleOrgDomainRecompute();
-      if (update.status !== undefined && update.status !== "active") {
-        realtimeBus.publish(userAccessTopic(id), null);
-      }
-    });
-  }
+  const row = await storage.transaction(async () => {
+    await assertUserNotDeleting(id, storage);
+    const updated = await storage.repos.users.updateUser(id, update, new Date().toISOString());
+    if (updated) {
+      storage.afterCommit(() => {
+        invalidateTelemetryUserRole(id);
+        scheduleOrgDomainRecompute();
+        if (update.status !== undefined && update.status !== "active") {
+          realtimeBus.publish(userAccessTopic(id), null);
+        }
+      });
+    }
+    return updated;
+  });
   return row ? rowToUser(row) : null;
 }
 
@@ -9628,11 +9633,42 @@ export async function deleteUser(id: string, replacementUserId?: string): Promis
 
     // Migration 319 indexes every discovered column (the user-delete-perf test
     // pins the plans), so these are index lookups rather than table scans.
+    const now = new Date().toISOString();
     for (const reference of references) {
-      await users.rewriteUserReferenceColumn(reference, id, replacement);
+      if (
+        replacement === null &&
+        reference.tableName === "oauth_authorizations" &&
+        reference.columnName === "userId"
+      ) {
+        await getStorage().repos.oauth.deletePersonalAuthorizationsForUser(id);
+      } else if (
+        replacement === null &&
+        reference.tableName === "oauth_pending" &&
+        reference.columnName === "userId"
+      ) {
+        await getStorage().repos.oauth.deletePendingForUser(id);
+      } else if (
+        replacement === null &&
+        reference.tableName === "session_shares" &&
+        reference.columnName === "userId"
+      ) {
+        await users.revokeAndClearSessionSharesForUserBatch(id, now);
+      } else if (
+        replacement === null &&
+        reference.tableName === "agent_tasks" &&
+        reference.columnName === "requestedByUserId"
+      ) {
+        await users.clearTaskRequestedByUserBatch(id);
+      } else {
+        await users.rewriteUserReferenceColumn(reference, id, replacement);
+      }
     }
 
     await reclassifyTaskHumanFree(reclassifySeedIds);
+    await getStorage().repos.rbac.detachAllUserRoles(id);
+    if (replacement === null) {
+      await deleteBudget("user", id);
+    }
 
     const deleted = await users.deleteUser(id);
     if (deleted > 0) {
@@ -10020,15 +10056,20 @@ export async function upsertBudget(
   dailyBudgetUsd: number,
 ): Promise<Budget> {
   const now = Date.now();
-  await getStorage().repos.sessions.upsertBudget(scope, scopeId, dailyBudgetUsd, now);
+  return getStorage().transaction(async () => {
+    if (scope === "user") {
+      await assertUserNotDeleting(scopeId);
+    }
+    await getStorage().repos.sessions.upsertBudget(scope, scopeId, dailyBudgetUsd, now);
 
-  const updated = await getBudget(scope, scopeId);
-  if (!updated) {
-    throw new Error(
-      `upsertBudget: row missing after insert for (scope=${scope}, scopeId=${scopeId})`,
-    );
-  }
-  return updated;
+    const updated = await getBudget(scope, scopeId);
+    if (!updated) {
+      throw new Error(
+        `upsertBudget: row missing after insert for (scope=${scope}, scopeId=${scopeId})`,
+      );
+    }
+    return updated;
+  });
 }
 
 /**

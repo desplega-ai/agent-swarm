@@ -452,5 +452,73 @@ export function oauthContract(engine: ContractEngine): void {
         "z1",
       ]);
     });
+
+    test("deletePersonalAuthorizationsForUser and deletePendingForUser keep shared tokens intact", async () => {
+      await storage.executor.run(sql`
+        INSERT INTO users (id, name, "createdAt", "lastUpdatedAt")
+        VALUES ('u1', 'User One', ${T0}, ${T0}), ('u2', 'User Two', ${T0}, ${T0})`);
+      await storage.executor.run(sql`
+        INSERT INTO mcp_servers (id, name, scope, transport, "createdAt", "lastUpdatedAt")
+        VALUES ('srv1', 'srv1', 'global', 'http', ${T0}, ${T0})`);
+      const mcpApp = {
+        provider: "mcp:srv1",
+        clientId: "cid",
+        clientSecret: null,
+        authorizeUrl: "https://a",
+        tokenUrl: "https://t",
+        redirectUri: "https://r",
+        scopes: "[]",
+        source: "dcr",
+        metadata: "{}",
+      };
+      await repo.insertMcpApp("app-shared", "srv1", mcpApp);
+      await repo.insertMcpApp("app-u1", "srv1", mcpApp);
+      await repo.insertMcpApp("app-u1-pending", "srv1", mcpApp);
+      await repo.insertMcpApp("app-u2", "srv1", mcpApp);
+
+      const baseAuth = {
+        label: "default",
+        accountEmail: null,
+        identityJson: null,
+        accessToken: "enc-tok",
+        refreshToken: null,
+        tokenType: "Bearer",
+        expiresAt: null,
+        scope: null,
+        status: "active",
+        lastErrorMessage: null,
+        lastRefreshedAt: null,
+        connectedByUserId: null,
+      };
+      await repo.insertAuthorization({ ...baseAuth, id: "auth-shared", appId: "app-shared", userId: null });
+      await repo.insertAuthorization({ ...baseAuth, id: "auth-u1", appId: "app-u1", userId: "u1", label: "user:u1" });
+      await repo.insertAuthorization({ ...baseAuth, id: "auth-u2", appId: "app-u2", userId: "u2", label: "user:u2" });
+
+      const basePending = {
+        label: "default",
+        flow: "mcp",
+        codeVerifier: "enc-v",
+        nonce: null,
+        redirectUri: "https://cb",
+        finalRedirect: null,
+        contextJson: "{}",
+      };
+      await repo.insertPending({ ...basePending, state: "p-shared", appId: "app-shared", userId: null });
+      await repo.insertPending({ ...basePending, state: "p-u1", appId: "app-u1-pending", userId: "u1" });
+      await repo.insertPending({ ...basePending, state: "p-u2", appId: "app-u2", userId: "u2" });
+
+      expect(await repo.deletePersonalAuthorizationsForUser("u1")).toBe(1);
+      expect(await repo.deletePendingForUser("u1")).toBe(1);
+
+      expect(await repo.findMcpToken("srv1", "u1")).toBeNull();
+      expect(await repo.findMcpPending("p-u1")).toBeNull();
+      expect(await repo.findAppById("app-u1")).toBeNull();
+      expect(await repo.findAppById("app-u1-pending")).toBeNull();
+      // Shared and u2 authorizations and pending rows survive untouched.
+      expect((await repo.findMcpToken("srv1", null))?.id).toBe("auth-shared");
+      expect((await repo.findMcpToken("srv1", "u2"))?.id).toBe("auth-u2");
+      expect(await repo.findMcpPending("p-shared")).not.toBeNull();
+      expect(await repo.findMcpPending("p-u2")).not.toBeNull();
+    });
   });
 }

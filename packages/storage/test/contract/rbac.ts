@@ -260,6 +260,12 @@ export function rbacContract(engine: ContractEngine): void {
         verbCount: 0,
         attachedUserCount: 2,
       });
+      // Detaching all roles drops polymorphic principal_roles rows so role summaries update.
+      expect(await repo.detachAllUserRoles("u1")).toBe(2);
+      expect(await repo.detachAllUserRoles("u1")).toBe(0);
+      const afterDetach = await repo.listRoleSummaries();
+      expect(afterDetach.find((r) => r.name === "zeta")?.attachedUserCount).toBe(0);
+      expect(afterDetach.find((r) => r.name === "admin")?.attachedUserCount).toBe(1);
     });
 
     test("permission audit insert and retention purge", async () => {
