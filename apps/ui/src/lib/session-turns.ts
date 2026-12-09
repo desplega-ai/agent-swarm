@@ -28,6 +28,7 @@
 
 import type { AgentTask, SessionApproval } from "../api/types";
 import { dispatchParentId } from "./dispatch-parent";
+import { formatSpan } from "./format-duration-ms";
 import { TERMINAL_STATUSES } from "./task-activity";
 
 /** One unit of delegated work: the tries of one agent at one task type. */
@@ -52,6 +53,14 @@ export interface LeadStep {
   tries: AgentTask[];
 }
 
+/** A deferral whose wake-up already ran, folded into the next answer's work list. */
+export interface ResolvedWait {
+  /** The deferred task itself (its output is the old deferral text). */
+  task: AgentTask;
+  /** ISO timestamp when the wait ended (the wake-up task's `createdAt`). */
+  resumedAt: string;
+}
+
 export interface TurnPart {
   /** The task that opened the part: the person's message, the root, a wake-up, or a lead answer. */
   id: string;
@@ -64,6 +73,10 @@ export interface TurnPart {
   internal: AgentTask[];
   /** A lead task that runs now, after the part's answer. */
   live?: AgentTask;
+  /** True when this part's deferral already resumed in a later wake-up part. */
+  resumed?: boolean;
+  /** Resolved waits that preceded this part's answer, oldest first. */
+  waits?: ResolvedWait[];
 }
 
 /** The try an answer shows: its last. */
@@ -362,7 +375,36 @@ function placeByTime(drafts: DraftTurn[]): Turn[] {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     if (live) part.live = live;
   }
+  linkResumedWaits(turns);
   return turns;
+}
+
+/**
+ * Links each deferred part to its wake-up part (`taskType === "deferred"` whose
+ * `parentTaskId` matches one of the deferred part's tries). Chained waits carry
+ * forward onto the final resumed answer so every wait collapses into one list.
+ */
+function linkResumedWaits(turns: Turn[]): void {
+  const allParts = turns.flatMap((turn) => turn.parts);
+  const partByTryId = new Map<string, TurnPart>();
+  for (const part of allParts) {
+    for (const attempt of part.answer.tries) partByTryId.set(attempt.id, part);
+  }
+  for (const part of allParts) {
+    if (part.reply.taskType !== "deferred" || !part.reply.parentTaskId) continue;
+    const prev = partByTryId.get(part.reply.parentTaskId);
+    if (!prev || prev === part || prev.resumed) continue;
+    const deferred = shownTry(prev.answer);
+    if (!isDeferral(deferred)) continue;
+    prev.resumed = true;
+    const carried = prev.waits ?? [];
+    delete prev.waits;
+    part.waits = [
+      ...(part.waits ?? []),
+      ...carried,
+      { task: deferred, resumedAt: part.reply.createdAt },
+    ];
+  }
 }
 
 function addTry(part: Draft, task: AgentTask, taskType: string): WorkerStep {
@@ -554,9 +596,23 @@ const CHECKING_BACK = /^Checking back (.+)$/;
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
+/** Parse an ISO or bare SQLite UTC timestamp (`YYYY-MM-DD HH:MM:SS`). */
+function parseUtc(iso: string): Date {
+  return iso.includes("T") || iso.endsWith("Z")
+    ? new Date(iso)
+    : new Date(`${iso.replace(" ", "T")}Z`);
+}
+
+/** "16:32" in the viewer's local timezone. */
+export function localClockTime(iso: string): string | null {
+  const at = parseUtc(iso);
+  if (Number.isNaN(at.getTime())) return null;
+  return `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
+}
+
 /** "17:50", "tomorrow 09:00" or "11-02 09:00", in the viewer's local timezone. */
 export function localResumeTime(iso: string, now: Date = new Date()): string | null {
-  const at = new Date(iso);
+  const at = parseUtc(iso);
   if (Number.isNaN(at.getTime())) return null;
   const time = `${pad2(at.getHours())}:${pad2(at.getMinutes())}`;
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -592,9 +648,55 @@ export function deferralText(
   };
 }
 
-/** A part that only waits: its reply deferred, with no steps or live work. */
+/** Live deferral label: "Waiting on Fast Coder · ~12m left", or a fallback when overdue / unscheduled. */
+export function liveDeferralLabel(task: AgentTask, now = Date.now()): string {
+  const { who, by } = deferralText(task.output, task.deferredUntil, new Date(now));
+  if (task.deferredUntil) {
+    const until = parseUtc(task.deferredUntil).getTime();
+    if (Number.isFinite(until)) {
+      const remainingMs = until - now;
+      const eta = remainingMs > 0 ? `~${formatSpan(remainingMs)} left` : "resuming soon";
+      return who ? `Waiting on ${who} · ${eta}` : `Waiting · ${eta}`;
+    }
+  }
+  const back = by ? `Checking back ${/^\d{1,2}:\d{2}$/.test(by) ? "at " : ""}${by}` : "Waiting";
+  return [who ? `Waiting on ${who}` : back, who && by ? `resumes by ${by}` : null]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** How long a resolved deferral waited, in milliseconds. */
+export function waitDurationMs(wait: ResolvedWait): number {
+  const start = parseUtc(
+    wait.task.deferredAt ?? wait.task.finishedAt ?? wait.task.createdAt,
+  ).getTime();
+  const end = parseUtc(wait.resumedAt).getTime();
+  return Number.isFinite(end - start) ? Math.max(0, end - start) : 0;
+}
+
+/** Single resolved wait step: "Waited 4m on Fast Coder (16:28 → 16:32)". */
+export function resumedWaitLabel(wait: ResolvedWait): string {
+  const { who } = deferralText(wait.task.output);
+  const startIso = wait.task.deferredAt ?? wait.task.finishedAt ?? wait.task.createdAt;
+  const dur = formatSpan(waitDurationMs(wait));
+  const from = localClockTime(startIso);
+  const to = localClockTime(wait.resumedAt);
+  const range = from && to ? ` (${from} → ${to})` : "";
+  return who ? `Waited ${dur} on ${who}${range}` : `Waited ${dur}${range}`;
+}
+
+/** Collapsed wait step inside an answer's work list: one wait or "Waited N times · Xm total". */
+export function resumedWaitsSummaryLabel(waits: readonly ResolvedWait[]): string {
+  if (waits.length === 1) return resumedWaitLabel(waits[0]);
+  const totalMs = waits.reduce((sum, wait) => sum + waitDurationMs(wait), 0);
+  return `Waited ${waits.length} times · ${formatSpan(totalMs)} total`;
+}
+
+/** A part that only waits (and has not resumed yet): its reply deferred, with no steps or live work. */
 export function onlyWaits(part: TurnPart): boolean {
-  return isDeferral(shownTry(part.answer)) && part.workers.length === 0 && !part.live;
+  return (
+    !part.resumed && isDeferral(shownTry(part.answer)) && part.workers.length === 0 && !part.live
+  );
 }
 
 export type PartRun = { kind: "part"; part: TurnPart } | { kind: "waits"; parts: TurnPart[] };
