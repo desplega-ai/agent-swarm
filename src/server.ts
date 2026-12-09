@@ -46,6 +46,7 @@ import { registerContextHistoryTool } from "./tools/context-history";
 import { registerCreateChannelTool } from "./tools/create-channel";
 import { registerCreateMetricTool } from "./tools/create-metric";
 import { registerCreatePageTool } from "./tools/create-page";
+import { registerCreateTaskPlanTool } from "./tools/create-task-plan";
 import { registerCredentialBindingsTool } from "./tools/credential-bindings";
 import { registerDataQueryTool } from "./tools/data";
 import { registerDbQueryTool } from "./tools/db-query";
@@ -229,6 +230,7 @@ import {
 } from "./tools/tracker";
 // Profiles capability
 import { registerUpdateProfileTool } from "./tools/update-profile";
+import { registerUserRolesTool } from "./tools/user-roles";
 import { setPreloadedTools } from "./tools/utils";
 import {
   registerReplyWhatsappMessageTool,
@@ -532,6 +534,7 @@ export async function createServer(
     registerGetTasksTool(server);
     registerGetMetricsTool(server);
     registerSendTaskTool(server);
+    registerCreateTaskPlanTool(server);
     registerListModelProfilesTool(server);
     registerCheckModelProfileTool(server);
     registerGetTaskDetailsTool(server);
@@ -543,6 +546,7 @@ export async function createServer(
     // User identity tools
     registerResolveUserTool(server);
     registerManageUserTool(server); // self-guards with lead check
+    registerUserRolesTool(server); // self-guards with lead check
 
     // Debug tools. Neither has a lead check: both are open to every
     // authenticated agent. db-query refuses credential tables and its results

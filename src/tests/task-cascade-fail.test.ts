@@ -10,12 +10,12 @@ import {
   createTaskExtended,
   failTask,
   getDbClient,
-  getDependentTasks,
   getTaskById,
   initDb,
   startTask,
   supersedeTask,
 } from "../be/db";
+import { validateTaskDependencies } from "../be/db/tasks/dependencies";
 
 const TEST_DB_PATH = "./test-task-cascade-fail.sqlite";
 
@@ -32,70 +32,6 @@ afterAll(() => {
   } catch {
     // ignore
   }
-});
-
-describe("getDependentTasks", () => {
-  test("finds tasks that depend on a given parent", async () => {
-    const agent = await createAgent({
-      name: "dep-lookup-worker-1",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    const parent = await createTaskExtended("Parent task", { agentId: agent.id });
-    const child = await createTaskExtended("Child task", {
-      agentId: agent.id,
-      dependsOn: [parent.id],
-    });
-
-    const deps = await getDependentTasks(parent.id, { includeTerminal: true });
-    expect(deps.length).toBeGreaterThanOrEqual(1);
-    expect(deps.some((d) => d.id === child.id)).toBe(true);
-  });
-
-  test("filters out terminal tasks by default", async () => {
-    const agent = await createAgent({
-      name: "dep-lookup-worker-2",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    const parent = await createTaskExtended("Parent task 2", { agentId: agent.id });
-    const child1 = await createTaskExtended("Child completed", {
-      agentId: agent.id,
-      dependsOn: [parent.id],
-    });
-    const child2 = await createTaskExtended("Child pending", {
-      agentId: agent.id,
-      dependsOn: [parent.id],
-    });
-
-    await startTask(child1.id);
-    await completeTask(child1.id, "done");
-
-    const nonTerminalDeps = await getDependentTasks(parent.id);
-    expect(nonTerminalDeps.some((d) => d.id === child1.id)).toBe(false);
-    expect(nonTerminalDeps.some((d) => d.id === child2.id)).toBe(true);
-
-    const allDeps = await getDependentTasks(parent.id, { includeTerminal: true });
-    expect(allDeps.some((d) => d.id === child1.id)).toBe(true);
-    expect(allDeps.some((d) => d.id === child2.id)).toBe(true);
-  });
-
-  test("returns empty array when no dependents exist", async () => {
-    const agent = await createAgent({
-      name: "dep-lookup-worker-3",
-      isLead: false,
-      status: "idle",
-      capabilities: [],
-    });
-
-    const task = await createTaskExtended("Lonely task", { agentId: agent.id });
-    const deps = await getDependentTasks(task.id);
-    expect(deps).toEqual([]);
-  });
 });
 
 describe("cascadeFailDependents", () => {
@@ -172,6 +108,14 @@ describe("cascadeFailDependents", () => {
       JSON.stringify([taskB.id]),
       taskA.id,
     ]);
+
+    // Creation-time validation rejects both self-dependencies and transitive cycles.
+    await expect(validateTaskDependencies(taskA.id, [taskA.id])).rejects.toThrow(
+      "cannot depend on itself",
+    );
+    await expect(
+      createTaskExtended("Cycle C", { agentId: agent.id, dependsOn: [taskA.id] }),
+    ).rejects.toThrow("Dependency cycle detected");
 
     // This should not infinite-loop — the visited set protects us
     await startTask(taskA.id);

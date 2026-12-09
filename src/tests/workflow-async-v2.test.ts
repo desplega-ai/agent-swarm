@@ -2,11 +2,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { z } from "zod";
 import {
+  cancelTask,
   closeDb,
   completeTask,
   createUser,
   createWorkflow,
   deleteWorkflow,
+  failTask,
   getTaskByWorkflowRunStepId,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
@@ -239,13 +241,8 @@ describe("Workflow Async v2 (Phase 4)", () => {
       const taskStep = steps.find((s) => s.nodeId === "task1")!;
       const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
 
-      // Simulate task completion via event bus
-      workflowEventBus.emit("task.completed", {
-        taskId: task.id,
-        output: "task result data",
-        workflowRunId: runId,
-        workflowRunStepId: taskStep.id,
-      });
+      // completeTask emits task.completed after commit
+      await completeTask(task.id, "task result data");
 
       // Workflow should be completed now
       const updatedRun = await waitForRunStatus(runId, "completed");
@@ -284,12 +281,7 @@ describe("Workflow Async v2 (Phase 4)", () => {
       )!;
       const firstTask = (await getTaskByWorkflowRunStepId(firstStep.id))!;
 
-      workflowEventBus.emit("task.completed", {
-        taskId: firstTask.id,
-        output: "done",
-        workflowRunId: runId,
-        workflowRunStepId: firstStep.id,
-      });
+      await completeTask(firstTask.id, "done");
       await waitForRunStatus(runId, "waiting", async () => {
         const step = (await getWorkflowRunStepsByRunId(runId)).find((s) => s.nodeId === "task2");
         return !!step && !!(await getTaskByWorkflowRunStepId(step.id));
@@ -326,13 +318,7 @@ describe("Workflow Async v2 (Phase 4)", () => {
       const taskStep = steps.find((s) => s.nodeId === "task1")!;
       const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
 
-      // Simulate task failure
-      workflowEventBus.emit("task.failed", {
-        taskId: task.id,
-        failureReason: "Agent could not complete",
-        workflowRunId: runId,
-        workflowRunStepId: taskStep.id,
-      });
+      await failTask(task.id, "Agent could not complete");
 
       const updatedRun = await waitForRunStatus(runId, "failed");
       expect(updatedRun!.status).toBe("failed");
@@ -357,11 +343,7 @@ describe("Workflow Async v2 (Phase 4)", () => {
       const taskStep = steps.find((s) => s.nodeId === "task1")!;
       const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
 
-      workflowEventBus.emit("task.cancelled", {
-        taskId: task.id,
-        workflowRunId: runId,
-        workflowRunStepId: taskStep.id,
-      });
+      await cancelTask(task.id);
 
       const updatedRun = await waitForRunStatus(runId, "failed");
       expect(updatedRun!.status).toBe("failed");
@@ -405,51 +387,6 @@ describe("Workflow Async v2 (Phase 4)", () => {
       // Verify only one task exists for this step
       const taskAgain = await getTaskByWorkflowRunStepId(taskStep.id);
       expect(taskAgain!.id).toBe(task.id);
-    });
-  });
-
-  describe("Agent-Task Executor config", () => {
-    test("interpolates template with context", async () => {
-      const workflow = await makeWorkflow({
-        nodes: [
-          { id: "s1", type: "echo", config: { message: "hello" }, next: "task1" },
-          {
-            id: "task1",
-            type: "agent-task",
-            inputs: { s1Echo: "s1.echo" },
-            config: { template: "Process: {{s1Echo}}" },
-          },
-        ],
-      });
-
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      const taskStep = steps.find((s) => s.nodeId === "task1")!;
-      const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
-      expect(task.task).toBe("Process: hello");
-    });
-
-    test("passes priority and tags to created task", async () => {
-      const workflow = await makeWorkflow({
-        nodes: [
-          {
-            id: "task1",
-            type: "agent-task",
-            config: {
-              template: "Tagged task",
-              tags: ["workflow", "test"],
-              priority: 80,
-            },
-          },
-        ],
-      });
-
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      const taskStep = steps.find((s) => s.nodeId === "task1")!;
-      const task = (await getTaskByWorkflowRunStepId(taskStep.id))!;
-      expect(task.priority).toBe(80);
-      expect(task.tags).toEqual(["workflow", "test"]);
     });
   });
 

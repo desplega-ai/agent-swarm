@@ -272,14 +272,15 @@ export async function stopChatSdk(budgetMs: number = SHUTDOWN_BUDGET_MS): Promis
   // Let in-flight handlers finish buffering, then turn waiting threads into
   // tasks while adapters and the DB are still up. Buffered messages exist only
   // in memory: threads not flushed in time are lost (logged).
-  let drained = await drainBackground(remaining());
+  // Optional receipts must not spend the budget needed to persist inbound work.
+  let drained = await drainBackground(remaining(), false);
   drained =
     (await withTimeout(
       flushAllChatBuffers(),
       remaining(),
       "inbound buffer flush (threads not yet turned into tasks are lost)",
     )) && drained;
-  drained = (await drainBackground(remaining())) && drained;
+  drained = (await drainBackground(remaining(), false)) && drained;
   // The relay posts through the adapters, so it must end before they shut
   // down. An abandoned send keeps its claimed row: it retries after restart.
   await withTimeout(

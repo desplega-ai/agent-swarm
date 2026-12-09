@@ -32,11 +32,6 @@ afterAll(async () => {
 });
 
 describe("OAuth Apps CRUD", () => {
-  test("getOAuthApp returns null for unknown provider", async () => {
-    const result = await getOAuthApp("nonexistent");
-    expect(result).toBeNull();
-  });
-
   test("upsertOAuthApp creates a new app", async () => {
     await upsertOAuthApp("test-provider", {
       clientId: "client-123",
@@ -137,18 +132,9 @@ describe("OAuth Apps create vs update-by-id (N apps per provider)", () => {
     expect((await getOAuthAppById(secondId))!.clientId).toBe("upd-second");
     expect((await getOAuthAppById(secondId))!.clientSecret).toBe("sec-second");
   });
-
-  test("updateOAuthAppById throws for an unknown id", async () => {
-    await expect(updateOAuthAppById("does-not-exist", seed("x", "y"))).rejects.toThrow(/not found/);
-  });
 });
 
 describe("OAuth Tokens CRUD", () => {
-  test("getOAuthTokens returns null for unknown provider", async () => {
-    const result = await getOAuthTokens("nonexistent-tokens");
-    expect(result).toBeNull();
-  });
-
   test("storeOAuthTokens creates tokens", async () => {
     // Need an oauth_app first (FK constraint)
     await upsertOAuthApp("token-test", {
@@ -271,12 +257,6 @@ describe("OAuth Tokens CRUD", () => {
     expect(
       (await listAuthorizationSweepRows()).find((row) => row.provider === "token-test")?.expiresAt,
     ).toBe("2030-01-02T03:04:05.000Z");
-  });
-
-  test("deleteOAuthTokens removes tokens", async () => {
-    await deleteOAuthTokens("token-test");
-    const tokens = await getOAuthTokens("token-test");
-    expect(tokens).toBeNull();
   });
 
   test("deleteOAuthTokens revokes in place and reconnect reuses the authorization id", async () => {

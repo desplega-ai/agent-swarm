@@ -2,6 +2,7 @@ import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { ForwardRefExoticComponent, MouseEvent, ReactNode, RefAttributes } from "react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import { useAntigravityAccounts } from "@/api/hooks/use-antigravity-accounts";
 import { useApiKeyStatuses } from "@/api/hooks/use-api-keys";
 import { useCodexAccounts } from "@/api/hooks/use-codex-accounts";
 import { useDashboardCosts } from "@/api/hooks/use-costs";
@@ -61,7 +62,6 @@ import { useRuntimePoolsGate } from "@/lib/runtime-pools";
 import { SESSIONS_V2_MIN_VERSION } from "@/lib/sessions-v2";
 import { ADMIN_ONLY_PAGE, canSeeWithGrants, type PageId, useGrantsState } from "@/lib/use-can";
 import { cn, formatCompactNumber } from "@/lib/utils";
-import { CombSidebarPins } from "./comb-sidebar-pins";
 import { SwarmSwitcher } from "./swarm-switcher";
 
 /** The imperative surface every vendored animated icon exposes. */
@@ -254,6 +254,7 @@ const footerNav: FooterItem[] = [
       },
       { title: "Repos", path: "/settings/repos", section: "repos" },
       { title: "Debug", path: "/settings/debug", section: "debug" },
+      { title: "Fun stuff", path: "/settings/fun-stuff", section: ADMIN_ONLY_PAGE },
       { title: "Secrets", path: "/settings/secrets", section: "secrets", advanced: true },
       { title: "Templates", path: "/templates", section: "templates", advanced: true },
       {
@@ -315,7 +316,9 @@ function useNavGates() {
     isHidden: (item: NavItem) =>
       isGated(item) || !navRequirementMet(item.requires, status.data?.agent_fs?.comb),
     isFlyoutHidden: (entry: FlyoutEntry) =>
-      isGated(entry) || (entry.requires === "runtime-pools" && !runtimePools.open),
+      isGated(entry) ||
+      (entry.requires === "runtime-pools" && !runtimePools.open) ||
+      (entry.path === "/settings/fun-stuff" && isDemoMode),
     pending:
       (version.currentVersion === null && !version.isError) ||
       status.isLoading ||
@@ -737,6 +740,11 @@ function SidebarBrandRow({
   );
 }
 
+function isNavPathActive(activePath: string, itemPath: string): boolean {
+  if (itemPath === "/") return activePath === "/";
+  return activePath === itemPath || activePath.startsWith(`${itemPath}/`);
+}
+
 export function AppSidebar() {
   const location = useLocation();
   // An integration page highlights the Connect page that lists it.
@@ -757,6 +765,7 @@ export function AppSidebar() {
   const showAiDot = countsEnabled && !grants.pending && canSee("ai-providers");
   const { data: apiKeys } = useApiKeyStatuses(undefined, { enabled: showAiDot });
   const { data: codexAccounts } = useCodexAccounts({ enabled: showAiDot });
+  const { data: antigravityAccounts } = useAntigravityAccounts({ enabled: showAiDot });
   // The Home badge: the Needs-you count of Home (same reads, same caches).
   // Off Home it polls slower, since only the badge reads it there.
   const needsYou = useNeedsYou({
@@ -785,7 +794,7 @@ export function AppSidebar() {
       );
     }
     // The same rule as the LLMs tab dot on Connect › AI providers.
-    const failingKeys = unhealthyCredentialCount(apiKeys, codexAccounts);
+    const failingKeys = unhealthyCredentialCount(apiKeys, codexAccounts, antigravityAccounts);
     if (failingKeys > 0) {
       badges["/integrations/ai"] = (
         <span
@@ -849,8 +858,7 @@ export function AppSidebar() {
                   <SidebarGroupContent>
                     <SidebarMenu>
                       {items.map((item) => {
-                        const isActive =
-                          item.path === "/" ? activePath === "/" : activePath.startsWith(item.path);
+                        const isActive = isNavPathActive(activePath, item.path);
                         if (isHidden(item)) return null;
                         const badge = badges[item.path];
                         return (
@@ -866,9 +874,6 @@ export function AppSidebar() {
                             />
                             {/* Live count: auto-hidden when icon-collapsed. */}
                             {badge != null && <SidebarMenuBadge>{badge}</SidebarMenuBadge>}
-                            {item.requires === "comb" && (
-                              <CombSidebarPins comb={status?.agent_fs?.comb} />
-                            )}
                           </SidebarMenuItem>
                         );
                       })}
@@ -882,8 +887,7 @@ export function AppSidebar() {
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {items.map((item) => {
-                      const isActive =
-                        item.path === "/" ? activePath === "/" : activePath.startsWith(item.path);
+                      const isActive = isNavPathActive(activePath, item.path);
                       if (isHidden(item)) return null;
                       return (
                         <SidebarMenuItem key={item.path}>
@@ -913,7 +917,7 @@ export function AppSidebar() {
               <FooterNavItem
                 key={item.path}
                 item={{ ...item, flyout }}
-                isActive={activePath.startsWith(item.path)}
+                isActive={isNavPathActive(activePath, item.path)}
                 badge={badges[item.path]}
                 entryBadges={{ "/people": badges["/people"] }}
               />

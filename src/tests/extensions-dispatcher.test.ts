@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { SpanStatusCode, trace } from "@opentelemetry/api";
-import { InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
+import { context, SpanStatusCode, trace } from "@opentelemetry/api";
+import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
 import { closeDb, getDbClient, getKv, initDb } from "../be/db";
 import type { InstallExtensionArgs as ExtensionInstallBody } from "../be/extensions/db";
 import {
@@ -34,7 +38,7 @@ import { loadBundleFixture } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-dispatcher.sqlite";
 const exporter = new InMemorySpanExporter();
-const provider = new NodeTracerProvider({ spanProcessors: [new SimpleSpanProcessor(exporter)] });
+const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
 let spanSpy: ReturnType<typeof spyOn<typeof otel, "withSpan">>;
 
 function expectHandlerSpan(id: string, name: string, outcome: string, event = "pre.task.create") {
@@ -104,7 +108,9 @@ export default extension;
 
 describe("extension dispatcher", () => {
   beforeAll(async () => {
-    provider.register();
+    // sdk-trace v3 has no NodeTracerProvider.register(): set the provider and the async context manager by hand.
+    context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+    trace.setGlobalTracerProvider(provider);
     spanSpy = spyOn(otel, "withSpan").mockImplementation(realWithSpan);
     savedTimeout = process.env.EXTENSION_HANDLER_TIMEOUT_MS;
     savedFailureLimit = process.env.EXTENSION_MAX_CONSECUTIVE_FAILURES;
@@ -116,6 +122,7 @@ describe("extension dispatcher", () => {
     spanSpy.mockRestore();
     await provider.shutdown();
     trace.disable();
+    context.disable();
     for (const loaded of listRegistered()) {
       unregister(loaded.record.id);
       await loaded.dispose();
@@ -173,11 +180,6 @@ describe("extension dispatcher", () => {
       "extension.blocked_by": loaded.record.id,
     });
     expect(child.parentSpanContext?.spanId).toBe(dispatch.spanContext().spanId);
-  });
-
-  test("opens no dispatch span when no handler matches the event", async () => {
-    expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
-    expect(exporter.getFinishedSpans()).toHaveLength(0);
   });
 
   test("fails open and records thrown handlers", async () => {

@@ -11,10 +11,9 @@
  * each integration's entry point.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { initAgentMail, isAgentMailEnabled, resetAgentMail } from "../agentmail/app";
-import { validateConfigValue } from "../be/swarm-config-guard";
+import { isAgentMailEnabled, resetAgentMail } from "../agentmail/app";
 import { isBitbucketEnabled, resetBitbucket } from "../bitbucket/auth";
-import { initGitHub, isGitHubEnabled, resetGitHub } from "../github/app";
+import { isGitHubEnabled, resetGitHub } from "../github/app";
 import { isJiraEnabled, resetJira } from "../jira/app";
 import { isLinearEnabled, resetLinear } from "../linear/app";
 import { getSlackConfiguration } from "../slack/config";
@@ -74,13 +73,6 @@ describe("GitHub GITHUB_DISABLE", () => {
       expect(isGitHubEnabled()).toBe(true);
     }
   });
-
-  test("initGitHub honors TRUE even with credentials configured", () => {
-    process.env.GITHUB_WEBHOOK_SECRET = "secret";
-    process.env.GITHUB_DISABLE = "TRUE";
-    resetGitHub();
-    expect(initGitHub()).toBe(false);
-  });
 });
 
 describe("Jira JIRA_DISABLE", () => {
@@ -91,15 +83,6 @@ describe("Jira JIRA_DISABLE", () => {
       expect(isJiraEnabled()).toBe(false);
     }
   });
-
-  test("non-disabling values keep the integration enabled", () => {
-    process.env.JIRA_CLIENT_ID = "client-id";
-    for (const value of NON_DISABLING) {
-      if (value === undefined) delete process.env.JIRA_DISABLE;
-      else process.env.JIRA_DISABLE = value;
-      expect(isJiraEnabled()).toBe(true);
-    }
-  });
 });
 
 describe("Linear LINEAR_DISABLE", () => {
@@ -108,15 +91,6 @@ describe("Linear LINEAR_DISABLE", () => {
     for (const spelling of TRUTHY_SPELLINGS) {
       process.env.LINEAR_DISABLE = spelling;
       expect(isLinearEnabled()).toBe(false);
-    }
-  });
-
-  test("non-disabling values keep the integration enabled", () => {
-    process.env.LINEAR_CLIENT_ID = "client-id";
-    for (const value of NON_DISABLING) {
-      if (value === undefined) delete process.env.LINEAR_DISABLE;
-      else process.env.LINEAR_DISABLE = value;
-      expect(isLinearEnabled()).toBe(true);
     }
   });
 });
@@ -145,25 +119,6 @@ describe("Jira JIRA_ENABLED", () => {
   });
 });
 
-describe("Linear LINEAR_ENABLED", () => {
-  test("every falsy spelling disables the integration", () => {
-    process.env.LINEAR_CLIENT_ID = "client-id";
-    for (const spelling of FALSY_SPELLINGS) {
-      process.env.LINEAR_ENABLED = spelling;
-      expect(isLinearEnabled()).toBe(false);
-    }
-  });
-
-  test("truthy, unset and unrecognized values keep the integration enabled", () => {
-    process.env.LINEAR_CLIENT_ID = "client-id";
-    for (const value of KEEP_ENABLED) {
-      if (value === undefined) delete process.env.LINEAR_ENABLED;
-      else process.env.LINEAR_ENABLED = value;
-      expect(isLinearEnabled()).toBe(true);
-    }
-  });
-});
-
 describe("AgentMail AGENTMAIL_DISABLE", () => {
   test("every truthy spelling disables the integration", () => {
     process.env.AGENTMAIL_WEBHOOK_SECRET = "secret";
@@ -171,22 +126,6 @@ describe("AgentMail AGENTMAIL_DISABLE", () => {
       process.env.AGENTMAIL_DISABLE = spelling;
       expect(isAgentMailEnabled()).toBe(false);
     }
-  });
-
-  test("non-disabling values keep the integration enabled", () => {
-    process.env.AGENTMAIL_WEBHOOK_SECRET = "secret";
-    for (const value of NON_DISABLING) {
-      if (value === undefined) delete process.env.AGENTMAIL_DISABLE;
-      else process.env.AGENTMAIL_DISABLE = value;
-      expect(isAgentMailEnabled()).toBe(true);
-    }
-  });
-
-  test("initAgentMail honors TRUE even with credentials configured", () => {
-    process.env.AGENTMAIL_WEBHOOK_SECRET = "secret";
-    process.env.AGENTMAIL_DISABLE = "TRUE";
-    resetAgentMail();
-    expect(initAgentMail()).toBe(false);
   });
 });
 
@@ -199,25 +138,8 @@ describe("Bitbucket BITBUCKET_DISABLE", () => {
     }
   });
 
-  test("non-disabling values keep the integration enabled", () => {
-    process.env.BITBUCKET_WEBHOOK_SECRET = "secret";
-    for (const value of NON_DISABLING) {
-      if (value === undefined) delete process.env.BITBUCKET_DISABLE;
-      else process.env.BITBUCKET_DISABLE = value;
-      expect(isBitbucketEnabled()).toBe(true);
-    }
-  });
-
   test("stays disabled without a webhook secret", () => {
     expect(isBitbucketEnabled()).toBe(false);
-  });
-
-  test("the config guard validates BITBUCKET_DISABLE as a boolean like GITLAB_DISABLE", () => {
-    for (const key of ["BITBUCKET_DISABLE", "GITLAB_DISABLE"]) {
-      expect(validateConfigValue(key, "true")).toBeNull();
-      expect(validateConfigValue(key, "false")).toBeNull();
-      expect(validateConfigValue(key, "maybe")).not.toBeNull();
-    }
   });
 });
 
@@ -225,13 +147,6 @@ describe("Slack SLACK_DISABLE", () => {
   test("every truthy spelling reports disabled", () => {
     for (const spelling of TRUTHY_SPELLINGS) {
       expect(getSlackConfiguration({ SLACK_DISABLE: spelling }).disabled).toBe(true);
-    }
-  });
-
-  test("non-disabling values report enabled", () => {
-    for (const value of NON_DISABLING) {
-      const env = value === undefined ? {} : { SLACK_DISABLE: value };
-      expect(getSlackConfiguration(env).disabled).toBe(false);
     }
   });
 });

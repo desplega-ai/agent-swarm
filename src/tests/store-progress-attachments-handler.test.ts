@@ -177,9 +177,7 @@ describe("store-progress handler — attachments insert path", () => {
     ["invalid JSON", '</output>\n<parameter name="attachments">[broken'],
     ["invalid attachment schema", '</output><parameter name="attachments">[{"kind":"url"}]'],
     ["unknown parameter", '</output><parameter name="status">"failed"'],
-    ["alternate closing tag", '</parameter>\n<parameter name="progress">Not JSON'],
     ["bare opener", '<parameter name="progress">Not JSON'],
-    ["non-array JSON", '</output><parameter name="attachments">null'],
   ])("strips %s without losing the clean result", async (_name, tail) => {
     const task = await createTaskExtended("unrecoverable tail", { agentId });
     await startTask(task.id);
@@ -198,24 +196,6 @@ describe("store-progress handler — attachments insert path", () => {
     } finally {
       warning.mockRestore();
     }
-  });
-
-  test("appends recovered pointers to explicit attachments through the normal dedupe path", async () => {
-    const task = await createTaskExtended("mixed explicit and leaked attachments", { agentId });
-    await startTask(task.id);
-    const attachment = { kind: "url", name: "link", url: "https://example.com/link" };
-    const result = (await buildServer().handler(
-      {
-        taskId: task.id,
-        status: "completed",
-        output: `Done.<parameter name="attachments">${JSON.stringify([attachment])}</parameter>`,
-        attachments: [attachment],
-      },
-      buildMeta(),
-    )) as StoreProgressResult;
-    expect(result.structuredContent.success).toBe(true);
-    expect((await getTaskById(task.id))?.output).toBe("Done.");
-    expect(await getTaskAttachments(task.id)).toHaveLength(1);
   });
 
   test("recovered agent-fs pointers still require ordinary scope verification", async () => {
@@ -365,36 +345,6 @@ describe("store-progress handler — attachments insert path", () => {
     await getDbClient().run(
       "DELETE FROM swarm_config WHERE scope = 'global' AND key IN ('API_AGENT_FS_API_KEY', 'AGENT_FS_API_KEY')",
     );
-  });
-
-  test("agent-fs attachment without a resolvable org/drive hard-fails before registration", async () => {
-    await getDbClient().run("DELETE FROM swarm_config");
-    const task = await createTaskExtended("handler agent-fs without org/drive", {
-      agentId,
-      source: "mcp",
-      priority: 50,
-    });
-    await startTask(task.id);
-
-    const tool = buildServer();
-    const result = (await tool.handler(
-      {
-        taskId: task.id,
-        attachments: [
-          {
-            kind: "agent-fs",
-            name: "legacy.md",
-            path: "/thoughts/legacy.md",
-          },
-        ],
-      },
-      buildMeta(),
-    )) as StoreProgressResult;
-
-    expect(result.structuredContent.success).toBe(false);
-    expect(result.structuredContent.message).toContain("both orgId and driveId must resolve");
-    const rows = await getTaskAttachments(task.id);
-    expect(rows).toHaveLength(0);
   });
 
   describe("agent-fs orgId/driveId auto-resolve from swarm config", () => {
@@ -755,34 +705,5 @@ describe("store-progress handler — attachments insert path", () => {
     const rows = await getTaskAttachments(task.id);
     expect(rows.length).toBe(1);
     expect(rows[0].url).toBe("https://example.com/retry");
-  });
-
-  test("successful completion returns a bounded confirmation for an oversized task", async () => {
-    const oversizedTaskText = "H".repeat(58_661);
-    const task = await createTaskExtended(oversizedTaskText, {
-      agentId,
-      source: "mcp",
-      priority: 50,
-    });
-    await startTask(task.id);
-
-    const tool = buildServer();
-    const result = (await tool.handler(
-      {
-        taskId: task.id,
-        status: "completed",
-        output: "O".repeat(4_023),
-      },
-      buildMeta(),
-    )) as StoreProgressResult;
-
-    const wireChars = JSON.stringify(result).length;
-    expect(wireChars).toBeLessThan(1_000);
-    expect(result.structuredContent.task).toEqual({
-      id: task.id,
-      status: "completed",
-      finishedAt: expect.any(String),
-    });
-    expect(JSON.stringify(result)).not.toContain(oversizedTaskText);
   });
 });

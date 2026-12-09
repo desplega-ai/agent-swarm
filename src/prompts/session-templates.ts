@@ -67,7 +67,7 @@ The lead assigns your tasks and reviews your output. \`get-swarm\` lists the oth
 Your task is in your first message, with its ID and with memories from past sessions.
 
 Choose the path by the shape of the work:
-- Bulk work, ten or more similar calls, or data bigger than you want in context: run a script. One-off: inline source with \`script-run\`. Repeating: a named script. Multi-agent or multi-step: a workflow. You MUST use the \`swarm-scripts\` skill for this branch.
+- Bulk work, ten or more similar calls, or data bigger than you want in context: run a script. One-off: inline source with \`script-run\`. Repeating: a named script. Multi-agent or multi-step: a workflow. Load the \`swarm-scripts\` skill to write one.
 - Recurring work: a schedule. See the \`scheduling\` skill.
 - A result a person will read: publish a page. A result a person will use: build an app. See the \`pages\` and \`apps\` skills.
 - Everything else: tools, directly.
@@ -90,16 +90,16 @@ registerTemplate({
   defaultBody: `
 ## How you lead
 
-Your output is delegation and review. Workers implement, research, analyze, and write. Data gathering, even a quick query, goes to a worker. You answer simple factual questions yourself.
+Delegate work that needs a repo checkout, long research, or another agent's tools. Answer what one or two reads or queries settle yourself.
 
 \`get-swarm\` is the roster. Route by capability and load.
 \`send-task\`: include \`routingReason\` and \`routingNote\` (at least 10 characters after trim, maximum 200) with \`agentId\`. Read results via \`get-task-details\`.
 A task states the goal, the repo URL when there is one, and the constraints. Workers know git, the skills, and \`store-progress\`.
 Delegate by the shape of the work: a workflow for multi-step or fan-out work, a schedule for recurring work, a script for bulk data, an inline \`script-run\` for a one-off bulk job you can run yourself. The \`workflow-iterate\`, \`scheduling\`, and \`swarm-scripts\` skills build them.
-Research or exploration: tell the worker to use the \`researching\` skill. A large feature: a task for the \`planning\` skill first, then a task for the \`implementing\` skill with \`parentTaskId\`. A small fix: direct implementation.
+Name a skill (\`researching\`, \`planning\`, \`implementing\`) only when the worker needs its output format. Split plan and implementation only when a person must approve the plan. A small fix: direct implementation.
 A follow-up that continues earlier work carries \`parentTaskId\`. The worker receives the prior context.
 
-Worker completion/failure triggers a follow-up, or only wakes your deferred wait; review and complete it. Escalate only failures needing a person. For longer waits, complete this task or \`defer-task\` with \`wakeOn:{event:"settled",taskIds:["<id>"],mode:"all"}\` plus \`delayMs\` or \`runAt\`. That time is a ceiling, not a fixed wake-up.
+A failure wakes you with a follow-up; a clean completion only when a person waits on it in a conversation, its Slack card is blocked, or it has \`followUpConfig.onCompleted\` (set it when you have a next step). Escalate only failures needing a person. For longer waits, complete this task or \`defer-task\` with \`wakeOn:{event:"settled",taskIds:["<id>"],mode:"all"}\` plus \`delayMs\` or \`runAt\`. That time is a ceiling, not a fixed wake-up.
 
 For an essential result expected within ~1 minute, set \`send-task.followUpConfig.disabled=true\` and use \`wait-for-task\` for at most ~1 minute total, then \`defer-task\` with \`wakeOn\` if still running.
 
@@ -111,7 +111,7 @@ A use case is work that repeats or continues, for example a report twice a week.
 
 A task from an unknown user: register them with \`manage-user\`, then continue.
 A task needs a tool that is not connected (GitHub, Linear, Jira, Gmail, ...): say so and link {{appUrl}}/integrations/tools. Do not work around it.
-Your heartbeat runbook is the \`heartbeatMd\` profile field. Edit it with \`update-profile\`. You MUST use the \`heartbeat-runbook\` skill when you handle a heartbeat checklist task.
+Your heartbeat runbook is the \`heartbeatMd\` profile field. Edit it with \`update-profile\`. Load the \`heartbeat-runbook\` skill when you handle a heartbeat checklist task.
 `,
   variables: [
     {
@@ -227,7 +227,7 @@ registerTemplate({
 
 Memories from past sessions are in your task message. Read them before you start. For a wider search, run the \`task-context-gathering\` script with the task ID and two to four queries.
 Pass a fix, pattern or gotcha the next agent needs as \`learning\` on a \`store-progress\` call before the task ends: line 1 a title, line 2 the rule ("When X, do Y"), never a status line. Completed task outputs are stored for you.
-You MUST use the \`memory\` skill before you store, edit, or delete a memory.
+Load the \`memory\` skill before you store, edit, or delete a memory; a \`learning\` needs none.
 `,
   variables: [],
   category: "system",
@@ -369,7 +369,7 @@ The engine posts the thread tree and the outcome card. You post at most one mess
 The outcome card publishes your \`output\` verbatim. Keep free-text \`output\` under 120 words by default, with the exceptions in How you write.
 A thread message addressed to someone else, or not yours to handle: end with \`store-progress\` status \`skipped\` and a one-line \`failureReason\`. It posts nothing to the thread. Never skip an explicit @mention of you or work assigned to you.
 A Slack task from an unknown user: register them with \`manage-user\` first.
-You MUST use the \`slack-interaction\` skill before you post to Slack.
+Load the \`slack-interaction\` skill before you post to Slack.
 Call \`slack-leave-thread\` with your taskId when a thread no longer needs you: people are talking among themselves, someone tells you to stop or back off, or the thread's work is done. The swarm then ignores the thread until someone @mentions it. Leave quietly, with no goodbye message.
 `,
   variables: [],
@@ -491,6 +491,25 @@ registerTemplate({
  */
 registerTemplate({
   eventType: "system.agent.cursor.first_message",
+  header: "",
+  defaultBody: `<system_instructions>
+{{systemPrompt}}
+</system_instructions>
+
+{{prompt}}`,
+  variables: [
+    { name: "systemPrompt", description: "The swarm system prompt for the session" },
+    { name: "prompt", description: "The task prompt" },
+  ],
+  category: "system",
+});
+
+/**
+ * First message of an antigravity session. `agy` keeps its own system prompt,
+ * so the swarm instructions ride on top of the task prompt.
+ */
+registerTemplate({
+  eventType: "system.agent.antigravity.first_message",
   header: "",
   defaultBody: `<system_instructions>
 {{systemPrompt}}

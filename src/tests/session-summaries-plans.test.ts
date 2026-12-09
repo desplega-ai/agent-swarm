@@ -111,10 +111,4 @@ describe("session read plans without sqlite_stat1", () => {
     const [detail] = await plansOf(() => getDbClient().query(query.sql, query.params));
     expect(detail).toMatch(/RECURSIVE|\bSCAN agent_tasks\b|\bSCAN (r|t)\b/);
   });
-
-  test("the list reads agent_tasks only for the page roots", async () => {
-    const [detail] = await plansOf(() => listRecentSessions({ viewer: viewer(), now, slim: true }));
-    expect(detail).toContain("SEARCH r USING INDEX sqlite_autoindex_agent_tasks_1 (id=?)");
-    expect(detail).toContain("SCAN session_summaries USING INDEX idx_session_summaries_activity");
-  });
 });

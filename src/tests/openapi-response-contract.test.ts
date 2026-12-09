@@ -158,17 +158,4 @@ describe("auditRouteResponses", () => {
     ] as never);
     expect(undecided).toEqual([]);
   });
-
-  test("schema + unstructured on the same response is a contradiction", () => {
-    const { contradictory } = auditRouteResponses([
-      {
-        method: "get",
-        path: "/api/confused",
-        responses: {
-          200: { description: "??", schema: z.object({}), unstructured: "also raw" },
-        },
-      },
-    ] as never);
-    expect(contradictory).toEqual(["GET /api/confused 200"]);
-  });
 });

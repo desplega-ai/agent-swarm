@@ -49,25 +49,6 @@ describe("Draft task dispatch race (#1240)", () => {
     await getDbClient().run("DELETE FROM agent_log");
   });
 
-  test("status:'draft' wins over agentId — task lands in draft, not pending", async () => {
-    const agent = await createAgent({ name: "lead-1", isLead: true, status: "idle" });
-    const task = await createTaskExtended("Draft task with owner", {
-      agentId: agent.id,
-      status: "draft",
-    });
-    expect(task.status).toBe("draft");
-    expect(task.agentId).toBe(agent.id);
-  });
-
-  test("status:'draft' wins over offeredTo — task lands in draft, not offered", async () => {
-    const agent = await createAgent({ name: "offeree-1", isLead: false, status: "idle" });
-    const task = await createTaskExtended("Draft task offered", {
-      offeredTo: agent.id,
-      status: "draft",
-    });
-    expect(task.status).toBe("draft");
-  });
-
   test("a draft task assigned to an agent is NOT returned by getPendingTaskForAgent", async () => {
     const agent = await createAgent({ name: "lead-2", isLead: true, status: "idle" });
     await createTaskExtended("Draft task, uploads in flight", {

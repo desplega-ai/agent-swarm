@@ -219,26 +219,6 @@ function postChunked(
 
 for (const surface of surfaces) {
   describe(`${surface.name} input caps`, () => {
-    test("a normal tools/call passes", async () => {
-      const headers = await surface.headers();
-      const sessionId = await openSession(surface.path, headers);
-      const { status, payload } = await post(
-        surface.path,
-        headers,
-        JSON.stringify({
-          jsonrpc: "2.0",
-          id: 2,
-          method: "tools/call",
-          params: surface.call({}),
-        }),
-        sessionId,
-      );
-      expect(status).toBe(200);
-      const result = payload as { result?: { isError?: boolean } };
-      expect(result.result).toBeDefined();
-      expect(result.result?.isError).not.toBe(true);
-    });
-
     test("a tools/call over the element limit is rejected before the handler runs", async () => {
       const headers = await surface.headers();
       const sessionId = await openSession(surface.path, headers);

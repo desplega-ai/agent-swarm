@@ -11,7 +11,7 @@ import {
   listKv,
   upsertKv,
 } from "../be/db";
-import { getUserGrant } from "../be/rbac-roles";
+import { canAccessUserNamespace } from "../be/rbac-roles";
 import { MAX_KV_BODY_BYTES } from "../kv-limits";
 import { mcpOverflowAuthError } from "../kv-overflow";
 import {
@@ -22,7 +22,7 @@ import {
   scrubReservedRead,
 } from "../kv-reserved-namespaces";
 import { hasKvViewArgs, resolveKvView } from "../kv-view";
-import { can, isRbacEnabled } from "../rbac";
+import { can } from "../rbac";
 import { agentContextKey, pageContextKey } from "../tasks/context-key";
 import { KvEntrySchema, KvKeySchema, KvNamespaceSchema, KvValueTypeSchema } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
@@ -101,6 +101,7 @@ const kvEntryViewSchema = KvEntrySchema.extend({ view: kvViewSchema.optional() }
 
 const RESPONSES_GET = {
   200: { description: "KV entry (or a path/offset/limit view of it)", schema: kvEntryViewSchema },
+  403: { description: "Caller may not read this namespace" },
   404: { description: "KV entry not found or expired" },
   400: { description: "Validation error, unresolvable namespace, or invalid view path" },
 } as const;
@@ -124,6 +125,7 @@ const kvListResponseSchema = z.object({
 const RESPONSES_LIST = {
   200: { description: "KV entries in the resolved namespace", schema: kvListResponseSchema },
   400: { description: "Validation error or unresolvable namespace" },
+  403: { description: "Caller may not read this namespace" },
 } as const;
 
 // Header-resolved (key in path)
@@ -428,24 +430,29 @@ async function authorizeRead(
     privateNamespaceError(namespace, { isLead: ctx.isLead }) ??
     mcpOverflowAuthError(namespace, ctx.callerAgentId);
   if (readErr) return { status: 403, message: readErr };
+  if (!(await canAccessUserNamespace(namespace, authUserId(getRequestAuth(req))))) {
+    return { status: 403, message: "Reading another user's KV namespace requires full access" };
+  }
   // `apps:<appId>` holds app rows: apply the app row GET routes' admission and check.
   if (namespace === "apps" || namespace.startsWith("apps:")) {
-    const userId = authUserId(getRequestAuth(req));
-    if (userId && isRbacEnabled()) {
-      const grant = await getUserGrant(userId);
-      if (!grant.grantsAll && !grant.verbs.has("app.use") && !grant.verbs.has("app.read")) {
-        return { status: 403, message: "Forbidden: admission: missing permission 'app.use'" };
-      }
-    }
+    const principal = await requestPrincipal(req, ctx.callerAgentId, {
+      unauthenticatedFallback: "anonymous-agent",
+    });
+    const verb =
+      principal.kind === "user" &&
+      principal.grant &&
+      !principal.grant.grantsAll &&
+      !principal.grant.verbs.has("app.use") &&
+      principal.grant.verbs.has("app.read")
+        ? "app.read"
+        : "app.use";
     const decision = can({
-      principal: await requestPrincipal(req, ctx.callerAgentId, {
-        unauthenticatedFallback: "anonymous-agent",
-      }),
-      verb: "app.use",
+      principal,
+      verb,
       resource: { kind: "app", appId: namespace.slice("apps:".length) },
       source: "http",
     });
-    if (!decision.allow) return { status: 403, message: decision.reason };
+    if (!decision.allow) return { status: 403, message: `Forbidden: ${decision.reason}` };
   }
   return null;
 }

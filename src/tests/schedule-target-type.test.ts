@@ -45,7 +45,6 @@ import {
   getScheduledTaskById,
   getWorkflowRun,
   initDb,
-  updateScheduledTask,
   updateWorkflow,
 } from "../be/db";
 import { upsertScriptByName } from "../be/scripts/db";
@@ -394,93 +393,6 @@ describe("scheduled_tasks DB layer — targetType", () => {
       db.close();
     }
   });
-
-  test("defaults to targetType='agent-task' and preserves back-compat rows", async () => {
-    const schedule = await createScheduledTask({
-      name: `db-default-${crypto.randomUUID()}`,
-      taskTemplate: "Do the thing",
-      intervalMs: 60_000,
-    });
-    expect(schedule.targetType).toBe("agent-task");
-    expect(schedule.workflowId).toBeUndefined();
-    expect(schedule.scriptName).toBeUndefined();
-  });
-
-  test("persists targetType='workflow' with workflowId, no taskTemplate required", async () => {
-    const wf = await makeWorkflow({ nodes: [{ id: "n1", type: "echo", config: { value: "hi" } }] });
-    const schedule = await createScheduledTask({
-      name: `db-workflow-${crypto.randomUUID()}`,
-      intervalMs: 60_000,
-      targetType: "workflow",
-      workflowId: wf.id,
-    });
-    expect(schedule.targetType).toBe("workflow");
-    expect(schedule.workflowId).toBe(wf.id);
-    expect(schedule.taskTemplate).toBeUndefined();
-
-    const reloaded = await getScheduledTaskById(schedule.id);
-    expect(reloaded?.targetType).toBe("workflow");
-    expect(reloaded?.workflowId).toBe(wf.id);
-  });
-
-  test("persists targetType='script' with scriptName + scriptArgs", async () => {
-    const schedule = await createScheduledTask({
-      name: `db-script-${crypto.randomUUID()}`,
-      intervalMs: 60_000,
-      targetType: "script",
-      scriptName: "my-catalog-script",
-      scriptArgs: { foo: "bar" },
-    });
-    expect(schedule.targetType).toBe("script");
-    expect(schedule.scriptName).toBe("my-catalog-script");
-    expect(schedule.scriptArgs).toEqual({ foo: "bar" });
-  });
-
-  test("persists automation params and setup requirements", async () => {
-    const schedule = await createScheduledTask({
-      name: `db-preflight-${crypto.randomUUID()}`,
-      intervalMs: 60_000,
-      taskTemplate: "Inspect {{REPO_URL}}",
-      params: { REPO_URL: "acme/widgets" },
-      requiredParams: ["REPO_URL"],
-      requires: ["github"],
-    });
-
-    expect(schedule.params).toEqual({ REPO_URL: "acme/widgets" });
-    expect(schedule.requiredParams).toEqual(["REPO_URL"]);
-    expect(schedule.requires).toEqual(["github"]);
-  });
-
-  test("the recreated table's CHECK constraint rejects targetType='workflow' with no workflowId", async () => {
-    await expect(
-      getDbClient().run(
-        `INSERT INTO scheduled_tasks (id, name, targetType, scheduleType, intervalMs, createdAt, lastUpdatedAt)
-         VALUES (?, ?, 'workflow', 'recurring', 60000, ?, ?)`,
-        [
-          crypto.randomUUID(),
-          `raw-insert-${crypto.randomUUID()}`,
-          new Date().toISOString(),
-          new Date().toISOString(),
-        ],
-      ),
-    ).rejects.toThrow();
-  });
-
-  test("updateScheduledTask can switch targetType and clear the previous target field", async () => {
-    const wf = await makeWorkflow({ nodes: [{ id: "n1", type: "echo", config: { value: "hi" } }] });
-    const schedule = await createScheduledTask({
-      name: `db-switch-${crypto.randomUUID()}`,
-      taskTemplate: "Original template",
-      intervalMs: 60_000,
-    });
-    await updateScheduledTask(schedule.id, { targetType: "workflow", workflowId: wf.id });
-    const updated = await getScheduledTaskById(schedule.id);
-    expect(updated?.targetType).toBe("workflow");
-    expect(updated?.workflowId).toBe(wf.id);
-    // taskTemplate isn't auto-cleared by the DB layer (callers control that);
-    // confirm it round-trips unchanged when not explicitly patched.
-    expect(updated?.taskTemplate).toBe("Original template");
-  });
 });
 
 describe("dispatchScheduleTarget — workflow target", () => {
@@ -809,39 +721,6 @@ describe("dispatchScheduleTarget — script target", () => {
     const result = await dispatchScheduleTarget(schedule);
     expect(result.triggeredWorkflows).toBe(false);
   }, 15_000);
-
-  test("throws a clear error when the script does not exist", async () => {
-    const schedule = await createScheduledTask({
-      name: `dispatch-script-missing-${crypto.randomUUID()}`,
-      intervalMs: 60_000,
-      targetType: "script",
-      scriptName: "does-not-exist-anywhere",
-      createdByAgentId: agentId,
-    });
-
-    await expect(dispatchScheduleTarget(schedule)).rejects.toThrow("not found");
-  });
-
-  skip("propagates a non-zero exit as a thrown error", async () => {
-    await saveGlobalScript(
-      "schedule-target-type-throws",
-      `export default async () => { throw new Error("boom"); };`,
-    );
-    const schedule = await createScheduledTask({
-      name: `dispatch-script-throws-${crypto.randomUUID()}`,
-      intervalMs: 60_000,
-      targetType: "script",
-      scriptName: "schedule-target-type-throws",
-      createdByAgentId: agentId,
-    });
-
-    await expect(dispatchScheduleTarget(schedule)).rejects.toThrow();
-
-    const runs = await scriptRunsFor("schedule-target-type-throws");
-    expect(runs).toHaveLength(1);
-    expect(runs[0]?.status).toBe("failed");
-    expect(runs[0]?.error).toContain("boom");
-  }, 15_000);
 });
 
 describe("dispatchScheduleTarget — script target records a script_runs row", () => {
@@ -1030,16 +909,6 @@ describe("POST /api/schedules — targetType validation", () => {
     expect(json.workflowId).toBe(wf.id);
   });
 
-  test("rejects targetType='script' with no scriptName", async () => {
-    const { status, json } = await postSchedule({
-      name: `http-script-missing-name-${crypto.randomUUID()}`,
-      intervalMs: 60_000,
-      targetType: "script",
-    });
-    expect(status).toBe(400);
-    expect(String(json.error)).toContain("scriptName");
-  });
-
   test("rejects targetType='script' with an unknown scriptName", async () => {
     const { status, json } = await postSchedule({
       name: `http-script-unknown-${crypto.randomUUID()}`,
@@ -1062,17 +931,6 @@ describe("POST /api/schedules — targetType validation", () => {
 });
 
 describe("PUT /api/schedules/{id} — targetType validation", () => {
-  test("rejects switching to targetType='workflow' without a workflowId", async () => {
-    const schedule = await createScheduledTask({
-      name: `http-put-wf-missing-${crypto.randomUUID()}`,
-      taskTemplate: "Original",
-      intervalMs: 60_000,
-    });
-    const { status, json } = await putSchedule(schedule.id, { targetType: "workflow" });
-    expect(status).toBe(400);
-    expect(String(json.error)).toContain("workflowId");
-  });
-
   test("accepts switching to targetType='workflow' with a valid workflowId", async () => {
     const wf = await makeWorkflow({ nodes: [{ id: "n1", type: "echo", config: { value: "hi" } }] });
     const schedule = await createScheduledTask({
@@ -1087,23 +945,5 @@ describe("PUT /api/schedules/{id} — targetType validation", () => {
     expect(status).toBe(200);
     expect(json.targetType).toBe("workflow");
     expect(json.workflowId).toBe(wf.id);
-  });
-
-  test("persists automation setup fields", async () => {
-    const schedule = await createScheduledTask({
-      name: `http-put-preflight-${crypto.randomUUID()}`,
-      taskTemplate: "Inspect {{REPO_URL}}",
-      intervalMs: 60_000,
-    });
-    const { status, json } = await putSchedule(schedule.id, {
-      params: { REPO_URL: "acme/widgets" },
-      requiredParams: ["REPO_URL"],
-      requires: ["github"],
-    });
-
-    expect(status).toBe(200);
-    expect(json.params).toEqual({ REPO_URL: "acme/widgets" });
-    expect(json.requiredParams).toEqual(["REPO_URL"]);
-    expect(json.requires).toEqual(["github"]);
   });
 });

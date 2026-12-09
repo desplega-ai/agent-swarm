@@ -20,18 +20,12 @@
 import { join, relative } from "node:path";
 
 export const DOCS_BASE_URL = "https://docs.agent-swarm.dev/docs";
-export const INDEX_START = "<!-- docs-index:start -->";
-export const INDEX_END = "<!-- docs-index:end -->";
+const INDEX_START = "<!-- docs-index:start -->";
+const INDEX_END = "<!-- docs-index:end -->";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 export const DOCS_ROOT = join(REPO_ROOT, "docs-site", "content", "docs", "(documentation)");
-export const SKILL_CONTENT_PATH = join(
-  REPO_ROOT,
-  "templates",
-  "skills",
-  "swarm-docs",
-  "content.md",
-);
+const SKILL_CONTENT_PATH = join(REPO_ROOT, "templates", "skills", "swarm-docs", "content.md");
 
 /** Release notes are dated changelogs, not something an agent follows. */
 const SKIPPED_FOLDERS = new Set(["releases"]);
@@ -91,7 +85,7 @@ async function orderedEntries(dir: string): Promise<string[]> {
 }
 
 /** Walk the docs tree in sidebar order. */
-export async function collectDocsPages(root: string = DOCS_ROOT): Promise<DocsPage[]> {
+async function collectDocsPages(root: string = DOCS_ROOT): Promise<DocsPage[]> {
   const pages: DocsPage[] = [];
 
   async function walk(dir: string): Promise<void> {
@@ -128,7 +122,7 @@ export function isOffered(page: DocsPage): boolean {
   return isPlaybook(page) ? page.agent.offer !== false : page.agent.offer === true;
 }
 
-export function coverageErrors(pages: DocsPage[]): string[] {
+function coverageErrors(pages: DocsPage[]): string[] {
   return pages
     .filter((page) => isOffered(page) && !page.agent.when)
     .map((page) =>
@@ -148,7 +142,7 @@ function entry(page: DocsPage, withTrigger: boolean): string {
   return parts.join(" ");
 }
 
-export function renderDocsIndex(pages: DocsPage[]): string {
+function renderDocsIndex(pages: DocsPage[]): string {
   const playbooks = pages.filter(isPlaybook);
   const guides = pages.filter(isGuide);
   const other = pages.filter((page) => !isPlaybook(page) && !isGuide(page));
@@ -171,7 +165,7 @@ export function renderDocsIndex(pages: DocsPage[]): string {
   ].join("\n");
 }
 
-export function replaceIndexBlock(content: string, block: string): string {
+function replaceIndexBlock(content: string, block: string): string {
   const start = content.indexOf(INDEX_START);
   const end = content.indexOf(INDEX_END);
   if (start === -1 || end === -1 || end < start) {
@@ -187,7 +181,7 @@ if (import.meta.main) {
   if (errors.length > 0) {
     console.error(`[docs-index] ${errors.length} page(s) break the coverage rules:`);
     for (const error of errors) console.error(`  - ${error}`);
-    console.error("See docs-site/CLAUDE.md for the `agent` frontmatter.");
+    console.error("See docs-site/CONTRIBUTING.md for agent frontmatter.");
     process.exit(1);
   }
 

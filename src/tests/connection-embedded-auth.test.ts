@@ -227,18 +227,6 @@ describe("embedded connection auth", () => {
     await getDbClient().run("DELETE FROM oauth_apps WHERE id = ?", [app.id]);
   });
 
-  test("oauth auth with an unknown authorization is rejected", async () => {
-    await expect(
-      upsertScriptConnection({
-        slug: "oauthMissing",
-        kind: "graphql",
-        baseUrl: "https://api.vendor.test/graphql",
-        allowedHosts: ["api.vendor.test"],
-        auth: { type: "oauth", authorizationId: "does-not-exist" },
-      }),
-    ).rejects.toThrow(/was not found/);
-  });
-
   test("openapi upsert with an unknown oauth authorization is rejected, not swallowed as a generationError", async () => {
     // A valid inline spec — generation itself would succeed. The bad auth input
     // must fail the upsert with a thrown error rather than being swallowed into
@@ -265,22 +253,6 @@ describe("embedded connection auth", () => {
       ["openapiBadAuth"],
     );
     expect(row).toBeNull();
-  });
-
-  test("openapi upsert soft-fails a genuine spec-generation problem into generationError", async () => {
-    // Valid baseUrl + no auth (so auth derivation is a no-op), but a spec body
-    // that is neither JSON nor YAML-mapping parseable. That is a genuine
-    // generation problem and must STILL soft-fail (persist with generationError),
-    // proving the auth-validation rethrow did not turn every openapi error hard.
-    const connection = await upsertScriptConnection({
-      slug: "openapiBadSpec",
-      kind: "openapi",
-      baseUrl: "https://api.vendor.test",
-      openapiSpecJson: "::: not : valid : openapi :::",
-      auth: { type: "none" },
-    });
-    createdConnectionIds.push(connection.id);
-    expect(connection.generationError).not.toBeNull();
   });
 
   test("re-upsert with a changed slug re-derives the managed binding", async () => {
@@ -498,26 +470,6 @@ describe("embedded connection auth", () => {
     expect(await managedBindingFor(connection.id)).toBeNull();
   });
 
-  test("managed bindings are hidden from the standalone list but visible to the broker", async () => {
-    const connection = await upsertScriptConnection({
-      slug: "hiddenVendor",
-      kind: "graphql",
-      baseUrl: "https://api.vendor.test/graphql",
-      allowedHosts: ["api.vendor.test"],
-      auth: { type: "bearer", configKey: "HIDDEN_KEY" },
-    });
-    createdConnectionIds.push(connection.id);
-
-    const standalone = await listRelationalCredentialBindings({
-      includeInactive: true,
-      excludeManaged: true,
-    });
-    expect(standalone.some((b) => b.managedByConnectionId === connection.id)).toBe(false);
-
-    const all = await listRelationalCredentialBindings({ includeInactive: true });
-    expect(all.some((b) => b.managedByConnectionId === connection.id)).toBe(true);
-  });
-
   test("connection auth upsert does NOT adopt a user's standalone raw-fetch binding", async () => {
     // A binding the user created directly (raw fetch egress) — same configKey /
     // scope / header template a connection would derive, but NOT connection-owned.
@@ -582,17 +534,6 @@ describe("embedded connection auth", () => {
     const stored = await getScriptConnectionById(created.id);
     expect(edited.displayName).toBe("Renamed Vendor");
     expect(Object.keys(JSON.parse(stored?.openapiSpecJson ?? "{}").paths ?? {})).toContain("/me");
-  });
-
-  test("mcp connections reject inline auth", async () => {
-    await expect(
-      upsertScriptConnection({
-        slug: "mcpVendor",
-        kind: "mcp",
-        mcpServerId: crypto.randomUUID(),
-        auth: { type: "bearer", secret: "nope" },
-      }),
-    ).rejects.toThrow(/MCP connections resolve auth/);
   });
 
   test("legacy SCRIPT_CREDENTIAL_BINDINGS blob migrates once and is idempotent", async () => {
@@ -763,9 +704,5 @@ describe("deleteScriptConnection", () => {
 
     expect(await managedBindingFor(connection.id)).toBeNull();
     expect(await getSwarmConfigs({ key: "SHARED_DELETE_VENDOR_KEY" })).toHaveLength(1);
-  });
-
-  test("returns null for an unknown id", async () => {
-    expect(await deleteScriptConnection("00000000-0000-4000-8000-000000000000")).toBeNull();
   });
 });

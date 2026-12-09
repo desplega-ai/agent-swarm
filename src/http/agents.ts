@@ -163,7 +163,7 @@ const registerAgent = route({
     name: z.string().min(1),
     isLead: z.boolean().optional(),
     description: z.string().optional(),
-    role: z.string().optional(),
+    role: z.string().max(100).optional(),
     capabilities: z.array(z.string()).optional(),
     maxTasks: z.number().int().optional(),
     provider: ProviderNameSchema.optional(),
@@ -238,6 +238,7 @@ const LocalHarnessProviderSchema = z.enum([
   "cursor",
   "grok",
   "fx",
+  "antigravity",
 ]);
 const AcpRuntimeConfigSchema = z
   .object({
@@ -415,7 +416,7 @@ function withListExtras<T extends Agent>(
  * The agents whose name, role or id contains `q` (case-insensitive), at most
  * `limit` of them. A swarm has tens of agents, so filtering loaded rows is cheap.
  */
-export function searchAgents<T extends { id: string; name: string; role?: string | null }>(
+function searchAgents<T extends { id: string; name: string; role?: string | null }>(
   agents: T[],
   q: string | undefined,
   limit: number | undefined,

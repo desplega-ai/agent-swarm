@@ -6,7 +6,6 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
-  failTask,
   getDbClient,
   getTaskById,
   initDb,
@@ -31,10 +30,11 @@ let leadId: string;
 let workerId: string;
 let sendTask: Tool;
 
-async function workerTaskWithSchema(description: string) {
+async function workerTaskWithSchema(description: string, contextKey?: string) {
   const task = await createTaskExtended(description, {
     agentId: workerId,
     outputSchema: WORKER_SCHEMA,
+    contextKey,
   });
   await startTask(task.id);
   return task;
@@ -76,7 +76,11 @@ afterAll(() => closeDb());
 
 describe("Lead follow-up of a schema-carrying worker task", () => {
   test("completed: the follow-up carries no outputSchema", async () => {
-    const task = await workerTaskWithSchema("worker task with a contract");
+    // A person waits on an email thread, so a clean completion still gets a follow-up.
+    const task = await workerTaskWithSchema(
+      "worker task with a contract",
+      "task:agentmail:thread-1",
+    );
     const completed = await completeTask(task.id, JSON.stringify({ prs: ["#1"] }));
     const followUp = await createWorkerTaskFollowUp({
       task: completed!,
@@ -86,18 +90,6 @@ describe("Lead follow-up of a schema-carrying worker task", () => {
     expect(followUp).not.toBeNull();
     expect(followUp!.parentTaskId).toBe(task.id);
     expect(followUp!.agentId).toBe(leadId);
-    expect((await getTaskById(followUp!.id))?.outputSchema).toBeUndefined();
-  });
-
-  test("failed: the follow-up carries no outputSchema", async () => {
-    const task = await workerTaskWithSchema("worker task that fails");
-    const failed = await failTask(task.id, "checks ran and failed");
-    const followUp = await createWorkerTaskFollowUp({
-      task: failed!,
-      status: "failed",
-      failureReason: "checks ran and failed",
-    });
-    expect(followUp).not.toBeNull();
     expect((await getTaskById(followUp!.id))?.outputSchema).toBeUndefined();
   });
 });

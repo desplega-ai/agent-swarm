@@ -6,20 +6,23 @@ import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCan } from "@/lib/use-can";
+import { cn } from "@/lib/utils";
 import { ImprovementApprovalList, isActionableImprovement } from "./improvement-approval-list";
 import { ImprovementDialog } from "./improvement-dialog";
 
 /**
  * Header door to improvements: a popover with the drafts waiting for a
  * person (approve or discard) and a "New improvement" entry that opens the
- * dialog. Hidden while `IMPROVEMENTS_ENABLED` is off (or on an API without
- * the route). A dot shows while drafts wait.
+ * dialog (only for a role with `improvement.submit`). Hidden while
+ * `IMPROVEMENTS_ENABLED` is off (or on an API without the route). A dot
+ * shows while drafts wait.
  */
-export function ImprovementHeaderButton() {
+export function ImprovementHeaderButton({ className }: { className?: string } = {}) {
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const { data } = useImprovements();
   const canApprove = useCan("improvement.approve");
+  const canSubmit = useCan("improvement.submit");
   if (!data?.enabled) return null;
   const waiting = data.improvements.filter(isActionableImprovement);
 
@@ -32,7 +35,7 @@ export function ImprovementHeaderButton() {
               <Button
                 variant="ghost"
                 size="icon"
-                className="relative size-8"
+                className={cn("relative size-8", className)}
                 aria-label={
                   waiting.length > 0
                     ? `Improvements, ${waiting.length} waiting for approval`
@@ -58,17 +61,19 @@ export function ImprovementHeaderButton() {
         >
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-medium">Improvements</p>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setPopoverOpen(false);
-                setDialogOpen(true);
-              }}
-            >
-              <Plus className="size-3.5" />
-              New improvement
-            </Button>
+            {canSubmit ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setPopoverOpen(false);
+                  setDialogOpen(true);
+                }}
+              >
+                <Plus className="size-3.5" />
+                New improvement
+              </Button>
+            ) : null}
           </div>
           <ImprovementApprovalList rows={waiting} canApprove={canApprove} />
         </PopoverContent>

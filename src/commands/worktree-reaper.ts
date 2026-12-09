@@ -13,8 +13,18 @@
  * Worker-side only: no DB imports. The runner is the ledger's only writer.
  */
 
-import { mkdir, readdir, readlink, realpath, rename, rm, stat, statfs } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readlink,
+  realpath,
+  rename,
+  rm,
+  stat,
+  statfs,
+} from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { isTerminalTaskStatus } from "../types";
 
 export type WorktreeReaperMode = "off" | "dry-run" | "on";
@@ -196,6 +206,216 @@ async function procCwds(): Promise<string[]> {
       .map((pid) => readlink(`/proc/${pid}/cwd`).catch(() => null)),
   );
   return cwds.filter((cwd): cwd is string => cwd !== null);
+}
+
+/**
+ * Newest unsaved git change (epoch ms) in any repo under `scanRoots` (any
+ * depth) or holding `extraDirs`, or null when everything is clean and pushed.
+ * Unsaved: tracked or untracked (not ignored) changes in a worktree, or
+ * commits on no remote ref, on a worktree's HEAD or any local branch. Each
+ * counts at the newest of its files' ctimes (a gone file's directory; the
+ * index for staged changes), its commits' commit times, and its ref and
+ * reflog ctimes. Ctime, not mtime: `git mv` or a copy keeps an old mtime, and
+ * no tool can set ctime back. A checkout git cannot read counts at its newest
+ * file. A directory or repo that cannot be listed throws: the caller must then
+ * treat the workspace as unsaved.
+ */
+export async function latestUnsavedChangeAt(
+  scanRoots: string[],
+  extraDirs: string[] = [],
+): Promise<number | null> {
+  // Each repo's common dir, and whether a checkout of it was found.
+  const commonDirs = new Map<string, boolean>();
+  const paths = new Set<string>();
+  const times: number[] = [];
+  const repoArgs = ["rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"];
+  const addCheckout = (stdout: string) => {
+    const [common, top] = stdout.split("\n");
+    commonDirs.set(common!, true);
+    paths.add(top!);
+  };
+  const extraBares: string[] = [];
+  for (const dir of extraDirs) {
+    if (!(await exists(dir))) continue;
+    const repo = await git(dir, repoArgs);
+    if (repo.ok) addCheckout(repo.stdout);
+    // A bare repo has no toplevel: read it below as one, so its linked checkouts count.
+    else if (/must be run in a work tree/.test(repo.stderr)) extraBares.push(dir);
+    // A dir git cannot read for another reason than holding no repo counts at its newest file.
+    else if (!/not a git repository \(or any/.test(repo.stderr)) {
+      times.push(await newestCtimeUnder(dir));
+    }
+  }
+  const { checkouts, bares } = await findCheckouts(scanRoots);
+  for (const dir of checkouts) {
+    // Read each found checkout itself, not only the paths its repo registers: a
+    // checkout moved with `mv` is registered (prunable) at its old path only.
+    const repo = await git(dir, repoArgs);
+    if (repo.ok && repo.stdout.split("\n")[1] === (await realpath(dir))) addCheckout(repo.stdout);
+    // One git cannot read as itself (HEAD gone, its repo moved or gone) still holds files.
+    else times.push(await newestCtimeUnder(dir));
+  }
+  for (const dir of [...bares, ...extraBares]) {
+    const repo = await git(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    if (!repo.ok) times.push(await newestCtimeUnder(dir));
+    else if (!commonDirs.has(repo.stdout)) commonDirs.set(repo.stdout, false);
+  }
+  for (const [common, hasCheckout] of commonDirs) {
+    const listed = await git(common, ["worktree", "list", "--porcelain"]);
+    if (!listed.ok) throw new Error(`git worktree list failed in ${common}: ${listed.stderr}`);
+    const worktrees = parseWorktreeList(listed.stdout).filter((w) => !w.bare && !w.prunable);
+    for (const info of worktrees) paths.add(info.path);
+    // shortcut: a bare repo with no worktree is taken as a remote others push to, not a
+    // place work is made; count its branches too if agents ever commit into one directly.
+    if (hasCheckout || worktrees.length > 0) times.push(...(await unpushedBranchTimes(common)));
+  }
+  const queue = [...paths];
+  // 8 git readers at a time: a full container scan takes a few seconds.
+  await Promise.all(
+    Array.from({ length: Math.min(8, queue.length) }, async () => {
+      for (let path = queue.pop(); path !== undefined; path = queue.pop()) {
+        const at = await unsavedChangeAt(path);
+        if (at !== null) times.push(at);
+      }
+    }),
+  );
+  return times.length > 0 ? Math.max(...times) : null;
+}
+
+/**
+ * Every checkout (a `.git` directory or file) and bare repo (`HEAD` beside
+ * `objects` and `refs`) under `scanRoots`, at any depth. Throws when part of
+ * a tree cannot be read.
+ */
+async function findCheckouts(
+  scanRoots: string[],
+): Promise<{ checkouts: string[]; bares: string[] }> {
+  const checkouts: string[] = [];
+  const bares: string[] = [];
+  for (const scanRoot of scanRoots) {
+    if (!(await exists(scanRoot))) continue;
+    const found =
+      await Bun.$`find ${scanRoot} -name node_modules -prune -o -name .git -prune -print -o -type f -name HEAD -print`
+        .quiet()
+        .nothrow();
+    if (found.exitCode !== 0) {
+      throw new Error(`find failed under ${scanRoot}: ${found.stderr.toString().trim()}`);
+    }
+    for (const line of found.stdout.toString().split("\n")) {
+      if (!line) continue;
+      const dir = dirname(line);
+      if (basename(line) === ".git") checkouts.push(dir);
+      else if ((await exists(join(dir, "objects"))) && (await exists(join(dir, "refs")))) {
+        bares.push(dir);
+      }
+    }
+  }
+  return { checkouts, bares };
+}
+
+/** Newest ctime of any file under `dir`, `node_modules` aside. Throws when part of it cannot be read. */
+async function newestCtimeUnder(dir: string): Promise<number> {
+  const found = await Bun.$`find ${dir} -name node_modules -prune -o -printf ${"%C@\n"}`
+    .quiet()
+    .nothrow();
+  if (found.exitCode !== 0) {
+    throw new Error(`find failed under ${dir}: ${found.stderr.toString().trim()}`);
+  }
+  let newest = 0;
+  for (const line of found.stdout.toString().split("\n")) {
+    if (line) newest = Math.max(newest, Number(line) * 1000);
+  }
+  return newest;
+}
+
+/** Ctime of `path` itself: a symlink counts when it changed, not when its target did. */
+async function ctimeOf(path: string): Promise<number | null> {
+  return (await lstat(path).catch(() => null))?.ctimeMs ?? null;
+}
+
+/** Commit times of local-branch commits on no remote ref, plus the ctimes of those branches' refs and reflogs. */
+async function unpushedBranchTimes(common: string): Promise<number[]> {
+  const unpushed = await git(common, [
+    "log",
+    "--branches",
+    "--not",
+    "--remotes",
+    "--format=%H %ct",
+  ]);
+  if (!unpushed.ok) throw new Error(`git log failed in ${common}: ${unpushed.stderr}`);
+  if (!unpushed.stdout) return [];
+  const shas = new Set<string>();
+  const times: number[] = [];
+  for (const line of unpushed.stdout.split("\n")) {
+    const [sha, at] = line.split(" ");
+    shas.add(sha!);
+    times.push(Number(at) * 1000);
+  }
+  const refs = await git(common, [
+    "for-each-ref",
+    "--format=%(objectname) %(refname)",
+    "refs/heads",
+  ]);
+  if (!refs.ok) throw new Error(`git for-each-ref failed in ${common}: ${refs.stderr}`);
+  for (const line of refs.stdout.split("\n")) {
+    const [sha, ref] = line.split(" ");
+    // A branch holds unpushed commits exactly when its tip is one.
+    if (!sha || !ref || !shas.has(sha)) continue;
+    for (const path of [join(common, ref), join(common, "logs", ref)]) {
+      const at = await ctimeOf(path);
+      if (at !== null) times.push(at);
+    }
+  }
+  return times;
+}
+
+async function unsavedChangeAt(worktree: string): Promise<number | null> {
+  // A worktree whose directory is gone holds no files to lose.
+  if (!(await exists(worktree))) return null;
+  // Read before `git status`, which may rewrite the index while refreshing it.
+  const indexPath = await git(worktree, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "index",
+  ]);
+  const indexAt = indexPath.ok ? await ctimeOf(indexPath.stdout) : null;
+  // Not `git()`: its trim would eat the leading blank of a " M path" entry.
+  const status =
+    await Bun.$`env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX git -C ${worktree} status --porcelain=v1 -z --untracked-files=all`
+      .quiet()
+      .nothrow();
+  if (status.exitCode !== 0) {
+    throw new Error(`git status failed in ${worktree}: ${status.stderr.toString().trim()}`);
+  }
+  const changed = status.stdout.toString();
+  // `git log` prints the newest unpushed commit first; empty when all are on a remote.
+  const unpushed = await git(worktree, ["log", "-1", "--format=%ct", "HEAD", "--not", "--remotes"]);
+  if (!unpushed.ok) throw new Error(`git log failed in ${worktree}: ${unpushed.stderr}`);
+  if (!changed && !unpushed.stdout) return null;
+  const times = unpushed.stdout ? [Number(unpushed.stdout) * 1000] : [];
+  const entries = changed.split("\0").filter(Boolean);
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    // A staged change rewrote the index.
+    if (!" ?".includes(entry[0]!)) times.push(indexAt ?? Date.now());
+    const file = join(worktree, entry.slice(3));
+    times.push((await ctimeOf(file)) ?? (await ctimeOf(dirname(file))) ?? Date.now());
+    // A rename or copy is followed by its source path, whose directory lost the entry.
+    if (/[RC]/.test(entry.slice(0, 2))) {
+      const source = join(worktree, entries[++i] ?? "");
+      times.push((await ctimeOf(dirname(source))) ?? Date.now());
+    }
+  }
+  const headLog = await git(worktree, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    "logs/HEAD",
+  ]);
+  const moved = headLog.ok ? await ctimeOf(headLog.stdout) : null;
+  if (moved !== null) times.push(moved);
+  return Math.max(...times);
 }
 
 export class WorktreeReaper {

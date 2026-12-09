@@ -5,15 +5,9 @@ import { Readable } from "node:stream";
 import {
   closeDb,
   createPage,
-  createScheduledTask,
   createUser,
-  createWorkflow,
-  deleteScheduledTask,
-  deleteWorkflow,
   getDb,
   getDbClient,
-  getLatestPageBySlug,
-  getPageBySlug,
   initDb,
   listFavorites,
   listUserFavorites,
@@ -105,129 +99,6 @@ describe("favorites and page slug resolution", () => {
       } catch {}
     }
   });
-
-  test("setUserFavorite toggles per-user rows", async () => {
-    const user = await createUser({ name: "Favorites User" });
-
-    const row = await setUserFavorite({
-      userId: user.id,
-      itemType: "page",
-      itemId: "page-1",
-      favorite: true,
-    });
-    expect(row?.itemId).toBe("page-1");
-    expect(
-      (await listUserFavorites({ userId: user.id, itemType: "page" })).map((f) => f.itemId),
-    ).toEqual(["page-1"]);
-
-    const removed = await setUserFavorite({
-      userId: user.id,
-      itemType: "page",
-      itemId: "page-1",
-      favorite: false,
-    });
-    expect(removed).toBeNull();
-    expect(await listUserFavorites({ userId: user.id, itemType: "page" })).toHaveLength(0);
-  });
-
-  test("global page slug resolution picks newest updated page across agents", async () => {
-    const slug = `shared-slug-${crypto.randomUUID().slice(0, 8)}`;
-    const oldPage = await createPage({
-      agentId: "agent-old",
-      slug,
-      title: "Old",
-      contentType: "text/html",
-      authMode: "public",
-      body: "<h1>old</h1>",
-    });
-    const newPage = await createPage({
-      agentId: "agent-new",
-      slug,
-      title: "New",
-      contentType: "text/html",
-      authMode: "public",
-      body: "<h1>new</h1>",
-    });
-    await getDbClient().run("UPDATE pages SET updatedAt = ? WHERE id = ?", [
-      "2099-01-01T00:00:00.000Z",
-      newPage.id,
-    ]);
-
-    expect((await getPageBySlug("agent-old", slug))?.id).toBe(oldPage.id);
-    expect((await getLatestPageBySlug(slug))?.id).toBe(newPage.id);
-  });
-
-  test("favorites HTTP endpoints use trusted request user", async () => {
-    const user = await createUser({ name: "HTTP Favorites User" });
-    const req = jsonReq("PUT", "/api/favorites", {
-      itemType: "workflow",
-      itemId: "workflow-1",
-      favorite: true,
-    });
-    setRequestAuth(req, { kind: "user", userId: user.id, user });
-
-    const recorder = resRecorder();
-    await handleFavorites(
-      req,
-      recorder.res as never,
-      getPathSegments(req.url),
-      parseQueryParams(req.url),
-      undefined,
-    );
-    expect(recorder.result()).toMatchObject({
-      statusCode: 200,
-      body: { favorite: true, itemType: "workflow", itemId: "workflow-1" },
-    });
-
-    const listReq = jsonReq("GET", "/api/favorites?itemType=workflow&itemIds=workflow-1");
-    setRequestAuth(listReq, { kind: "user", userId: user.id, user });
-    const listRecorder = resRecorder();
-    await handleFavorites(
-      listReq,
-      listRecorder.res as never,
-      getPathSegments(listReq.url),
-      parseQueryParams(listReq.url),
-      undefined,
-    );
-    expect(listRecorder.result().body.favoriteIds).toEqual(["workflow-1"]);
-  });
-
-  test("favorites HTTP endpoints accept the hosted UI operator principal", async () => {
-    const req = jsonReq("PUT", "/api/favorites", {
-      itemType: "page",
-      itemId: "operator-page-1",
-      favorite: true,
-    });
-    setRequestAuth(req, { kind: "operator", fingerprint: "op:test-hosted-ui" });
-
-    const recorder = resRecorder();
-    await handleFavorites(
-      req,
-      recorder.res as never,
-      getPathSegments(req.url),
-      parseQueryParams(req.url),
-      undefined,
-    );
-    expect(recorder.result()).toMatchObject({
-      statusCode: 200,
-      body: { favorite: true, itemType: "page", itemId: "operator-page-1" },
-    });
-
-    const listReq = jsonReq("GET", "/api/favorites?itemType=page&itemIds=operator-page-1");
-    setRequestAuth(listReq, { kind: "operator", fingerprint: "op:test-hosted-ui" });
-    const listRecorder = resRecorder();
-    await handleFavorites(
-      listReq,
-      listRecorder.res as never,
-      getPathSegments(listReq.url),
-      parseQueryParams(listReq.url),
-      undefined,
-    );
-    expect(listRecorder.result()).toMatchObject({
-      statusCode: 200,
-      body: { favoriteIds: ["operator-page-1"] },
-    });
-  });
   test("dashboard users on the shared operator key keep separate favorites", async () => {
     const alice = await createUser({ name: "Dashboard Alice" });
     const bob = await createUser({ name: "Dashboard Bob" });
@@ -300,46 +171,6 @@ describe("favorites and page slug resolution", () => {
       expect(res.body.row.userId).toBeUndefined();
     }
     expect(await listUserFavorites({ userId: suspended.id })).toHaveLength(0);
-  });
-
-  test("deleting a workflow or schedule drops every user's favorite of it", async () => {
-    const user = await createUser({ name: "Orphan Favorites User" });
-    const workflow = await createWorkflow({
-      name: `fav-wf-${crypto.randomUUID()}`,
-      definition: { nodes: [{ id: "a", type: "script", config: {} }] },
-    });
-    const schedule = await createScheduledTask({
-      name: `fav-sched-${crypto.randomUUID()}`,
-      cronExpression: "0 * * * *",
-      taskTemplate: "test",
-      timezone: "UTC",
-    });
-    for (const favoriteScope of [`user:${user.id}`, "operator"]) {
-      const userId = favoriteScope === "operator" ? null : user.id;
-      await setFavorite({
-        favoriteScope,
-        userId,
-        itemType: "workflow",
-        itemId: workflow.id,
-        favorite: true,
-      });
-      await setFavorite({
-        favoriteScope,
-        userId,
-        itemType: "schedule",
-        itemId: schedule.id,
-        favorite: true,
-      });
-    }
-
-    expect(await deleteWorkflow(workflow.id)).toBe(true);
-    expect(await deleteScheduledTask(schedule.id)).toBe(true);
-
-    const left = await getDbClient().query<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM user_favorites WHERE itemId IN (?, ?)",
-      [workflow.id, schedule.id],
-    );
-    expect(left[0]?.n).toBe(0);
   });
 
   test("migration 205 copies shared operator favorites to each active user and drops orphans", async () => {

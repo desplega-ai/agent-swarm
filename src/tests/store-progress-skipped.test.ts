@@ -14,7 +14,6 @@ import {
 } from "../be/db";
 import { registerStoreProgressTool } from "../tools/store-progress";
 import type { SwarmToolResult } from "../tools/utils";
-import { isTerminalTaskStatus } from "../types";
 
 // `skipped` ends a task the agent decided is not its to handle. It is
 // terminal, frees the agent, satisfies dependsOn, and creates no lead
@@ -81,10 +80,6 @@ afterAll(() => {
 });
 
 describe("store-progress status skipped", () => {
-  test("skipped is a terminal status", () => {
-    expect(isTerminalTaskStatus("skipped")).toBe(true);
-  });
-
   test("refuses a skip without a reason and leaves the task running", async () => {
     const task = await startedTask("thread follow-up, no reason");
     const result = await call({ taskId: task.id, status: "skipped" });

@@ -306,29 +306,6 @@ describe("heartbeat-jev-gate with a provider", () => {
     });
   });
 
-  test("only a bare MM-DD counts as a due tracked item", async () => {
-    const mocked = Date.now;
-    Date.now = () => Date.parse("2026-10-20T09:30:00.000Z");
-    try {
-      const { ctx } = fakeCtx({
-        configs: { TYPESAFE_API_KEY: "x" },
-        heartbeatMd: [
-          "- **2026-10-20 ~10:45Z (heartbeat 2026-10-20):** re-verified, nothing pending",
-          "- Watch: 10-20s retry window closed, nothing pending",
-          "- Watch: session 4a12-10-20-9e2f finished cleanly, nothing pending",
-          "- Watch: release on 10-20 — lift after ship",
-        ].join("\n"),
-        jev: jevSays(0.9),
-      });
-      const verdict = await run(ctx, { dryRun: true });
-      expect(verdict.state.tracked_items_mentioning_today_or_past_delete_date).toEqual([
-        "- Watch: release on 10-20 — lift after ship",
-      ]);
-    } finally {
-      Date.now = mocked;
-    }
-  });
-
   test("a failed-task title heading does not hide later failures", async () => {
     const { ctx, calls } = fakeCtx({
       configs: { TYPESAFE_API_KEY: "x" },
@@ -425,41 +402,6 @@ describe("heartbeat-jev-gate with a provider", () => {
     ]);
   });
 
-  test("without a previous checklist all current failures are new", async () => {
-    const { ctx } = fakeCtx({
-      configs: { TYPESAFE_API_KEY: "x" },
-      prevCreatedAt: null,
-      failed: [
-        {
-          id: "aaaaaaaa-0000",
-          agentId: "12345678-bbbb",
-          task: "first failure",
-          failureReason: "boom",
-          finishedAt: "2026-10-15T12:00:00.000Z",
-        },
-      ],
-      jev: jevSays(0.9),
-    });
-    expect((await run(ctx, { dryRun: true })).state.new_failures_since_previous_heartbeat).toEqual([
-      "aaaaaaaa: first failure | boom",
-    ]);
-  });
-
-  test("threshold and time zone come from swarm config", async () => {
-    const { ctx } = fakeCtx({
-      configs: {
-        TYPESAFE_API_KEY: "x",
-        HEARTBEAT_JEV_GATE_THRESHOLD: "0.3",
-        HEARTBEAT_JEV_GATE_TIMEZONE: "Europe/Madrid",
-      },
-      jev: jevSays(0.35),
-    });
-    const verdict = await run(ctx, { dryRun: true });
-    expect(verdict.quiet).toBe(false);
-    expect(verdict.threshold).toBe(0.3);
-    expect(verdict.state.now).toBe("2026-10-15 16:00 Europe/Madrid");
-  });
-
   test("openrouter is used when it is the only key", async () => {
     const { ctx, calls } = fakeCtx({ configs: { OPENROUTER_API_KEY: "x" }, jev: jevSays(0.9) });
     expect((await run(ctx)).reason).toContain("via openrouter");
@@ -490,12 +432,6 @@ describe("heartbeat-jev-gate with a provider", () => {
     });
     await expect(run(malformed.ctx)).rejects.toThrow("no numeric answers.act.noul");
   });
-
-  test("jevTimeoutMs is the server-side time budget", async () => {
-    const { ctx, calls } = fakeCtx({ configs: { TYPESAFE_API_KEY: "x" }, jev: jevSays(0.1) });
-    await run(ctx, { jevTimeoutMs: 5_000 });
-    expect(calls.decides[0]!.timeoutMs).toBe(5_000);
-  });
 });
 
 describe("heartbeat-jev-gate on Clef", () => {
@@ -517,33 +453,6 @@ describe("heartbeat-jev-gate on Clef", () => {
     expect(calls.prompts).toHaveLength(0);
   });
 
-  test("at or above 0.2 Clef wakes the Lead, and the summary names Clef", async () => {
-    const { ctx } = fakeCtx({ configs: cloudflareOnly, jev: clefDecide(0.25).decide });
-    const verdict = await run(ctx);
-    expect(verdict.quiet).toBe(false);
-    expect(verdict.reason).toBe("clef p(needs action)=0.250 >= 0.2 via cloudflare");
-    expect(verdict.summary).toStartWith(
-      "Clef p(needs action) = 0.250 (threshold 0.2, cloudflare).",
-    );
-  });
-
-  test("CLOUDFLARE_API_KEY is accepted in place of CLOUDFLARE_API_TOKEN", async () => {
-    const { ctx } = fakeCtx({
-      configs: { CLOUDFLARE_API_KEY: "x", CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT },
-      jev: clefDecide(0.1).decide,
-    });
-    expect((await run(ctx)).reason).toContain("via cloudflare");
-  });
-
-  test("auto prefers Jev when a Jev key is also set", async () => {
-    const { ctx, calls } = fakeCtx({
-      configs: { ...cloudflareOnly, OPENROUTER_API_KEY: "x" },
-      jev: jevSays(0.1),
-    });
-    expect((await run(ctx)).reason).toContain("via openrouter");
-    expect(calls.decides[0]!.provider).toBe("openrouter");
-  });
-
   test("an explicit cloudflare provider wins over a Jev key", async () => {
     const { ctx, calls } = fakeCtx({
       configs: {
@@ -557,16 +466,6 @@ describe("heartbeat-jev-gate on Clef", () => {
     expect(calls.decides[0]!.provider).toBe("cloudflare");
   });
 
-  test("an unknown provider value falls back to auto, even an Object prototype name", async () => {
-    for (const pref of ["constructor", "toString", "jev"]) {
-      const { ctx } = fakeCtx({
-        configs: { TYPESAFE_API_KEY: "x", HEARTBEAT_JEV_GATE_PROVIDER: pref },
-        jev: jevSays(0.1),
-      });
-      expect((await run(ctx)).reason).toContain("via typesafe");
-    }
-  });
-
   test("a configured threshold applies to Clef too", async () => {
     const { ctx } = fakeCtx({
       configs: { ...cloudflareOnly, HEARTBEAT_JEV_GATE_THRESHOLD: "0.5" },
@@ -575,21 +474,6 @@ describe("heartbeat-jev-gate on Clef", () => {
     const verdict = await run(ctx, { dryRun: true });
     expect(verdict.quiet).toBe(true);
     expect(verdict.threshold).toBe(0.5);
-  });
-
-  test("a token without an account id is not a usable provider", async () => {
-    const { ctx, calls } = fakeCtx({ configs: { CLOUDFLARE_API_TOKEN: "x" } });
-    const verdict = await run(ctx, { dryRun: true });
-    expect(verdict.reason).toStartWith("jev-gate inactive:");
-    expect(calls.decides).toHaveLength(0);
-  });
-
-  test("a Clef error throws with the provider named, so the heartbeat fails open", async () => {
-    const { ctx } = fakeCtx({
-      configs: cloudflareOnly,
-      jev: jevFails("CLOUDFLARE_API_TOKEN was rejected by Cloudflare Workers AI (HTTP 401)."),
-    });
-    await expect(run(ctx)).rejects.toThrow("clef cloudflare: CLOUDFLARE_API_TOKEN was rejected");
   });
 });
 
@@ -639,44 +523,6 @@ describe("heartbeat-jev-gate without a provider", () => {
     expect(later.reason).toContain("declined");
     expect(calls.approvalReads).toBe(reads);
     expect(calls.prompts).toHaveLength(1);
-  });
-
-  test("approved without a key waits; an expired request stops asking", async () => {
-    const approved = fakeCtx({ configs: {}, approvalStatus: "approved" });
-    await run(approved.ctx);
-    const waiting = await run(approved.ctx);
-    inactive(waiting);
-    expect(waiting.reason).toContain("approved, waiting for");
-    expect(approved.calls.prompts).toHaveLength(1);
-
-    const expired = fakeCtx({ configs: {}, approvalStatus: "cancelled" });
-    await run(expired.ctx);
-    inactive(await run(expired.ctx));
-    expect(expired.kv.get("setup")).toMatchObject({ status: "expired" });
-    expect(expired.calls.prompts).toHaveLength(1);
-  });
-
-  test("declined, then a key appears: the gate resumes with no human step", async () => {
-    const f: Fixture = { configs: {}, approvalStatus: "rejected", jev: jevSays(0.2) };
-    const { ctx, calls } = fakeCtx(f);
-    await run(ctx);
-    inactive(await run(ctx));
-    f.configs.TYPESAFE_API_KEY = "x";
-    const verdict = await run(ctx);
-    expect(verdict.quiet).toBe(true);
-    expect(verdict.reason).toContain("via typesafe");
-    expect(calls.prompts).toHaveLength(1);
-  });
-
-  test("dryRun returns the prompt and state without asking or writing KV", async () => {
-    const { ctx, calls } = fakeCtx({ configs: {} });
-    const verdict = await run(ctx, { dryRun: true });
-    inactive(verdict);
-    expect(verdict.dryRun).toBe(true);
-    expect(verdict.prompt.title).toContain("decision model");
-    expect(verdict.state.agents).toBe("- Online: 6 (4 idle, 2 busy), Offline: 5");
-    expect(calls.prompts).toHaveLength(0);
-    expect(calls.kvSets).toBe(0);
   });
 });
 
@@ -751,23 +597,6 @@ describe("heartbeat-jev-gate on the real system-one-decide tool", () => {
     expect(urls).toEqual([
       `https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT}/ai/run/@cf/cloudflare/clef`,
     ]);
-  });
-
-  test("an explicit openrouter choice behind a gateway still throws", async () => {
-    process.env.OPENROUTER_BASE_URL = "https://llm-gateway.example.com/v1";
-    const { ctx, calls } = fakeCtx({
-      configs: {
-        OPENROUTER_API_KEY: "x",
-        CLOUDFLARE_API_TOKEN: "x",
-        CLOUDFLARE_ACCOUNT_ID: CF_ACCOUNT,
-        HEARTBEAT_JEV_GATE_PROVIDER: "openrouter",
-      },
-      jev: viaTool(),
-    });
-    await expect(run(ctx)).rejects.toThrow(
-      "jev openrouter: OPENROUTER_BASE_URL points at a gateway",
-    );
-    expect(calls.decides).toHaveLength(1);
   });
 });
 

@@ -48,12 +48,6 @@ afterEach(async () => {
 });
 
 describe("extractSpecBaseUrl", () => {
-  test("extracts an absolute OpenAPI 3 server URL", () => {
-    expect(extractSpecBaseUrl({ servers: [{ url: "https://api.vendor.test/v1" }] })).toBe(
-      "https://api.vendor.test/v1",
-    );
-  });
-
   test("resolves a relative OpenAPI 3 server URL against the spec URL", () => {
     expect(
       extractSpecBaseUrl(

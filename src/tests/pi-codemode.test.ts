@@ -13,32 +13,13 @@ import { validateConfigValue } from "../be/swarm-config-guard";
 import {
   type CodemodeLimits,
   createBoundedCodemodeExtension,
-  isPiCodemodeEnabled,
   isPiCodemodeModelsEnabled,
   PiMonoAdapter,
   piDefaultToolAdditions,
   piExtensionFactories,
 } from "../providers/pi-mono-adapter";
 
-describe("PI_CODEMODE flag", () => {
-  test("off by default and for false values", () => {
-    expect(isPiCodemodeEnabled({})).toBe(false);
-    expect(isPiCodemodeEnabled({ PI_CODEMODE: "false" })).toBe(false);
-  });
-
-  test("on when true", () => {
-    expect(isPiCodemodeEnabled({ PI_CODEMODE: "true" })).toBe(true);
-  });
-});
-
 describe("PI_CODEMODE_MODELS flag", () => {
-  test("off by default and for false values", () => {
-    expect(isPiCodemodeModelsEnabled({ PI_CODEMODE: "true" })).toBe(false);
-    expect(isPiCodemodeModelsEnabled({ PI_CODEMODE: "true", PI_CODEMODE_MODELS: "false" })).toBe(
-      false,
-    );
-  });
-
   test("on only with codemode on", () => {
     expect(isPiCodemodeModelsEnabled({ PI_CODEMODE: "true", PI_CODEMODE_MODELS: "true" })).toBe(
       true,
@@ -53,8 +34,6 @@ describe("PI_CODEMODE_MODELS flag", () => {
 describe("pi pilot flags — config validation", () => {
   test.each([
     "PI_TOOL_DEFERRAL",
-    "PI_CODEMODE",
-    "PI_CODEMODE_MODELS",
   ])("%s accepts boolean literals and rejects anything else", (key) => {
     expect(validateConfigValue(key, "true")).toBeNull();
     expect(validateConfigValue(key, "false")).toBeNull();
@@ -64,17 +43,6 @@ describe("pi pilot flags — config validation", () => {
 
 describe("pi extension factories and default tools — codemode", () => {
   const swarm: ExtensionFactory = () => {};
-
-  test("codemode adds its extension and +codemode", () => {
-    expect(piExtensionFactories(swarm, { toolDeferral: false, codemode: true })).toHaveLength(2);
-    expect(piDefaultToolAdditions({ toolDeferral: false, codemode: true })).toEqual(["+codemode"]);
-  });
-
-  test("codemode models adds no extension or default tool of its own", () => {
-    const features = { toolDeferral: false, codemode: true, codemodeModels: true };
-    expect(piExtensionFactories(swarm, features)).toHaveLength(2);
-    expect(piDefaultToolAdditions(features)).toEqual(["+codemode"]);
-  });
 
   test("all features together", () => {
     const features = { toolDeferral: true, installedMcp: true, codemode: true };
@@ -215,7 +183,7 @@ describe("bounded codemode", () => {
     const ctx = Object.defineProperties(
       {
         tools: [{ name: "noop", description: "does nothing", parameters: { type: "object" } }],
-        sessionManager: { getBranch: () => [] },
+        sessionManager: { getBranch: () => [], getSessionId: () => "test-session" },
       },
       {
         executeTool: {

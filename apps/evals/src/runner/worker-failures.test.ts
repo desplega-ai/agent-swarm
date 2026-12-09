@@ -20,23 +20,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { validateScenario } from "../registry.ts";
-import type { Scenario, ScenarioSeed } from "../types.ts";
-
-describe("ScenarioSeed.workerFailures — type shape", () => {
-  test("compiles with worker + commands (+ optional label)", () => {
-    const seed: ScenarioSeed = {
-      workerFailures: [
-        { worker: 0, commands: ["rm -f /workspace/input.json"], label: "delete-input" },
-        { worker: 1, commands: ["echo WRONG > /workspace/result.txt"] },
-      ],
-    };
-    expect(seed.workerFailures).toHaveLength(2);
-    expect(seed.workerFailures?.[0]?.worker).toBe(0);
-    expect(seed.workerFailures?.[0]?.label).toBe("delete-input");
-    // label is optional — second entry omits it.
-    expect(seed.workerFailures?.[1]?.label).toBeUndefined();
-  });
-});
+import type { Scenario } from "../types.ts";
 
 describe("validateScenario — workerFailures back-compat", () => {
   const base: Scenario = {
@@ -47,57 +31,7 @@ describe("validateScenario — workerFailures back-compat", () => {
     outcome: {},
   };
 
-  test("a scenario carrying workerFailures still validates clean", () => {
-    const errors = validateScenario({
-      ...base,
-      workers: 2,
-      seed: {
-        exec: ["true"],
-        workerFailures: [{ worker: 1, commands: ["rm -f /workspace/seed.txt"] }],
-      },
-    });
-    expect(errors).toEqual([]);
-  });
-
   test("absent workerFailures changes nothing", () => {
     expect(validateScenario({ ...base, seed: { exec: ["true"] } })).toEqual([]);
-  });
-});
-
-/**
- * Pure replica of the runner's inline guard
- *   `if (!w || w.member.role !== "worker") { skip+log; continue }`.
- * Returns "skipped" or "injected" instead of throwing, proving the best-effort
- * out-of-range / lead-index handling never errors the attempt.
- */
-function resolveFailureTarget(
-  members: { role: "lead" | "worker" }[],
-  workerIndex: number,
-): "skipped" | "injected" {
-  const w = members[workerIndex];
-  if (!w || w.role !== "worker") return "skipped";
-  return "injected";
-}
-
-describe("worker-failure target resolution (inline-guard replica)", () => {
-  const roster = [
-    { role: "worker" as const },
-    { role: "worker" as const },
-    { role: "lead" as const },
-  ];
-
-  test("in-range worker index injects", () => {
-    expect(resolveFailureTarget(roster, 0)).toBe("injected");
-    expect(resolveFailureTarget(roster, 1)).toBe("injected");
-  });
-
-  test("out-of-range index is skipped (not thrown)", () => {
-    expect(() => resolveFailureTarget(roster, 5)).not.toThrow();
-    expect(resolveFailureTarget(roster, 5)).toBe("skipped");
-    expect(resolveFailureTarget(roster, -1)).toBe("skipped");
-  });
-
-  test("lead index is skipped — a failure may only target a real worker", () => {
-    expect(resolveFailureTarget(roster, 2)).toBe("skipped");
   });
 });

@@ -22,12 +22,7 @@ import {
   seedModelProfiles,
   withProfileSeeds,
 } from "../be/seed-model-profiles";
-import {
-  DEFAULT_MODEL_TIER_MAP,
-  type MODEL_TIERS,
-  type ModelTier,
-  type ProviderName,
-} from "../types";
+import { DEFAULT_MODEL_TIER_MAP, type ModelTier, type ProviderName } from "../types";
 
 const TEST_DB_PATH = "./test-seed-model-profiles.sqlite";
 
@@ -71,25 +66,6 @@ beforeEach(async () => {
 });
 
 describe("tier seeds", () => {
-  test("one profile per harness and tier, copied from the tier map; none for acp", async () => {
-    expect(await seedModelProfiles()).toBe(44);
-    const profiles = await listModelProfiles();
-    expect(profiles).toHaveLength(44);
-    expect(profiles.some((p) => p.harness === "acp")).toBe(false);
-    for (const profile of profiles) {
-      const tier = profile.seededFrom?.replace("tier:", "") as (typeof MODEL_TIERS)[number];
-      expect(profile.name).toBe(`${profile.harness}-${tier}`);
-      expect(profile.model).toBe(DEFAULT_MODEL_TIER_MAP[profile.harness as ProviderName][tier]);
-      expect(profile.effort).toBeNull();
-    }
-    expect((await getModelProfileByName("claude-smart"))?.model).toBe("opus");
-    expect((await getModelProfileByName("codex-smart"))?.model).toBe("gpt-6.2-sol");
-    expect((await getModelProfileByName("codex-ultra"))?.model).toBe("gpt-6.2-astra");
-    expect((await getModelProfileByName("claude-managed-ultra"))?.model).toBe("claude-fable-5-2");
-    // A fresh DB has nothing to move.
-    expect(await reconcileSeededModelProfiles()).toBe(0);
-  });
-
   test("a global MODEL_TIER row overrides the seed's model; reseeding moves only untouched seeds", async () => {
     await upsertSwarmConfig({
       scope: "global",

@@ -6,7 +6,7 @@ import type { ModelJson } from "../types.ts";
  */
 
 /** Candidate catalog ids for an observed model id (config override, harness output, …). */
-export function modelIdCandidates(id: string): string[] {
+function modelIdCandidates(id: string): string[] {
   const out = [id];
   const unprefixed = id.startsWith("openrouter/") ? id.slice("openrouter/".length) : id;
   if (unprefixed !== id) out.push(unprefixed);

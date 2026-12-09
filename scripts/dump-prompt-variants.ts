@@ -342,7 +342,7 @@ function describeBranches(variant: Variant, rendered: string): string[] {
     `tools and skills: ${has("## Tools and skills")} (${has("skills installed.") ? "count+pointer" : has("Installed skills.") ? "enumerated" : "no skills"})`,
     `MCP servers: ${has("Connected MCP servers:")}`,
     `repository: ${has("## Repository\n")}`,
-    `repo guidelines (MANDATORY): ${has("### Repository Guidelines (MANDATORY)")}`,
+    `repo guidelines: ${has("### Repository Guidelines\n")}`,
     `repo CLAUDE.md inlined: ${has("The repository's CLAUDE.md")}`,
     `agent CLAUDE.md: ${has("## Your notes (CLAUDE.md)")}`,
   ];

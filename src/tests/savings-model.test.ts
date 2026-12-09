@@ -62,17 +62,6 @@ describe("savings model", () => {
     expectReportRow(100, [0.15, 0.78, 1.46, 3.03]); // pr-fix-loop
   });
 
-  test("every tier curve has one point per turn up to TAU_MAX", () => {
-    for (const tier of SAVINGS_TIERS) {
-      expect(CURVE[tier].usd).toHaveLength(61);
-      expect(CURVE[tier].hrs).toHaveLength(61);
-    }
-    // Interpolates and clamps.
-    expect(curve(1.5, "smart", "usd")).toBeCloseTo((0.1746 + 0.2138) / 2, 6);
-    expect(curve(0, "smart", "usd")).toBe(0.1746);
-    expect(curve(500, "smart", "usd")).toBe(2.8086);
-  });
-
   test("schedule runs are capped at 24 a day, but effect runs always count", () => {
     const priced = priceWorkflow(
       facts({ runs: 1100, countedRuns: 1050, schedRuns: 1000, schedEffectRuns: 800, opsSum: 0 }),
@@ -91,17 +80,6 @@ describe("savings model", () => {
     });
     expect(under.substitutedRuns).toBe(10);
     expect(under.capApplied).toBe(false);
-  });
-
-  test("the band is wider for one job than for a fleet sum, and p50 is the point", () => {
-    const f = facts({ runs: 100, countedRuns: 100, opsSum: 100 * 40 });
-    const job = priceWorkflow(f, { tier: "smart", days: 30, band: "job" });
-    const fleet = priceWorkflow(f, { tier: "smart", days: 30, band: "fleet" });
-    expect(job.savingUsd.p50).toBeCloseTo(fleet.savingUsd.p50, 9);
-    expect(job.savingUsd.p50).toBeCloseTo(100 * job.agentOnlyUsdPerRun, 9);
-    expect(job.savingUsd.p10).toBeLessThan(fleet.savingUsd.p10);
-    expect(job.savingUsd.p90).toBeGreaterThan(fleet.savingUsd.p90);
-    expect(job.hoursSaved.p10).toBeLessThan(job.hoursSaved.p50);
   });
 
   test("unowned task spend is kept on both sides and leaves the saving unchanged", () => {

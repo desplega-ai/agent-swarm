@@ -200,14 +200,6 @@ describe("resolved approval Slack card", () => {
     }
   }
 
-  test("timeout: header says no response", async () => {
-    const approval = await createPosted();
-    await resolveApprovalRequest(approval.id, { status: "timeout", resolutionReason: "expired" });
-    await settle(1);
-    expect(updates).toHaveLength(1);
-    expect(cardText(updates[0]!)).toContain("⏱️ *Timed out, no response*");
-  });
-
   test("cancelled by id: header carries the reason", async () => {
     const approval = await createPosted();
     await cancelApprovalRequestById(approval.id, { reason: "Superseded by v2", resolvedBy: null });

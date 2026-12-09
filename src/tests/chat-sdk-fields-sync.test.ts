@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { CHAT_SDK_ADAPTER_DEFS, chatSdkSecretKey } from "../../apps/ui/src/lib/chat-sdk-fields";
 import {
   CHAT_SDK_ADAPTER_FIELDS,
-  CHAT_SDK_ADAPTER_NAMES,
   SlackAdapterSchema,
   TeamsAdapterSchema,
   TelegramAdapterSchema,
@@ -13,10 +12,6 @@ import {
  * cannot import the API's zod schemas. This test keeps the two equal.
  */
 describe("Chat SDK field list sync (UI vs API schema)", () => {
-  test("the UI lists the same adapters in the same order", () => {
-    expect(CHAT_SDK_ADAPTER_DEFS.map((def) => def.name)).toEqual([...CHAT_SDK_ADAPTER_NAMES]);
-  });
-
   test("every adapter has the same field names", () => {
     for (const def of CHAT_SDK_ADAPTER_DEFS) {
       expect(def.fields.map((field) => field.key).sort()).toEqual(

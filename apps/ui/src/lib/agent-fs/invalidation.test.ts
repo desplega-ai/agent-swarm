@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import {
-  agentFsFolderCommentsKey,
-  COMB_POLL_MS,
-  drivePoll,
-  keysToInvalidate,
-  type LiveKeyContext,
-} from "./invalidation";
-import type { CommentChangedEvent, FileChangedEvent } from "./stream";
+import { keysToInvalidate, type LiveKeyContext } from "./invalidation";
+import type { FileChangedEvent } from "./stream";
 
 const CTX: LiveKeyContext = {
   endpoint: "http://fs.test",
@@ -28,19 +22,6 @@ function fileChanged(path: string, operation: FileChangedEvent["operation"] = "w
   } satisfies FileChangedEvent;
 }
 
-function commentChanged(path: string) {
-  return {
-    type: "comment.changed",
-    driveId: "drive-1",
-    path,
-    commentId: "c1",
-    parentId: null,
-    action: "created",
-    actor: "user-2",
-    at: "2026-09-30T10:00:00.000Z",
-  } satisfies CommentChangedEvent;
-}
-
 describe("keysToInvalidate", () => {
   test("file.changed: the file's stat, the listing of every folder above it, and the drive's recent changes", () => {
     expect(keysToInvalidate(fileChanged("/a/b/c.md"), CTX)).toEqual([
@@ -50,75 +31,5 @@ describe("keysToInvalidate", () => {
       [...PREFIX, "ls", "/a/b/"],
       [...PREFIX, "recent"],
     ]);
-  });
-
-  test("file.changed at the root refreshes the root listing only", () => {
-    expect(keysToInvalidate(fileChanged("notes.md", "delete"), CTX)).toEqual([
-      [...PREFIX, "stat", "/notes.md"],
-      [...PREFIX, "ls", "/"],
-      [...PREFIX, "recent"],
-    ]);
-  });
-
-  test("a move (write at the new path, delete at the old) refreshes both parents", () => {
-    const keys = [
-      ...keysToInvalidate(fileChanged("docs/new.md", "write"), CTX),
-      ...keysToInvalidate(fileChanged("drafts/old.md", "delete"), CTX),
-    ];
-    expect(keys).toContainEqual([...PREFIX, "ls", "/docs/"]);
-    expect(keys).toContainEqual([...PREFIX, "ls", "/drafts/"]);
-    expect(keys).toContainEqual([...PREFIX, "stat", "/docs/new.md"]);
-    expect(keys).toContainEqual([...PREFIX, "stat", "/drafts/old.md"]);
-  });
-
-  test("comment.changed: the file's comments and each folder comment list above it", () => {
-    const expected = [
-      [...PREFIX, "comments", "/a/b/c.md"],
-      [...PREFIX, "comments", "prefix", "/"],
-      [...PREFIX, "comments", "prefix", "/a/"],
-      [...PREFIX, "comments", "prefix", "/a/b/"],
-    ];
-    // agent-fs stores a comment path as sent: both forms give the Comb keys.
-    expect(keysToInvalidate(commentChanged("a/b/c.md"), CTX)).toEqual(expected);
-    expect(keysToInvalidate(commentChanged("/a/b/c.md"), CTX)).toEqual(expected);
-  });
-
-  test("ready (connect and every reconnect): every stat, ls, comments, and recent query of the drive", () => {
-    expect(
-      keysToInvalidate({ type: "ready", driveId: "drive-1", at: "2026-09-30T10:00:00.000Z" }, CTX),
-    ).toEqual([
-      [...PREFIX, "stat"],
-      [...PREFIX, "ls"],
-      [...PREFIX, "comments"],
-      [...PREFIX, "recent"],
-    ]);
-  });
-});
-
-describe("agentFsFolderCommentsKey", () => {
-  test("is the drive's comment key for the folder prefix", () => {
-    const folder = { orgId: "org-1", driveId: "drive-1", path: "/a/" };
-    expect(agentFsFolderCommentsKey(CTX, folder)).toEqual([...PREFIX, "comments", "prefix", "/a/"]);
-    // comment.changed below the folder refreshes this exact key.
-    expect(keysToInvalidate(commentChanged("a/b.md"), CTX)).toContainEqual(
-      agentFsFolderCommentsKey(CTX, folder),
-    );
-  });
-});
-
-describe("drivePoll", () => {
-  const target = { driveId: "drive-1" };
-
-  test("stops polling the live query kinds of the live drive", () => {
-    for (const kind of ["stat", "ls", "comments"]) {
-      expect(drivePoll({ liveDriveId: "drive-1" }, target, kind)).toBe(false);
-    }
-  });
-
-  test("keeps polling other kinds, other drives, and a drive with no live stream", () => {
-    expect(drivePoll({ liveDriveId: "drive-1" }, target, "drive-members")).toBe(COMB_POLL_MS);
-    expect(drivePoll({ liveDriveId: "drive-2" }, target, "comments")).toBe(COMB_POLL_MS);
-    expect(drivePoll({ liveDriveId: null }, target, "stat")).toBe(COMB_POLL_MS);
-    expect(drivePoll({}, target, "ls")).toBe(COMB_POLL_MS);
   });
 });

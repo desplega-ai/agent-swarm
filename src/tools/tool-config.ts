@@ -179,9 +179,10 @@ export const DEFERRED_TOOLS = new Set([
   "mcp-server-uninstall",
   "mcp-server-update",
 
-  // User Identity (2)
+  // User Identity (3)
   "resolve-user",
   "manage-user",
+  "user-roles",
 
   // Pages and apps (11)
   "app-catalog",
@@ -267,7 +268,8 @@ export const DEFERRED_TOOLS = new Set([
   // External command routes (1)
   "swarm_x",
 
-  // Other (3)
+  // Other (4)
+  "create-task-plan",
   "cancel-task",
   "inject-learning",
   "get-metrics",

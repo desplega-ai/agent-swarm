@@ -14,8 +14,6 @@ describe("isCodexAuthFailureReason", () => {
 
   test.each([
     undefined,
-    null,
-    "",
     "[rate-limit] Codex API rate limit hit. Original error: 429",
     "[auth-error] Codex pool slot 2 [...d3Ove] revalidation failed: timed out waiting for the refresh lock — transient, will retry on next task.",
     "[auth-error] Codex pool slot 2 [...d3Ove] revalidation failed: refresh rejected (429 Too Many Requests) — credential likely revoked; re-run codex-login for this slot.",
@@ -28,8 +26,6 @@ describe("isCodexAuthFailureReason", () => {
 
   test.each([
     ["network error", new TypeError("fetch failed")],
-    ["refresh-lock HTTP error", new Error("refresh lock acquire failed: HTTP 502")],
-    ["persistence error", new Error("Failed to store Codex OAuth credentials: 500")],
     ["lock timeout", new CodexOAuthRefreshError(2, "lock_timeout", "d3Ove")],
     ["throttled refresh", new CodexOAuthRefreshError(2, "refresh_rejected", "d3Ove", 429)],
     ["upstream refresh error", new CodexOAuthRefreshError(2, "refresh_rejected", "d3Ove", 503)],

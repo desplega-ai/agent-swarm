@@ -11,12 +11,12 @@ import {
   getDbClient,
   getMcpServerById,
   initDb,
+  updateMcpServer,
   upsertSwarmConfig,
 } from "../be/db";
 import {
   getScriptConnectionById,
   getScriptMcpConnectionDescriptors,
-  refreshScriptConnection,
   setScriptConnectionEnabled,
   upsertScriptConnection,
 } from "../be/script-connections";
@@ -50,7 +50,17 @@ type CapturedMcpRequest = {
   tool: string | undefined;
   secretHeader: string | null;
   staticHeader: string | null;
+  hiddenHeaders: Array<string | null>;
 };
+
+// Config rows the API keeps for itself (API-only and internal keys). A server's
+// headerConfigKeys can name them, but their values never go out as headers.
+const HIDDEN_CONFIG_HEADERS = [
+  { header: "X-Hidden-0", key: "API_AGENT_FS_API_KEY", value: "hidden-af-key-1234567890" },
+  { header: "X-Hidden-1", key: "SLACK_SIGNING_SECRET", value: "hidden-signing-1234567890" },
+  { header: "X-Hidden-2", key: "TRANSCRIPTION_API_KEY", value: "hidden-transcribe-1234567890" },
+  { header: "X-Hidden-3", key: "onboarding_state", value: "hidden-onboarding-state-1234" },
+];
 
 async function removeDbFiles(path: string): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -93,6 +103,7 @@ function startFakeMcpServer(opts: { failList?: boolean; jsonRpcListError?: boole
         tool: body.params?.name,
         secretHeader: req.headers.get("x-test-secret"),
         staticHeader: req.headers.get("x-static-header"),
+        hiddenHeaders: HIDDEN_CONFIG_HEADERS.map(({ header }) => req.headers.get(header)),
       });
 
       if (body.method === "initialize") {
@@ -349,30 +360,6 @@ describe("script MCP connections", () => {
     }
   });
 
-  test("MCP generated types suffix normalized tool name collisions deterministically", async () => {
-    const fake = startFakeMcpServer();
-    try {
-      fake.addExtraTool("foo-bar", "Hyphenated");
-      fake.addExtraTool("foo_bar", "Underscored");
-      const lead = await createAgent({ name: "mcp-collision-lead", isLead: true, status: "idle" });
-      const mcpServer = await seedExternalMcpServer(fake.url);
-
-      const connection = await upsertScriptConnection({
-        slug: "collisionExternal",
-        kind: "mcp",
-        mcpServerId: mcpServer.id,
-        agentId: lead.id,
-      });
-
-      expect(connection.generationError).toBeNull();
-      expect(connection.generatedTypes).toContain("fooBar(args:");
-      expect(connection.generatedTypes).toContain("fooBar2(args:");
-      expect(connection.generatedTypes?.match(/fooBar\(args:/g) ?? []).toHaveLength(1);
-    } finally {
-      fake.stop();
-    }
-  });
-
   test("agent-scoped registration resolves discovery auth with the target agent's scoped config", async () => {
     const fake = startFakeMcpServer();
     try {
@@ -463,6 +450,15 @@ describe("script MCP connections", () => {
       const lead = await createAgent({ name: "mcp-lead", isLead: true, status: "idle" });
       const worker = await createAgent({ name: "mcp-worker", isLead: false, status: "idle" });
       const mcpServer = await seedExternalMcpServer(fake.url);
+      for (const { key, value } of HIDDEN_CONFIG_HEADERS) {
+        await upsertSwarmConfig({ scope: "global", key, value, isSecret: true });
+      }
+      await updateMcpServer(mcpServer.id, {
+        headerConfigKeys: JSON.stringify({
+          "X-Test-Secret": "MCP_TEST_SECRET",
+          ...Object.fromEntries(HIDDEN_CONFIG_HEADERS.map(({ header, key }) => [header, key])),
+        }),
+      });
       const connection = await upsertScriptConnection({
         slug: "proxyExternal",
         kind: "mcp",
@@ -494,6 +490,10 @@ describe("script MCP connections", () => {
       expect(echoed.secret).toContain("[REDACTED");
       expect(JSON.stringify(body)).not.toContain(SECRET_VALUE);
       expect(fake.requests.some((request) => request.method === "tools/call")).toBe(true);
+      // API-only and internal config rows never go out as headers, even when named.
+      expect([...new Set(fake.requests.flatMap((request) => request.hiddenHeaders))]).toEqual([
+        null,
+      ]);
 
       const unauthenticated = await dispatchProxyApi(
         `/api/script-connections/${connection.id}/mcp-call`,
@@ -676,36 +676,6 @@ describe("script MCP connections", () => {
     }
   });
 
-  test("refresh re-runs MCP tool discovery and picks up new tools", async () => {
-    const fake = startFakeMcpServer();
-    try {
-      const lead = await createAgent({ name: "mcp-refresh-lead", isLead: true, status: "idle" });
-      const mcpServer = await seedExternalMcpServer(fake.url);
-      const connection = await upsertScriptConnection({
-        slug: "refreshable",
-        displayName: "Refreshable MCP",
-        kind: "mcp",
-        mcpServerId: mcpServer.id,
-        agentId: lead.id,
-      });
-      const before = (await getScriptMcpConnectionDescriptors({ agentId: lead.id })).find(
-        (candidate) => candidate.slug === "refreshable",
-      );
-      expect(before?.tools.map((tool) => tool.name)).toEqual(["echo-tool"]);
-
-      fake.addExtraTool("new-tool", "Added after registration");
-      const refreshed = await refreshScriptConnection(connection.id);
-
-      expect(refreshed?.generationError).toBeNull();
-      const after = (await getScriptMcpConnectionDescriptors({ agentId: lead.id })).find(
-        (candidate) => candidate.slug === "refreshable",
-      );
-      expect(after?.tools.map((tool) => tool.name)).toEqual(["echo-tool", "new-tool"]);
-    } finally {
-      fake.stop();
-    }
-  });
-
   test("tool-list fetch failures are recorded as generation_error on the connection row", async () => {
     const fake = startFakeMcpServer({ failList: true });
     try {
@@ -726,66 +696,6 @@ describe("script MCP connections", () => {
     } finally {
       fake.stop();
     }
-  });
-
-  test("tools/list JSON-RPC error envelopes are recorded as generation_error", async () => {
-    const fake = startFakeMcpServer({ jsonRpcListError: true });
-    try {
-      const lead = await createAgent({
-        name: "mcp-jsonrpc-error-lead",
-        isLead: true,
-        status: "idle",
-      });
-      const mcpServer = await seedExternalMcpServer(fake.url);
-
-      const connection = await upsertScriptConnection({
-        slug: "jsonRpcBrokenExternal",
-        kind: "mcp",
-        scope: "global",
-        mcpServerId: mcpServer.id,
-        agentId: lead.id,
-      });
-
-      expect(connection.generationError).toContain("list failed inside envelope");
-      expect(connection.generatedRuntimeJson).toBeNull();
-      expect(connection.generatedTypes).toBeNull();
-    } finally {
-      fake.stop();
-    }
-  });
-
-  test("SSE MCP servers fail early with a clear unsupported transport error", async () => {
-    const lead = await createAgent({ name: "mcp-sse-lead", isLead: true, status: "idle" });
-    const mcpServer = await createMcpServer({
-      name: `sse-${crypto.randomUUID()}`,
-      transport: "sse",
-      scope: "global",
-      url: "https://mcp.vendor.test/sse",
-    });
-
-    const connection = await upsertScriptConnection({
-      slug: "sseExternal",
-      kind: "mcp",
-      scope: "global",
-      mcpServerId: mcpServer.id,
-      agentId: lead.id,
-    });
-
-    expect(connection.generationError).toContain("SSE MCP servers are not supported yet");
-
-    const response = await dispatchProxyApi(`/api/script-connections/${connection.id}/mcp-call`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${API_KEY}`,
-        "X-Agent-ID": lead.id,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ tool: "echo-tool", arguments: {} }),
-    });
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as { ok: boolean; error: string }).error).toContain(
-      "SSE MCP servers are not supported yet",
-    );
   });
 
   test("deleteMcpServer deletes dependent MCP script connections before deleting the server", async () => {

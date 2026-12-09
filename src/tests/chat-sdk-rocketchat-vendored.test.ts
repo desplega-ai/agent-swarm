@@ -22,11 +22,28 @@ function webhook(token: string | undefined): Request {
 }
 
 describe("in-repo Rocket.Chat adapter", () => {
-  test("loads from the repo with no chat-adapter-rocketchat npm package", async () => {
-    expect(() => Bun.resolveSync("chat-adapter-rocketchat", import.meta.dir)).toThrow();
-    const pkg = await Bun.file(new URL("../../package.json", import.meta.url)).json();
-    expect(pkg.dependencies?.["chat-adapter-rocketchat"]).toBeUndefined();
-    expect(adapterFor("https://chat.example.com/").name).toBe("rocketchat");
+  test("an unanswered reaction is aborted without retrying the write", async () => {
+    const original = globalThis.fetch;
+    let attempts = 0;
+    let signal: AbortSignal | undefined;
+    globalThis.fetch = Object.assign(async (_input: unknown, init?: RequestInit) => {
+      attempts++;
+      signal = init?.signal ?? undefined;
+      if (!signal) throw new Error("Reaction request has no deadline");
+      await new Promise((_, reject) => {
+        signal!.addEventListener("abort", () => reject(signal!.reason), { once: true });
+      });
+      return Response.json({ success: true });
+    }, original);
+    try {
+      await expect(
+        adapterFor("http://localhost").addReaction("rocketchat:room", "m1", "eyes"),
+      ).rejects.toThrow();
+      expect(signal?.aborted).toBe(true);
+      expect(attempts).toBe(1);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   test("the webhook token check rejects a wrong, shorter, longer or missing token", async () => {

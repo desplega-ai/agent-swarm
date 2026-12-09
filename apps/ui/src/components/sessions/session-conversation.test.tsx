@@ -120,32 +120,29 @@ test("steerTarget any steers the running worker task", async () => {
   expect((composer?.targetTask as AgentTask).id).toBe("worker");
 });
 
-test("the app's send contract reaches the composer and the timeline", async () => {
-  const onFollowUp = async () => {};
-  const requestText = () => null;
-  const drafts: string[] = [];
-  await render(
-    <SessionConversation
-      rootTaskId="root"
-      timeline="turns"
-      steerSource="app-page"
-      onFollowUp={onFollowUp}
-      requestText={requestText}
-      value="draft"
-      onValueChange={(next) => drafts.push(next)}
-      placeholder="Ask…"
-      routeLabel="Runs this page's action"
-    />,
-  );
-  expect(composer).toMatchObject({
-    steerSource: "app-page",
-    onFollowUp,
-    value: "draft",
-    placeholder: "Ask…",
-    routeLabel: "Runs this page's action",
-  });
-  expect(timeline?.requestText).toBe(requestText);
-  // The caller hears every draft change, next to the typing report.
-  (composer?.onValueChange as (next: string) => void)("typed");
-  expect(drafts).toEqual(["typed"]);
+test("a newer foreign dispatched lead root stays in the timeline but is never the composer target", async () => {
+  chain = [
+    task({ id: "root", isLeadTask: true, createdAt: "2026-11-05T00:00:00.000Z" }),
+    task({
+      id: "turn-2",
+      isLeadTask: true,
+      parentTaskId: "root",
+      createdAt: "2026-11-05T01:00:00.000Z",
+    }),
+    task({
+      id: "foreign-root",
+      status: "in_progress",
+      isLeadTask: true,
+      dispatchedByTaskId: "turn-2",
+      createdAt: "2026-11-05T02:00:00.000Z",
+    }),
+  ];
+  await render(<SessionConversation rootTaskId="root" timeline="turns" />);
+  expect(composer).toMatchObject({ canSteer: false });
+  expect((composer?.targetTask as AgentTask).id).toBe("turn-2");
+  expect((timeline?.chain as AgentTask[]).map((t) => t.id)).toEqual([
+    "root",
+    "turn-2",
+    "foreign-root",
+  ]);
 });

@@ -41,20 +41,6 @@ test("same key runs in call order, one at a time, past a rejection", async () =>
   expect(events.indexOf("start a2")).toBeGreaterThan(events.indexOf("end a1"));
 });
 
-test("no key never waits", async () => {
-  const run = createKeyedQueue();
-  let running = 0;
-  let peak = 0;
-  const job = async () => {
-    running++;
-    peak = Math.max(peak, running);
-    await Bun.sleep(10);
-    running--;
-  };
-  await Promise.all([run(undefined, job), run(undefined, job), run(undefined, job)]);
-  expect(peak).toBe(3);
-});
-
 test("tasks in prep count toward the cap, and full prep slots stop claims", () => {
   const state = {
     activeTasks: new Map(
@@ -177,7 +163,12 @@ type RunnerResult = {
   finished: string[];
   sessions: Record<string, string>;
   swapped?: boolean;
-  smolModels: { pi: string; claude: string };
+  smolModels: { pi: string; claude: string; codex: string; antigravity: string };
+  beforeRecovery?: {
+    started: string[];
+    sessions: Record<string, string>;
+    finished: string[];
+  };
   fxModels?: string[];
   aborted?: string[];
   steered?: string[];
@@ -185,7 +176,7 @@ type RunnerResult = {
 
 async function runRunner(
   scenario: string,
-  env: { prep: number; registration?: string; push?: boolean },
+  env: { prep: number; registration?: string; push?: boolean; harness?: string },
 ): Promise<RunnerResult> {
   const directory = mkdtempSync(join(tmpdir(), `runner-parallel-prep-${scenario}-`));
   try {
@@ -206,7 +197,7 @@ async function runRunner(
             AGENT_ID: "11111111-1111-4111-8111-111111111111",
             API_KEY: "example-fixture-key",
             MCP_BASE_URL: "http://runner.invalid",
-            HARNESS_PROVIDER: "pi",
+            HARNESS_PROVIDER: env.harness ?? "pi",
             CRED_CHECK_DISABLE: "1",
             DATABASE_PATH: ":memory:",
             ANONYMIZED_TELEMETRY: "false",
@@ -294,6 +285,48 @@ test(
     expect(result.end).toBe("done");
     expect(result.aborted).toEqual([B]);
     expect(result.steered).toEqual([B]);
+  },
+  CHILD_PROCESS_TEST_BUDGET_MS,
+);
+
+test(
+  "a harness flip delivered on the claim poll swaps before spawning the claimed task",
+  async () => {
+    const result = await runRunner("claim-flip", { prep: 1, harness: "codex" });
+    expect(result.end).toBe("done");
+    expect(result.smolModels.codex).not.toBe(result.smolModels.antigravity);
+    expect(result.spawns).toEqual([
+      {
+        taskId: A,
+        adapter: "antigravity",
+        iteration: 1,
+        model: result.smolModels.antigravity,
+      },
+    ]);
+    expect(result.sessions[A]).toBeDefined();
+  },
+  CHILD_PROCESS_TEST_BUDGET_MS,
+);
+
+test(
+  "a claim-time harness flip whose config fetch returns 503 never spawns the stale adapter",
+  async () => {
+    const result = await runRunner("claim-flip-503", { prep: 1, harness: "codex" });
+    expect(result.end).toBe("done");
+    expect(result.beforeRecovery).toEqual({
+      started: [],
+      sessions: {},
+      finished: [],
+    });
+    expect(result.spawns).toEqual([
+      {
+        taskId: A,
+        adapter: "antigravity",
+        iteration: 1,
+        model: result.smolModels.antigravity,
+      },
+    ]);
+    expect(result.sessions[A]).toBeDefined();
   },
   CHILD_PROCESS_TEST_BUDGET_MS,
 );

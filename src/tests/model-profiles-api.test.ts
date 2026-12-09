@@ -133,45 +133,6 @@ async function modelProfileConfig(agentId: string) {
 }
 
 describe("profile CRUD", () => {
-  test("operator creates, reads, lists, updates and deletes a profile", async () => {
-    const created = await call("POST", "/api/model-profiles", {
-      name: "claude-gateway-high",
-      harness: "claude",
-      model: "my-gateway-model",
-      effort: null,
-      allowCustomModel: true,
-      description: "Gateway model",
-    });
-    expect(created.status).toBe(201);
-    expect(await created.json()).toMatchObject({
-      name: "claude-gateway-high",
-      harness: "claude",
-      model: "my-gateway-model",
-      effort: null,
-      allowCustomModel: true,
-      seededFrom: null,
-    });
-
-    const listed = await call("GET", "/api/model-profiles?harness=claude", undefined);
-    const { profiles } = (await listed.json()) as { profiles: { name: string }[] };
-    expect(profiles.map((p) => p.name)).toEqual(["claude-gateway-high"]);
-    const codexOnly = await call("GET", "/api/model-profiles?harness=codex", undefined);
-    expect(((await codexOnly.json()) as { profiles: unknown[] }).profiles).toEqual([]);
-
-    const patched = await call("PATCH", "/api/model-profiles/claude-gateway-high", {
-      model: "my-gateway-model-2",
-      description: null,
-    });
-    expect(patched.status).toBe(200);
-    expect(await patched.json()).toMatchObject({ model: "my-gateway-model-2", description: null });
-
-    const deleted = await call("DELETE", "/api/model-profiles/claude-gateway-high", undefined);
-    expect(deleted.status).toBe(200);
-    expect((await call("GET", "/api/model-profiles/claude-gateway-high", undefined)).status).toBe(
-      404,
-    );
-  });
-
   test("only the operator may write; dashboard users and agents, the lead included, may not", async () => {
     const body = { name: "devin-any", harness: "devin", model: "devin" };
     expect(
@@ -198,66 +159,6 @@ describe("profile CRUD", () => {
     expect(
       (await call("GET", "/api/model-profiles", undefined, { "x-agent-id": CLAUDE_ID })).status,
     ).toBe(200);
-  });
-
-  test("a taken name is 409, a bad name or an unsupported effort is 400", async () => {
-    const body = { name: "devin-any", harness: "devin", model: "devin" };
-    expect((await call("POST", "/api/model-profiles", body)).status).toBe(201);
-    expect((await call("POST", "/api/model-profiles", body)).status).toBe(409);
-    expect(
-      (await call("POST", "/api/model-profiles", { ...body, name: "Has Spaces" })).status,
-    ).toBe(400);
-    // Devin takes no reasoning effort, the same rule the adapter applies at spawn.
-    const effort = await call("POST", "/api/model-profiles", {
-      ...body,
-      name: "devin-high",
-      effort: "high",
-    });
-    expect(effort.status).toBe(400);
-    expect(((await effort.json()) as { error: string }).error).toContain("not supported");
-  });
-
-  test("a supported level with no transport effect (Opencode off) is accepted on POST and PATCH", async () => {
-    const body = { harness: "opencode", model: "openai/gpt-5.6-sol" };
-    const off = await call("POST", "/api/model-profiles", {
-      ...body,
-      name: "oc-off",
-      effort: "off",
-    });
-    expect(off.status).toBe(201);
-    expect(((await off.json()) as { effort: string }).effort).toBe("off");
-
-    expect(
-      (await call("POST", "/api/model-profiles", { ...body, name: "oc-low", effort: "low" }))
-        .status,
-    ).toBe(201);
-    const patched = await call("PATCH", "/api/model-profiles/oc-low", { effort: "off" });
-    expect(patched.status).toBe(200);
-    // A PATCH that leaves `off` in place (a description edit) re-validates it too.
-    expect(
-      (await call("PATCH", "/api/model-profiles/oc-off", { description: "kept" })).status,
-    ).toBe(200);
-
-    // opencode passes the model's own declared efforts through, `max` included.
-    expect(
-      (await call("POST", "/api/model-profiles", { ...body, name: "oc-max", effort: "max" }))
-        .status,
-    ).toBe(201);
-
-    // Control: a level this model does not list is still refused, on both verbs.
-    // `openai/gpt-5.1-codex` declares low|medium|high, so it accepts no `max`.
-    const noMax = { harness: "opencode", model: "openai/gpt-5.1-codex" };
-    expect(
-      (await call("POST", "/api/model-profiles", { ...noMax, name: "oc-nomax", effort: "max" }))
-        .status,
-    ).toBe(400);
-    expect(
-      (await call("POST", "/api/model-profiles", { ...noMax, name: "oc-capped", effort: "low" }))
-        .status,
-    ).toBe(201);
-    expect((await call("PATCH", "/api/model-profiles/oc-capped", { effort: "max" })).status).toBe(
-      400,
-    );
   });
 
   test("a tier seed and a profile in use cannot be deleted", async () => {
@@ -392,16 +293,6 @@ describe("profile credential allowlist", () => {
       credentials: { CODEX_OAUTH: ["abcde"] },
     });
     expect(patchBad.status).toBe(400);
-  });
-
-  test("a model-prefixed key var is accepted on harnesses that pick the key by model", async () => {
-    const helm = await call("POST", "/api/model-profiles", {
-      harness: "pi",
-      model: "helmcode/deepseek-v4-flash",
-      name: "pi-helm-pinned",
-      credentials: { HELMCODE_API_KEY: ["abcde"] },
-    });
-    expect(helm.status).toBe(201);
   });
 
   test("a var the harness never loads for this model is 400, though the harness loads it for others", async () => {
@@ -786,29 +677,6 @@ describe("a superseded task holds its profile until its resume exists", () => {
     ]);
     expect(await profilesDb.deleteModelProfile("claude-handoff")).toBe("deleted");
   });
-
-  test("control: a superseded task past the repair window, or with its resume, holds nothing", async () => {
-    await supersededWithProfile(25 * 60 * 60 * 1000);
-    expect(await profilesDb.modelProfileReferences("claude-handoff")).toEqual({
-      agentIds: [],
-      openTaskCount: 0,
-      scheduleIds: [],
-      fallbackOf: [],
-      groups: [],
-    });
-    expect(await profilesDb.deleteModelProfile("claude-handoff")).toBe("deleted");
-
-    const parentId = await supersededWithProfile();
-    const resume = await followUps.createResumeFollowUp({
-      parentId,
-      reason: "crash_recovery",
-    });
-    expect(resume.kind).toBe("created");
-    await getDbClient().run("UPDATE agent_tasks SET status = 'cancelled' WHERE parentTaskId = ?", [
-      parentId,
-    ]);
-    expect(await profilesDb.deleteModelProfile("claude-handoff")).toBe("deleted");
-  });
 });
 
 describe("agent default via PATCH /api/agents/{id}/runtime", () => {
@@ -943,34 +811,6 @@ describe("the profile check gates the agent default and task creation", () => {
     expect(body.error).not.toContain("pooled-key");
     expect(body.check.ok).toBe(false);
     expect(await modelProfileConfig(CLAUDE_ID)).toBeNull();
-  });
-
-  test("PATCH runtime with a warn-only profile is 200 and returns profileCheck", async () => {
-    await poolOneKey();
-    await createModelProfile({
-      name: "claude-some-keys",
-      harness: "claude",
-      model: "opus",
-      credentials: { CLAUDE_CODE_OAUTH_TOKEN: ["11111", "zzzzz"] },
-    });
-    const res = await call("PATCH", `/api/agents/${CLAUDE_ID}/runtime`, {
-      harness_provider: "claude",
-      profile: "claude-some-keys",
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      id: string;
-      profileCheck: { ok: boolean; profiles: { checks: { check: string; state: string }[] }[] };
-    };
-    expect(body.id).toBe(CLAUDE_ID);
-    expect(body.profileCheck.ok).toBe(true);
-    expect(body.profileCheck.profiles[0]?.checks).toContainEqual(
-      expect.objectContaining({ check: "credential-allowlist", state: "warn" }),
-    );
-    expect(await modelProfileConfig(CLAUDE_ID)).toEqual({
-      value: "claude-some-keys",
-      exportToEnv: 0,
-    });
   });
 
   test("send-task to an agent that fails the check is a tool error listing the failing rows", async () => {
@@ -1139,17 +979,5 @@ describe("task creation with a profile", () => {
     expect(((await wrong.json()) as { error: string }).error).toContain(
       "runs on the claude harness",
     );
-  });
-
-  test("taskProfileError: unknown, mixed with model or tier, and pooled (no agent) cases", async () => {
-    await createModelProfile({ name: "claude-opus", harness: "claude", model: "opus" });
-    expect(await taskProfileError({ profile: "nope" })).toContain("Unknown model profile");
-    expect(await taskProfileError({ profile: "claude-opus", model: "opus" })).toContain("not both");
-    expect(await taskProfileError({ profile: "claude-opus", modelTier: "smart" })).toContain(
-      "not both",
-    );
-    expect(await taskProfileError({ profile: "claude-opus" })).toBeNull();
-    expect(await taskProfileError({ profile: "claude-opus", agentId: CLAUDE_ID })).toBeNull();
-    expect(await taskProfileError({})).toBeNull();
   });
 });

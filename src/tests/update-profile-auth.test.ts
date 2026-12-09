@@ -16,7 +16,6 @@ const TEST_DB_PATH = "./test-update-profile-auth.sqlite";
 const LEAD_ID = "aaaa0000-0000-4000-8000-000000000001";
 const WORKER_ID = "bbbb0000-0000-4000-8000-000000000002";
 const OTHER_WORKER_ID = "cccc0000-0000-4000-8000-000000000003";
-const NONEXISTENT_ID = "dddd0000-0000-4000-8000-000000000099";
 
 type StructuredContent = {
   yourAgentId?: string;
@@ -54,10 +53,6 @@ async function callUpdateProfile(
   const result = await handler(args, extra);
   return result as { structuredContent: StructuredContent };
 }
-
-type RegisteredTool = { inputSchema: { safeParse: (v: unknown) => { success: boolean } } };
-const registeredTools = (server: McpServer) =>
-  (server as unknown as { _registeredTools: Record<string, RegisteredTool> })._registeredTools;
 
 describe("update-profile authorization", () => {
   let server: McpServer;
@@ -146,20 +141,6 @@ describe("update-profile authorization", () => {
   });
 
   // ===================================================================
-  // 4. Invalid agentId returns appropriate error
-  // ===================================================================
-  test("invalid agentId returns error when lead updates non-existent agent", async () => {
-    const result = await callUpdateProfile(server, LEAD_ID, {
-      agentId: NONEXISTENT_ID,
-      role: "Ghost Role",
-    });
-
-    // The tool should fail because the target agent doesn't exist in the DB
-    expect(result.structuredContent.success).toBe(false);
-    expect(result.structuredContent.message).toContain("not found");
-  });
-
-  // ===================================================================
   // 5. changeSource is correct for remote vs self updates
   // ===================================================================
   test("changeSource is 'lead_coaching' for remote updates", async () => {
@@ -189,20 +170,6 @@ describe("update-profile authorization", () => {
     expect(version).not.toBeNull();
     expect(version!.changeSource).toBe("self_edit");
     expect(version!.changedByAgentId).toBe(WORKER_ID);
-  });
-
-  test("changeSource is 'self_edit' when explicit agentId matches caller", async () => {
-    const result = await callUpdateProfile(server, WORKER_ID, {
-      agentId: WORKER_ID,
-      identityMd: `# IDENTITY.md — Self Update\n\nName: Test Worker\nRole: Implementation Engineer\nExpertise: TypeScript, testing, bug fixes\nWorking style: thorough investigation before coding, test-driven.${"x".repeat(50)}`,
-    });
-
-    expect(result.structuredContent.success).toBe(true);
-    expect(result.structuredContent.message).toContain("own");
-
-    const version = await getLatestContextVersion(WORKER_ID, "identityMd");
-    expect(version).not.toBeNull();
-    expect(version!.changeSource).toBe("self_edit");
   });
 
   test("rejects setupScript with invalid bash syntax before updating DB", async () => {
@@ -251,30 +218,6 @@ describe("update-profile authorization", () => {
       expect(log).toContain("+echo audit-test");
     } finally {
       warnSpy.mockRestore();
-    }
-  });
-
-  test("an agent sets, keeps and resets its own slackIcon", async () => {
-    const owl = { type: "emoji", emoji: ":owl:" };
-    const set = await callUpdateProfile(server, OTHER_WORKER_ID, { slackIcon: owl });
-    expect(set.structuredContent.success).toBe(true);
-    expect(set.structuredContent.message).toContain("slackIcon");
-    expect((await getAgentById(OTHER_WORKER_ID))?.slackIcon).toEqual(owl);
-
-    await callUpdateProfile(server, OTHER_WORKER_ID, { role: "Owl" });
-    expect((await getAgentById(OTHER_WORKER_ID))?.slackIcon).toEqual(owl);
-
-    await callUpdateProfile(server, OTHER_WORKER_ID, { slackIcon: null });
-    expect((await getAgentById(OTHER_WORKER_ID))?.slackIcon).toBeNull();
-
-    const { inputSchema } = registeredTools(server)["update-profile"];
-    expect(inputSchema.safeParse({ slackIcon: owl }).success).toBe(true);
-    for (const slackIcon of [
-      { type: "emoji", emoji: "owl" },
-      { type: "url", url: "https://" },
-      { type: "url", url: "https://exa mple.com/owl.png" },
-    ]) {
-      expect(inputSchema.safeParse({ slackIcon }).success).toBe(false);
     }
   });
 

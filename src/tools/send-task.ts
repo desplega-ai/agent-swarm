@@ -23,6 +23,7 @@ import { explicitModelErrorForAgent } from "@/be/model-validation";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
 import { can } from "@/rbac";
+import { TaskDependencyValidationError } from "@/tasks/errors";
 import {
   evaluateFollowUpRedelegation,
   followUpThreadForSourceTask,
@@ -48,6 +49,7 @@ import {
   ReasoningEffortSchema,
   RoutingReasonSchema,
   splitLegacyModelAlias,
+  TaskDependencyFailurePolicySchema,
 } from "@/types";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
@@ -116,7 +118,17 @@ export const sendTaskInputSchema = z
         "Structured authorization constraint for merge or other privileged work. Only Lead agents may be assigned, offered, or claim it; never inferred from task text.",
       ),
     priority: z.number().int().min(0).max(100).optional().describe("Priority 0-100 (default: 50)."),
-    dependsOn: z.array(z.uuid()).optional().describe("Task IDs this task depends on."),
+    dependsOn: z
+      .array(z.uuid())
+      .max(1000)
+      .refine((arr) => new Set(arr).size <= 100, {
+        message: "Task cannot declare more than 100 unique dependencies.",
+      })
+      .optional()
+      .describe("Task IDs this task depends on (max 100 unique IDs)."),
+    onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+      "Policy when a task in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it.",
+    ),
     parentTaskId: z
       .uuid()
       .optional()
@@ -216,7 +228,7 @@ export const sendTaskInputSchema = z
         "Registered requester ID (32 lowercase hexadecimal characters). When omitted, inherited from the caller's current task so the attribution flows through multi-hop delegation automatically. Only lead agents can name a user other than the requester of their current task.",
       ),
     followUpConfig: FollowUpConfigSchema.optional().describe(
-      "Control the lead follow-up created when this task finishes. When to use `followUpConfig`: set `disabled: true` when you'll wait for this task to complete inline and no follow-up is needed; set `onCompleted` / `onFailed` with specific instructions when you need to follow up effectively on a particular outcome of a long-running flow; for normal one-shot tasks, leave it unset because defaults are fine. It is most valuable for long-running / complex flows.",
+      "Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only when a person waits in a conversation (Slack, email, chat, dashboard session), the task is scheduled, or `onCompleted` is set. Set `onCompleted` whenever a next step depends on the result, for example routing a reviewer after a coder's PR; without it, a clean completion outside a conversation or schedule wakes nobody. `onFailed` adds failure-specific instructions. `disabled: true` suppresses every follow-up, failures included: use it only when you wait for the task inline.",
     ),
     outputSchema: z
       .record(z.string(), z.unknown())
@@ -310,6 +322,7 @@ export async function sendTaskHandler(
     leadOnly,
     priority,
     dependsOn,
+    onDependencyFailed,
     dir,
     parentTaskId,
     startSession,
@@ -591,6 +604,7 @@ export async function sendTaskHandler(
     tags,
     priority,
     dependsOn,
+    onDependencyFailed,
     dir,
     parentTaskId: effectiveParentTaskId,
     vcsRepo: effectiveVcsRepo,
@@ -830,6 +844,9 @@ export async function sendTaskHandler(
     };
   });
   const result = await created.catch((error: unknown) => {
+    if (error instanceof TaskDependencyValidationError) {
+      return { success: false, message: error.message, task: undefined };
+    }
     // The profile or group was deleted between taskProfileError and the insert.
     if (modelGroupRefError(error)) {
       return { success: false, message: `Unknown model group "${modelGroup}".`, task: undefined };

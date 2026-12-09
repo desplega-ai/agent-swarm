@@ -33,6 +33,7 @@ const SEED_HARNESS_ORDER: ProviderName[] = [
   "opencode",
   "dsh",
   "fx",
+  "antigravity",
   "devin",
 ];
 

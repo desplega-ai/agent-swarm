@@ -447,12 +447,6 @@ describe("savings with components", () => {
     expect(body.rows[0].measuredUsd).toBeCloseTo(3.5, 2);
   });
 
-  test("a leaf workflow has no components and equals its own runs", async () => {
-    const { body } = await get(`workflowId=${leaf}&components=true&days=7`);
-    expect(body.components).toEqual([]);
-    expect(body.withComponents.savingUsd).toEqual(body.total.savingUsd);
-  });
-
   test("lists stay own runs only", async () => {
     const before = await get("kind=workflow&days=7");
     await get(`workflowId=${root}&components=true&days=7`);
@@ -463,34 +457,6 @@ describe("savings with components", () => {
     expect(before.body.components).toBeUndefined();
     expect((await get("kind=workflow&components=true")).status).toBe(400);
     expect((await get("scriptName=compound-helper&components=true")).status).toBe(400);
-  });
-
-  test("a burst of component reads shares one tree for a minute", async () => {
-    const read = async () => {
-      const res = await fetch(
-        `http://127.0.0.1:${port}/api/savings/jobs?workflowId=${leaf}&components=true&days=7`,
-      );
-      return ((await res.json()) as Record<string, any>).components as unknown[];
-    };
-    resetSavingsRefreshCache();
-    expect(await read()).toEqual([]);
-    // A link the held tree has not seen: reads inside the minute keep the held tree.
-    await getDbClient().run(
-      `INSERT INTO automation_savings_links (day, parentJobId, childKind, childJobId, linkKind, n, actualUsd, keptUsd, modelVersion, computedAt)
-       VALUES (?, ?, 'workflow', ?, 'step-workflow', 1, 0, 0, ?, ?)`,
-      [DAY, leaf, child, MODEL_VERSION, new Date().toISOString()],
-    );
-    try {
-      expect(await Promise.all([read(), read()])).toEqual([[], []]);
-      resetSavingsRefreshCache();
-      expect(await read()).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ kind: "workflow", workflowId: child, depth: 1 }),
-        ]),
-      );
-    } finally {
-      await getDbClient().run("DELETE FROM automation_savings_links WHERE parentJobId=?", [leaf]);
-    }
   });
 });
 

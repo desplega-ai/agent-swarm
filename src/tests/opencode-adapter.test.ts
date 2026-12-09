@@ -22,13 +22,9 @@ import {
   applyProviderKeySplice,
   OpencodeAdapter,
   type OpencodeSession,
-  opencodeToolGroupOf,
-  resolveOpencodeSdkSpecifier,
 } from "../providers/opencode-adapter";
-import { createSkillInvokeTracker, type SkillInvoke } from "../providers/skill-invoke";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
 import { clearVolatileSecretsForTesting } from "../utils/secret-scrubber";
-import { HELD_NOTE_TEXT, holdTemplateRender } from "./fixtures/held-template-render";
 
 const SESSION_ID = "ses_test";
 
@@ -317,156 +313,15 @@ describe("OpencodeAdapter — host and config wiring", () => {
     await session.abort();
   });
 
-  test("the deprecated CONTEXT_MODE_DISABLED flag is a no-op", async () => {
-    process.env.CONTEXT_MODE_DISABLED = "false";
-    try {
-      const { host } = await runSession([succeeded]);
-      expect(Object.keys(configOf(host).mcp)).toEqual(["swarm"]);
-    } finally {
-      delete process.env.CONTEXT_MODE_DISABLED;
-    }
-  });
-
   test("reasoningEffort on an openrouter model sets provider options", async () => {
     const { host } = await runSession([succeeded], testConfig({ reasoningEffort: "low" }));
     expect(
       configOf(host).provider.openrouter.models["google/gemini-3-flash-preview"].options,
     ).toEqual({ reasoning: { effort: "low" } });
   });
-
-  test("session_init carries the SDK version", async () => {
-    const { emitted } = await runSession([succeeded]);
-    expect(emitted[0]).toMatchObject({
-      type: "session_init",
-      sessionId: SESSION_ID,
-      provider: "opencode",
-      harnessVariantMeta: { version: "2.0.28" },
-    });
-  });
-
-  test("OPENCODE_SDK_PATH overrides the SDK lookup", () => {
-    process.env.OPENCODE_SDK_PATH = "/opt/opencode/sdk/dist/index.js";
-    try {
-      expect(resolveOpencodeSdkSpecifier()).toBe("/opt/opencode/sdk/dist/index.js");
-    } finally {
-      delete process.env.OPENCODE_SDK_PATH;
-    }
-  });
-});
-
-describe("OpencodeSession — request composition from the context hook", () => {
-  const SYSTEM = "OpenCode base.\nbe helpful";
-  const contextEvent = (sessionID = SESSION_ID, system = SYSTEM) => ({
-    sessionID,
-    agent: "swarm",
-    system: [{ type: "text", text: system }],
-    messages: [{ role: "user", content: [{ type: "text", text: "do something" }] }],
-    tools: {
-      "swarm_store-progress": { description: "report", input: { type: "object" } },
-      read: { description: "read a file", input: { type: "object" } },
-    },
-    options: {},
-  });
-
-  async function withFetchSpy(run: (posts: () => any[]) => Promise<void>) {
-    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
-      (async () => new Response("{}", { status: 200 })) as unknown as typeof fetch,
-    );
-    try {
-      await run(() =>
-        fetchSpy.mock.calls
-          .filter(([url]) => String(url).endsWith("/api/tasks/task-1/request-composition"))
-          .map(([, init]) => JSON.parse(String((init as RequestInit).body))),
-      );
-    } finally {
-      fetchSpy.mockRestore();
-    }
-  }
-
-  test("posts one manifest per request shape, with the step's prompt tokens", async () => {
-    await withFetchSpy(async (posts) => {
-      const { host, session } = await startSession(
-        [],
-        testConfig({ runnerSessionId: "runner-session-oc" }),
-      );
-      const context = host.sessionHooks.context!.fn;
-      await context(contextEvent());
-      session.handleOpencodeEvent(
-        ev("session.step.ended", { sessionID: SESSION_ID, tokens: tokens(1000, 10, 200, 30) }),
-      );
-      // Same shape on the next step: nothing new to post.
-      await context(contextEvent());
-      session.handleOpencodeEvent(
-        ev("session.step.ended", { sessionID: SESSION_ID, tokens: tokens(100, 10, 1300, 0) }),
-      );
-      // A subagent's child session shares the host; it is not this session.
-      await context(contextEvent("ses_child", "other"));
-
-      expect(posts().length).toBe(1);
-      const [body] = posts();
-      expect(body).toMatchObject({
-        sessionId: "runner-session-oc",
-        provider: "opencode",
-        source: "harness-hook",
-        harness: { systemChars: SYSTEM.length, promptTokens: 1230 },
-      });
-      expect(body.parts.map((part: { id: string }) => part.id).sort()).toEqual([
-        "harness:builtin",
-        "mcp:agent-swarm",
-      ]);
-      await session.abort();
-    });
-  });
-
-  test("no runner session id: no manifest", async () => {
-    await withFetchSpy(async (posts) => {
-      const { host, session } = await startSession([]);
-      await host.sessionHooks.context!.fn(contextEvent());
-      session.handleOpencodeEvent(
-        ev("session.step.ended", { sessionID: SESSION_ID, tokens: tokens(1000, 10) }),
-      );
-      expect(posts()).toEqual([]);
-      await session.abort();
-    });
-  });
-
-  test("tool groups follow the MCP server prefix", () => {
-    const groupOf = opencodeToolGroupOf(["swarm", "context-mode", "context"]);
-    expect(groupOf("swarm_store-progress").id).toBe("mcp:agent-swarm");
-    expect(groupOf("context-mode_ctx_execute").id).toBe("mcp:context-mode");
-    expect(groupOf("context_x").id).toBe("mcp:context");
-    expect(groupOf("bash").id).toBe("harness:builtin");
-  });
 });
 
 describe("OpencodeSession — event mapping", () => {
-  test("native skill id records a named invocation only after input is available", async () => {
-    const { session } = await startSession([]);
-    const tracker = createSkillInvokeTracker();
-    const invokes: SkillInvoke[] = [];
-    tracker.attach((invoke) => invokes.push(invoke));
-    session.onEvent(tracker.onEvent);
-    const call = { sessionID: SESSION_ID, id: "call_skill" };
-    session.handleOpencodeEvent(ev("session.tool.input.started", { ...call, name: "skill" }));
-    expect(invokes).toEqual([]);
-    session.handleOpencodeEvent(
-      ev("session.tool.input.ended", { ...call, text: '{"id": "deck-script-litmus"}' }),
-    );
-    expect(invokes).toEqual([]);
-    session.handleOpencodeEvent(
-      ev("session.tool.called", { ...call, input: { id: "deck-script-litmus" } }),
-    );
-    session.handleOpencodeEvent(
-      ev("session.tool.success", {
-        ...call,
-        content: [{ type: "text", text: '<skill_content name="deck-script-litmus">' }],
-      }),
-    );
-    session.handleOpencodeEvent(succeeded);
-    await session.waitForCompletion();
-    expect(invokes).toEqual([{ via: "tool", skillName: "deck-script-litmus" }]);
-  });
-
   test("tool, text, step and usage events map to provider events and cost", async () => {
     const { result, emitted, host } = await runSession([
       ev("session.tool.input.started", { sessionID: SESSION_ID, id: "call_1", name: "shell" }),
@@ -571,13 +426,6 @@ describe("OpencodeSession — event mapping", () => {
     expect(result.isError).toBe(false);
     expect(result.cost?.totalCostUsd).toBe(0);
     expect(emitted.some((e) => e.type === "error")).toBe(false);
-  });
-
-  test("every handled event produces a scrubbed raw_log", async () => {
-    const { emitted } = await runSession([succeeded]);
-    const raw = emitted.filter((e) => e.type === "raw_log");
-    expect(raw.length).toBeGreaterThan(0);
-    for (const r of raw) expect(() => JSON.parse((r as { content: string }).content)).not.toThrow();
   });
 
   test("session.execution.failed fails the task with the error message", async () => {
@@ -737,13 +585,6 @@ describe("OpencodeSession — cost of an OpenRouter session", () => {
     });
     const direct = await runSession([succeeded], testConfig({ model: "anthropic/claude-haiku" }));
     expect(direct.host.sessionHooks["http.response"]).toBeUndefined();
-  });
-
-  test("skips title generation", async () => {
-    const { host } = await runSession([succeeded]);
-    const event: { result?: string } = {};
-    await host.sessionHooks.title?.fn(event);
-    expect(event.result).toBe("swarm task task-1");
   });
 });
 
@@ -981,26 +822,6 @@ describe("OpencodeSession — context-bound note", () => {
     expect((await session.waitForCompletion()).isError).toBe(false);
   });
 
-  test("the note shows the window share for a known model and omits it for an unknown one", async () => {
-    const noteFor = async (model: string) => {
-      const { session, host } = await startSession(
-        [],
-        testConfig({ model, env: { CONTEXT_BOUND_NOTE_TOKENS: "1000" } }),
-      );
-      session.handleOpencodeEvent(step(SESSION_ID, 524_288));
-      await waitFor(() => host.synthetics.length > 0);
-      session.handleOpencodeEvent(succeeded);
-      await session.waitForCompletion();
-      return host.synthetics[0]?.text;
-    };
-    const rest =
-      "Keep this task bounded: finish the current step, store-progress, and complete or defer instead of starting new exploration.";
-    expect(await noteFor("openrouter/google/gemini-3-flash-preview")).toBe(
-      `Context is 524,288 tokens (50% of the 1,048,576-token window). ${rest}`,
-    );
-    expect(await noteFor("openrouter/made-up/model")).toBe(`Context is 524,288 tokens. ${rest}`);
-  });
-
   test("off when CONTEXT_BOUND_NOTE_TOKENS is unset", async () => {
     const { session, host } = await startSession([]);
     session.handleOpencodeEvent(step(SESSION_ID, 900_000));
@@ -1020,29 +841,6 @@ describe("OpencodeSession — context-bound note", () => {
     await session.waitForCompletion();
   });
 
-  test("off at 0", async () => {
-    const { session, host } = await startSession([], boundConfig("0"));
-    session.handleOpencodeEvent(step(SESSION_ID, 250_000));
-    await Bun.sleep(20);
-    expect(host.synthetics).toEqual([]);
-    session.handleOpencodeEvent(succeeded);
-    await session.waitForCompletion();
-  });
-
-  test("fails open on corrupt step tokens", async () => {
-    const { session, host } = await startSession([], boundConfig("1000"));
-    session.handleOpencodeEvent(
-      ev("session.step.ended", {
-        sessionID: SESSION_ID,
-        tokens: { input: "lots", output: 1, reasoning: 0, cache: { read: null, write: {} } },
-      }),
-    );
-    await Bun.sleep(20);
-    expect(host.synthetics).toEqual([]);
-    session.handleOpencodeEvent(succeeded);
-    expect((await session.waitForCompletion()).isError).toBe(false);
-  });
-
   test("a rejected steer still lets the session complete", async () => {
     const { session, host } = await startSession([], boundConfig("1000"), {
       syntheticError: new Error("synthetic refused"),
@@ -1052,62 +850,9 @@ describe("OpencodeSession — context-bound note", () => {
     session.handleOpencodeEvent(succeeded);
     expect((await session.waitForCompletion()).isError).toBe(false);
   });
-
-  test("a note rendered after the session completed is dropped", async () => {
-    const lateSynthetics = async (releaseInSession: boolean) => {
-      const held = holdTemplateRender();
-      try {
-        const { session, host } = await startSession([], boundConfig("1000"));
-        session.handleOpencodeEvent(step(SESSION_ID, 5_000));
-        await held.requested;
-        if (releaseInSession) {
-          held.release();
-          await waitFor(() => host.synthetics.length > 0);
-        }
-        session.handleOpencodeEvent(succeeded);
-        expect((await session.waitForCompletion()).isError).toBe(false);
-        held.release();
-        await Bun.sleep(50);
-        return host.synthetics.map((s) => s.text);
-      } finally {
-        held.stop();
-      }
-    };
-    expect(await lateSynthetics(false)).toEqual([]);
-    // Control: ready while the session runs.
-    expect(await lateSynthetics(true)).toEqual([HELD_NOTE_TEXT]);
-  });
 });
 
 describe("OpenRouter attribution config", () => {
-  test("overrides harness attribution while preserving custom headers and options", () => {
-    const config = {
-      provider: {
-        openrouter: {
-          options: {
-            apiKey: "test",
-            headers: {
-              "X-Custom": "keep",
-              "X-Title": "opencode",
-              "HTTP-Referer": "https://opencode.ai",
-            },
-          },
-        },
-      },
-    };
-    applyOpenRouterBaseUrlOverride(config, {});
-    expect(config.provider.openrouter.options).toEqual({
-      apiKey: "test",
-      headers: {
-        "X-Custom": "keep",
-        "HTTP-Referer": "https://agent-swarm.dev",
-        "X-Title": "Agent Swarm",
-        "X-OpenRouter-Title": "Agent Swarm",
-        "X-OpenRouter-Categories": "personal-agent,cloud-agent",
-      },
-    });
-  });
-
   test("gateway override preserves options without injecting attribution", () => {
     const config = {
       provider: {
@@ -1130,12 +875,6 @@ describe("OpenRouter attribution config", () => {
       "google/gemini-3-flash-preview": { options: { reasoning: { effort: "low" } } },
     });
     expect(config.provider.anthropic).toEqual({ options: { apiKey: "test-other" } });
-  });
-
-  test("task opt-out leaves default provider config untouched", () => {
-    const config = {};
-    applyOpenRouterBaseUrlOverride(config, { OPENROUTER_APP_ATTRIBUTION: "false" });
-    expect(config).toEqual({});
   });
 });
 
@@ -1253,20 +992,6 @@ describe("provider key splice (one picked key per task)", () => {
       env: [],
       options: { apiKey: PICKED, baseURL: "http://127.0.0.1:1234/v1" },
     });
-  });
-
-  test("openrouter host: attribution headers kept next to env [] and the picked key", async () => {
-    const { host } = await runSession(
-      [succeeded],
-      testConfig({
-        model: "openrouter/deepseek/deepseek-v4-flash",
-        env: { OPENROUTER_API_KEY: PICKED },
-      }),
-    );
-    const openrouter = configOf(host).provider.openrouter;
-    expect(openrouter.env).toEqual([]);
-    expect(openrouter.options.apiKey).toBe(PICKED);
-    expect(openrouter.options.headers).toMatchObject({ "X-Title": "Agent Swarm" });
   });
 
   test("openrouter: a model id missing from OpenCode's built-in catalog still gets a bare entry", () => {

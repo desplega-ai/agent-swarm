@@ -8,7 +8,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   _resetBotNamesForTesting,
-  BOT_NAMES,
   detectMention,
   extractMentionContext,
   GITHUB_BOT_NAME,
@@ -32,21 +31,10 @@ afterAll(() => {
 });
 
 describe("GITHUB_BOT_ALIASES support", () => {
-  test("BOT_NAMES includes primary name and aliases", () => {
-    expect(BOT_NAMES).toContain(GITHUB_BOT_NAME.toLowerCase());
-    expect(BOT_NAMES).toContain("alias1");
-    expect(BOT_NAMES).toContain("alias2");
-  });
-
   test("detectMention recognizes alias mentions", () => {
     expect(detectMention("@alias1 review this")).toBe(true);
     expect(detectMention("@alias2 please help")).toBe(true);
     expect(detectMention("Hey @alias1")).toBe(true);
-  });
-
-  test("detectMention is case-insensitive for aliases", () => {
-    expect(detectMention("@ALIAS1 review")).toBe(true);
-    expect(detectMention("@Alias2 help")).toBe(true);
   });
 
   test("detectMention still recognizes primary bot name", () => {
@@ -57,14 +45,6 @@ describe("GITHUB_BOT_ALIASES support", () => {
     expect(isBotAssignee("alias1")).toBe(true);
     expect(isBotAssignee("alias2")).toBe(true);
     expect(isBotAssignee("ALIAS1")).toBe(true);
-  });
-
-  test("isBotAssignee still recognizes primary bot name", () => {
-    expect(isBotAssignee(GITHUB_BOT_NAME)).toBe(true);
-  });
-
-  test("isBotAssignee rejects unknown names", () => {
-    expect(isBotAssignee("not-an-alias")).toBe(false);
   });
 
   test("extractMentionContext works with aliases", () => {

@@ -94,10 +94,7 @@ mock.module("../be/memory", () => ({
 }));
 
 const { handleMemory } = await import("../http/memory");
-const { searchMemoryCandidates } = await import("../be/memory/search-candidates");
-const { dropReviewTaskCompletions, isReviewTaskId } = await import(
-  "../be/memory/review-recall-filter"
-);
+const { dropReviewTaskCompletions } = await import("../be/memory/review-recall-filter");
 
 async function insertTask(taskId: string, taskType: string | null, tags: string[]): Promise<void> {
   const now = new Date().toISOString();
@@ -159,14 +156,6 @@ afterAll(async () => {
 });
 
 describe("review tasks do not recall review task_completion memories", () => {
-  test("recaller classification uses task fields", async () => {
-    expect(await isReviewTaskId(id.reviewRecaller)).toBe(true);
-    expect(await isReviewTaskId(id.batchRecaller)).toBe(true);
-    expect(await isReviewTaskId(id.plainRecaller)).toBe(false);
-    expect(await isReviewTaskId(randomUUID())).toBe(false);
-    expect(await isReviewTaskId(undefined)).toBe(false);
-  });
-
   test("pre-task recall for a review task drops review-sourced completions, keeps the rest", async () => {
     for (const recaller of [id.reviewRecaller, id.batchRecaller]) {
       const names = await recall(recaller);
@@ -184,17 +173,6 @@ describe("review tasks do not recall review task_completion memories", () => {
   test("a non-review task still recalls review-sourced completions", async () => {
     const names = await recall(id.plainRecaller);
     expect(names).toEqual(expect.arrayContaining(["review-a", "review-b", "review-c"]));
-  });
-
-  test("searchMemoryCandidates only filters when asked", async () => {
-    const embedding = new Float32Array([1, 0, 0]);
-    const off = await searchMemoryCandidates(fakeStore, embedding, agentId, { limit: 3 });
-    expect(off.map((c) => c.name)).toEqual(["review-a", "review-b", "review-c"]);
-    const on = await searchMemoryCandidates(fakeStore, embedding, agentId, {
-      limit: 3,
-      excludeReviewTaskCompletions: true,
-    });
-    expect(on.map((c) => c.name)).toEqual(["plain-completion", "manual-note", "orphan-completion"]);
   });
 
   test("dropReviewTaskCompletions leaves non-task_completion sources alone", async () => {

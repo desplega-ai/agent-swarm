@@ -30,54 +30,47 @@ const MANIFEST_PATH = join(TEMPLATES_ROOT, "ai-toolbox.manifest.json");
 const DEFAULT_REPO = "https://github.com/desplega-ai/ai-toolbox.git";
 const DEFAULT_REF = "main";
 const EXCLUDED_SKILLS: readonly string[] = ["feedback"];
-const ALLOWED_FRONTMATTER_KEYS = new Set(["name", "description", "hooks", "user-invocable"]);
+const ALLOWED_FRONTMATTER_KEYS = new Set([
+  "name",
+  "description",
+  "hooks",
+  "user-invocable",
+  // Claude Code slash-command hint; swarm skills have no argument UI, so it is dropped and reported.
+  "argument-hint",
+]);
 const MAX_FILE_COUNT = 100;
 const MAX_FILE_BYTES = 500 * 1024;
 const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 
 const DISPLAY_NAME_OVERRIDES: Readonly<Record<string, string>> = {
-  "improve-agents-md": "Improve AGENTS.md",
-  qa: "QA",
-  "tackle-gh-comments": "Tackle GH Comments",
-  "tdd-planning": "TDD Planning",
-  "v-implementing": "V-Implementing",
-  "v-planning": "V-Planning",
-  "wts-expert": "WTS Expert",
+  "babysit-pr": "Babysit PR",
 };
 
 const SKILL_TAGS: Record<string, [string, string, string]> = {
   "ask-user": ["workflow", "user-input", "questions"],
+  "babysit-pr": ["github", "code-review", "pull-requests"],
   brainstorming: ["ideation", "discovery", "planning"],
   "code-reviewing": ["code-review", "quality", "verification"],
   "delegate-work": ["delegation", "agents", "orchestration"],
-  "design-docs": ["documentation", "architecture", "design"],
   "engineering-standards": ["engineering", "standards", "code-quality"],
+  handoff: ["handoff", "sessions", "context"],
   implementing: ["implementation", "planning", "workflow"],
-  "improve-agents-md": ["agent-instructions", "documentation", "configuration"],
   learning: ["learning", "knowledge", "memory"],
   "one-shot": ["implementation", "workflow", "planning"],
   "phase-running": ["implementation", "phases", "agents"],
   planning: ["planning", "implementation", "workflow"],
-  qa: ["qa", "testing", "evidence"],
-  questioning: ["research", "questions", "analysis"],
   researching: ["research", "codebase", "documentation"],
   reviewing: ["review", "documents", "quality"],
-  "script-builder": ["scripts", "automation", "validation"],
-  "step-running": ["implementation", "dag", "agents"],
-  "tackle-gh-comments": ["github", "code-review", "pull-requests"],
-  "tdd-planning": ["tdd", "planning", "testing"],
-  "v-implementing": ["implementation", "dag", "agents"],
-  "v-planning": ["planning", "dag", "parallel"],
-  verifying: ["verification", "planning", "quality"],
-  "wts-expert": ["git", "worktrees", "wts"],
+  spike: ["experiments", "prototyping", "worktrees"],
 };
 
-export type VendoredSkillConfig = AgentAssetConfig & {
+type VendoredSkillConfig = AgentAssetConfig & {
   systemDefault: true;
   userInvocable?: false;
 };
 
-export type PathRewrite = { skill: string; line: number; from: string; to: string };
+/** `path` is set only for a bundled file; absent means the skill body. */
+type PathRewrite = { skill: string; path?: string; line: number; from: string; to: string };
 type ExecutableBitDowngrade = { skill: string; path: string };
 
 export type Manifest = {
@@ -90,6 +83,7 @@ export type Manifest = {
   files: Record<string, string>;
   transforms: {
     hooksDropped: string[];
+    argumentHintsDropped?: string[];
     userInvocableFalse: string[];
     pathRewrites: PathRewrite[];
     executableBitsDowngraded: ExecutableBitDowngrade[];
@@ -390,7 +384,7 @@ export function assertSingleLineDescription(skill: string, description: string):
   }
 }
 
-export function parseSkillMd(
+function parseSkillMd(
   skill: string,
   source: string,
 ): {
@@ -398,6 +392,7 @@ export function parseSkillMd(
   description: string;
   body: string;
   hooksDropped: boolean;
+  argumentHintDropped: boolean;
   userInvocableFalse: boolean;
 } {
   const normalized = source.replace(/\r\n/g, "\n");
@@ -449,6 +444,7 @@ export function parseSkillMd(
     description,
     body: `${normalized.slice(end + 5).trim()}\n`,
     hooksDropped: values.has("hooks"),
+    argumentHintDropped: values.has("argument-hint"),
     userInvocableFalse: userInvocable === "false",
   };
 }
@@ -464,6 +460,7 @@ type ExactRewriteRule = { from: string; to: string; expectedCount: number };
  * Command rewrites that cannot safely use a body-relative bundled-file path.
  * The occurrence guard covers every mention of the helper, including prose, so
  * a new upstream invocation cannot bypass the exact command rules unnoticed.
+ * Keys are a skill name (its SKILL.md body) or `<skill>/<bundled path>`.
  */
 const PER_SKILL_REWRITE_RULES: Readonly<
   Record<
@@ -472,26 +469,32 @@ const PER_SKILL_REWRITE_RULES: Readonly<
   >
 > = {
   "delegate-work": {
-    occurrenceGuard: { needle: "codex-exec.sh", expectedCount: 5 },
+    occurrenceGuard: { needle: "codex-exec.sh", expectedCount: 6 },
     rules: [
       {
-        from: `\`\${CLAUDE_PLUGIN_ROOT}/skills/delegate-work/scripts/codex-exec.sh\``,
-        to: "`bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh`",
-        expectedCount: 1,
-      },
-      {
-        from: "| codex-exec.sh -m",
-        to: "| bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh -m",
+        // A quoted `~` would not expand, and the downgraded helper needs its interpreter.
+        from: `"\${CLAUDE_PLUGIN_ROOT}/skills/delegate-work/scripts/codex-exec.sh"`,
+        to: "bash ~/.claude/skills/delegate-work/scripts/codex-exec.sh",
         expectedCount: 1,
       },
     ],
   },
-  "tackle-gh-comments": {
+  "babysit-pr": {
+    occurrenceGuard: { needle: "pr-state.ts", expectedCount: 1 },
+    rules: [
+      {
+        from: `STATE="\${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/pr-state.ts"`,
+        to: "STATE=~/.claude/skills/babysit-pr/scripts/pr-state.ts",
+        expectedCount: 1,
+      },
+    ],
+  },
+  "babysit-pr/review-sweep.md": {
     occurrenceGuard: { needle: "gh-pr-comments.ts", expectedCount: 2 },
     rules: [
       {
-        from: `SKILL="\${CLAUDE_PLUGIN_ROOT}/skills/tackle-gh-comments/scripts/gh-pr-comments.ts"`,
-        to: "SKILL=~/.claude/skills/tackle-gh-comments/scripts/gh-pr-comments.ts",
+        from: `COMMENTS="\${CLAUDE_PLUGIN_ROOT}/skills/babysit-pr/scripts/gh-pr-comments.ts"`,
+        to: "COMMENTS=~/.claude/skills/babysit-pr/scripts/gh-pr-comments.ts",
         expectedCount: 1,
       },
     ],
@@ -513,6 +516,7 @@ function occurrenceCount(value: string, needle: string): number {
 
 function recordExactRewrite(
   skill: string,
+  path: string | undefined,
   body: string,
   rule: ExactRewriteRule,
   rewrites: PathRewrite[],
@@ -520,7 +524,7 @@ function recordExactRewrite(
   const count = occurrenceCount(body, rule.from);
   if (count !== rule.expectedCount) {
     fail(
-      `${skill}: expected ${rule.expectedCount} occurrence(s) of ${JSON.stringify(rule.from)}, found ${count}.`,
+      `${path ? `${skill}/${path}` : skill}: expected ${rule.expectedCount} occurrence(s) of ${JSON.stringify(rule.from)}, found ${count}.`,
     );
   }
 
@@ -529,6 +533,7 @@ function recordExactRewrite(
   while (start !== -1) {
     rewrites.push({
       skill,
+      ...(path ? { path } : {}),
       line: rewritten.slice(0, start).split("\n").length,
       from: rule.from,
       to: rule.to,
@@ -574,29 +579,38 @@ function rewritePrefixReferences(
   return rewritten;
 }
 
-export function rewriteSkillReferences(
+function applyExactRewrites(
   skill: string,
+  path: string | undefined,
   body: string,
   rewrites: PathRewrite[],
 ): string {
+  const key = path ? `${skill}/${path}` : skill;
+  const perKey = PER_SKILL_REWRITE_RULES[key];
+  if (!perKey) return body;
+  const actual = occurrenceCount(body, perKey.occurrenceGuard.needle);
+  if (actual !== perKey.occurrenceGuard.expectedCount) {
+    fail(
+      `${key}: expected ${perKey.occurrenceGuard.expectedCount} total occurrence(s) of ` +
+        `${JSON.stringify(perKey.occurrenceGuard.needle)}, found ${actual}; review every command context.`,
+    );
+  }
   let rewritten = body;
-  const perSkill = PER_SKILL_REWRITE_RULES[skill];
-  if (perSkill) {
-    const actual = occurrenceCount(rewritten, perSkill.occurrenceGuard.needle);
-    if (actual !== perSkill.occurrenceGuard.expectedCount) {
-      fail(
-        `${skill}: expected ${perSkill.occurrenceGuard.expectedCount} total occurrence(s) of ` +
-          `${JSON.stringify(perSkill.occurrenceGuard.needle)}, found ${actual}; review every command context.`,
-      );
-    }
-    for (const rule of perSkill.rules) {
-      rewritten = recordExactRewrite(skill, rewritten, rule, rewrites);
-    }
+  for (const rule of perKey.rules) {
+    rewritten = recordExactRewrite(skill, path, rewritten, rule, rewrites);
   }
+  return rewritten;
+}
 
-  for (const prefix of [`cc-plugin/base/skills/${skill}/`, `cc-plugin/wts/skills/${skill}/`]) {
-    rewritten = rewritePrefixReferences(skill, rewritten, prefix, "", rewrites);
-  }
+function rewriteSkillReferences(skill: string, body: string, rewrites: PathRewrite[]): string {
+  let rewritten = applyExactRewrites(skill, undefined, body, rewrites);
+  rewritten = rewritePrefixReferences(
+    skill,
+    rewritten,
+    `cc-plugin/base/skills/${skill}/`,
+    "",
+    rewrites,
+  );
   rewritten = rewritePrefixReferences(
     skill,
     rewritten,
@@ -622,13 +636,29 @@ function assertNoRepoAbsoluteReferences(skill: string, body: string): void {
   }
 }
 
-export function rewriteBundledFileComments(skill: string, path: string, content: string): string {
+/**
+ * Bundled files get only the exact per-file rules, then the same residual guard
+ * as the body: a new upstream plugin-root path fails the sync instead of
+ * shipping a reference that cannot resolve in a swarm workspace.
+ */
+function rewriteBundledFileReferences(
+  skill: string,
+  path: string,
+  content: string,
+  rewrites: PathRewrite[],
+): string {
+  const rewritten = applyExactRewrites(skill, path, content, rewrites);
+  assertNoRepoAbsoluteReferences(`${skill}/${path}`, rewritten);
+  return rewritten;
+}
+
+function rewriteBundledFileComments(skill: string, path: string, content: string): string {
   if (skill !== "delegate-work" || path !== "scripts/codex-exec.sh") return content;
 
   // Clarify the actual default without changing the helper's executable lines.
   // Guard the exact upstream comment so a future re-pin requires review if it drifts.
   const before =
-    "#   CODEX_SANDBOX default: workspace-write      read-only | workspace-write | danger-full-access";
+    "#   CODEX_SANDBOX default: workspace-write   read-only | workspace-write | danger-full-access";
   const after = "#   CODEX_SANDBOX default: workspace-write (passed to codex's -s option)";
   const lines = content.split("\n");
   if (lines.filter((line) => line === before).length !== 1) {
@@ -646,13 +676,13 @@ function decodeText(skill: string, path: string, bytes: Uint8Array): string {
   }
 }
 
-export function assertBundledFileCount(skill: string, count: number): void {
+function assertBundledFileCount(skill: string, count: number): void {
   if (count > MAX_FILE_COUNT) {
     fail(`${skill}: ${count} bundled files exceeds limit ${MAX_FILE_COUNT}.`);
   }
 }
 
-export function validateBundledFileBytes(
+function validateBundledFileBytes(
   skill: string,
   path: string,
   mode: string,
@@ -676,7 +706,7 @@ export function validateBundledFileBytes(
   };
 }
 
-export function assertSkillRoundTrip(config: VendoredSkillConfig, body: string): void {
+function assertSkillRoundTrip(config: VendoredSkillConfig, body: string): void {
   const rendered = buildSkillContent(config, body);
   const roundTrip = parseSkillContent(rendered);
   if (
@@ -701,11 +731,7 @@ async function readManifest(): Promise<{ manifest: Manifest; source: string } | 
   }
 }
 
-export function validateManifest(
-  manifest: Manifest,
-  source: string,
-  requireCanonicalJson = true,
-): void {
+function validateManifest(manifest: Manifest, source: string, requireCanonicalJson = true): void {
   if (
     manifest.version !== 1 ||
     typeof manifest.source !== "string" ||
@@ -856,7 +882,6 @@ function buildOutputs(
   const skills = baseEntries
     .filter((entry) => entry.type === "tree" && !EXCLUDED_SKILLS.includes(entry.path))
     .map((entry) => entry.path);
-  skills.push("wts-expert");
   skills.sort();
 
   const previousSkills = new Set(previousManifest?.skills ?? []);
@@ -870,14 +895,14 @@ function buildOutputs(
 
   const outputs: OutputFile[] = [];
   const hooksDropped: string[] = [];
+  const argumentHintsDropped: string[] = [];
   const userInvocableFalse: string[] = [];
   const pathRewrites: PathRewrite[] = [];
   const executableBitsDowngraded: ExecutableBitDowngrade[] = [];
   const bundledCommentRewrites: { skill: string; path: string }[] = [];
 
   for (const skill of skills) {
-    const sourceRoot =
-      skill === "wts-expert" ? "cc-plugin/wts/skills/wts-expert" : `cc-plugin/base/skills/${skill}`;
+    const sourceRoot = `cc-plugin/base/skills/${skill}`;
     const entries = parseTree(gitText(repo, ["ls-tree", "-rz", commit, "--", sourceRoot]));
     const skillMd = entries.find((entry) => entry.path === `${sourceRoot}/SKILL.md`);
     if (!skillMd || skillMd.type !== "blob" || skillMd.mode !== "100644") {
@@ -891,6 +916,7 @@ function buildOutputs(
     const content = rewriteSkillReferences(skill, parsed.body, pathRewrites);
     assertNoRepoAbsoluteReferences(skill, content);
     if (parsed.hooksDropped) hooksDropped.push(skill);
+    if (parsed.argumentHintDropped) argumentHintsDropped.push(skill);
     if (parsed.userInvocableFalse) userInvocableFalse.push(skill);
 
     const displayName = titleCase(skill);
@@ -935,8 +961,13 @@ function buildOutputs(
       if (validated.executableBitDowngraded) {
         executableBitsDowngraded.push({ skill, path: bundledPath });
       }
-      const bundledContent = rewriteBundledFileComments(skill, bundledPath, validated.content);
-      if (bundledContent !== validated.content) {
+      const bundledContent = rewriteBundledFileReferences(
+        skill,
+        bundledPath,
+        rewriteBundledFileComments(skill, bundledPath, validated.content),
+        pathRewrites,
+      );
+      if (rewriteBundledFileComments(skill, bundledPath, validated.content) !== validated.content) {
         bundledCommentRewrites.push({ skill, path: bundledPath });
       }
       outputs.push({
@@ -950,6 +981,8 @@ function buildOutputs(
   pathRewrites.sort((a, b) => {
     const skillOrder = compareCodeUnits(a.skill, b.skill);
     if (skillOrder !== 0) return skillOrder;
+    const pathOrder = compareCodeUnits(a.path ?? "", b.path ?? "");
+    if (pathOrder !== 0) return pathOrder;
     if (a.line !== b.line) return a.line - b.line;
     return compareCodeUnits(a.from, b.from);
   });
@@ -964,6 +997,7 @@ function buildOutputs(
     skills,
     transforms: {
       hooksDropped: hooksDropped.sort(),
+      argumentHintsDropped: argumentHintsDropped.sort(),
       userInvocableFalse: userInvocableFalse.sort(),
       pathRewrites,
       executableBitsDowngraded,
@@ -1037,6 +1071,9 @@ async function sync(repoArg: string, ref: string): Promise<void> {
     );
     console.log(
       `[sync-ai-toolbox-skills] hooks dropped: ${transforms.hooksDropped.join(", ") || "none"}.`,
+    );
+    console.log(
+      `[sync-ai-toolbox-skills] argument-hint dropped: ${transforms.argumentHintsDropped?.join(", ") || "none"}.`,
     );
     console.log(
       `[sync-ai-toolbox-skills] user-invocable false: ${transforms.userInvocableFalse.join(", ") || "none"}.`,

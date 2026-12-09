@@ -9,6 +9,7 @@ import {
   parseBody,
   RequestBodyParseError,
   RequestBodyTooLargeError,
+  writeJsonBody,
 } from "./utils";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -77,6 +78,8 @@ export interface RouteDef<
    */
   headers?: z.ZodObject;
   body?: TBody;
+  /** When true, emit `requestBody.required: true` in the OpenAPI spec. */
+  bodyRequired?: boolean;
   /** Maximum JSON request body size in bytes. */
   maxBodyBytes?: number;
   responses: TResponses;
@@ -420,8 +423,7 @@ export function route<
           }
         }
       }
-      res.writeHead(code, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(data));
+      writeJsonBody(res, code, JSON.stringify(data));
     },
 
     match(method, pathSegments) {

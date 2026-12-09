@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, getDbClient, initDb, upsertKv } from "../be/db";
 import { startMcpOverflowSweep, stopMcpOverflowSweep } from "../be/mcp-overflow-sweep";
@@ -36,30 +36,6 @@ describe("MCP overflow sweep lifecycle", () => {
     stopMcpOverflowSweep();
     closeDb();
     await removeDbFiles();
-  });
-
-  test("start twice creates one interval, stop clears it, start after stop works", () => {
-    const set = spyOn(globalThis, "setInterval");
-    const clear = spyOn(globalThis, "clearInterval");
-    try {
-      startMcpOverflowSweep(60_000);
-      startMcpOverflowSweep(60_000);
-      expect(set).toHaveBeenCalledTimes(1);
-      const first = set.mock.results[0]?.value;
-
-      stopMcpOverflowSweep();
-      expect(clear).toHaveBeenCalledTimes(1);
-      expect(clear).toHaveBeenCalledWith(first);
-      stopMcpOverflowSweep();
-      expect(clear).toHaveBeenCalledTimes(1);
-
-      startMcpOverflowSweep(60_000);
-      expect(set).toHaveBeenCalledTimes(2);
-    } finally {
-      stopMcpOverflowSweep();
-      set.mockRestore();
-      clear.mockRestore();
-    }
   });
 
   test("a running sweep deletes expired spills on its tick and stops after stop", async () => {

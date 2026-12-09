@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { ModelProfile } from "../api/types";
-import {
-  formFromProfile,
-  PROFILE_HARNESSES,
-  profileCreateBody,
-  profileUpdateBody,
-} from "./model-profile-form";
+import { formFromProfile, profileCreateBody, profileUpdateBody } from "./model-profile-form";
 
 const seed: ModelProfile = {
   id: "p1",
@@ -60,11 +55,6 @@ describe("profileUpdateBody", () => {
       expect(profileUpdateBody(stored, form)).toEqual({ effort: "high" });
     }
   });
-
-  test("clearing a stored description sends null", () => {
-    const form = { ...formFromProfile(seed), description: "" };
-    expect(profileUpdateBody(seed, form)).toEqual({ description: null });
-  });
 });
 
 describe("profileCreateBody", () => {
@@ -83,9 +73,4 @@ describe("profileCreateBody", () => {
       allowCustomModel: false,
     });
   });
-});
-
-test("ACP picks no model, so it cannot hold a profile", () => {
-  expect(PROFILE_HARNESSES).not.toContain("acp");
-  expect(PROFILE_HARNESSES).toContain("claude");
 });

@@ -321,6 +321,14 @@ export function buildModelsDevSeedRows(cache: ModelsDevCache): PricingSeedRow[] 
     add(id, projectCostBlock("grok", id, model.cost, { anthropicBilled: false }));
   }
 
+  // ---- Antigravity CLI (Google Gemini + Antigravity-hosted Claude models) --
+  for (const vendor of ["google", "anthropic"] as const) {
+    for (const [id, model] of Object.entries(cache[vendor]?.models ?? {})) {
+      if (!model?.cost) continue;
+      add(id, projectCostBlock("antigravity", id, model.cost, { anthropicBilled: false }));
+    }
+  }
+
   // ---- DeepSeek direct API (dsh with DEEPSEEK_API_KEY, bare ids) ---------
   const deepseek = cache.deepseek?.models ?? {};
   for (const [id, model] of Object.entries(deepseek)) {

@@ -32,7 +32,7 @@ const trimSlash = (path: string) => path.replace(/^\/+/, "");
  */
 function useFileSession(groupKey: string, file: DrivePath) {
   const { userId } = useCurrentUser();
-  // One-off lookups: they skip the app-wide 10 s poll.
+  // One-off lookups: they skip the session list poll.
   const recent = useQuery({
     ...sessionsQueryOptions(userId ?? null, {
       scope: "tree",

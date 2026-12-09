@@ -46,6 +46,7 @@ export type ModelSource =
   | "fallback:cli-unsupported:model"
   | "profile:task"
   | "profile:agent-default"
+  | "profile:group"
   | "profile:tier-alias";
 /**
  * One row of `GET /api/model-profiles`: a named harness, model and effort.
@@ -582,6 +583,8 @@ export interface AgentTask {
   modelAlias?: string;
   /** Model profile the creator asked for. */
   profile?: string;
+  /** Model group the creator asked for, resolved per agent at claim. */
+  modelGroup?: string;
   /** Model profile the server applied at claim (the ask, the agent default, or a tier alias). */
   resolvedProfile?: string;
   /** Provider-error fallback hops the work took, oldest first. */
@@ -653,6 +656,7 @@ export const PROVIDER_NAMES = [
   "cursor",
   "grok",
   "fx",
+  "antigravity",
 ] as const;
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
 export function isProviderName(value: string | null | undefined): value is ProviderName {
@@ -1849,10 +1853,17 @@ export interface ScheduledTask {
   enabled: boolean;
   lastRunAt?: string;
   nextRunAt?: string;
+  consecutiveErrors?: number;
+  lastErrorAt?: string;
+  lastErrorMessage?: string;
   createdByAgentId?: string;
   timezone: string;
   model?: string;
   modelTier?: ModelTier;
+  /** Model profile name; exclusive with `model`, `modelTier` and `modelGroup`. */
+  profile?: string | null;
+  /** Model group name; exclusive with `model`, `modelTier` and `profile`. */
+  modelGroup?: string | null;
   scheduleType?: "recurring" | "one_time";
   targetType?: ScheduledTaskTargetType;
   workflowId?: string;
@@ -2059,6 +2070,8 @@ export interface WorkflowRun {
   finishedAt?: string;
   /** The `sub-workflow` step that started this run. Unset on a top-level run. */
   parentStepId?: string;
+  /** The schedule that triggered this run. */
+  scheduleId?: string;
 }
 
 /** The run and `sub-workflow` step that started a child run. */
@@ -2191,6 +2204,11 @@ export interface ScriptRun {
   objectScriptId?: string;
   objectId?: string;
   objectMethod?: string;
+  /** Set on a workflow swarm-script step's row: its run and step (output stays on the step). */
+  workflowRunId?: string;
+  sourceStepId?: string;
+  /** Set when this script run was triggered by a schedule. */
+  scheduleId?: string;
 }
 
 export type ScriptRunListItem = Omit<ScriptRun, "source" | "args" | "output">;
@@ -2996,9 +3014,13 @@ export interface ApprovalQuestion {
   required?: boolean;
   placeholder?: string;
   multiline?: boolean;
+  /** Text questions: the input's native `maxLength`. UI-only, the server schema has no such field. */
+  maxLength?: number;
   options?: Array<{ value: string; label: string; description?: string }>;
   minSelections?: number;
   maxSelections?: number;
+  /** Select questions: also offer "Other" with a free-text answer, stored as the typed string. */
+  allowOther?: boolean;
   defaultValue?: boolean;
   config?: ApprovalConfigSettings;
 }
@@ -4443,6 +4465,8 @@ export interface AppPageDef {
   description?: string;
   /** Sidebar layout: element key rendered in the sticky header's actions slot. */
   headerActions?: string;
+  /** Sidebar layout: element key pinned to the bottom of the sidebar (desktop). */
+  sidebarFooter?: string;
   /** Sidebar layout: `false` leaves the page out of the sidebar. */
   nav?: boolean;
   /** Page-local state: initial values, read and written at `/local/<name>`. */
@@ -4573,6 +4597,7 @@ export type AppRow = Record<string, unknown> & {
 export type OnboardingStepId =
   | "connect"
   | "name"
+  | "source"
   | "ai"
   | "agents"
   | "memory"
@@ -4704,6 +4729,7 @@ export type OnboardingAction =
   | { action: "view"; step: OnboardingStepId }
   | { action: "complete"; step: "connect"; method: "api_key" }
   | { action: "complete"; step: "name"; method: "custom_name" | "default_name" }
+  | { action: "complete"; step: "source"; method: AcquisitionSource }
   | { action: "complete"; step: "ai"; method: OnboardingAiMethod }
   | { action: "complete"; step: "agents"; method: OnboardingAgentsMethod }
   | { action: "complete"; step: "integrations"; method: OnboardingIntegrationMethod }
@@ -4822,6 +4848,38 @@ export interface CodexAccount {
 export interface CodexAccountsResponse {
   /** Sorted by slot. */
   accounts: CodexAccount[];
+}
+
+// ─── Antigravity Google OAuth (`/api/antigravity-oauth/*`) ──────────────────
+
+export interface AntigravityAuthStartResponse {
+  flowId: string;
+  authorizationUrl: string;
+  expiresAt: string;
+  mode: "cli" | "direct";
+}
+
+export interface AntigravityAuthCompleteResponse {
+  status: "complete" | "failed" | "expired";
+  slot?: number;
+  email?: string | null;
+  error?: string;
+}
+
+export type AntigravityAccountStatus = "ok" | "needs_login" | "unchecked";
+
+export interface AntigravityAccount {
+  slot: number;
+  configKey: string;
+  suffix: string | null;
+  email: string | null;
+  authMethod: "consumer" | "enterprise" | null;
+  tier: string | null;
+  status: AntigravityAccountStatus;
+}
+
+export interface AntigravityAccountsResponse {
+  accounts: AntigravityAccount[];
 }
 
 // ─── Fleet benchmark (`GET /api/fleet-benchmark`) ───────────────────────────

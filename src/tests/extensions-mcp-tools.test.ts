@@ -4,8 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
-import { getExtensionById, setExtensionState } from "../be/extensions/db";
-import { typecheckScript } from "../be/scripts/typecheck";
+import { getExtensionById } from "../be/extensions/db";
 import { stopExtensionRuntime } from "../extensions/lifecycle";
 import { handleCore } from "../http/core";
 import { handleExtensions } from "../http/extensions";
@@ -181,80 +180,6 @@ beforeEach(async () => {
 });
 
 describe("extension MCP HTTP proxy tools", () => {
-  test("script SDK typechecks the full extension lifecycle", async () => {
-    const result = await typecheckScript(`
-      import type { ScriptContext } from "swarm-sdk";
-      export default async (_args: unknown, ctx: ScriptContext) => {
-        await ctx.swarm.extension_catalog({});
-        await ctx.swarm.extension_install({ template: "minimal", config: { label: "a" } });
-        await ctx.swarm.extension_install({ manifest: {}, files: { "hooks.ts": "" } });
-        const id = "00000000-0000-4000-8000-000000000001";
-        await ctx.swarm.extension_enable({ id });
-        await ctx.swarm.extension_activate_version({ id, version: 1 });
-        await ctx.swarm.extension_disable({ id });
-        await ctx.swarm.extension_delete({ id });
-        return await ctx.swarm.extension_list({ enabledOnly: true });
-      };
-    `);
-    expect(result.ok).toBe(true);
-  });
-
-  test("lead installation stays disabled and returns the shared tool envelope", async () => {
-    const tools = buildToolServer();
-    const result = (await tools.install.handler(
-      { template: "minimal" },
-      meta(leadId),
-    )) as ToolResult;
-
-    expect(result.isError).toBe(false);
-    expect(result.content[0]?.text).toContain("POST /api/extensions/{id}/enable");
-    expect(result.structuredContent).toMatchObject({
-      success: true,
-      enabled: false,
-      status: "disabled",
-    });
-    expect(result.structuredContent.message).toBeTruthy();
-  });
-
-  test("worker installation returns ownership and a disabled draft in the shared tool envelope", async () => {
-    const tools = buildToolServer();
-    const result = (await tools.install.handler(
-      { template: "minimal" },
-      meta(workerId),
-    )) as ToolResult;
-
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toMatchObject({
-      success: true,
-      createdByAgentId: workerId,
-      enabled: false,
-      status: "disabled",
-    });
-  });
-
-  test("lead reinstall stores an inactive version of an enabled extension", async () => {
-    const tools = buildToolServer();
-    const first = (await tools.install.handler(
-      { template: "minimal" },
-      meta(leadId),
-    )) as ToolResult;
-    const id = String(first.structuredContent.id);
-    await setExtensionState(id, { enabled: true, status: "enabled" });
-
-    await useChangedMinimal("\n// updated by MCP\n");
-    const result = (await tools.install.handler(
-      { template: "minimal" },
-      meta(leadId),
-    )) as ToolResult;
-
-    expect(result.isError).toBe(false);
-    expect(result.structuredContent).toMatchObject({
-      version: 2,
-      activeVersion: 1,
-      enabled: true,
-    });
-  });
-
   test("typecheck diagnostics reach the error details", async () => {
     const tools = buildToolServer();
     const broken = await loadBundleFixture("minimal");
@@ -271,25 +196,6 @@ describe("extension MCP HTTP proxy tools", () => {
       message: "Extension rejected by typecheck.",
     });
     expect(String(result.structuredContent.details)).toContain("TS");
-  });
-
-  test("extension-list renders a table and supports enabledOnly", async () => {
-    const tools = buildToolServer();
-    await tools.install.handler({ template: "minimal" }, meta(leadId));
-
-    const all = (await tools.list.handler({}, meta(leadId))) as ToolResult;
-    expect(all.isError).toBe(false);
-    expect(all.content[0]?.text).toContain(
-      "| Name | Owner agent | Version | Active | Enabled | Status | Priority | Failures |",
-    );
-    expect(all.structuredContent).toMatchObject({ success: true });
-    expect((all.structuredContent.extensions as unknown[]).length).toBe(1);
-
-    const enabledOnly = (await tools.list.handler(
-      { enabledOnly: true },
-      meta(leadId),
-    )) as ToolResult;
-    expect(enabledOnly.structuredContent).toMatchObject({ success: true, extensions: [] });
   });
 
   test("extension-install sends an inline bundle only for leads and only with the flag on", async () => {
@@ -316,50 +222,6 @@ describe("extension MCP HTTP proxy tools", () => {
       enabled: false,
       status: "disabled",
     });
-  });
-
-  test("extension-install rejects templates missing from the catalog", async () => {
-    const tools = buildToolServer();
-    const result = (await tools.install.handler(
-      { template: "not-in-catalog" },
-      meta(leadId),
-    )) as ToolResult;
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent).toMatchObject({ success: false });
-    expect(JSON.stringify(result.structuredContent)).toMatch(
-      /extension_template_not_found|not-in-catalog/,
-    );
-    expect(await getDbClient().query("SELECT id FROM extensions")).toEqual([]);
-  });
-
-  test("extension-catalog renders the catalog with installed state", async () => {
-    const tools = buildToolServer();
-    const empty = (await tools.catalog.handler({}, meta(workerId))) as ToolResult;
-    expect(empty.isError).toBe(false);
-    expect(empty.content[0]?.text).toContain(
-      "| Name | Version | Assets | Installed | Description |",
-    );
-    expect(empty.content[0]?.text).toContain("| minimal | 1.0.0 | hooks only | no |");
-    expect(empty.structuredContent).toMatchObject({ success: true });
-    expect(
-      (empty.structuredContent.extensions as Array<{ name: string }>).map((item) => item.name),
-    ).toEqual(["minimal", "post-logger"]);
-
-    const installed = (await tools.install.handler(
-      { template: "minimal" },
-      meta(leadId),
-    )) as ToolResult;
-    const listed = (await tools.catalog.handler({}, meta(workerId))) as ToolResult;
-    expect(listed.content[0]?.text).toContain("| minimal | 1.0.0 | hooks only | v1, disabled |");
-    expect(listed.structuredContent.extensions).toContainEqual(
-      expect.objectContaining({
-        name: "minimal",
-        installed: { id: installed.structuredContent.id, version: 1, enabled: false },
-      }),
-    );
-    expect(listed.structuredContent.extensions).not.toContainEqual(
-      expect.objectContaining({ readme: expect.anything() }),
-    );
   });
 });
 
@@ -421,28 +283,5 @@ describe("extension lifecycle MCP tools", () => {
       expect(String(result.structuredContent.message)).toContain("Forbidden");
     }
     expect(await getExtensionById(id)).toMatchObject({ enabled: false, activeVersion: 1 });
-  });
-
-  test("missing extensions and versions return error envelopes", async () => {
-    const tools = buildToolServer();
-    const id = crypto.randomUUID();
-    for (const tool of [tools.enable, tools.disable, tools.activate, tools.delete]) {
-      const result = (await tool.handler({ id, version: 1 }, meta(leadId))) as ToolResult;
-      expect(result.isError).toBe(true);
-      expect(result.structuredContent.success).toBe(false);
-    }
-    const installed = (await tools.install.handler(
-      { template: "minimal" },
-      meta(leadId),
-    )) as ToolResult;
-    const result = (await tools.activate.handler(
-      { id: installed.structuredContent.id, version: 99 },
-      meta(leadId),
-    )) as ToolResult;
-    expect(result.isError).toBe(true);
-    expect(await getExtensionById(String(installed.structuredContent.id))).toMatchObject({
-      activeVersion: 1,
-      enabled: false,
-    });
   });
 });

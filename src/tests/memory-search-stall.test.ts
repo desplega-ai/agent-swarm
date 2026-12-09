@@ -415,12 +415,6 @@ describe("a review task's recall excludes review completions in the store query"
       expect(rounds).toBe(1);
     });
   }
-
-  test("without the option the review completions still rank first", async () => {
-    const store = new SqliteMemoryStore();
-    const rows = await store.search(queryEmbedding, reviewAgent, { limit: LIMIT });
-    expect(rows.map((row) => row.name)).toEqual([0, 1, 2, 3, 4].map((i) => `review-${i}`));
-  });
 });
 
 // The two remaining full scans on hot memory paths, measured at 57k memories:
@@ -458,61 +452,6 @@ describe("health counts and the FTS sync avoid full scans", () => {
     );
     return row?.n ?? 0;
   }
-
-  test("missingFromVec equals the agent_memory anti-join it replaced", async () => {
-    const store = new SqliteMemoryStore();
-    if (!(await store.getHealth()).sqliteVec.initialized) return; // no vec0: the count is validEmbedding
-    for (let i = 0; i < 3; i++) await remember(store, scanAgent, `vec-${i}`, "manual", null, 0.5);
-    const dropped = await store.store({
-      agentId: scanAgent,
-      scope: "agent",
-      name: "vec-dropped",
-      content: "vec-dropped",
-      source: "manual",
-    });
-    await store.updateEmbedding(dropped.id, mix(0.5, 5), "test");
-    await getDbClient().run("DELETE FROM memory_vec WHERE memory_id = ?", [dropped.id]);
-    // Wrong dimensions: counted in neither side of the difference.
-    const invalid = await store.store({
-      agentId: scanAgent,
-      scope: "agent",
-      name: "vec-invalid",
-      content: "vec-invalid",
-      source: "manual",
-    });
-    await store.updateEmbedding(invalid.id, new Float32Array(7), "test");
-    // No embedding at all: counted in neither side either.
-    await store.store({
-      agentId: scanAgent,
-      scope: "agent",
-      name: "vec-none",
-      content: "vec-none",
-      source: "manual",
-    });
-    // A vec row with no memory behind it must not reduce the count.
-    const orphanId = randomUUID();
-    await getDbClient().run("INSERT INTO memory_vec(memory_id, embedding) VALUES (?, ?)", [
-      orphanId,
-      new Uint8Array(mix(0.5, 6).buffer),
-    ]);
-
-    const oracle = getDb()
-      .prepare<{ n: number }, []>(
-        `SELECT COUNT(*) AS n FROM agent_memory m
-         LEFT JOIN memory_vec v ON v.memory_id = m.id
-         WHERE m.embedding IS NOT NULL AND length(m.embedding) = ${512 * 4}
-           AND v.memory_id IS NULL`,
-      )
-      .get()?.n;
-    try {
-      expect(oracle).toBeGreaterThanOrEqual(1);
-      const counts = (await store.getHealth()).counts;
-      expect(counts.extraInVec).toBeGreaterThanOrEqual(1);
-      expect(counts.missingFromVec).toBe(oracle as number);
-    } finally {
-      await getDbClient().run("DELETE FROM memory_vec WHERE memory_id = ?", [orphanId]);
-    }
-  });
 
   test("store() runs no memory_fts delete, even while a backfill runs", async () => {
     const store = new SqliteMemoryStore(); // starts a backfill

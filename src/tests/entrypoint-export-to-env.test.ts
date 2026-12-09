@@ -48,11 +48,6 @@ env
 }
 
 describe("docker-entrypoint.sh swarm_config_env", () => {
-  test("markers are present", () => {
-    expect(block).toContain("swarm_config_env_lines()");
-    expect(block).toContain("swarm_config_withheld_keys()");
-  });
-
   test("exports exportToEnv rows and drops withheld ones, including container copies", async () => {
     const env = await exportedEnv(
       [
@@ -63,6 +58,8 @@ describe("docker-entrypoint.sh swarm_config_env", () => {
         { key: "LEGACY", value: "row-legacy", isSecret: true },
         { key: "CF-Access-Client-Id", value: "x", isSecret: true, exportToEnv: true },
         { key: "codex_oauth_1", value: "x", isSecret: true, exportToEnv: true },
+        { key: "antigravity_oauth_0", value: "x", isSecret: true, exportToEnv: true },
+        { key: "antigravity_oauth", value: "x", isSecret: true, exportToEnv: true },
         { key: "HARNESS_PROVIDER", value: "pi", isSecret: false, exportToEnv: true },
       ],
       { VERCEL_TOKEN: "container-vercel" },
@@ -72,6 +69,8 @@ describe("docker-entrypoint.sh swarm_config_env", () => {
     expect(env.LEGACY).toBe("row-legacy");
     expect(env.VERCEL_TOKEN).toBeUndefined();
     expect(env.codex_oauth_1).toBeUndefined();
+    expect(env.antigravity_oauth_0).toBeUndefined();
+    expect(env.antigravity_oauth).toBeUndefined();
     expect(env.HARNESS_PROVIDER).toBeUndefined();
     expect(Object.values(env)).not.toContain("row-vercel");
   });

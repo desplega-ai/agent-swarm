@@ -29,7 +29,13 @@ import {
 import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
 import { telemetry } from "../telemetry";
-import type { Workflow, WorkflowDefinition, WorkflowNode, WorkflowRunStep } from "../types";
+import type {
+  ScriptRunCapture,
+  Workflow,
+  WorkflowDefinition,
+  WorkflowNode,
+  WorkflowRunStep,
+} from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   adoptStoredContext,
@@ -61,6 +67,7 @@ import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { decideWorkflowRunPrincipal } from "./run-principal";
+import { recordSettledScriptStep } from "./script-step-runs";
 import {
   hasOwedSuccessors,
   holdSuccessorRouting,
@@ -96,9 +103,10 @@ export interface WorkflowExecutionOptions {
    * Runs inside the transaction that commits a top-level run (or reuses the
    * day's setup-failure run), after the run row is written. A throw rolls the
    * run back and nothing else happens: no walk, no alert, no telemetry. The
-   * HTTP trigger records its `Idempotency-Key` here.
+   * HTTP trigger records its `Idempotency-Key` here. `admitted` is false for
+   * initial setup/readiness/input failures and cooldown skips, not runtime failures.
    */
-  accept?: (run: { runId: string; skipped: boolean }) => Promise<void>;
+  accept?: (run: { runId: string; skipped: boolean; admitted: boolean }) => Promise<void>;
   /**
    * Return once the run is committed and walk it in the background, as a
    * child run does. By default a top-level start resolves only after the
@@ -112,6 +120,8 @@ export interface WorkflowExecutionOptions {
    * strips it, so steps never see it.
    */
   successorDebt?: SuccessorWalkDebt;
+  /** The schedule that triggered this run (set by scheduler/triggers). */
+  scheduleId?: string;
 }
 
 /**
@@ -166,8 +176,9 @@ export async function startWorkflowExecution(
         triggerData,
         failureReason: preflight.failureReason!,
         createdBy: options.requestedByUserId,
+        scheduleId: options.scheduleId,
       });
-      await options.accept?.({ runId: failure.runId, skipped: false });
+      await options.accept?.({ runId: failure.runId, skipped: false, admitted: false });
       return failure;
     });
     if (recorded) await notifyAutomationPreflightFailure(preflight);
@@ -383,6 +394,7 @@ async function createRunWithInitialState(
       triggeredByAgentId: options.triggeredByAgentId,
       definitionHash,
       principal: JSON.stringify(principal),
+      scheduleId: options.scheduleId,
     });
     await updateWorkflowRun(
       runId,
@@ -394,7 +406,7 @@ async function createRunWithInitialState(
       state.status === "failed" && state.preflight
         ? await isFirstWorkflowPreflightFailureToday(workflow.id, runId)
         : undefined;
-    await options.accept?.({ runId, skipped: state.status === "skipped" });
+    await options.accept?.({ runId, skipped: state.status === "skipped", admitted: !state.status });
     return { runId, created: true, preflightAlert, status: state.status };
   });
 }
@@ -1013,6 +1025,8 @@ async function executeStep(
     // Don't create a duplicate — just report as waiting.
     return { outcome: "waiting", successors: [] };
   }
+  const attemptStartedAt = new Date().toISOString();
+  const scriptRun: ScriptRunCapture = {};
   try {
     return await runClaimedStep(
       def,
@@ -1025,6 +1039,7 @@ async function executeStep(
       dedup.fence,
       workflowId,
       options,
+      node.type === "swarm-script" ? scriptRun : undefined,
     );
   } catch (err) {
     if (await failRunOnUnreadableReplay(runId, err, dedup.stepId)) {
@@ -1044,6 +1059,18 @@ async function executeStep(
     throw err;
   } finally {
     executingSteps.delete(dedup.stepId);
+    // After the step settled and persisted, outside its deadline: the history
+    // row reads the stored outcome and never changes it.
+    if (node.type === "swarm-script") {
+      await recordSettledScriptStep({
+        runId,
+        stepId: dedup.stepId,
+        config: node.config,
+        capture: scriptRun,
+        startedAt: attemptStartedAt,
+        requestedByUserId: options.requestedByUserId,
+      });
+    }
   }
 }
 
@@ -1063,6 +1090,7 @@ async function runClaimedStep(
   fence: StepFence,
   workflowId?: string,
   options: WorkflowExecutionOptions = {},
+  scriptRun?: ScriptRunCapture,
 ): Promise<StepResult> {
   const stale: StepResult = { outcome: "failed", successors: [] };
   // 3. Get executor
@@ -1145,6 +1173,7 @@ async function runClaimedStep(
     dryRun: false,
     requestedByUserId: options.requestedByUserId,
     inputCtx: interpolationCtx,
+    scriptRun,
   };
 
   let result: Awaited<ReturnType<typeof executor.run>>;

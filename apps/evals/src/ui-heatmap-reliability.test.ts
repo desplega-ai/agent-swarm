@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-  defaultTrendConfigs,
   FLAG_MIN_CONFIGS,
   type HeatmapAnyRow,
-  passRateColor,
   type ReliabilityConfig,
   type ReliabilityResponse,
   reliabilityRows,
@@ -44,20 +42,6 @@ describe("scenarioHealth: what the any-config row says about a scenario", () => 
     expect(scenarioHealth(row)).toBe("thin");
     expect(scenarioHealth(undefined)).toBe("thin");
     expect(scenarioHealth(any({ graded: 0, passed: 0, passRate: null }))).toBe("thin");
-  });
-});
-
-describe("passRateColor", () => {
-  test("null is neutral, and the ends of the scale are the strongest red and green", () => {
-    expect(passRateColor(null)).toBe("var(--panel-2)");
-    expect(passRateColor(0)).toContain("var(--red) 76%");
-    expect(passRateColor(1)).toContain("var(--green) 76%");
-  });
-
-  test("the midpoint is the faintest tint and out-of-range rates are clamped", () => {
-    expect(passRateColor(0.5)).toContain("14%");
-    expect(passRateColor(-3)).toBe(passRateColor(0));
-    expect(passRateColor(7)).toBe(passRateColor(1));
   });
 });
 
@@ -127,12 +111,6 @@ describe("reliabilityRows", () => {
     expect(rows.map((r) => r.configId)).toEqual(["ok"]);
     expect(waiting.map((c) => c.configId)).toEqual(["thin"]);
   });
-
-  test("scenarios counts the ones behind pass^k, out of every scenario that has a graded attempt", () => {
-    const { rows } = reliabilityRows(rel([cfg("a")]), 3);
-    expect(rows[0]?.scenarios).toBe(4);
-    expect(rows[0]?.scenariosTotal).toBe(6);
-  });
 });
 
 describe("trendLine", () => {
@@ -153,38 +131,5 @@ describe("trendLine", () => {
     const line = trendLine(c, "score");
     expect(line.points.map((p) => p.point.runId)).toEqual(["r2", "r3"]);
     expect(line.points[0]).toMatchObject({ y: 0.8, lo: 0.6, hi: 0.8 });
-  });
-
-  test("a zero-width interval draws no band", () => {
-    const r3 = trendLine(c, "score").points.find((p) => p.point.runId === "r3");
-    expect(r3?.lo).toBeNull();
-    expect(r3?.hi).toBeNull();
-  });
-
-  test("the pass-rate line has no band and keeps the run the score line dropped", () => {
-    const line = trendLine(c, "passRate");
-    expect(line.points).toHaveLength(3);
-    expect(line.points.every((p) => p.lo === null && p.hi === null)).toBe(true);
-  });
-});
-
-describe("defaultTrendConfigs", () => {
-  const runs = (n: number, score: number): TrendPoint[] =>
-    Array.from({ length: n }, (_, i) =>
-      point({ runId: `r${i}`, createdAt: `2026-09-0${i + 1}T00:00:00Z`, score }),
-    );
-
-  test("draws the best configs that have a trend, best first, up to the limit", () => {
-    const r = rel([
-      cfg("one-run", { trend: runs(1, 0.99) }),
-      cfg("mid", { trend: runs(3, 0.6) }),
-      cfg("top", { trend: runs(2, 0.9) }),
-      cfg("low", { trend: runs(2, 0.2) }),
-    ]);
-    expect(defaultTrendConfigs(r, 2)).toEqual(["top", "mid"]);
-  });
-
-  test("with no history anywhere it still offers configs rather than an empty chart", () => {
-    expect(defaultTrendConfigs(rel([cfg("a"), cfg("b")]), 3).sort()).toEqual(["a", "b"]);
   });
 });

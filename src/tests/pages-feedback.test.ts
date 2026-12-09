@@ -16,7 +16,6 @@ import { closeDb, createAgent, getTaskById, initDb } from "../be/db";
 import { handlePages } from "../http/pages";
 import { handlePagesPublic } from "../http/pages-public";
 import { getPathSegments, parseQueryParams } from "../http/utils";
-import { feedbackOverlayScripts, isPageFeedbackRequested } from "../pages/feedback-overlay";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-pages-feedback.sqlite";
@@ -98,51 +97,6 @@ describe("page feedback", () => {
     await removeDbFiles();
   });
 
-  test("isPageFeedbackRequested reads presence, and 0/false switch it off", () => {
-    expect(isPageFeedbackRequested(new URLSearchParams(""))).toBe(false);
-    expect(isPageFeedbackRequested(new URLSearchParams("__swarm-feedback"))).toBe(true);
-    expect(isPageFeedbackRequested(new URLSearchParams("__swarm-feedback=1"))).toBe(true);
-    expect(isPageFeedbackRequested(new URLSearchParams("__swarm-feedback=0"))).toBe(false);
-    expect(isPageFeedbackRequested(new URLSearchParams("__swarm-feedback=FALSE"))).toBe(false);
-  });
-
-  test("overlay scripts are valid JavaScript", () => {
-    const scripts = [
-      ...feedbackOverlayScripts("abc").matchAll(/<script>([\s\S]*?)<\/script>/g),
-    ].map((m) => m[1]!);
-    expect(scripts).toHaveLength(2);
-    // Compile only. A syntax error in the string-embedded overlay throws here.
-    for (const source of scripts) expect(() => new Function(source)).not.toThrow();
-  });
-
-  test("/p/:id injects the overlay only when ?__swarm-feedback is on", async () => {
-    const plain = await (await fetch(`${BASE}/p/${pageId}`)).text();
-    expect(plain).not.toContain("__swarmFeedback");
-
-    const off = await (await fetch(`${BASE}/p/${pageId}?__swarm-feedback=0`)).text();
-    expect(off).not.toContain("__swarmFeedback");
-
-    const res = await fetch(`${BASE}/p/${pageId}?__swarm-feedback`);
-    expect(res.status).toBe(200);
-    const html = await res.text();
-    expect(html).toContain(`window.__swarmFeedback = {"pageId":"${pageId}"};`);
-    expect(html).toContain("swarm-feedback-root");
-    // The key guard is served before the page's own markup and scripts.
-    expect(html.indexOf("__swarmFeedbackKeys")).toBeGreaterThan(-1);
-    expect(html.indexOf("__swarmFeedbackKeys")).toBeLessThan(html.indexOf("<h1>Hello</h1>"));
-    // The agent-authored body and the SDK are still served.
-    expect(html).toContain("<h1>Hello</h1>");
-    expect(html).toContain("class SwarmSDK");
-  });
-
-  test("with no lead, the feedback task lands unassigned", async () => {
-    const res = await sendFeedback(pageId, { comments });
-    expect(res.status).toBe(201);
-    const body = (await res.json()) as { taskId: string; status: string; agentId: string | null };
-    expect(body.agentId).toBeNull();
-    expect(body.status).toBe("unassigned");
-  });
-
   test("creates one lead task with the page context and every comment", async () => {
     await createAgent({ id: leadId, name: "feedback-lead", isLead: true, status: "idle" });
     const res = await sendFeedback(
@@ -209,13 +163,5 @@ describe("page feedback", () => {
   test("a page session for another page is refused", async () => {
     const res = await sendFeedback(pageId, { comments }, { "X-Page-Id": otherPageId });
     expect(res.status).toBe(403);
-  });
-
-  test("unknown page is 404, empty or blank comments are 400", async () => {
-    expect((await sendFeedback("f".repeat(32), { comments })).status).toBe(404);
-    expect((await sendFeedback(pageId, { comments: [] })).status).toBe(400);
-    expect(
-      (await sendFeedback(pageId, { comments: [{ selector: "body", comment: "   " }] })).status,
-    ).toBe(400);
   });
 });

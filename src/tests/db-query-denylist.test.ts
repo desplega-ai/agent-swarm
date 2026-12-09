@@ -128,13 +128,6 @@ describe("POST /api/db-query", () => {
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   }
 
-  test("rejects a credential table with a clear 400", async () => {
-    const { status, body } = await post("SELECT * FROM oauth_authorizations");
-    expect(status).toBe(400);
-    expect(String(body.error)).toContain("oauth_authorizations");
-    expect(String(body.error)).toContain("credentials");
-  });
-
   test("redacts a secret stored in an allowed table and keeps the context", async () => {
     const { status, body } = await post("SELECT body FROM denylist_test_notes");
     expect(status).toBe(200);

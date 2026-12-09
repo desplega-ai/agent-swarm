@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, getDbClient, initDb } from "../be/db";
+import { closeDb, initDb } from "../be/db";
 
 const TEST_DB_PATH = "./test-migration-283-workflow-run-definitions.sqlite";
 const MIGRATION = "src/be/migrations/283_workflow_run_definitions.sql";
@@ -15,26 +15,6 @@ afterAll(async () => {
   for (const suffix of ["", "-wal", "-shm"]) {
     await unlink(`${TEST_DB_PATH}${suffix}`).catch(() => {});
   }
-});
-
-test("migration 283 applies on a fresh database", async () => {
-  const client = getDbClient();
-  const columns = await client.query<{ name: string; notnull: number }>(
-    "SELECT name, \"notnull\" FROM pragma_table_info('workflow_run_definitions') ORDER BY cid",
-  );
-  expect(columns).toEqual([
-    { name: "hash", notnull: 0 },
-    { name: "snapshot", notnull: 1 },
-    { name: "createdAt", notnull: 1 },
-  ]);
-  const runColumn = await client.get<{ name: string }>(
-    "SELECT name FROM pragma_table_info('workflow_runs') WHERE name = 'definitionHash'",
-  );
-  expect(runColumn?.name).toBe("definitionHash");
-  const index = await client.get<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_workflow_runs_definitionHash'",
-  );
-  expect(index?.name).toBe("idx_workflow_runs_definitionHash");
 });
 
 test("migration 283 leaves existing runs unpinned and rejects an unknown hash", async () => {

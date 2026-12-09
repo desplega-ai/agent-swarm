@@ -43,7 +43,7 @@ export interface Collision {
 const ORDER_LINE = /^\+ {2}order:\s*([0-9][0-9_]*(?:\.[0-9]+)?)\s*,/;
 
 /** Orders a unified diff adds in scenario files, keyed by file name. */
-export function addedOrders(diff: string): AddedOrder[] {
+function addedOrders(diff: string): AddedOrder[] {
   const found: AddedOrder[] = [];
   let file: string | null = null;
   for (const line of diff.split("\n")) {

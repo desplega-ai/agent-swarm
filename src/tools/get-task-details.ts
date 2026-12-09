@@ -14,7 +14,7 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
-import { type AgentTask, AgentTaskStatusSchema } from "@/types";
+import { type AgentTask, AgentTaskStatusSchema, TaskDependencyFailurePolicySchema } from "@/types";
 import { getUserCommsPrefs } from "@/utils/requester-comms";
 
 /**
@@ -69,6 +69,7 @@ export const looseAgentTaskOutputSchema = z.looseObject({
   tags: z.array(z.string()).optional(),
   priority: z.number().optional(),
   dependsOn: z.array(z.string()).optional(),
+  onDependencyFailed: TaskDependencyFailurePolicySchema.optional(),
   offeredTo: z.string().optional(),
   offeredAt: z.string().optional(),
   acceptedAt: z.string().optional(),

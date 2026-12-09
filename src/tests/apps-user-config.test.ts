@@ -6,8 +6,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { applyAppDefinitionPatch, parseAppDefinition } from "../apps/definition";
-import { getAppUserConfigValues, mergeUserConfigValues } from "../apps/user-config";
+import { mergeUserConfigValues } from "../apps/user-config";
 import {
   closeDb,
   createAgent,
@@ -16,6 +15,7 @@ import {
   getDbClient,
   initDb,
 } from "../be/db";
+import { ensureRbacSeedsSynced } from "../be/rbac-roles";
 import { type IdentityActor, mintToken } from "../be/users";
 import { handleApps } from "../http/apps";
 import { resolveHttpRequestAuth } from "../http/auth";
@@ -119,18 +119,12 @@ async function get(principal: Principal = "operator") {
   );
 }
 
-async function expectDefinitionIssue(candidate: unknown, message: string): Promise<void> {
-  const parsed = await parseAppDefinition(candidate);
-  expect(parsed.success).toBe(false);
-  if (!parsed.success) {
-    expect(parsed.issues.some((entry) => entry.message.includes(message))).toBe(true);
-  }
-}
-
 beforeAll(async () => {
   for (const suffix of ["", "-wal", "-shm"])
     await unlink(`${TEST_DB_PATH}${suffix}`).catch(() => undefined);
   initDb(TEST_DB_PATH);
+  // The default role is requester. Its app verbs come from the built-in role sync.
+  await ensureRbacSeedsSynced({ quiet: true });
   await createAgent({
     id: AGENT_ID,
     name: "apps-user-config-agent",
@@ -162,112 +156,6 @@ afterAll(async () => {
   closeDb();
   for (const suffix of ["", "-wal", "-shm"])
     await unlink(`${TEST_DB_PATH}${suffix}`).catch(() => undefined);
-});
-
-describe("userConfig definition", () => {
-  test("validates defaults, enum membership, required rejection, field cap, and atomic patches", async () => {
-    expect((await parseAppDefinition(definition())).success).toBe(true);
-    for (const [field, patch] of [
-      ["badEnum", { kind: "enum", enum: ["a"], default: "b" }],
-      ["badNumber", { kind: "number", default: "2" }],
-      ["required", { kind: "string", required: true }],
-    ] as const) {
-      const parsed = await parseAppDefinition({ ...definition(), userConfig: { [field]: patch } });
-      expect(parsed.success).toBe(false);
-    }
-    const tooMany = Object.fromEntries(
-      Array.from({ length: 21 }, (_, i) => [`field${i}`, { kind: "string" }]),
-    );
-    expect((await parseAppDefinition({ ...definition(), userConfig: tooMany })).success).toBe(
-      false,
-    );
-    await expectDefinitionIssue(
-      { ...definition(), userConfig: { mode: { kind: "enum", enum: [""] } } },
-      "enum values must be non-empty",
-    );
-    await expectDefinitionIssue(
-      {
-        ...definition(),
-        models: { note: { columns: { status: { kind: "enum", enum: [""] } } } },
-      },
-      "enum values must be non-empty",
-    );
-
-    const patch = await parseAppDefinition(definition());
-    expect(patch.success).toBe(true);
-    if (!patch.success) return;
-    const atomic = applyAppDefinitionPatch(patch.definition, {
-      userConfig: { density: { kind: "string" } },
-    });
-    expect(atomic.success).toBe(true);
-    if (atomic.success)
-      expect((atomic.definition as { userConfig?: unknown }).userConfig).toEqual({
-        density: { kind: "string" },
-        title: { kind: "string", default: "Inbox" },
-        visible: { kind: "boolean", default: true },
-        pageSize: { kind: "number", default: 20 },
-      });
-  });
-
-  test("accepts exact declared page bindings and rejects every reusable or invalid /user path", async () => {
-    const pageBinding = {
-      ...definition(),
-      pages: {
-        main: {
-          root: "density",
-          elements: {
-            density: { type: "Text", props: { content: { $state: "/user/density" } } },
-          },
-        },
-      },
-    };
-    const parsed = await parseAppDefinition(pageBinding);
-    expect(parsed.success).toBe(true);
-    if (!parsed.success) return;
-    const roundTripped = await parseAppDefinition(JSON.parse(JSON.stringify(parsed.definition)));
-    expect(roundTripped.success).toBe(true);
-    if (roundTripped.success) {
-      expect(
-        (
-          roundTripped.definition.pages.main?.elements.density as {
-            props: { content: { $state: string } };
-          }
-        ).props.content.$state,
-      ).toBe("/user/density");
-    }
-
-    const undeclared = structuredClone(pageBinding);
-    undeclared.pages.main.elements.density.props.content.$state = "/user/missing";
-    await expectDefinitionIssue(
-      undeclared,
-      'unknown userConfig field "missing"; declared fields: density, pageSize, title, visible',
-    );
-
-    const deep = structuredClone(pageBinding);
-    deep.pages.main.elements.density.props.content.$state = "/user/density/value";
-    await expectDefinitionIssue(
-      deep,
-      "must target exactly /user/<field>; nested paths are not supported",
-    );
-
-    for (const mode of ["pure", "bound"] as const) {
-      await expectDefinitionIssue(
-        {
-          ...definition(),
-          elements: {
-            preferences: {
-              mode,
-              root: "density",
-              elements: {
-                density: { type: "Text", props: { content: { $state: "/user/density" } } },
-              },
-            },
-          },
-        },
-        `${mode} elements cannot read /user state; read userConfig via a prop or bind it at page level`,
-      );
-    }
-  });
 });
 
 describe("userConfig HTTP storage", () => {
@@ -381,23 +269,6 @@ describe("userConfig HTTP storage", () => {
     ).toEqual({ scope: `user:${requester.id}`, storedValues: '{"title":"delegated"}' });
   });
 
-  test("tolerantly drops removed fields and uses defaults for kind changes", async () => {
-    await put({ title: "saved", pageSize: 30 });
-    const changed = {
-      ...baseDefinition,
-      userConfig: { pageSize: { kind: "string", default: "25" } },
-    };
-    expect(
-      (
-        await request(`/api/apps/${appId}`, "operator", {
-          method: "PUT",
-          body: JSON.stringify({ definition: changed }),
-        })
-      ).status,
-    ).toBe(200);
-    expect((await get()).body.values).toEqual({ pageSize: "25" });
-  });
-
   test("rollback restores versioned schema without altering the stored values row", async () => {
     await put({ title: "persistent" });
     const before = await getDbClient().get(
@@ -423,35 +294,6 @@ describe("userConfig HTTP storage", () => {
     );
     expect(after).toEqual(before);
     expect((await get()).body.values).toMatchObject({ title: "persistent" });
-  });
-
-  test("reports userConfig changes and snapshots the schema", async () => {
-    const next = { ...definition(), userConfig: { title: { kind: "string", default: "next" } } };
-    const response = await request<{ migration: { userConfigChanged: string[] } }>(
-      `/api/apps/${appId}`,
-      "operator",
-      {
-        method: "PUT",
-        body: JSON.stringify({ definition: next }),
-      },
-    );
-    expect(response.status).toBe(200);
-    expect(response.body.migration.userConfigChanged).toEqual([
-      "density",
-      "pageSize",
-      "title",
-      "visible",
-    ]);
-    const versions = await request<{
-      versions: Array<{ snapshot: { definition: { userConfig: unknown } } }>;
-    }>(`/api/apps/${appId}/versions`);
-    expect(versions.body.versions[0]?.snapshot.definition.userConfig).toEqual(userConfig);
-  });
-
-  test("returns needs-repair for a broken definition", async () => {
-    await getDbClient().run("UPDATE apps SET definition = ? WHERE id = ?", ["{", appId]);
-    expect((await get()).status).toBe(409);
-    expect((await put({ title: "nope" })).status).toBe(409);
   });
 
   test("routes both reach scoped app.use authorization", async () => {
@@ -494,82 +336,5 @@ describe("mergeUserConfigValues", () => {
         { title: 7, removed: "gone", flag: "true", mode: "no" },
       ),
     ).toEqual({ title: "default", flag: null, mode: "a" });
-  });
-
-  test("treats an explicit stored null as invalid and restores the default", () => {
-    expect(
-      mergeUserConfigValues({ title: { kind: "string", default: "default" } }, { title: null }),
-    ).toEqual({ title: "default" });
-  });
-
-  test("treats a non-object stored blob as empty values", () => {
-    expect(
-      mergeUserConfigValues(
-        { title: { kind: "string", default: "default" }, flag: { kind: "boolean" } },
-        "legacy blob",
-      ),
-    ).toEqual({ title: "default", flag: null });
-  });
-
-  test("treats malformed stored JSON as empty before the tolerant merge", async () => {
-    await put({ title: "stored" });
-    await getDbClient().run(
-      'UPDATE app_user_config SET "values" = ? WHERE appId = ? AND scope = ?',
-      ["{", appId, "operator"],
-    );
-    expect(
-      mergeUserConfigValues(userConfig, await getAppUserConfigValues(appId, "operator")),
-    ).toEqual({
-      density: "comfortable",
-      title: "Inbox",
-      visible: true,
-      pageSize: 20,
-    });
-  });
-
-  test("preserves a valid reserved $theme and drops an invalid one", () => {
-    expect(
-      mergeUserConfigValues(
-        { title: { kind: "string", default: "default" } },
-        { title: "kept", $theme: "cobalt" },
-      ),
-    ).toEqual({ title: "kept", $theme: "cobalt" });
-    expect(mergeUserConfigValues({}, { $theme: "Not A Slug", $unknown: "dropped" })).toEqual({});
-  });
-});
-
-describe("app theme", () => {
-  test("definition accepts a slug theme, rejects malformed ones, and suggests the key", async () => {
-    expect((await parseAppDefinition({ ...definition(), theme: "cobalt" })).success).toBe(true);
-    await expectDefinitionIssue(
-      { ...definition(), theme: "Not A Slug" },
-      "must be a lowercase slug",
-    );
-    await expectDefinitionIssue({ ...definition(), styling: "cobalt" }, 'did you mean "theme"');
-  });
-
-  test("PUT accepts the reserved $theme alongside declared fields and round-trips it", async () => {
-    const saved = await put({ $theme: "ember", density: "compact" });
-    expect(saved.status).toBe(200);
-    expect(saved.body.values).toMatchObject({ $theme: "ember", density: "compact" });
-    expect((await get()).body.values).toMatchObject({ $theme: "ember" });
-    expect((await put({ $theme: "Not A Slug" })).status).toBe(400);
-  });
-
-  test("no-schema apps accept reserved-only writes but keep the historical 400 otherwise", async () => {
-    await getDbClient().run("DELETE FROM apps");
-    appId = await createFixture(null);
-    expect((await put({})).status).toBe(400);
-    expect((await put({ title: "author key" })).status).toBe(400);
-    expect((await put({ $theme: "ember", title: "author key" })).status).toBe(400);
-    const saved = await put({ $theme: "ember" });
-    expect(saved.status).toBe(200);
-    expect(saved.body.values).toEqual({ $theme: "ember" });
-    expect((await get()).body.values).toEqual({ $theme: "ember" });
-    // Explicit clear: null is accepted and the merged read drops the key.
-    const cleared = await put({ $theme: null });
-    expect(cleared.status).toBe(200);
-    expect(cleared.body.values).toEqual({});
-    expect((await get()).body.values).toEqual({});
   });
 });

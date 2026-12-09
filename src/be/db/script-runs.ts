@@ -49,4 +49,8 @@ export type ScriptRunFilter = {
   objectScriptId?: string;
   /** Exact object id; pair it with `objectScriptId`. */
   objectId?: string;
+  /** Runs triggered by this schedule (`script_runs.scheduleId`). */
+  scheduleId?: string;
+  /** `workflow`: rows of workflow swarm-script steps; `direct`: every other run. */
+  source?: "workflow" | "direct";
 };

@@ -968,8 +968,8 @@ The validator (`src/workflows/json-schema-validator.ts`) supports a deliberately
 - `type` — `"object"`, `"string"`, `"number"`, `"boolean"`, `"array"`
 - `required` — array of required property names (objects only)
 - `properties` — map of property name → schema (recursive)
-- `enum` — array of allowed primitive values (strict equality)
-- `const` — a single allowed value (strict equality)
+- `enum` accepts any listed value with the same JSON serialization.
+- `const` accepts a value with the same JSON serialization as the configured constant.
 - `items` — schema applied to every element of an array (recursive)
 
 **All other keywords (`oneOf`, `anyOf`, `$ref`, `pattern`, `format`, `additionalProperties`, …) are silently ignored.** Authoring tools should surface this caveat near the editor, and reviewers should reject schemas that depend on unsupported keywords for correctness.
@@ -1067,6 +1067,8 @@ A `wait` node pauses a workflow until either a duration elapses or a named event
 ```
 
 `timeoutMs` accepts integers from `1` to `31_536_000_000` (1 year). Effective resolution is ~5s (poller cadence). Omit it for an unbounded wait (no `timeout` port needed).
+
+For disposable e2e stacks, `AGENT_SWARM_TEST_MODE=true` at API boot changes both the wait and retry poller ticks from 5000 ms to 50 ms. It does not shorten `durationMs`, `timeoutMs` or a retry policy's computed backoff. The flag is deployment-only and is not for production.
 
 `scope` semantics:
 
@@ -1241,3 +1243,7 @@ Two valid patterns:
 ### Multi-instance limitation
 
 `workflowEventBus` is an in-process `EventEmitter` (`src/workflows/event-bus.ts`). With multiple API replicas, a signal emitted on instance A will not reach a wait paused on instance B. Single-instance only for v1; cross-instance fan-out (Redis pub/sub, etc.) is a separate plan.
+
+## OpenAI Decisions gateway
+
+Set `OPENAI_DECISIONS_BASE_URL` in **Settings → Configuration** to a versioned base such as `https://gateway.example.com/v1`. The server appends `/decisions` and uses the global secret `OPENAI_DECISIONS_API_KEY` for bearer authentication. The setting applies to workflows and the Slack reply gate when they select the OpenAI provider. To evaluate the gate, use `{"provider":"openai","mode":"shadow"}`. A global setting overrides the deployment environment. The default is `https://api.openai.com/v1`.

@@ -11,10 +11,12 @@ import {
   resetAzureDevOpsBotIdCache,
   teardownAzureDevOpsOutbound,
 } from "../azure-devops";
+import { AGENT_TOUCH_MIN_INTERVAL_MS } from "../be/api-drain";
 import {
   getAgentById,
   getInboxSummary,
   getInjectableGlobalConfigs,
+  getRecentlyCancelledTaskIdsForAgent,
   getRecentlyCancelledTasksForAgent,
   getTaskById,
   shouldBlockPolling,
@@ -71,6 +73,7 @@ import {
   getPathSegments,
   jsonError,
   parseQueryParams,
+  writeJsonBody,
 } from "./utils";
 
 /**
@@ -417,6 +420,11 @@ const RUNTIME_HEADER_DOC =
   "Workers may send `X-Runtime-Instance-ID`, the per-boot identifier of the calling process. " +
   "It is ignored unless MULTI_RUNTIME_ENABLED is set.";
 
+function isFreshPing(lastUpdatedAt: string, now: number = Date.now()): boolean {
+  const age = now - Date.parse(lastUpdatedAt);
+  return age >= 0 && age < AGENT_TOUCH_MIN_INTERVAL_MS;
+}
+
 const pingRoute = route({
   method: "post",
   path: "/ping",
@@ -515,9 +523,7 @@ export async function handleCore(
 
   if (req.url === "/openapi.json") {
     const version = (await Bun.file("package.json").json()).version;
-    const spec = generateOpenApiSpec({ version });
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(spec);
+    writeJsonBody(res, 200, generateOpenApiSpec({ version }), true);
     return true;
   }
 
@@ -622,6 +628,10 @@ export async function handleCore(
   const userId = authUserId(auth);
   if (userId && isRbacEnabled()) {
     const grant = await getUserGrant(userId);
+    if (auth?.kind === "user") {
+      auth = { ...auth, grant };
+      setRequestAuth(req, auth);
+    }
     if (!grant.grantsAll) {
       const def = routeDef;
       const decision = decideAdmission({
@@ -764,6 +774,14 @@ export async function handleCore(
       return true;
     }
 
+    // `fields=id`: the runner polls every loop and reads only IDs, so skip the task bodies.
+    if (queryParams.get("fields") === "id") {
+      const ids = await getRecentlyCancelledTaskIdsForAgent(myAgentId, readableByFor(sessionActor));
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ cancelled: ids.map((id) => ({ id })) }));
+      return true;
+    }
+
     // No taskId - return all recently cancelled tasks for this agent
     const cancelledTasks = await getRecentlyCancelledTasksForAgent(
       myAgentId,
@@ -816,8 +834,11 @@ export async function handleCore(
           status = "waiting_for_credentials";
         }
 
-        // An unchanged status only bumps `lastUpdatedAt`: no re-read, no agent_log row.
-        await updateAgentStatus(agent.id, status, { previous: agent });
+        // An unchanged status only bumps `lastUpdatedAt`: no re-read, no agent_log row,
+        // and no write at all while the last bump is still fresh.
+        if (status !== agent.status || !isFreshPing(agent.lastUpdatedAt)) {
+          await updateAgentStatus(agent.id, status, { previous: agent });
+        }
 
         return true;
       });

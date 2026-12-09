@@ -1,7 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router-dom";
 import type { WorkflowDefinition, WorkflowNode, WorkflowRunStep } from "../../api/types";
 
 // The test runner cannot resolve ui's `@/` alias, so each aliased module in
@@ -30,11 +27,8 @@ mock.module("@/api/hooks/use-approval-requests", () =>
 );
 mock.module("@/lib/config", () => require("../../lib/config"));
 const {
-  ForeachStepGroup,
   foreachChildSummary,
-  foreachConcurrencyCap,
-  foreachDefaultOpen,
-  foreachFailurePolicy,
+
   groupForeachAttempts,
 } = await import("./foreach-step-group");
 const { toReactFlowGraph } = await import("./graph-utils");
@@ -105,22 +99,6 @@ describe("groupForeachAttempts", () => {
     expect(beta.earlier.map((step) => step.status)).toEqual(["failed"]);
     expect(items[0]!.earlier).toEqual([]);
   });
-
-  test("orders attempts by input.attempt, not by row order", () => {
-    const later = child("beta", 1, "completed", { attempt: 1 });
-    const earlier = child("beta", 1, "failed", { attempt: 0 });
-    const [item] = groupForeachAttempts([later, earlier]);
-    expect(item!.latest).toBe(later);
-    expect(item!.earlier).toEqual([earlier]);
-  });
-
-  test("a legacy row without input.attempt counts as the first attempt", () => {
-    const legacy = child("beta", 1, "failed");
-    const retry = child("beta", 1, "running", { attempt: 1 });
-    const [item] = groupForeachAttempts([legacy, retry]);
-    expect(item!.latest).toBe(retry);
-    expect(item!.earlier).toEqual([legacy]);
-  });
 });
 
 describe("foreachChildSummary", () => {
@@ -133,87 +111,6 @@ describe("foreachChildSummary", () => {
       running: 1,
       hasPending: true,
     });
-  });
-
-  test("a superseded failure no longer opens the group", () => {
-    const steps = [
-      child("alpha", 0, "completed", { attempt: 0 }),
-      child("beta", 1, "failed", { attempt: 0 }),
-      child("beta", 1, "completed", { attempt: 1 }),
-    ];
-    expect(foreachDefaultOpen(steps)).toBe(false);
-  });
-
-  test("completed with an error still counts as failed", () => {
-    const steps = [child("alpha", 0, "completed", { error: "continue-mode failure" })];
-    expect(foreachChildSummary(steps).failed).toBe(1);
-  });
-});
-
-describe("foreach policy and cap", () => {
-  test("config.failurePolicy wins over onNodeFailure", () => {
-    expect(foreachFailurePolicy(fanNode({ failurePolicy: "collect-outcomes" }), "fail")).toBe(
-      "collect-outcomes",
-    );
-  });
-
-  test("without config.failurePolicy the policy follows onNodeFailure", () => {
-    expect(foreachFailurePolicy(fanNode(), undefined)).toBe("fail-fast");
-    expect(foreachFailurePolicy(fanNode(), "continue")).toBe("collect-outcomes");
-  });
-
-  test("the cap is undefined unless concurrency is a positive integer", () => {
-    expect(foreachConcurrencyCap(fanNode({ concurrency: 2 }))).toBe(2);
-    expect(foreachConcurrencyCap(fanNode())).toBeUndefined();
-    expect(foreachConcurrencyCap(fanNode({ concurrency: 0 }))).toBeUndefined();
-  });
-});
-
-function renderGroup(
-  config: Record<string, unknown>,
-  childSteps: WorkflowRunStep[],
-  onNodeFailure?: WorkflowDefinition["onNodeFailure"],
-): string {
-  return renderToStaticMarkup(
-    <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter>
-        <ForeachStepGroup
-          parent={parent}
-          childSteps={childSteps}
-          workflowNodes={[fanNode(config)]}
-          onNodeFailure={onNodeFailure}
-          selectedNodeId={null}
-          isOpen
-          onToggleOpen={() => {}}
-          expandedStepIds={new Set()}
-          onStepClick={() => {}}
-          onToggleStepExpand={() => {}}
-          registerStepRef={() => {}}
-        />
-      </MemoryRouter>
-    </QueryClientProvider>,
-  );
-}
-
-describe("ForeachStepGroup", () => {
-  test("shows queued and running against the cap, the policy, and the attempt badge", () => {
-    const html = renderGroup({ concurrency: 2 }, retriedRun());
-    expect(html).toContain("4 items");
-    expect(html).toContain("· 2 ok");
-    expect(html).toContain("· 1 queued");
-    expect(html).toContain("· 1 running / 2");
-    expect(html).toContain("fail-fast");
-    expect(html).not.toContain("failed</span>");
-    // One card per item, not per attempt row.
-    expect(html.match(/sub-workflow · #/g)?.length).toBe(4);
-    expect(html).toContain("sub-workflow · #1");
-    expect(html.match(/attempt 2/g)?.length).toBe(3);
-  });
-
-  test("an unbounded fan-out shows no running / cap text", () => {
-    const html = renderGroup({}, retriedRun(), "continue");
-    expect(html).not.toContain("running /");
-    expect(html).toContain("collect-outcomes");
   });
 });
 

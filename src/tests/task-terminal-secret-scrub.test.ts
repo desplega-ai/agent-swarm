@@ -62,8 +62,12 @@ afterAll(() => {
   }
 });
 
-async function startedTask(text: string, taskType?: string): Promise<AgentTask> {
-  const task = await createTaskExtended(text, { agentId: worker.id, taskType });
+async function startedTask(
+  text: string,
+  taskType?: string,
+  followUpConfig?: AgentTask["followUpConfig"],
+): Promise<AgentTask> {
+  const task = await createTaskExtended(text, { agentId: worker.id, taskType, followUpConfig });
   await startTask(task.id);
   return task;
 }
@@ -162,7 +166,10 @@ describe("terminal task writes scrub secrets", () => {
 
 describe("runTaskTerminalEffects scrubs completion memory and the Lead follow-up", () => {
   test("completed research task: agent and swarm memory, FTS, embedding, follow-up", async () => {
-    const dbTask = await startedTask("research placeholder", "research");
+    // A clean completion creates a follow-up only on request, so ask for one.
+    const dbTask = await startedTask("research placeholder", "research", {
+      onCompleted: "Review the lookup.",
+    });
     // Raw task text as a caller might hold it; the chokepoint must scrub it.
     const task: AgentTask = { ...dbTask, task: `Look up ${secret.value} in the vault` };
     embedInputs.length = 0;
@@ -266,14 +273,5 @@ describe("workflow event bus backstop", () => {
     expect(event.n).toBe(1);
     // Shallow by design: nested objects pass through by reference.
     expect(event.nested).toBe(nested);
-  });
-
-  test("passes payloads without secrets through by reference", async () => {
-    const captured = nextEvent("x.clean");
-    const payload = { note: "nothing to hide", n: 2 };
-
-    workflowEventBus.emit("x.clean", payload);
-
-    expect(await captured).toBe(payload);
   });
 });

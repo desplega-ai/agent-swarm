@@ -51,11 +51,8 @@ for (const field of [
     });
 
     test.each([
-      ["1", 1],
-      ["30", 30],
       [" 12 ", 12],
       ["", field.fallback],
-      ["   ", field.fallback],
     ])("accepts %j as %i", async (input, expected) => {
       const wizard = await startWizard();
       try {

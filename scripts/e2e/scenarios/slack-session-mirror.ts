@@ -380,6 +380,36 @@ export const slackSessionMirror: Scenario = {
         "The agent's slack-reply did not land exactly once",
       );
 
+      // A deferral mirrors nothing: its wake-up time is a ceiling, not an estimate.
+      const deferringId = await sessionFollowUp(
+        ctx,
+        repliedId,
+        userId,
+        leadId,
+        `mirror deferred prompt ${ctx.nonce}`,
+      );
+      await waitForThreadMessage(ctx, threadTs, "mirror deferred prompt");
+      await claim(ctx, leadId, deferringId);
+      const deferConn = await ctx.connectMcp(leadId);
+      try {
+        expectToolOk(
+          await callTool(deferConn, "defer-task", {
+            taskId: deferringId,
+            delayMs: 86_400_000,
+            summary: "Waiting for the build.",
+            note: "Check the build.",
+          }),
+          "defer-task in the follow-up",
+        );
+      } finally {
+        await deferConn.close();
+      }
+      await waitForOutcomeAbsence(ctx, threadTs, "Deferred");
+      expect(
+        threadMessages(ctx, threadTs, "Checking back").length === 0,
+        "A mirrored deferral showed its wake-up time",
+      );
+
       // reply: only the card.
       await setMirrorMode(ctx, "reply");
       const replyId = await sessionFollowUp(
@@ -418,7 +448,7 @@ export const slackSessionMirror: Scenario = {
 /** Render v2 with delegation off: the mirror still owns the follow-up's reply card. */
 export const slackSessionMirrorRenderV2: Scenario = {
   name: "slack-session-mirror-render-v2",
-  // Shard 2 (130-140) runs with SLACK_RENDER_V2 on and delegation off.
+  // Runs with SLACK_RENDER_V2 on and delegation off (between orders 130 and 140).
   order: 139.5,
   groups: ["visuals-v2"],
   run: withMirrorPerson(async (ctx) => {

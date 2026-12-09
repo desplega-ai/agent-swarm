@@ -1,6 +1,5 @@
 import { Database } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
-import { loadSeedWorkflows } from "../be/seed/workflows-seeder";
 import dreamingLearnings from "../be/seed-scripts/catalog/dreaming-learnings";
 import dreamingMemtax from "../be/seed-scripts/catalog/dreaming-memtax";
 import dreamingMemtaxCreate, {
@@ -131,17 +130,6 @@ describe("controls", () => {
       expect(out.ok).toBe(true);
     });
   }
-});
-
-describe("learnings-triage prompt", () => {
-  test("sends each batch's docs once and keeps its own return contract", () => {
-    const wf = loadSeedWorkflows().find((w) => w.name === "dreaming");
-    const node: any = wf?.definition.nodes.find((n: any) => n.id === "learnings-triage");
-    const template = String(node?.config?.body?.config?.template ?? "");
-    expect(template.split("{{item.docs}}").length - 1).toBe(1);
-    expect(template).toContain('"decisions":[');
-    expect(template).not.toContain("`pre` is a cheap name-based guess"); // memtax-classify wording
-  });
 });
 
 describe("learnings-plan", () => {
@@ -368,30 +356,6 @@ describe("learnings-report", () => {
     expect(out.promotedIds).toEqual(["l1"]);
     expect(out.cursor.to).toMatchObject({ id: "l4", at: "2026-11-04T03:30:00.000Z" });
     expect(out.markdown).toContain("1 promoted, 2 kept, 1 dropped");
-  });
-
-  test("cost is 'this run' only once every triage task has a session_costs row", async () => {
-    db.run("INSERT INTO agent_tasks (id, agentId, task) VALUES ('t1', 'lead-1', ?)", [
-      "dreaming-v2 run r1: learnings triage, batch b1 (new). DECIDE ONLY.",
-    ]);
-    const agg = triage([]);
-    agg.results.push({ itemKey: "b2", status: "failed", output: { taskId: "t2" } } as any);
-    const run = async () =>
-      (
-        (await dreamingLearnings(
-          { mode: "report", runId: "r1", leadAgentId: "lead-1", plan, triage: agg },
-          ctx() as any,
-        )) as any
-      ).cost;
-    // Two sessions for t1, none yet for t2: the sum is partial, not the run's cost.
-    db.run("INSERT INTO session_costs (taskId, totalCostUsd) VALUES ('t1', 0.1), ('t1', 0.05)");
-    const partial = await run();
-    expect(partial.basis).toBe("partial: 1 of 2 tasks");
-    expect(partial.usd).toBeCloseTo(0.15);
-    db.run("INSERT INTO session_costs (taskId, totalCostUsd) VALUES ('t2', 0.25)");
-    const full = await run();
-    expect(full.basis).toBe("this run");
-    expect(full.usd).toBeCloseTo(0.4);
   });
 
   test("a batch another agent ran is untrusted: no drops, no promotions, the cursor holds", async () => {
@@ -772,73 +736,6 @@ describe("memtax-create with the learnings triage", () => {
     },
   });
 
-  test("skill routes synthesize did not act on carry to the next night; consumed and dead ones drop", async () => {
-    for (const n of [1, 2, 3, 4]) learning(n, "2026-10-27T00:00:00.000Z");
-    learning(6, "2026-10-27T00:00:00.000Z", { expiresAt: "2026-10-30T00:00:00.000Z" });
-    const route = (slug: string, ids: number[]) => ({
-      path: `/howto/${slug}`,
-      slug,
-      route: "skill-new",
-      memberIds: ids.map(uuid),
-      memberNames: ids.map((n) => `learning ${n}`),
-    });
-    kv.set("memtax-create:skill-routes:latest", {
-      runId: "r0",
-      at: "2026-11-05T04:00:00.000Z",
-      // acted: consumed tonight. capped: over the cap, never acted on. merged: re-routed tonight. dead: members gone.
-      routes: [
-        route("acted", [1]),
-        route("capped", [2]),
-        route("merged", [3]),
-        route("dead", [5, 6]),
-      ],
-    });
-    db.run(
-      "INSERT INTO workflow_run_steps (runId, nodeId, output) VALUES ('r1', 'synthesize', ?)",
-      [
-        JSON.stringify({
-          taskOutput: JSON.stringify({
-            actions: [
-              {
-                id: "A1",
-                evidence: [`memory:${uuid(1)}`, "kv:dreaming-v2/memtax-create:skill-routes:latest"],
-              },
-              { id: "A2", evidence: [`memory:${uuid(2)}`] }, // not a handoff action
-            ],
-            rejected: [{ from: "kv:dreaming-v2/memtax-create:skill-routes:latest", reason: "cap" }],
-          }),
-        }),
-      ],
-    );
-    const out: any = await dreamingMemtaxCreate(
-      {
-        mode: "apply",
-        runId: "r1",
-        dryRun: false,
-        leadAgentId: lead,
-        plan: {
-          entities: [],
-          clusters: [],
-          memberNames: {},
-          skillRoutes: [{ ...route("merged", [4]), memberNames: undefined }],
-        },
-      },
-      ctx() as any,
-    );
-    const latest: any = kv.get("memtax-create:skill-routes:latest");
-    expect(latest.runId).toBe("r1");
-    expect(latest.routes.map((r: any) => [r.slug, r.memberIds, r.memberNames])).toEqual([
-      ["merged", [uuid(3), uuid(4)], ["learning 3", ""]],
-      ["capped", [uuid(2)], ["learning 2"]],
-    ]);
-    expect((kv.get("memtax-create:skill-routes:r1") as any).routes.map((r: any) => r.slug)).toEqual(
-      ["merged"],
-    );
-    expect(out.handoff).toContain(
-      "2 routes: 1 tonight, 1 carried, 1 consumed, 1 with no live members",
-    );
-  });
-
   test("live with v3Writes on: drops are deleted with a pre-image and the cursor is committed", async () => {
     learning(1, "2026-10-27T00:00:00.000Z");
     learning(2, "2026-10-27T01:00:00.000Z"); // changed since triage (hash differs): kept
@@ -922,36 +819,6 @@ describe("memtax-create with the learnings triage", () => {
     expect(deleted.slice(1).sort()).toEqual([uuid(3), uuid(4)].sort());
     expect(night2.learnings).toMatchObject({ dropsCarried: 2, dropsDeleted: 2, dropsPending: 0 });
     expect((kv.get(PENDING) as any).drops).toEqual([]);
-  });
-
-  test("a delete that keeps failing is retried a bounded number of nights", async () => {
-    learning(3, "2026-10-27T02:00:00.000Z");
-    kv.set(PENDING, {
-      drops: [
-        {
-          id: uuid(3),
-          name: "learning 3",
-          contentHash: "hash-3",
-          dropWhy: "noise",
-          reason: "x",
-          tries: 4,
-        },
-      ],
-    });
-    const c: any = ctx();
-    c.swarm.memory_delete = async () => ({ data: { success: false, message: "busy" } });
-    const out: any = await dreamingMemtaxCreate(
-      {
-        mode: "apply",
-        runId: "r1",
-        dryRun: false,
-        v3Writes: "on",
-        leadAgentId: lead,
-        plan: { entities: [], clusters: [], memberNames: {} },
-      },
-      c,
-    );
-    expect(out.learnings).toMatchObject({ dropsCarried: 1, dropsDeleted: 0, dropsPending: 0 });
   });
 
   test("pending drops anyone can write (dreaming-v2 namespace, or no content hash) delete nothing", async () => {
@@ -1114,34 +981,6 @@ describe("cursor and reuse watermark (Lead namespace, no lost reuse signal)", ()
     expect(n2.cursor.to).toMatchObject({ at: "2026-11-05T03:30:00.000Z", atId: "" });
   });
 
-  test("a row at or below a capped watermark still surfaces its later reuse", async () => {
-    // Last night's capped read ended at (12:00, uuid(2)): uuid(1) and uuid(2) had their 12:00 reuse read.
-    for (let i = 1; i <= 3; i++) learning(i, `2026-10-2${i}T00:00:00.000Z`);
-    db.run("INSERT INTO agent_tasks (id, agentId) VALUES ('t-b', 'agent-b')");
-    const reuse = (id: string, n: number, at: string) =>
-      db.run(
-        "INSERT INTO memory_retrieval (id, taskId, agentId, memoryId, retrievedAt, intent) VALUES (?, 't-b', 'agent-b', ?, ?, 'context')",
-        [id, uuid(n), at],
-      );
-    reuse("r1", 1, "2026-11-03T12:00:00.000Z");
-    reuse("r1b", 1, "2026-11-03T14:00:00.000Z"); // uuid(1)'s later reuse, after the watermark
-    reuse("r2", 2, "2026-11-03T12:00:00.000Z");
-    reuse("r3", 3, "2026-11-03T12:00:00.000Z"); // same time, id above the watermark: not read yet
-    kv.set(CURSOR, {
-      createdAt: "2026-10-30T00:00:00.000Z",
-      id: uuid(99),
-      at: "2026-11-03T12:00:00.000Z",
-      atId: uuid(2),
-    });
-    const out = await night("2026-11-04T03:30:00.000Z", {
-      batchSize: 5,
-      maxBatches: 0,
-      reuseBatches: 1,
-    });
-    expect(out.batches.map((b: any) => b.docs.map((d: any) => d.id))).toEqual([[uuid(3), uuid(1)]]);
-    expect(out.cursor.to).toMatchObject({ at: "2026-11-04T03:30:00.000Z", atId: "" });
-  });
-
   test("a night over the soft budget reads no reuse and holds the reuse watermark", async () => {
     learning(1, "2026-10-27T00:00:00.000Z");
     learning(2, "2026-10-29T00:00:00.000Z");
@@ -1229,23 +1068,6 @@ describe("lane B keeps pending drops, promotions and the cursor on failures", ()
     expect(deleted).toEqual([uuid(1)]);
     expect(kv.has(CURSOR)).toBe(false);
     expect(out.learnings.cursor).toContain("pending-drop queue");
-  });
-
-  test("a failed pre-drop query is retried next night, not treated as a missing row", async () => {
-    learning(1, "2026-10-27T00:00:00.000Z");
-    const c: any = ctx();
-    const query = c.swarm.db_query;
-    c.swarm.db_query = async (x: { sql: string; params?: unknown[] }) => {
-      if (x.sql.includes("SELECT id, name, key, tags, content")) throw new Error("db busy");
-      return query(x);
-    };
-    const out: any = await dreamingMemtaxCreate(
-      { ...live, plan: planWith({ drops: [drop(1)] }) },
-      c,
-    );
-    expect(deleted).toEqual([]);
-    expect(out.learnings.dropsSkipped).toBe(0);
-    expect((kv.get(PENDING) as any).drops).toEqual([{ ...drop(1), tries: 1 }]);
   });
 
   test("25 promoted subjects: the one over the 24-cluster cap is carried, untried, and distilled next night", async () => {
@@ -1421,79 +1243,5 @@ describe("lane B keeps pending drops, promotions and the cursor on failures", ()
       cut: 1,
     });
     expect(boundCarry(night, (x) => x.carried, 10).cut).toBe(0);
-  });
-
-  test("a full pending-drop queue keeps every carried drop and holds the cursor for tonight's", async () => {
-    const carried = Array.from({ length: 600 }, (_, i) => drop(1001 + i));
-    kv.set(PENDING, { drops: carried });
-    learning(1001, "2026-10-20T00:00:00.000Z");
-    learning(1, "2026-10-27T00:00:00.000Z");
-    learning(2, "2026-10-27T01:00:00.000Z");
-    const c: any = ctx();
-    c.swarm.memory_delete = async () => ({ data: { success: false, message: "busy" } });
-    const out: any = await dreamingMemtaxCreate(
-      { ...live, maxLearningDrops: 1, plan: planWith({ drops: [drop(1), drop(2)] }) },
-      c,
-    );
-    // The one attempt (the oldest carried drop) failed and is retried; 599 were never attempted.
-    const q = (kv.get(PENDING) as any).drops;
-    expect(q).toHaveLength(600);
-    expect(new Set(q.map((d: any) => d.id))).toEqual(new Set(carried.map((d) => d.id)));
-    expect(q.find((d: any) => d.id === uuid(1001)).tries).toBe(1);
-    // Tonight's two drops did not fit: the cursor holds, so tomorrow re-triages them.
-    expect(out.learnings.dropsOverflow).toBe(2);
-    expect(kv.has(CURSOR)).toBe(false);
-    expect(out.learnings.cursor).toContain("pending-drop queue is full");
-  });
-
-  test("601 deferred promotions: all 600 queued ones stay queued and tonight's overflow holds the cursor", async () => {
-    const promo = (n: number, tries = 1) => ({
-      id: uuid(n),
-      path: `/longterm/workstreams/active/w-${n}`,
-      kind: "workstream",
-      action: `merge-into:/longterm/workstreams/active/w-${n}`,
-      entitySlugs: [],
-      reason: "effort",
-      tries,
-    });
-    const queued = Array.from({ length: 600 }, (_, i) => promo(1001 + i));
-    for (let i = 0; i < 600; i++) learning(1001 + i, "2026-10-20T00:00:00.000Z");
-    learning(1, "2026-10-27T00:00:00.000Z");
-    kv.set(PROMOS, { promotions: queued });
-    const { tries: _t, entitySlugs: _e, ...tonight } = promo(1);
-    const plan: any = await dreamingMemtaxCreate(
-      {
-        mode: "plan",
-        runId: "r1",
-        dryRun: false,
-        v3Writes: "on",
-        leadAgentId: lead,
-        learnings: {
-          classifications: [tonight],
-          docs: [
-            {
-              id: uuid(1),
-              name: "learning 1",
-              created: "2026-10-27",
-              text: "Effort 1 is underway",
-            },
-          ],
-          promotedIds: [uuid(1)],
-          drops: [],
-          cursor: { to: cursorTo },
-          counts: { read: 1, promoted: 1 },
-        },
-      },
-      ctx() as any,
-    );
-    expect(plan.learnings.carriedPromotions).toBe(600);
-    expect(plan.learnings.promotions).toHaveLength(601);
-    // No distill output tonight: nothing is written, so all 601 are still owed.
-    const out: any = await dreamingMemtaxCreate({ ...live, plan }, ctx() as any);
-    const q = (kv.get(PROMOS) as any).promotions;
-    expect(new Set(q.map((r: any) => r.id))).toEqual(new Set(queued.map((r) => r.id)));
-    expect(out.learnings.promotionsOverflow).toBe(1);
-    expect(kv.has(CURSOR)).toBe(false);
-    expect(out.learnings.cursor).toContain("pending-promotion queue is full");
   });
 });

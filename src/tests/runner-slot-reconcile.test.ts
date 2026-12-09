@@ -11,12 +11,10 @@ import {
   ABORT_SETTLE_GRACE_MS,
   type ApiConfig,
   checkCompletedProcesses,
-  DEFAULT_TASK_RECONCILE_INTERVAL_MS,
   DEFAULT_TERMINAL_TASK_GRACE_MS,
   type RunnerState,
   type RunningTask,
   reconcileActiveTasks,
-  resolveTaskReconcileIntervalMs,
   resolveTerminalTaskGraceMs,
 } from "../commands/runner";
 import type { ProviderResult, ProviderSession } from "../providers/types";
@@ -295,21 +293,6 @@ describe("resolveTerminalTaskGraceMs", () => {
     );
     expect(resolveTerminalTaskGraceMs({ RUNNER_TERMINAL_TASK_GRACE_MS: "soon" })).toBe(
       DEFAULT_TERMINAL_TASK_GRACE_MS,
-    );
-  });
-});
-
-describe("resolveTaskReconcileIntervalMs", () => {
-  test("reads RUNNER_TASK_RECONCILE_INTERVAL_MS and falls back on unset or invalid values", () => {
-    expect(resolveTaskReconcileIntervalMs({ RUNNER_TASK_RECONCILE_INTERVAL_MS: "5000" })).toBe(
-      5000,
-    );
-    expect(resolveTaskReconcileIntervalMs({})).toBe(DEFAULT_TASK_RECONCILE_INTERVAL_MS);
-    expect(resolveTaskReconcileIntervalMs({ RUNNER_TASK_RECONCILE_INTERVAL_MS: "0" })).toBe(
-      DEFAULT_TASK_RECONCILE_INTERVAL_MS,
-    );
-    expect(resolveTaskReconcileIntervalMs({ RUNNER_TASK_RECONCILE_INTERVAL_MS: "soon" })).toBe(
-      DEFAULT_TASK_RECONCILE_INTERVAL_MS,
     );
   });
 });

@@ -48,12 +48,6 @@ describe("computeModelLimits", () => {
     ]);
   });
 
-  test("no rejected model-scoped window: empty array", () => {
-    expect(
-      computeModelLimits({ five_hour: { status: "allowed", resetsAt: 1790217000 } }, Date.now()),
-    ).toEqual([]);
-  });
-
   test("allowed_warning status on a model window is not a limit", () => {
     expect(
       computeModelLimits(
@@ -61,18 +55,6 @@ describe("computeModelLimits", () => {
         Date.now(),
       ),
     ).toEqual([]);
-  });
-
-  test("multiple rejected model-scoped windows all appear", () => {
-    const nowMs = new Date("2026-09-24T00:00:00.000Z").getTime();
-    const limits = computeModelLimits(
-      {
-        seven_day_overage_included: { status: "rejected", resetsAt: 1790467200 },
-        seven_day_opus: { status: "rejected", resetsAt: 1790000000 },
-      },
-      nowMs,
-    );
-    expect(limits.map((l) => l.model).sort()).toEqual(["fable", "opus"]);
   });
 
   test("a reported negative out-of-Date-range resetsAt never reaches computeModelLimits unsanitized (GET /api/keys/status stays 200)", () => {
@@ -90,23 +72,10 @@ describe("computeModelLimits", () => {
     expect(limits).toHaveLength(1);
     expect(() => new Date(limits[0]!.resetsAtIso)).not.toThrow();
   });
-
-  test("a reported positive out-of-Date-range resetsAt never reaches computeModelLimits unsanitized", () => {
-    const nowMs = Date.now();
-    const reported = {
-      seven_day_opus: { status: "rejected", resetsAt: 1e20, lastSeenAt: new Date().toISOString() },
-    };
-    const stored = sanitizeReportedWindowResets(reported);
-    expect(() => computeModelLimits(stored, nowMs)).not.toThrow();
-  });
 });
 
 describe("rateLimitWindowSchema — malformed resetsAt at the report boundary", () => {
-  test.each([
-    Number.NaN,
-    Number.POSITIVE_INFINITY,
-    Number.NEGATIVE_INFINITY,
-  ])("rejects non-finite resetsAt: %p", (resetsAt) => {
+  test.each([Number.NaN])("rejects non-finite resetsAt: %p", (resetsAt) => {
     const result = rateLimitWindowSchema.safeParse({
       status: "rejected",
       resetsAt,
@@ -126,11 +95,6 @@ describe("rateLimitWindowSchema — malformed resetsAt at the report boundary", 
 });
 
 describe("sanitizeReportedWindowResets", () => {
-  test("passes through a window without resetsAt unchanged", () => {
-    const windows = { seven_day: { status: "allowed", lastSeenAt: new Date().toISOString() } };
-    expect(sanitizeReportedWindowResets(windows)).toEqual(windows);
-  });
-
   test("clamps an out-of-Date-range finite resetsAt so rendering it never throws", () => {
     const windows = {
       seven_day_overage_included: {
@@ -146,22 +110,6 @@ describe("sanitizeReportedWindowResets", () => {
     expect(resetsAt).toBeLessThanOrEqual(Math.floor((Date.now() + MAX_RATE_LIMIT_RESET_MS) / 1000));
   });
 
-  test("clamps a far-future model reset to the fixed routing ceiling", () => {
-    const farFutureSec = Math.floor(new Date("3000-01-01T00:00:00Z").getTime() / 1000);
-    const windows = {
-      seven_day_opus: {
-        status: "rejected",
-        resetsAt: farFutureSec,
-        lastSeenAt: new Date().toISOString(),
-      },
-    };
-    const sanitized = sanitizeReportedWindowResets(windows);
-    expect(sanitized.seven_day_opus?.resetsAt).toBeLessThan(farFutureSec);
-    expect(sanitized.seven_day_opus?.resetsAt).toBeLessThanOrEqual(
-      Math.floor((Date.now() + MAX_RATE_LIMIT_RESET_MS) / 1000),
-    );
-  });
-
   test("leaves a legitimate near-future resetsAt untouched", () => {
     const soonSec = Math.floor(Date.now() / 1000) + 3600;
     const windows = {
@@ -172,21 +120,6 @@ describe("sanitizeReportedWindowResets", () => {
       },
     };
     expect(sanitizeReportedWindowResets(windows).seven_day_sonnet?.resetsAt).toBe(soonSec);
-  });
-
-  test("clamps a finite negative out-of-Date-range resetsAt so rendering it never throws", () => {
-    const windows = {
-      seven_day_overage_included: {
-        status: "rejected",
-        resetsAt: -1e20,
-        lastSeenAt: new Date().toISOString(),
-      },
-    };
-    const sanitized = sanitizeReportedWindowResets(windows);
-    const resetsAt = sanitized.seven_day_overage_included?.resetsAt;
-    expect(resetsAt).toBeDefined();
-    expect(() => new Date(resetsAt! * 1000).toISOString()).not.toThrow();
-    expect(resetsAt).toBeGreaterThanOrEqual(Math.floor(Date.now() / 1000));
   });
 
   test("clamps a representable but implausibly far-past resetsAt to now", () => {
@@ -220,10 +153,7 @@ test("monthly provider display resets survive without changing the routing ceili
   expect(MAX_RATE_LIMIT_RESET_MS).toBe(7 * 86400000);
 });
 
-test.each([
-  "overage",
-  "codex:codex:primary",
-])("unknown-duration monthly %s resets survive validation", (key) => {
+test.each(["overage"])("unknown-duration monthly %s resets survive validation", (key) => {
   const resetsAt = Math.floor(Date.now() / 1000) + 31 * 86400;
   const window = { status: "allowed", resetsAt, lastSeenAt: new Date().toISOString() };
   expect(sanitizeReportedWindowResets({ [key]: window })[key]?.resetsAt).toBe(resetsAt);

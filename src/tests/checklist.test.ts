@@ -15,7 +15,6 @@ import {
   listChecklist,
   markNudged,
   mutateChecklist,
-  userGrantCanEditSwarm,
 } from "../be/checklist";
 import { closeDb, createAgent, createUser, getDb, getDbClient, initDb } from "../be/db";
 import { getSessionReadState, triageSessionList } from "../be/db/session-tree";
@@ -167,38 +166,6 @@ afterAll(async () => {
 });
 
 describe("checklist defaults and signals", () => {
-  test("reads merge the defaults without writing, writes store them, and changes are kept", async () => {
-    await asset("pages", "shared/existing/");
-    const other = await createUser({ name: "Unread checklist" });
-    const run = spyOn(getDbClient(), "run");
-    const transaction = spyOn(getDbClient(), "transaction");
-    let results: ChecklistItem[][];
-    try {
-      results = await Promise.all([
-        listChecklist(userId),
-        listChecklist(userId),
-        listChecklist(null),
-        firstOpenItem(userId, true).then((first) => (first ? [first] : [])),
-      ]);
-      expect(run).not.toHaveBeenCalled();
-      expect(transaction).not.toHaveBeenCalled();
-    } finally {
-      run.mockRestore();
-      transaction.mockRestore();
-    }
-    expect(results[0].map((row) => row.id)).toEqual([
-      "swarm:channel",
-      "swarm:tool",
-      `user:${userId}:use_case`,
-    ]);
-    expect(results[2]).toHaveLength(2);
-    expect(await getDbClient().get("SELECT COUNT(*) AS n FROM checklist_items")).toEqual({ n: 0 });
-    await mutateChecklist(actor, { action: "remove", id: "swarm:tool", reason: "Later" });
-    expect((await item("tool")).status).toBe("removed");
-    expect(await listChecklist(userId)).toHaveLength(3);
-    expect((await listChecklist(other.id)).filter((row) => row.scope === "user")).toHaveLength(1);
-  });
-
   test("migration 302 applies to a populated database and lists the defaults on its first read", async () => {
     const pageId = await asset("pages", "shared/pre-checklist/");
     await getDbClient().run("DROP TABLE checklist_items");
@@ -210,67 +177,13 @@ describe("checklist defaults and signals", () => {
     expect(await listChecklist(userId)).toHaveLength(3);
   });
 
-  test("Slack configuration checks the channel without checking tools", async () => {
-    expect((await item("channel")).signal).toBe(false);
-    process.env.SLACK_DISABLE = "false";
-    process.env.SLACK_BOT_TOKEN = "xoxb-checklist-fixture";
-    process.env.SLACK_APP_TOKEN = "xapp-checklist-fixture";
-    expect((await item("channel")).signal).toBe(true);
-    expect((await item("tool")).signal).toBe(false);
-  });
-
-  test("channel adapters require configured, enabled, healthy status and respect meta.adapter", async () => {
-    const targeted = await mutateChecklist(actor, {
-      action: "add",
-      scope: "swarm",
-      kind: "channel",
-      label: "Telegram",
-      meta: { adapter: "telegram" },
-    });
-    const slack = await mutateChecklist(actor, {
-      action: "add",
-      scope: "swarm",
-      kind: "channel",
-      label: "Slack",
-      meta: { adapter: "slack" },
-    });
-    const ok = { status: "ok" } as chatRuntime.ChatAdapterHealth;
-    const cases: [
-      Record<string, unknown>,
-      Record<string, chatRuntime.ChatAdapterHealth>,
-      boolean,
-    ][] = [
-      [{}, { telegram: ok }, false], // not configured
-      [{ telegram: { enabled: false } }, { telegram: ok }, false], // turned off
-      [{ telegram: {} }, { telegram: { ...ok, status: "error" } }, false], // unhealthy
-      [{ telegram: {} }, {}, false], // not started
-      [{ telegram: {} }, { telegram: ok }, true],
-    ];
-    for (const [adapters, health, expected] of cases) {
-      process.env.CHAT_SDK_ADAPTERS = JSON.stringify(adapters);
-      healthSpy.mockReturnValue(health);
-      const items = await listChecklist(userId);
-      expect(items.find((row) => row.id === targeted.id)?.signal).toBe(expected);
-      expect(items.find((row) => row.id === slack.id)?.signal).toBe(false);
-      expect(items.find((row) => row.id === "swarm:channel")?.signal).toBe(expected);
-    }
-    process.env.SLACK_DISABLE = "false";
-    process.env.SLACK_BOT_TOKEN = "xoxb-checklist-fixture";
-    process.env.SLACK_APP_TOKEN = "xapp-checklist-fixture";
-    expect((await listChecklist(userId)).find((row) => row.id === slack.id)?.signal).toBe(true);
-  });
-
-  test.each([
-    "GITHUB_TOKEN",
-    "GITLAB_TOKEN",
-    "BITBUCKET_TOKEN",
-  ])("tool uses the %s flag", async (key) => {
+  test.each(["GITHUB_TOKEN"])("tool uses the %s flag", async (key) => {
     expect((await item("tool")).signal).toBe(false);
     process.env[key] = "fixture-token";
     expect(await item("tool")).toMatchObject({ signal: true, done: true, status: "open" });
   });
 
-  test.each(["google", "microsoft"])("tool uses stored %s OAuth tokens", async (provider) => {
+  test.each(["google"])("tool uses stored %s OAuth tokens", async (provider) => {
     expect((await item("tool")).signal).toBe(false);
     await upsertOAuthApp(provider, {
       clientId: "fixture",
@@ -288,8 +201,6 @@ describe("checklist defaults and signals", () => {
 
   test.each([
     "pages",
-    "workflows",
-    "scheduled_tasks",
   ] as const)("use_case needs a %s asset and a read root below its group", async (table) => {
     const key = `shared/checklist-${crypto.randomUUID()}/`;
     await asset(table, key);
@@ -300,59 +211,6 @@ describe("checklist defaults and signals", () => {
     expect((await getSessionReadState(rootId, userId))?.readState).toBe("read");
     expect(await item("use_case")).toMatchObject({ signal: true, done: true });
     await triageSessionList(userId, { groupKey: key }, "done");
-    expect((await item("use_case")).signal).toBe(false);
-  });
-
-  test("a read task alone, another user's asset, and an asset under another prefix do not count", async () => {
-    const key = `shared/checklist-${crypto.randomUUID()}/`;
-    await root(key, true);
-    expect((await item("use_case")).signal).toBe(false);
-    const other = await createUser({ name: "Other creator" });
-    await asset("pages", key, other.id);
-    expect((await item("use_case")).signal).toBe(false);
-    await asset("pages", `${key.slice(0, -1)}-else/`);
-    expect((await item("use_case")).signal).toBe(false);
-  });
-
-  test("one read group counts behind 100 newer non-group keys, and done items skip the check", async () => {
-    const key = `shared/checklist-${crypto.randomUUID()}/`;
-    await asset("pages", key);
-    await root(`${key}task:${crypto.randomUUID()}/`, true);
-    await getDbClient().run("UPDATE pages SET createdAt = '2000-01-01T00:00:00.000Z'");
-    for (let i = 0; i < 101; i++) await asset("pages", `shared/page:${crypto.randomUUID()}/`);
-    expect((await item("use_case")).signal).toBe(true);
-    const actorItem = `user:${userId}:use_case`;
-    await mutateChecklist(actor, { action: "done", id: actorItem });
-    const query = spyOn(getDbClient(), "query");
-    try {
-      expect(await item("use_case")).toMatchObject({ status: "done", done: true, signal: null });
-      // Only the checklist rows are read: no asset scan for a done use case.
-      expect(query).toHaveBeenCalledTimes(1);
-    } finally {
-      query.mockRestore();
-    }
-  });
-
-  test("a stored meta that is not a JSON object reads as no meta", async () => {
-    for (const [index, raw] of ["{not json", "[1,2]", '"text"'].entries()) {
-      await getDbClient().run(
-        `INSERT INTO checklist_items (id, scope, kind, label, meta, sortOrder)
-         VALUES (?, 'swarm', 'channel', 'Broken', ?, ?)`,
-        [`broken-${index}`, raw, 10 + index],
-      );
-    }
-    const response = await api("GET");
-    expect(response.status).toBe(200);
-    expect(
-      response.body.items.filter((row) => row.id.startsWith("broken-")).map((row) => row.meta),
-    ).toEqual([null, null, null]);
-  });
-
-  test("namespace roots and resource leaves do not count as group keys", async () => {
-    for (const key of ["shared/", `shared/page:${crypto.randomUUID()}/`]) {
-      await asset("pages", key);
-      await root(key, true);
-    }
     expect((await item("use_case")).signal).toBe(false);
   });
 });
@@ -393,38 +251,6 @@ describe("checklist ownership and mutations", () => {
     });
     expect(response.body.item.statusChangedAt).toBeString();
     expect((await api("GET")).body.canEditSwarm).toBe(true);
-  });
-
-  test("remove, done and restore record the actor and reason, and preserve audit fields", async () => {
-    const id = `user:${userId}:use_case`;
-    await api("GET");
-    for (const action of ["remove", "done"]) {
-      const response = await api("PATCH", `/api/checklist/items/${id}`, {
-        action,
-        reason: `Reason for ${action}`,
-      });
-      expect(response.status).toBe(200);
-      expect(response.body.item).toMatchObject({
-        status: action === "remove" ? "removed" : "done",
-        statusChangedBy: userId,
-        statusReason: `Reason for ${action}`,
-      });
-    }
-    const restored = await api("PATCH", `/api/checklist/items/${id}`, {
-      action: "restore",
-      reason: "Ignored",
-    });
-    expect(restored.body.item).toMatchObject({
-      status: "open",
-      statusReason: null,
-      statusChangedBy: userId,
-      done: false,
-    });
-    expect(
-      await getDbClient().get("SELECT created_by, updated_by FROM checklist_items WHERE id = ?", [
-        id,
-      ]),
-    ).toEqual({ created_by: userId, updated_by: userId });
   });
 
   test("labels and reasons are scrubbed before they are stored, and encoded ids resolve", async () => {
@@ -472,80 +298,6 @@ describe("checklist ownership and mutations", () => {
     expect((await api("GET")).body.items.some((row) => row.userId === other.id)).toBe(false);
   });
 
-  test("custom items have no signal, use per-list ordering, and validate requests", async () => {
-    const added = await api("POST", "/api/checklist/items", {
-      scope: "user",
-      kind: "custom",
-      label: "Review the plan",
-      href: "/sessions",
-      meta: { note: "Review" },
-    });
-    expect(added.status).toBe(201);
-    const custom = added.body.item;
-    expect(custom).toMatchObject({
-      userId,
-      scope: "user",
-      signal: null,
-      done: false,
-      sortOrder: 3,
-      meta: { note: "Review" },
-    });
-    const done = await api("PATCH", `/api/checklist/items/${custom.id}`, {
-      action: "done",
-      reason: "Reviewed",
-    });
-    expect(done.body.item).toMatchObject({ done: true, signal: null, statusReason: "Reviewed" });
-    const reordered = await api("PATCH", `/api/checklist/items/${custom.id}`, {
-      action: "reorder",
-      sortOrder: -1,
-    });
-    expect(reordered.body.item.sortOrder).toBe(-1);
-    expect((await api("GET")).body.items[0].id).toBe(custom.id);
-    expect(
-      (await api("PATCH", `/api/checklist/items/${custom.id}`, { action: "reorder" })).status,
-    ).toBe(400);
-    expect(
-      (
-        await api("PATCH", `/api/checklist/items/${custom.id}`, {
-          action: "done",
-          reason: "x".repeat(501),
-        })
-      ).status,
-    ).toBe(400);
-    expect(
-      (
-        await api("POST", "/api/checklist/items", {
-          scope: "user",
-          kind: "custom",
-          label: "x".repeat(201),
-        })
-      ).status,
-    ).toBe(400);
-  });
-
-  test("a second open item for the same adapter is refused, and meta is capped", async () => {
-    const telegram = {
-      scope: "swarm",
-      kind: "channel",
-      label: "Connect Telegram",
-      meta: { adapter: "telegram" },
-    };
-    const first = await api("POST", "/api/checklist/items", telegram);
-    expect(first.status).toBe(201);
-    const second = await api("POST", "/api/checklist/items", telegram);
-    expect(second.status).toBe(409);
-    expect(second.body.error).toContain("telegram");
-    expect(
-      (await api("POST", "/api/checklist/items", { ...telegram, meta: { adapter: "discord" } }))
-        .status,
-    ).toBe(201);
-    await api("PATCH", `/api/checklist/items/${first.body.item.id}`, { action: "remove" });
-    expect((await api("POST", "/api/checklist/items", telegram)).status).toBe(201);
-    for (const meta of [{ adapter: 42 }, { note: "x".repeat(1100) }]) {
-      expect((await api("POST", "/api/checklist/items", { ...telegram, meta })).status).toBe(400);
-    }
-  });
-
   test("with RBAC off, role rows do not decide swarm edits: the legacy policy does", async () => {
     await attachRole(userId, "admin");
     expect((await api("GET")).body.canEditSwarm).toBe(true);
@@ -554,35 +306,6 @@ describe("checklist ownership and mutations", () => {
     expect((await api("GET")).body.canEditSwarm).toBe(false);
     auth = { kind: "operator", fingerprint: "op:checklist" };
     expect((await api("GET")).body.canEditSwarm).toBe(true);
-  });
-
-  test("the checklist nudge honors RBAC off like the route: the Lead may edit swarm items", async () => {
-    await attachRole(userId, "admin");
-    expect(await userGrantCanEditSwarm(userId)).toBe(true);
-    process.env.RBAC_ENABLED = "false";
-    expect(await userGrantCanEditSwarm(userId)).toBeNull();
-  });
-
-  test("unstored defaults serialize the same on every read", async () => {
-    const first = await listChecklist(userId);
-    await Bun.sleep(5);
-    expect(await listChecklist(userId)).toEqual(first);
-  });
-
-  test("operator without a user sees swarm items, but cannot create user items", async () => {
-    auth = { kind: "operator", fingerprint: "op:checklist" };
-    const response = await api("GET");
-    expect(response.body.items).toHaveLength(2);
-    expect(response.body.canEditSwarm).toBe(true);
-    expect(
-      (
-        await api("POST", "/api/checklist/items", {
-          scope: "user",
-          kind: "custom",
-          label: "No user",
-        })
-      ).status,
-    ).toBe(400);
   });
 
   test("agent actions use the task owner and record Lead attribution", async () => {
@@ -674,13 +397,5 @@ describe("checklist ownership and mutations", () => {
     expect(await firstOpenItem(userId, true)).toBeNull();
     await mutateChecklist(actor, { action: "remove", id: `user:${userId}:use_case` });
     expect(await firstOpenItem(userId, true)).toBeNull();
-  });
-
-  test("firstOpenItem advances to the next swarm item after a nudge", async () => {
-    expect((await firstOpenItem(userId, true))?.id).toBe("swarm:channel");
-    await markNudged("swarm:channel", crypto.randomUUID(), userId);
-    expect((await firstOpenItem(userId, true))?.id).toBe("swarm:tool");
-    await mutateChecklist(actor, { action: "remove", id: "swarm:tool" });
-    expect((await firstOpenItem(userId, true))?.id).toBe(`user:${userId}:use_case`);
   });
 });

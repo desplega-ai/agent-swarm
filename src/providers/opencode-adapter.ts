@@ -558,9 +558,7 @@ function toolResultText(content: ReadonlyArray<{ type: string; text?: string }> 
  * Tool name → schema group. OpenCode keys MCP tools `<server>_<tool>`; any
  * other tool is an OpenCode built-in.
  */
-export function opencodeToolGroupOf(
-  mcpServers: readonly string[],
-): (name: string) => HookToolGroup {
+function opencodeToolGroupOf(mcpServers: readonly string[]): (name: string) => HookToolGroup {
   // Longest first, so `a_b` wins over `a` for a tool `a_b_x`.
   const servers = [...mcpServers].sort((a, b) => b.length - a.length);
   return (name) => {
@@ -1002,6 +1000,9 @@ export class OpencodeAdapter implements ProviderAdapter {
           // Per-task identity, same as claude/codex: gives `store-progress` a
           // default task. The host is per task, so this is not shared.
           "X-Source-Task-Id": taskId,
+          ...(config.claimEpoch !== undefined
+            ? { "X-Task-Claim-Epoch": String(config.claimEpoch) }
+            : {}),
           ...(config.contextKey ? { "X-Context-Key": config.contextKey } : {}),
           ...(runtimeInstanceId ? { "X-Runtime-Instance-ID": runtimeInstanceId } : {}),
           ...config.traceHeaders,

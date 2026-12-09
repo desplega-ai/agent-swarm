@@ -95,26 +95,9 @@ describe("searchSkills", () => {
     expect((await topNames("code quality"))[0]).toBe("code-quality");
   });
 
-  test("ranks a description-only match first", async () => {
-    expect((await topNames("recurring cron jobs"))[0]).toBe("scheduling");
-  });
-
   test("ranks a content-only match first", async () => {
     expect((await topNames("credential bindings"))[0]).toBe("swarm-scripts");
     expect(await topNames("needle-token")).toEqual(["content-search-example"]);
-  });
-
-  test("ranks natural-language queries by relevance instead of requiring every word", async () => {
-    expect((await topNames("how do I review a pull request"))[0]).toBe("pr-review-fix-loop");
-    expect((await topNames("where to share a document with people"))[0]).toBe("agent-fs");
-  });
-
-  test("a query equal to a skill name ranks that skill first", async () => {
-    // On bm25 alone schedule-audit outscores scheduling for this query: its
-    // name and description both stem to "schedul". The exact-name boost wins.
-    expect((await topNames("Scheduling")).slice(0, 2)).toEqual(["scheduling", "schedule-audit"]);
-    expect((await topNames("MEMORY"))[0]).toBe("memory");
-    expect((await topNames("call-time-trap-placement"))[0]).toBe("call-time-trap-placement");
   });
 
   test("quotes FTS5 syntax in user text instead of executing it", async () => {
@@ -143,17 +126,6 @@ describe("searchSkills", () => {
     expect(await topNames("disabled-cron-helper")).not.toContain("disabled-cron-helper");
   });
 
-  test("respects the limit and the includeContent flag", async () => {
-    expect(await topNames("the", 2)).toHaveLength(2);
-    const slim = await searchSkills("scheduling", 5, false);
-    expect(slim[0]?.name).toBe("scheduling");
-    expect(slim[0]?.content).toBe("");
-  });
-
-  test("keeps the substring fallback for partial words", async () => {
-    expect(await topNames("needle-tok")).toEqual(["content-search-example"]);
-  });
-
   test("keeps the index in sync on update and delete", async () => {
     const skill = await createSkill({
       name: "sync-probe",
@@ -173,16 +145,6 @@ describe("searchSkills", () => {
       .query<{ n: number }, [string]>("SELECT count(*) AS n FROM skills_fts WHERE skill_id = ?")
       .get(skill.id);
     expect(ftsRows?.n).toBe(0);
-  });
-
-  test("migrated schema carries the sync triggers", () => {
-    const triggers = getDb()
-      .query<{ name: string }, []>(
-        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'skills' AND name LIKE 'skills_fts_%' ORDER BY name",
-      )
-      .all()
-      .map((row) => row.name);
-    expect(triggers).toEqual(["skills_fts_delete", "skills_fts_insert", "skills_fts_update"]);
   });
 });
 

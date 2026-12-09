@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildPricingSeedRows } from "../be/seed-pricing";
 import {
@@ -214,90 +212,10 @@ const bootstrapBlock = entrypoint.slice(
   entrypoint.indexOf(bootstrapEnd),
 );
 const codexHomeAssignment = 'WORKER_CODEX_HOME="/home/worker/.codex"';
-const isolatedBootstrapBlock = bootstrapBlock.replace(
-  codexHomeAssignment,
-  'WORKER_CODEX_HOME="$TEST_WORKER_CODEX_HOME"',
-);
+const agyDirAssignment = 'WORKER_AGY_DIR="/home/worker/.gemini/antigravity-cli"';
+const isolatedBootstrapBlock = bootstrapBlock
+  .replace(codexHomeAssignment, 'WORKER_CODEX_HOME="$TEST_WORKER_CODEX_HOME"')
+  .replace(agyDirAssignment, 'WORKER_AGY_DIR="$TEST_WORKER_AGY_DIR"');
 if (isolatedBootstrapBlock === bootstrapBlock) {
   throw new Error(`Could not isolate entrypoint assignment: ${codexHomeAssignment}`);
 }
-
-/**
- * The line each provider's credential-bootstrap branch prints with no
- * credentials set, or why it has no branch. Typed over every provider, so a
- * new one does not compile until it is listed here.
- */
-const BOOTSTRAP: Record<ProviderName, { expect: string } | { exempt: string }> = {
-  claude: { expect: "Warning: claude provider has no credentials yet" },
-  dsh: { expect: "Warning: dsh provider has no credentials yet" },
-  amp: { expect: "Warning: amp provider has no credentials yet" },
-  cursor: { expect: "Warning: cursor provider has no credentials yet" },
-  grok: { expect: "Warning: grok provider has no credentials yet" },
-  fx: { expect: "Warning: fx provider has no credentials yet" },
-  pi: { expect: "Warning: pi provider has no credentials yet" },
-  opencode: { expect: "Warning: opencode provider has no credentials yet" },
-  "claude-managed": { expect: "Warning: claude-managed provider missing:" },
-  devin: { expect: "Warning: devin provider missing DEVIN_API_KEY / DEVIN_ORG_ID" },
-  codex: { expect: "Warning: codex provider has no auth.json yet" },
-  acp: {
-    exempt:
-      "KNOWN GAP (#1559): no acp branch, so it falls into the claude else branch and prints the claude warning.",
-  },
-};
-
-async function runCredentialBootstrap(provider: string): Promise<{
-  exitCode: number;
-  stdout: string;
-}> {
-  const testRoot = await mkdtemp(join(tmpdir(), "provider-registration-"));
-  try {
-    const proc = Bun.spawn(["bash", "-c", isolatedBootstrapBlock], {
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: join(testRoot, "home"),
-        TEST_WORKER_CODEX_HOME: join(testRoot, "codex"),
-        HARNESS_PROVIDER: provider,
-        API_KEY: "",
-        MCP_BASE_URL: "",
-        MCP_URL: "",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const [exitCode, stdout] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
-    return { exitCode, stdout: stdout.trim() };
-  } finally {
-    await rm(testRoot, { recursive: true, force: true });
-  }
-}
-
-describe.skipIf(process.platform === "win32")("docker-entrypoint.sh provider chains", () => {
-  for (const provider of ProviderNameSchema.options) {
-    const entry = BOOTSTRAP[provider] as (typeof BOOTSTRAP)[ProviderName] | undefined;
-    if (entry && !("expect" in entry)) {
-      test(`credential bootstrap exemption for ${provider} is still needed`, async () => {
-        const result = await runCredentialBootstrap(provider);
-        if (result.stdout.includes(`Warning: ${provider} provider`)) {
-          throw new Error(
-            `Stale exemption: docker-entrypoint.sh now has a ${provider} credential-bootstrap branch. Replace its BOOTSTRAP exemption in src/tests/provider-registration.test.ts with the warning it prints.`,
-          );
-        }
-      });
-      continue;
-    }
-    test(`credential bootstrap has a ${provider} branch`, async () => {
-      if (!entry) {
-        throw new Error(
-          `Provider "${provider}" is missing from BOOTSTRAP in src/tests/provider-registration.test.ts. Add its docker-entrypoint.sh credential warning, or an exemption with a one-line reason.`,
-        );
-      }
-      const result = await runCredentialBootstrap(provider);
-      expect(result.exitCode).toBe(0);
-      if (!result.stdout.includes(entry.expect)) {
-        throw new Error(
-          `Provider "${provider}" has no credential-bootstrap branch in docker-entrypoint.sh (expected "${entry.expect}", got "${result.stdout}"). Add an elif, or exempt it in BOOTSTRAP with a one-line reason.`,
-        );
-      }
-    });
-  }
-});

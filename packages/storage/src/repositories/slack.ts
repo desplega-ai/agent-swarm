@@ -9,6 +9,35 @@ import type { TaskRow } from "./tasks";
  * (timestamps as the text the column stores).
  */
 
+/**
+ * The Slack ask that owns `taskId`: the task itself or the first task with
+ * source 'slack' up its chain (NULL when none). Each step follows the task
+ * that dispatched it, else its parent: a worker sent for ask B but parented to
+ * an older task for context belongs to B. A later ask parented to an earlier
+ * one owns itself, as in buildAskClosure. The walk has no depth cap; UNION
+ * drops a repeated row, so a cycle ends it.
+ */
+export function slackOwningAsk(taskId: SqlQuery): SqlQuery {
+  return sql`(WITH RECURSIVE up(id, next_id, source) AS (
+    SELECT id, COALESCE("dispatchedByTaskId", "parentTaskId"), source
+    FROM agent_tasks WHERE id = ${taskId}
+    UNION
+    SELECT p.id, COALESCE(p."dispatchedByTaskId", p."parentTaskId"), p.source
+    FROM agent_tasks p JOIN up ON p.id = up.next_id
+    WHERE up.source <> 'slack'
+  ) SELECT id FROM up WHERE source = 'slack' LIMIT 1)`;
+}
+
+/**
+ * A Lead wake's reply check: true only when `replyTaskId` belongs to the same
+ * Slack ask as `wakeTaskId`; a reply with no known ask does not count. A wake
+ * with no known ask keeps counting any reply.
+ */
+export function slackReplyOnSameAsk(replyTaskId: SqlQuery, wakeTaskId: SqlQuery): SqlQuery {
+  const wakeAsk = slackOwningAsk(wakeTaskId);
+  return sql`COALESCE(${slackOwningAsk(replyTaskId)} = ${wakeAsk}, ${wakeAsk} IS NULL)`;
+}
+
 export type SlackInboundReceiptRow = {
   id: string;
   dedup_key: string;
@@ -68,6 +97,7 @@ export type NewMergedSlackOutcome = {
   hostId: string;
   actorId: string | null;
   now: string;
+  renderedFinishedAt?: string | null;
 };
 
 export type SlackMessageRow = {
@@ -80,6 +110,7 @@ export type SlackMessageRow = {
   task_id: string | null;
   permalink: string | null;
   finalized_at: string | null;
+  rendered_finished_at: string | null;
   stream_chunks_appended: number;
   conclusion_kind: string | null;
   deferral_resolved_at: string | null;
@@ -169,7 +200,10 @@ export interface SlackRepository {
   listTreesNeedingRender(thread?: SlackThreadRef): Promise<SlackMessageRow[]>;
   /** Closes the tree when the sweep has nothing left to do for it. True when closed. */
   closeTreeIfSettled(id: string, now: string): Promise<boolean>;
-  /** True when the bot replied in the thread at or after `since`, other than `taskId`'s card. */
+  /**
+   * True when the bot replied in the thread at or after `since`, other than
+   * `taskId`'s card and replies owned by another, independent Slack ask.
+   */
   threadHasBotReplySince(
     channelId: string,
     threadTs: string,
@@ -247,6 +281,7 @@ export interface SlackRepository {
     task_id: string | null;
     permalink: string | null;
     finalized_at: string | null;
+    rendered_finished_at?: string | null;
     stream_chunks_appended: number;
     conclusion_kind: string | null;
     now: string;
@@ -276,6 +311,8 @@ export interface SlackRepository {
     u: {
       permalink: string | null;
       finalize: boolean;
+      refinalize?: boolean;
+      renderedFinishedAt?: string | null;
       streamChunksAppended: number | null;
       conclusionKind: string | null;
       touch: boolean;
@@ -544,6 +581,7 @@ export abstract class BaseSlackRepository implements SlackRepository {
           AND reply.created_at >= ${since}
           AND (reply.kind = 'agent'
             OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != ${taskId}))
+          AND ${slackReplyOnSameAsk(sql`reply.task_id`, sql`${taskId}`)}
       ) AS found`);
     return !!row?.found;
   }
@@ -649,10 +687,10 @@ export abstract class BaseSlackRepository implements SlackRepository {
     const inserted = await this.db.get<{ id: string }>(sql`
       INSERT INTO slack_messages (
         id, context_key, channel_id, thread_ts, ts, kind, task_id, permalink,
-        finalized_at, merged_into_id, created_at, updated_at, created_by, updated_by
+        finalized_at, rendered_finished_at, merged_into_id, created_at, updated_at, created_by, updated_by
       ) VALUES (${row.id}, ${row.contextKey}, ${row.channelId}, ${row.threadTs}, ${row.ts},
-        'outcome', ${row.taskId}, ${row.permalink}, ${row.now}, ${row.hostId}, ${row.now},
-        ${row.now}, ${row.actorId}, ${row.actorId})
+        'outcome', ${row.taskId}, ${row.permalink}, ${row.now}, ${row.renderedFinishedAt ?? null},
+        ${row.hostId}, ${row.now}, ${row.now}, ${row.actorId}, ${row.actorId})
       ON CONFLICT DO NOTHING
       RETURNING id`);
     return !!inserted;
@@ -713,6 +751,7 @@ export abstract class BaseSlackRepository implements SlackRepository {
     task_id: string | null;
     permalink: string | null;
     finalized_at: string | null;
+    rendered_finished_at?: string | null;
     stream_chunks_appended: number;
     conclusion_kind: string | null;
     now: string;
@@ -721,16 +760,17 @@ export abstract class BaseSlackRepository implements SlackRepository {
     return this.db.get<SlackMessageRow>(sql`
       INSERT INTO slack_messages (
         id, context_key, channel_id, thread_ts, ts, kind, task_id, permalink,
-        finalized_at, stream_chunks_appended, conclusion_kind, created_at, updated_at, created_by, updated_by
+        finalized_at, rendered_finished_at, stream_chunks_appended, conclusion_kind, created_at, updated_at, created_by, updated_by
       ) VALUES (${r.id}, ${r.context_key}, ${r.channel_id}, ${r.thread_ts}, ${r.ts}, ${r.kind},
-        ${r.task_id}, ${r.permalink}, ${r.finalized_at}, ${r.stream_chunks_appended},
-        ${r.conclusion_kind}, ${r.now}, ${r.now}, ${r.actor}, ${r.actor})
+        ${r.task_id}, ${r.permalink}, ${r.finalized_at}, ${r.rendered_finished_at ?? null},
+        ${r.stream_chunks_appended}, ${r.conclusion_kind}, ${r.now}, ${r.now}, ${r.actor}, ${r.actor})
       ON CONFLICT(channel_id, ts) DO UPDATE SET
         context_key = excluded.context_key,
         kind = excluded.kind,
         task_id = COALESCE(excluded.task_id, slack_messages.task_id),
         permalink = COALESCE(excluded.permalink, slack_messages.permalink),
         finalized_at = COALESCE(excluded.finalized_at, slack_messages.finalized_at),
+        rendered_finished_at = COALESCE(excluded.rendered_finished_at, slack_messages.rendered_finished_at),
         stream_chunks_appended = ${greatestStrict(
           sql`excluded.stream_chunks_appended`,
           sql`slack_messages.stream_chunks_appended`,
@@ -782,6 +822,8 @@ export abstract class BaseSlackRepository implements SlackRepository {
     u: {
       permalink: string | null;
       finalize: boolean;
+      refinalize?: boolean;
+      renderedFinishedAt?: string | null;
       streamChunksAppended: number | null;
       conclusionKind: string | null;
       touch: boolean;
@@ -789,12 +831,21 @@ export abstract class BaseSlackRepository implements SlackRepository {
       now: string;
     },
   ): Promise<SlackMessageRow | null> {
-    const finalized = u.finalize ? sql`COALESCE(finalized_at, ${u.now})` : sql`finalized_at`;
+    const finalized = u.refinalize
+      ? sql`${u.now}`
+      : u.finalize
+        ? sql`COALESCE(finalized_at, ${u.now})`
+        : sql`finalized_at`;
+    const renderedFinished =
+      u.renderedFinishedAt !== undefined && u.renderedFinishedAt !== null
+        ? sql`${u.renderedFinishedAt}`
+        : sql`rendered_finished_at`;
     const updated = u.touch ? sql`${u.now}` : sql`updated_at`;
     return this.db.get<SlackMessageRow>(sql`
       UPDATE slack_messages SET
         permalink = COALESCE(${u.permalink}, permalink),
         finalized_at = ${finalized},
+        rendered_finished_at = ${renderedFinished},
         stream_chunks_appended = COALESCE(${u.streamChunksAppended}, stream_chunks_appended),
         conclusion_kind = COALESCE(${u.conclusionKind}, conclusion_kind),
         updated_at = ${updated},

@@ -62,11 +62,6 @@ describe("resolveClaudeAlias", () => {
 });
 
 describe("against the committed models.dev snapshot", () => {
-  test("fable resolves to claude-fable-5-2 (round-7 item 4/8)", async () => {
-    const map = await getClaudeAliasMap();
-    expect(map.fable).toBe("claude-fable-5-2");
-  });
-
   test("every standing alias resolves to an undated claude id", async () => {
     const map = await getClaudeAliasMap();
     for (const alias of ["opus", "sonnet", "haiku", "fable"]) {

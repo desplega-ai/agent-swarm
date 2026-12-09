@@ -8,14 +8,7 @@
  * - Detects bot mentions
  */
 
-import {
-  failTask,
-  findActiveTasksByVcs,
-  findTaskByVcs,
-  getAllAgents,
-  incrKv,
-  upsertKv,
-} from "../be/db";
+import { failTask, findActiveTasksByVcs, getAllAgents, incrKv, upsertKv } from "../be/db";
 import { renderIdentity, resolveIdentity } from "../be/identity";
 import { isUnmappedIdentityDismissed } from "../be/unmapped-identities";
 import {
@@ -28,9 +21,10 @@ import { resolveTemplate } from "../prompts/resolver";
 import { gitlabContextKey } from "../tasks/context-key";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import type { AgentTask } from "../types";
+import { escapeRegExp } from "../utils/escape-regexp";
 import { getGitLabBotName } from "./auth";
 import { addGitLabNoteReaction, addGitLabReaction } from "./reactions";
-import type { GitLabUser } from "./types";
+import type { GitLabProject, GitLabUser } from "./types";
 // Side-effect import: registers all GitLab event templates in the in-memory registry
 import "./templates";
 import type { IssueEvent, MergeRequestEvent, NoteEvent, PipelineEvent } from "./types";
@@ -52,13 +46,17 @@ function isDuplicate(key: string): boolean {
 
 // ── Helpers ──
 
+function botMentionPattern(flags: "i" | "gi"): RegExp {
+  return new RegExp(`@${escapeRegExp(getGitLabBotName())}(?![\\w-])`, flags);
+}
+
 function detectMention(text: string | null | undefined): boolean {
   if (!text) return false;
-  return new RegExp(`@${getGitLabBotName()}\\b`, "i").test(text);
+  return botMentionPattern("i").test(text);
 }
 
 function extractMentionContext(text: string): string {
-  return text.replace(new RegExp(`@${getGitLabBotName()}\\b`, "gi"), "").trim();
+  return text.replace(botMentionPattern("gi"), "").trim();
 }
 
 // Legacy rows written before contextKey existed: scoped only on positive evidence.
@@ -85,6 +83,12 @@ function isScopedTask(task: AgentTask, kind: "mr" | "issue", contextKey: string)
     (task.taskType !== undefined && legacy.taskTypes.has(task.taskType)) ||
     (task.vcsEventType !== undefined && legacy.eventTypes.has(task.vcsEventType))
   );
+}
+
+async function findScopedActiveTasks(project: GitLabProject, kind: "mr" | "issue", iid: number) {
+  const contextKey = gitlabContextKey({ projectId: project.id, kind, iid });
+  const tasks = await findActiveTasksByVcs(project.path_with_namespace, iid, "gitlab");
+  return tasks.filter((task) => isScopedTask(task, kind, contextKey));
 }
 
 async function findLeadAgent() {
@@ -285,13 +289,8 @@ export async function handleMergeRequest(
       // Every active task, not only the newest: a note task is a child of the
       // MR task, and failTask does not cascade up to the parent.
       const reason = action === "merge" ? "MR was merged" : "MR was closed";
-      const mrContextKey = gitlabContextKey({
-        projectId: String(project.id),
-        kind: "mr",
-        iid: mr.iid,
-      });
-      const tasks = await findActiveTasksByVcs(repo, mr.iid, "gitlab");
-      for (const task of tasks.filter((t) => isScopedTask(t, "mr", mrContextKey))) {
+      const tasks = await findScopedActiveTasks(project, "mr", mr.iid);
+      for (const task of tasks) {
         console.log(`[GitLab] Cancelling task ${task.id} — ${reason}`);
         await failTask(task.id, reason, { statusKind: "external" });
       }
@@ -300,11 +299,9 @@ export async function handleMergeRequest(
 
     case "update": {
       // Check if there's an active task for this MR — if so, notify about the update
-      const task = await findTaskByVcs(repo, mr.iid, "gitlab");
+      const [task] = await findScopedActiveTasks(project, "mr", mr.iid);
       if (task) {
         console.log(`[GitLab] MR #${mr.iid} updated, active task exists: ${task.id}`);
-        // Don't create a new task — the worker will see the changes
-        return { created: false };
       }
       return { created: false };
     }
@@ -402,15 +399,8 @@ export async function handleIssue(
     }
 
     case "close": {
-      const issueContextKey = gitlabContextKey({
-        projectId: String(project.id),
-        kind: "issue",
-        iid: issue.iid,
-      });
       // Newest issue-scoped task only; MR !N shares the iid but not the issue.
-      const existingTask = (await findActiveTasksByVcs(repo, issue.iid, "gitlab")).find((t) =>
-        isScopedTask(t, "issue", issueContextKey),
-      );
+      const [existingTask] = await findScopedActiveTasks(project, "issue", issue.iid);
       if (existingTask) {
         console.log(`[GitLab] Cancelling task ${existingTask.id} — issue closed`);
         await failTask(existingTask.id, "Issue was closed", { statusKind: "external" });
@@ -452,18 +442,18 @@ export async function handleNote(event: NoteEvent): Promise<{ created: boolean; 
   // Determine the target entity (MR or issue)
   let targetNumber: number | undefined;
   let targetUrl: string;
-  let eventType: string;
+  let kind: "mr" | "issue";
   let entityLabel: string;
 
   if (note.noteable_type === "MergeRequest" && event.merge_request) {
     targetNumber = event.merge_request.iid;
     targetUrl = event.merge_request.url ?? note.url;
-    eventType = "note_on_mr";
+    kind = "mr";
     entityLabel = `MR #${targetNumber}`;
   } else if (note.noteable_type === "Issue" && event.issue) {
     targetNumber = event.issue.iid;
     targetUrl = event.issue.url ?? note.url;
-    eventType = "note_on_issue";
+    kind = "issue";
     entityLabel = `Issue #${targetNumber}`;
   } else {
     console.log(`[GitLab] Ignoring note on ${note.noteable_type}`);
@@ -471,7 +461,9 @@ export async function handleNote(event: NoteEvent): Promise<{ created: boolean; 
   }
 
   // Check if there's already an active task for this entity
-  const existingTask = targetNumber ? await findTaskByVcs(repo, targetNumber, "gitlab") : null;
+  const [existingTask] = targetNumber
+    ? await findScopedActiveTasks(project, kind, targetNumber)
+    : [];
 
   const existingTaskNote = existingTask
     ? `\n\n_Note: There's an active task (${existingTask.id}) for this ${entityLabel}._`
@@ -501,7 +493,7 @@ export async function handleNote(event: NoteEvent): Promise<{ created: boolean; 
       vcsProvider: "gitlab",
       taskType: "gitlab-comment",
       vcsRepo: repo,
-      vcsEventType: eventType,
+      vcsEventType: `note_on_${kind}`,
       vcsNumber: targetNumber,
       vcsCommentId: note.id,
       vcsAuthor: user.username,
@@ -509,24 +501,14 @@ export async function handleNote(event: NoteEvent): Promise<{ created: boolean; 
       vcsUrl: targetUrl,
       parentTaskId: existingTask?.id,
       contextKey: targetNumber
-        ? gitlabContextKey({
-            projectId: String(project.id),
-            kind: note.noteable_type === "MergeRequest" ? "mr" : "issue",
-            iid: targetNumber,
-          })
+        ? gitlabContextKey({ projectId: project.id, kind, iid: targetNumber })
         : undefined,
     },
     { origin: "webhook" },
   );
 
   try {
-    await addGitLabNoteReaction(
-      repo,
-      note.noteable_type === "MergeRequest" ? "mr" : "issue",
-      targetNumber!,
-      note.id,
-      "eyes",
-    );
+    await addGitLabNoteReaction(repo, kind, targetNumber!, note.id, "eyes");
   } catch {}
 
   return { created: true, taskId: task.id };
@@ -558,7 +540,7 @@ export async function handlePipeline(
   }
 
   // Only create task if there's already an active task for this MR
-  const existingTask = await findTaskByVcs(repo, mrIid, "gitlab");
+  const [existingTask] = await findScopedActiveTasks(project, "mr", mrIid);
   if (!existingTask) {
     return { created: false };
   }

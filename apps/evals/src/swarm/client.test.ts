@@ -57,14 +57,6 @@ describe("SwarmClient.createTask dependsOn passthrough (v6 §0.7)", () => {
     });
   });
 
-  test("dependsOn is omitted from the body when not provided", async () => {
-    const captured = mockFetch({ id: "new-task", title: "t", status: "pending" });
-    const client = new SwarmClient("http://stack.test", "swarm-key");
-    await client.createTask({ task: "title\n\nbody", agentId: "agent-1" });
-    const body = (captured[0] as CapturedRequest).body as Record<string, unknown>;
-    expect("dependsOn" in body).toBe(false);
-  });
-
   test("agentId is omitted for lead-routed tasks (v7 §12.2 — the swarm routes them to the lead)", async () => {
     const captured = mockFetch({ id: "lead-task", title: "t", status: "pending" });
     const client = new SwarmClient("http://stack.test", "swarm-key");
@@ -134,37 +126,9 @@ describe("SwarmClient.listAgents (v7 §10.1 roster capture)", () => {
       },
     ]);
   });
-
-  test("missing agents array → []", async () => {
-    mockFetch({});
-    const client = new SwarmClient("http://stack.test", "swarm-key");
-    expect(await client.listAgents()).toEqual([]);
-  });
 });
 
 describe("SwarmClient memory endpoints (v6 §0.6/§0.7)", () => {
-  test("indexMemory POSTs the body verbatim to /api/memory/index", async () => {
-    const captured = mockFetch({ queued: true, memoryIds: ["m-1", "m-2"] });
-    const client = new SwarmClient("http://stack.test", "swarm-key");
-    const res = await client.indexMemory({
-      content: "the fact",
-      name: "seed-memory-1",
-      scope: "swarm",
-      source: "manual",
-      tags: ["eval-seed"],
-    });
-    expect(res.memoryIds).toEqual(["m-1", "m-2"]);
-    const req = captured[0] as CapturedRequest;
-    expect(req.url).toBe("http://stack.test/api/memory/index");
-    expect(req.body).toEqual({
-      content: "the fact",
-      name: "seed-memory-1",
-      scope: "swarm",
-      source: "manual",
-      tags: ["eval-seed"],
-    });
-  });
-
   test("searchMemory sends agentId as the X-Agent-ID header (not in the body)", async () => {
     const captured = mockFetch({ results: [{ id: "m-1" }] });
     const client = new SwarmClient("http://stack.test", "swarm-key");

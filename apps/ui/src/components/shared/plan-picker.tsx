@@ -15,7 +15,11 @@ import { PLAN_SOURCES, type PlanSource } from "@/lib/provider-quota";
 import { cn } from "@/lib/utils";
 
 /** Credential types billed as a flat subscription. Mirrors `SUBSCRIPTION_KEY_TYPES` on the server. */
-const SUBSCRIPTION_KEY_TYPES = new Set(["CLAUDE_CODE_OAUTH_TOKEN", "CODEX_OAUTH"]);
+const SUBSCRIPTION_KEY_TYPES = new Set([
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CODEX_OAUTH",
+  "ANTIGRAVITY_OAUTH",
+]);
 
 export function isSubscriptionKeyType(keyType: string | null): boolean {
   return keyType !== null && SUBSCRIPTION_KEY_TYPES.has(keyType);

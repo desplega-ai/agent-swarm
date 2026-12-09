@@ -10,6 +10,8 @@ import {
   waitForReaction,
 } from "./slack-helpers";
 
+import { setGlobalConfig } from "./workflow-helpers";
+
 async function setAdditiveSlack(ctx: ScenarioContext, enabled: boolean): Promise<void> {
   const priorConnections = ctx.slack.apiCalls("apps.connections.open").length;
   const response = await ctx.api("PUT", "/api/config", {
@@ -53,6 +55,7 @@ export const slackPreTaskCreateBlock: Scenario = {
   order: 175,
   async run(ctx) {
     let extensionId: string | undefined;
+    const cleanups: Array<() => Promise<void>> = [];
     let restoreAdditiveSlack = false;
     try {
       const leadId = await registerLead(ctx, `e2e-blocked-flush-lead-${ctx.nonce}`);
@@ -63,6 +66,12 @@ export const slackPreTaskCreateBlock: Scenario = {
       await claim(ctx, leadId, rootTaskId);
 
       extensionId = await installBlockingTemplate(ctx);
+      cleanups.push(
+        await setGlobalConfig(ctx, "OPENAI_DECISIONS_API_KEY", "e2e-decisions-key", true),
+      );
+      cleanups.push(
+        await setGlobalConfig(ctx, "OPENAI_DECISIONS_BASE_URL", `${ctx.llm.origin}/gateway/v1/`),
+      );
       restoreAdditiveSlack = true;
       await setAdditiveSlack(ctx, true);
       const existingThreadMessageTimestamps = new Set(
@@ -101,11 +110,37 @@ export const slackPreTaskCreateBlock: Scenario = {
         ),
         "A feedback or tree message was posted for a blocked task",
       );
+      await cleanupExtension(ctx, extensionId);
+      extensionId = undefined;
+      const gate = await ctx.api("POST", "/api/extensions/install", {
+        body: { template: "slack-reply-gate", config: { provider: "openai", mode: "enforce" } },
+      });
+      expectStatus(gate, [200], "install the Slack reply gate");
+      extensionId = String(asRecord(asRecord(gate.json).extension).id);
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extensionId}/enable`),
+        [200],
+        "enable reply gate",
+      );
+      const reply = await ctx.slack.postMessage({
+        channel: "general",
+        user: "alice",
+        thread_ts: root.ts,
+        text: `lol nice ${ctx.nonce}`,
+      });
+      await waitForReaction(ctx, reply.ts, "mute");
+      expect(
+        ctx.llm
+          .requestsTo("/gateway/v1/decisions")
+          .some((request) => JSON.stringify(request.body).includes(`lol nice ${ctx.nonce}`)),
+        "reply gate classified the buffered message at the gateway",
+      );
     } finally {
       try {
         if (restoreAdditiveSlack) await setAdditiveSlack(ctx, false);
       } finally {
         if (extensionId) await cleanupExtension(ctx, extensionId);
+        for (const cleanup of cleanups.reverse()) await cleanup();
       }
     }
   },

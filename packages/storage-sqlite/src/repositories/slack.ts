@@ -9,6 +9,7 @@ import {
   type SlackReconcileSource,
   type SlackThreadRef,
   type SqlQuery,
+  slackReplyOnSameAsk,
   sql,
   type TaskRow,
 } from "@desplega/storage";
@@ -69,6 +70,12 @@ const TREE_NEEDS_RENDER = sql`(${TREE_VISIBLE} AND (
            AND task."createdAt" >= state.activated_at
            AND (
              (outcome.finalized_at IS NULL AND outcome.delivery_abandoned_at IS NULL)
+             OR (
+               outcome.finalized_at IS NOT NULL
+               AND outcome.delivery_abandoned_at IS NULL
+               AND task."finishedAt" IS NOT NULL
+               AND COALESCE(outcome.rendered_finished_at, outcome.finalized_at) < task."finishedAt"
+             )
              OR outcome.updated_at > tree.updated_at
            )
          )
@@ -97,15 +104,22 @@ function outcomeWindow(window: SlackOutcomeWindowParams): SqlQuery {
 }
 
 /**
- * A Lead deferred wake whose answer already reached the thread. Needs alias
- * `task`. Keep in step with threadHasBotReplySince.
+ * A deferred wake whose answer already reached the thread. A Lead wake counts
+ * any bot reply but one owned by another, independent Slack ask; a worker wake
+ * counts only its own reply on the wake or its ask.
+ * Needs alias `task`. Keep in step with isWakeAnsweredByReply in render-v2.
  */
 const WAKE_ALREADY_ANSWERED = sql`(task."slackReplySent" = 1 OR EXISTS (
   SELECT 1 FROM slack_messages reply
   WHERE reply.channel_id = task."slackChannelId" AND reply.thread_ts = task."slackThreadTs"
     AND reply.created_at >= task."createdAt"
-    AND (reply.kind = 'agent'
-      OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != task.id))))`;
+    AND CASE WHEN EXISTS (SELECT 1 FROM agents lead WHERE lead.id = task."agentId" AND lead."isLead" = 1)
+      THEN (reply.kind = 'agent'
+        OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != task.id))
+        AND ${slackReplyOnSameAsk(sql`reply.task_id`, sql`task.id`)}
+      ELSE reply.kind = 'agent' AND reply.created_by = task."agentId"
+        AND reply.task_id IN (task.id, task."parentTaskId")
+    END))`;
 
 export class SqliteSlackRepository extends BaseSlackRepository {
   lastInboundFailure(): Promise<{ error_code: string | null; updated_at: string } | null> {
@@ -180,7 +194,7 @@ export class SqliteSlackRepository extends BaseSlackRepository {
           SELECT 1 FROM slack_messages outcome
           WHERE outcome.kind = 'outcome'
           AND outcome.task_id = task.id
-          AND (outcome.finalized_at IS NOT NULL OR outcome.delivery_abandoned_at IS NOT NULL)
+          AND ((outcome.finalized_at IS NOT NULL AND (task."finishedAt" IS NULL OR COALESCE(outcome.rendered_finished_at, outcome.finalized_at) >= task."finishedAt")) OR outcome.delivery_abandoned_at IS NOT NULL)
         )
       ) OR EXISTS (
         SELECT 1 FROM slack_messages outcome
@@ -234,7 +248,7 @@ export class SqliteSlackRepository extends BaseSlackRepository {
        )
        AND NOT EXISTS (SELECT 1 FROM slack_messages card WHERE card.kind = 'outcome'
          AND card.task_id = task.id
-         AND (card.finalized_at IS NOT NULL OR card.delivery_abandoned_at IS NOT NULL))) AS eligible
+         AND ((card.finalized_at IS NOT NULL AND (task."finishedAt" IS NULL OR COALESCE(card.rendered_finished_at, card.finalized_at) >= task."finishedAt")) OR card.delivery_abandoned_at IS NOT NULL))) AS eligible
       FROM candidates task, slack_render_v2_state state WHERE state.id = 1 ORDER BY task.id`);
       case "outcome":
         return this.db.query<SlackReconcileCandidate>(sql`

@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { formatRelativeTime } from "@/lib/utils";
 import { AdoptionView } from "./components/adoption-view";
+import { SkillTypeBadge } from "./components/skill-type-badge";
 import {
   compareIsoNullsLast,
   formatCount,
@@ -32,14 +33,6 @@ import {
 
 /** A skill row plus its load count in the selected window. */
 type SkillRow = Skill & { uses: number };
-
-function TypeBadge({ type }: { type: string }) {
-  return (
-    <Badge variant="outline" size="tag">
-      {type}
-    </Badge>
-  );
-}
 
 function ScopeBadge({ scope }: { scope: string }) {
   const colors: Record<string, string> = {
@@ -129,9 +122,10 @@ export default function SkillsPage() {
       {
         field: "type",
         headerName: "Type",
-        width: 90,
+        width: 112,
+        minWidth: 106,
         cellRenderer: (params: ICellRendererParams<SkillRow>) =>
-          params.value ? <TypeBadge type={params.value} /> : null,
+          params.value ? <SkillTypeBadge type={params.value} /> : null,
       },
       {
         field: "scope",
@@ -156,7 +150,8 @@ export default function SkillsPage() {
       {
         field: "version",
         headerName: "Ver",
-        width: 60,
+        width: 72,
+        type: "numericColumn",
       },
       {
         field: "isEnabled",

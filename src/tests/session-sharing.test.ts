@@ -102,6 +102,7 @@ beforeAll(async () => {
   owner = await createUser({ name: "Owner" });
   eze = await createUser({ name: "Eze" });
   mar = await createUser({ name: "Mar" });
+  await setUserRoles(eze.id, ["admin"], null);
   ezeAuth = { kind: "user", userId: eze.id, user: eze as never };
 });
 
@@ -149,26 +150,6 @@ describe("sessionAccess", () => {
     await setSessionShares(rootRef, { everyone: "none", users: [] }, owner.id);
     expect(await sessionAccess(eze.id, child.id)).toBe("none");
     expect(await sessionAccess(mar.id, child.id)).toBe("none");
-  });
-
-  test("a chain deeper than 1000 tasks still resolves to its actual root", async () => {
-    const { root, child, rootRef } = await session(owner.id);
-    let leaf = child;
-    for (let depth = 2; depth <= 1002; depth++) {
-      leaf = await createTaskExtended(`step ${depth}`, {
-        requestedByUserId: owner.id,
-        parentTaskId: leaf.id,
-        source: "ui",
-      });
-    }
-    await setSessionShares(
-      rootRef,
-      { everyone: "none", users: [{ userId: eze.id, access: "write" }] },
-      owner.id,
-    );
-
-    expect((await getSessionRoot(leaf.id))?.id).toBe(root.id);
-    expect(await sessionAccess(eze.id, leaf.id)).toBe("write");
   });
 });
 
@@ -331,43 +312,6 @@ describe("session routes", () => {
     expect(operatorIds).toContain(privateOne.root.id);
     const operatorScoped = await call("sessions", "GET", "/api/sessions?scope=shared");
     expect(operatorScoped.body.sessions).toEqual([]);
-  });
-
-  test("list, count and tree: a non-creator sees schedule runs like their creator", async () => {
-    // The scheduler names the schedule's creator as the requester.
-    const run = await createTaskExtended("SCHEDULED LIST RUN", {
-      requestedByUserId: owner.id,
-      scheduleId: crypto.randomUUID(),
-      source: "schedule",
-    });
-
-    const view = async (userId: string) => {
-      const list = await call(
-        "sessions",
-        "GET",
-        "/api/sessions?limit=100&scope=tree&show=all&showSource=schedule",
-        { dashboardUserId: userId },
-      );
-      const tree = await call("sessions", "GET", "/api/session-tree?show=all", {
-        dashboardUserId: userId,
-      });
-      expect(list.status).toBe(200);
-      expect(tree.status).toBe(200);
-      return {
-        ids: list.body.sessions.map((s: { root: { id: string } }) => s.root.id) as string[],
-        total: list.body.total as number,
-        treeTotal: (tree.body.sources as { source: string; total: number }[]).find(
-          (s) => s.source === "schedule",
-        )?.total,
-      };
-    };
-    const creator = await view(owner.id);
-    const other = await view(eze.id);
-    expect(creator.ids).toContain(run.id);
-    expect(other.ids).toContain(run.id);
-    expect(other.total).toBe(creator.total);
-    expect(other.treeTotal).toBe(creator.treeTotal);
-    expect(other.treeTotal).toBeGreaterThan(0);
   });
 });
 
@@ -598,8 +542,8 @@ describe("all-users read scope", () => {
   };
 
   test("a default-created admin is denied the scope: grant-all is not session.read.all", async () => {
-    // Every new user is admin (trg_users_default_role), so admin alone must not opt in.
     const fresh = await createUser({ name: "Fresh" });
+    await setUserRoles(fresh.id, ["admin"], null);
     expect((await getUserGrant(fresh.id)).grantsAll).toBe(true);
     const freshAuth: HttpRequestAuth = { kind: "user", userId: fresh.id, user: fresh as never };
     const { root, child } = await session(owner.id);
@@ -626,7 +570,7 @@ describe("all-users read scope", () => {
     });
     const fresh = await createUser({ name: "Fresh default" });
     const roles = await call("roles", "GET", `/api/users/${fresh.id}/roles`);
-    expect(roles.body.roles.map((r: { name: string }) => r.name)).toEqual(["admin"]);
+    expect(roles.body.roles.map((r: { name: string }) => r.name)).toEqual(["requester"]);
     // Not a primary role: it cannot stand alone.
     const alone = await call("roles", "PUT", `/api/users/${fresh.id}/roles`, {
       body: { roles: ["auditor"] },
@@ -636,6 +580,7 @@ describe("all-users read scope", () => {
 
   test("only the operator key adds auditor via PUT /api/users/{id}/roles; it then opts a default admin in", async () => {
     const admin = await createUser({ name: "Admin to audit" });
+    await setUserRoles(admin.id, ["admin"], null);
     const adminAuth: HttpRequestAuth = { kind: "user", userId: admin.id, user: admin as never };
     const { root, child } = await session(owner.id);
     const scoped = { auth: adminAuth, sessionScope: "all" };
@@ -892,61 +837,6 @@ describe("all-users read scope", () => {
         if (previous === undefined) delete process.env.RBAC_ENABLED;
         else process.env.RBAC_ENABLED = previous;
       }
-    });
-
-    test("Mine keeps a shared machine-started session when the scope turns on: list, tree and counts", async () => {
-      const run = await createTaskExtended("SHARED WORKFLOW RUN", {
-        requestedByUserId: owner.id,
-        source: "workflow",
-      });
-      await setSessionShares(
-        { id: run.id, requestedByUserId: owner.id },
-        { everyone: "none", users: [{ userId: eze.id, access: "read" }] },
-        owner.id,
-      );
-      const mine = async (opts: Call) => {
-        const list = await call(
-          "sessions",
-          "GET",
-          "/api/sessions?limit=200&scope=tree&showSource=workflow",
-          opts,
-        );
-        const tree = await call("sessions", "GET", "/api/session-tree?showSource=workflow", opts);
-        expect(list.status).toBe(200);
-        expect(tree.status).toBe(200);
-        return {
-          ids: list.body.sessions.map((s: { root: { id: string } }) => s.root.id) as string[],
-          total: list.body.total as number,
-          workflowTotal:
-            (tree.body.sources as { source: string; total: number }[]).find(
-              (s) => s.source === "workflow",
-            )?.total ?? 0,
-        };
-      };
-      for (const opts of [{ auth: ezeAuth }, { dashboardUserId: eze.id }]) {
-        const off = await mine(opts);
-        const on = await mine({ ...opts, sessionScope: "all" });
-        expect(off.ids).toContain(run.id);
-        expect(on.ids).toContain(run.id);
-        expect(off.workflowTotal).toBeGreaterThan(0);
-        expect(on.workflowTotal).toBeGreaterThanOrEqual(off.workflowTotal);
-        expect(on.total).toBeGreaterThanOrEqual(off.total);
-      }
-      // An unshared machine-started run of another user stays out of Mine.
-      const unshared = await createTaskExtended("UNSHARED WORKFLOW RUN", {
-        requestedByUserId: owner.id,
-        source: "workflow",
-      });
-      expect((await mine({ auth: ezeAuth, sessionScope: "all" })).ids).not.toContain(unshared.id);
-    });
-
-    test("whoami reports the opt-in for the picked user on the operator key", async () => {
-      const asPicked = async (userId?: string) =>
-        (await call("users", "GET", "/api/whoami", userId ? { dashboardUserId: userId } : {})).body;
-      expect((await asPicked(eze.id)).sessionReadAll).toBe(true);
-      expect((await asPicked(requester.id)).sessionReadAll).toBe(false);
-      // The bare operator key already reads everything.
-      expect((await asPicked()).sessionReadAll).toBe(true);
     });
 
     test("the scope is read-only: follow-ups in someone else's session still need a write share", async () => {

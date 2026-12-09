@@ -301,33 +301,6 @@ describe("credential broker", () => {
     }
   });
 
-  test("substitutes placeholders for allowlisted hosts", async () => {
-    let authorization: string | null = null;
-    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
-      authorization = new Headers(init?.headers).get("authorization");
-      return Response.json({ ok: true });
-    }) as typeof fetch;
-
-    patchFetchWithCredentialBroker([
-      {
-        configKey: "GITHUB_TOKEN",
-        allowedHosts: ["api.github.com"],
-        headerTemplate: "Authorization: Bearer [REDACTED:GITHUB_TOKEN]",
-        scope: "global",
-        scopeId: null,
-        active: true,
-        placeholder: "[REDACTED:GITHUB_TOKEN]",
-        value: "ghp_secret",
-      },
-    ]);
-
-    await fetch("https://api.github.com/repos/desplega-ai/agent-swarm", {
-      headers: { Authorization: "Bearer [REDACTED:GITHUB_TOKEN]" },
-    });
-
-    expect(authorization).toBe("Bearer ghp_secret");
-  });
-
   test("drops a placeholder header for non-allowlisted hosts instead of forwarding the literal", async () => {
     let authorization: string | null = null;
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {

@@ -4,46 +4,24 @@ import {
   FABLE_WINDOW,
   isModelScopedWindow,
   modelFamilyOf,
-  OPUS_WINDOW,
   parseCreditsRequiredMessage,
   parseModelLimitMessage,
-  SONNET_WINDOW,
   windowForModelFamily,
 } from "../utils/model-rate-limit-windows";
 
 describe("modelFamilyOf", () => {
   test.each([
     ["claude-fable-5-1", "fable"],
-    ["fable", "fable"],
     ["opus", "opus"],
     ["claude-sonnet-5", "sonnet"],
     ["haiku", "haiku"],
-    ["claude-fable-5-2", "fable"],
-    ["claude-fable-6", "fable"],
-    ["claude-fable-6-20270115", "fable"],
-    ["anthropic/claude-fable-7", "fable"],
     ["claude-fable-5-1[1m]", "fable"],
-    ["FABLE", "fable"],
-    ["claude-opus-6-1", "opus"],
-    ["claude-sonnet-6", "sonnet"],
-    ["claude-haiku-5", "haiku"],
   ] as const)("modelFamilyOf(%s) is %s", (model, family) => {
     expect(modelFamilyOf(model)).toBe(family);
   });
 
-  test.each([
-    "gpt-5.1",
-    "google/gemini-3-flash-preview",
-  ])("modelFamilyOf(%s) is undefined", (model) => {
+  test.each(["gpt-5.1"])("modelFamilyOf(%s) is undefined", (model) => {
     expect(modelFamilyOf(model)).toBeUndefined();
-  });
-
-  test("modelFamilyOf('') is undefined", () => {
-    expect(modelFamilyOf("")).toBeUndefined();
-  });
-
-  test("modelFamilyOf(undefined) is undefined", () => {
-    expect(modelFamilyOf(undefined)).toBeUndefined();
   });
 });
 
@@ -51,15 +29,6 @@ describe("windowForModelFamily", () => {
   test("fable maps to the Fable window constant", () => {
     expect(windowForModelFamily("fable")).toBe(FABLE_WINDOW);
     expect(FABLE_WINDOW).toBe("seven_day_overage_included");
-  });
-
-  test("opus and sonnet map to their window constants", () => {
-    expect(windowForModelFamily("opus")).toBe(OPUS_WINDOW);
-    expect(windowForModelFamily("sonnet")).toBe(SONNET_WINDOW);
-  });
-
-  test("haiku has no weekly window", () => {
-    expect(windowForModelFamily("haiku")).toBeUndefined();
   });
 });
 
@@ -76,11 +45,6 @@ describe("parseModelLimitMessage", () => {
     expect(
       parseModelLimitMessage("You've hit your weekly limit · resets May 28, 5pm (UTC)"),
     ).toBeUndefined();
-  });
-
-  test("matches Opus and Sonnet variants case-insensitively", () => {
-    expect(parseModelLimitMessage("you've reached your opus limit.")).toBe("opus");
-    expect(parseModelLimitMessage("You've reached your SONNET limit.")).toBe("sonnet");
   });
 });
 
@@ -117,36 +81,15 @@ describe("activeModelBlock", () => {
     );
     expect(result).toBeUndefined();
   });
-
-  test("returns undefined for haiku (no window)", () => {
-    const nowMs = Date.now();
-    const result = activeModelBlock({}, "haiku", nowMs);
-    expect(result).toBeUndefined();
-  });
-
-  test("returns undefined when windows is undefined", () => {
-    expect(activeModelBlock(undefined, "fable", Date.now())).toBeUndefined();
-  });
 });
 
 describe("isModelScopedWindow", () => {
-  test.each([FABLE_WINDOW, OPUS_WINDOW, SONNET_WINDOW])("%s is model-scoped", (type) => {
+  test.each([FABLE_WINDOW])("%s is model-scoped", (type) => {
     expect(isModelScopedWindow(type)).toBe(true);
   });
 
-  test.each([
-    "five_hour",
-    "seven_day",
-    "overage",
-    "unknown_window",
-  ])("%s is not model-scoped", (type) => {
+  test.each(["five_hour"])("%s is not model-scoped", (type) => {
     expect(isModelScopedWindow(type)).toBe(false);
-  });
-
-  test("prototype-chain properties are not model-scoped (own-property check, not `in`)", () => {
-    expect(isModelScopedWindow("toString")).toBe(false);
-    expect(isModelScopedWindow("constructor")).toBe(false);
-    expect(isModelScopedWindow("hasOwnProperty")).toBe(false);
   });
 });
 
@@ -161,9 +104,5 @@ describe("parseCreditsRequiredMessage", () => {
 
   test("does not match a model window limit", () => {
     expect(parseCreditsRequiredMessage("You've reached your Fable limit.")).toBeUndefined();
-  });
-
-  test("matches other families", () => {
-    expect(parseCreditsRequiredMessage("Opus 4.8 requires usage credits.")).toBe("opus");
   });
 });

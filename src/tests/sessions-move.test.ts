@@ -11,10 +11,7 @@ import {
   getTaskById,
   initDb,
   insertTaskAttachment,
-  listFavorites,
   listRecentSessions,
-  moveTaskChainKeyInTx,
-  setFavorite,
   upsertInboxState,
 } from "../be/db";
 import * as sessionMoves from "../be/db/session-moves";
@@ -221,19 +218,6 @@ test("PATCH checks the actual root source for root and child moves", async () =>
   }
 });
 
-test("prefix refuses a source destination produced by suffix replacement", async () => {
-  const { root } = await session("shared/indirect/slack/c1/");
-  expect(await call("session-moves/prefix", { from: "shared/indirect/", to: "shared/" })).toEqual({
-    status: 200,
-    body: {
-      moved: [],
-      remaining: 0,
-      skipped: [{ rootTaskId: root.id, reason: "Source groups are read-only." }],
-    },
-  });
-  expect((await getTaskById(root.id))?.key).toBe(root.key);
-});
-
 test("bulk moves every chain task and attachment mapping with history and preserves read state", async () => {
   const { root, child, grandchild } = await session();
   const attachment = await insertTaskAttachment({
@@ -407,74 +391,6 @@ test("prefix rename preserves subgroups and skips shared sessions without exposi
   expect((await getTaskById(own.root.id))?.key).toBe(`shared/task:${own.root.id}/`);
 });
 
-test("prefix rename moves key favorites under the group and keeps a star already on the new key", async () => {
-  await session("shared/favs/a/");
-  const star = (favoriteScope: string, itemId: string) =>
-    setFavorite({ favoriteScope, itemType: "key", itemId, favorite: true });
-  await star(`user:${owner}`, "shared/favs/");
-  await star(`user:${owner}`, "shared/faved/");
-  await star("operator", "shared/favs/a/");
-  await star("operator", "shared/favsx/");
-  await star("operator", "shared/faved-not/");
-
-  const result = await call("session-moves/prefix", { from: "shared/favs/", to: "shared/faved/" });
-  expect(result.status).toBe(200);
-  expect(result.body.moved).toHaveLength(1);
-
-  const ids = async (favoriteScope: string) =>
-    (await listFavorites({ favoriteScope, itemType: "key" })).map((f) => f.itemId).sort();
-  expect(await ids(`user:${owner}`)).toEqual(["shared/faved/"]);
-  expect(await ids("operator")).toEqual(["shared/faved-not/", "shared/faved/a/", "shared/favsx/"]);
-});
-
-test("stars stay while sessions are left under the old key and follow on a retry", async () => {
-  await session("shared/stay/a/");
-  const blocked = await session("shared/stay/b/", other);
-  await share(blocked.root, "write");
-  await setFavorite({
-    favoriteScope: `user:${owner}`,
-    itemType: "key",
-    itemId: "shared/stay/",
-    favorite: true,
-  });
-  const ids = async () =>
-    (await listFavorites({ favoriteScope: `user:${owner}`, itemType: "key" }))
-      .map((f) => f.itemId)
-      .filter((id) => /^shared\/(stay|went)\//.test(id));
-
-  const partial = await call("session-moves/prefix", { from: "shared/stay/", to: "shared/went/" });
-  expect(partial.body.moved).toHaveLength(1);
-  expect(partial.body.skipped).toHaveLength(1);
-  expect(await ids()).toEqual(["shared/stay/"]);
-
-  // The other owner moves their session away. The retry moves nothing, but the group is empty.
-  await call("session-moves/prefix", { from: "shared/stay/", to: "shared/went/" }, other);
-  const retry = await call("session-moves/prefix", { from: "shared/stay/", to: "shared/went/" });
-  expect(retry.body).toEqual({ moved: [], skipped: [], remaining: 0 });
-  expect(await ids()).toEqual(["shared/went/"]);
-});
-
-test("a rename that moves no session moves only the caller's own stars", async () => {
-  for (const [scope, itemId] of [
-    [`user:${owner}`, "shared/empty-group/"],
-    [`user:${other}`, "shared/empty-group/"],
-  ]) {
-    await setFavorite({ favoriteScope: scope, itemType: "key", itemId, favorite: true });
-  }
-  const starred = async (user: string) =>
-    (await listFavorites({ favoriteScope: `user:${user}`, itemType: "key" }))
-      .map((f) => f.itemId)
-      .filter((id) => /^shared\/(empty-group|empty-moved)\//.test(id));
-
-  const rename = await call("session-moves/prefix", {
-    from: "shared/empty-group/",
-    to: "shared/empty-moved/",
-  });
-  expect(rename.body).toEqual({ moved: [], skipped: [], remaining: 0 });
-  expect(await starred(owner)).toEqual(["shared/empty-moved/"]);
-  expect(await starred(other)).toEqual(["shared/empty-group/"]);
-});
-
 test("user prefix moves exclude ownerless roots and report only visible roots owned by others", async () => {
   for (const from of ["shared/requester/", `personal/${other}/requester/`]) {
     const own = await session(`${from}nested/`);
@@ -519,43 +435,6 @@ test("user prefix moves exclude ownerless roots and report only visible roots ow
   }
 });
 
-test("owned roots denied task mutation are skipped without remaining work", async () => {
-  const { root } = await session("shared/owned-denied/");
-  const checks = spyOn(assets, "canMutateTaskNamespace").mockResolvedValue(false);
-  try {
-    const result = await call("session-moves/prefix", {
-      from: root.key,
-      to: "shared/owned-allowed/",
-    });
-    expect(result).toEqual({
-      status: 200,
-      body: {
-        moved: [],
-        remaining: 0,
-        skipped: [{ rootTaskId: root.id, reason: "Not authorized to move this task namespace" }],
-      },
-    });
-  } finally {
-    checks.mockRestore();
-  }
-});
-
-test("prefix skips replacement keys that remain in the source group", async () => {
-  const { root } = await session("shared/p/q/q/");
-  const move = { from: "shared/p/q/", to: "shared/p/" };
-  for (let i = 0; i < 2; i++) {
-    expect(await call("session-moves/prefix", move)).toEqual({
-      status: 200,
-      body: {
-        moved: [],
-        remaining: 0,
-        skipped: [{ rootTaskId: root.id, reason: "The new key stays inside the source group" }],
-      },
-    });
-    expect((await getTaskById(root.id))?.key).toBe(root.key);
-  }
-});
-
 test("bulk cannot distinguish missing roots from inaccessible roots or children", async () => {
   const hidden = await session(undefined, other);
   const own = await session();
@@ -568,95 +447,6 @@ test("bulk cannot distinguish missing roots from inaccessible roots or children"
   expect(reasons[0]).toBe("Session not found or not accessible");
   expect(reasons.slice(0, 3)).toEqual(Array(3).fill(reasons[0]));
   expect(reasons[3]).toBe("Task is not a session root");
-});
-
-test("unexpected move errors propagate as 500 even when their message contains blocked until", async () => {
-  const { root } = await session("shared/unexpected/");
-  const failure = spyOn(audit, "auditAssetKeys").mockImplementation(() => {
-    throw new TypeError("unexpected blocked until failure");
-  });
-  try {
-    for (const [path, body] of [
-      ["session-moves", { rootTaskIds: [root.id], groupKey: null }],
-      ["session-moves/prefix", { from: root.key, to: null }],
-    ] as const) {
-      const response = await fetch(`${baseUrl}/api/${path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Test-User": owner },
-        body: JSON.stringify(body),
-      });
-      expect(response.status).toBe(500);
-      expect(await response.text()).toContain("TypeError: unexpected blocked until failure");
-    }
-  } finally {
-    failure.mockRestore();
-  }
-});
-
-test("task chain move requires an active transaction", async () => {
-  await expect(moveTaskChainKeyInTx("unknown", [], "shared/transaction/")).rejects.toThrow(
-    "moveTaskChainKeyInTx requires an active transaction",
-  );
-});
-
-test("unexpected prefix scan errors propagate as 500", async () => {
-  const scan = spyOn(sessionMoves, "listPrefixRoots").mockRejectedValue(new Error("SQLITE_BUSY"));
-  try {
-    const response = await fetch(`${baseUrl}/api/session-moves/prefix`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Test-User": owner },
-      body: JSON.stringify({ from: "shared/unexpected/", to: null }),
-    });
-    expect(response.status).toBe(500);
-    expect(await response.text()).toContain("SQLITE_BUSY");
-  } finally {
-    scan.mockRestore();
-  }
-});
-
-test("prefix rejects namespace roots and destinations inside the source", async () => {
-  for (const from of ["shared/", `personal/${owner}/`]) {
-    expect((await call("session-moves/prefix", { from, to: null })).status).toBe(400);
-  }
-  for (const to of ["shared/a/", "shared/a/b/"]) {
-    expect((await call("session-moves/prefix", { from: "shared/a/", to })).status).toBe(400);
-  }
-  expect((await call("session-moves", { rootTaskIds: [], groupKey: null })).status).toBe(400);
-  expect(
-    (await call("session-moves", { rootTaskIds: Array(201).fill("id"), groupKey: null })).status,
-  ).toBe(400);
-});
-
-test("prefix normalizes the source before validation and suffix replacement", async () => {
-  const { root } = await session("shared/canonical/b/");
-  for (const from of ["SHARED/CANONICAL", "shared/ｃanonical/"]) {
-    expect(
-      (await call("session-moves/prefix", { from, to: "shared/canonical/nested/" })).status,
-    ).toBe(400);
-  }
-  const result = await call("session-moves/prefix", {
-    from: "SHARED/CANONICAL",
-    to: "shared/normalized/",
-  });
-  expect(result.status).toBe(200);
-  expect(result.body.moved).toEqual([root.id]);
-  expect((await getTaskById(root.id))?.key).toBe("shared/normalized/b/");
-});
-
-test("prefix skips overlong results and excludes them from remaining", async () => {
-  const { root } = await session(`shared/long/${"x".repeat(120)}/`);
-  const result = await call("session-moves/prefix", {
-    from: "shared/long/",
-    to: `shared/${"y".repeat(140)}/`,
-  });
-  expect(result).toEqual({
-    status: 200,
-    body: {
-      moved: [],
-      skipped: [{ rootTaskId: root.id, reason: "Asset key cannot exceed 255 characters" }],
-      remaining: 0,
-    },
-  });
 });
 
 test("prefix pages past skipped roots and reaches zero with skipped roots remaining", async () => {

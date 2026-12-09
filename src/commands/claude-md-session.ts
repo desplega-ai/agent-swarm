@@ -97,7 +97,7 @@ const readText: FileReader = async (path) => {
   return (await file.exists()) ? await file.text() : undefined;
 };
 
-export const DEFAULT_CLAUDE_MD_SESSION_PATHS: ClaudeMdSessionPaths = {
+const DEFAULT_CLAUDE_MD_SESSION_PATHS: ClaudeMdSessionPaths = {
   file: CLAUDE_MD_PATH,
   backup: `${CLAUDE_MD_PATH}.bak`,
   record: CLAUDE_MD_LINEAGE_PATH,

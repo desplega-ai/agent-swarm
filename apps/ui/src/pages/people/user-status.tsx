@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { IdentityEventType, User } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
+import { formatUsdFixed } from "@/lib/cost-format";
 import { cn } from "@/lib/utils";
 
 const STATUS_STYLES: Record<User["status"], { label: string; dot: string; text: string }> = {
@@ -74,7 +75,7 @@ export function BudgetBadge({ value }: { value: number | null | undefined }) {
       size="tag"
       className="border-status-active/30 bg-status-active/10 text-status-active-strong font-mono"
     >
-      ${value.toFixed(2)}/day
+      {formatUsdFixed(value)}/day
     </Badge>
   );
 }

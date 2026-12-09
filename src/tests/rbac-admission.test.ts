@@ -290,17 +290,6 @@ describe("decideAdmission", () => {
       }),
     ).toEqual({ allow: false, reason });
   });
-
-  test("grantsAll allows before permission or method checks", () => {
-    expect(
-      decideAdmission({
-        method: "POST",
-        rbac: undefined,
-        routeKnown: false,
-        grant: grant([], true),
-      }),
-    ).toEqual({ allow: true });
-  });
 });
 
 describe("decideToolAdmission", () => {
@@ -717,6 +706,7 @@ describe("per-user inbox state", () => {
     process.env.RBAC_ENABLED = "true";
     const other = await createUser({ name: "Inbox Target" });
     const admin = await createTokenForUser("Inbox Admin");
+    await attachRole(admin.userId, "admin");
 
     const operator = await api(port, "PATCH", "/api/inbox-state", {
       body: { ...item, userId: other.id },

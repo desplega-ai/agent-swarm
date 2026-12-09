@@ -41,7 +41,7 @@ checked 2026-10-05.
 | `AMP_API_KEY` | Yes | The `sgamp_` access token. Store it as a secret in agent-scoped or global config, or in the worker environment. |
 | `AMP_BINARY` | No | Path to another trusted `amp` executable. Defaults to the one on `PATH`. |
 
-The full worker image ships the pinned CLI (`@ampcode/cli@0.0.1796184056-g2f9fa2`,
+The full worker image ships the pinned CLI (`@ampcode/cli@0.0.1796788838-g1aacbc`,
 SHA-512 verified, auto-update off). The slim image does not include it.
 
 To check the key, open the agent's Credentials tab or restart the worker. The
@@ -51,16 +51,17 @@ parks the worker in the credential wait.
 
 ## Modes and models
 
-Amp has no model flag. A task's `modelTier` picks one of Amp's four modes, and
-Amp chooses the model behind it. Measured with `amp threads usage --details`
-on 2026-10-05, and matching [ampcode.com/modes](https://ampcode.com/modes):
+Amp has no model flag. A task's `modelTier` picks one of Amp's four modes.
+The adapter pins the model observed with `amp threads usage --details` for
+each mode. The `ultra` measurement is from 2026-12-04. The other three are
+from 2026-10-05. See [Amp's modes](https://ampcode.com/modes).
 
 | `modelTier` | Amp mode | Agent model |
 |---|---|---|
 | `smol` | `low` | GLM-5.3 Flash |
 | `regular` | `medium` | Claude Opus 5.5 |
 | `smart` | `high` | GPT-6 Astra |
-| `ultra` | `ultra` | Claude Fable 5.1 |
+| `ultra` | `ultra` | Claude Fable 5.2 |
 
 Amp re-routes modes as models change. A concrete `model` such as
 `anthropic/claude-haiku-4-5-20251001` or `openai/gpt-5-nano` pins that model

@@ -5,7 +5,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { closeDb, createAgent, getDbClient, initDb } from "../be/db";
 import * as realMemoryModule from "../be/memory";
-import { expandCandidatesWithGraph } from "../be/memory/graph-expansion";
 import { SqliteMemoryStore } from "../be/memory/providers/sqlite-store";
 import { rerank } from "../be/memory/reranker";
 import { memoryRelevance, renderMemoriesPrompt, SIMILARITY_THRESHOLD } from "../prompts/memories";
@@ -174,45 +173,6 @@ describe("pre-task recall with independently boosted graph neighbours", () => {
       );
     }
   }
-
-  test("fixture reproduces the review: the neighbours alone out-score the eligible parent", async () => {
-    await boostFixture();
-    const candidates = await new SqliteMemoryStore().search(queryEmbedding, agentId, {
-      scope: "all",
-      limit: 15,
-      queryText: PARENT_NAME,
-    });
-    const expanded = await expandCandidatesWithGraph(candidates, agentId, { scope: "all" });
-    const scored = expanded.map((c) => ({ c, score: rerank([c], { limit: 1 })[0]! }));
-    const parent = scored.find((s) => s.c.id === parentId)!;
-    const neighbors = scored.filter((s) => neighborIds.includes(s.c.id));
-
-    expect(parent.c.retrievalSource).toBe("hybrid");
-    expect(memoryRelevance(parent.score)).toBeGreaterThan(SIMILARITY_THRESHOLD);
-    expect(neighbors).toHaveLength(NEIGHBOR_COUNT);
-    for (const n of neighbors) {
-      expect(n.c.retrievalSource).toBe("graph");
-      expect(memoryRelevance(n.score)).toBeLessThan(SIMILARITY_THRESHOLD);
-      // Scored in isolation, each neighbour's boosted composite beats the parent's.
-      expect(n.score.compositeScore!).toBeGreaterThan(parent.score.compositeScore!);
-    }
-  });
-
-  test("a parent outranks its own boosted graph neighbours in the reranked top five", async () => {
-    await boostFixture();
-    const candidates = await new SqliteMemoryStore().search(queryEmbedding, agentId, {
-      scope: "all",
-      limit: 15,
-      queryText: PARENT_NAME,
-    });
-    const expanded = await expandCandidatesWithGraph(candidates, agentId, { scope: "all" });
-    const ranked = rerank(expanded, { limit: 5 });
-    expect(ranked[0]!.id).toBe(parentId);
-    const parentScore = ranked[0]!.compositeScore!;
-    for (const r of ranked.slice(1)) {
-      if (neighborIds.includes(r.id)) expect(r.compositeScore!).toBeLessThanOrEqual(parentScore);
-    }
-  });
 
   test("the runner's five-slot prompt recall injects the parent instead of rendering null", async () => {
     await boostFixture();

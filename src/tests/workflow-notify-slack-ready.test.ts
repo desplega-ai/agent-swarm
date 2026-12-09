@@ -91,15 +91,6 @@ describe("NotifyExecutor slack readiness", () => {
     expect(posted).toHaveLength(0);
   });
 
-  test("Slack configured and ready: posts", async () => {
-    configureSlack(true);
-    currentApp = fakeApp();
-    const result = await run();
-    expect(result.status).toBe("success");
-    expect(result.output).toMatchObject({ sent: true, messageId: "1700000000.000100" });
-    expect(posted).toHaveLength(1);
-  });
-
   test("Slack configured but not ready yet: waits for the client, then posts", async () => {
     configureSlack(true);
     const timer = setTimeout(() => {

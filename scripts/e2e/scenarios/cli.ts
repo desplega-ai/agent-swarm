@@ -291,7 +291,7 @@ export const cliX: Scenario = {
   },
 };
 
-/** e2b start-stack --dry-run plans an API, a lead and N workers without an E2B key. */
+/** e2b dry runs (start-stack plan, template delete and visibility) need no E2B key or CLI. */
 export const cliE2b: Scenario = {
   name: "cli-e2b",
   order: 17,
@@ -314,6 +314,23 @@ export const cliE2b: Scenario = {
     expect(stack.api && stack.lead, "dry-run plan lacks the API or the lead");
     expect(plan.stdout.includes('"demo"'), "dry-run plan lacks the swarm slug");
 
+    // No E2B key or e2b CLI here: exit 0 with the planned call proves the dry run returns first.
+    const del = await runCli(["e2b", "delete-template", "agent-swarm-worker-e2e", "--dry-run"]);
+    expectExit(del, 0, "e2b delete-template --dry-run");
+    expectOutput(del, "e2b template delete agent-swarm-worker-e2e -y", "delete-template --dry-run");
+    for (const [command, isPublic] of [
+      ["publish-template", true],
+      ["unpublish-template", false],
+    ] as const) {
+      const vis = await runCli(["e2b", command, "agent-swarm-worker-latest", "--dry-run"]);
+      expectExit(vis, 0, `e2b ${command} --dry-run`);
+      expectOutput(
+        vis,
+        `PATCH /v2/templates/agent-swarm-worker-latest {"public":${isPublic}}`,
+        `${command} --dry-run`,
+      );
+    }
+
     const list = await runCli(["e2b", "list"]);
     expectExit(list, 1, "e2b list without a key");
     expectOutput(list, "Missing E2B_API_KEY", "e2b list without a key");
@@ -331,6 +348,11 @@ export const cliProviderSetup: Scenario = {
     const slot = await runCli(["codex-login", "--slot", "101", ...api]);
     expectExit(slot, 1, "codex-login --slot 101");
     expectOutput(slot, "--slot must be an integer between 0 and 100", "codex-login --slot");
+
+    // The full antigravity-login flow exchanges a code with Google OAuth / agy; no stand-in exists.
+    const agySlot = await runCli(["antigravity-login", "--slot", "101", ...api]);
+    expectExit(agySlot, 1, "antigravity-login --slot 101");
+    expectOutput(agySlot, "must be an integer between 0 and 100", "antigravity-login --slot");
 
     const env = { ANTHROPIC_API_KEY: "e2e-dummy", MCP_BASE_URL: "https://swarm.example.test" };
     const insecure = await runCli(["claude-managed-setup", ...api], {

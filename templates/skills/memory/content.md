@@ -44,6 +44,8 @@ Seed scripts (`script-run` with `name` and `args`):
 
 Pass a lesson as `learning` on a `store-progress` call, on or before the completing call. It is stored at `/learnings/<workstream>/<slug>` and tied to the task.
 
+Before you attach one, run the check in "Before you store". If a memory already states the rule, `memory-edit` that memory instead of filing a twin: a second copy under another title splits future recall.
+
 - Line 1: the title. Line 2: the rule, as "When X, do Y". Evidence after. Recall shows only the first 300 characters, so a rule further down is never seen.
 - Not a learning: a status or pass/fail line, a restatement of the progress or output, text already in a skill, a claim you did not verify.
 - Text under 80 characters, or text contained in the same call's `progress` or `output`, is rejected. The progress write still succeeds.

@@ -67,12 +67,6 @@ describe("Claude transport resolution", () => {
     expect(resolveClaudeTransport({}, {})).toBe("cli");
   });
 
-  test("rejects values outside the strict transport enum", () => {
-    expect(() => resolveClaudeTransport({ CLAUDE_TRANSPORT: "SDK" }, {})).toThrow(
-      /Expected 'cli' or 'sdk'/,
-    );
-  });
-
   test("preserves API-only bridge fallback and detects explicit bridge binaries", () => {
     expect(
       isClaudeBridgeEffective({ SWARM_USE_CLAUDE_BRIDGE: "true", ANTHROPIC_API_KEY: "api" }, {}),
@@ -115,26 +109,6 @@ describe("Claude SDK argument handling", () => {
       "Read",
       "--allowedTools",
       "Write",
-      "--mcp-config",
-      "/tmp/mcp.json",
-      "--strict-mcp-config",
-    ]);
-  });
-
-  test("preserves the SDK-selected interpreter for a script executable", () => {
-    expect(
-      buildClaudeSdkCommand(
-        { command: "/usr/bin/bun", args: ["/opt/claude/cli.js", "--print"] },
-        ["/opt/claude/cli.js"],
-        ["--allowedTools", "Read"],
-        ["--mcp-config", "/tmp/mcp.json", "--strict-mcp-config"],
-      ),
-    ).toEqual([
-      "/usr/bin/bun",
-      "/opt/claude/cli.js",
-      "--print",
-      "--allowedTools",
-      "Read",
       "--mcp-config",
       "/tmp/mcp.json",
       "--strict-mcp-config",

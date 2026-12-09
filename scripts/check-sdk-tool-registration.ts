@@ -38,6 +38,7 @@ const EXCLUDED_TOOLS: Record<string, string> = {
   "skill-install-remote": "admin-only remote skill management",
   "skill-sync-remote": "admin-only remote skill management",
   "submit-improvement": "human-facing product feedback; scripts must not bulk-draft improvements",
+  "user-roles": "Lead-only diagnostic for people and their access.",
   swarm_x: "external command router — dispatches to third-party services",
 };
 

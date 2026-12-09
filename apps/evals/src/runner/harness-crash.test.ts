@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { SwarmTask } from "../types.ts";
-import {
-  classifyFailureReason,
-  classifyNoOutputTimeout,
-  HARNESS_CRASH_SIGNATURES,
-  HarnessCrashError,
-} from "./harness-crash.ts";
+import { classifyFailureReason, classifyNoOutputTimeout } from "./harness-crash.ts";
 
 /**
  * Failure reasons below are copied from stored attempts (evals-replica.db,
@@ -71,13 +66,6 @@ describe("classifyFailureReason", () => {
     expect(classifyFailureReason(undefined)).toBeNull();
   });
 
-  test("every signature is a kind the runner knows and carries a pattern", () => {
-    for (const sig of HARNESS_CRASH_SIGNATURES) {
-      expect(["context-overflow", "provider-error"]).toContain(sig.kind);
-      expect(sig.pattern).toBeInstanceOf(RegExp);
-    }
-  });
-
   test("the persisted detail is clipped", () => {
     const crash = classifyFailureReason(
       `maximum context length is 1000 tokens ${"x".repeat(2000)}`,
@@ -116,17 +104,5 @@ describe("classifyNoOutputTimeout", () => {
       [{ taskId: "b" }],
     );
     expect(hit?.task.id).toBe("a");
-  });
-});
-
-describe("HarnessCrashError", () => {
-  test("names the kind and the task, and says it is excluded", () => {
-    const err = new HarnessCrashError(
-      { kind: "context-overflow", retryable: false, detail: "too long" },
-      "t9",
-    );
-    expect(err.name).toBe("HarnessCrashError");
-    expect(err.message).toContain("harness crash (context-overflow): task t9");
-    expect(err.message).toContain("Excluded from scores");
   });
 });

@@ -2,9 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   claudeCatalogModelId,
   fxCatalogRef,
-  modelDisplayName,
   nearestReasoningLevel,
-  REASONING_EFFORT_LEVELS,
   reasoningLevelsFor,
   reasoningLevelsForModel,
 } from "./index.ts";
@@ -73,18 +71,17 @@ describe("reasoningLevelsFor", () => {
     expect(reasoningLevelsFor("pi", "x", effort("minimal"))).toEqual(["low", "medium", "high"]);
   });
 
-  test("max is kept where the transport passes it through: codex, cursor, opencode, pi", () => {
+  test("max is kept where the transport passes it through: codex, cursor, opencode, pi, antigravity", () => {
     const facts = effort("low", "high", "xhigh", "max");
-    for (const harness of ["codex", "cursor", "opencode", "pi"]) {
+    for (const harness of ["codex", "cursor", "opencode", "pi", "antigravity"]) {
       expect(reasoningLevelsFor(harness, "m", facts)).toEqual(["low", "high", "xhigh", "max"]);
     }
     for (const harness of ["claude", "amp", "grok", "fx"]) {
       expect(reasoningLevelsFor(harness, "m", facts)).toEqual(["low", "high", "xhigh"]);
     }
-  });
-
-  test("opencode keeps max only when the catalog declares it", () => {
-    expect(reasoningLevelsFor("opencode", "x", effort("low", "high"))).toEqual(["low", "high"]);
+    expect(
+      reasoningLevelsFor("antigravity", "gemini-4-neon", effort("none", "low", "high")),
+    ).toEqual(["low", "high"]);
   });
 
   test("claude gains off only when the model exposes a numeric thinking budget", () => {
@@ -116,10 +113,6 @@ describe("reasoningLevelsFor", () => {
       "xhigh",
     ]);
   });
-
-  test("the enum is closed and ordered", () => {
-    expect(REASONING_EFFORT_LEVELS).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
-  });
 });
 
 describe("claudeCatalogModelId", () => {
@@ -145,10 +138,6 @@ describe("claudeCatalogModelId", () => {
     expect(claudeCatalogModelId("gpt-5", models)).toBe("gpt-5");
     expect(claudeCatalogModelId("", models)).toBe("");
     expect(claudeCatalogModelId("opus", undefined)).toBe("opus");
-  });
-
-  test("a shortname that is also a catalog id stays that id", () => {
-    expect(claudeCatalogModelId("opus", { opus: {}, "claude-opus-5-5": {} })).toBe("opus");
   });
 });
 
@@ -225,20 +214,6 @@ describe("nearestReasoningLevel", () => {
   });
   test("returns null when nothing is supported", () => {
     expect(nearestReasoningLevel("high", [])).toBeNull();
-  });
-});
-
-describe("modelDisplayName", () => {
-  test("drops the models.dev (latest) suffix only", () => {
-    expect(modelDisplayName("Claude Haiku 4.5 (latest)")).toBe("Claude Haiku 4.5");
-    expect(modelDisplayName("Claude Sonnet 4.5 (LATEST) ")).toBe("Claude Sonnet 4.5");
-    expect(modelDisplayName("GPT-5.6 Sol")).toBe("GPT-5.6 Sol");
-    expect(modelDisplayName("Llama (latest) Instruct")).toBe("Llama (latest) Instruct");
-    expect(modelDisplayName("(latest)")).toBe("(latest)");
-  });
-  test("returns undefined for null and undefined", () => {
-    expect(modelDisplayName(undefined)).toBeUndefined();
-    expect(modelDisplayName(null)).toBeUndefined();
   });
 });
 

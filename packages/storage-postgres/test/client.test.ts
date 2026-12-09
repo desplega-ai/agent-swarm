@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { isConstraintViolation, type TransactionObservation } from "@desplega/storage";
+import {
+  DbTransactionAbortedError,
+  isConstraintViolation,
+  type TransactionObservation,
+} from "@desplega/storage";
 import { acquireProcessLock, createPostgresClient, type PostgresClient } from "../src";
 import { createScratchDatabase, type ScratchDatabase } from "./scratch";
 
@@ -167,6 +171,274 @@ describe("postgres client", () => {
     ).rejects.toThrow("boom");
     await tick();
     expect(seen).toEqual(["attempt", "rollback"]);
+  });
+
+  // Research test T9: the server closes the connection (idle-in-transaction
+  // timeout, network drop) while the callback awaits non-DB work.
+  // `transaction()` rejects at once, but the callback keeps running. Its later
+  // ambient statements and hooks must fail, not commit alone on the pool.
+  test("T9: a callback that outlives its killed connection cannot write or register hooks", async () => {
+    await client.run(`CREATE TABLE t9 (id integer PRIMARY KEY)`);
+    let killed!: () => void;
+    const afterKill = new Promise<void>((resolve) => {
+      killed = resolve;
+    });
+    let pinned!: (pid: number) => void;
+    const pidReady = new Promise<number>((resolve) => {
+      pinned = resolve;
+    });
+    let lateWrite: unknown;
+    let lateHook: unknown;
+    let lateTransaction: unknown;
+    const hooks: string[] = [];
+    let callbackDone!: () => void;
+    const callbackFinished = new Promise<void>((resolve) => {
+      callbackDone = resolve;
+    });
+
+    const tx = client.transaction(async () => {
+      await client.run(`INSERT INTO t9 VALUES (1)`);
+      const row = await client.get<{ p: number }>(`SELECT pg_backend_pid() AS p`);
+      pinned(Number(row?.p));
+      // The non-DB await: the connection dies while the callback waits here.
+      await afterKill;
+      lateWrite = await client.run(`INSERT INTO t9 VALUES (2)`).catch((err) => err);
+      try {
+        client.afterCommit(() => {
+          hooks.push("afterCommit");
+        });
+      } catch (err) {
+        lateHook = err;
+      }
+      lateTransaction = await client
+        .transaction(async () => client.run(`INSERT INTO t9 VALUES (3)`))
+        .catch((err) => err);
+      callbackDone();
+    });
+    const txOutcome = tx.then(
+      () => null,
+      (err) => err,
+    );
+
+    const admin = new Bun.SQL(scratch.url);
+    try {
+      await admin.unsafe(`SELECT pg_terminate_backend($1)`, [await pidReady]);
+    } finally {
+      await admin.close();
+    }
+    expect(await txOutcome).toBeInstanceOf(Error);
+    killed();
+    await callbackFinished;
+    await tick();
+
+    expect(lateWrite).toBeInstanceOf(DbTransactionAbortedError);
+    expect(lateHook).toBeInstanceOf(DbTransactionAbortedError);
+    expect(lateTransaction).toBeInstanceOf(DbTransactionAbortedError);
+    expect(hooks).toEqual([]);
+    expect(await client.query(`SELECT id FROM t9 ORDER BY id`)).toEqual([]);
+  });
+
+  test("a detached statement after COMMIT still runs on the pool", async () => {
+    await client.run(`CREATE TABLE t9c (id integer PRIMARY KEY)`);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO t9c VALUES (1)`);
+      detached = gate.then(() => client.run(`INSERT INTO t9c VALUES (2)`));
+    });
+    release();
+    await detached;
+    expect(await client.query(`SELECT id FROM t9c ORDER BY id`)).toEqual([{ id: 1 }, { id: 2 }]);
+  });
+
+  // Review B1: the callback returned, so the context is closed, but COMMIT is
+  // still in flight. A deferred constraint trigger holds it, then fails it. A
+  // detached write and hook in that window must wait for the outcome and fail.
+  test("a detached write during a COMMIT that fails never reaches the pool", async () => {
+    await client.run(`CREATE TABLE b1 (id integer PRIMARY KEY)`);
+    await client.run(`CREATE TABLE b1_side (id integer PRIMARY KEY)`);
+    await client.run(`CREATE FUNCTION b1_fail() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_sleep(0.4); RAISE EXCEPTION 'b1 deferred failure'; END $$`);
+    await client.run(`CREATE CONSTRAINT TRIGGER b1_commit AFTER INSERT ON b1
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION b1_fail()`);
+    const hooks: string[] = [];
+    let detached!: Promise<unknown>;
+    const outcome = await client
+      .transaction(async () => {
+        await client.run(`INSERT INTO b1 VALUES (1)`);
+        detached = Bun.sleep(100).then(async () => {
+          try {
+            client.afterCommit(() => {
+              hooks.push("afterCommit");
+            });
+            client.onCommit(() => {
+              hooks.push("onCommit");
+            });
+            return await client.run(`INSERT INTO b1_side VALUES (1)`);
+          } catch (err) {
+            return err;
+          }
+        });
+      })
+      .then(
+        () => null,
+        (err) => err,
+      );
+    expect(outcome).toBeInstanceOf(Error);
+    expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+    await tick();
+    expect(hooks).toEqual([]);
+    expect(await client.query(`SELECT id FROM b1_side`)).toEqual([]);
+    expect(await client.query(`SELECT id FROM b1`)).toEqual([]);
+  });
+
+  test("a detached write during a COMMIT that succeeds runs after it", async () => {
+    await client.run(`CREATE TABLE b1ok (id integer PRIMARY KEY)`);
+    await client.run(`CREATE TABLE b1ok_side (id integer PRIMARY KEY)`);
+    await client.run(`CREATE FUNCTION b1ok_slow() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN PERFORM pg_sleep(0.4); RETURN NULL; END $$`);
+    await client.run(`CREATE CONSTRAINT TRIGGER b1ok_commit AFTER INSERT ON b1ok
+      DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION b1ok_slow()`);
+    const hooks: string[] = [];
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO b1ok VALUES (1)`);
+      detached = Bun.sleep(100).then(async () => {
+        client.afterCommit(() => {
+          hooks.push("afterCommit");
+        });
+        return client.run(`INSERT INTO b1ok_side VALUES (1)`);
+      });
+    });
+    await detached;
+    await tick();
+    expect(hooks).toEqual(["afterCommit"]);
+    expect(await client.query(`SELECT id FROM b1ok_side`)).toEqual([{ id: 1 }]);
+  });
+
+  // Review B2: the caller catches a savepoint error and the outer transaction
+  // commits. A detached continuation of the rolled-back savepoint must not
+  // write or register hooks; the outer transaction stays usable.
+  test("a detached continuation of a rolled-back savepoint cannot write", async () => {
+    await client.run(`CREATE TABLE b2 (id integer PRIMARY KEY)`);
+    const hooks: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO b2 VALUES (1)`);
+      await client
+        .transaction(async () => {
+          detached = gate.then(async () => {
+            try {
+              client.afterCommit(() => {
+                hooks.push("afterCommit");
+              });
+              return await client.run(`INSERT INTO b2 VALUES (2)`);
+            } catch (err) {
+              return err;
+            }
+          });
+          throw new Error("savepoint fails");
+        })
+        .catch(() => {});
+      release();
+      expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+      // The outer transaction is still usable.
+      await client.run(`INSERT INTO b2 VALUES (3)`);
+    });
+    await tick();
+    expect(hooks).toEqual([]);
+    expect(await client.query(`SELECT id FROM b2 ORDER BY id`)).toEqual([{ id: 1 }, { id: 3 }]);
+  });
+
+  // Third review B2: a late call on a released savepoint's context runs in its
+  // still-open parent. `inTransaction()` and the rollback hooks must see that
+  // same parent, or a read cache keeps uncommitted rows after the parent rolls back.
+  test("a released savepoint's late call is in the open parent's transaction", async () => {
+    await client.run(`CREATE TABLE b2r (id integer PRIMARY KEY, progress text)`);
+    await client.run(`INSERT INTO b2r VALUES (1, 'old')`);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let late!: Promise<{ inTx: boolean; row: unknown }>;
+    const rolledBack: string[] = [];
+    let seen: unknown;
+    const outcome = await client
+      .transaction(async () => {
+        await client.transaction(async () => {
+          await client.run(`UPDATE b2r SET progress = 'new' WHERE id = 1`);
+          late = gate.then(async () => {
+            const row = await client.get(`SELECT progress FROM b2r WHERE id = 1`);
+            client.afterRollback(() => rolledBack.push("afterRollback"));
+            client.onAttemptRollback(() => rolledBack.push("onAttemptRollback"));
+            return { inTx: client.inTransaction(), row };
+          });
+        });
+        release();
+        seen = await late;
+        throw new Error("parent rolls back");
+      })
+      .catch((err) => err);
+    expect(outcome).toEqual(new Error("parent rolls back"));
+    expect(seen).toEqual({ inTx: true, row: { progress: "new" } });
+    expect(rolledBack.sort()).toEqual(["afterRollback", "onAttemptRollback"]);
+    expect(await client.get(`SELECT progress FROM b2r WHERE id = 1`)).toEqual({ progress: "old" });
+  });
+
+  // Re-review B2: the savepoint callback has thrown and its context is
+  // closed, but ROLLBACK TO SAVEPOINT is still in flight. A detached write in
+  // that window must not fall back to the open outer transaction.
+  test("a detached write during a savepoint rollback is rejected", async () => {
+    await client.run(`CREATE TABLE b2w (id integer PRIMARY KEY)`);
+    let detached!: Promise<unknown>;
+    await client.transaction(async () => {
+      await client.run(`INSERT INTO b2w VALUES (1)`);
+      await client
+        .transaction(async () => {
+          // A few microtask hops: past the callback's exit, before the
+          // ROLLBACK TO SAVEPOINT round trip can finish.
+          detached = (async () => {
+            for (let i = 0; i < 10; i++) await null;
+            try {
+              return await client.run(`INSERT INTO b2w VALUES (2)`);
+            } catch (err) {
+              return err;
+            }
+          })();
+          throw new Error("savepoint fails");
+        })
+        .catch(() => {});
+      expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+    });
+    expect(await client.query(`SELECT id FROM b2w ORDER BY id`)).toEqual([{ id: 1 }]);
+  });
+
+  test("a detached write during an outermost rollback is rejected as aborted", async () => {
+    await client.run(`CREATE TABLE b2o (id integer PRIMARY KEY)`);
+    let detached!: Promise<unknown>;
+    await client
+      .transaction(async () => {
+        await client.run(`INSERT INTO b2o VALUES (1)`);
+        detached = (async () => {
+          for (let i = 0; i < 10; i++) await null;
+          try {
+            return await client.run(`INSERT INTO b2o VALUES (2)`);
+          } catch (err) {
+            return err;
+          }
+        })();
+        throw new Error("transaction fails");
+      })
+      .catch(() => {});
+    expect(await detached).toBeInstanceOf(DbTransactionAbortedError);
+    expect(await client.query(`SELECT id FROM b2o`)).toEqual([]);
   });
 
   // A pooled read that runs between an UPDATE and its COMMIT sees the old row.

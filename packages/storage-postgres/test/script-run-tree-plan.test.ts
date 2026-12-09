@@ -42,6 +42,10 @@ beforeAll(async () => {
     ('m-a', 'ag', '', 'h', '{}', '${T0}', 'm'), ('m-b', 'ag', '', 'h', '{}', '${T0}', 'm'),
     ('m-a-0', 'ag', '', 'h', '{}', '${T0}', 'm-a'), ('m-a-1', 'ag', '', 'h', '{}', '${T0}', 'm-a'),
     ('m-b-0', 'ag', '', 'h', '{}', '${T0}', 'm-b'), ('m-b-1', 'ag', '', 'h', '{}', '${T0}', 'm-b')`);
+  // Plan on real statistics, as autovacuum gives production: without them the
+  // planner guesses row counts from column widths, so any new script_runs column
+  // can flip the frontier read to a bitmap scan plus Sort.
+  await client.run("ANALYZE script_runs");
   // Record each level read (text and params) to EXPLAIN it afterwards.
   const recording = new Proxy(client, {
     get(target, prop) {

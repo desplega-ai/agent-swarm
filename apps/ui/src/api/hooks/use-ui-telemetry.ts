@@ -35,7 +35,8 @@ export type OrgProfileSurface =
   | "feedback"
   | "fleet_benchmark"
   | "telemetry_banner"
-  | "identity_modal";
+  | "identity_modal"
+  | "home_card";
 
 /** The catalogued events the dashboard sends, with their properties. */
 export type UiTelemetryEvent =

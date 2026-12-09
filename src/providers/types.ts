@@ -78,7 +78,8 @@ export interface CostData {
     | "cursor"
     | "amp"
     | "grok"
-    | "fx";
+    | "fx"
+    | "antigravity";
 }
 
 import type { ProviderName, SteerMode } from "../types";
@@ -170,6 +171,8 @@ export interface ProviderSessionConfig {
   role: string;
   agentId: string;
   taskId: string;
+  /** Claim epoch stamped by the server when this attempt was claimed or started. */
+  claimEpoch?: number;
   apiUrl: string;
   apiKey: string;
   cwd: string;
@@ -204,6 +207,17 @@ export interface ProviderSessionConfig {
    * uses this slot for token refresh write-back instead of defaulting to slot 0.
    */
   codexSlot?: number;
+  /**
+   * Antigravity OAuth pool slot selected for this task. When set, the
+   * Antigravity adapter loads and materializes that exact slot's token file.
+   */
+  antigravitySlot?: number;
+  /**
+   * Expected 5-character key suffix of the Antigravity account selected for
+   * `antigravitySlot`. Revalidated before launch so an account replacement
+   * between selection and session start never attributes usage to the wrong account.
+   */
+  antigravityKeySuffix?: string;
   /**
    * Resolved reasoning/effort level for this session (task field, when one
    * exists, → agent-scoped `REASONING_EFFORT_OVERRIDE` → undefined). Resolved

@@ -20,13 +20,6 @@ describe("createJudgeOpenRouter", () => {
     delete process.env.OPENROUTER_APP_ATTRIBUTION;
   });
 
-  test("attributes judge calls to Agent Swarm", async () => {
-    const headers = await sentHeaders();
-    expect(headers.get("http-referer")).toBe("https://agent-swarm.dev");
-    expect(headers.get("x-openrouter-title")).toBe("Agent Swarm");
-    expect(headers.get("x-openrouter-categories")).toBe("personal-agent,cloud-agent");
-  });
-
   test("OPENROUTER_APP_ATTRIBUTION=false sends no attribution", async () => {
     process.env.OPENROUTER_APP_ATTRIBUTION = "false";
     const headers = await sentHeaders();

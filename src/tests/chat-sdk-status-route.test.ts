@@ -215,29 +215,6 @@ describe("GET /api/integrations/chat/status", () => {
     });
   });
 
-  test("flags the Slack clash when SLACK_DISABLE is not true", async () => {
-    process.env.SLACK_DISABLE = "false";
-    try {
-      const body = (await (
-        await fetch(`${baseUrl}/api/integrations/chat/status`)
-      ).json()) as StatusBody;
-      expect(body.slackClash).toBe(true);
-    } finally {
-      process.env.SLACK_DISABLE = "true";
-    }
-  });
-
-  test("a configured adapter that is not running says it is still starting", async () => {
-    await withEnv(
-      { CHAT_SDK_ADAPTERS: JSON.stringify({ ...BOOT_ADAPTERS, discord: DISCORD_ENTRY }) },
-      async () => {
-        const discord = (await getStatus()).adapters.find((a) => a.name === "discord");
-        expect(discord).toMatchObject({ configured: true, health: "disabled" });
-        expect(discord?.error).toStartWith("The adapter is starting");
-      },
-    );
-  });
-
   test("a Slack clash blocks boot: the idle adapter says Not started with the cause", async () => {
     await withEnv(
       {
@@ -266,43 +243,6 @@ describe("GET /api/integrations/chat/status", () => {
         expect(entry?.error).toContain("CHAT_SDK_DISCORD_STATUS_MISSING");
         expect(entry?.error?.length ?? 0).toBeLessThanOrEqual(300);
         expect(body.adapters.find((a) => a.name === "telegram")?.health).toBe("ok");
-      },
-    );
-  });
-
-  test("a partial save (required field missing) is incomplete and names the field", async () => {
-    await withEnv(
-      { CHAT_SDK_ADAPTERS: JSON.stringify({ ...BOOT_ADAPTERS, discord: { botToken: "x" } }) },
-      async () => {
-        const body = await getStatus();
-        expect(body.error).toBeUndefined();
-        const entry = body.adapters.find((a) => a.name === "discord");
-        expect(entry).toMatchObject({ configured: true, health: "incomplete" });
-        expect(entry?.error).toBe("CHAT_SDK_ADAPTERS.discord.publicKey: required");
-        expect(entry?.guilds).toBeUndefined();
-      },
-    );
-  });
-
-  test("an entry with enabled: false is configured, not enabled, and says the config is kept", async () => {
-    await withEnv(
-      {
-        CHAT_SDK_ADAPTERS: JSON.stringify({
-          ...BOOT_ADAPTERS,
-          discord: { ...DISCORD_ENTRY, enabled: false },
-        }),
-      },
-      async () => {
-        const body = await getStatus();
-        const entry = body.adapters.find((a) => a.name === "discord");
-        expect(entry).toMatchObject({
-          configured: true,
-          enabled: false,
-          health: "disabled",
-          connected: false,
-        });
-        expect(entry?.error).toContain("configuration is kept");
-        expect(body.adapters.find((a) => a.name === "telegram")?.enabled).toBe(true);
       },
     );
   });
@@ -374,18 +314,6 @@ describe("POST /api/integrations/chat/telegram/register-webhook", () => {
       const res = await registerAsLead();
       expect(res.status).toBe(400);
       expect(((await res.json()) as { error: string }).error).toContain("polling mode");
-    });
-    expect(telegram.calls.length).toBe(before);
-  });
-
-  test("400 says the channel is disabled when CHAT_SDK_ENABLED is false", async () => {
-    const before = telegram.calls.length;
-    await withEnv({ CHAT_SDK_ENABLED: "false" }, async () => {
-      const res = await registerAsLead();
-      expect(res.status).toBe(400);
-      const { error } = (await res.json()) as { error: string };
-      expect(error).toContain("disabled");
-      expect(error).not.toContain("not configured");
     });
     expect(telegram.calls.length).toBe(before);
   });

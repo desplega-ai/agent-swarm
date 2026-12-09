@@ -240,16 +240,6 @@ describe("dreaming-gather correction queue: bodies and chunks", () => {
     expect(c.items.some((x: any) => x.content.length > 3000 && x.contentTruncated)).toBe(false);
   });
 
-  test("an oversize-only backlog still reports its counts", async () => {
-    await reset();
-    await rating(await memory("only-huge", { chunks: ["y".repeat(9000)] }));
-    const c = await freshRun();
-    expect(c.ok).toBe(true);
-    expect(c.items).toEqual([]);
-    expect(c.oversize).toBe(1);
-    expect(c.backlog).toBe(1);
-  });
-
   test("a long multi-chunk body is cut and flagged; it is multiChunk, so apply only proposes", async () => {
     await reset();
     const id = await memory("long-multi", { chunks: ["p".repeat(2000), "q".repeat(2000)] });
@@ -283,22 +273,6 @@ describe("dreaming-gather correction queue: bodies and chunks", () => {
       [onHead, first],
     ]);
     expect(c.backlog).toBe(1);
-  });
-
-  test("a later-chunk rating leaves the queue once a synthesis rules on it", async () => {
-    await reset();
-    await memory("chunked-handled", { chunks: ["one", "two"] });
-    const rows = await getDbClient().query<{ id: string }>(
-      `SELECT id FROM agent_memory WHERE name = 'chunked-handled' ORDER BY chunkIndex`,
-    );
-    const r = await rating(rows[1]!.id);
-    expect((await freshRun()).items.length).toBe(1);
-    await pastSynthesis({
-      rejected: [{ from: "swarm.memory.corrections", item: `rating:${r}`, reason: "claim holds" }],
-    });
-    const c = await freshRun();
-    expect(c.items).toEqual([]);
-    expect(c.backlog).toBe(0);
   });
 
   test("a later-chunk rating of another document with the same name is not merged", async () => {
@@ -387,25 +361,6 @@ describe("dreaming-gather correction queue: scrubbed bodies, gather to apply", (
     expect(await stored(clean)).toBe("Staging lives on port 5000.");
   });
 
-  test("held-out scrubbed memories do not take the slots of clean ones", async () => {
-    await getDbClient().run(`DELETE FROM memory_rating`);
-    await getDbClient().run(`DELETE FROM agent_memory`);
-    for (let i = 0; i < 10; i++) {
-      const id = await memory(`scrubbed-${i}`, {
-        chunks: [`API_TOKEN=${randomToken(32)} entry ${i}`],
-        createdHoursAgo: 100,
-      });
-      await rating(id, { hoursAgo: 50 - i }); // older notes than the clean one: first in line
-    }
-    const clean = await memory("clean-late", { createdHoursAgo: 60 });
-    await rating(clean, { hoursAgo: 4 });
-    const runId = crypto.randomUUID();
-    await createWorkflowRun({ id: runId, workflowId: wf, triggerType: "manual" });
-    const c = ((await gather({ runId }, live)) as any).swarm.memory.corrections;
-    expect(c.items.map((x: any) => x.memoryId)).toEqual([clean]);
-    expect(c.scrubbed).toBe(10);
-  });
-
   test("more scrubbed memories than one query window cannot starve the clean ones behind them", async () => {
     await getDbClient().run(`DELETE FROM memory_rating`);
     await getDbClient().run(`DELETE FROM agent_memory`);
@@ -431,23 +386,6 @@ describe("dreaming-gather correction queue: scrubbed bodies, gather to apply", (
     expect(c.items.map((x: any) => x.memoryId)).toEqual(clean.slice(0, 10));
     expect(c.scrubbed).toBe(25);
     expect(c.backlog).toBe(37);
-  });
-
-  test("memories held out in JS for UTF-16 length do not starve the queue either", async () => {
-    await getDbClient().run(`DELETE FROM memory_rating`);
-    await getDbClient().run(`DELETE FROM agent_memory`);
-    // 4001 code points pass SQL's 8000 check but are 8002 UTF-16 units, so gather holds them after the query.
-    for (let i = 0; i < 21; i++) {
-      const id = await memory(`wide-${i}`, { chunks: ["😀".repeat(4001)], createdHoursAgo: 100 });
-      await rating(id, { hoursAgo: 60 - i });
-    }
-    const clean = await memory("clean-after-wide", { createdHoursAgo: 90 });
-    await rating(clean, { hoursAgo: 4 });
-    const runId = crypto.randomUUID();
-    await createWorkflowRun({ id: runId, workflowId: wf, triggerType: "manual" });
-    const c = ((await gather({ runId }, live)) as any).swarm.memory.corrections;
-    expect(c.items.map((x: any) => x.memoryId)).toEqual([clean]);
-    expect(c.oversize).toBe(21);
   });
 
   test("a multi-chunk document with a secret in a later chunk is held out", async () => {

@@ -170,9 +170,12 @@ export async function verifyWebhookRequest(
   }
 }
 
-/** Outcome of a webhook delivery: a started run, or a delivery the trigger filter dropped. */
+/** Internal dispatch outcome. A run ID can refer to a rejected setup record;
+ * admitted records whether execution passed initial setup/readiness/inputs,
+ * independently of the run's eventual success or failure.
+ */
 export type WebhookTriggerResult =
-  | { runId: string; skipped?: undefined }
+  | { runId: string; skipped?: undefined; admitted: boolean }
   | (WebhookDeliverySkip & { runId?: undefined });
 
 export interface HandleWebhookTriggerOptions {
@@ -187,6 +190,8 @@ export interface HandleWebhookTriggerOptions {
   alreadyAuthenticated?: boolean;
   /** Canonical user resolved by an authenticated integration ingress. */
   requestedByUserId?: string;
+  /** Return after admission; let the engine supervise the graph walk in background. */
+  detach?: boolean;
 }
 
 /**
@@ -262,11 +267,16 @@ export async function handleWebhookTrigger(
     if (decision.action === "skip") return decision.skip;
   }
 
+  let admitted = false;
   const runId = await startWorkflowExecution(workflow, triggerData, registry, {
     triggerType: "event",
     requestedByUserId: options.requestedByUserId,
+    detach: options.detach,
+    accept: async (result) => {
+      admitted = result.admitted;
+    },
   });
-  return { runId };
+  return { runId, admitted };
 }
 
 /**
@@ -408,6 +418,7 @@ export async function handleScheduleTrigger(
         triggerType: "schedule",
         triggeredByAgentId: schedule.createdByAgentId,
         requestedByUserId: schedule.createdBy,
+        scheduleId,
       });
       runIds.push(runId);
       console.log(

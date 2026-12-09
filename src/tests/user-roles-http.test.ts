@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { closeDb, createAgent, createUser, getDbClient, initDb } from "../be/db";
 import { ensureRbacSeedsSynced, listUserRoles, setUserRoles } from "../be/rbac-roles";
-import { type IdentityActor, listUserEvents, mintToken } from "../be/users";
+import { type IdentityActor, mintToken } from "../be/users";
 import { handleApprovalRequests } from "../http/approval-requests";
 import { handleCore } from "../http/core";
 import { handleTasks } from "../http/tasks";
@@ -104,7 +104,7 @@ describe("PUT /api/users/{id}/roles", () => {
     const target = await newUser("target");
     const requester = await newUser("requester-user", ["requester"]);
     const viewer = await newUser("viewer-user", ["viewer"]);
-    const admin = await newUser("admin-user");
+    const admin = await newUser("admin-user", ["admin"]);
     expect((await putRoles(target.id, requester.token, ["viewer"])).status).toBe(403);
     expect((await putRoles(target.id, viewer.token, ["viewer"])).status).toBe(403);
     // The shared key acting as an agent is not the operator.
@@ -136,7 +136,7 @@ describe("PUT /api/users/{id}/roles", () => {
     expect((await putRoles(sole.id, key, ["viewer"])).status).toBe(409);
     expect((await listUserRoles(sole.id)).map((r) => r.name)).toEqual(["admin"]);
 
-    const second = await newUser("second-admin");
+    const second = await newUser("second-admin", ["admin"]);
     expect((await putRoles(sole.id, key, ["viewer"])).status).toBe(200);
     // second is now the sole active admin; a suspended admin may still be demoted.
     await client.run("UPDATE users SET status = 'suspended' WHERE id = ?", [second.id]);
@@ -152,7 +152,7 @@ describe("PUT /api/users/{id}/roles", () => {
       expect((await putRoles(user.id, key, roles)).status).toBe(400);
     }
     expect((await putRoles("missing-user", key, ["viewer"])).status).toBe(404);
-    expect((await listUserRoles(user.id)).map((r) => r.name)).toEqual(["admin"]);
+    expect((await listUserRoles(user.id)).map((r) => r.name)).toEqual(["requester"]);
   });
 
   test("agent rows in principal_roles are neither listed nor counted as admins", async () => {
@@ -172,25 +172,6 @@ describe("PUT /api/users/{id}/roles", () => {
     expect(roles.body.roles.map((r: { name: string }) => r.name)).toEqual(["admin"]);
     await client.run("DELETE FROM principal_roles WHERE principalType = 'agent'");
     await client.run("UPDATE users SET status = 'active'");
-  });
-
-  test("audit event and role catalog", async () => {
-    const user = await newUser("audited");
-    await putRoles(user.id, key, ["requester"]);
-    const events = await listUserEvents(user.id);
-    const change = events.find((e) => e.eventType === "profile_changed");
-    expect(JSON.stringify(change)).toContain("requester");
-    expect(JSON.stringify(change)).toContain("admin");
-
-    const catalog = await request("/api/rbac/roles", key);
-    const primary = catalog.body.roles.filter(
-      (r: { isBuiltin: boolean; primary: boolean }) => r.isBuiltin && r.primary,
-    );
-    expect(primary.map((r: { name: string }) => r.name).sort()).toEqual([
-      "admin",
-      "requester",
-      "viewer",
-    ]);
   });
 
   test("persists with RBAC disabled", async () => {

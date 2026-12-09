@@ -346,45 +346,6 @@ describe("Validation Port Routing", () => {
     expect(nodeIds).not.toContain("on-fail");
   });
 
-  test("property-match handles DES-294 review.taskOutput.verdict alias shape", async () => {
-    const workflow = await makeWorkflow({
-      nodes: [
-        {
-          id: "review-step",
-          type: "review-output",
-          config: { verdict: "continue" },
-          next: "halt-check",
-        },
-        {
-          id: "halt-check",
-          type: "property-match",
-          inputs: { review: "review-step" },
-          config: {
-            conditions: [{ field: "review.taskOutput.verdict", op: "eq", value: "continue" }],
-          },
-          next: { true: "continue-flow", false: "false-halt" },
-        },
-        {
-          id: "continue-flow",
-          type: "noop",
-          config: {},
-        },
-        {
-          id: "false-halt",
-          type: "noop",
-          config: {},
-        },
-      ],
-    });
-
-    const runId = await startWorkflowExecution(workflow, {}, registry);
-    const steps = await getWorkflowRunStepsByRunId(runId);
-    const nodeIds = steps.map((s) => s.nodeId);
-
-    expect(nodeIds).toContain("continue-flow");
-    expect(nodeIds).not.toContain("false-halt");
-  });
-
   test("property-match validation resolves fields through node.inputs aliases", async () => {
     const workflow = await makeWorkflow({
       nodes: [

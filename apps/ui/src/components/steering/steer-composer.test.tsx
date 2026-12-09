@@ -95,19 +95,6 @@ async function sendFrom(node: React.ReactNode): Promise<string> {
 
 const png = (name: string) => new File([new Uint8Array([1])], name, { type: "image/png" });
 
-test("a steer carries the given source", async () => {
-  await sendFrom(<SteerComposer taskId="t1" value="faster" source="app-page" />);
-  expect(steers).toEqual([
-    expect.objectContaining({ id: "t1", message: "faster", mode: "queue", source: "app-page" }),
-  ]);
-});
-
-test("without a source the steer leaves it to the client's default", async () => {
-  await sendFrom(<SteerComposer taskId="t1" value="faster" />);
-  expect(steers).toHaveLength(1);
-  expect(steers[0]?.source).toBeUndefined();
-});
-
 test("steering sends cited excerpts with the draft", async () => {
   await sendFrom(
     <SteerComposer

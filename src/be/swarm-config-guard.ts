@@ -11,12 +11,12 @@ import {
 } from "../ui-spec/script-allowlist";
 import { API_DRAIN_MAX_MS_LIMIT } from "../utils/api-drain";
 import {
+  ACQUISITION_DETAIL_MAX,
   COMPANY_ACQUISITION_SOURCES,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
 } from "../utils/company-profile";
 import { envExportRestrictedError, isEnvExportRestrictedKey } from "../utils/config-env-export";
-import { isValidTimezone } from "../utils/deferral-time";
 import { validateEgressAllowlist } from "../utils/egress-guard";
 import { parseEnabledTools } from "../utils/enabled-tools";
 import {
@@ -26,7 +26,9 @@ import {
 import { INTERNAL_LLM_PROVIDER_OPTIONS, kindForModelString } from "../utils/internal-ai/models";
 import { CREDENTIAL_SELECTION_STRATEGIES } from "../utils/key-usage";
 import { normalizeOrgWebsite } from "../utils/org-website";
+import { systemOneEndpointFromBase } from "../utils/system-one-url";
 import { parseTaskToolManifest } from "../utils/task-tool-manifest";
+import { TEST_MODE_ENV_KEY } from "../utils/test-mode";
 import { isTierConfigKey, validateTierConfigValue } from "./model-tier-keys";
 
 /**
@@ -72,6 +74,8 @@ const RESERVED_KEYS = new Set([
   "API_KEY",
   // getApiKey() reads this name before API_KEY, so it is just as env-only.
   "AGENT_SWARM_API_KEY",
+  // Fast polling is a deployment-only switch for disposable e2e stacks.
+  TEST_MODE_ENV_KEY,
   "SECRETS_ENCRYPTION_KEY",
   "CORS_ALLOW_ANY_ORIGIN",
   "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -80,6 +84,10 @@ const RESERVED_KEYS = new Set([
   // config writer must not be able to point the Codex device login or the telemetry
   // relay at a host of their choosing.
   "CODEX_OAUTH_DEVICE_BASE_URL",
+  "ANTIGRAVITY_OAUTH_BASE_URL",
+  "ANTIGRAVITY_OAUTH_CLIENT_ID",
+  "ANTIGRAVITY_OAUTH_CLIENT_SECRET",
+  "ANTIGRAVITY_OAUTH_REDIRECT_URI",
   "DESPLEGA_TELEMETRY_ENDPOINT",
   "CLOUDFLARE_API_BASE_URL",
   // GitHub host (GHES): the API base receives the PAT, the App JWT and installation
@@ -126,6 +134,9 @@ const API_PROCESS_CONTROL_ENV_KEYS = new Set([
   // Names the executable the API runs for its own `claude -p` calls
   // (`defaultSpawnClaudeCli`). Workers read it from their config overlay.
   "CLAUDE_BINARY",
+  // Names the executable the API runs for interactive `agy acp --login`.
+  "AGY_BINARY",
+  "ANTIGRAVITY_BINARY",
 ]);
 const API_PROCESS_CONTROL_ENV_PREFIXES = ["LD_", "DYLD_", "BASH_", "BUN_INSPECT"];
 
@@ -332,7 +343,7 @@ export const SCHEDULER_INTERVAL_MS_BOUNDS = { min: 1, max: 2_147_483_647 } as co
  * module's credential readers would pull the LLM stack into every `db.ts` import.
  * A test keeps the two lists equal.
  */
-export const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
+const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
   "typesafe",
   "openrouter",
   "laya",
@@ -346,7 +357,7 @@ export const SYSTEM_ONE_DEFAULT_PROVIDER_OPTIONS = [
  * module's credential readers would pull the LLM stack into every `db.ts` import.
  * A test keeps the two lists equal.
  */
-export const SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS = ["cloudflare"] as const;
+const SYSTEM_ONE_EXTRACT_DEFAULT_PROVIDER_OPTIONS = ["cloudflare"] as const;
 
 /** Build `{ KEY: validator }` entries accepting only boolean literals. */
 function booleanValidators(keys: string[]): Record<string, ConfigValidator> {
@@ -557,8 +568,6 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     RoleNameSchema.safeParse(value).success
       ? null
       : "RBAC_DEFAULT_ROLE must be a lowercase role name of at most 40 characters",
-  SLACK_DEFAULT_TIMEZONE: (value) =>
-    isValidTimezone(value) ? null : "SLACK_DEFAULT_TIMEZONE must be a valid IANA timezone",
   ...booleanValidators(["RESTRICT_WORKER_WRITES"]),
   WORKFLOW_INPUT_ENV_ALLOWLIST: validateWorkflowInputEnvAllowlist,
   [UI_SPEC_SCRIPT_ACTIONS_KEY]: validateScriptActionAllowlist,
@@ -652,6 +661,10 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   // or a fragment would build a nonsense URL — reject those here rather than
   // letting workers fail one request at a time. Blank is meaningful and allowed:
   // it is how an operator reverts to openrouter.ai without deleting the row.
+  OPENAI_DECISIONS_BASE_URL: (value) =>
+    typeof value === "string" && (!value.trim() || systemOneEndpointFromBase(value, "/decisions"))
+      ? null
+      : "Invalid OpenAI Decisions base URL. Use HTTPS (HTTP for loopback) without credentials, query, or fragment.",
   OPENROUTER_BASE_URL: (value) =>
     validateHttpBaseUrl(
       value,
@@ -745,6 +758,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
+  // Free text behind "Other". Stays on the swarm: never read into telemetry.
+  SWARM_ORG_ACQUISITION_DETAIL: (value) =>
+    typeof value === "string" && value.length <= ACQUISITION_DETAIL_MAX
+      ? null
+      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_DETAIL_MAX} characters)`,
   ...booleanValidators([
     "SWARM_USED_BY_CONSENT",
     "PUBLIC_RANKING_ENABLED",

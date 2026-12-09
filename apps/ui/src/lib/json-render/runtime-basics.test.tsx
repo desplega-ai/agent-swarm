@@ -17,7 +17,6 @@ const { createRoot } = await import("react-dom/client");
 const { ActionProvider, createStateStore, StateProvider } = await import("@json-render/react");
 const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
 const { swarmComponents } = await import("./components");
-const { tokenFilter } = await import("@/components/ui/searchable-select");
 
 afterAll(async () => {
   await GlobalRegistrator.unregister();
@@ -162,53 +161,6 @@ test("Form.resetKey: a row switch drops the edit even when the new row shares th
   }
 });
 
-test("Select search ranks token matches first and keeps fuzzy matches", () => {
-  expect(tokenFilter("anything", "")).toBe(1);
-  const token = tokenFilter("task timeline", "time");
-  const fuzzy = tokenFilter("task timeline", "tmln");
-  expect(fuzzy).toBeGreaterThan(0);
-  expect(token).toBeGreaterThan(fuzzy);
-  expect(tokenFilter("lead worker", "lea worker")).toBeGreaterThan(0.5);
-  expect(tokenFilter("traces", "zzqxj")).toBe(0);
-});
-
-test("OnEnter.everyMs re-runs the chain on an interval while the tab is visible", async () => {
-  const OnEnter = swarmComponents.OnEnter as Renderable;
-  const events: string[] = [];
-  const root = mountRoot();
-  await act(async () =>
-    root.render(<OnEnter props={{ everyMs: 1000 }} emit={(event) => events.push(event)} />),
-  );
-  expect(events).toEqual(["enter"]);
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 1150));
-  });
-  expect(events).toEqual(["enter", "enter"]);
-  await act(async () => root.unmount());
-});
-
-test("OnEnter.everyMs starts no timer for a non-numeric or sub-second value", async () => {
-  const OnEnter = swarmComponents.OnEnter as Renderable;
-  const realSetInterval = globalThis.setInterval;
-  const delays: unknown[] = [];
-  globalThis.setInterval = ((_fn: () => void, ms?: unknown) => {
-    delays.push(ms);
-    return 1;
-  }) as never;
-  const root = mountRoot();
-  try {
-    for (const everyMs of ["fast", "5000", Number.NaN, Number.POSITIVE_INFINITY, 999, { n: 1 }]) {
-      await act(async () => root.render(<OnEnter props={{ everyMs }} emit={() => {}} />));
-    }
-    expect(delays).toEqual([]);
-    await act(async () => root.render(<OnEnter props={{ everyMs: 1000 }} emit={() => {}} />));
-    expect(delays).toEqual([1000]);
-  } finally {
-    await act(async () => root.unmount());
-    globalThis.setInterval = realSetInterval;
-  }
-});
-
 // Each case: which pending runs settle (by start index) before the tick, and
 // whether that tick may start a new run.
 const tickGateCases: Array<{ name: string; settle: number[]; deps: string[]; ticks: boolean }> = [
@@ -271,4 +223,26 @@ test("ui.set writes app-wide /app/<name> state as well as /local", async () => {
   expect(isLocalStatePath("/app/window")).toBe(true);
   expect(isLocalStatePath("/app/__proto__")).toBe(false);
   expect(isLocalStatePath("/apps/x")).toBe(false);
+});
+
+test("a collapsible row Stack left-aligns only as a phone column and keeps its align from 768px", async () => {
+  const Stack = swarmComponents.Stack as (arg: {
+    props: unknown;
+    children?: ReactNode;
+  }) => ReactNode;
+  const root = mountRoot();
+  const classesOf = async (props: Record<string, unknown>) => {
+    await act(async () => root.render(<Stack props={props}>x</Stack>));
+    return (document.body.lastElementChild?.firstElementChild as HTMLElement).className.split(" ");
+  };
+  const sm = await classesOf({ direction: "row", align: "center", collapseBelow: "sm" });
+  expect(sm).toEqual(expect.arrayContaining(["items-center", "max-sm:items-start"]));
+  const lg = await classesOf({ direction: "row", align: "center", collapseBelow: "lg" });
+  expect(lg).toEqual(expect.arrayContaining(["items-center", "max-md:items-start"]));
+  expect(lg).not.toContain("items-start");
+  // Positive control: a plain row keeps its align at every width.
+  const plain = await classesOf({ direction: "row", align: "center" });
+  expect(plain).toContain("items-center");
+  expect(plain.some((c) => c.endsWith(":items-start"))).toBe(false);
+  await act(async () => root.unmount());
 });

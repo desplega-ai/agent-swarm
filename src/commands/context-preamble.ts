@@ -87,7 +87,7 @@ export interface TaskContextForPreamble {
 }
 
 /** Fetch minimal task context for preamble generation (worker-side, via HTTP). */
-export async function fetchTaskContextForPreamble(
+async function fetchTaskContextForPreamble(
   apiUrl: string,
   apiKey: string,
   taskId: string,

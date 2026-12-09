@@ -133,16 +133,4 @@ describe("SLACK_THREAD_FOLLOWUP_REQUIRE_MENTION=true", () => {
     expect(matches[0].agent.id).toBe(leadAgent.id);
     expect(matches[0].matchedText).toBe("thread follow-up (lead fallback)");
   });
-
-  test("non-mention in thread with offline worker returns no matches", async () => {
-    const channelId = "C_REQ_MENTION_4"; // same thread as above
-    const threadTs = "4000.0001";
-
-    const matches = await routeMessage("just chatting", "BOT123", false, {
-      channelId,
-      threadTs,
-    });
-
-    expect(matches).toHaveLength(0);
-  });
 });

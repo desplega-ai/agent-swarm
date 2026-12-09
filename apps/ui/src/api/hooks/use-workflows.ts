@@ -1,6 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../client";
 import type { Workflow } from "../types";
+import { LIVE_POLL_MS } from "./live-poll";
 import { invalidateStatusQuery } from "./status-query";
 
 export function useWorkflows() {
@@ -11,28 +12,70 @@ export function useWorkflows() {
   });
 }
 
-export function useWorkflow(id: string) {
+export function useScheduleBoundWorkflows(
+  scheduleId: string | undefined,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: ["workflows", "by-schedule", scheduleId ?? null],
+    queryFn: () => api.fetchWorkflows({ scheduleId: scheduleId as string }),
+    select: (data) => data.workflows,
+    enabled: !!scheduleId && (options?.enabled ?? true),
+  });
+}
+
+/** Pass `refetchInterval` on the workflow page, which reloads on a new revision; name readers don't. */
+export function useWorkflow(id: string, options?: { refetchInterval?: number }) {
   return useQuery({
     queryKey: ["workflow", id],
     queryFn: () => api.fetchWorkflow(id),
     enabled: !!id,
+    refetchInterval: options?.refetchInterval ?? false,
   });
 }
 
-export function useWorkflowRuns(workflowId: string, page: { limit: number; offset: number }) {
+export function useWorkflowRuns(
+  workflowId: string,
+  page: { limit: number; offset: number; scheduleId?: string },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
-    queryKey: ["workflow-runs", workflowId, page.limit, page.offset],
+    queryKey: ["workflow-runs", workflowId, page.limit, page.offset, page.scheduleId ?? null],
     queryFn: () => api.fetchWorkflowRuns(workflowId, page),
-    enabled: !!workflowId,
+    enabled: !!workflowId && (options?.enabled ?? true),
+    refetchInterval: LIVE_POLL_MS,
     // Keep the current rows on screen while the next page loads.
     placeholderData: keepPreviousData,
   });
 }
 
-export function useAllWorkflowRuns() {
+export function useMultiWorkflowRuns(
+  workflowIds: string[],
+  options: { scheduleId?: string; limit: number; enabled?: boolean },
+) {
+  const keyIds = [...workflowIds].sort().join(",");
+  return useQuery({
+    queryKey: ["workflow-runs", "multi", keyIds, options.scheduleId ?? null, options.limit],
+    queryFn: () =>
+      api.fetchMultiWorkflowRuns(workflowIds, {
+        scheduleId: options.scheduleId as string,
+        limit: options.limit,
+      }),
+    enabled: workflowIds.length > 0 && !!options.scheduleId && (options.enabled ?? true),
+    refetchInterval: LIVE_POLL_MS,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/**
+ * The runs of every workflow, one read per workflow. Only for the open Runs
+ * tab, and not polled: a refresh costs 100+ requests on a large swarm.
+ */
+export function useAllWorkflowRuns(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: ["workflow-runs-all"],
     queryFn: () => api.fetchAllWorkflowRuns(),
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -41,6 +84,7 @@ export function useWorkflowRun(id: string) {
     queryKey: ["workflow-run", id],
     queryFn: () => api.fetchWorkflowRun(id),
     enabled: !!id,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 
@@ -53,6 +97,7 @@ export function useWorkflowRunSlim(id: string) {
     queryKey: ["workflow-run", id, "slim"],
     queryFn: () => api.fetchWorkflowRunSlim(id),
     enabled: !!id,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 

@@ -269,6 +269,57 @@ export interface ChatRouteModify {
     | { kind: "workflow"; workflowId: string };
 }
 
+/** Why a pooled key is out of the draw right now. */
+export type CredentialBlockedBy = "rate_limited" | "rejected" | "model_blocked" | "seat_blocked";
+
+/** One pooled key, as `pre.credential.select` sees it. Never carries the key itself. */
+export interface CredentialCandidate {
+  /** Pool position: the key's index in the worker's comma-separated pool. */
+  index: number;
+  /** The last 5 characters of the key, as shown in the dashboard. */
+  keySuffix: string;
+  /** Harness provider of the key (`claude`, `codex`, ...), when the key has a status row. */
+  provider: string | null;
+  /** The key's dashboard label (`PUT /api/keys/name`), when set. */
+  name: string | null;
+  /** Subscription plan id, when known. */
+  plan: string | null;
+  /** Set on an unavailable key: why it is out of the draw. */
+  blockedBy: CredentialBlockedBy | null;
+  rateLimitedUntil: string | null;
+  /** The rate limit is a provider spend cap. */
+  spendCapped: boolean;
+  /** Max utilization of the live 5h and 7d windows (fraction, can exceed 1). */
+  usage: number;
+  /** Used minus elapsed share of the window; lower means more headroom. */
+  pace: number;
+  /** Running sessions on this key. */
+  activeSessions: number;
+}
+
+/** A worker asked which pooled keys it may use (`GET /api/keys/available`). */
+export interface CredentialSelectEvent {
+  /** The pool variable, such as `CLAUDE_CODE_OAUTH_TOKEN`. */
+  keyType: string;
+  /** Model family the worker is about to run (`fable`, `opus`, `sonnet`, `haiku`), when sent. */
+  model?: string;
+  /** Usable keys, in pool order. Return a subset of these, in any order. */
+  candidates: CredentialCandidate[];
+  /** Keys out of the draw now, with `blockedBy` set. Context only: they cannot be returned. */
+  unavailable: CredentialCandidate[];
+  /** The requesting agent, when the worker sent it. */
+  agentId?: string;
+  /** The task the worker is about to start, when known. */
+  taskId?: string;
+  /** ISO time of the request. */
+  now: string;
+}
+
+export interface CredentialSelectModify {
+  /** A subset of `event.candidates` (matched by `index`); its order is the worker's pick order. */
+  candidates: CredentialCandidate[];
+}
+
 export type HeartbeatClassification = "no-session" | "stale-session" | "fresh-stalled";
 export type HeartbeatAction = "supersede-resume" | "fail" | "record";
 
@@ -413,7 +464,9 @@ export type VcsEventKind =
   | "issue_comment"
   | "note"
   | "pull_request_review"
-  | "pipeline";
+  | "pipeline"
+  | "check_run"
+  | "work_item";
 
 /**
  * A webhook event from a connected code host. `action` is the provider's own
@@ -425,11 +478,20 @@ export interface VcsEvent {
   provider: VcsProvider;
   kind: VcsEventKind;
   action: string;
-  /** `owner/name` on GitHub and GitLab, `workspace/repo_slug` on Bitbucket, the repository URL on Azure DevOps. */
+  /**
+   * `owner/name` on GitHub and GitLab, `workspace/repo_slug` on Bitbucket, the repository URL on
+   * Azure DevOps, or the project name for an Azure DevOps work item (the project id when
+   * the payload omits the name).
+   */
   repo: string;
-  /** The PR, merge request, or issue number. Absent for a pipeline outside a merge request. */
+  /**
+   * The PR, merge request, issue, or work item number. Absent for a pipeline outside a merge request and
+   * for a check run.
+   */
   number?: number;
+  /** The title, or the check name on a check run. */
   title?: string;
+  /** The PR or issue body, or the comment text on an Azure DevOps work item comment. */
   body?: string | null;
   /** Login of the user behind the event. Set for pull requests, merge requests, and Azure DevOps comments. */
   author?: string;
@@ -438,6 +500,12 @@ export interface VcsEvent {
   changedFiles?: number;
   /** The review verdict, on a pull request review. */
   reviewState?: string;
+  /** Check run only: the conclusion once completed, such as `success` or `failure`. */
+  conclusion?: string;
+  /** Check run only: the commit the check ran on. */
+  headSha?: string;
+  /** Check run only: the open pull request numbers on that commit. */
+  pullRequests?: number[];
 }
 
 export interface ToolCallCompletedEvent extends ToolCallEvent {
@@ -477,6 +545,11 @@ export interface SwarmEventMap {
     event: HeartbeatRemediateEvent;
     modify: HeartbeatRemediateModify;
     result: PreResult<HeartbeatRemediateModify>;
+  };
+  "pre.credential.select": {
+    event: CredentialSelectEvent;
+    modify: CredentialSelectModify;
+    result: PreResult<CredentialSelectModify>;
   };
   "pre.tool.call": {
     event: ToolCallEvent;

@@ -28,6 +28,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [get-tasks](#get-tasks)
   - [get-metrics](#get-metrics)
   - [send-task](#send-task)
+  - [create-task-plan](#create-task-plan)
   - [list-model-profiles](#list-model-profiles)
   - [check-model-profile](#check-model-profile)
   - [get-task-details](#get-task-details)
@@ -37,6 +38,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [submit-improvement](#submit-improvement)
   - [resolve-user](#resolve-user)
   - [manage-user](#manage-user)
+  - [user-roles](#user-roles)
   - [db-query](#db-query)
   - [get-oauth-access-token](#get-oauth-access-token)
   - [data-query](#data-query)
@@ -338,7 +340,8 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `requiredCapabilities` | `array` | No | - | Capabilities required for pool routing. |
 | `leadOnly` | `boolean` | No | false | Structured authorization constraint for merge or other privileged work. Only Lead agents may be assigned, offered, or claim it; never inferred from task text. |
 | `priority` | `number` | No | - | Priority 0-100 (default: 50). |
-| `dependsOn` | `array` | No | - | Task IDs this task depends on. |
+| `dependsOn` | `array` | No | - | Task IDs this task depends on (max 100 unique IDs). |
+| `onDependencyFailed` | `cascade \| hold` | No | - | Policy when a task in dependsOn fails or is cancelled: 'cascade' (default) cascade-fails this task; 'hold' leaves this task open so reopening and completing the failed dependency can unblock it. |
 | `parentTaskId` | `uuid` | No | - | Parent task ID for session continuity. Child task will resume the parent's Claude session. Auto-routes to the same worker unless agentId is explicitly provided. |
 | `startSession` | `boolean` | No | - | For Leads: start a new dashboard session for the current task's requester. Supply a use-case group key. The root queues for the calling Lead. Omit agentId, offerMode, parentTaskId, taskType, and Slack routing fields. |
 | `dir` | `string` | No | - | Working directory (absolute path) for the agent to start in. If the directory doesn't exist, falls back to the default working directory. |
@@ -356,8 +359,16 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `slackUserId` | `string` | No | - | Slack user ID of the original requester. |
 | `overrideSlackContext` | `boolean` | No | false | Explicitly route this task's Slack updates to a different channel/thread than its parent/contextKey. Requires slackChannelId AND slackThreadTs. Use only for deliberate cross-channel dispatch (e.g. escalation to another human's DM); logged for audit. Without this flag, a slackChannelId/slackThreadTs that disagrees with the parent task or inherited contextKey is rejected — omit the three Slack fields to inherit them from the parent as a unit instead. |
 | `requestedByUserId` | `string` | No | - | Registered requester ID (32 lowercase hexadecimal characters). When omitted, inherited from the caller's current task so the attribution flows through multi-hop delegation automatically. Only lead agents can name a user other than the requester of their current task. |
-| `followUpConfig` | `unknown` | No | - | Control the lead follow-up created when this task finishes. When to use `followUpConfig`: set `disabled: true` when you'll wait for this task to complete inline and no follow-up is needed; set `onCompleted` / `onFailed` with specific instructions when you need to follow up effectively on a particular outcome of a long-running flow; for normal one-shot tasks, leave it unset because defaults are fine. It is most valuable for long-running / complex flows. |
+| `followUpConfig` | `unknown` | No | - | Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only when a person waits in a conversation (Slack, email, chat, dashboard session), the task is scheduled, or `onCompleted` is set. Set `onCompleted` whenever a next step depends on the result, for example routing a reviewer after a coder's PR; without it, a clean completion outside a conversation or schedule wakes nobody. `onFailed` adds failure-specific instructions. `disabled: true` suppresses every follow-up, failures included: use it only when you wait for the task inline. |
 | `outputSchema` | `object` | No | - | Optional JSON Schema the assignee's final output must satisfy. store-progress rejects a completion that does not match. Supported keywords: type, required, properties, enum, const, items. When omitted, the child inherits the schema of its parent task (your current task by default). An empty object {} means no schema: the child stores none and inherits none. |
+
+### create-task-plan
+
+**Create atomic batch DAG task plan**
+
+Creates 1-50 dependent tasks atomically in a single transaction with optional symbolic plan keys (key + dependsOn: [{ key }] or existing task UUIDs), strict unknown-key rejection, cycle validation, and plan-level idempotencyKey replay. Omit agentId on a task item to place it in the unassigned pool.
+
+See the [input schema](https://github.com/desplega-ai/agent-swarm/blob/main/src/tools/create-task-plan.ts) for parameters.
 
 ### list-model-profiles
 
@@ -367,7 +378,7 @@ List model profiles: named harness + model + effort combinations. Pass a profile
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `harness` | `claude \| codex \| pi \| devin \| claude-managed \| opencode \| acp \| dsh \| amp \| cursor \| grok \| fx` | No | - | Only profiles for this harness (claude, codex, pi, ...). |
+| `harness` | `claude \| codex \| pi \| devin \| claude-managed \| opencode \| acp \| dsh \| amp \| cursor \| grok \| fx \| antigravity` | No | - | Only profiles for this harness (claude, codex, pi, ...). |
 
 ### check-model-profile
 
@@ -411,6 +422,7 @@ Stores the progress of a specific task. Can also mark task as completed, failed,
 | `persistMemory` | `boolean` | No | - | Opt in to task_completion memory persistence for automatic/recurring tasks. Manual tasks are persisted by default; scheduled, system, heartbeat/boot-triage, monitor, and digest tasks are skipped unless this is true. |
 | `chainedTaskId` | `uuid` | No | - | With status 'completed' only: the id of a live child task you created (send-task with parentTaskId set to this task) that carries this result forward. The engine then creates no lead follow-up for this completion and logs the handoff on this task. The child must exist, have this task as parentTaskId, be created by you, and be pending, offered, reviewing, in_progress or paused. If any check fails, the normal follow-up is created and names the reason; the completion itself never fails. Ignored for every other status: a failure always wakes the lead. |
 | `force` | `boolean` | No | - | On an already-terminal task, overwrite explicitly provided output and/or failureReason text while preserving status and finishedAt and without replaying events, memory writes, follow-up creation, business-use ensure, or capacity updates. Differing terminal text is otherwise discarded and reported as a failure. |
+| `claimEpoch` | `number` | No | - | Claim epoch from task dispatch (or X-Task-Claim-Epoch header); rejects stale progress or settlement writes from an earlier attempt after reopen. |
 
 ### my-agent-info
 
@@ -479,6 +491,19 @@ Create, update, delete, or list user profiles in the user registry. Identities a
 | `metadata` | `object` | No | - | Free-form JSON metadata (null clears the field) |
 | `avatar` | `unknown` | No | - | Custom avatar, one of: { type: 'lucide', icon: '<kebab-case-lucide-name>', color?: '#RRGGBB' }; { type: 'url', url: 'https://…' } (https image, no credentials); { type: 'agent-fs', path: '/users/<id>/avatar.png', orgId?, driveId? } (an image in agent-fs; pass both IDs or neither for the swarm drive). Pass null to reset to initials. |
 | `comms` | `object` | No | - | Merge per key into metadata.comms, preserving omitted preferences and sibling metadata keys. A preference set to null removes only that preference; comms: null removes the whole comms object. When metadata is also provided, it is applied first and replaces the whole blob. |
+
+### user-roles
+
+**Inspect user roles**
+
+Read the user role catalog and default, inspect a person's grants, or explain a missing permission verb. Lead-only.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `action` | `catalog \| user \| explain` | Yes | - | List roles, inspect a user, or explain a verb |
+| `userId` | `string` | No | - | User ID for user or explain |
+| `email` | `string` | No | - | User email for user or explain |
+| `verb` | `string` | No | - | Permission verb for explain |
 
 ### db-query
 
@@ -560,19 +585,22 @@ Capability: `task-pool` (enabled by default)
 
 **Task Pool Actions**
 
-Perform task pool operations: create unassigned tasks, claim/release tasks from pool, accept/reject offered tasks.
+Perform task pool operations: create unassigned tasks, claim/release tasks from pool, accept/reject offered tasks, move tasks to/from backlog, or reopen failed tasks in place.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `action` | `create \| claim \| release \| accept \| reject \| to_backlog \| from_backlog` | Yes | - | The action to perform: 'create' creates an unassigned task, 'claim' takes a task from pool, 'release' returns task to pool, 'accept' accepts offered task, 'reject' declines offered task, 'to_backlog' moves task to backlog, 'from_backlog' moves task from backlog to pool. |
+| `action` | `create \| claim \| release \| accept \| reject \| to_backlog \| from_backlog \| reopen` | Yes | - | The action to perform: 'create' creates an unassigned task, 'claim' takes a task from pool, 'release' returns task to pool, 'accept' accepts offered task, 'reject' declines offered task, 'to_backlog' moves task to backlog, 'from_backlog' moves task from backlog to pool, 'reopen' transitions a failed non-workflow task back to pending or unassigned in place. |
 | `task` | `string` | No | - | Task description (required for 'create'). |
 | `key` | `unknown` | No | - | Logical namespace for a created task. Default: the Slack or chat source key of the task (for example shared/slack/<channel>/thread:<ts>/), else shared/task:<id>/. |
 | `taskType` | `string` | No | - | Task type (e.g., 'bug', 'feature'). |
 | `tags` | `array` | No | - | Tags for filtering (e.g., ['urgent', 'frontend']). |
 | `priority` | `number` | No | - | Priority 0-100, default 50. |
-| `dependsOn` | `array` | No | - | Task IDs this task depends on. |
-| `taskId` | `uuid` | No | - | Task ID (required for claim/release/accept/reject). |
-| `reason` | `string` | No | - | Reason for rejection (optional for 'reject'). |
+| `dependsOn` | `array` | No | - | Task IDs this task depends on (max 100 unique IDs). |
+| `onDependencyFailed` | `cascade \| hold` | No | - | Policy when a task in dependsOn fails or is cancelled ('cascade' default or 'hold'). Only used with 'create' action. |
+| `taskId` | `uuid` | No | - | Task ID (required for claim/release/accept/reject/to_backlog/from_backlog/reopen). |
+| `reason` | `string` | No | - | Optional note for 'reject' or 'reopen' (recorded in task logs). |
+| `unassign` | `boolean` | No | - | For 'reopen' action: clear agent assignment and return the task to the unassigned pool. Mutually exclusive with agentId. |
+| `agentId` | `string` | No | - | For 'reopen' action: explicitly assign the reopened task to this agent (status becomes pending). Mutually exclusive with unassign. |
 | `dir` | `string` | No | - | Working directory (absolute path) for the agent to start in. Only used with 'create' action. |
 | `model` | `string` | No | - | Concrete model override for the created task, interpreted by the claiming worker's harness/provider. This does not switch providers. Only used with 'create' action. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. |
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the tier's group) or profile "<harness>-<tier>" (same model) instead. Portable model tier for the created task: 'smol', 'regular', 'smart', or 'ultra'. Resolved when a worker claims the task, through the model group named after the tier, else the seeded <harness>-<tier> profile of its harness. Only used with 'create' action. |
@@ -960,6 +988,7 @@ List runtime controllers. Responses contain secret key names and omit secret val
 |-----------|------|----------|---------|-------------|
 | `status` | `running \| paused \| completed \| failed \| cancelled \| aborted_limit` | No | - | Optional script run status filter. |
 | `agentId` | `string` | No | - | Optional agent ID filter. |
+| `source` | `workflow \| direct` | No | - | Optional origin filter: 'workflow' = rows of workflow swarm-script steps (output stays on the step), 'direct' = every other run. |
 | `limit` | `number` | No | 50 | Maximum runs to return. |
 | `offset` | `number` | No | 0 | Pagination offset. |
 
@@ -1488,7 +1517,7 @@ Capability: `workflows` (enabled by default)
 
 **Create Workflow**
 
-Create a new automation workflow. Key concepts: - Nodes are linked via 'next' (string or port-based record). - CROSS-NODE DATA: To use output from an upstream node, you MUST declare an 'inputs' mapping on the downstream node. Example: inputs: { "cityData": "generate-city" } → then use {{cityData.taskOutput.field}} in config templates. Without 'inputs', built-in trigger/input/workflow/swarm/run context remains available, but upstream outputs do not. Agent-task templates may interpolate trigger and declared upstream aliases. SECURITY: executable source for script/swarm-script nodes does not: inline script source allows only input/workflow/swarm/run values, while named swarm-script source is not workflow-interpolated. Pass dynamic trigger or upstream values through config.args (argv for inline scripts; the args object for swarm-script). Inline script nodes also accept config.env, an interpolated string-to-string map of environment variables that can be used alongside args. - STRUCTURED OUTPUT: For agent-task nodes, put outputSchema inside 'config' to validate the agent's raw JSON output. Node-level outputSchema validates the executor's return ({taskId, taskOutput}), which is different. - Agent-task config: { template, outputSchema?, agentId?, tags?, priority?, dir?, vcsRepo?, model? }. - FOREACH NODE: type 'foreach' runs its body once per item. Config: { over: <array or exact {{input}} token>, itemKey: <property name>, body: { type: <any executor except foreach>, config: {...} }, concurrency?: <integer >= 1, items in flight; unbounded when absent>, failurePolicy?: 'fail-fast' | 'collect-outcomes' }. The body config is interpolated once per item with {{item.*}} and {{index}}. Child steps use synthetic IDs '<foreachNodeId>#<itemKey>'; the parent waits for every child and exposes one aggregate result to successors. failurePolicy defaults from onNodeFailure ('continue' = collect-outcomes, else fail-fast); fail-fast cancels queued items. retry-workflow-run on a failed fan-out reruns only failed and cancelled items. - TRIGGER SCHEMA: Optional 'triggerSchema' is a JSON-Schema object that validates incoming trigger payloads. Supported keywords: type, required, properties, enum, const, items (recursive into arrays). Other JSON-Schema keywords (oneOf/anyOf/$ref/pattern/format/additionalProperties) are silently ignored. - WEBHOOK VERIFICATION: Webhook triggers use hmacSecret for all verification formats. Omit verification for legacy HMAC-SHA256 over the raw body with fallback header scanning; or set verification to { format: 'hmac-sha256', header }, { format: 'hmac-sha1', header }, { format: 'timestamped-hmac-sha256', header, toleranceSeconds? }, { format: 'token-equality', header }, or { format: 'standard-webhooks', toleranceSeconds? } (standardwebhooks.com: webhook-id/webhook-timestamp/webhook-signature headers, hmacSecret is the whsec_ signing secret). Example: { type: 'webhook', hmacSecret: 'secret.SUPERAGENT_WEBHOOK_SECRET', verification: { format: 'timestamped-hmac-sha256', header: 'X-Superagent-Signature', toleranceSeconds: 300 } }. - WEBHOOK DELIVERY FILTER: optional filter on a webhook trigger drops deliveries after signature verification and before any run is saved (200 { skipped: true, reason }). filter.headers and filter.body are allowlists (a string or an array of scalars); every field must match. Header names are case-insensitive; values and JSON paths are exact, with no type coercion. preset "github" | "gitlab" | "standard-webhooks" selects where the deprecated events allowlist is read (X-GitHub-Event, X-Gitlab-Event, or JSON body type). events and eventHeader still work and are AND-ed with filter; eventHeader overrides preset. Omit filter and events to accept every delivery. - WAIT NODE: type 'wait' pauses a workflow for a duration or until a named workflowEventBus event arrives. See runbooks/workflows.md#wait-nodes for config shapes, ordering caveats, and built-in event names.
+Create a new automation workflow. Key concepts: - Nodes are linked via 'next' (string or port-based record). - CROSS-NODE DATA: To use output from an upstream node, you MUST declare an 'inputs' mapping on the downstream node. Example: inputs: { "cityData": "generate-city" } → then use {{cityData.taskOutput.field}} in config templates. Without 'inputs', built-in trigger/input/workflow/swarm/run context remains available, but upstream outputs do not. Agent-task templates may interpolate trigger and declared upstream aliases. SECURITY: executable source for script/swarm-script nodes does not: inline script source allows only input/workflow/swarm/run values, while named swarm-script source is not workflow-interpolated. Pass dynamic trigger or upstream values through config.args (argv for inline scripts; the args object for swarm-script). Inline script nodes also accept config.env, an interpolated string-to-string map of environment variables that can be used alongside args. - STRUCTURED OUTPUT: For agent-task nodes, put outputSchema inside 'config' to validate the agent's raw JSON output. Node-level outputSchema validates the executor's return ({taskId, taskOutput}), which is different. - Agent-task config: { template, outputSchema?, agentId?, tags?, priority?, dir?, vcsRepo?, model?, profile?, modelGroup? }. Pick the model with one of model, profile (see list-model-profiles) or modelGroup (GET /api/model-groups); two of them is an error. A profile or group resolves when the task is claimed, as for send-task. - FOREACH NODE: type 'foreach' runs its body once per item. Config: { over: <array or exact {{input}} token>, itemKey: <property name>, body: { type: <any executor except foreach>, config: {...} }, concurrency?: <integer >= 1, items in flight; unbounded when absent>, failurePolicy?: 'fail-fast' | 'collect-outcomes' }. The body config is interpolated once per item with {{item.*}} and {{index}}. Child steps use synthetic IDs '<foreachNodeId>#<itemKey>'; the parent waits for every child and exposes one aggregate result to successors. failurePolicy defaults from onNodeFailure ('continue' = collect-outcomes, else fail-fast); fail-fast cancels queued items. retry-workflow-run on a failed fan-out reruns only failed and cancelled items. - TRIGGER SCHEMA: Optional 'triggerSchema' is a JSON-Schema object that validates incoming trigger payloads. Supported keywords: type, required, properties, enum, const, items (recursive into arrays). Other JSON-Schema keywords (oneOf/anyOf/$ref/pattern/format/additionalProperties) are silently ignored. - WEBHOOK VERIFICATION: Webhook triggers use hmacSecret for all verification formats. Omit verification for legacy HMAC-SHA256 over the raw body with fallback header scanning; or set verification to { format: 'hmac-sha256', header }, { format: 'hmac-sha1', header }, { format: 'timestamped-hmac-sha256', header, toleranceSeconds? }, { format: 'token-equality', header }, or { format: 'standard-webhooks', toleranceSeconds? } (standardwebhooks.com: webhook-id/webhook-timestamp/webhook-signature headers, hmacSecret is the whsec_ signing secret). Example: { type: 'webhook', hmacSecret: 'secret.SUPERAGENT_WEBHOOK_SECRET', verification: { format: 'timestamped-hmac-sha256', header: 'X-Superagent-Signature', toleranceSeconds: 300 } }. - WEBHOOK DELIVERY FILTER: optional filter on a webhook trigger drops deliveries after signature verification and before any run is saved (200 { skipped: true, reason }). filter.headers and filter.body are allowlists (a string or an array of scalars); every field must match. Header names are case-insensitive; values and JSON paths are exact, with no type coercion. preset "github" | "gitlab" | "standard-webhooks" selects where the deprecated events allowlist is read (X-GitHub-Event, X-Gitlab-Event, or JSON body type). events and eventHeader still work and are AND-ed with filter; eventHeader overrides preset. Omit filter and events to accept every delivery. - WAIT NODE: type 'wait' pauses a workflow for a duration or until a named workflowEventBus event arrives. See runbooks/workflows.md#wait-nodes for config shapes, ordering caveats, and built-in event names.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -2614,12 +2643,14 @@ Archives a Slack channel. Channels that are already archived are treated as a su
 
 **List Slack channels**
 
-List Slack channels the bot is a member of. Use this to discover available channels for reading messages.
+List channels visible to the Slack bot, or find a channel ID by exact name. Pass nextCursor as cursor to continue.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `types` | `array` | No | - | Filter by channel types. Options: public (public channels), private (private channels), dm (direct messages), mpim (group DMs). Default: all types. |
-| `limit` | `number` | No | 100 | Maximum number of channels to retrieve (default: 100, max: 200). |
+| `limit` | `number` | No | 100 | Maximum channels to scan per call (default: 100, max: 1000). |
+| `name` | `string` | No | - | Exact Slack channel name, case-insensitive, with an optional leading #. |
+| `cursor` | `string` | No | - | Resume from a previous nextCursor. |
 
 ### slack-upload-file
 

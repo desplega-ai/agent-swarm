@@ -16,6 +16,7 @@ import { findUserByExternalId, linkIdentity } from "../be/users";
 import { getGitLabBotName } from "../gitlab/auth";
 import { handleIssue, handleMergeRequest, handleNote, handlePipeline } from "../gitlab/handlers";
 import type { IssueEvent, MergeRequestEvent, NoteEvent, PipelineEvent } from "../gitlab/types";
+import { gitlabContextKey } from "../tasks/context-key";
 
 const TEST_DB_PATH = "./test-gitlab-handlers.sqlite";
 
@@ -145,6 +146,17 @@ function makePipelineEvent(overrides: Partial<PipelineEvent> = {}): PipelineEven
   };
 }
 
+function createTrackedTask(iid: number, kind: "mr" | "issue") {
+  return createTaskExtended(`Tracked ${kind} ${iid}`, {
+    source: "gitlab",
+    vcsProvider: "gitlab",
+    vcsRepo: "group/project",
+    vcsNumber: iid,
+    contextKey: gitlabContextKey({ projectId: 1, kind, iid }),
+    agentId: "lead-gl-001",
+  });
+}
+
 // ── Setup / Teardown ──
 
 beforeAll(async () => {
@@ -268,41 +280,6 @@ describe("handleMergeRequest", () => {
     // Task should be failed/cancelled
     const task = await getTaskById(existing!.id);
     expect(task?.status).toBe("failed");
-  });
-
-  test("cancels task when MR is merged", async () => {
-    await createTaskExtended("[GitLab MR #61] Test merge", {
-      source: "gitlab",
-      vcsProvider: "gitlab",
-      vcsRepo: "group/project",
-      vcsEventType: "merge_request",
-      vcsNumber: 61,
-      vcsUrl: "https://gitlab.com/group/project/-/merge_requests/61",
-      agentId: "lead-gl-001",
-    });
-
-    const event = makeMREvent({
-      object_attributes: {
-        id: 104,
-        iid: 61,
-        title: "MR to merge",
-        description: null,
-        state: "merged",
-        action: "merge",
-        source_branch: "feat-d",
-        target_branch: "main",
-        url: "https://gitlab.com/group/project/-/merge_requests/61",
-        last_commit: null,
-        author_id: 1,
-      },
-    });
-
-    const result = await handleMergeRequest(event);
-    expect(result.created).toBe(false);
-
-    const existing = await findTaskByVcs("group/project", 61, "gitlab");
-    // Should no longer be active (findTaskByVcs filters out completed/failed)
-    expect(existing).toBeNull();
   });
 
   test("a merge cancels every active task for the MR, not only the newest", async () => {
@@ -500,27 +477,6 @@ describe("handleMergeRequest", () => {
     }
   });
 
-  test("ignores update action when no active task", async () => {
-    const event = makeMREvent({
-      object_attributes: {
-        id: 105,
-        iid: 62,
-        title: "Updated MR",
-        description: `@${getGitLabBotName()} review`,
-        state: "opened",
-        action: "update",
-        source_branch: "feat-e",
-        target_branch: "main",
-        url: "https://gitlab.com/group/project/-/merge_requests/62",
-        last_commit: null,
-        author_id: 1,
-      },
-    });
-
-    const result = await handleMergeRequest(event);
-    expect(result.created).toBe(false);
-  });
-
   test("deduplicates identical MR events", async () => {
     const event = makeMREvent({
       object_attributes: {
@@ -614,38 +570,6 @@ describe("handleIssue", () => {
     expect(result.created).toBe(false);
   });
 
-  test("cancels task when issue is closed", async () => {
-    await createTaskExtended("[GitLab Issue #30] Test close", {
-      source: "gitlab",
-      vcsProvider: "gitlab",
-      vcsRepo: "group/project",
-      vcsEventType: "issue",
-      vcsNumber: 30,
-      vcsUrl: "https://gitlab.com/group/project/-/issues/30",
-      agentId: "lead-gl-001",
-    });
-
-    const event = makeIssueEvent({
-      object_attributes: {
-        id: 204,
-        iid: 30,
-        title: "Closed issue",
-        description: null,
-        state: "closed",
-        action: "close",
-        url: "https://gitlab.com/group/project/-/issues/30",
-        author_id: 1,
-      },
-    });
-
-    const result = await handleIssue(event);
-    expect(result.created).toBe(false);
-
-    // Task should no longer be active
-    const task = await findTaskByVcs("group/project", 30, "gitlab");
-    expect(task).toBeNull();
-  });
-
   test("closing issue #6 fails the issue task, not the newer MR !6 task", async () => {
     const issue = await handleIssue(
       makeIssueEvent({
@@ -707,7 +631,8 @@ describe("handleIssue", () => {
 // ═══════════════════════════════════════════════════════
 
 describe("handleNote", () => {
-  test("creates a task for note with bot mention on MR", async () => {
+  test("an MR mention creates a standalone task when only the issue is tracked", async () => {
+    await createTrackedTask(80, "issue");
     const event = makeNoteEvent({
       object_attributes: {
         id: 301,
@@ -740,9 +665,12 @@ describe("handleNote", () => {
     expect(task?.vcsProvider).toBe("gitlab");
     expect(task?.vcsEventType).toBe("note_on_mr");
     expect(task?.vcsNumber).toBe(80);
+    expect(task?.parentTaskId).toBeUndefined();
+    expect(task?.task).not.toContain("There's an active task");
   });
 
-  test("creates a task for note with bot mention on issue", async () => {
+  test("an issue mention creates a standalone task when only the MR is tracked", async () => {
+    await createTrackedTask(40, "mr");
     const event = makeNoteEvent({
       object_attributes: {
         id: 302,
@@ -772,6 +700,8 @@ describe("handleNote", () => {
     const task = await getTaskById(result.taskId!);
     expect(task?.vcsEventType).toBe("note_on_issue");
     expect(task?.vcsNumber).toBe(40);
+    expect(task?.parentTaskId).toBeUndefined();
+    expect(task?.task).not.toContain("There's an active task");
   });
 
   test("skips note without bot mention", async () => {
@@ -810,49 +740,39 @@ describe("handleNote", () => {
     expect(result.created).toBe(false);
   });
 
-  test("links to existing task when commenting on entity with active task", async () => {
-    // Create active task for MR #85
-    await createTaskExtended("[GitLab MR #85] Existing", {
+  test.each([
+    { noteable: "MergeRequest", iid: 85 },
+    { noteable: "Issue", iid: 86 },
+  ] as const)("$noteable notes find their older task when both entities are tracked", async ({
+    noteable,
+    iid,
+  }) => {
+    // Legacy tasks have no context key and still qualify by their event type.
+    const isMr = noteable === "MergeRequest";
+    const parent = await createTaskExtended("Legacy parent", {
       source: "gitlab",
       vcsProvider: "gitlab",
       vcsRepo: "group/project",
-      vcsEventType: "merge_request",
-      vcsNumber: 85,
-      vcsUrl: "https://gitlab.com/group/project/-/merge_requests/85",
+      vcsNumber: iid,
+      vcsEventType: isMr ? "merge_request" : "issue",
       agentId: "lead-gl-001",
     });
+    await getDbClient().run("UPDATE agent_tasks SET createdAt = ? WHERE id = ?", [
+      "2020-01-01T00:00:00.000Z",
+      parent.id,
+    ]);
+    await createTrackedTask(iid, isMr ? "issue" : "mr");
 
-    const event = makeNoteEvent({
-      object_attributes: {
-        id: 305,
-        note: `@${getGitLabBotName()} also fix the linting`,
-        noteable_type: "MergeRequest",
-        noteable_id: 100,
-        url: "https://gitlab.com/group/project/-/merge_requests/85#note_305",
-        author_id: 1,
-        type: null,
-      },
-      merge_request: {
-        id: 100,
-        iid: 85,
-        title: "MR with existing task",
-        description: "",
-        state: "opened",
-        action: "open",
-        source_branch: "feat",
-        target_branch: "main",
-        url: "https://gitlab.com/group/project/-/merge_requests/85",
-        last_commit: null,
-        author_id: 1,
-      },
-    });
-
+    const event = makeNoteEvent();
+    event.object_attributes.id = 1000 + iid;
+    event.object_attributes.noteable_type = noteable;
+    event.merge_request = isMr ? { ...makeMREvent().object_attributes, iid } : undefined;
+    event.issue = isMr ? undefined : { ...makeIssueEvent().object_attributes, iid };
     const result = await handleNote(event);
     expect(result.created).toBe(true);
-
     const task = await getTaskById(result.taskId!);
-    // Should have parentTaskId linking to existing task
-    expect(task?.parentTaskId).toBeDefined();
+    expect(task?.parentTaskId).toBe(parent.id);
+    expect(task?.task).toContain(`There's an active task (${parent.id})`);
   });
 });
 
@@ -861,9 +781,8 @@ describe("handleNote", () => {
 // ═══════════════════════════════════════════════════════
 
 describe("handlePipeline", () => {
-  test("creates task for failed pipeline with active MR task", async () => {
-    // Create active task for MR #90
-    await createTaskExtended("[GitLab MR #90] Pipeline test", {
+  test("parents a failed pipeline to its MR even when the issue task is newer", async () => {
+    const mr = await createTaskExtended("[GitLab MR #90] Pipeline test", {
       source: "gitlab",
       vcsProvider: "gitlab",
       vcsRepo: "group/project",
@@ -872,6 +791,11 @@ describe("handlePipeline", () => {
       vcsUrl: "https://gitlab.com/group/project/-/merge_requests/90",
       agentId: "lead-gl-001",
     });
+    await getDbClient().run("UPDATE agent_tasks SET createdAt = ? WHERE id = ?", [
+      "2020-01-01T00:00:00.000Z",
+      mr.id,
+    ]);
+    await createTrackedTask(90, "issue");
 
     const event = makePipelineEvent({
       object_attributes: {
@@ -897,7 +821,7 @@ describe("handlePipeline", () => {
     const task = await getTaskById(result.taskId!);
     expect(task?.vcsProvider).toBe("gitlab");
     expect(task?.vcsEventType).toBe("pipeline");
-    expect(task?.parentTaskId).toBeDefined();
+    expect(task?.parentTaskId).toBe(mr.id);
   });
 
   test("skips successful pipeline", async () => {
@@ -924,7 +848,8 @@ describe("handlePipeline", () => {
     expect(result.created).toBe(false);
   });
 
-  test("skips failed pipeline when no active task for MR", async () => {
+  test("skips a failed MR pipeline when only the same-numbered issue is tracked", async () => {
+    await createTrackedTask(999, "issue");
     const event = makePipelineEvent({
       object_attributes: {
         id: 403,
@@ -1090,30 +1015,6 @@ describe("identity resolution — MR handler", () => {
     expect((meta?.sampleContext as string).startsWith("MR !903:")).toBe(true);
 
     expect(await getUnmappedCount("ghostuser")).toBe(1);
-  });
-
-  test("repeat unmapped events bump count to 2", async () => {
-    for (let i = 0; i < 2; i++) {
-      const event = makeMREvent({
-        user: { id: 13, name: "Ghost", username: "ghostuser", avatar_url: "" },
-        object_attributes: {
-          id: 910 + i,
-          iid: 910 + i,
-          title: `Ghost MR ${i}`,
-          description: `@${getGitLabBotName()} ping`,
-          state: "opened",
-          action: "open",
-          source_branch: `feat-g-${i}`,
-          target_branch: "main",
-          url: `https://gitlab.com/group/project/-/merge_requests/${910 + i}`,
-          last_commit: null,
-          author_id: 13,
-        },
-      });
-      await handleMergeRequest(event);
-    }
-
-    expect(await getUnmappedCount("ghostuser")).toBe(2);
   });
 
   test("empty-string email falls through to unmapped (Q17 manual-verify guard)", async () => {

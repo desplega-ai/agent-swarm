@@ -87,7 +87,7 @@ export function partTokens(part: CompositionPart, manifest: CompositionManifest)
   return part.estTokens * manifest.tokenRatio;
 }
 
-export function staticTokens(manifest: CompositionManifest): number {
+function staticTokens(manifest: CompositionManifest): number {
   let sum = 0;
   for (const part of manifest.parts) sum += partTokens(part, manifest);
   return sum;

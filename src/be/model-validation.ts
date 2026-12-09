@@ -23,6 +23,8 @@
  * Codex". Claim time re-checks the harness (see `resolveTaskModel`).
  */
 import {
+  ANTIGRAVITY_MODELS,
+  antigravityBaseModelId,
   buildClaudeShortnameMap,
   chatgptSubscriptionModelId,
   type HarnessCatalogSections,
@@ -73,6 +75,13 @@ export function isKnownCatalogModel(model: string, catalog: CatalogSections): bo
   for (const provider of Object.keys(catalog)) {
     if (hasModel(catalog, provider, id)) return true;
   }
+  const antigravityBase = antigravityBaseModelId(id);
+  if (
+    !antigravityBase.includes("/") &&
+    ANTIGRAVITY_MODELS.some((entry) => entry.id === antigravityBase)
+  ) {
+    return true;
+  }
   const anthropic = catalog.anthropic?.models as ModelsDevCatalog[string]["models"] | undefined;
   return Object.hasOwn(buildClaudeShortnameMap(anthropic), id);
 }
@@ -120,7 +129,11 @@ export async function harnessModelErrorFor(
  */
 export async function poolTaskRunsOnHarness(
   task:
-    | (TaskModelPinFields & { profile?: string | null; modelGroup?: string | null })
+    | (TaskModelPinFields & {
+        profile?: string | null;
+        modelGroup?: string | null;
+        fallbackHops?: Array<{ crossHarness?: true }> | null;
+      })
     | null
     | undefined,
   harness: string | null | undefined,
@@ -129,7 +142,11 @@ export async function poolTaskRunsOnHarness(
   const profileName = task?.profile?.trim();
   if (profileName) {
     const profile = await getModelProfileByName(profileName);
-    return !profile || !harness || profile.harness === harness;
+    if (!profile) return true;
+    // A cross-harness resume left its harness on purpose: a worker with no harness
+    // recorded may run the one it failed on, so only a known match takes it.
+    if (!harness) return !task?.fallbackHops?.some((hop) => hop.crossHarness);
+    return profile.harness === harness;
   }
   // A model group runs on the harnesses its members run on. A tier task keeps
   // running anywhere: its tier chain covers harnesses its group does not.

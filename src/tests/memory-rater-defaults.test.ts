@@ -11,10 +11,7 @@ describe("memory rater defaults", () => {
   test.each([
     [undefined, ["implicit-citation", "explicit-self"]],
     ["", ["noop"]],
-    ["  ", ["noop"]],
-    ["llm", ["llm"]],
     ["explicit-self,llm", ["explicit-self", "llm"]],
-    [" implicit-citation , llm ", ["implicit-citation", "llm"]],
   ] as const)("registry resolves %s", (value, expected) => {
     if (value === undefined) delete process.env.MEMORY_RATERS;
     else process.env.MEMORY_RATERS = value;

@@ -28,6 +28,7 @@ import {
   MessagesSquare,
   Network,
   Palette,
+  PartyPopper,
   PiggyBank,
   Plus,
   ShieldCheck,
@@ -168,6 +169,9 @@ const SetupPage = lazyRoute(withModelsSnapshot(() => import("@/pages/setup/page"
 const ConnectPage = lazyRoute(() => import("@/pages/connect/page"));
 const FsContinuePage = lazyRoute(() => import("@/pages/fs-continue/page"));
 const JoinPage = lazyRoute(() => import("@/pages/join/page"));
+const WrappedPage = lazyRoute(() => import("@/pages/wrapped/page"));
+const FunStuffPage = lazyRoute(() => import("@/pages/settings/fun-stuff-page"));
+const ActivityTvPage = lazyRoute(() => import("@/pages/activity-tv/page"));
 
 /**
  * Dev-only routes. `/dev/embed-test` mounts an `<AppSurface>` outside the
@@ -304,6 +308,30 @@ export const appRoutes: RouteObject[] = [
     ),
     handle: unlisted("invite link outside the app shell"),
   },
+  // Swarm Wrapped, the year in review: full screen, outside the app shell.
+  // `/wrapped` (no year) redirects to this season's year inside the page, and
+  // the page checks access itself.
+  {
+    path: "/wrapped/:year?",
+    element: (
+      <Suspense fallback={<HiveLoadingScreen fullPage />}>
+        <WrappedPage />
+      </Suspense>
+    ),
+    handle: unlisted("year in review outside the app shell, opened from its own entry points", {
+      searchOptOut: "one page per year, not an entity list",
+    }),
+  },
+  // TV mode: the swarm activity alone, full viewport, for a wall screen.
+  {
+    path: "/activity/tv",
+    element: (
+      <Suspense fallback={<HiveLoadingScreen fullPage />}>
+        <ActivityTvPage />
+      </Suspense>
+    ),
+    handle: unlisted("wall-screen view outside the app shell, opened from Home"),
+  },
   {
     path: "/",
     element: <RootLayout />,
@@ -341,7 +369,11 @@ export const appRoutes: RouteObject[] = [
           </LinkPreviewScope>,
         ),
       },
-      { path: "tasks/:id/lineage", element: guard("tasks", <TaskLineagePage />) },
+      // The task page links here, so it follows the task page's guard.
+      {
+        path: "tasks/:id/lineage",
+        element: guard(["tasks", "sessions"], <TaskLineagePage />),
+      },
       // One page for both paths (as chat does), so the sessions v2 shell stays
       // mounted when the focused session changes. It also picks the legacy pages.
       {
@@ -725,6 +757,19 @@ export const appRoutes: RouteObject[] = [
               parent: "Settings",
               keywords: ["sql"],
               section: "debug",
+            }),
+          },
+          // Swarm Wrapped reads with SQL, which needs a grants-all role: the
+          // same gate as Models. The page explains an install without SQL.
+          {
+            path: "fun-stuff",
+            element: guard(ADMIN_ONLY_PAGE, <FunStuffPage />),
+            handle: nav({
+              title: "Fun stuff",
+              icon: PartyPopper,
+              parent: "Settings",
+              keywords: ["wrapped", "year in review"],
+              section: ADMIN_ONLY_PAGE,
             }),
           },
         ],

@@ -1,18 +1,20 @@
 import type { RoleRow, RoleSummaryRow, Storage } from "@desplega/storage";
 import type { PermissionVerb } from "../rbac";
-import { PermissionVerbSchema } from "../rbac";
-import { type AreaId, deriveLevels, type Level } from "../rbac/permission-areas";
+import { isRbacEnabled, PermissionVerbSchema } from "../rbac";
+import { type AreaId, deriveLevels, isAreaPage, type Level } from "../rbac/permission-areas";
 import {
   DASHBOARD_SECTION_IDS,
   type DashboardSectionId,
   isSectionId,
   LEGACY_OPEN_SECTIONS,
 } from "../rbac/sections";
+import { userAccessTopic } from "../realtime/access-topics";
+import { realtimeBus } from "../realtime/bus";
 import { invalidateTelemetryUserRole } from "../telemetry-identity";
 import type { WorkflowDefinition } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import { getSwarmConfigs } from "./db";
+import { getSwarmConfigs, upsertSwarmConfig } from "./db";
 import { getStorage } from "./storage";
 import { openTitleReportStorage } from "./storage-root";
 import { RBAC_DEFAULT_ROLE_KEY } from "./swarm-config-guard";
@@ -20,7 +22,10 @@ import { isLiveUserToken, revokeAllUserCredentials } from "./users";
 
 const rbacRepo = () => getStorage().repos.rbac;
 
-export const DEFAULT_ROLE_ID = "rbac-role-admin";
+export const ADMIN_ROLE_ID = "rbac-role-admin";
+export const DEFAULT_ROLE_ID = "rbac-role-requester";
+const VIEWER_ROLE_ID = "rbac-role-viewer";
+const DEFAULT_ROLE_UPGRADE_MARKER = "rbac-default-role-v2";
 
 type BuiltinRoleDefinition = {
   id: string;
@@ -33,16 +38,16 @@ type BuiltinRoleDefinition = {
 
 export const BUILTIN_ROLES = [
   {
-    id: DEFAULT_ROLE_ID,
+    id: ADMIN_ROLE_ID,
     name: "admin",
-    description: "Full access including verb-less routes (legacy-equivalent default).",
+    description: "Full access including verb-less routes.",
     isBuiltin: true,
     grantsAll: true,
     sections: null,
     verbs: [] as PermissionVerb[],
   },
   {
-    id: "rbac-role-requester",
+    id: DEFAULT_ROLE_ID,
     name: "requester",
     description: "Own-task lifecycle: what legacy policy grants user principals.",
     isBuiltin: true,
@@ -69,7 +74,7 @@ export const BUILTIN_ROLES = [
     ],
   },
   {
-    id: "rbac-role-viewer",
+    id: VIEWER_ROLE_ID,
     name: "viewer",
     description: "Read-only: no task, approval, app or script writes.",
     isBuiltin: true,
@@ -145,42 +150,66 @@ export async function findEligibleDefaultRole(name: string): Promise<RoleRow | n
   return restricted.length === 0 ? role : null;
 }
 
-/** The stored global row, then the deployment env value, then admin. */
+/** The stored global row, then the deployment env value, then requester. */
 async function readDefaultRole(): Promise<{ name: string; source: DefaultRoleSource }> {
   const configs = await getSwarmConfigs({ scope: "global", key: RBAC_DEFAULT_ROLE_KEY });
   const stored = configs.find((config) => config.scopeId === null);
   if (stored) return { name: stored.value, source: "config" };
   const { getDeploymentEnvValue } = await import("../http/core");
   const env = getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY);
-  return env === undefined ? { name: "admin", source: "builtin" } : { name: env, source: "env" };
+  return env === undefined
+    ? { name: "requester", source: "builtin" }
+    : { name: env, source: "env" };
 }
 
 export async function getDefaultRoleName(): Promise<string> {
   return (await readDefaultRole()).name;
 }
 
-/** `effective` is admin when the configured role does not exist or cannot be a default. */
+/** `effective` is viewer when the configured role does not exist or cannot be a default. */
 export async function describeDefaultRole(): Promise<{
   configured: string;
   effective: string;
   source: DefaultRoleSource;
 }> {
   const { name, source } = await readDefaultRole();
-  const eligible = (await findEligibleDefaultRole(name)) !== null;
-  return { configured: name, effective: eligible ? name : "admin", source };
+  const eligible = name === "admin" || (await findEligibleDefaultRole(name)) !== null;
+  return { configured: name, effective: eligible ? name : "viewer", source };
 }
 
-/** Apply inside the transaction that attaches the user's initial admin role. */
+/** Apply inside the transaction that inserts a new user. */
 export async function applyDefaultRole(userId: string): Promise<void> {
-  const name = await getDefaultRoleName();
-  if (!name || name === "admin") return;
-
-  const role = await findEligibleDefaultRole(name);
   const repo = rbacRepo();
-  if (!role || (await repo.countOtherActiveGrantAllUsers(userId)) === 0) return;
+  const name =
+    (await repo.countOtherActiveGrantAllUsers(userId)) === 0 ? "admin" : await getDefaultRoleName();
+  const targetRoleId =
+    name === "admin"
+      ? ADMIN_ROLE_ID
+      : ((await findEligibleDefaultRole(name))?.id ?? VIEWER_ROLE_ID);
 
+  if (targetRoleId !== ADMIN_ROLE_ID) await repo.detachUserRole(userId, ADMIN_ROLE_ID);
+  if (targetRoleId !== DEFAULT_ROLE_ID) await repo.detachUserRole(userId, DEFAULT_ROLE_ID);
+  await repo.attachUserRole(userId, targetRoleId, null);
+}
+
+/** Repair one roleless user at boot: keep one active admin, otherwise never grant admin. */
+async function healRolelessUser(userId: string): Promise<void> {
+  const storage = getStorage();
+  const repo = storage.repos.rbac;
+  const user = await storage.repos.users.findUserById(userId);
+  const canBootstrapAdmin = user?.status === "active" && !user.mergedIntoUserId;
+  if (canBootstrapAdmin && (await repo.countOtherActiveGrantAllUsers(userId)) === 0) {
+    await repo.detachUserRole(userId, DEFAULT_ROLE_ID);
+    await repo.attachUserRole(userId, ADMIN_ROLE_ID, null);
+    return;
+  }
+  const name = await getDefaultRoleName();
+  if (name === "admin") return;
+  const role = await findEligibleDefaultRole(name);
+  const targetRoleId = role?.id ?? VIEWER_ROLE_ID;
+  if (targetRoleId === DEFAULT_ROLE_ID) return;
   await repo.detachUserRole(userId, DEFAULT_ROLE_ID);
-  await repo.attachUserRole(userId, role.id, null);
+  await repo.attachUserRole(userId, targetRoleId, null);
 }
 
 export type EffectiveGrant = {
@@ -362,6 +391,19 @@ export async function getUserGrant(userId: string): Promise<EffectiveGrant> {
   return { grantsAll: false, verbs };
 }
 
+export async function canAccessUserNamespace(
+  namespace: string,
+  userId: string | undefined,
+): Promise<boolean> {
+  return (
+    !userId ||
+    !namespace.startsWith("user:") ||
+    namespace === `user:${userId}` ||
+    !isRbacEnabled() ||
+    (await getUserGrant(userId)).grantsAll
+  );
+}
+
 export async function attachRole(userId: string, roleName: string): Promise<void> {
   await getStorage().transaction(async () => {
     const roleId = await requireRoleId(roleName);
@@ -381,11 +423,17 @@ export async function listUserRoles(userId: string): Promise<UserRole[]> {
   return rows.map(roleRowToUserRole);
 }
 
+/**
+ * The pages a stored role lists. A page that no area owns any more (Debug) is
+ * dropped, so a role saved with it loses it without a migration.
+ */
 function parseRoleSections(stored: string | null): DashboardSectionId[] {
   if (stored === null) return [];
   try {
     const parsed: unknown = JSON.parse(stored);
-    return Array.isArray(parsed) ? parsed.filter(isSectionId) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((page): page is DashboardSectionId => isSectionId(page) && isAreaPage(page))
+      : [];
   } catch {
     return [];
   }
@@ -443,7 +491,10 @@ export async function invalidateRoleHoldersAfterCommit(roleId: string): Promise<
   const storage = getStorage();
   const holders = await storage.repos.rbac.listRoleHolderIds(roleId);
   storage.afterCommit(() => {
-    for (const userId of holders) invalidateTelemetryUserRole(userId);
+    for (const userId of holders) {
+      invalidateTelemetryUserRole(userId);
+      realtimeBus.publish(userAccessTopic(userId), null);
+    }
   });
 }
 
@@ -465,6 +516,26 @@ export class LastAdminError extends Error {
   }
 }
 
+export class RoleManagerChangedError extends Error {
+  constructor() {
+    super("role_manager_changed");
+  }
+}
+
+/**
+ * Recheck the actor inside the role write transaction, with the rule
+ * ensureRoleManager applies at admission: with RBAC on, an active grant-all user.
+ */
+export async function assertActorManagesRoles(
+  actorUserId: string,
+  storage = getStorage(),
+): Promise<void> {
+  if (!isRbacEnabled()) return;
+  if (!(await storage.repos.rbac.isActiveGrantAllUser(actorUserId))) {
+    throw new RoleManagerChangedError();
+  }
+}
+
 /**
  * Throw LastAdminError when removing this user would leave the swarm without
  * an active grant-all user. A merge source (users.mergedIntoUserId set) can no
@@ -479,9 +550,9 @@ export async function assertNotLastAdmin(userId: string): Promise<void> {
 /**
  * Replace a user's RBAC roles. The set holds exactly one primary role
  * (admin, requester, viewer or a custom role) plus any extra roles. Refuses to leave the
- * swarm without an active grant-all user. `actorUserId` is the acting user,
- * or null for the operator key: a user actor gets OperatorGrantedRoleError
- * when the set adds a role with an operator-granted verb. With `expected`, a
+ * swarm without an active grant-all user. `actorUserId` is an active grant-all
+ * user or null for the operator key. A user actor gets OperatorGrantedRoleError
+ * when adding a role with an operator-granted verb. With `expected`, a
  * user whose roles changed since the caller read them is left as is.
  */
 export async function setUserRoles(
@@ -494,6 +565,7 @@ export async function setUserRoles(
   const names = [...new Set(roleNames)];
   const repo = storage.repos.rbac;
   return storage.transaction(async () => {
+    if (actorUserId !== null) await assertActorManagesRoles(actorUserId, storage);
     const wanted: RoleRow[] = [];
     for (const name of names) {
       const row = await repo.findRoleByName(name);
@@ -551,7 +623,10 @@ export async function setUserRoles(
     if (gated.length > 0) {
       await revokeAllUserCredentials(userId, { kind: "system", id: "operator-granted-role" });
     }
-    storage.afterCommit(() => invalidateTelemetryUserRole(userId));
+    storage.afterCommit(() => {
+      invalidateTelemetryUserRole(userId);
+      realtimeBus.publish(userAccessTopic(userId), null);
+    });
     return { before: current.map((r) => r.name), after: wanted.map((r) => r.name).sort() };
   });
 }
@@ -619,9 +694,32 @@ export async function ensureRbacSeedsSynced(opts?: {
 
     await rbac.ensureDefaultRoleTrigger();
 
+    if ((await storage.repos.maintenance.getState(DEFAULT_ROLE_UPGRADE_MARKER)) === null) {
+      const existingUsers = await storage.repos.users.listUsers();
+      const storedConfigs = await getSwarmConfigs({
+        scope: "global",
+        key: RBAC_DEFAULT_ROLE_KEY,
+      });
+      const hasStoredDefault = storedConfigs.some((config) => config.scopeId === null);
+      const { getDeploymentEnvValue } = await import("../http/core");
+      const hasEnvDefault = getDeploymentEnvValue(RBAC_DEFAULT_ROLE_KEY) !== undefined;
+      if (existingUsers.length > 0 && !hasStoredDefault && !hasEnvDefault) {
+        await upsertSwarmConfig({
+          scope: "global",
+          key: RBAC_DEFAULT_ROLE_KEY,
+          value: "admin",
+          description:
+            "Preserved on upgrade: previous versions defaulted new users to admin. Change or delete this entry to use requester.",
+        });
+        await storage.repos.maintenance.setState(DEFAULT_ROLE_UPGRADE_MARKER, "preserved-admin");
+      } else {
+        await storage.repos.maintenance.setState(DEFAULT_ROLE_UPGRADE_MARKER, "noop");
+      }
+    }
+
     const healedUserIds = await rbac.attachRoleToRolelessUsers(DEFAULT_ROLE_ID);
     for (const userId of healedUserIds) {
-      await applyDefaultRole(userId);
+      await healRolelessUser(userId);
     }
     stats.usersBackfilled += healedUserIds.length;
     return stats;
@@ -677,6 +775,52 @@ function titleTargetRole(title: string | null): string | null {
 
 type TitleRole = Pick<RoleRow, "id" | "name" | "isBuiltin" | "grantsAll">;
 
+async function approvalResponderRoleIds(rbac: Storage["repos"]["rbac"]): Promise<Set<string>> {
+  return new Set(
+    (await rbac.listRolePermissions())
+      .filter(({ verb }) => verb === "approval.respond")
+      .map(({ roleId }) => roleId),
+  );
+}
+
+function inspectApprovers(
+  approvers: unknown,
+  roleByName: ReadonlyMap<string, TitleRole>,
+  canRespond: ReadonlySet<string>,
+  definition = false,
+): string[] {
+  const names = (approvers as { roles?: unknown } | undefined)?.roles;
+  if (!Array.isArray(names)) return [];
+  const findings: string[] = [];
+  for (const name of names) {
+    if (typeof name !== "string") continue;
+    if (definition && /\{\{[\s\S]*?\}\}/.test(name)) {
+      findings.push(`${JSON.stringify(name)} is dynamic and cannot be checked`);
+      continue;
+    }
+    const role = roleByName.get(name);
+    if (!role || (role.grantsAll !== 1 && !canRespond.has(role.id))) {
+      findings.push(
+        `${JSON.stringify(name)} ${role ? "lacks approval.respond" : "is not an RBAC role"}`,
+      );
+    }
+  }
+  return findings;
+}
+
+export async function approvalRoleWarnings(approvers: { roles?: string[] }): Promise<string[]> {
+  if (!approvers.roles?.length) return [];
+  const storage = getStorage();
+  const { rbac } = storage.repos;
+  return await storage.transaction(
+    async () => {
+      const roleByName = new Map((await rbac.listRoleHeads()).map((role) => [role.name, role]));
+      return inspectApprovers(approvers, roleByName, await approvalResponderRoleIds(rbac));
+    },
+    { readOnly: true },
+  );
+}
+
 async function planTitleMatches(storage: Storage, roles: Map<string, TitleRole>) {
   const { rbac, users } = storage.repos;
   const titled = (await users.listUsers()).filter(
@@ -723,28 +867,12 @@ async function reportTitleMatches(storage: Storage, apply: boolean): Promise<voi
   const report = await storage.transaction(
     async () => {
       const roles = await rbac.listRoleHeads();
-      const canRespond = new Set(
-        (await rbac.listRolePermissions())
-          .filter(({ verb }) => verb === "approval.respond")
-          .map(({ roleId }) => roleId),
-      );
+      const canRespond = await approvalResponderRoleIds(rbac);
       const roleByName = new Map(roles.map((role) => [role.name, role]));
       const findings: string[] = [];
-      function inspectApprovers(location: string, approvers: unknown, definition = false) {
-        const names = (approvers as { roles?: unknown } | undefined)?.roles;
-        if (!Array.isArray(names)) return;
-        for (const name of names) {
-          if (typeof name !== "string") continue;
-          if (definition && /\{\{[\s\S]*?\}\}/.test(name)) {
-            findings.push(`${location}: ${JSON.stringify(name)} is dynamic and cannot be checked`);
-            continue;
-          }
-          const role = roleByName.get(name);
-          if (!role || (role.grantsAll !== 1 && !canRespond.has(role.id))) {
-            findings.push(
-              `${location}: ${JSON.stringify(name)} ${role ? "lacks approval.respond" : "is not an RBAC role"}`,
-            );
-          }
+      function recordFindings(location: string, approvers: unknown, definition = false) {
+        for (const finding of inspectApprovers(approvers, roleByName, canRespond, definition)) {
+          findings.push(`${location}: ${finding}`);
         }
       }
       function inspectNode(
@@ -752,10 +880,10 @@ async function reportTitleMatches(storage: Storage, apply: boolean): Promise<voi
         node: { type: string; config?: Record<string, unknown> },
       ) {
         if (node.type === "human-in-the-loop")
-          inspectApprovers(location, node.config?.approvers, true);
+          recordFindings(location, node.config?.approvers, true);
         if (node.type === "system-one-decision") {
           const review = node.config?.humanReview as { approvers?: unknown } | undefined;
-          inspectApprovers(location, review?.approvers, true);
+          recordFindings(location, review?.approvers, true);
         }
         if (node.type === "foreach") {
           const body = node.config?.body as Parameters<typeof inspectNode>[1] | undefined;
@@ -769,7 +897,7 @@ async function reportTitleMatches(storage: Storage, apply: boolean): Promise<voi
         }
       }
       for (const request of await workflows.listPendingApprovalApprovers()) {
-        inspectApprovers(`Pending approval ${request.id}`, JSON.parse(request.approvers));
+        recordFindings(`Pending approval ${request.id}`, JSON.parse(request.approvers));
       }
 
       return { findings, users: await planTitleMatches(storage, roleByName) };

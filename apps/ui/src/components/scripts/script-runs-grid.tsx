@@ -5,7 +5,10 @@ import type { ScriptRunKind, ScriptRunListItem, ScriptRunStatus } from "@/api/ty
 import { AgentLink } from "@/components/shared/agent-link";
 import { DataGrid } from "@/components/shared/data-grid";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
-import { ScriptRunKindBadge } from "@/components/shared/script-run-kind-badge";
+import {
+  ScriptRunKindBadge,
+  scriptRunOriginLabel,
+} from "@/components/shared/script-run-kind-badge";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -158,10 +161,14 @@ export function ScriptRunsGrid({
       {
         field: "kind",
         headerName: "Type",
-        width: 120,
+        width: 150,
         cellRenderer: (params: { value?: ScriptRunKind; data?: ScriptRunListItem }) =>
           params.value ? (
-            <ScriptRunKindBadge kind={params.value} object={!!params.data?.objectId} />
+            <ScriptRunKindBadge
+              kind={params.value}
+              object={!!params.data?.objectId}
+              step={!!params.data?.workflowRunId}
+            />
           ) : null,
       },
       {
@@ -289,7 +296,7 @@ export function ScriptRunsGrid({
               titleLines={1}
               status={<StatusBadge status={run.status} />}
               meta={[
-                run.kind,
+                scriptRunOriginLabel(run),
                 formatSmartTime(run.startedAt),
                 run.finishedAt ? formatDuration(run.startedAt, run.finishedAt) : "running",
                 run.error ? (

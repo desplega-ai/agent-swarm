@@ -10,7 +10,7 @@ export const CodeMatchConfigSchema = z.object({
   outputPorts: z.array(z.string()).min(1),
 });
 
-export const CodeMatchOutputSchema = z.object({
+const CodeMatchOutputSchema = z.object({
   port: z.string(),
   rawResult: z.unknown(),
 });

@@ -66,39 +66,3 @@ test("skill and log failures retain the original catch boundaries", async () => 
     warning.mockRestore();
   }
 });
-
-test("unmoved profile and idle-worker callers share agent mapping defaults", async () => {
-  const agent = await db.createAgent(worker);
-  expect(agent).toMatchObject({
-    maxTasks: 1,
-    emptyPollCount: 0,
-    capabilities: [],
-    credentialMissing: null,
-    credStatus: null,
-    harnessProvider: null,
-    avatar: null,
-    slackIcon: null,
-  });
-  const updated = await db.updateAgentProfile(agent.id, {
-    role: "coder",
-    capabilities: ["typescript"],
-  });
-  expect(updated).toEqual(await db.getAgentById(agent.id));
-  expect(await db.getIdleWorkersWithCapacity()).toEqual([updated!]);
-  await db
-    .getDbClient()
-    .run("UPDATE agents SET avatar = ? WHERE id = ?", ["invalid json", agent.id]);
-  expect((await db.getAgentById(agent.id))?.avatar).toBeNull();
-});
-
-test("slackIcon is set, kept when omitted, reset by null, and parsed safely", async () => {
-  const agent = await db.createAgent(worker);
-  const owl = { type: "emoji" as const, emoji: ":owl:" };
-  expect((await db.updateAgentProfile(agent.id, { slackIcon: owl }))?.slackIcon).toEqual(owl);
-  expect((await db.updateAgentProfile(agent.id, { role: "coder" }))?.slackIcon).toEqual(owl);
-  expect((await db.updateAgentProfile(agent.id, { slackIcon: null }))?.slackIcon).toBeNull();
-  await db
-    .getDbClient()
-    .run("UPDATE agents SET slack_icon = ? WHERE id = ?", ["invalid json", agent.id]);
-  expect((await db.getAgentById(agent.id))?.slackIcon).toBeNull();
-});

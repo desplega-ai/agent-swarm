@@ -45,7 +45,7 @@ export interface CallUsage {
   reasoningTokens?: number;
   /** A sub-agent made the call (claude `parent_tool_use_id`). */
   sidechain: boolean;
-  harness: "claude" | "codex" | "opencode" | "pi";
+  harness: "claude" | "codex" | "opencode" | "pi" | "antigravity";
   /**
    * Where the harness logs the usage: on the call's first output line
    * (`start`: claude, pi) or after the call's output (`end`: codex, opencode).

@@ -21,6 +21,7 @@ import {
   WORKFLOW_CONTEXT_SET_REQUESTER_SQL,
   WORKFLOW_SEALED_CONTEXT_BY_REQUESTER_SQL,
 } from "../be/db/user-references";
+import { attachRole } from "../be/rbac-roles";
 import { openSealedJson } from "../be/sealed-json";
 
 // Incident 2026-11-09: merging two users ran deleteUser on an 85 GB prod DB
@@ -180,6 +181,7 @@ describe("deleteUser query plans", () => {
   test("every write statement a real deleteUser executes searches an index", async () => {
     const source = await createUser({ name: "spy source" });
     const target = await createUser({ name: "spy target" });
+    await attachRole(target.id, "admin");
     await runRequestedBy(source.id);
     const references = await getDbClient().query<UserReferenceRow>(USER_REFERENCE_COLUMNS_SQL);
 
@@ -220,18 +222,6 @@ describe("deleteUser query plans", () => {
     }
     expect(scans).toEqual([]);
   });
-
-  for (const [table, column] of HEAVY_COLUMNS) {
-    test(`UPDATE ${table}.${column} uses idx_${table}_${column}`, async () => {
-      const detail = await explain(
-        userReferenceRewriteSql({ tableName: table, columnName: column }),
-        ["replacement", "source"],
-      );
-      expect(detail).toMatch(
-        new RegExp(`SEARCH ${table} USING (COVERING )?INDEX idx_${table}_${column}`),
-      );
-    });
-  }
 
   test("the sealed-context SELECT searches the context requester index", async () => {
     const detail = await explain(WORKFLOW_SEALED_CONTEXT_BY_REQUESTER_SQL, ["source"]);

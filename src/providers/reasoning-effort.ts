@@ -14,6 +14,8 @@
  */
 
 import {
+  antigravityCatalogRef,
+  antigravityKnownEffortLevels,
   CHATGPT_SUBSCRIPTION_PROVIDER,
   claudeCatalogModelId,
   cursorCatalogRef,
@@ -40,7 +42,8 @@ export type ReasoningHarness =
   | "cursor"
   | "amp"
   | "grok"
-  | "fx";
+  | "fx"
+  | "antigravity";
 
 export interface ReasoningCapability {
   supported: boolean;
@@ -69,6 +72,7 @@ export type ReasoningEffortApplication =
   | { kind: "cursor-effort"; reasoningEffort: ReasoningEffort }
   | { kind: "grok-effort"; reasoningEffort: ReasoningEffort }
   | { kind: "fx-effort"; reasoningEffort: ReasoningEffort }
+  | { kind: "antigravity-effort"; reasoningEffort: ReasoningEffort }
   | { kind: "noop" };
 
 // --- Capability lookup --------------------------------------------------------
@@ -111,6 +115,8 @@ function lookupModel(
     const ref = fxCatalogRef(model);
     if (!ref) return undefined;
     ({ providerId, modelId } = ref);
+  } else if (harness === "antigravity") {
+    ({ providerId, modelId } = antigravityCatalogRef(model));
   } else {
     ({ providerId, modelId } = splitProviderModel(model));
     if (!providerId) return undefined;
@@ -133,6 +139,13 @@ function pickDefault(levels: ReasoningEffort[]): ReasoningEffort | null {
  * unsupported.
  */
 export function reasoningCapability(harness: ReasoningHarness, model: string): ReasoningCapability {
+  if (harness === "antigravity") {
+    const known = antigravityKnownEffortLevels(model);
+    if (known !== null) {
+      if (known.length === 0) return { supported: false, levels: [], default: null };
+      return { supported: true, levels: known, default: pickDefault(known) };
+    }
+  }
   const entry = lookupModel(harness, model);
   const levels = entry ? reasoningLevelsFor(harness, entry.id, entry.facts) : [];
   if (levels.length === 0) return { supported: false, levels: [], default: null };
@@ -255,6 +268,10 @@ export function applyReasoningEffort(
       // fx's `effort` config option takes the normalized names; the adapter
       // sets it on the AI Gateway route only (see `fxTargetProfile`).
       return { kind: "fx-effort", reasoningEffort: level };
+    case "antigravity":
+      // `agy --effort` takes `low|medium|high|xhigh|max` as-is; see
+      // `src/providers/antigravity-adapter.ts`.
+      return { kind: "antigravity-effort", reasoningEffort: level };
     default: {
       const _exhaustive: never = harness;
       return _exhaustive;
@@ -272,6 +289,7 @@ const REASONING_HARNESSES: ReadonlySet<string> = new Set<ReasoningHarness>([
   "amp",
   "grok",
   "fx",
+  "antigravity",
 ]);
 
 /**

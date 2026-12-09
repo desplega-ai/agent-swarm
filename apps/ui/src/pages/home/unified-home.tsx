@@ -6,7 +6,7 @@
  * The admin nudge banner and the metrics strip on top, then two columns. The
  * main column: Needs you (up to half the height, scrolling inside; one quiet
  * line when nothing waits) over the swarm activity, which takes the rest. The
- * side column: "Add me to ranking" (admins, until ranked), Favorites, then "Getting started" (Set up, then Get the swarm
+ * side column: "One quick question" (admins, after setup, until the acquisition source is set), "Add me to ranking" (admins, until ranked), Favorites, then "Getting started" (Set up, then Get the swarm
  * working). Once setup is complete, "Getting started" leaves and Favorites
  * lists every favorite. Breakpoints follow the page's own width (container `home`), so a
  * wide side panel narrows Home like a narrow window: from `@5xl` the strip
@@ -22,7 +22,7 @@
  */
 
 import { AlertTriangle } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import {
@@ -32,20 +32,23 @@ import {
 import { AddToRankingButton } from "@/components/dashboard/add-to-ranking-button";
 import { AgentActivityTimeline } from "@/components/dashboard/agent-activity-timeline";
 import { DashboardNudges } from "@/components/dashboard/dashboard-nudges";
+import { AcquisitionSourceCard } from "@/components/home/acquisition-source-card";
 import { ActivityDensity } from "@/components/home/activity-density";
+import { ActivityTvLink, useActivityView } from "@/components/home/activity-view";
 import { Favorites } from "@/components/home/favorites";
 import { HomeMetrics } from "@/components/home/home-metrics";
+import { useHomeCollapsed } from "@/components/home/home-widget";
 import { NeedsYou } from "@/components/home/needs-you";
 import { LocalNetworkHelp } from "@/components/shared/local-network-help";
 import { AlertCallout } from "@/components/ui/alert-callout";
-import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConfig } from "@/hooks/use-config";
+import { cn } from "@/lib/utils";
 import { isAgentPreview } from "../../lib/deployment-config";
 
 /** The side column from `@5xl` (container `home`): it scrolls on its own under the fixed strip. */
-const SIDE_COLUMN =
-  "flex min-w-0 flex-col gap-4 @5xl/home:min-h-0 @5xl/home:overflow-y-auto @5xl/home:pb-6 @5xl/home:[scrollbar-gutter:stable] [&>*]:shrink-0";
+const SIDE_COLUMN_BASE =
+  "flex min-w-0 flex-col gap-4 @5xl/home:min-h-0 @5xl/home:pb-6 [&>*]:shrink-0";
 /** The main column from `@5xl` (container `home`): Needs you and the activity share its height. */
 const MAIN_COLUMN = "flex min-w-0 flex-col gap-4 @5xl/home:min-h-0 @5xl/home:pb-6";
 
@@ -54,6 +57,29 @@ export function UnifiedHome() {
   const { config, pendingConnection } = useConfig();
   // Setup done: the checklist card hides itself and Favorites lists everything.
   const setupComplete = useSetupComplete();
+  const favoritesCollapse = useHomeCollapsed("favorites");
+  const sideColumnRef = useRef<HTMLDivElement | null>(null);
+  const [hasOtherSideCards, setHasOtherSideCards] = useState(false);
+
+  // Track whether any non-Favorites card (onboarding, ranking, acquisition) is
+  // currently rendered in the side column so collapsing Favorites alone can
+  // hand the column width back to Needs you and Swarm activity.
+  useLayoutEffect(() => {
+    const el = sideColumnRef.current;
+    if (!el) return;
+    const sync = () => {
+      const hasOther = Array.from(el.children).some(
+        (child) => !child.hasAttribute("data-home-favorites"),
+      );
+      setHasOtherSideCards(hasOther);
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(el, { childList: true });
+    return () => observer.disconnect();
+  }, []);
+
+  const compactFavoritesRail = favoritesCollapse.collapsed && !hasOtherSideCards;
 
   // The greeting lives in the top bar's breadcrumb slot (Breadcrumbs renders
   // it on `/`).
@@ -67,7 +93,14 @@ export function UnifiedHome() {
       <div className="flex flex-col gap-4 px-4 pb-4 pt-4 md:px-6 md:pb-6 @5xl/home:min-h-0 @5xl/home:flex-1 @5xl/home:pb-0">
         {!isAgentPreview && <DashboardNudges />}
         <HomeMetrics className="shrink-0" />
-        <div className="grid grid-cols-1 gap-4 @5xl/home:min-h-0 @5xl/home:flex-1 @5xl/home:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] @5xl/home:grid-rows-[minmax(0,1fr)]">
+        <div
+          className={cn(
+            "grid grid-cols-1 gap-4 @5xl/home:min-h-0 @5xl/home:flex-1 @5xl/home:grid-rows-[minmax(0,1fr)]",
+            compactFavoritesRail
+              ? "@5xl/home:grid-cols-[minmax(0,1fr)_auto]"
+              : "@5xl/home:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]",
+          )}
+        >
           <div className={MAIN_COLUMN}>
             <NeedsYou className="shrink-0 @5xl/home:max-h-[50%] @5xl/home:min-h-0" />
             <div className="flex min-h-0 flex-col @5xl/home:flex-1">
@@ -82,9 +115,22 @@ export function UnifiedHome() {
               />
             </div>
           </div>
-          <div className={SIDE_COLUMN}>
+          <div
+            ref={sideColumnRef}
+            className={cn(
+              SIDE_COLUMN_BASE,
+              !compactFavoritesRail &&
+                "@5xl/home:overflow-y-auto @5xl/home:[scrollbar-gutter:stable]",
+            )}
+          >
+            <AcquisitionSourceCard />
             <AddToRankingButton />
-            <Favorites showAll={setupComplete} />
+            <Favorites
+              showAll={setupComplete}
+              collapsed={favoritesCollapse.collapsed}
+              onToggleCollapse={favoritesCollapse.toggle}
+              compactRail={compactFavoritesRail}
+            />
             <PostOnboardingChecklistCard />
           </div>
         </div>
@@ -93,46 +139,20 @@ export function UnifiedHome() {
   );
 }
 
-type ActivityView = "density" | "detail";
-const VIEW_KEY = "agent-swarm:home:activity-view";
-const VIEW_OPTIONS = [
-  { value: "density", label: "Density", tooltip: "Counts per 15 minutes: calm at any volume" },
-  { value: "detail", label: "Detail", tooltip: "Every task as a bar, with zoom and history" },
-] as const;
-
-function readView(): ActivityView {
-  try {
-    return window.localStorage.getItem(VIEW_KEY) === "detail" ? "detail" : "density";
-  } catch {
-    return "density";
-  }
-}
-
-/** Density by default; Detail is the full task timeline. The pick is kept per browser. */
+/** Density by default; Detail is the full task timeline. TV mode opens either one full screen. */
 function HomeActivity() {
-  const [view, setView] = useState<ActivityView>(readView);
-  const pick = (next: ActivityView) => {
-    setView(next);
-    try {
-      window.localStorage.setItem(VIEW_KEY, next);
-    } catch {
-      /* best-effort */
-    }
-  };
-  const toggle = (
-    <SegmentedControl
-      size="sm"
-      aria-label="Activity view"
-      value={view}
-      onValueChange={pick}
-      options={VIEW_OPTIONS}
-    />
+  const { view, toggle } = useActivityView();
+  const actions = (
+    <>
+      <ActivityTvLink />
+      {toggle}
+    </>
   );
   return view === "density" ? (
-    <ActivityDensity viewToggle={toggle} className="@5xl/home:min-h-0 @5xl/home:flex-1" />
+    <ActivityDensity viewToggle={actions} className="@5xl/home:min-h-0 @5xl/home:flex-1" />
   ) : (
     <div className="h-80 shrink-0 md:h-[28rem] @5xl/home:h-auto @5xl/home:min-h-[20rem] @5xl/home:flex-1">
-      <AgentActivityTimeline viewToggle={toggle} />
+      <AgentActivityTimeline viewToggle={actions} />
     </div>
   );
 }

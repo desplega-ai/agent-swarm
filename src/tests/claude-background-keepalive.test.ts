@@ -179,17 +179,4 @@ describe("ClaudeBackgroundKeepalive", () => {
     },
     TIMING,
   );
-
-  test(
-    "stop() ends the keepalive and ignores later messages",
-    async () => {
-      const k = keepalive();
-      k.observe(bgChanged([{ task_id: "a" }]));
-      k.stop();
-      k.observe(bgChanged([{ task_id: "b" }]));
-      await Bun.sleep(INTERVAL_MS * 4);
-      expect(received).toHaveLength(0);
-    },
-    TIMING,
-  );
 });

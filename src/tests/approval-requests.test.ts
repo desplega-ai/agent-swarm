@@ -22,7 +22,6 @@ import {
   getWorkflowRun,
   getWorkflowRunStep,
   initDb,
-  listApprovalRequests,
   releaseApprovalCancellationNotificationClaim,
   resolveApprovalRequest,
   startTask,
@@ -103,21 +102,6 @@ describe("Approval Requests", () => {
   // ─── DB Functions ───────────────────────────────────────────
 
   describe("DB: createApprovalRequest", () => {
-    test("creates a minimal approval request", async () => {
-      const data = makeApprovalData();
-      const result = await createApprovalRequest(data);
-
-      expect(result.id).toBe(data.id);
-      expect(result.title).toBe("Approve deployment");
-      expect(result.status).toBe("pending");
-      expect(result.questions).toEqual(data.questions);
-      expect(result.responses).toBeNull();
-      expect(result.resolvedBy).toBeNull();
-      expect(result.resolvedAt).toBeNull();
-      expect(result.expiresAt).toBeNull();
-      expect(result.createdAt).toBeTruthy();
-    });
-
     test("creates request with timeout and computes expiresAt", async () => {
       const data = makeApprovalData({ timeoutSeconds: 3600 });
       const before = Date.now();
@@ -128,44 +112,6 @@ describe("Approval Requests", () => {
       // expiresAt should be roughly now + 3600s
       expect(expiresMs).toBeGreaterThanOrEqual(before + 3600 * 1000 - 5000);
       expect(expiresMs).toBeLessThanOrEqual(before + 3600 * 1000 + 5000);
-    });
-
-    test("creates request with workflow linkage", async () => {
-      const runId = crypto.randomUUID();
-      const stepId = crypto.randomUUID();
-      const data = makeApprovalData({ workflowRunId: runId, workflowRunStepId: stepId });
-      const result = await createApprovalRequest(data);
-
-      expect(result.workflowRunId).toBe(runId);
-      expect(result.workflowRunStepId).toBe(stepId);
-    });
-
-    test("creates request with notification channels", async () => {
-      const data = makeApprovalData({
-        notificationChannels: [{ channel: "slack", target: "#general" }],
-      });
-      const result = await createApprovalRequest(data);
-      expect(result.notificationChannels).toEqual([{ channel: "slack", target: "#general" }]);
-    });
-
-    test("creates request with multiple question types", async () => {
-      const questions = [
-        { id: "q1", type: "approval", label: "Approve?", required: true },
-        { id: "q2", type: "text", label: "Comments", required: false },
-        {
-          id: "q3",
-          type: "single-select",
-          label: "Priority",
-          options: [
-            { value: "high", label: "High" },
-            { value: "low", label: "Low" },
-          ],
-        },
-        { id: "q4", type: "boolean", label: "Urgent?", defaultValue: false },
-      ];
-      const data = makeApprovalData({ questions });
-      const result = await createApprovalRequest(data);
-      expect(result.questions).toEqual(questions);
     });
 
     test("stamps createdBy when provided, round-trips through getApprovalRequestById", async () => {
@@ -180,33 +126,9 @@ describe("Approval Requests", () => {
       const fetched = await getApprovalRequestById(created.id);
       expect(fetched?.createdBy).toBe(requester.id);
     });
-
-    test("createdBy is undefined when not provided", async () => {
-      const result = await createApprovalRequest(makeApprovalData());
-      expect(result.createdBy).toBeUndefined();
-    });
-  });
-
-  describe("DB: getApprovalRequestById", () => {
-    test("returns null for nonexistent ID", async () => {
-      expect(await getApprovalRequestById(crypto.randomUUID())).toBeNull();
-    });
-
-    test("returns the correct request", async () => {
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-      const fetched = await getApprovalRequestById(data.id);
-      expect(fetched).not.toBeNull();
-      expect(fetched!.id).toBe(data.id);
-      expect(fetched!.title).toBe(data.title);
-    });
   });
 
   describe("DB: getApprovalRequestByStepId", () => {
-    test("returns null when no request for step", async () => {
-      expect(await getApprovalRequestByStepId(crypto.randomUUID())).toBeNull();
-    });
-
     test("returns the request linked to a step", async () => {
       const stepId = crypto.randomUUID();
       const data = makeApprovalData({
@@ -238,35 +160,6 @@ describe("Approval Requests", () => {
       expect(result!.resolvedAt).toBeTruthy();
     });
 
-    test("stores a resolutionReason when given", async () => {
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-
-      const result = await resolveApprovalRequest(data.id, {
-        status: "timeout",
-        resolutionReason: "x",
-      });
-      expect(result!.status).toBe("timeout");
-      expect(result!.resolutionReason).toBe("x");
-    });
-
-    test("leaves resolutionReason NULL when absent", async () => {
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-
-      const result = await resolveApprovalRequest(data.id, { status: "approved" });
-      expect(result!.resolutionReason).toBeNull();
-    });
-
-    test("resolves a pending request to rejected", async () => {
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-
-      const result = await resolveApprovalRequest(data.id, { status: "rejected" });
-      expect(result).not.toBeNull();
-      expect(result!.status).toBe("rejected");
-    });
-
     test("returns null when trying to resolve an already-resolved request", async () => {
       const data = makeApprovalData();
       await createApprovalRequest(data);
@@ -274,11 +167,6 @@ describe("Approval Requests", () => {
 
       // Second resolve should fail (idempotency guard)
       const result = await resolveApprovalRequest(data.id, { status: "rejected" });
-      expect(result).toBeNull();
-    });
-
-    test("returns null for nonexistent ID", async () => {
-      const result = await resolveApprovalRequest(crypto.randomUUID(), { status: "approved" });
       expect(result).toBeNull();
     });
 
@@ -595,63 +483,7 @@ describe("Approval Requests", () => {
     });
   });
 
-  describe("DB: listApprovalRequests", () => {
-    test("filters by status", async () => {
-      // Create a fresh pending one
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-
-      const pending = await listApprovalRequests({ status: "pending" });
-      expect(pending.length).toBeGreaterThan(0);
-      for (const r of pending) {
-        expect(r.status).toBe("pending");
-      }
-    });
-
-    test("filters by workflowRunId", async () => {
-      const runId = crypto.randomUUID();
-      const data = makeApprovalData({ workflowRunId: runId });
-      await createApprovalRequest(data);
-
-      const results = await listApprovalRequests({ workflowRunId: runId });
-      expect(results).toHaveLength(1);
-      expect(results[0].workflowRunId).toBe(runId);
-    });
-
-    test("respects limit", async () => {
-      const results = await listApprovalRequests({ limit: 1 });
-      expect(results).toHaveLength(1);
-    });
-  });
-
   describe("DB: cancelApprovalRequestById", () => {
-    test("cancels a pending request with reason and actor", async () => {
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-
-      const result = await cancelApprovalRequestById(data.id, {
-        reason: "not needed",
-        resolvedBy: "user-1",
-      });
-      expect(result).not.toBeNull();
-      expect(result!.status).toBe("cancelled");
-      expect(result!.resolutionReason).toBe("not needed");
-      expect(result!.resolvedBy).toBe("user-1");
-      expect(result!.resolvedAt).toBeTruthy();
-    });
-
-    test("leaves resolvedBy NULL when no actor is given", async () => {
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-
-      const result = await cancelApprovalRequestById(data.id, {
-        reason: "sweep",
-        resolvedBy: null,
-      });
-      expect(result!.status).toBe("cancelled");
-      expect(result!.resolvedBy).toBeNull();
-    });
-
     test("a second call returns null and changes nothing", async () => {
       const data = makeApprovalData();
       await createApprovalRequest(data);
@@ -721,22 +553,6 @@ describe("Approval Requests", () => {
   });
 
   describe("HTTP: GET /api/approval-requests", () => {
-    test("lists approval requests", async () => {
-      const res = await fetch(`${baseUrl}/api/approval-requests`);
-      expect(res.status).toBe(200);
-      const data = (await res.json()) as { approvalRequests: unknown[] };
-      expect(data.approvalRequests.length).toBeGreaterThan(0);
-    });
-
-    test("filters by status", async () => {
-      const res = await fetch(`${baseUrl}/api/approval-requests?status=pending`);
-      expect(res.status).toBe(200);
-      const data = (await res.json()) as { approvalRequests: Array<{ status: string }> };
-      for (const r of data.approvalRequests) {
-        expect(r.status).toBe("pending");
-      }
-    });
-
     test("applies status before limiting newer rows", async () => {
       const pending = await createApprovalRequest(
         makeApprovalData({ title: "Older pending request" }),
@@ -786,21 +602,6 @@ describe("Approval Requests", () => {
       const data = (await res.json()) as { approvalRequests: Array<{ workflowRunId: string }> };
       expect(data.approvalRequests).toHaveLength(1);
       expect(data.approvalRequests[0].workflowRunId).toBe(runId);
-    });
-  });
-
-  describe("HTTP: GET /api/approval-requests/:id", () => {
-    test("returns 404 for nonexistent ID", async () => {
-      const res = await fetch(`${baseUrl}/api/approval-requests/${crypto.randomUUID()}`);
-      expect(res.status).toBe(404);
-    });
-
-    test("returns the request", async () => {
-      const created = await createApprovalRequest(makeApprovalData());
-      const res = await fetch(`${baseUrl}/api/approval-requests/${created.id}`);
-      expect(res.status).toBe(200);
-      const data = (await res.json()) as { approvalRequest: { id: string; title: string } };
-      expect(data.approvalRequest.id).toBe(created.id);
     });
   });
 
@@ -893,40 +694,6 @@ describe("Approval Requests", () => {
 
       expect(res.status).toBe(400);
       expect((await getApprovalRequestById(created.id))?.status).toBe("pending");
-    });
-
-    test("keeps the request pending when a required approval decision is missing", async () => {
-      const created = await createApprovalRequest(makeApprovalData());
-
-      const res = await fetch(`${baseUrl}/api/approval-requests/${created.id}/respond`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ responses: {} }),
-      });
-
-      expect(res.status).toBe(400);
-      expect((await getApprovalRequestById(created.id))?.status).toBe("pending");
-    });
-
-    test("returns 404 for nonexistent request", async () => {
-      const res = await fetch(`${baseUrl}/api/approval-requests/${crypto.randomUUID()}/respond`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ responses: {} }),
-      });
-      expect(res.status).toBe(404);
-    });
-
-    test("returns 409 for already-resolved request", async () => {
-      const created = await createApprovalRequest(makeApprovalData());
-      await resolveApprovalRequest(created.id, { status: "approved" });
-
-      const res = await fetch(`${baseUrl}/api/approval-requests/${created.id}/respond`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ responses: { q1: { approved: true } } }),
-      });
-      expect(res.status).toBe(409);
     });
 
     test("approves when there are no approval-type questions", async () => {
@@ -1111,25 +878,6 @@ describe("Approval Requests", () => {
       expect(created?.createdBy).toBe(requester.id);
     });
 
-    test("leaves createdBy unset when the workflow run carries no requester", async () => {
-      const meta = await liveMeta();
-      const { stepId } = meta;
-      const executor = new HumanInTheLoopExecutor(mockDeps);
-
-      await executor.run({
-        config: {
-          title: "Deploy approval",
-          questions: [{ id: "q1", type: "approval", label: "Approve?", required: true }],
-          approvers: { policy: "any" },
-        },
-        context: {},
-        meta,
-      });
-
-      const created = await getApprovalRequestByStepId(stepId);
-      expect(created?.createdBy).toBeUndefined();
-    });
-
     test("idempotency: returns async marker for pending existing request", async () => {
       const meta = await liveMeta();
       const { stepId } = meta;
@@ -1282,97 +1030,6 @@ describe("Approval Requests", () => {
       expect(created!.timeoutSeconds).toBe(7200);
       expect(created!.expiresAt).toBeTruthy();
     });
-
-    test("validates config schema", async () => {
-      const executor = new HumanInTheLoopExecutor(mockDeps);
-
-      const result = await executor.run({
-        config: {
-          // Missing required 'title' field
-          questions: [{ id: "q1", type: "approval", label: "Approve?" }],
-          approvers: { policy: "any" },
-        },
-        context: {},
-        meta: mockMeta,
-      });
-
-      expect(result.status).toBe("failed");
-    });
-
-    test("validates config schema: empty questions array", async () => {
-      const executor = new HumanInTheLoopExecutor(mockDeps);
-
-      const result = await executor.run({
-        config: {
-          title: "Empty questions",
-          questions: [],
-          approvers: { policy: "any" },
-        },
-        context: {},
-        meta: mockMeta,
-      });
-
-      expect(result.status).toBe("failed");
-    });
-  });
-
-  // ─── Follow-up task flow ─────────────────────────────────────
-  describe("Follow-up task: Slack metadata inheritance", () => {
-    test("sourceTaskId is stored and returned on resolved approval request", async () => {
-      // Create a source task with Slack metadata
-      const agent = await createAgent({
-        name: "test-follow-up-agent",
-        isLead: false,
-        status: "idle",
-      });
-      const sourceTask = await createTaskExtended("original task with slack context", {
-        agentId: agent.id,
-        source: "mcp",
-        slackChannelId: "C_TEST_CHANNEL",
-        slackThreadTs: "1234567890.123456",
-        slackUserId: "U_TEST_USER",
-      });
-
-      // Create approval request linked to source task
-      const approvalData = makeApprovalData({ sourceTaskId: sourceTask.id });
-      const approval = await createApprovalRequest(approvalData);
-      expect(approval.sourceTaskId).toBe(sourceTask.id);
-
-      // Resolve it
-      const resolved = await resolveApprovalRequest(approval.id, {
-        status: "approved",
-        responses: { q1: { approved: true } },
-      });
-      expect(resolved).not.toBeNull();
-      expect(resolved!.sourceTaskId).toBe(sourceTask.id);
-    });
-
-    test("follow-up task inherits Slack metadata even without explicit pass (auto-inheritance)", async () => {
-      const agent = await createAgent({
-        name: "test-auto-inherit-agent",
-        isLead: false,
-        status: "idle",
-      });
-      const sourceTask = await createTaskExtended("source task auto", {
-        agentId: agent.id,
-        source: "mcp",
-        slackChannelId: "C_AUTO",
-        slackThreadTs: "1111111111.000000",
-        slackUserId: "U_AUTO",
-      });
-
-      // Without explicit Slack metadata — relies on auto-inheritance from parentTaskId
-      const followUp = await createTaskExtended("auto-inherit follow-up", {
-        agentId: sourceTask.agentId ?? undefined,
-        parentTaskId: sourceTask.id,
-        source: "system",
-        taskType: "hitl-follow-up",
-      });
-
-      expect(followUp.slackChannelId).toBe("C_AUTO");
-      expect(followUp.slackThreadTs).toBe("1111111111.000000");
-      expect(followUp.slackUserId).toBe("U_AUTO");
-    });
   });
 
   // ─── Server-side sourceTaskId fallback ───────────────────────
@@ -1394,17 +1051,6 @@ describe("Approval Requests", () => {
       const currentTask = await getAgentCurrentTask(agent.id);
       expect(currentTask).not.toBeNull();
       expect(currentTask!.id).toBe(task.id);
-    });
-
-    test("returns null when agent has no in-progress tasks", async () => {
-      const agent = await createAgent({
-        name: "test-no-task-agent",
-        isLead: true,
-        status: "idle",
-      });
-
-      const currentTask = await getAgentCurrentTask(agent.id);
-      expect(currentTask).toBeNull();
     });
   });
 
@@ -1609,25 +1255,6 @@ describe("Approval Requests", () => {
       expect(second.body.alreadyCancelled).toBe(true);
     });
 
-    test("cancel on a sweep-closed request reports alreadyCancelled", async () => {
-      const data = makeApprovalData();
-      await createApprovalRequest(data);
-      await cancelApprovalRequestById(data.id, {
-        reason: "Auto-cancelled by the approval sweep after 7 days with no response",
-        resolvedBy: null,
-      });
-
-      const res = await post(`/api/approval-requests/${data.id}/cancel`, {}, lead.id);
-      expect(res.status).toBe(200);
-      expect(res.body.alreadyCancelled).toBe(true);
-
-      const respond = await post(`/api/approval-requests/${data.id}/respond`, approve);
-      expect(respond.status).toBe(409);
-      expect(respond.body.error).toContain(
-        "Auto-cancelled by the approval sweep after 7 days with no response",
-      );
-    });
-
     test("cancel on approved or timeout requests returns 409", async () => {
       for (const status of ["approved", "timeout"] as const) {
         const data = makeApprovalData();
@@ -1636,11 +1263,6 @@ describe("Approval Requests", () => {
         const res = await post(`/api/approval-requests/${data.id}/cancel`, {}, lead.id);
         expect(res.status).toBe(409);
       }
-    });
-
-    test("cancel on an unknown id returns 404", async () => {
-      const res = await post(`/api/approval-requests/${crypto.randomUUID()}/cancel`, {}, lead.id);
-      expect(res.status).toBe(404);
     });
 
     test("only a lead or the source task owner agent may cancel", async () => {

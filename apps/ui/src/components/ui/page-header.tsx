@@ -12,6 +12,7 @@ function Description({ children, className }: { children: ReactNode; className?:
   return (
     <ShowMore
       maxHeight="calc(1.25rem * var(--clamp-lines))"
+      fade="md"
       className={cn("min-w-0 [--clamp-lines:2] md:[--clamp-lines:3]", className)}
     >
       <p className="text-sm leading-5 text-muted-foreground">{children}</p>
@@ -55,9 +56,13 @@ export function PageHeader({ title, description, action, icon: Icon, className }
       return <Description className={className}>{description}</Description>;
     }
     return (
-      <div className={cn("flex items-center justify-between gap-3", className)}>
+      // A phone's clamped description is 2 lines plus "Show more": the action sits on its first line.
+      <div className={cn("flex items-center justify-between gap-3 max-md:items-start", className)}>
         {description ? <Description>{description}</Description> : <div />}
-        <div className="flex items-center gap-2 shrink-0">{action}</div>
+        {/* -mt-3 centers the 44px phone button on the 20px first line. */}
+        <div className={cn("flex items-center gap-2 shrink-0", description && "max-md:-mt-3")}>
+          {action}
+        </div>
       </div>
     );
   }

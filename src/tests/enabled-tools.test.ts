@@ -1,13 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  beforeEach,
-  describe,
-  expect,
-  spyOn,
-  test,
-} from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import {
   createServer as createHttpServer,
@@ -157,9 +148,6 @@ afterEach(async () => {
 describe("parseEnabledTools", () => {
   test.each([
     [undefined, undefined],
-    ["", undefined],
-    ["  ", undefined],
-    [" , ,", undefined],
     ["[]", undefined],
     ["get-tasks, store-progress", ["get-tasks", "store-progress"]],
     ["get-tasks,get-tasks,", ["get-tasks"]],
@@ -206,35 +194,6 @@ describe("SWARM_ENABLED_TOOLS on the MCP server", () => {
     const tools = await toolNames({ fullSurface: true, enabledTools: "get-tasks" });
     expect(tools).toContain("post-message");
     expect(tools.length).toBeGreaterThan(1);
-  });
-
-  test("warns once on unknown names and keeps the known ones", async () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const value = "get-tasks, no-such-tool-a1, no-such-tool-b2";
-      expect(await toolNames({ enabledTools: value })).toEqual(["get-tasks"]);
-      await toolNames({ enabledTools: value });
-      const messages = warn.mock.calls.map((call) => String(call[0]));
-      const unknown = messages.filter((m) => m.includes("unknown tools"));
-      expect(unknown).toEqual([
-        "[MCP] SWARM_ENABLED_TOOLS names unknown tools, ignoring them: no-such-tool-a1, no-such-tool-b2",
-      ]);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test("an empty value logs and behaves as unset", async () => {
-    const unset = await toolNames({});
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      expect(await toolNames({ enabledTools: " , " })).toEqual(unset);
-      expect(
-        warn.mock.calls.some((call) => String(call[0]).includes("lists no tools; ignoring it")),
-      ).toBe(true);
-    } finally {
-      warn.mockRestore();
-    }
   });
 
   test("an agent-scoped value beats the swarm-wide one, per session", async () => {

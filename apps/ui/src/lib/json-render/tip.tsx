@@ -1,4 +1,11 @@
-import { type ReactNode, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isClipped } from "./link-cell-model";
 import { useJsonRenderThemeAttr } from "./theme-scope";
@@ -11,6 +18,32 @@ const TIP_CONTENT_CLASS = "max-w-xs break-words whitespace-pre-wrap";
  * `title` attribute. Wraps `children` in a span (`className` styles it) that
  * opens the tip on hover or focus. Empty `content` renders `children` alone.
  */
+/**
+ * Tap support for a tooltip trigger. Radix tooltips open on hover and focus
+ * only, and close on pointerdown/click, so a tap on a phone never shows one.
+ * For a touch pointer this skips Radix's close and toggles on the tap instead;
+ * a tap elsewhere closes it (the content's outside-pointerdown dismiss).
+ */
+function useTapToggle(open: boolean, setOpen: (next: boolean) => void, canOpen: () => boolean) {
+  const tap = useRef<{ touch: boolean; wasOpen: boolean }>({ touch: false, wasOpen: false });
+  return {
+    onPointerDown: (event: ReactPointerEvent) => {
+      tap.current = { touch: event.pointerType === "touch", wasOpen: open };
+      if (tap.current.touch) event.preventDefault();
+    },
+    onClick: (event: ReactMouseEvent) => {
+      if (!tap.current.touch) return;
+      event.preventDefault();
+      // Decided from the state at pointerdown: a focus in between may have opened it.
+      setOpen(!tap.current.wasOpen && canOpen());
+    },
+  };
+}
+
+function isEmpty(content: ReactNode): boolean {
+  return content === null || content === undefined || content === "" || content === false;
+}
+
 export function Tip({
   content,
   children,
@@ -25,7 +58,7 @@ export function Tip({
   const themeAttr = useJsonRenderThemeAttr();
   // The tree keeps its shape when the content comes and goes (a tip that waits for a
   // measurement), so a child inside is never remounted: closed instead of unwrapped.
-  const empty = content === null || content === undefined || content === "" || content === false;
+  const empty = isEmpty(content);
   return (
     <Tooltip open={empty ? false : undefined}>
       <TooltipTrigger asChild>
@@ -47,6 +80,22 @@ function clippedWithin(el: HTMLElement): boolean {
   return false;
 }
 
+/** Tracks `clippedWithin` across resizes while `enabled`. */
+function useClipped(ref: { current: HTMLElement | null }, enabled: boolean): boolean {
+  const [clipped, setClipped] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!enabled || !el) return;
+    const measure = () => setClipped(clippedWithin(el));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref, enabled]);
+  return clipped;
+}
+
 /**
  * A tip for text that may be cut: truncated by an ellipsis or a line clamp. It
  * opens only when the content is clipped at the moment the pointer arrives, so
@@ -59,26 +108,32 @@ export function OverflowTip({
   className,
   always = false,
   side,
+  interactive = false,
 }: {
   content: ReactNode;
   children: ReactNode;
   className?: string;
   always?: boolean;
   side?: "top" | "right" | "bottom" | "left";
+  /**
+   * While the text is cut, the trigger is a tab stop and a tap toggles the
+   * tip, so keyboard and touch users can read the full text. Text that fits
+   * stays out of the tab order.
+   */
+  interactive?: boolean;
 }) {
   const themeAttr = useJsonRenderThemeAttr();
   const ref = useRef<HTMLSpanElement>(null);
   const [open, setOpen] = useState(false);
-  const empty = content === null || content === undefined || content === "" || content === false;
+  const empty = isEmpty(content);
+  const canOpen = () => always || (!!ref.current && clippedWithin(ref.current));
+  const tap = useTapToggle(open, setOpen, canOpen);
+  const clipped = useClipped(ref, interactive && !empty && !always);
+  const reachable = interactive && !empty && (always || clipped);
   return (
-    <Tooltip
-      open={open && !empty}
-      onOpenChange={(next) =>
-        setOpen(next && (always || (!!ref.current && clippedWithin(ref.current))))
-      }
-    >
+    <Tooltip open={open && !empty} onOpenChange={(next) => setOpen(next && canOpen())}>
       <TooltipTrigger asChild>
-        <span ref={ref} className={className}>
+        <span ref={ref} className={className} {...(reachable ? { tabIndex: 0, ...tap } : {})}>
           {children}
         </span>
       </TooltipTrigger>

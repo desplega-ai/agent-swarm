@@ -70,7 +70,7 @@ export const SESSION_SECTIONS = ["inbox", "working", "later", "done", "nogroup"]
 export type SessionSection = (typeof SESSION_SECTIONS)[number];
 
 /** `?tabs=` as a list: trimmed, no blanks, no repeats, in URL order. */
-export function parseTabs(value: string | null): string[] {
+function parseTabs(value: string | null): string[] {
   if (!value) return [];
   const tabs: string[] = [];
   for (const raw of value.split(",")) {
@@ -185,7 +185,7 @@ export function withGroupTab(tabs: string[], focused: string): string[] {
 /** Why the only tab of the main pane cannot go to the split while no split is open. */
 export const SPLIT_NEEDS_SECOND_TAB = "Open a second session first. Then split.";
 /** Why the group tab cannot go to the split. */
-export const SPLIT_KEEPS_GROUP_TAB = "The group tab stays in the main pane.";
+const SPLIT_KEEPS_GROUP_TAB = "The group tab stays in the main pane.";
 
 /** A tab list without `id`, and the focus after it: the right neighbor, else the left one. */
 function without(
@@ -364,7 +364,7 @@ export function closeSplitPane(panes: Panes, keep: boolean): Panes {
 }
 
 /** The narrowest a pane of the split may get. */
-export const SPLIT_PANE_MIN_WIDTH = 320;
+const SPLIT_PANE_MIN_WIDTH = 320;
 /** The main pane's share of the row when no size is stored: half. */
 export const SPLIT_DEFAULT_RATIO = 0.5;
 /** One arrow key press on the split's drag edge. */

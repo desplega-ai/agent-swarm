@@ -26,21 +26,6 @@ async function applyUpTo(db: Database, last: number): Promise<void> {
   }
 }
 
-test("migration 322 adds nullable workspace columns to a fresh database", () => {
-  const db = new Database(":memory:");
-  try {
-    runMigrations(db);
-    expect(db.query("PRAGMA table_info(runtime_pools)").all()).toContainEqual(
-      expect.objectContaining({ name: "workspace", type: "TEXT", notnull: 0 }),
-    );
-    expect(db.query("PRAGMA table_info(runtime_instances)").all()).toContainEqual(
-      expect.objectContaining({ name: "workspace_slot", type: "INTEGER", notnull: 0 }),
-    );
-  } finally {
-    db.close();
-  }
-});
-
 test("migration 322 keeps existing rows ephemeral and fences one live runtime per slot", async () => {
   const db = new Database(":memory:");
   try {

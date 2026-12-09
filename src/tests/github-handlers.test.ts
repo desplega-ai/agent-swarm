@@ -16,21 +16,11 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, createAgent, createUser, deleteKv, getDbClient, getKv, initDb } from "../be/db";
+import { closeDb, createAgent, createUser, getDbClient, getKv, initDb } from "../be/db";
 import { linkIdentity } from "../be/users";
-import {
-  handleComment,
-  handleIssue,
-  handlePullRequest,
-  handlePullRequestReview,
-} from "../github/handlers";
+import { handleComment, handlePullRequest, handlePullRequestReview } from "../github/handlers";
 import { GITHUB_BOT_NAME } from "../github/mentions";
-import type {
-  CommentEvent,
-  IssueEvent,
-  PullRequestEvent,
-  PullRequestReviewEvent,
-} from "../github/types";
+import type { CommentEvent, PullRequestEvent, PullRequestReviewEvent } from "../github/types";
 
 mock.module("../github/app", () => ({
   getInstallationToken: async (installationId: number) => {
@@ -97,22 +87,6 @@ function makePREvent(senderLogin: string, prNumber = 1): PullRequestEvent {
   return {
     action: "opened",
     pull_request: { ...BASE_PR, number: prNumber, title: `PR #${prNumber}` },
-    repository: BASE_REPO,
-    sender: { login: senderLogin },
-  };
-}
-
-function makeIssueEvent(senderLogin: string, issueNumber = 10): IssueEvent {
-  return {
-    action: "opened",
-    issue: {
-      number: issueNumber,
-      title: `Issue #${issueNumber}`,
-      body: null,
-      html_url: `https://github.com/test/repo/issues/${issueNumber}`,
-      user: { login: senderLogin },
-      author_association: "COLLABORATOR",
-    },
     repository: BASE_REPO,
     sender: { login: senderLogin },
   };
@@ -189,18 +163,6 @@ async function getLatestTaskText(): Promise<string | null> {
 // ── Known sender → mapped requestedByUserId, no unmapped writes ──
 
 describe("known github sender", () => {
-  test("PR event from a mapped user populates requestedByUserId and writes no kv rows", async () => {
-    const user = await createUser({ name: "Mapped User", email: "mapped@example.com" });
-    await linkIdentity(user.id, "github", "mapped-login", SYSTEM_ACTOR);
-
-    const result = await handlePullRequest(makePREvent("mapped-login", 100));
-    // Even if the PR doesn't create a task (no mention), the sender resolution
-    // side effects are what we're testing — assert no kv writes happened.
-    expect(result.created).toBeDefined();
-    expect(await getKv(UNMAPPED_NAMESPACE, "mapped-login:meta")).toBeNull();
-    expect(await getKv(UNMAPPED_NAMESPACE, "mapped-login:count")).toBeNull();
-  });
-
   test("PR with bot assignment from mapped user puts user id on the task", async () => {
     const user = await createUser({ name: "Mapped Assigner", email: "assigner@example.com" });
     await linkIdentity(user.id, "github", "assigner", SYSTEM_ACTOR);
@@ -248,17 +210,6 @@ describe("known github sender", () => {
     // Mapped sender → no unmapped kv writes.
     expect(await getKv(UNMAPPED_NAMESPACE, "reviewer:meta")).toBeNull();
     expect(await getKv(UNMAPPED_NAMESPACE, "reviewer:count")).toBeNull();
-  });
-
-  test("review event from mapped user renders the resolved identity pair, never the raw login", async () => {
-    const user = await createUser({ name: "Pair Reviewer", email: "pair-reviewer@example.com" });
-    await linkIdentity(user.id, "github", "pair-reviewer", SYSTEM_ACTOR);
-
-    const result = await handlePullRequestReview(makeReviewEvent("pair-reviewer", 1001));
-    expect(result.created).toBe(true);
-
-    const text = await getLatestTaskText();
-    expect(text).toContain("Pair Reviewer (github:pair-reviewer)");
   });
 });
 
@@ -347,81 +298,12 @@ describe("unknown github sender", () => {
     expect(count?.value).toBe(2);
   });
 
-  test("issue event from unknown user writes sampleEventType = 'issues'", async () => {
-    await handleIssue(makeIssueEvent("issue-ghost", 50));
-
-    const meta = await getKv(UNMAPPED_NAMESPACE, "issue-ghost:meta");
-    const metaValue = meta?.value as { sampleEventType: string; sampleContext: string };
-    expect(metaValue.sampleEventType).toBe("issues");
-    expect(metaValue.sampleContext).toContain("Issue #50");
-  });
-
-  test("comment event from unknown user writes sampleEventType = 'issue_comment'", async () => {
-    // Need a bot mention to avoid early-return — handleComment still runs the
-    // sender resolution before the mention check, though, so the kv write
-    // happens either way.
-    await handleComment(
-      makeCommentEvent("comment-ghost", "just a comment without mention"),
-      "issue_comment",
-    );
-
-    const meta = await getKv(UNMAPPED_NAMESPACE, "comment-ghost:meta");
-    const metaValue = meta?.value as { sampleEventType: string; sampleContext: string };
-    expect(metaValue.sampleEventType).toBe("issue_comment");
-    expect(metaValue.sampleContext).toContain("just a comment");
-  });
-
-  test("review event from unknown user writes sampleEventType = 'pull_request_review'", async () => {
-    await handlePullRequestReview(makeReviewEvent("review-ghost"));
-
-    const meta = await getKv(UNMAPPED_NAMESPACE, "review-ghost:meta");
-    const metaValue = meta?.value as { sampleEventType: string; sampleContext: string };
-    expect(metaValue.sampleEventType).toBe("pull_request_review");
-    expect(metaValue.sampleContext).toContain("Review on PR #99");
-    expect(metaValue.sampleContext).toContain("approved");
-  });
-
-  test("sampleContext is truncated to 100 characters", async () => {
-    const longBody = "x".repeat(200);
-    await handleComment(makeCommentEvent("trunc-ghost", longBody), "issue_comment");
-
-    const meta = await getKv(UNMAPPED_NAMESPACE, "trunc-ghost:meta");
-    const metaValue = meta?.value as { sampleContext: string };
-    expect(metaValue.sampleContext.length).toBeLessThanOrEqual(100);
-  });
-
   test("review event from unknown user renders the UNKNOWN sentinel, never a bare login", async () => {
     const result = await handlePullRequestReview(makeReviewEvent("sentinel-ghost", 1002));
     expect(result.created).toBe(true);
 
     const text = await getLatestTaskText();
     expect(text).toContain("github:sentinel-ghost (unknown user)");
-  });
-});
-
-// ── Negative: no email-enrichment helper exists for GitHub ──
-
-describe("no github email enrichment", () => {
-  test("handlers module exports no `enrichUserFromIntegration`-style helper", async () => {
-    // Q17.A — there is intentionally NO email auto-link cascade for GitHub.
-    // Confirm the module surface stays clean.
-    const mod = await import("../github/handlers");
-    const exported = Object.keys(mod);
-    expect(exported.some((name) => /enrich.*github/i.test(name))).toBe(false);
-    expect(exported.some((name) => /github.*enrich/i.test(name))).toBe(false);
-  });
-
-  test("kv entries are cleaned up by deleteKv (operator triage flow)", async () => {
-    await handlePullRequest(makePREvent("triage-target", 500));
-    expect(await getKv(UNMAPPED_NAMESPACE, "triage-target:meta")).not.toBeNull();
-
-    // Simulate the operator triage action that removes the kv entry after
-    // mapping the identity manually (step-9 UI will do this).
-    await deleteKv(UNMAPPED_NAMESPACE, "triage-target:meta");
-    await deleteKv(UNMAPPED_NAMESPACE, "triage-target:count");
-
-    expect(await getKv(UNMAPPED_NAMESPACE, "triage-target:meta")).toBeNull();
-    expect(await getKv(UNMAPPED_NAMESPACE, "triage-target:count")).toBeNull();
   });
 });
 

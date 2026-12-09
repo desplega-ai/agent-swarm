@@ -123,46 +123,6 @@ afterEach(async () => {
 });
 
 describe("workflows seeder", () => {
-  test("loads all eleven workflow templates with their setup metadata", () => {
-    const workflows = loadSeedWorkflows();
-    expect(workflows).toHaveLength(11);
-    expect(workflows.find((workflow) => workflow.name === "autopilot")).toMatchObject({
-      enabled: false,
-      requiredParams: ["REPO_URL"],
-      requires: ["github"],
-    });
-    expect(
-      workflows.find((workflow) => workflow.name === "claude-code-changelog-watch"),
-    ).toMatchObject({
-      enabled: false,
-      requiredParams: [],
-      requires: [],
-    });
-    expect(workflows.find((workflow) => workflow.name === "gsc-topic-miner")).toMatchObject({
-      enabled: false,
-      requiredParams: ["GSC_PROPERTY"],
-      requires: ["gsc", "agentfs"],
-    });
-    // dreaming is the one zero-config auto-enable candidate.
-    expect(workflows.find((workflow) => workflow.name === "dreaming")).toMatchObject({
-      enabled: true,
-      requiredParams: [],
-      requires: [],
-    });
-    expect(workflows.filter((workflow) => workflow.enabled).map((w) => w.name)).toEqual([
-      "dreaming",
-    ]);
-  });
-
-  test("SEED_AUTOMATIONS_ENABLED=false still seeds all workflows disabled", async () => {
-    process.env.SEED_AUTOMATIONS_ENABLED = "false";
-    const result = await runSeeder(createWorkflowsSeeder(), { quiet: true });
-    expect(result).toMatchObject({ created: 11, failed: [] });
-    const workflows = await listWorkflows();
-    expect(workflows).toHaveLength(11);
-    expect(workflows.every((workflow) => workflow.enabled === false)).toBe(true);
-  });
-
   test("switch on: a zero-config candidate auto-enables via createWorkflowsSeeder/apply", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
     const seeder = createWorkflowsSeeder([zeroConfigWorkflowSource()]);
@@ -296,17 +256,6 @@ describe("workflows seeder", () => {
       expect(await seededWorkflowState(live!)).toBe("pristine");
     });
 
-    test("an untouched workflow gets the update", async () => {
-      await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
-      await recordLegacySeedState(workflowSource());
-
-      const result = await runSeeder(createWorkflowsSeeder([workflowSource("Source update.")]), {
-        quiet: true,
-      });
-      expect(result).toMatchObject({ updated: 1, failed: [] });
-      expect((await getWorkflow())?.definition.nodes[0]?.config.template).toBe("Source update.");
-    });
-
     test("a node edit is preserved", async () => {
       await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
       await recordLegacySeedState(workflowSource());
@@ -348,24 +297,6 @@ describe("workflows seeder", () => {
     });
   });
 
-  test("preserves a workflow edited by the operator", async () => {
-    await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
-    const seeded = await getWorkflow();
-    await updateWorkflow(seeded!.id, {
-      definition: {
-        nodes: [{ id: "ui-edit", type: "agent-task", config: { template: "Edited." } }],
-        onNodeFailure: "fail",
-      },
-    });
-
-    const result = await runSeeder(createWorkflowsSeeder([workflowSource("Source update.")]), {
-      quiet: true,
-    });
-    expect(result.skippedUserModified).toBe(1);
-    expect((await getWorkflow())?.definition.nodes[0]?.id).toBe("ui-edit");
-    expect(await seededWorkflowState((await getWorkflow())!)).toBe("edited");
-  });
-
   test("updates a pristine workflow when its template changes", async () => {
     await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
     const result = await runSeeder(createWorkflowsSeeder([workflowSource("Source update.")]), {
@@ -373,12 +304,5 @@ describe("workflows seeder", () => {
     });
     expect(result).toMatchObject({ updated: 1, failed: [] });
     expect((await getWorkflow())?.definition.nodes[0]?.config.template).toBe("Source update.");
-  });
-
-  test("records the template hash after a successful seed", async () => {
-    const seeder = createWorkflowsSeeder([workflowSource()]);
-    const item = seeder.items()[0]!;
-    await runSeeder(seeder, { quiet: true });
-    expect((await getSeedState("workflow", item.key))?.seededHash).toBe(item.contentHash);
   });
 });

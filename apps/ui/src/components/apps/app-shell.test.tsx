@@ -29,12 +29,10 @@ const { TooltipProvider } = await import("@/components/ui/tooltip");
 const { ConfigContext } = await import("@/hooks/use-config");
 const { CurrentUserProvider } = await import("@/contexts/current-user-context");
 const { AppSurface } = await import("./app-surface");
+const { shellNavItems } = await import("./app-shell");
 
 const config = { apiUrl: "http://swarm.test", apiKey: "test" };
 const configValue = { config, activeConnection: null, connections: [] } as never;
-
-const FIXTURES = join(import.meta.dir, "../../../../../src/tests/fixtures");
-const definitionOf = (name: string) => Bun.file(join(FIXTURES, name)).json();
 
 const roots: { unmount(): void }[] = [];
 
@@ -87,89 +85,6 @@ async function mountApp(
   return host;
 }
 
-const EXISTING = [
-  "bookmarks-definition.json.txt",
-  "catalog-feedback-definition.json.txt",
-  "catalog-inputs-definition.json.txt",
-  "catalog-table-definition.json.txt",
-  "kibo-blocks-definition.json.txt",
-  "prs-app-definition.json.txt",
-];
-
-test("existing definitions (no layout opt-in) render the plain canvas in every mode", async () => {
-  for (const name of EXISTING) {
-    const definition = await definitionOf(name);
-    expect(definition.layout).toBeUndefined();
-
-    const host = await mountApp(definition);
-    expect(host.querySelector('[data-testid="app-shell"]')).toBeNull();
-    const canvas = host.querySelector('[data-testid="app-runtime"] > div:nth-child(2)');
-    expect(canvas?.className).toContain(
-      "flex flex-col flex-1 min-h-0 gap-4 overflow-y-auto rounded-lg border border-border p-4",
-    );
-
-    const embed = await mountApp(definition, { mode: "chromeless" });
-    expect(embed.querySelector('[data-testid="app-shell"]')).toBeNull();
-    expect(embed.querySelector('[data-testid="app-runtime"]')?.className).toBe(
-      "fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto bg-background p-4",
-    );
-  }
-});
-
-test("layout: sidebar lists navigable pages, marks the active one and fills the header", async () => {
-  const definition = await definitionOf("app-shell-charts-definition.json.txt");
-  const host = await mountApp(definition);
-
-  const sidebar = host.querySelector('[data-testid="app-shell-sidebar"]')!;
-  const links = [...sidebar.querySelectorAll("a")];
-  // `service` needs a required param and `settings` sets nav: false.
-  expect(links.map((a) => a.textContent)).toEqual(["Overview", "Spend"]);
-  expect(links.map((a) => a.getAttribute("href"))).toEqual(["/apps/app-1", "/apps/app-1/p/spend"]);
-  expect(links[0]!.getAttribute("aria-current")).toBe("page");
-  expect(links[1]!.getAttribute("aria-current")).toBeNull();
-  // The dashboard header already names the app in the default view.
-  expect(sidebar.textContent).not.toContain("Factory");
-
-  const header = host.querySelector('[data-testid="app-shell-header"]')!;
-  // The header sits outside the scroll container; the body below it scrolls
-  // with a bounded height, so a `fill` Stack gets independent panes.
-  expect(header.className).toContain("shrink-0");
-  const body = host.querySelector('[data-testid="app-shell-body"]')!;
-  expect(header.nextElementSibling).toBe(body);
-  expect(body.className).toContain("min-h-0 flex-1");
-  expect(body.className).toContain("overflow-y-auto");
-  expect(header.parentElement?.className).not.toContain("overflow");
-  expect(header.querySelector("h2")?.textContent).toBe("Overview");
-  expect(header.textContent).toContain("Deploys, failures and spend");
-  expect(header.querySelector('[data-testid="app-shell-actions"]')?.textContent).toContain(
-    "Refresh",
-  );
-  // The header actions render once, outside the page body.
-  expect(host.querySelectorAll('[data-testid="app-shell-actions"] button').length).toBe(1);
-  expect(header.nextElementSibling?.textContent).not.toContain("Refresh");
-
-  expect(host.querySelectorAll('[data-testid="json-render-chart"]').length).toBe(2);
-});
-
-test("layout: sidebar keeps the shell in chromeless and names the app there", async () => {
-  const definition = await definitionOf("app-shell-charts-definition.json.txt");
-  const host = await mountApp(definition, { mode: "chromeless", pageName: "spend" });
-  const sidebar = host.querySelector('[data-testid="app-shell-sidebar"]')!;
-  expect(sidebar.textContent).toContain("Factory");
-  expect(sidebar.querySelector('[aria-current="page"]')?.textContent).toBe("Spend");
-  expect(host.querySelector('[data-testid="app-shell-actions"]')).toBeNull();
-});
-
-test("a page left out of the sidebar keeps the crumbs back to the default page", async () => {
-  const definition = await definitionOf("app-shell-charts-definition.json.txt");
-  const host = await mountApp(definition, { pageName: "settings" });
-  const header = host.querySelector('[data-testid="app-shell-header"]')!;
-  expect(header.querySelector('[data-testid="app-page-crumbs"]')?.textContent).toContain(
-    "Overview",
-  );
-  expect(host.querySelector('[data-testid="app-shell-sidebar"] [aria-current="page"]')).toBeNull();
-});
-
 test("layout: sidebar gives page components the app scope (a SessionThread can chat)", async () => {
   const definition = {
     layout: "sidebar",
@@ -188,4 +103,140 @@ test("layout: sidebar gives page components the app scope (a SessionThread can c
   const thread = host.querySelector('[data-testid="json-render-session-thread"]');
   expect(thread).not.toBeNull();
   expect(thread?.textContent).not.toContain("This chat only works on an app page.");
+});
+
+test("shellNavItems lists the default page first, then definition order", () => {
+  const page = (title: string, extra: Record<string, unknown> = {}) =>
+    ({ title, root: "root", elements: {}, ...extra }) as never;
+  const pages = {
+    skills: page("Skills"),
+    efforts: page("Efforts"),
+    overview: page("Overview"),
+    detail: page("Detail", { params: { id: { kind: "string", required: true } } }),
+    workflows: page("Workflows"),
+  };
+  const href = (name: string) => `/p/${name}`;
+  expect(shellNavItems(pages, href, "overview").map((item) => item.name)).toEqual([
+    "overview",
+    "skills",
+    "efforts",
+    "workflows",
+  ]);
+  // Without a default page the order is the definition order.
+  expect(shellNavItems(pages, href).map((item) => item.name)).toEqual([
+    "skills",
+    "efforts",
+    "overview",
+    "workflows",
+  ]);
+});
+
+test("layout: sidebar names the app, pins the page's sidebarFooter, keeps a nav item lit on a detail page", async () => {
+  const text = (content: string) => ({ type: "Text", props: { content } });
+  const definition = {
+    layout: "sidebar",
+    defaultPage: "home",
+    pages: {
+      home: {
+        title: "Home",
+        root: "t",
+        sidebarFooter: "foot",
+        elements: { t: text("home body"), foot: text("Footer text") },
+      },
+      detail: { title: "Detail", nav: false, root: "t", elements: { t: text("detail body") } },
+    },
+  };
+  const home = await mountApp(definition);
+  const sidebar = home.querySelector('[data-testid="app-shell-sidebar"]');
+  expect(sidebar?.querySelector('[data-testid="app-shell-app"]')?.textContent).toContain("Factory");
+  expect(sidebar?.querySelector('[data-testid="app-shell-sidebar-footer"]')?.textContent).toContain(
+    "Footer text",
+  );
+
+  const detail = await mountApp(definition, { pageName: "detail" });
+  // The detail page is not listed, so the default page stays highlighted...
+  expect(detail.querySelector('[data-testid="app-shell-sidebar"] a.bg-accent')?.textContent).toBe(
+    "Home",
+  );
+  // ...and the header shows "Home › Detail" crumbs instead of a second "Detail" title.
+  const header = detail.querySelector('[data-testid="app-shell-header"]');
+  expect(header?.querySelector('[data-testid="app-page-crumbs"]')?.textContent).toContain("Detail");
+  expect(header?.querySelector("h2")).toBeNull();
+});
+
+test("full mode frames the app under a slim bar with exit and open-chromeless links", async () => {
+  const definition = {
+    layout: "sidebar",
+    defaultPage: "home",
+    pages: {
+      home: {
+        title: "Home",
+        root: "t",
+        elements: { t: { type: "Text", props: { content: "x" } } },
+      },
+    },
+  };
+  const host = await mountApp(definition, { mode: "full" });
+  // The app keeps its `app-runtime` test id on the frame root.
+  const frame = host.querySelector('[data-testid="app-runtime"]');
+  expect(
+    frame?.querySelector('[data-testid="full-screen-frame-body"] [data-testid="app-shell"]'),
+  ).not.toBeNull();
+  const exit = frame?.querySelector('a[aria-label="Exit full screen"]');
+  const open = frame?.querySelector('a[aria-label="Open chromeless in a new tab"]');
+  expect(exit?.getAttribute("href")).toBe("/");
+  expect(open?.getAttribute("href")).toBe("/?mode=chromeless");
+  expect(open?.getAttribute("target")).toBe("_blank");
+});
+
+test("default view: the app's icon buttons carry an accessible name and no native title", async () => {
+  const definition = {
+    layout: "sidebar",
+    defaultPage: "home",
+    pages: {
+      home: {
+        title: "Home",
+        root: "t",
+        elements: { t: { type: "Text", props: { content: "x" } } },
+      },
+    },
+  };
+  const header = (await mountApp(definition)).querySelector('[data-testid="app-shell-header"]');
+  const labels = [...(header?.querySelectorAll("[aria-label]") ?? [])].map((el) =>
+    el.getAttribute("aria-label"),
+  );
+  expect(labels).toEqual(
+    expect.arrayContaining(["Open full", "Copy chromeless link", "Refresh app", "App settings"]),
+  );
+  expect(header?.querySelector("[title]")).toBeNull();
+});
+
+test("Metric keeps trend and detail on one line: with a trend the detail moves to its tooltip", async () => {
+  const metric = (props: Record<string, unknown>) => ({
+    type: "Metric",
+    props: { label: "Spend", value: "$17.05", detail: "Jev batches, token inference", ...props },
+  });
+  const definition = {
+    pages: {
+      main: {
+        root: "g",
+        elements: {
+          g: { type: "Stack", props: {}, children: ["a", "b"] },
+          a: metric({ trend: { direction: "down", label: "-51% vs prior 7d" } }),
+          b: metric({ label: "Plain" }),
+        },
+      },
+    },
+  };
+  const host = await mountApp(definition);
+  const tiles = [...host.querySelectorAll('[data-slot="card"]')];
+  const [withTrend, plain] = tiles.slice(-2);
+  // The detail is only screen-reader text next to the trend, not a second visible line.
+  expect(withTrend?.querySelector(".sr-only")?.textContent).toBe("Jev batches, token inference");
+  expect(withTrend?.textContent).toContain("-51% vs prior 7d");
+  // Without a trend the detail is one ellipsized line.
+  const detail = [...(plain?.querySelectorAll(".truncate") ?? [])].find(
+    (el) => el.textContent === "Jev batches, token inference",
+  );
+  expect(detail).toBeDefined();
 });

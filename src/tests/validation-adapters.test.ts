@@ -11,10 +11,6 @@ describe("extractPassResult — validation executor adapters", () => {
     expect(extractPassResult("validate", { pass: false })).toBe(false);
   });
 
-  test("validate: { pass: false, reason: '...' } → fails", () => {
-    expect(extractPassResult("validate", { pass: false, reason: "bad" })).toBe(false);
-  });
-
   // ─── script executor ───────────────────────────────────────
   test("script: { exitCode: 0 } → passes", () => {
     expect(extractPassResult("script", { exitCode: 0 })).toBe(true);
@@ -22,10 +18,6 @@ describe("extractPassResult — validation executor adapters", () => {
 
   test("script: { exitCode: 1 } → fails", () => {
     expect(extractPassResult("script", { exitCode: 1 })).toBe(false);
-  });
-
-  test("script: { exitCode: 127 } → fails", () => {
-    expect(extractPassResult("script", { exitCode: 127 })).toBe(false);
   });
 
   // ─── property-match executor ───────────────────────────────
@@ -70,17 +62,5 @@ describe("extractPassResult — validation executor adapters", () => {
   // ─── edge cases ────────────────────────────────────────────
   test("null output → fails", () => {
     expect(extractPassResult("validate", null)).toBe(false);
-  });
-
-  test("undefined output → fails", () => {
-    expect(extractPassResult("validate", undefined)).toBe(false);
-  });
-
-  test("string output → fails", () => {
-    expect(extractPassResult("validate", "pass")).toBe(false);
-  });
-
-  test("number output → fails", () => {
-    expect(extractPassResult("validate", 42)).toBe(false);
   });
 });

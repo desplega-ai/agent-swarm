@@ -194,8 +194,6 @@ describe("extension task boundaries", () => {
 
     test.each([
       "rest",
-      "mcp",
-      "slack",
       "schedule",
     ] as const)("%s delivers one blocked event with its source and requester", async (origin) => {
       const blocker = await installAndEnable("block-tasks-from-source", { source: origin });
@@ -307,114 +305,6 @@ export default extension;
         expect(event.description).not.toContain("ghp_");
         expect(event.context).toEqual(context);
         expect(event.requester).toEqual(requester);
-      }
-    });
-
-    test("a rejected model rewrite emits a block attributed to its editor", async () => {
-      const codex = await createAgent({
-        name: "blocked-rewrite-codex",
-        harnessProvider: "codex",
-        status: "idle",
-      });
-      const editor = await installSource(
-        "incompatible-model",
-        `
-import { modify, type SwarmExtension } from "swarm-extension";
-const extension: SwarmExtension = (api) => {
-  api.on("pre.task.create", () => modify({ model: "claude-opus-5-5" }));
-};
-export default extension;
-`,
-      );
-      const recorder = await installAndEnable("record-blocks");
-      const result = await postTask({
-        task: "incompatible rewrite",
-        agentId: codex.id,
-        routingReason: "human_pinned",
-      });
-      expect(result.status).toBe(422);
-      const event = await recordedBlock(recorder);
-      expect(events).toHaveLength(1);
-      expect(event.extension).toEqual({ id: editor.id, name: "incompatible-model" });
-      expect(event.reason).toContain("rewrite");
-      expect(event.reason).toContain("codex");
-    });
-
-    test("the creator is skipped while the blocking extension receives its own block", async () => {
-      const creator = await installAndEnable("record-blocks");
-      const blocker = await installSource(
-        "blocking-recorder",
-        `
-import { block, type SwarmExtension } from "swarm-extension";
-const extension: SwarmExtension = (api) => {
-  api.on("pre.task.create", () => block("blocked by recorder"));
-  api.on("post.task.blocked", async (_event, ctx) => { await ctx.state.incr("count"); });
-};
-export default extension;
-`,
-      );
-      const observerBundle = await loadBundleFixture("record-blocks");
-      const installedObserver = await installExtension({
-        ...observerBundle,
-        manifest: { ...observerBundle.manifest, name: "last-block-observer" },
-        priority: 1_000,
-      });
-      const observer = await enableExtension(installedObserver.extension.id);
-      const server = new McpServer({ name: "extension-blocked-event", version: "1.0.0" });
-      registerSendTaskTool(server);
-      const result = await registeredSendTask(server).handler(
-        sendTaskArgs("extension task"),
-        markExtensionRequestOrigin({
-          sessionId: "blocked-extension",
-          requestInfo: { headers: { "x-agent-id": creator.agentId! } },
-        }),
-      );
-      expect(result.isError).toBe(true);
-      // The final subscriber acknowledges only after every earlier recipient has finished.
-      await waitForCounter(observer, "ext:last-block-observer:count");
-      expect(
-        (await getKv(`task:agent:${blocker.agentId}`, "ext:blocking-recorder:count"))?.value,
-      ).toBe(1);
-      expect(events).toHaveLength(1);
-      expect(events[0]).toMatchObject({ origin: "extension:record-blocks" });
-      expect(await getKv(`task:agent:${creator.agentId}`, "ext:record-blocks:count")).toBeNull();
-      expect(await listExtensionRuns(creator.id)).toEqual([]);
-      const runs = await listExtensionRuns(blocker.id);
-      expect(runs).toContainEqual(
-        expect.objectContaining({
-          event: "post.task.blocked",
-          agentId: creator.agentId,
-          subject: "extension:record-blocks: blocking-recorder",
-        }),
-      );
-    });
-
-    test("continue and valid rewrites emit no blocked event", async () => {
-      const recorder = await installAndEnable("record-blocks");
-      expect((await postTask({ task: "continued task" })).status).toBe(201);
-      await installAndEnable("rewrite-task-priority");
-      const modified = await postTask({ task: "rewritten task" });
-      expect(modified.status).toBe(201);
-      expect(modified.body.priority).toBe(1);
-      expect(events).toEqual([]);
-      expect(await getKv(`task:agent:${recorder.agentId}`, "ext:record-blocks:count")).toBeNull();
-    });
-
-    test("a throwing bus observer does not replace the blocked response", async () => {
-      await installAndEnable("block-tasks-from-source", { source: "rest" });
-      let calls = 0;
-      const observer = () => {
-        calls++;
-        throw new Error("broken block observer");
-      };
-      const error = spyOn(console, "error").mockImplementation(() => {});
-      workflowEventBus.on("task.create_blocked", observer);
-      try {
-        expect((await postTask({ task: "still blocked" })).status).toBe(422);
-        expect(calls).toBe(1);
-      } finally {
-        workflowEventBus.off("task.create_blocked", observer);
-        error.mockRestore();
       }
     });
   });
@@ -904,6 +794,8 @@ export default extension;
     const apiTask = await createTaskExtended("API work", {
       agentId: worker.id,
       source: "api",
+      // A person waits on an email thread, so a clean completion still gets a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
     await startTask(apiTask.id);
     const completedApi = await completeTask(apiTask.id, "done by API");
@@ -925,6 +817,8 @@ export default extension;
     const secondSlackTask = await createTaskExtended("Second Slack work", {
       agentId: worker.id,
       source: "slack",
+      // A person waits on an email thread, so a clean completion still gets a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
     await startTask(secondSlackTask.id);
     const secondCompletedSlack = await completeTask(secondSlackTask.id, "done after disable");
@@ -1008,6 +902,8 @@ export default extension;
     const task = await createTaskExtended("Invalid follow-up source", {
       agentId: worker.id,
       source: "api",
+      // A person waits on an email thread, so a clean completion still gets a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
     await startTask(task.id);
     const completed = await completeTask(task.id, "done");

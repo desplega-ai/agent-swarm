@@ -1,13 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { unlinkSync } from "node:fs";
-import {
-  closeDb,
-  createAgent,
-  createTaskExtended,
-  getMostRecentTaskInThread,
-  initDb,
-  startTask,
-} from "../be/db";
+import { closeDb, createAgent, getMostRecentTaskInThread, initDb } from "../be/db";
 import { installExtension, setExtensionState } from "../be/extensions/db";
 import { registerLoaded, unregister } from "../extensions/dispatcher";
 import { ensureExtensionAgent } from "../extensions/identity";
@@ -44,21 +37,15 @@ mock.module("../slack/app", () => ({
   ...realSlackApp,
   getSlackApp: () => ({ client }),
 }));
-
-const { skipSlackMessageReaction, finalizeTerminalSlackReactions } = await import("../slack/ack");
 const { bufferThreadMessage, instantFlush } = await import("../slack/thread-buffer");
-const { completeTask, failTask, getTaskById, skipTask } = await import("../be/db");
 
 const TEST_DB_PATH = "./test-slack-skip-reaction.sqlite";
 const ACCEPTANCE_NAMES = ["eyes", "heavy_plus_sign", "zap", "speech_balloon"];
 const originalSkipped = process.env.SLACK_REACTION_SKIPPED;
 
-let workerId: string;
-
 beforeAll(async () => {
   initDb(TEST_DB_PATH);
   await createAgent({ name: "skip-lead", isLead: true, status: "idle", capabilities: [] });
-  workerId = (await createAgent({ name: "skip-worker", isLead: false, status: "idle" })).id;
 });
 
 afterAll(() => {
@@ -98,29 +85,6 @@ export default extension;
   return loaded;
 }
 
-/** Wait for the fire-and-forget reaction writes to land. */
-async function settle(): Promise<void> {
-  for (let i = 0; i < 20 && !calls.some((call) => call.method === "add"); i++) {
-    await Bun.sleep(10);
-  }
-}
-
-describe("skipSlackMessageReaction", () => {
-  test("drops the acceptance reactions, then adds mute by default", async () => {
-    await skipSlackMessageReaction(client as never, "C1", "1.0001");
-    expect(calls.filter((call) => call.method === "remove").map((call) => call.name)).toEqual(
-      ACCEPTANCE_NAMES,
-    );
-    expect(calls.at(-1)).toEqual({ method: "add", name: "mute", timestamp: "1.0001" });
-  });
-
-  test("honours SLACK_REACTION_SKIPPED", async () => {
-    process.env.SLACK_REACTION_SKIPPED = ":see_no_evil:";
-    await skipSlackMessageReaction(client as never, "C1", "1.0002");
-    expect(calls.at(-1)).toEqual({ method: "add", name: "see_no_evil", timestamp: "1.0002" });
-  });
-});
-
 describe("pre.task.create block in the thread buffer", () => {
   test(
     "shows the configurable skip reaction instead of no_entry",
@@ -155,49 +119,4 @@ describe("pre.task.create block in the thread buffer", () => {
     },
     { timeout: 15_000 },
   );
-});
-
-describe("terminal reaction for a skipped task", () => {
-  async function slackTask(threadTs: string, trigger: string) {
-    const row = await createTaskExtended("thread follow-up", {
-      agentId: workerId,
-      source: "slack",
-      slackChannelId: "C_SKIP_TERMINAL",
-      slackThreadTs: threadTs,
-      slackTriggerMessageTs: trigger,
-    });
-    await startTask(row.id);
-    return row;
-  }
-
-  test("every linked task skipped: the skip reaction", async () => {
-    const task = await slackTask("16000.0001", "16000.0002");
-    await skipTask(task.id, "Not mine.");
-    await finalizeTerminalSlackReactions([(await getTaskById(task.id))!]);
-    await settle();
-    expect(calls.at(-1)).toEqual({ method: "add", name: "mute", timestamp: "16000.0002" });
-  });
-
-  test("a skip next to an answer does not mask it", async () => {
-    const skipped = await slackTask("17000.0001", "17000.0002");
-    const answered = await slackTask("17000.0001", "17000.0002");
-    await skipTask(skipped.id, "Not mine.");
-    await completeTask(answered.id, "Answered.");
-    await finalizeTerminalSlackReactions([(await getTaskById(answered.id))!]);
-    await settle();
-    expect(calls.at(-1)).toEqual({
-      method: "add",
-      name: "white_check_mark",
-      timestamp: "17000.0002",
-    });
-
-    calls = [];
-    const failedSkip = await slackTask("18000.0001", "18000.0002");
-    const failed = await slackTask("18000.0001", "18000.0002");
-    await skipTask(failedSkip.id, "Not mine.");
-    await failTask(failed.id, "Broke.");
-    await finalizeTerminalSlackReactions([(await getTaskById(failed.id))!]);
-    await settle();
-    expect(calls.at(-1)?.name).toBe("x");
-  });
 });

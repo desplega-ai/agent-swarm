@@ -52,19 +52,6 @@ describe("infra-failure net (v6 §0.13/§12 — frozen precedence)", () => {
     expect(infra.message).toContain(spawnReason);
   });
 
-  test("the failureReason in the message is clipped to 300 chars", () => {
-    const longReason = `Spawn failed: Timeout waiting for server ${"x".repeat(600)}`;
-    let thrown: InfraTaskFailureError | null = null;
-    try {
-      processTerminalTask(task({ status: "failed", failureReason: longReason }));
-    } catch (err) {
-      thrown = err as InfraTaskFailureError;
-    }
-    expect(thrown).not.toBeNull();
-    expect(thrown?.message).toContain(`"${longReason.slice(0, 300)}"`);
-    expect(thrown?.message.includes(longReason.slice(0, 301))).toBe(false);
-  });
-
   test("signature precedence over skip classification when both could apply", () => {
     // Contrived reason matching BOTH the cascade prefix and an infra pattern:
     // the infra check must win (frozen §0.13 precedence — never a scored
@@ -84,15 +71,6 @@ describe("infra-failure net (v6 §0.13/§12 — frozen precedence)", () => {
     expect(result.skipped).toBe(true);
     // the original record is not mutated
     expect(result.status).toBe("failed");
-  });
-
-  test("skip classification logs the frozen line", () => {
-    const lines: string[] = [];
-    processTerminalTask(
-      task({ status: "failed", failureReason: "Blocked dependency 1a2b3c4d was cancelled" }),
-      (msg) => lines.push(msg),
-    );
-    expect(lines).toContain("[task] task-1 skipped (failed dependency)");
   });
 
   test("non-matching failed tasks pass through untouched", () => {

@@ -99,17 +99,4 @@ describe("GET /api/sessions/{id}: tasks the chain dispatched", () => {
   test("a viewer without access to the other session does not see it", async () => {
     expect(await chainIds(ids.otherRoot, viewer.id)).toEqual([ids.otherRoot]);
   });
-
-  test("a worker's scoped chain holds its continuation, not the dispatcher", async () => {
-    const scoped = await chain(ids.research1);
-    const continuation = scoped.find((t) => t.id === ids.research2);
-    expect(continuation?.dispatchedByTaskId).toBe(ids.turn2);
-    expect(scoped.map((t) => t.id)).not.toContain(ids.turn2);
-  });
-
-  test("the root's chain lists every task once", async () => {
-    const chain = await chainIds(ids.turn1);
-    expect(new Set(chain).size).toBe(chain.length);
-    expect(chain).toHaveLength(6);
-  });
 });

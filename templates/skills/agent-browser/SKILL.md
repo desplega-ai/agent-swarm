@@ -46,6 +46,20 @@ agent-browser close
 - The browser is headless. Local servers inside the worker container are reachable at `http://localhost:<port>`.
 - The image launches Chromium with `--no-sandbox,--disable-dev-shm-usage` through `AGENT_BROWSER_ARGS`. If you pass your own `--args`, include `--no-sandbox` again or Chrome will not start.
 
+## Taste gate: before a page or app reaches a person
+
+`taste-gate.sh` ships next to this skill. It opens a page at 375, 768, 1280 and 1920 px wide and lists every fault a reader would hit: the page scrolls sideways, text under 11px, text under 4.5:1 contrast (3:1 when large), crowded tap targets under 24px at phone width, broken images, console errors, a 4xx/5xx answer, a page still loading after 15 s, an emoji in a heading or control, an uppercase eyebrow label above a section heading, and a purple or violet accent on a control. It waits for a loading state to clear before it checks. Run it on every page or app before you hand it to a human, fix each FAIL, and run it again until it exits 0.
+
+```bash
+bash <skill-dir>/taste-gate.sh "<url>" /tmp/<topic>/taste-gate   # exit 0 clean, 1 FAIL findings, 2 could not run
+```
+
+- A public page: its `api_url`. An authed page: start `agent-swarm ui-dev --page <id>`, then run `PRIME=<ready-line url> bash taste-gate.sh <ready-line origin>/p/<id>` (PRIME opens the dashboard first so the page gets its session cookie). An app: the ready-line `url` of `agent-swarm ui-dev --app <id>` plus `?mode=chromeless`.
+- WARN lines (a tap target under 44px tall, a table wider than its box at phone width) do not block. Fix them when it is cheap.
+- `IGNORE='<regex>'` drops findings you cannot fix in this change, such as the dashboard's own components. Name every ignored pattern in the handoff.
+- If the gate's verdict looks wrong, run `bash <skill-dir>/taste-gate.test.sh`: it checks the gate on fixture pages.
+- The run writes `findings.json` and one screenshot per width. Look at the 375 and 1280 shots yourself: the gate checks rules, not taste.
+
 ## Recording
 
 Pass `record start` an absolute path (`/tmp/<topic>/raw.webm`). A relative path resolves against the agent-browser daemon's cwd, not yours, and fails with `ffmpeg write failed: Broken pipe` while `doctor` stays green.

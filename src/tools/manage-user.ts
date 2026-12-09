@@ -8,7 +8,11 @@ import {
   getUserById,
   updateUser,
 } from "@/be/db";
-import { assertMayActOnOperatorGrantedTarget } from "@/be/rbac-roles";
+import {
+  assertMayActOnOperatorGrantedTarget,
+  assertNotLastAdmin,
+  LastAdminError,
+} from "@/be/rbac-roles";
 import { getStorage } from "@/be/storage";
 import {
   getUserIdentities,
@@ -275,6 +279,9 @@ export const registerManageUserTool = (server: McpServer) => {
                   userId,
                 );
               }
+              if (input.status !== undefined && input.status !== "active") {
+                await assertNotLastAdmin(userId);
+              }
               const updated = await updateUser(userId, {
                 name: input.name,
                 email: input.email,
@@ -348,6 +355,11 @@ export const registerManageUserTool = (server: McpServer) => {
               data: { user },
             });
           } catch (err: unknown) {
+            if (err instanceof LastAdminError) {
+              return toolErr("The last active admin must stay active.", {
+                data: { error: "last_admin" },
+              });
+            }
             const message = err instanceof Error ? err.message : String(err);
             return toolErr(`Failed to update user: ${message}`);
           }
@@ -357,10 +369,18 @@ export const registerManageUserTool = (server: McpServer) => {
           if (!input.userId) {
             return toolErr("userId is required for delete action.");
           }
-          const deleted = await deleteUser(input.userId);
-          return deleted
-            ? toolOk(`User ${input.userId} deleted.`)
-            : toolErr(`User ${input.userId} not found.`);
+          try {
+            const deleted = await deleteUser(input.userId);
+            return deleted
+              ? toolOk(`User ${input.userId} deleted.`)
+              : toolErr(`User ${input.userId} not found.`);
+          } catch (err) {
+            if (err instanceof LastAdminError)
+              return toolErr("Cannot delete the last active admin.", {
+                data: { error: "last_admin" },
+              });
+            throw err;
+          }
         }
 
         default:

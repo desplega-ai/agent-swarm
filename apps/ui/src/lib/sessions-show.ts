@@ -96,7 +96,7 @@ export function getSessionsShownSources(): readonly string[] {
   return parsed.list;
 }
 
-export function setSessionsShownSources(next: readonly string[]) {
+function setSessionsShownSources(next: readonly string[]) {
   memoryShown = [...new Set(next.filter(Boolean))].sort().join(",");
   write(SHOWN_KEY, memoryShown);
 }

@@ -3,6 +3,8 @@ import { unlink } from "node:fs/promises";
 import { z } from "zod";
 import {
   closeDb,
+  completeTask,
+  createTaskExtended,
   createWorkflow,
   deleteWorkflow,
   getWorkflowRun,
@@ -85,15 +87,25 @@ class MockAsyncTaskExecutor extends BaseExecutor<
   readonly configSchema = MockAsyncTaskExecutor.schema;
   readonly outputSchema = MockAsyncTaskExecutor.outSchema;
 
-  /** Store run/step info so the test can simulate task completion */
-  lastMeta: { runId: string; stepId: string; nodeId: string } | null = null;
+  /** Store run/step/task info so the test can complete the bound task */
+  lastMeta: { runId: string; stepId: string; nodeId: string; taskId: string } | null = null;
 
   protected async execute(
     _config: z.infer<typeof MockAsyncTaskExecutor.schema>,
     _context: Readonly<Record<string, unknown>>,
     meta: import("../types").ExecutorMeta,
   ): Promise<ExecutorResult<z.infer<typeof MockAsyncTaskExecutor.outSchema>>> {
-    this.lastMeta = { runId: meta.runId, stepId: meta.stepId, nodeId: meta.nodeId };
+    // The resume listener only acts on a task row bound to the step.
+    const task = await createTaskExtended("Generate a question", {
+      workflowRunId: meta.runId,
+      workflowRunStepId: meta.stepId,
+    });
+    this.lastMeta = {
+      runId: meta.runId,
+      stepId: meta.stepId,
+      nodeId: meta.nodeId,
+      taskId: task.id,
+    };
     return {
       status: "success",
       async: true,
@@ -545,9 +557,11 @@ describe("HITL port-based routing", () => {
 
     // Simulate async task completion for generate-question (1st iteration)
     const genMeta1 = asyncTaskExecutor.lastMeta!;
+    const output1 = JSON.stringify({ question: "What is 2+2?" });
+    await completeTask(genMeta1.taskId, output1);
     eventBus.emit("task.completed", {
-      taskId: "fake-task-1",
-      output: JSON.stringify({ question: "What is 2+2?" }),
+      taskId: genMeta1.taskId,
+      output: output1,
       workflowRunId: runId,
       workflowRunStepId: genMeta1.stepId,
     });
@@ -584,9 +598,11 @@ describe("HITL port-based routing", () => {
     expect(genMeta2.stepId).not.toBe(genMeta1.stepId); // Different step
 
     // Simulate async task completion for generate-question (2nd iteration)
+    const output2 = JSON.stringify({ question: "What is 3+3?" });
+    await completeTask(genMeta2.taskId, output2);
     eventBus.emit("task.completed", {
-      taskId: "fake-task-2",
-      output: JSON.stringify({ question: "What is 3+3?" }),
+      taskId: genMeta2.taskId,
+      output: output2,
       workflowRunId: runId,
       workflowRunStepId: genMeta2.stepId,
     });

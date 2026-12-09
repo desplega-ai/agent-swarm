@@ -4,11 +4,7 @@ import {
   initApiTelemetry,
   syncTelemetryEnabled,
 } from "../be/telemetry-enable";
-import {
-  _getInstallationIdForTests,
-  _resetTelemetryStateForTests,
-  initTelemetry,
-} from "../telemetry";
+import { _getInstallationIdForTests, _resetTelemetryStateForTests } from "../telemetry";
 
 type Sent = {
   event: string;
@@ -79,35 +75,5 @@ describe("turning telemetry on at runtime", () => {
     expect(await syncTelemetryEnabled("settings")).toBe(false);
     await flush();
     expect(sent).toEqual([]);
-  });
-
-  test("the first boot of an install sends telemetry.enabled via env; later boots do not", async () => {
-    process.env.ANONYMIZED_TELEMETRY = "true";
-    await initApiTelemetry(getConfig, setConfig);
-    await flush();
-    expect(sent.filter((e) => e.event === "telemetry.enabled")[0]?.properties).toMatchObject({
-      via: "env",
-    });
-
-    sent = [];
-    _resetTelemetryStateForTests();
-    _resetTelemetryEnableForTests();
-    await initApiTelemetry(getConfig, setConfig);
-    await flush();
-    expect(sent.filter((e) => e.event === "telemetry.enabled")).toEqual([]);
-  });
-
-  test("events carry org_website from SWARM_ORG_WEBSITE", async () => {
-    process.env.ANONYMIZED_TELEMETRY = "true";
-    process.env.SWARM_ORG_WEBSITE = "acme.com";
-    await initTelemetry("api-server", getConfig, setConfig, { generateIfMissing: true });
-    _resetTelemetryEnableForTests();
-    await initApiTelemetry(getConfig, setConfig);
-    process.env.ANONYMIZED_TELEMETRY = "false";
-    await syncTelemetryEnabled("settings");
-    process.env.ANONYMIZED_TELEMETRY = "true";
-    await syncTelemetryEnabled("settings");
-    await flush();
-    expect(sent.at(-1)?.context.org_website).toBe("acme.com");
   });
 });

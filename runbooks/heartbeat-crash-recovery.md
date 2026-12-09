@@ -1,6 +1,8 @@
 # Heartbeat & Crash-Recovery Flow
 
-> **Maintained doc — current logic only (no history).** This runbook is the canonical reference for the heartbeat sweep, the stalled-task classifier, and the crash-recovery routing heuristic. Keep the diagrams + pseudocode in sync with the code: when you change any of this logic, update this file in the same PR (enforced by the CLAUDE.md rule). It documents *current* behavior — do not turn it into a changelog.
+> This runbook owns the heartbeat sweep, stalled-task classification, and crash recovery reference.
+> Update its diagrams and rules in the same PR when behavior changes. Reviewers enforce this documentation requirement.
+> Describe current behavior here. Keep the change history in PRs.
 
 Owner code: `src/heartbeat/heartbeat.ts`, `src/tasks/worker-follow-up.ts`, plus the assignment/claim path in `src/http/poll.ts`, `src/tools/task-action.ts`, `src/tools/send-task.ts`, and `src/be/db.ts`.
 
@@ -377,7 +379,7 @@ flowchart TD
 ```
 
 - Candidate set = `getStalledInProgressTasks(STALL_THRESHOLD_NO_SESSION_MIN)` → `status='in_progress' AND lastUpdatedAt > 5m`. Tasks in `pending`/`offered` are **not** seen by this sweep. A candidate with a pending steering message newer than `STEERING_STALL_GRACE_MIN` is deferred for that sweep; once the bounded grace expires, normal classification and remediation resume.
-- An **active_session** = one worker-*run* process for a task (`active_sessions`, `UNIQUE(taskId)`), created lazily *after* the provider process spawns, kept alive by two inputs to `active_sessions.lastHeartbeatAt`: **tool activity** (`PUT /api/active-sessions/heartbeat/{taskId}`, throttled ~5s worker-side) and **provider output** (`POST /api/session-logs` with a `taskId`: `refreshActiveSessionOnActivity` refreshes that task's own session row, at most once per 30s, via a `lastHeartbeatAt < cutoff` guard on the UPDATE). Provider output covers every harness and a long reasoning stream with no tool calls; it is task-scoped, so it never refreshes another task's session. The one wall-clock ping is scoped to background work: a Claude session (CLI or SDK transport) that has at least one non-ambient task in its latest `system/background_tasks_changed` set PUTs the heartbeat every 60s (`ClaudeBackgroundKeepalive`, `src/providers/claude-background-keepalive.ts`), so a turn that ended waiting on a `run_in_background` job stays live (the session also keeps Claude's input open until a result after the set empties; see [harness-providers.md](./harness-providers.md#claude-session-end-with-live-background-work)); the ping stops when the set empties, the session ends, or the session has emitted nothing for 2h. Any other silent worker (no tool call, no output, no background task) still goes stale. "No active session" is AND-gated with `lastUpdatedAt > 5m`, so it means *"no live run **and** no task progress in 5 min."* It can false-positive on a long-but-quiet live worker; the resume-generation budget (`MAX_RESUME_GENERATIONS`) bounds the blast radius.
+- An **active_session** = one worker-*run* process for a task (`active_sessions`, `UNIQUE(taskId)`), registered before the worker starts the provider, kept alive by two inputs to `active_sessions.lastHeartbeatAt`: **tool activity** (`PUT /api/active-sessions/heartbeat/{taskId}`, throttled ~5s worker-side) and **provider output** (`POST /api/session-logs` with a `taskId`: `refreshActiveSessionOnActivity` refreshes that task's own session row, at most once per 30s, via a `lastHeartbeatAt < cutoff` guard on the UPDATE). Provider output covers every harness and a long reasoning stream with no tool calls; it is task-scoped, so it never refreshes another task's session. The one wall-clock ping is scoped to background work: a Claude session (CLI or SDK transport) that has at least one non-ambient task in its latest `system/background_tasks_changed` set PUTs the heartbeat every 60s (`ClaudeBackgroundKeepalive`, `src/providers/claude-background-keepalive.ts`), so a turn that ended waiting on a `run_in_background` job stays live (the session also keeps Claude's input open until a result after the set empties; see [harness-providers.md](./harness-providers.md#claude-session-end-with-live-background-work)); the ping stops when the set empties, the session ends, or the session has emitted nothing for 2h. Any other silent worker (no tool call, no output, no background task) still goes stale. "No active session" is AND-gated with `lastUpdatedAt > 5m`, so it means *"no live run **and** no task progress in 5 min."* It can false-positive on a long-but-quiet live worker; the resume-generation budget (`MAX_RESUME_GENERATIONS`) bounds the blast radius.
 - The classifier emits `no-session`, `stale-session`, or `fresh-stalled` only after a task crosses its existing threshold. Extensions cannot change thresholds or classify a healthy task as stalled.
 - `decideRemediation` keeps the default recovery policy. It selects `fail` for workflow steps, excluded task types, existing resume children, and exhausted resume budgets. It otherwise selects `supersede-resume`. A fresh-session stall defaults to `record`.
 - For a selected remediation with a session on a provisionable pool, the classifier uses the same runtime lock as `recoverRuntime`.
@@ -427,137 +429,30 @@ The resume remains pending for its selected agent. It enters the pool only when 
 
 A pin **never reclaimed within `HEARTBEAT_RESUME_PIN_GRACE_MIN`** (the agent that looked recoverable never returned) is escalated by the **reaper** (`escalateUnreclaimedResumes`, run inside `cleanupStaleResources` on *every* sweep, including the post-reboot sweep): it atomically cancels the still-`pending` resume (skipping if the agent reclaimed it in the gap — TOCTOU-safe) and creates a Lead-owned `task.reroute.decision` follow-up. The Lead re-delegates via `send-task` with an **explicit `agentId`** — the work is never re-pooled. A resume already at the generation cap (`MAX_RESUME_GENERATIONS`) is failed instead of escalated, bounding a flapping task. Net: protected pinned reasons touch the unassigned pool **zero times** unless a fail-open guard or rollback switch sends them there.
 
-**Model pin (every reason, and the reboot-retry child):** the resume and the reboot retry pass `inheritedModelSelection(parent)` (`src/tasks/worker-follow-up.ts`) to `createTaskExtended`, which itself never inherits `model`. It carries the parent's `modelTier` and its own model `profile` (never an agent-default `resolvedProfile`; the child's claim re-resolves that), and its `model` only when that was a task-level pin: the claim recorded `modelSource = "model"` (a `latest:` alias travels from `modelAlias`), a `fallback:cli-unsupported:model` row (the task's own `latest:` alias won, then the claiming CLI rejected its resolution; the alias travels, with or without a tier), a legacy `fallback:cli-unsupported` row with an alias and no tier, or a parent that was never claimed and never reported a session. A `model` written only by the worker's session report is not a pin and is not carried, and neither is a plain `fallback:cli-unsupported` alias: that one came from a tier layer, so only the tier travels. `resolvedModel`, `modelSource`, `modelAlias` and `resolvedProfile` are not copied; the child's own claim writes them. A `profile:task` or `profile:agent-default` source is not a pin. A carried pin that the claiming harness cannot run is skipped by pool claims and fails fast (`[model-harness-mismatch]`) on a directed claim.
+**Model pin (every reason, and the reboot-retry child):** the resume and the reboot retry pass `inheritedModelSelection(parent)` (`src/tasks/worker-follow-up.ts`) to `createTaskExtended`, which itself never inherits `model`. It carries the parent's `modelTier` and its own model `profile` (never an agent-default `resolvedProfile`; the child's claim re-resolves that), and its `model` only when that was a task-level pin: the claim recorded `modelSource = "model"` (`modelAlias` wins, else the claim-time `resolvedModel`, else the legacy `model` column), a `fallback:cli-unsupported:model` row (the task's own `latest:` alias won, then the claiming CLI rejected its resolution; the alias travels, with or without a tier), a legacy `fallback:cli-unsupported` row with an alias and no tier, or a parent that was never claimed and never reported a session. A `model` written only by the worker's session report is not a pin and is not carried, and neither is a plain `fallback:cli-unsupported` alias: that one came from a tier layer, so only the tier travels. `resolvedModel`, `modelSource`, `modelAlias` and `resolvedProfile` are not copied as execution metadata; the child's own claim writes them. A `profile:task` or `profile:agent-default` source is not a pin. A carried pin that the claiming harness cannot run is skipped by pool claims and fails fast (`[model-harness-mismatch]`) on a directed claim.
 
-### Pseudocode (current)
+<a id="pseudocode-current"></a>
 
-```text
-# session.lastHeartbeatAt (the only session-liveness input) is written by:
-#   PUT  /api/active-sessions/heartbeat/{taskId}   tool activity
-#   POST /api/session-logs {taskId}                provider output, any harness;
-#        UPDATE active_sessions SET lastHeartbeatAt = now
-#        WHERE taskId = {taskId} AND lastHeartbeatAt < now - 30s   # task-scoped, throttled
-#   PUT  /api/active-sessions/heartbeat/{taskId}   every 60s while a Claude session has live
-#        non-ambient background tasks and emitted output within the last 2h
+### Recovery implementation
 
-# stalled-task detector, after pending-steering grace:
-if task has pending steering newer than STEERING_STALL_GRACE_MIN:
-    defer this sweep
+The diagrams and rules above describe classification and pin selection. Read these functions for execution order:
 
-classification = no-session | stale-session | fresh-stalled
-if classification == fresh-stalled:
-    proposed = { action: record, reason: fresh-session stall }
-else:
-    proposed = decideRemediation(task, facts)
+- `detectAndRemediateStalledTasks` and `remediateCrashedWorkerTask` in [heartbeat.ts](../src/heartbeat/heartbeat.ts).
+- `createResumeFollowUp` in [worker-follow-up.ts](../src/tasks/worker-follow-up.ts).
+- `recoverRuntime` in the [runtime recovery module](../src/be/runtime-pools/recovery.ts).
 
-extensionResult = dispatchPre(pre.heartbeat.remediate, task, session,
-                              classification, proposed, taskAge, sessionHeartbeatAge)
-if extensionResult blocks:
-    stalledTasks += task
-    extensionSkipped += task + extension + reason
-    continue
-if extensionResult modifies to a valid action:
-    proposed.action = extensionResult.proposedAction
-if proposed.action == record:
-    stalledTasks += task
-    continue
-# For a pooled session, run this selected-action block under the same runtime
-# lock as recoverRuntime. Concurrent recovery waits until this block finishes.
-if proposed.action == fail:
-    changed = failTask(task.id, proposed.reason, expectedLastUpdatedAt = task.lastUpdatedAt)
-else:
-    changed = supersedeTask(parent, expectedLastUpdatedAt = task.lastUpdatedAt)
+Supersede and resume creation use separate writes. `repairSupersededWithoutResume` repairs interrupted pairs between one minute and 24 hours old.
+It also settles dependents when a resume exists but its backfill did not complete.
+Without a usable resume, settlement fails dependents.
 
-# Both writes compare against the candidate's lastUpdatedAt.
-# A progress write cancels remediation, fencing, and sibling recovery.
-if not changed:
-    continue
-if session belongs to a provisionable pool:
-    markRuntimeTerminated(runtime.id, proposed.reason)  # offline + token revoke
-    controller.terminate(runtime.handle, proposed.reason)
-if proposed.action == fail:
-    clean session when stale or pooled
-    restore agent state
-    if pooled: recover sibling sessions under the same runtime lock
-    continue
+`settleSupersededTaskDependents` in [tasks/write.ts](../src/be/db/tasks/write.ts) repoints only dependents that never started.
+Each update uses the current dependency list, so concurrent settlements compose.
+A failed or cancelled resume also fails the dependents newly repointed to it.
+Remaining dependents still fail against the superseded parent.
 
-promotePendingSteeringForTask(parent)       # pending rows → follow-up tasks, exactly once
-resume = createResumeFollowUp(parent, reason = crash_recovery | graceful_shutdown | provider_fallback):
-    # after create: carryUnhandledSteering(parent, resume) (see below)
-    preferredAgentId = undefined
-    if reason == provider_fallback and fallback picked:   # nextFallback, before supersede
-        preferredAgentId = parent.agentId                  # no capacity / reachability / fresh gate
-    elif parent.agentId:
-        cand = getAgentById(parent.agentId)
-        if cand and isAgentReachable(cand) and activeCount(cand) < cand.maxTasks:
-            isCrash = (reason == crash_recovery) and HEARTBEAT_PIN_CRASH_RESUME
-            isGraceful = (reason == graceful_shutdown) and HEARTBEAT_PIN_GRACEFUL_RESUME
-            isFreshReason = (reason != graceful_shutdown) and (now - cand.lastActivityAt < 30s)
-            if isCrash or isGraceful or isFreshReason:   # protected reasons IGNORE the fresh gate
-                preferredAgentId = cand.id
-    # a provider_fallback resume keeps the parent's generation (no tag at generation 0); every other reason takes +1
-    gen = (reason == provider_fallback) ? generation(parent) : generation(parent) + 1
-    tags = [auto-resume, reason:<r>] + (gen > 0 ? [resume-generation:<gen>] : [])
-    if reason == crash_recovery and preferredAgentId: tags += [crash-recovery-pin]   # mark a GENUINE pin
-    if reason == graceful_shutdown and preferredAgentId: tags += [graceful-shutdown-pin]
-    model = provider_fallback ? { profile: pick } : inheritedModelSelection(parent)
-    createTaskExtended(resume, agentId = preferredAgentId, tags = tags, ...model,
-                       fallbackHops = parent.fallbackHops + (provider_fallback ? [hop] : []))
-    #   agentId set  → status = pending  (PINNED to the original agent)
-    #   agentId none → status = unassigned (pool — only genuinely-gone / rollback)
-# supersedeTask(resumeTaskId = null) leaves dependents waiting on parent; they settle here:
-if resume created: backfillSupersedeTaskResumeTaskId(parent, resume)   # log entry + settle(parent, resume)
-else:              settleSupersededTaskDependents(parent, null)   # parent stays superseded (terminal); failTask would no-op; warn only
-clean session when stale or pooled
-restore agent state
-if pooled: recover sibling sessions under the same runtime lock
-
-recoverRuntime(runtime.id, reason):
-    serialize under the same runtime lock:
-        markRuntimeTerminated(runtime.id, reason)
-        for session on runtime.id:
-            try:
-                if task is in_progress:
-                    remediateTaskForDeadRuntime(task, reason)  # existing default decision
-                else: delete the stale session
-            catch: log scrubbed error and continue with the next session
-
-settleSupersededTaskDependents(parent, resume):
-    if resume:
-        # one UPDATE per settlement: rebuilt from the row's current dependsOn,
-        # status checked at write time (concurrent settlements compose; a claim
-        # into in_progress is skipped, offered → reviewing/pending is not)
-        for d with parent in dependsOn and status in never-started:
-            dependsOn(d) = dedupe(replace parent with resume); log task_dependency_repointed
-        if any re-pointed and resume is failed/cancelled: cascadeFailDependents(resume)
-    cascadeFailDependents(parent, "superseded")   # started dependents, or all when no resume
-
-# every sweep, after the stalled-task detector:
-repairSupersededWithoutResume():
-    # supersede and resume creation are separate writes; a crash between them
-    # leaves a superseded task with no resume and nothing else reads it
-    for t in superseded tasks, not workflow steps, finishedAt in [now-24h, now-1m],
-             with no child where taskType = 'resume':
-        if no agent or resume budget exhausted or resume not created:
-            settleSupersededTaskDependents(t, null); continue      # dependents cascade-fail
-        createResumeFollowUp(t, crash_recovery); backfillSupersedeTaskResumeTaskId(t, resume)
-    # a crash after the resume exists but before the backfill leaves dependents
-    # waiting on t, and the loop above no longer sees t
-    for t in superseded tasks, finishedAt in [now-24h, now-1m], with a resume child
-             and a never-started dependent still naming t in dependsOn:
-        settleSupersededTaskDependents(t, latest resume child of t)
-
-# every sweep, inside cleanupStaleResources:
-escalateUnreclaimedResumes():
-    for r in getStalePinnedResumes(grace):    # tagged crash-recovery-pin OR graceful-shutdown-pin, status=pending, createdAt < now-grace
-        if getResumeGeneration(r) >= MAX_RESUME_GENERATIONS:
-            failPendingResumeIfUnclaimed(r, "failed", budget_exhausted); continue   # bound flapping
-        if no lead: continue                          # leave pending — nothing to escalate to
-        transaction:                                  # atomic: all-or-nothing, else roll back + retry next sweep
-            if not failPendingResumeIfUnclaimed(r, "cancelled", …): abort  # agent reclaimed it in the gap → skip
-            repointTrackerSyncBySwarmId(r.id, original.id)    # return the external-tracker link
-            createRerouteDecisionTask(original, staleResume = r) → Lead    # Lead re-delegates via send-task(agentId=…)
-```
+The reaper atomically cancels an unclaimed pin, restores its tracker link to the original task, and creates the Lead decision.
+A concurrent claim prevents the cancellation. A decision failure rolls the transaction back for the next sweep.
+Without a reachable Lead, the pin remains pending unless its generation reached the cap.
 
 > The `crash-recovery-pin` and `graceful-shutdown-pin` tags are the reaper's scoping keys: only genuine same-agent pins carry them, so a *pooled* resume that `autoAssignPoolTasks` later flips to `pending` (keeping its old `createdAt`) is never mistaken for a stale pin and reaped.
 
@@ -581,7 +476,7 @@ flowchart TD
   gate -->|"role matches, capabilities ⊆"| yes4["eligible"]
 ```
 
-The production inventory is enforced by `src/tests/routing-affinity-inventory.test.ts`. It parses every non-test TypeScript source file and classifies every `routingAffinity` property write/read site. Adding a producer without adding an executable dispatch proof fails CI instead of relying on another manual search.
+The producers of `routingAffinity` today:
 
 | Producer class | Affinity written | Intended destination |
 | --- | --- | --- |
@@ -589,7 +484,7 @@ The production inventory is enforced by `src/tests/routing-affinity-inventory.te
 | `createTaskExtended` parent inheritance | Parent provenance or requirement; Lead-only requirements ratchet | Ordinary continuation destination, subject to create-time authorization |
 | `createResumeFollowUp` | Fresh source-agent snapshot, falling back to inherited parent affinity | Original agent when recoverable; otherwise eligible pool or Lead recovery |
 | `runRebootSweep` | Fresh source-agent snapshot | Original agent when recoverable; otherwise eligible pool |
-| `sendTaskHandler` | Explicit `{ leadOnly, capabilities }` requirement | Explicit assignee/offer, or starvation escalation for a capability-only pool task |
+| `sendTaskHandler` | Explicit `{ leadOnly, capabilities }` requirement | Explicit assignee, offer, or an eligible pool worker |
 | `taskActionHandler` create | Explicit `{ leadOnly, capabilities }` requirement | Pool claim or starvation escalation |
 | `createRerouteDecisionTask` | New Lead-only control-plane authorization | Current Lead |
 | `createPoolStarvationDecisionTask` | New Lead-only control-plane authorization | Current Lead |
@@ -622,7 +517,7 @@ Every consumer of the `unassigned` pool calls the **same** `isAgentEligibleForTa
 2. `runRebootSweep` uses `getPinCandidateAgent` and capacity checks to select the original agent, like `createResumeFollowUp`.
    A reachable agent receives a pending retry tagged `reboot-retry-pin`. Otherwise, the retry enters the pool with its routing affinity.
    The reaper also covers reboot pins and escalates unclaimed retries to the Lead.
-3. **`send-task`** / **`task-action create`** accept an optional `requiredCapabilities: string[]` — written into a fresh pool task's `routingAffinity` with `role` left unset. Per the predicate above, a capabilities-only snapshot (no `role`) is eligible for nobody but its declaring agent (n/a here — there is none), so such a task always ends up escalated to the Lead by §4's starvation check below; it's a way to *record* a requirement for the Lead's judgment, not to auto-route today.
+3. `send-task` and `task-action create` accept `requiredCapabilities`. A pool worker with every requested capability can claim the task. Unclaimed work follows the starvation policy.
 
 **Starvation escalation** (`escalateStarvedPoolTasks`, wired into `cleanupStaleResources` — runs every sweep): an `unassigned` task carrying a `routingAffinity`, queued longer than `POOL_AFFINITY_ESCALATION_MIN`, with **zero eligible registered agents** (eligible = passes the predicate **and** `poolTaskRunsOnHarness` for its harness; any status — an offline-but-matching agent still counts as "not starved"; this is "nobody of that role exists", not "everyone's busy right now") gets a Lead `task.pool.starved.decision` follow-up (`createPoolStarvationDecisionTask`, same `taskType: "reroute-decision"` discriminator and idempotency check as §3's `createRerouteDecisionTask` — no `staleResume`/generation budget since the task was never pinned).
 
@@ -675,116 +570,20 @@ The sweep excludes the released agent for that pass when another eligible wake c
 It retries the same agent only when it is the sole candidate and its pool circuit is closed.
 Routing reads snapshots before writing. Each assignment CAS checks task state, agent state, pool state, and current capacity.
 
-### Pseudocode (current)
+<a id="pseudocode-current-1"></a>
 
-```text
-isAgentEligibleForTask(agent, task):
-    if task.routingAffinityInvalid: return false             # corrupt data — fail closed
-    a = task.routingAffinity
-    if not a: return true                                 # untagged — unchanged behavior
-    if a.leadOnly: return agent.isLead and capabilities match # authorization ignores kill-switch
-    if not POOL_AFFINITY_ENFORCEMENT: return true
-    if a.sourceAgentId == agent.id: return true            # own work always eligible
-    if not a.role and not a.sourceAgentId:                 # caller-declared requirement (send-task/task-action)
-        return a.capabilities ⊆ agent.capabilities          # capability match only (#1601)
-    if not agent.role or not a.role: return false           # missing role data — no fail-open
-    if agent.role != a.role: return false                   # exact match, v1 (no roleClass taxonomy)
-    if a.capabilities not ⊆ agent.capabilities: return false
-    return true
+### Routing implementation
 
-# reboot sweep (runRebootSweep, once, 5s after boot), per in_progress task:
-bootEpoch = parse(globalThis.__runId)                        # run_<epochMs>; null → legacy session-exists check only
-if bootEpoch and task.lastUpdatedAt >= bootEpoch - 5s: skip   # claimed after boot: not an orphan
-session = getActiveSessionForTask(task.id)
-if session and (bootEpoch is null or session.lastHeartbeatAt >= bootEpoch - 5s): skip
-if session and now - session.lastHeartbeatAt < STALL_THRESHOLD_STALE_HEARTBEAT_MIN: skip
-failTask(task.id, cascadeDependents=false)                    # then create the retry child below
-if task.workflowRunStepId: no retry child                     # the workflow engine recovers the step from task.failed
+The preceding diagrams and consumer table describe eligibility, reboot retries, warm routing, wake demand, and starvation escalation.
+Use the implementation for scan bounds and execution order:
 
-# reboot-sweep retry child (on each auto-failed in_progress task):
-preferredAgentId = undefined
-cand = getPinCandidateAgent(task.agentId)                   # reachable agent
-if cand and activeCount(cand) < cand.maxTasks:
-    preferredAgentId = cand.id
-retry = createTaskExtended(task.task,
-                    parentTaskId=task.id, agentId=preferredAgentId,
-                    tags=[reboot-retry, auto-generated, (reboot-retry-pin if preferredAgentId)],
-                    routingAffinity=buildRoutingAffinityFromAgent(task.agentId))
-carryUnhandledSteering(task, retry)                          # see "Unhandled steering hand-off"
-#   agentId set  → status = pending  (PINNED — never enters the pool)
-#   agentId none → status = unassigned (pool — but still routingAffinity-gated)
+- [routing.ts](../src/be/runtime-pools/routing.ts): `routePoolTasks`, including its assignment transaction and budget checks.
+- [heartbeat.ts](../src/heartbeat/heartbeat.ts): `runRebootSweep`, `autoAssignPoolTasks`, and `escalateStarvedPoolTasks`.
+- [poll.ts](../src/http/poll.ts): the profile-aware `accept` predicate before budget admission and claim.
+- [db.ts](../src/be/db.ts): exports for `isAgentEligibleForTask` and `getUnassignedTaskIdsForAgent`.
 
-# dependents of the swept task (settleRebootSweptDependents, in a finally, so
-# every exit path above settles them — no retry included):
-if retryTaskId:
-    for dep in getDependentTasks(task.id) where dep.status in
-            {draft, backlog, unassigned, offered, reviewing, pending}:   # never started
-        dep.dependsOn = dep.dependsOn with task.id → retryTaskId       # same row, same id
-        log task_dependency_repointed(dep, old=task.id, new=retryTaskId)
-cascadeFailDependents(task.id, "failed")   # whatever still depends on the swept task
-
-# autoAssignPoolTasks calls routePoolTasks({}) each heartbeat sweep.
-# With RUNTIME_POOLS_ENABLED=false, keep the legacy idle-worker scan and gates.
-# With both flags enabled, task.created and task.unassigned request targeted routing.
-# With runtime pools enabled, releaseTask and rejectTask emit task.unassigned after commit.
-# A timer repeats routing every RUNTIME_ROUTING_INTERVAL_MS (default 5000).
-routePoolTasks(taskIds?, now):
-    read pools and agent snapshots without a write transaction
-    if no taskIds and both runtime pools and multi-runtime enabled:
-        for pending task with a wake marker or current/recorded pool agent, excluding human_pinned:
-            if marked wake age >= RUNTIME_WAKE_REROUTE_SEC (default 600)
-               or marked wake's pool circuit is open
-               or unmarked pool assignment has no eligible runtime, provision, or wakeable pool:
-                releaseTask(task, snapshot) if marked, else guarded UPDATE
-                # CAS pending recipient and wake marker, remember old agent
-    warm = non-Lead agents with eligible runtimes and pending + in_progress < maxTasks
-    eligible runtime = active, fresh, not draining, credentials ready or null, pool enabled if bound
-    exclude completed per-task runtimes during exit grace
-    require free physical slots after occupied sessions and pending reservations
-    if runtime pools disabled or multi-runtime disabled:
-        warm = legacy idle workers with capacity
-        require a live runtime only when multi-runtime mode is enabled
-    exclude offline and waiting_for_credentials from warm
-    exclude legacy warm agents at MAX_EMPTY_POLLS
-    scan unassigned tasks by priority, creation time, rowid within heartbeat limits:
-        worker = first warm agent passing eligibility, harness compatibility and,
-                 for a task with a profile, checkProfileForAgent(agent, profile, vcsRepo).ok
-        if no worker and both flags enabled and task age >= RUNTIME_WAKE_GRACE_SEC (default 15):
-            wake = non-Lead agents bound to enabled provisionable pools with closed circuits
-            require maxRuntimes != 0 and an image or resolved image
-            exclude waiting_for_credentials and agents without headroom
-            filter by eligibility, harness compatibility and the profile check
-            exclude released agent unless it is the only eligible wake candidate
-            order by headroom descending, then name
-            worker = first candidate allowed by canClaim(agent, now, requestedByUserId)
-            if worker: pool_wake_at = now
-        if worker:
-            transaction for warm assignment with both flags enabled, otherwise direct:
-                if warm with both flags: recheck eligible runtime slots minus pending reservations
-                assignUnassignedTaskPending(task, worker, snapshots) # CAS state and capacity
-            reserve one slot                         # pending assignments consume headroom
-
-# HTTP poll auto-claim (getUnassignedTaskIdsForAgent(agent, 5, accept)):
-accept = task -> poolTaskRunsOnHarness(task, agent.harnessProvider)
-                 and (not task.profile
-                      or checkProfileForAgent(agent, task.profile, task.vcsRepo).ok)  # memoized per poll, by profile and repo
-ids, offset = [], 0
-while len(ids) < 5 and offset < ELIGIBILITY_SCAN_CAP:
-    batch = next unassigned rows (same order), max(5 * 5, ELIGIBILITY_SCAN_BATCH_SIZE) per page
-    for task in batch:
-        if isAgentEligibleForTask(agent, task) and accept(task): ids.append(task.id)
-    offset += len(batch); stop when the pool is exhausted
-budget gate on ids, then the claim loop tries each id in order
-
-# every sweep, inside cleanupStaleResources:
-escalateStarvedPoolTasks():
-    for task in getStaleUnassignedAffinityTasks(now - POOL_AFFINITY_ESCALATION_MIN):
-        if any(isAgentEligibleForTask(agent, task)
-               and poolTaskRunsOnHarness(task, agent.harnessProvider)
-               for agent in getAllAgents() if not agent.isLead):
-            continue                                        # someone (any status) matches — keep queued
-        createPoolStarvationDecisionTask(original=task) → Lead
-```
+Workflow steps receive no reboot retry child. The workflow engine recovers them from the failed task.
+Reboot retries carry unhandled steering, as described in [Unhandled steering hand-off](#unhandled-steering-hand-off).
 
 ---
 

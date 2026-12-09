@@ -94,7 +94,7 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
  * placeholder leaves, the first enum entry, `const` verbatim. Good enough for the
  * server's own validators; a scenario that needs specific content installs a responder.
  */
-export function synthesizeFromSchema(schema: unknown, depth = 0): unknown {
+function synthesizeFromSchema(schema: unknown, depth = 0): unknown {
   const node = asRecord(schema);
   if (!node || depth > 8) return "e2e";
   if ("const" in node) return node.const;
@@ -591,6 +591,34 @@ export async function startMockLlm() {
         }
         if (method === "POST" && path === "/telemetry/v1/events") {
           return json(202, {});
+        }
+        if (method === "POST" && path === "/gateway/v1/decisions") {
+          if (req.headers.get("authorization") !== "Bearer e2e-decisions-key") {
+            return json(401, { error: "Missing gateway credential" });
+          }
+          const question = asRecord(body)?.questions;
+          const first = Array.isArray(question) ? asRecord(question[0]) : undefined;
+          const name = first?.name;
+          const choice = name === "team" ? "technical" : "reaction_only";
+          if (first?.type !== "choice" || !Array.isArray(first.choices)) {
+            return json(400, { error: "Expected a choice question" });
+          }
+          return json(200, {
+            model: "gpt-6-luna",
+            answers: [
+              {
+                name,
+                type: "choice",
+                choice,
+                confidence: 1,
+                probabilities: first.choices.map(({ value }) => ({
+                  value,
+                  probability: Number(choice === value),
+                })),
+              },
+            ],
+            usage: { input_tokens: 12, output_tokens: 1 },
+          });
         }
         const cloudflareExtraction =
           /^\/client\/v4\/accounts\/[0-9a-f]{32}\/ai\/run\/@cf\/cloudflare\/clairic(?:-flash)?$/.test(

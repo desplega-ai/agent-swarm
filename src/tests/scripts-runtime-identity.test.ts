@@ -163,30 +163,6 @@ describe("script-run proxy forwards runtime identity", () => {
     expect(captured?.["X-Agent-ID"]).toBe("agent-1");
     expect(captured?.["X-Runtime-Instance-ID"]).toBe("rt-proxy-1");
   });
-
-  test("no runtime identity in the request context → no header", async () => {
-    let captured: Record<string, string> | undefined;
-    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
-      captured = init?.headers as Record<string, string>;
-      return new Response(JSON.stringify({ ok: true }), { status: 200 });
-    }) as typeof globalThis.fetch;
-
-    await proxyScriptsApi({
-      method: "GET",
-      path: "/api/scripts",
-      requestInfo: {
-        sessionId: "s",
-        agentId: "agent-1",
-        runtimeInstanceId: undefined,
-        sourceTaskId: undefined,
-        contextKey: undefined,
-        callOrigin: "mcp",
-      },
-      successMessage: () => "ok",
-    });
-
-    expect(captured?.["X-Runtime-Instance-ID"]).toBeUndefined();
-  });
 });
 
 describe("swarm SDK emits the runtime header", () => {

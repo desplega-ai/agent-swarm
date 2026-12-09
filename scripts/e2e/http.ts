@@ -11,6 +11,8 @@ export type ApiOptions = {
   redirect?: "follow" | "manual" | "error";
   /** Abort the request after this many milliseconds (default 30 s). */
   timeoutMs?: number;
+  /** Skip coverage and latency recording for probes. */
+  record?: boolean;
 };
 
 export type ApiResponse = {
@@ -80,12 +82,9 @@ export function createApiClient(baseUrl: string, runKey: string): ApiClient {
         json = null;
       }
     }
-    calls.push({
-      method: method.toUpperCase(),
-      path: new URL(path, baseUrl).pathname,
-      status: response.status,
-      durationMs,
-    });
+    if (options.record !== false) {
+      recordHttpCall(method, new URL(path, baseUrl).pathname, response.status, durationMs);
+    }
     return { status: response.status, json, text, headers: response.headers };
   };
 }

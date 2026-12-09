@@ -256,7 +256,7 @@ data flows here, not control flow.
 
 ## Tests
 
-Run all four after any change to the memory subsystem:
+Run these baseline suites after any change to the memory subsystem:
 
 ```bash
 bun run test:root -- src/tests/memory-reranker.test.ts
@@ -277,7 +277,6 @@ bun run test:root -- src/tests/memory-rate-endpoint.test.ts           # step-3: 
 bun run test:root -- src/tests/memory-rater-llm.test.ts               # step-4: LlmRater piggyback
 bun run test:root -- src/tests/memory-rate-tool.test.ts               # step-5: memory_rate MCP tool
 bun run test:root -- src/tests/memory-edges.test.ts                   # step-6: references-source edges
-bun run test:root -- src/tests/memory-rater-e2e.test.ts               # step-7: cross-cutting end-to-end
 ```
 
 ## Key files

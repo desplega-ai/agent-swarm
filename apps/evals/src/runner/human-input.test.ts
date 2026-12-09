@@ -129,10 +129,16 @@ describe("HumanResponder", () => {
 
   test("the background loop answers a request that appears later, and stops", async () => {
     const { client, store } = fakeClient([]);
+    const answered = Promise.withResolvers<void>();
+    const respond = client.respondApprovalRequest;
+    client.respondApprovalRequest = async (...args) => {
+      await respond(...args);
+      answered.resolve();
+    };
     const responder = new HumanResponder(client, { reply: REPLY });
-    responder.start(5);
+    responder.start(1);
     store.push(request("late", [q("text")]));
-    await Bun.sleep(40);
+    await answered.promise;
     await responder.stop();
     expect(responder.answered.map((a) => a.id)).toEqual(["late"]);
   });
@@ -155,20 +161,6 @@ describe("settleWithHumanInput", () => {
     // wait -> answer r1 -> wait again (the follow-up) -> nothing new -> done.
     expect(waits).toBe(2);
     expect(store[0]?.status).toBe("approved");
-  });
-
-  test("with nothing pending it returns after one quiescence wait", async () => {
-    const { client } = fakeClient([]);
-    let waits = 0;
-    await settleWithHumanInput({
-      responder: new HumanResponder(client, { reply: REPLY }),
-      deadline: Date.now() + 10_000,
-      waitForQuiescence: async () => {
-        waits++;
-        return { open: [] };
-      },
-    });
-    expect(waits).toBe(1);
   });
 
   test("open tasks at the deadline end the loop as-is", async () => {

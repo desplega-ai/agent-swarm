@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ScriptRunStatus } from "@/api/types";
 import { api } from "../client";
+import { LIVE_POLL_MS } from "./live-poll";
 
 export function useScriptRuns(
   filters?: {
@@ -9,6 +10,7 @@ export function useScriptRuns(
     scriptName?: string;
     objectScriptId?: string;
     objectId?: string;
+    scheduleId?: string;
     limit?: number;
     offset?: number;
   },
@@ -18,6 +20,7 @@ export function useScriptRuns(
     queryKey: ["script-runs", filters],
     queryFn: () => api.fetchScriptRuns(filters),
     enabled: options?.enabled ?? true,
+    refetchInterval: LIVE_POLL_MS,
   });
 }
 

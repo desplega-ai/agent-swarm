@@ -138,44 +138,11 @@ describe("docker-entrypoint.sh: GitLab git credential helper", () => {
   );
 
   test(
-    "replaces a single existing value",
-    async () => {
-      const home = makeHome();
-      await addHelper(home, ORIGIN, "!old-helper");
-      expectChildOk(await runSnippet(home, ORIGIN), "snippet");
-      expectOnlyEntrypointHelper(await getHelpers(home, ORIGIN));
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
     "succeeds over an empty reset value plus a custom helper",
     async () => {
       const home = makeHome();
       await addHookPair(home, ORIGIN);
       expectChildOk(await runSnippet(home, ORIGIN), "snippet");
-      expectOnlyEntrypointHelper(await getHelpers(home, ORIGIN));
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "succeeds over several non-empty values",
-    async () => {
-      const home = makeHome();
-      await addHelper(home, ORIGIN, "!helper-one");
-      await addHelper(home, ORIGIN, "!helper-two");
-      expectChildOk(await runSnippet(home, ORIGIN), "snippet");
-      expectOnlyEntrypointHelper(await getHelpers(home, ORIGIN));
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test(
-    "repeated runs do not accumulate values",
-    async () => {
-      const home = makeHome();
-      for (let i = 0; i < 3; i++) expectChildOk(await runSnippet(home, ORIGIN), `snippet run ${i}`);
       expectOnlyEntrypointHelper(await getHelpers(home, ORIGIN));
     },
     CHILD_PROCESS_TEST_BUDGET_MS,

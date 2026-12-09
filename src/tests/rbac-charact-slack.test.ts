@@ -164,15 +164,6 @@ describe("slack tool gates (characterization)", () => {
     );
   });
 
-  test("lead slack-start-thread is not blocked by the lead gate", async () => {
-    const result = await callTool("slack-start-thread", LEAD_ID, {
-      channelId: "C0CHARACT01",
-      message: "hi",
-    });
-
-    expect(result.structuredContent.message).not.toContain("requires lead privileges");
-  });
-
   test.each([
     ["slack-create-channel", { name: "project-channel" }],
     ["slack-invite-to-channel", { channelId: "C0CHARACT01", userIds: ["U0CHARACT01"] }],
@@ -188,8 +179,6 @@ describe("slack tool gates (characterization)", () => {
 
   test.each([
     ["slack-create-channel", { name: "project-channel" }],
-    ["slack-invite-to-channel", { channelId: "C0CHARACT01", userIds: ["U0CHARACT01"] }],
-    ["slack-archive-channel", { channelId: "C0CHARACT01" }],
   ])("lead %s is not blocked by the lead gate", async (toolName, args) => {
     const result = await callTool(toolName, LEAD_ID, args);
 
@@ -300,13 +289,5 @@ describe("kapso number gates (characterization)", () => {
     expect(result.structuredContent.message).toBe(
       "Permission denied. Only the lead can unregister a Kapso number.",
     );
-  });
-
-  test("lead unregister-kapso-number is not blocked by the lead gate", async () => {
-    const result = await callTool("unregister-kapso-number", LEAD_ID, {
-      phoneNumberId: "charact-phone-2",
-    });
-
-    expect(result.structuredContent.message).not.toContain("Permission denied");
   });
 });

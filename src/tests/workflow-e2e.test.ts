@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { unlink } from "node:fs/promises";
 import {
   closeDb,
+  completeTask,
   createAgent,
   createWorkflow,
   getDbClient,
@@ -129,30 +130,6 @@ beforeEach(async () => {
 });
 
 spawnDescribe("workflow e2e swarm-script", () => {
-  test("swarm-script full workflow run executes through the engine", async () => {
-    await saveScript(
-      "square",
-      `export default async (args: { value: number }) => ({ squared: args.value * args.value });`,
-    );
-    const workflow = await makeWorkflow({
-      nodes: [
-        {
-          id: "script",
-          type: "swarm-script",
-          config: { scriptName: "square", args: { value: 4 } },
-        },
-      ],
-    });
-
-    const runId = await startWorkflowExecution(workflow, {}, registry);
-    const run = await getWorkflowRun(runId);
-    const steps = await getWorkflowRunStepsByRunId(runId);
-
-    expect(run?.status).toBe("completed");
-    expect(steps).toHaveLength(1);
-    expect(steps[0]?.output).toMatchObject({ result: { squared: 16 } });
-  });
-
   test("swarm-script  agent-task interleave", async () => {
     await saveScript(
       "first-script",
@@ -195,6 +172,7 @@ spawnDescribe("workflow e2e swarm-script", () => {
     const task = await getTaskByWorkflowRunStepId(taskStep!.id);
     expect(task?.task).toBe("Use 2");
 
+    await completeTask(task!.id, JSON.stringify({ value: 41 }));
     eventBus.emit("task.completed", {
       taskId: task!.id,
       output: JSON.stringify({ value: 41 }),

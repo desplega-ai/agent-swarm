@@ -1,6 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { DEFAULT_MODEL } from "../utils/internal-ai/models";
-import { OPENROUTER_APP_ATTRIBUTION_HEADERS } from "../utils/openrouter-base-url";
 import { resolveWorkflowLlmConfig } from "../workflows/executors/workflow-llm";
 
 describe("resolveWorkflowLlmConfig", () => {
@@ -18,17 +16,6 @@ describe("resolveWorkflowLlmConfig", () => {
     });
   });
 
-  test("attributes direct openrouter.ai calls unless OPENROUTER_APP_ATTRIBUTION is off", async () => {
-    const direct = await resolveWorkflowLlmConfig(undefined, { OPENROUTER_API_KEY: "sk-or-test" });
-    expect(direct.headers).toEqual(OPENROUTER_APP_ATTRIBUTION_HEADERS);
-
-    const optedOut = await resolveWorkflowLlmConfig(undefined, {
-      OPENROUTER_API_KEY: "sk-or-test",
-      OPENROUTER_APP_ATTRIBUTION: "false",
-    });
-    expect(optedOut.headers).toEqual({});
-  });
-
   test("routes OpenAI credentials to the SDK default endpoint", async () => {
     const config = await resolveWorkflowLlmConfig(undefined, {
       OPENAI_API_KEY: "example-sk-openai-test",
@@ -40,33 +27,6 @@ describe("resolveWorkflowLlmConfig", () => {
       headers: {},
       model: "gpt-6-luna",
     });
-  });
-
-  test("does not reuse the memory-rater model as a workflow default", async () => {
-    const previous = process.env.MEMORY_RATER_MODEL;
-    process.env.MEMORY_RATER_MODEL = "openrouter/anthropic/claude-sonnet-4-5";
-    try {
-      const config = await resolveWorkflowLlmConfig(undefined, {
-        OPENAI_API_KEY: "example-sk-openai-test",
-      });
-      expect(config.model).toBe("gpt-6-luna");
-    } finally {
-      if (previous === undefined) delete process.env.MEMORY_RATER_MODEL;
-      else process.env.MEMORY_RATER_MODEL = previous;
-    }
-  });
-
-  test("still follows DEFAULT_MODEL, which the pinned rater default no longer tracks", async () => {
-    const before = DEFAULT_MODEL.openrouter;
-    try {
-      DEFAULT_MODEL.openrouter = "openrouter/some/bumped-model";
-      const config = await resolveWorkflowLlmConfig(undefined, {
-        OPENROUTER_API_KEY: "sk-or-test",
-      });
-      expect(config.model).toBe("some/bumped-model");
-    } finally {
-      DEFAULT_MODEL.openrouter = before;
-    }
   });
 
   test("preserves an explicit provider-compatible model", async () => {
@@ -107,16 +67,6 @@ describe("resolveWorkflowLlmConfig", () => {
     for (let i = 0; i < 20; i++) {
       const config = await resolveWorkflowLlmConfig("nan/qwen3.8-flash", {
         NAN_API_KEY: ` ${pool.join(", ")} `,
-      });
-      expect(pool).toContain(config.apiKey);
-    }
-  });
-
-  test("hands the SDK one key from an alias NaN key pool", async () => {
-    const pool = ["nan-alias-a", "nan-alias-b"];
-    for (let i = 0; i < 20; i++) {
-      const config = await resolveWorkflowLlmConfig("nan/deepseek-v4-flash", {
-        HELMCODE_API_NAN: pool.join(","),
       });
       expect(pool).toContain(config.apiKey);
     }

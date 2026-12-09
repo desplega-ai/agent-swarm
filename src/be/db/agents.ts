@@ -14,6 +14,7 @@ import type {
 } from "../../types";
 import { AgentAvatarSchema, AgentSlackIconSchema } from "../../types";
 import { isEnvFlagEnabled } from "../../utils/env-flag";
+import { AGENT_TOUCH_MIN_INTERVAL_MS } from "../api-drain";
 import { memoizedRead } from "../request-memo";
 import { getStorage } from "../storage";
 
@@ -189,6 +190,9 @@ export async function createAgent(
       maxTasks,
       provider: agent.provider ?? null,
       harnessProvider: agent.harnessProvider ?? null,
+      description: agent.description ?? null,
+      role: agent.role ?? null,
+      capabilities: JSON.stringify(agent.capabilities ?? []),
     });
   });
   if (!row) throw new Error("Failed to create agent");
@@ -217,6 +221,12 @@ export async function createAgent(
     });
   } catch {}
   return importChanged ? ((await getAgentById(id)) ?? rowToAgent(row)) : rowToAgent(row);
+}
+
+/** Names of the agents among `ids`, in one narrow read; unknown ids are absent. */
+export async function getAgentNamesByIds(ids: readonly string[]): Promise<Map<string, string>> {
+  const rows = await agentsRepo().listAgentNamesByIds([...new Set(ids)]);
+  return new Map(rows.map((row) => [row.id, row.name]));
 }
 
 export async function getAgentById(id: string): Promise<Agent | null> {
@@ -459,7 +469,8 @@ export async function incrementEmptyPollCount(agentId: string): Promise<number> 
  * Called when a task is assigned or agent re-registers.
  */
 export async function resetEmptyPollCount(agentId: string): Promise<void> {
-  await agentsRepo().resetEmptyPollCount(agentId);
+  const touchedSince = new Date(Date.now() - AGENT_TOUCH_MIN_INTERVAL_MS).toISOString();
+  await agentsRepo().resetEmptyPollCount(agentId, touchedSince);
 }
 
 /**

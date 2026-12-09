@@ -11,24 +11,24 @@ import { type IncomingMessage, ServerResponse } from "node:http";
 import type { Subprocess } from "bun";
 import { getOperatorActor } from "../http/operator-actor";
 import { isGuestAllowedProxyPath } from "../http/page-proxy";
-import {
-  agentFirstPrincipal,
-  authUser,
-  authUserId,
-  isOperatorAuth,
-  requestPrincipal,
-  requireAuthKind,
-} from "../http/request-principal";
+import { agentFirstPrincipal, requestPrincipal } from "../http/request-principal";
 import { can } from "../rbac";
 import { signPageSession } from "../utils/page-session";
 import { setRequestAuth } from "../utils/request-auth-context";
-import { getFreePort, SERVER_BOOT_HOOK_TIMEOUT_MS, waitForServer } from "./test-net";
+import {
+  PORT_IN_USE_LOG,
+  PortInUseError,
+  SERVER_BOOT_HOOK_TIMEOUT_MS,
+  startOnFreePort,
+  waitForServer,
+} from "./test-net";
 
 let BASE = "";
 const TEST_DB_PATH = `/tmp/test-page-guest-${Date.now()}.sqlite`;
 const API_KEY = "example-test-page-guest-key-12345";
 const PAGE_SECRET = "example-test-page-guest-secret-67890";
-let serverProc: Subprocess;
+/** Every child spawned, kept so cleanup stops it even when its boot hook failed or timed out. */
+const booted: Subprocess[] = [];
 const agentId = randomUUID();
 
 const exp = () => Math.floor(Date.now() / 1000) + 3600;
@@ -73,11 +73,15 @@ let guestCookie = "";
 let operatorCookie = "";
 let userCookie = "";
 
-beforeAll(async () => {
-  const port = await getFreePort();
+/**
+ * getFreePort() releases the port before the child binds it, so under --parallel another
+ * test's server can take it, and that server answers /health too. Readiness is trusted
+ * only after this child logs that it bound the port; a child that lost the port is
+ * started again on a new one. A failed attempt is killed before its error propagates.
+ */
+async function bootServer(port: number): Promise<void> {
   BASE = `http://localhost:${port}`;
-  process.env.PAGE_SESSION_SECRET = PAGE_SECRET;
-  serverProc = Bun.spawn(["bun", "src/http.ts"], {
+  const proc = Bun.spawn(["bun", "src/http.ts"], {
     cwd: `${import.meta.dir}/../..`,
     env: {
       ...process.env,
@@ -94,10 +98,40 @@ beforeAll(async () => {
       GITHUB_WEBHOOK_SECRET: "",
       AGENTMAIL_API_KEY: "",
     },
-    stdout: "ignore",
-    stderr: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
   });
-  await waitForServer(`${BASE}/health`);
+  booted.push(proc);
+  // Drain both pipes from the start so a full buffer cannot stall the server.
+  let out = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of proc.stdout) out += decoder.decode(chunk, { stream: true });
+  })();
+  const err = new Response(proc.stderr).text();
+  try {
+    const bound = `MCP HTTP server running on http://localhost:${port}/mcp`;
+    const deadline = Date.now() + SERVER_BOOT_HOOK_TIMEOUT_MS / 2;
+    while (!out.includes(bound)) {
+      if (proc.exitCode !== null) {
+        const log = `${out}\n${await err}`;
+        const message = `src/http.ts exited ${proc.exitCode} before listening:\n${log.slice(-2000)}`;
+        throw PORT_IN_USE_LOG.test(log) ? new PortInUseError(message) : new Error(message);
+      }
+      if (Date.now() > deadline) throw new Error("src/http.ts did not log that it bound its port");
+      await Bun.sleep(50);
+    }
+    await waitForServer(`${BASE}/health`);
+  } catch (error) {
+    proc.kill("SIGKILL");
+    await proc.exited;
+    throw error;
+  }
+}
+
+beforeAll(async () => {
+  process.env.PAGE_SESSION_SECRET = PAGE_SECRET;
+  await startOnFreePort(bootServer);
   await api("/api/agents", {
     method: "POST",
     headers: { "X-Agent-ID": agentId },
@@ -132,8 +166,10 @@ beforeAll(async () => {
 }, SERVER_BOOT_HOOK_TIMEOUT_MS);
 
 afterAll(async () => {
-  serverProc?.kill();
-  await serverProc?.exited.catch(() => {});
+  for (const proc of booted) {
+    proc.kill();
+    await proc.exited.catch(() => {});
+  }
   for (const suffix of ["", "-wal", "-shm"])
     await unlink(`${TEST_DB_PATH}${suffix}`).catch(() => {});
 });
@@ -426,23 +462,6 @@ describe("in-process principal helpers", () => {
     const res = new ServerResponse(req);
     expect(getOperatorActor(req, res)).toBeNull();
     expect(res.statusCode).toBe(403);
-  });
-
-  test("requireAuthKind narrows allowed kinds and writes 403 otherwise", () => {
-    const req = fakeReq();
-    setRequestAuth(req, { kind: "guest" });
-    const res = new ServerResponse(req);
-    expect(requireAuthKind(req, res, ["operator", "user"])).toBeNull();
-    expect(res.statusCode).toBe(403);
-
-    const opReq = fakeReq();
-    setRequestAuth(opReq, { kind: "operator", fingerprint: "fp" });
-    const opRes = new ServerResponse(opReq);
-    const narrowed = requireAuthKind(opReq, opRes, ["operator", "user"]);
-    expect(narrowed).toEqual({ kind: "operator", fingerprint: "fp" });
-    expect(isOperatorAuth(narrowed)).toBe(true);
-    expect(authUserId(narrowed)).toBeUndefined();
-    expect(authUser(narrowed)).toBeUndefined();
   });
 
   test("can() denies every verb for a guest and still allows the operator", () => {

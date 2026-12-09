@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useScriptRun } from "@/api/hooks/use-script-runs";
 import { useScripts } from "@/api/hooks/use-scripts";
+import { useWorkflowRunSlim } from "@/api/hooks/use-workflows";
 import type { ScriptRunJournalEntry } from "@/api/types";
 import {
   mapStepsToBlocks,
@@ -17,7 +18,10 @@ import { WaterfallView } from "@/components/script-runs/waterfall-view";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { AgentLink } from "@/components/shared/agent-link";
 import { DetailHeader } from "@/components/shared/detail-header";
-import { ScriptRunKindBadge } from "@/components/shared/script-run-kind-badge";
+import {
+  ScriptRunKindBadge,
+  scriptRunOriginLabel,
+} from "@/components/shared/script-run-kind-badge";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -85,6 +89,10 @@ export default function ScriptRunDetailPage() {
   const { copy } = useCopyToClipboard();
   const run = data?.run;
   const journal = useMemo(() => data?.journal ?? [], [data]);
+  // A workflow step's row links to its stored step row (`?step=`): node ids repeat across a
+  // retried foreach item's attempts. The node id only labels the link.
+  const { data: workflowRun } = useWorkflowRunSlim(run?.workflowRunId ?? "");
+  const stepNodeId = workflowRun?.steps.find((s) => s.id === run?.sourceStepId)?.nodeId;
 
   // Run → Script backlink: runs reference scripts by name (no FK), so resolve
   // the saved script's id from the catalog (scratch included — inline runs
@@ -166,6 +174,15 @@ export default function ScriptRunDetailPage() {
         {run.objectId}.{run.objectMethod ?? "?"}()
       </Link>
     ) : null;
+  // A workflow swarm-script step's row: its args and output live on that step.
+  const stepLink = run.workflowRunId ? (
+    <Link
+      to={`/workflow-runs/${run.workflowRunId}${run.sourceStepId ? `?step=${encodeURIComponent(run.sourceStepId)}` : ""}`}
+      className="font-mono text-sm text-foreground underline-offset-2 transition-colors hover:underline"
+    >
+      {stepNodeId ?? run.workflowRunId}
+    </Link>
+  ) : null;
   const stepsLabel =
     journal.length > 0
       ? `${journal.length} steps · ${counts.scripts} script${counts.scripts === 1 ? "" : "s"} · ${counts.llm} llm · ${counts.tasks} task${counts.tasks === 1 ? "" : "s"}`
@@ -191,7 +208,12 @@ export default function ScriptRunDetailPage() {
           </>
         }
         badges={[
-          <ScriptRunKindBadge key="kind" kind={run.kind} object={!!run.objectId} />,
+          <ScriptRunKindBadge
+            key="kind"
+            kind={run.kind}
+            object={!!run.objectId}
+            step={!!run.workflowRunId}
+          />,
           <Badge key="started" variant="outline" size="tag" className="font-mono">
             {formatSmartTime(run.startedAt)}
           </Badge>,
@@ -235,6 +257,7 @@ export default function ScriptRunDetailPage() {
           { label: "Agent", value: <AgentLink agentId={run.agentId} />, summary: undefined },
           ...(scriptLink ? [{ label: "Script", value: scriptLink }] : []),
           ...(objectLink ? [{ label: "Object", value: objectLink }] : []),
+          ...(stepLink ? [{ label: "Workflow step", value: stepLink }] : []),
           {
             label: "Started",
             value: <span className="font-mono text-xs">{formatSmartTime(run.startedAt)}</span>,
@@ -263,7 +286,11 @@ export default function ScriptRunDetailPage() {
             value: <span className="text-xs">{stepsLabel}</span>,
             summary: `${journal.length} steps`,
           },
-          { label: "Run ID", value: <RunIdValue id={run.id} />, summary: run.kind },
+          {
+            label: "Run ID",
+            value: <RunIdValue id={run.id} />,
+            summary: scriptRunOriginLabel(run),
+          },
         ]}
       />
 

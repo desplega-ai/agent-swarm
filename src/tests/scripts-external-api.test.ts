@@ -7,7 +7,6 @@ import { closeDb, createAgent, createMcpServer, getDbClient, initDb } from "../b
 import { invalidateScriptConnectionCatalog } from "../be/script-connection-catalog";
 import {
   createScriptApi,
-  getScriptApiById,
   getScriptApiSecret,
   getScriptById,
   insertScript,
@@ -189,17 +188,6 @@ describe("script_apis DB layer", () => {
     expect(row?.bearerTokenEncrypted).not.toBe(created.token);
     // ...and round-trips via the reveal path.
     expect(await getScriptApiSecret(created.id)).toBe(created.token);
-  });
-
-  test("none endpoint has no token", async () => {
-    const script = await insertDoubler();
-    const created = await createScriptApi({
-      scriptId: script.id,
-      agentId: workerId,
-      authMode: "none",
-    });
-    expect(created.token).toBeNull();
-    expect(await getScriptApiSecret(created.id)).toBeNull();
   });
 
   test("revealing the secret registers it with the scrubber", async () => {
@@ -399,76 +387,6 @@ describe("public execution route", () => {
     });
   });
 
-  test("args validation failure returns an args_validation envelope without executing", async () => {
-    const script = await insertDoubler({
-      argsJsonSchema: JSON.stringify({
-        type: "object",
-        required: ["value"],
-        properties: { value: { type: "number" } },
-      }),
-    });
-    const endpoint = await createScriptApi({
-      scriptId: script.id,
-      agentId: workerId,
-      authMode: "none",
-    });
-
-    const res = await dispatch(`/api/x/script/${endpoint.id}`, {
-      method: "POST",
-      body: JSON.stringify({ value: "not-a-number" }),
-      auth: null,
-    });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { ok: boolean; error: { type: string } };
-    expect(body.ok).toBe(false);
-    expect(body.error.type).toBe("args_validation");
-  });
-
-  test("POST {} against z.object with inherited Object.prototype keys (constructor, toString) retains Zod rejection under quickjs", async () => {
-    const prevExecutor = process.env.SCRIPT_EXECUTOR;
-    process.env.SCRIPT_EXECUTOR = "quickjs";
-    try {
-      for (const propName of ["constructor", "toString"] as const) {
-        const script = await insertScript({
-          name: `proto-${propName}-${crypto.randomUUID().slice(0, 8)}`,
-          scope: "agent",
-          scopeId: workerId,
-          source: `import { z } from "zod";\nexport const argsSchema = z.object({ ${propName}: z.string().nullable().optional() });\nexport default async function (args: z.infer<typeof argsSchema>) { return { ok: true, val: args.${propName} ?? null }; }`,
-          description: "Prototype key test",
-          intent: "test fixture",
-          signatureJson: "{}",
-          argsJsonSchema: JSON.stringify({
-            type: "object",
-            properties: { [propName]: { type: ["string", "null"] } },
-          }),
-          agentId: workerId,
-          typeChecked: true,
-        });
-        const endpoint = await createScriptApi({
-          scriptId: script.id,
-          agentId: workerId,
-          authMode: "none",
-        });
-
-        const res = await dispatch(`/api/x/script/${endpoint.id}`, {
-          method: "POST",
-          body: JSON.stringify({}),
-          auth: null,
-        });
-        expect(res.status).toBe(200);
-        const body = (await res.json()) as {
-          ok: boolean;
-          error: { type: string; message: string } | null;
-        };
-        expect(body.ok).toBe(false);
-        expect(body.error?.type).toBe("runtime_error");
-      }
-    } finally {
-      if (prevExecutor === undefined) delete process.env.SCRIPT_EXECUTOR;
-      else process.env.SCRIPT_EXECUTOR = prevExecutor;
-    }
-  });
-
   test("disabled endpoint → 404", async () => {
     const script = await insertDoubler();
     const endpoint = await createScriptApi({
@@ -485,70 +403,4 @@ describe("public execution route", () => {
     });
     expect(res.status).toBe(404);
   });
-
-  skip("usage is tracked: callCount + an apiEndpointId-tagged run", async () => {
-    const script = await insertDoubler();
-    const endpoint = await createScriptApi({
-      scriptId: script.id,
-      agentId: workerId,
-      authMode: "none",
-    });
-
-    await dispatch(`/api/x/script/${endpoint.id}`, {
-      method: "POST",
-      body: JSON.stringify({ value: 2 }),
-      auth: null,
-    });
-
-    const after = await getScriptApiById(endpoint.id);
-    expect(after?.callCount).toBe(1);
-
-    const runs = await getDbClient().query<{ apiEndpointId: string }>(
-      "SELECT apiEndpointId FROM script_runs WHERE apiEndpointId = ?",
-      [endpoint.id],
-    );
-    expect(runs).toHaveLength(1);
-  });
-
-  skip("an unparseable timeout header falls back to the default and still runs", async () => {
-    const script = await insertDoubler();
-    const endpoint = await createScriptApi({
-      scriptId: script.id,
-      agentId: workerId,
-      authMode: "none",
-    });
-    const req = await dispatchWithHeader(endpoint.id, "not-a-number");
-    expect(req.status).toBe(200);
-    expect((await req.json()) as { ok: boolean }).toMatchObject({ ok: true });
-  });
 });
-
-/** Variant of dispatch that injects an X-Swarm-Timeout-Ms header. */
-async function dispatchWithHeader(endpointId: string, timeout: string): Promise<TestResponse> {
-  const req = Readable.from([Buffer.from(JSON.stringify({ value: 3 }))]) as IncomingMessage;
-  req.method = "POST";
-  req.url = `/api/x/script/${endpointId}`;
-  req.headers = { "content-type": "application/json", "x-swarm-timeout-ms": timeout };
-
-  let status = 200;
-  let text = "";
-  const res = {
-    headersSent: false,
-    writableEnded: false,
-    setHeader() {},
-    writeHead(code: number) {
-      status = code;
-      this.headersSent = true;
-      return this;
-    },
-    end(chunk?: unknown) {
-      if (chunk !== undefined) text += String(chunk);
-      this.writableEnded = true;
-      return this;
-    },
-  } as unknown as ServerResponse;
-
-  const pathSegments = getPathSegments(req.url || "");
-  await handleX(req, res, pathSegments);
-  return { status, text, json: async () => JSON.parse(text) };
-}

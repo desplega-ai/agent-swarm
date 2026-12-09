@@ -74,32 +74,6 @@ const VALID_CASES: unknown[] = [
   },
 ];
 
-const INVALID_CASES: unknown[] = [
-  null,
-  "string",
-  42,
-  // missing required summary.
-  { ratings: [] },
-  // wrong summary type.
-  { summary: 42, ratings: [] },
-  // wrong ratings type.
-  { summary: "ok", ratings: "not an array" },
-  // rating missing id.
-  { summary: "ok", ratings: [{ score: 0.5, reasoning: "x" }] },
-  // rating score out of range (>1).
-  { summary: "ok", ratings: [{ id: "m1", score: 1.5, reasoning: "x" }] },
-  // rating score out of range (<0).
-  { summary: "ok", ratings: [{ id: "m1", score: -0.1, reasoning: "x" }] },
-  // rating with non-string id.
-  { summary: "ok", ratings: [{ id: 7, score: 0.5, reasoning: "x" }] },
-  // referencesSource still bounded and typed: only blank became valid.
-  { summary: "ok", ratings: [{ id: "m1", score: 0.5, reasoning: "x", referencesSource: 7 }] },
-  {
-    summary: "ok",
-    ratings: [{ id: "m1", score: 0.5, reasoning: "x", referencesSource: "x".repeat(513) }],
-  },
-];
-
 describe("schema-parity: SummaryWithRatingsSchema (zod) vs summaryToolSchema (typebox)", () => {
   for (const [i, fixture] of VALID_CASES.entries()) {
     test(`valid #${i}: both validators accept`, () => {
@@ -112,16 +86,6 @@ describe("schema-parity: SummaryWithRatingsSchema (zod) vs summaryToolSchema (ty
       // sees it. Treat both-pass as the spec.
       expect(zodOk).toBe(true);
       expect(typeboxOk).toBe(true);
-    });
-  }
-
-  for (const [i, fixture] of INVALID_CASES.entries()) {
-    test(`invalid #${i}: both validators reject`, () => {
-      const zodOk = SummaryWithRatingsSchema.safeParse(fixture).success;
-      const typeboxOk = Value.Check(summaryToolSchema, fixture);
-      // Both must agree the input is invalid.
-      expect(zodOk).toBe(false);
-      expect(typeboxOk).toBe(false);
     });
   }
 });

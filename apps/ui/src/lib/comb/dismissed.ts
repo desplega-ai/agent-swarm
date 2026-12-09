@@ -14,7 +14,7 @@ import type { DraftStorage } from "./drafts";
 import type { Drive } from "./recent";
 
 /** Ids the list keeps. The oldest drop first, so a full list never blocks a dismiss. */
-export const DISMISSED_MAX = 2000;
+const DISMISSED_MAX = 2000;
 
 /** The list's key: one per swarm (`apiUrl`), connected agent-fs user, and drive. */
 export function dismissedStorageKey(apiUrl: string, userId: string, drive: Drive): string {

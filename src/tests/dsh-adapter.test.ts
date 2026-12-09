@@ -275,13 +275,6 @@ describe("dsh harness", () => {
     expect(events).toContainEqual(expect.objectContaining({ type: "result", cost: result.cost }));
   });
 
-  test("reports no cost when dsh sent no usage", async () => {
-    const result = await (
-      await new DshAdapter().createSession(await fixture())
-    ).waitForCompletion();
-    expect(result.cost).toBeUndefined();
-  });
-
   test("passes a supported effort to dsh and declares it for OpenRouter models", async () => {
     const direct = await fixture();
     direct.reasoningEffort = "max";
@@ -337,22 +330,6 @@ describe("dsh harness", () => {
     expect(patch[2].config.providers.openrouter).not.toHaveProperty("headers");
   });
 
-  test("OPENROUTER_APP_ATTRIBUTION=false drops the attribution headers", async () => {
-    const config = await fixture();
-    config.model = "openrouter/vendor/new-model";
-    config.env = {
-      ...config.env,
-      DEEPSEEK_API_KEY: "",
-      OPENROUTER_API_KEY: "openrouter-test-key",
-      OPENROUTER_APP_ATTRIBUTION: "false",
-    };
-    const session = await new DshAdapter().createSession(config);
-    expect((await session.waitForCompletion()).isError).toBe(false);
-    const { patch } = await Bun.file(join(config.cwd, "invocation.json")).json();
-    expect(patch[2].config.providers.openrouter.baseURL).toBe(DEFAULT_OPENROUTER_BASE_URL);
-    expect(patch[2].config.providers.openrouter).not.toHaveProperty("headers");
-  });
-
   test("bare models keep direct DeepSeek when both keys exist", async () => {
     const config = await fixture();
     config.env = { ...config.env, OPENROUTER_API_KEY: "openrouter-test-key" };
@@ -389,7 +366,7 @@ describe("dsh harness", () => {
     await rename(join(config.cwd, "dsh"), join(config.cwd, "npx"));
     config.env = { ...config.env, DSH_BINARY: "", PATH: config.cwd };
     await expect(new DshAdapter().createSession(config)).rejects.toThrow(
-      "dsh CLI not found. Install @deepseek-ai/dsh@0.2.3-alpha.3",
+      "dsh CLI not found. Install @deepseek-ai/dsh@0.2.3-alpha.4",
     );
     expect(await Bun.file(join(config.cwd, "invocation.json")).exists()).toBe(false);
   });

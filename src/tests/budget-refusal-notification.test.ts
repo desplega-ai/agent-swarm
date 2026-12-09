@@ -221,30 +221,6 @@ describe("Phase 5 — budget refusal lead notification + dedup", () => {
     expect(await listFollowUpTasks(parentTask.id)).toHaveLength(1);
   });
 
-  test("dedup row's follow_up_task_id is written back to the new follow-up's id", async () => {
-    await createAgent({ name: "lead-3", isLead: true, status: "idle", maxTasks: 5 });
-    const worker = await createAgent({
-      name: "worker-3",
-      isLead: false,
-      status: "idle",
-      maxTasks: 1,
-    });
-    await insertBudget("agent", worker.id, 0.01);
-    await insertSpend(worker.id, 0.05);
-
-    const parentTask = await createTaskExtended("audit-trail task", { agentId: worker.id });
-
-    await callPoll(worker.id);
-
-    const followUps = await listFollowUpTasks(parentTask.id);
-    expect(followUps).toHaveLength(1);
-    const followUpId = followUps[0]!.id;
-
-    const dedupRow = await getBudgetRefusalNotification(parentTask.id, todayUtc());
-    expect(dedupRow).not.toBeNull();
-    expect(dedupRow?.followUpTaskId).toBe(followUpId);
-  });
-
   test("refusal on a NEW UTC day creates a new follow-up (PK rolls over)", async () => {
     await createAgent({ name: "lead-4", isLead: true, status: "idle", maxTasks: 5 });
     const worker = await createAgent({

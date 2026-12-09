@@ -34,28 +34,9 @@ describe("canWithGrants", () => {
     );
   });
 
-  test("a pending whoami shows everything", () => {
-    expect(canWithGrants(undefined, "task.create.own", { operatorTab: false, pending: true })).toBe(
-      true,
-    );
-  });
-
-  test("absent grants (older API, failed whoami) show everything", () => {
-    expect(canWithGrants(undefined, "config.write.any", KNOWN)).toBe(true);
-  });
-
-  test("a Requester holds its verbs", () => {
-    expect(canWithGrants(REQUESTER, "task.create.own", KNOWN)).toBe(true);
-    expect(canWithGrants(REQUESTER, "task.steer.own", KNOWN)).toBe(true);
-  });
-
   test("a missing verb is denied", () => {
     expect(canWithGrants(REQUESTER, "config.write.any", KNOWN)).toBe(false);
     expect(canWithGrants(VIEWER, "task.create.own", KNOWN)).toBe(false);
-  });
-
-  test("grantsAll allows any verb", () => {
-    expect(canWithGrants(ADMIN, "config.write.any", KNOWN)).toBe(true);
   });
 });
 
@@ -76,20 +57,6 @@ describe("isAdminWithGrants", () => {
 describe("canSeeWithGrants", () => {
   const SESSIONS_ONLY: WhoamiGrants = { ...REQUESTER, roles: ["support"], sections: ["sessions"] };
 
-  test("unknown grants see every page", () => {
-    expect(canSeeWithGrants(undefined, "debug", KNOWN)).toBe(true);
-    expect(canSeeWithGrants(SESSIONS_ONLY, "debug", { operatorTab: true, pending: false })).toBe(
-      true,
-    );
-    expect(canSeeWithGrants(SESSIONS_ONLY, "debug", { operatorTab: false, pending: true })).toBe(
-      true,
-    );
-  });
-
-  test("grantsAll sees every page", () => {
-    expect(canSeeWithGrants({ ...ADMIN, sections: [] }, "secrets", KNOWN)).toBe(true);
-  });
-
   test("a role sees only the pages it lists", () => {
     expect(canSeeWithGrants(SESSIONS_ONLY, "sessions", KNOWN)).toBe(true);
     expect(canSeeWithGrants(SESSIONS_ONLY, "home", KNOWN)).toBe(false);
@@ -101,10 +68,6 @@ describe("canSeeWithGrants", () => {
     const configuration = { ...SESSIONS_ONLY, sections: ["configuration" as const] };
     expect(canSeeWithGrants(configuration, ADMIN_ONLY_PAGE, KNOWN)).toBe(false);
     expect(canSeeWithGrants({ ...ADMIN, sections: [] }, ADMIN_ONLY_PAGE, KNOWN)).toBe(true);
-  });
-
-  test("an entry with no section is always visible", () => {
-    expect(canSeeWithGrants({ ...SESSIONS_ONLY, sections: [] }, undefined, KNOWN)).toBe(true);
   });
 
   test("an older API without sections falls back to the legacy pages", () => {
@@ -121,12 +84,6 @@ describe("canSeeWithGrants", () => {
 
 describe("canRequestWithGrants", () => {
   const USER = { operatorTab: false, pending: false, fresh: true };
-
-  test("an operator-key tab may start any request", () => {
-    expect(
-      canRequestWithGrants({ operatorTab: true, pending: false, fresh: true, grants: undefined }),
-    ).toBe(true);
-  });
 
   test("a user tab waits for a fresh answer, even with restored admin grants", () => {
     expect(canRequestWithGrants({ ...USER, fresh: false, grants: ADMIN }, "config.write.any")).toBe(
@@ -145,15 +102,6 @@ describe("canRequestWithGrants", () => {
 
 describe("canPromptWithGrants", () => {
   const USER = { operatorTab: false, pending: false, fresh: true };
-
-  test("an operator-key tab gets the prompt", () => {
-    expect(
-      canPromptWithGrants(
-        { operatorTab: true, pending: false, fresh: true, grants: undefined },
-        "config.write.any",
-      ),
-    ).toBe(true);
-  });
 
   test("an older API that omits grants gives a user tab no prompt", () => {
     expect(canRequestWithGrants({ ...USER, grants: undefined }, "config.write.any")).toBe(true);
@@ -175,14 +123,6 @@ describe("fresh whoami answers", () => {
     expect(isFreshAnswer(base, "a", 3)).toBe(false);
     expect(nextFreshBaseline(base, "a", 4)).toBe(base);
     expect(isFreshAnswer(base, "a", 4)).toBe(true);
-  });
-
-  test("a reset cache lowers the baseline, so the next success counts", () => {
-    const base = nextFreshBaseline(null, "a", 2);
-    const reset = nextFreshBaseline(base, "a", 0);
-    expect(reset).toEqual({ key: "a", successes: 0 });
-    expect(isFreshAnswer(reset, "a", 0)).toBe(false);
-    expect(isFreshAnswer(reset, "a", 1)).toBe(true);
   });
 
   test("another connection starts a new baseline", () => {

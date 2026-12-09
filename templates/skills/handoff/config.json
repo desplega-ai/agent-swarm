@@ -1,0 +1,18 @@
+{
+  "category": "skills",
+  "description": "Write one self-contained prompt per topic, so that a new session can continue the work with no extra question. Use when the user asks for a prompt for a new session, to hand off, or to split this session, when the context hook note asks for prompts, or when the user invokes /handoff.",
+  "displayName": "Handoff",
+  "kind": "skill",
+  "name": "handoff",
+  "placeholders": [],
+  "runAllSeedersCandidate": true,
+  "slug": "handoff",
+  "systemDefault": true,
+  "tags": [
+    "handoff",
+    "sessions",
+    "context"
+  ],
+  "title": "Handoff",
+  "version": "1.0.0"
+}

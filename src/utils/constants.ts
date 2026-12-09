@@ -138,7 +138,7 @@ export type AgentFsLinkTarget = "dashboard" | "live";
  * `APP_URL` / `DASHBOARD_URL` is configured (not the hosted fallback) and
  * Comb is not explicitly off (`COMB_ENABLED=false`), else `live`.
  */
-export function readAgentFsLinkTarget(): AgentFsLinkTarget {
+function readAgentFsLinkTarget(): AgentFsLinkTarget {
   const raw = process.env.AGENT_FS_LINK_TARGET?.trim().toLowerCase();
   if (raw === "dashboard" || raw === "live") return raw;
   return getConfiguredAppUrls().length > 0 && !isCombExplicitlyOff() ? "dashboard" : "live";

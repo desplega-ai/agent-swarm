@@ -30,13 +30,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useConfig } from "@/hooks/use-config";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { HARNESS_LABEL } from "@/lib/agent-runtime-models";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { type FailingCheck, failingChecks } from "@/lib/setup-checks";
-import { useCan } from "@/lib/use-can";
+import { useCan, useCanRequest, useIsAdmin } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import {
   WORKER_HARNESSES,
@@ -90,7 +91,6 @@ export function HealthBadge({
     <button
       type="button"
       aria-label={`Swarm health: ${HEALTH_LABEL[health]}${devMode ? ", dev mode" : ""}`}
-      title={compact ? HEALTH_LABEL[health] : undefined}
       className={cn(
         "hit-area flex items-center gap-2 rounded-md px-2 py-1 text-xs",
         "hover:bg-accent transition-colors data-[state=open]:bg-accent",
@@ -121,7 +121,16 @@ export function HealthBadge({
         if (next) sendEvent({ event: "feature.used", properties: { feature: "health_popover" } });
       }}
     >
-      <PopoverTrigger asChild>{badge}</PopoverTrigger>
+      {compact ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <PopoverTrigger asChild>{badge}</PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{HEALTH_LABEL[health]}</TooltipContent>
+        </Tooltip>
+      ) : (
+        <PopoverTrigger asChild>{badge}</PopoverTrigger>
+      )}
       <PopoverContent
         align="end"
         aria-label="Swarm health"
@@ -166,6 +175,10 @@ export function HealthPopoverBody({
   const canSetup = useCan("config.write.any");
   // No link to a page that the caller's role hides.
   const canSeeHref = useCanSeeHref();
+  // Starting a worker needs the operator key or full access. Until a fresh
+  // whoami answers, a role that may have full access sees neither variant.
+  const canStartWorker = useCanRequest();
+  const mayStartWorker = useIsAdmin();
   const newTaskHref = firstTask?.action_url ?? "/tasks?new=true";
   const setupUnfinished =
     canSetup && Boolean(onboarding && !isOnboardingFinished(onboarding.state));
@@ -226,13 +239,15 @@ export function HealthPopoverBody({
         </ul>
       ) : null}
 
-      {needsWorker ? (
+      {needsWorker && canStartWorker ? (
         <StartWorker
           target={target}
           harness={harness}
           onTargetChange={setTarget}
           onHarnessChange={setHarness}
         />
+      ) : needsWorker && !mayStartWorker ? (
+        <p className="text-xs text-muted-foreground">Ask an admin to start a worker.</p>
       ) : registered ? (
         <output className="block space-y-2 rounded-md border p-3">
           <StatusLine tone="success">
@@ -257,7 +272,7 @@ export function HealthPopoverBody({
       <SetupHelp
         health={live.health}
         checks={checks}
-        picks={needsWorker ? { target, harness } : null}
+        picks={needsWorker && canStartWorker ? { target, harness } : null}
       />
     </>
   );

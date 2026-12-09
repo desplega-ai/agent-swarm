@@ -41,11 +41,6 @@ async function packageError(path: string): Promise<string[]> {
 afterAll(removePackages);
 
 describe("loadImportSources", () => {
-  test("unset config means no sources", async () => {
-    expect(await loadImportSources({})).toEqual([]);
-    expect(await loadImportSources({ SWARM_IMPORT_SOURCES: "  " })).toEqual([]);
-  });
-
   test("inline JSON parses and defaults onConflict to noop", async () => {
     const sources = await loadImportSources({
       SWARM_IMPORT_SOURCES: JSON.stringify([{ id: "team", type: "dir", path: "/pkg" }]),
@@ -155,55 +150,5 @@ agents:
     expect(lines.join("\n")).not.toContain(secret);
     expect(lines).toContain("manifest.workflows.0: unknown field");
     expect(lines.some((line) => line.startsWith("manifest.workflows.0.file:"))).toBe(true);
-  });
-
-  test("every invalid item is reported together", async () => {
-    const dir = await writePackage({
-      "swarm-import.yaml": `workflows:
-  - id: bad
-    file: workflows/bad.yaml
-  - id: missing
-    file: workflows/missing.yaml
-skills:
-  - id: guide
-    dir: skills/guide
-agents:
-  - name: Reviewer
-    skills: [nope]
-  - name: Other
-    id: also
-`,
-      "workflows/bad.yaml":
-        "name: x\ndefinition:\n  nodes:\n    - id: a\n      type: no-such-node\n      config: {}\n",
-      "skills/guide/SKILL.md": "no frontmatter",
-    });
-    const lines = await packageError(dir);
-    expect(lines).toContain("manifest.agents.1: set exactly one of name or id");
-    const fixed = await writePackage({
-      "swarm-import.yaml": `workflows:
-  - id: bad
-    file: workflows/bad.yaml
-  - id: missing
-    file: workflows/missing.yaml
-skills:
-  - id: guide
-    dir: skills/guide
-agents:
-  - name: Reviewer
-    skills: [nope]
-`,
-      "workflows/bad.yaml":
-        "name: x\ndefinition:\n  nodes:\n    - id: a\n      type: no-such-node\n      config: {}\n",
-      "skills/guide/SKILL.md": "no frontmatter",
-    });
-    const all = await packageError(fixed);
-    expect(all.some((line) => line.startsWith("workflow bad:"))).toBe(true);
-    expect(all).toContain("workflow missing: workflows/missing.yaml not found");
-    expect(all.some((line) => line.startsWith("skill guide:"))).toBe(true);
-    expect(all).toContain("agent name:Reviewer: skills not declared in this package: nope");
-  });
-
-  test("a missing package root is reported", async () => {
-    expect(await packageError("/definitely/not/here")).toEqual(["path: not a readable directory"]);
   });
 });

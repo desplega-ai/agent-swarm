@@ -165,7 +165,8 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `priority` | number | No | Priority 0-100 (default: 50) |
 | `tags` | array | No | Tags for filtering |
 | `taskType` | string | No | Task type classification |
-| `dependsOn` | array | No | Task IDs this depends on |
+| `dependsOn` | array | No | Task IDs this depends on (max 100 unique IDs) |
+| `onDependencyFailed` | string | No | Policy when a dependency fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves it open so reopening and completing the failed dependency can unblock it |
 | `requiredCapabilities` | array | No | Capabilities required for task routing |
 | `leadOnly` | boolean | No | Structured authorization constraint for privileged work. Only Lead agents may be assigned, offered, or claim the task; the platform never infers this from task text. |
 | `parentTaskId` | uuid | No | Parent task for session continuity |
@@ -183,10 +184,22 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `slackUserId` | string | No | Slack user ID of the original requester (auto-inherited if omitted) |
 | `overrideSlackContext` | boolean | No | Set with both channel and thread fields for an intentional audited cross-channel handoff. Without it, routes conflicting with the parent or Slack context key are rejected. |
 | `requestedByUserId` | uuid | No | ID of the human user who originally requested this task chain. Auto-inherited from the caller's current task so attribution flows through multi-hop delegation (lead → worker → child tasks). Only lead agents can name a user other than the requester of their current task. |
-| `followUpConfig` | object | No | Control the lead follow-up created when this task finishes. Use `disabled: true` to suppress it, or `onCompleted` / `onFailed` to inject outcome-specific instructions for long-running flows. |
+| `followUpConfig` | object | No | Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only in a conversation (Slack, email, chat, dashboard session), on a schedule, or when `onCompleted` is set, so set `onCompleted` whenever a next step depends on the result. `onFailed` adds failure instructions; `disabled: true` suppresses every follow-up. |
 | `outputSchema` | object | No | JSON Schema the assignee's final output must satisfy. `store-progress` rejects a completion that doesn't match. Supported keywords: `type`, `required`, `properties`, `enum`, `const`, `items`; every nested schema under `properties`/`items` must itself be a plain object, or `send-task` rejects it at ingress. |
 
 Slack metadata and `requestedByUserId` are auto-inherited from the creator's current task via the `X-Source-Task-Id` header. Slack channel/thread fields inherit as one route: explicit values that conflict with the parent or Slack context key are rejected unless both fields are provided with `overrideSlackContext: true` for an intentional audited handoff.
+
+### create-task-plan
+
+Create 1-50 dependent tasks atomically in one transaction. Either every task is created or none is. The same operation is available over HTTP as `POST /api/tasks/batch`.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `tasks` | array | Yes | Ordered list of task specs forming a DAG (1-50). Each item takes the `send-task` fields, plus an optional symbolic `key` (unique within the plan) that siblings reference with `dependsOn: [{ key }]`. `dependsOn` also accepts existing task UUIDs. Omit `agentId` on an item to place it in the unassigned pool |
+| `idempotencyKey` | string | No | Plan-level idempotency key (1-255 visible ASCII chars). Re-submitting the same key with the same payload returns the created tasks without duplicates; a different payload fails with a conflict error |
+| `parentTaskId` | uuid | No | Default `parentTaskId` for items that omit one. Falls back to the calling task |
+
+Unknown keys and dependency cycles reject the whole plan. The result maps each plan `key` to its created task ID (`keyMap`).
 
 ### list-model-profiles
 
@@ -231,6 +244,7 @@ Store task progress, or mark a task as completed, failed, or skipped. Use `skipp
 | `persistMemory` | boolean | No | Opt in to task-completion memory persistence for automatic or recurring tasks. Manual tasks persist by default; scheduled, system, heartbeat, monitor, and digest tasks are skipped unless this is `true`. |
 | `chainedTaskId` | uuid | No | With `status: "completed"` only: a live child task you created (`parentTaskId` set to this task) that carries the result forward. No lead follow-up is created for this completion. See [Chained completions](/docs/concepts/task-lifecycle#chained-completions). |
 | `force` | boolean | No | On an already-terminal task, replace only the explicitly supplied `output` and/or `failureReason`. Status, `finishedAt`, completion events, memories, follow-ups, and capacity updates are preserved rather than replayed. |
+| `claimEpoch` | number | No | Claim epoch from task dispatch (or the `X-Task-Claim-Epoch` header). Rejects stale progress or settlement writes from an earlier attempt after the task was reopened. |
 
 Terminal results are first-call-wins. Repeating the same result succeeds as an idempotent no-op; a different result is rejected and reported as discarded unless `force: true` is explicit. Forced corrections still validate `outputSchema` and return `wasForcedOverwrite: true` on success.
 
@@ -452,7 +466,16 @@ Archive a Slack channel. Already-archived channels are a successful no-op, while
 
 ### slack-list-channels
 
-List Slack channels the bot is a member of.
+List channels visible to the bot. Use `name` to find a channel ID by exact name, ignoring case and an optional leading `#`.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `types` | array | Filter by public, private, dm, or mpim. Defaults to all types. |
+| `limit` | integer | Channels to scan per invocation. Defaults to 100, maximum 1000. |
+| `name` | string | Return only the matching channel. |
+| `cursor` | string | Resume from a previous `nextCursor`. |
+
+The result includes `channels` and `nextCursor`. Each channel preserves Slack’s explicit membership value. When Slack omits it, public and private channels report `isMember: false`, and DMs and group DMs omit `isMember`. An empty cursor after a successful listing means the last page was reached. If Slack interrupts pagination, the tool returns the partial result and the cursor for the failed page.
 
 ### slack-upload-file
 
@@ -592,12 +615,17 @@ costs), count right on both engines.
 
 ### task-action
 
-Manage tasks in the pool: create, claim, release, accept, reject, or move to/from backlog.
+Manage tasks in the pool: create, claim, release, accept, reject, move to/from backlog, or reopen a failed task in place.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `action` | string | Yes | `create`, `claim`, `release`, `accept`, `reject`, `to_backlog`, `from_backlog` |
-| `taskId` | uuid | Varies | Required for claim/release/accept/reject |
+| `action` | string | Yes | `create`, `claim`, `release`, `accept`, `reject`, `to_backlog`, `from_backlog`, `reopen`. `reopen` moves a failed non-workflow task back to `pending` or `unassigned`, keeping its ID |
+| `taskId` | uuid | Varies | Required for claim/release/accept/reject/to_backlog/from_backlog/reopen |
+| `reason` | string | No | Optional note for `reject` or `reopen` (recorded in task logs) |
+| `agentId` | string | No | For `reopen`: assign the reopened task to this agent (status becomes `pending`). Mutually exclusive with `unassign` |
+| `unassign` | boolean | No | For `reopen`: clear the assignment and return the task to the unassigned pool. Mutually exclusive with `agentId` |
+| `dependsOn` | array | No | Task IDs the created task depends on (max 100 unique IDs; only used with `create` action) |
+| `onDependencyFailed` | string | No | `cascade` (default) or `hold` (only used with `create` action) |
 | `task` | string | Varies | Required for create |
 | `priority` | number | No | Priority 0-100 |
 | `tags` | array | No | Tags for filtering |
@@ -1350,6 +1378,7 @@ List durable script workflow runs, optionally filtered by status or agent ID.
 |-----------|------|----------|-------------|
 | `status` | string | No | Optional script run status filter |
 | `agentId` | string | No | Optional agent ID filter |
+| `source` | string | No | `workflow` (rows of workflow `swarm-script` steps) or `direct` (every other run) |
 | `limit` | number | No | Maximum runs to return (default: 50) |
 | `offset` | number | No | Pagination offset |
 
@@ -1601,6 +1630,17 @@ Create, update, delete, or list user profiles in the user registry. Lead-only. I
 | `avatar` | object or null | No | Custom avatar, one of: `{ type: "lucide", icon: "<kebab-case-name>", color?: "#RRGGBB" }`; `{ type: "url", url: "https://…" }` (https only, no credentials); `{ type: "agent-fs", path: "/users/<id>/avatar.png", orgId?, driveId? }` (both IDs or neither for the swarm drive). Pass `null` to reset to initials. |
 
 > **Migration note (2026-05)**: the old top-level identity fields (`slackUserId`, `linearUserId`, `githubUsername`, `gitlabUsername`) were removed. Pass identities through the `identities` array instead.
+
+### user-roles
+
+Read-only view of user roles (RBAC). Lead-only. `catalog` lists every role with its sections, areas and holders, plus the default role for new people. `user` shows one person's grants. `explain` says which roles hold a permission verb and why a user lacks it.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `catalog \| user \| explain` | Yes | List roles, inspect a user, or explain a verb |
+| `userId` | string | No | User ID for `user` or `explain` (or pass `email`) |
+| `email` | string | No | User email for `user` or `explain` |
+| `verb` | string | No | Permission verb for `explain` |
 
 ## Repository Tools
 

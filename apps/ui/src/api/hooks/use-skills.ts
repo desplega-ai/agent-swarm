@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api } from "../client";
 import type { SkillUsageWindow } from "../types";
 
-/** Usage aggregates move slowly; poll them far less than the 10s default. */
+/** Usage aggregates move slowly; poll them far less than `LIVE_POLL_MS`. */
 const SKILL_USAGE_REFETCH_MS = 60_000;
 
 /** Minutes east of UTC, so the server buckets days by the viewer's local day. */

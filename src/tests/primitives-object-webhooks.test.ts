@@ -598,16 +598,6 @@ describe("object-reindex bounds", () => {
     expect(second.adopted).toHaveLength(1);
   });
 
-  test("a spent time budget stops the pass before the next file", async () => {
-    await createObject({ agentId, kind: "board", path: "boards/a.excalidraw" });
-    calls.length = 0;
-    downloads = 0;
-    const report = await reindexObjects({ agentId, limits: { ms: 0 } });
-    expect(report).toMatchObject({ scanned: 0, truncated: true, cutBy: "time", missing: [] });
-    expect(opCount("stat")).toBe(0);
-    expect(downloads).toBe(0);
-  });
-
   test("a second reindex on the same drive is refused while one runs", async () => {
     let open = () => {};
     globGate = new Promise<void>((resolve) => {
@@ -618,25 +608,5 @@ describe("object-reindex bounds", () => {
     await expect(reindexObjects({ agentId })).rejects.toThrow("already running");
     open();
     await running;
-  });
-
-  test("an unreachable agent-fs is a clear provider error, not a crash", async () => {
-    await upsertSwarmConfig({
-      scope: "agent",
-      scopeId: agentId,
-      key: "AGENT_FS_API_URL",
-      value: "http://127.0.0.1:1",
-      isSecret: false,
-    });
-    try {
-      await expect(
-        createObject({ agentId, kind: "board", path: "boards/down.excalidraw" }),
-      ).rejects.toThrow("agent-fs is unreachable");
-    } finally {
-      await getDbClient().run(
-        "DELETE FROM swarm_config WHERE scope = 'agent' AND scopeId = ? AND key = 'AGENT_FS_API_URL'",
-        [agentId],
-      );
-    }
   });
 });

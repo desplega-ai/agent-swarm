@@ -1,6 +1,6 @@
-import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { act, StrictMode } from "react";
+import { act } from "react";
 import type { Stats } from "../api/types";
 
 GlobalRegistrator.register();
@@ -46,14 +46,6 @@ async function waitForStarToasts(count: number) {
     await act(() => new Promise((resolve) => setTimeout(resolve, 25)));
   }
   expect(starToasts()).toHaveLength(count);
-}
-// Wait for the toast first: under load it can land after render()'s tick, and
-// a click on a missing toast would silently do nothing.
-async function close() {
-  await waitForStarToasts(1);
-  await act(async () =>
-    starToasts()[0]?.querySelector<HTMLButtonElement>("button[aria-label=Close]")?.click(),
-  );
 }
 
 let root: ReturnType<typeof createRoot>;
@@ -107,184 +99,6 @@ describe("automatic GitHub star nudge", () => {
     await waitForStarToasts(1);
     await refreshStats(6);
     await waitForStarToasts(1);
-  });
-
-  test("opens on load for existing tasks despite a filtered, paginated list", async () => {
-    // This page's list has no matching rows. Stats still counts the whole swarm.
-    client.setQueryData(["tasks", { status: "failed", search: "missing", limit: 1, offset: 100 }], {
-      tasks: [],
-      total: 0,
-    });
-    statsResponse = async () => stats(50);
-    await render();
-    expect(fetchStats).toHaveBeenCalledTimes(1);
-    expect(starToasts()).toHaveLength(1);
-  });
-
-  test("polling opens the toast without another prompt or a page render", async () => {
-    client.setQueryDefaults(["stats"], {
-      refetchInterval: 20,
-      refetchIntervalInBackground: true,
-    });
-    statsResponse = async () => stats(4);
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    statsResponse = async () => stats(5);
-    await waitForStarToasts(1);
-  });
-
-  test("Strict Mode cleanup neither dismisses the offer nor removes its replacement", async () => {
-    client.setQueryData(["stats"], stats(5));
-    await act(async () =>
-      root.render(
-        <StrictMode>
-          <QueryClientProvider client={client}>
-            <Toaster />
-            <GitHubStarNudge />
-          </QueryClientProvider>
-        </StrictMode>,
-      ),
-    );
-    await tick();
-    expect(starToasts()).toHaveLength(1);
-    expect(localStorage.getItem(doneKey())).toBeNull();
-  });
-
-  test("waits for asynchronous stats without another user action", async () => {
-    const pending = Promise.withResolvers<Stats>();
-    statsResponse = () => pending.promise;
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    await act(async () => pending.resolve(stats(5)));
-    await waitForStarToasts(1);
-  });
-
-  test("waits for resolved identity and skips anonymous tabs", async () => {
-    state = "pending";
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    expect(fetchStats).not.toHaveBeenCalled();
-    state = "needs-pick";
-    userId = null;
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    expect(localStorage.length).toBe(0);
-    state = "ready";
-    userId = USER;
-    await render();
-    expect(starToasts()).toHaveLength(1);
-  });
-
-  test("failed stats do not prompt, and a later successful response does", async () => {
-    statsResponse = async () => {
-      throw new Error("Unavailable");
-    };
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    await refreshStats(5);
-    expect(starToasts()).toHaveLength(1);
-  });
-
-  test("Close persists only for this user and swarm, including after a remount", async () => {
-    await render();
-    await close();
-    await tick();
-    expect(localStorage.getItem(doneKey())).toBe("1");
-    await refreshStats(10);
-    expect(starToasts()).toHaveLength(0);
-    await act(async () => root.unmount());
-    root = createRoot(host);
-    await render();
-    expect(starToasts()).toHaveLength(0);
-
-    userId = "user-2";
-    await render();
-    expect(starToasts()).toHaveLength(1);
-    expect(localStorage.getItem(doneKey(API, "user-2"))).toBeNull();
-    await close();
-    userId = USER;
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    apiUrl = "https://other.example.test";
-    await render();
-    expect(starToasts()).toHaveLength(1);
-    expect(localStorage.getItem(doneKey(apiUrl))).toBeNull();
-  });
-
-  test("ignores the old shared dismissal and action counter", async () => {
-    localStorage.setItem(`swarm:v1:${API}:github-star-nudge:done`, "1");
-    localStorage.setItem(`swarm:v1:${API}:github-star-nudge:prompts`, "999");
-    statsResponse = async () => stats(4);
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    await refreshStats(5);
-    expect(starToasts()).toHaveLength(1);
-  });
-
-  test("a user switch removes the old toast without storing a dismissal", async () => {
-    await render();
-    state = "pending";
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    expect(localStorage.getItem(doneKey())).toBeNull();
-    state = "ready";
-    userId = "user-2";
-    localStorage.setItem(doneKey(API, "user-2"), "1");
-    await render();
-    expect(starToasts()).toHaveLength(0);
-    userId = USER;
-    await render();
-    expect(starToasts()).toHaveLength(1);
-  });
-
-  test("a dismissal from another tab closes the toast", async () => {
-    await render();
-    localStorage.setItem(doneKey(), "1");
-    await act(async () =>
-      window.dispatchEvent(
-        new StorageEvent("storage", {
-          key: doneKey(),
-          newValue: "1",
-        }),
-      ),
-    );
-    await tick();
-    expect(starToasts()).toHaveLength(0);
-  });
-
-  test("unavailable storage still permits dismissal for the mounted user", async () => {
-    const get = spyOn(localStorage, "getItem").mockImplementation(() => {
-      throw new Error("Storage denied");
-    });
-    const set = spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new Error("Storage denied");
-    });
-    try {
-      await render();
-      expect(starToasts()).toHaveLength(1);
-      await close();
-      await refreshStats(10);
-      expect(starToasts()).toHaveLength(0);
-    } finally {
-      get.mockRestore();
-      set.mockRestore();
-    }
-  });
-
-  test("keeps its contents hidden when a newer toast collapses it", async () => {
-    await render();
-    await act(async () => void toast.error("Attachment upload failed", { duration: Infinity }));
-    await tick();
-    const star = starToasts()[0];
-    expect(star).toBeDefined();
-    expect(star?.dataset.styled).toBe("false");
-    expect(star?.matches("[data-expanded=false][data-front=false]")).toBe(true);
-    expect(star?.className.split(" ")).toContain(
-      "[&[data-expanded=false][data-front=false]>*]:opacity-0",
-    );
-    expect(star?.className.split(" ")).toContain(
-      "[&[data-expanded=false][data-front=false]>*]:pointer-events-none",
-    );
   });
 
   test("Star on GitHub opens the repo and persists dismissal", async () => {

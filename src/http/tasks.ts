@@ -8,6 +8,7 @@ import {
   completeTask,
   createTaskExtended,
   ExtensionAgentAssignmentError,
+  extensionAgentAssignmentError,
   failTask,
   getAgentById,
   getAllTasks,
@@ -24,6 +25,8 @@ import {
   getTaskById,
   getTaskLineage,
   getTasksCount,
+  isAgentEligibleForTask,
+  isExtensionAgent,
   markSteeringDelivered,
   markSteeringHandled,
   pauseTask,
@@ -42,6 +45,7 @@ import {
   updateTaskTitle,
   updateTaskVcs,
 } from "../be/db";
+import { getModelGroupByName } from "../be/db/model-groups";
 import {
   getModelProfileByName,
   hasUnreadableCredentialAllowlist,
@@ -50,10 +54,12 @@ import {
   taskProfileError,
 } from "../be/db/model-profiles";
 import {
+  findAcceptedTaskBatchCreate,
   findAcceptedTaskCreate,
   recordAcceptedTaskCreate,
   type TaskIdempotencyClaim,
 } from "../be/db/task-idempotency";
+import { reopenTask } from "../be/db/tasks/reopen";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import { getUserGrant } from "../be/rbac-roles";
@@ -70,8 +76,22 @@ import { getTaskCitations, TaskCitationSchema } from "../be/task-citations";
 import { getTaskUiSpec, TaskUiSpecSchema } from "../be/task-ui-spec";
 import { can, isRbacEnabled, type RbacPrincipal, type RbacResource } from "../rbac";
 import { mirrorSessionPrompt } from "../slack/session-mirror";
+import {
+  BatchPlanError,
+  batchTaskPlanHttpBodySchema,
+  executeAtomicBatchPlan,
+  finalizePreparedBatchDependencies,
+  loadReplayedBatchTasks,
+  type PreparedBatchItem,
+  validateAndOrderTaskPlan,
+  validateExternalDependencies,
+} from "../tasks/batch-plan";
 import { chatThreadOfContextKey } from "../tasks/context-key";
-import { TaskCreationBlockedError, TaskRoutingAuthorizationError } from "../tasks/errors";
+import {
+  TaskCreationBlockedError,
+  TaskDependencyValidationError,
+  TaskRoutingAuthorizationError,
+} from "../tasks/errors";
 import { prepareTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "../tasks/task-skip";
@@ -108,6 +128,7 @@ import {
   SUPERSEDED_WORKFLOW_TASK_REASON,
   splitLegacyModelAlias,
   TaskAttachmentSchema,
+  TaskDependencyFailurePolicySchema,
   TaskStatusKindSchema,
 } from "../types";
 import { runTaskUiAction } from "../ui-spec/actions";
@@ -120,6 +141,7 @@ import { readsRepoSecrets } from "./config";
 import {
   IDEMPOTENT_REPLAYED_HEADER,
   idempotencyKeyHeader,
+  idempotencyPrincipal,
   readIdempotencyKey,
 } from "./idempotency-key";
 import { createListTotalCache, LIST_TOTAL_TTL_MS } from "./list-total-cache";
@@ -310,6 +332,8 @@ const listTasks = route({
         "Search task text and title by word or phrase, with a prefix match on the last word, or a task id by prefix. Not a substring match: '2443' does not find '12443', and '%' and '_' are not wildcards.",
       ),
     includeHeartbeat: z.enum(["true", "false"]).optional(),
+    /** Return only tasks whose `dependsOn` prerequisites are all `completed` or `skipped`. */
+    readyOnly: z.enum(["true", "false"]).optional(),
     /** ISO 8601 — return only tasks created on/after this timestamp. */
     createdAfter: z.string().datetime().optional(),
     /** ISO 8601 — return only tasks created before this timestamp. */
@@ -364,6 +388,66 @@ const listTasks = route({
   },
 });
 
+const BatchTaskPlanResponseSchema = z.object({
+  tasks: z.array(AgentTaskSchema),
+  keyMap: z.record(z.string(), z.string()),
+  replayed: z.boolean(),
+});
+
+const createTaskBatch = route({
+  method: "post",
+  path: "/api/tasks/batch",
+  pattern: ["api", "tasks", "batch"],
+  session: {
+    bodyTaskIds: (body) => {
+      const record = body as Record<string, unknown> | null | undefined;
+      const ids: unknown[] = [];
+      if (record?.parentTaskId !== undefined) ids.push(record.parentTaskId);
+      if (Array.isArray(record?.tasks)) {
+        for (const item of record.tasks) {
+          const parentTaskId = (item as Record<string, unknown> | null)?.parentTaskId;
+          if (parentTaskId !== undefined) ids.push(parentTaskId);
+        }
+      }
+      return ids;
+    },
+  },
+  rbac: { permission: "task.create.own" },
+  summary: "Create a batch DAG of tasks atomically",
+  description:
+    "Creates 1-50 tasks with optional symbolic plan keys and intra-plan or external UUID dependencies in a single storage transaction. Validates unknown keys, duplicate keys, cycles, external dependencies, models, profiles, routing, and permissions before writing any task.",
+  tags: ["Tasks"],
+  headers: idempotencyKeyHeader(
+    "creates all tasks in the plan atomically (a replay returns those tasks as they are now)",
+  ),
+  body: batchTaskPlanHttpBodySchema,
+  responses: {
+    200: {
+      description: "Idempotent replay of an accepted task plan",
+      schema: BatchTaskPlanResponseSchema,
+    },
+    201: { description: "Task plan created atomically", schema: BatchTaskPlanResponseSchema },
+    400: {
+      description:
+        "Validation error, unknown field, duplicate/unknown plan key, dependency cycle, missing/failed/cancelled dependency, unknown agent/model/repo, or malformed/conflicting Idempotency-Key",
+    },
+    403: {
+      description:
+        "Parent/session/dependency access denied, unauthorized chat-thread or Slack-thread binding, routing requirements reject an assignment, or an Idempotency-Key replay of tasks whose session the caller can no longer read",
+    },
+    409: { description: "Idempotency-Key was already used for a different request" },
+    410: { description: "One or more tasks created under this Idempotency-Key were deleted" },
+    422: {
+      description: "Task creation blocked by an extension",
+      schema: z.object({
+        error: z.string(),
+        extension: z.object({ id: z.string(), name: z.string() }),
+        taskIndex: z.number().int().optional(),
+      }),
+    },
+  },
+});
+
 const createTask = route({
   method: "post",
   path: "/api/tasks",
@@ -382,7 +466,16 @@ const createTask = route({
       taskType: z.string().optional(),
       tags: z.array(z.string()).optional(),
       priority: z.number().int().min(0).max(100).optional(),
-      dependsOn: z.array(z.string()).optional(),
+      dependsOn: z
+        .array(z.string())
+        .max(1000)
+        .refine((arr) => new Set(arr).size <= 100, {
+          message: "Task cannot declare more than 100 unique dependencies.",
+        })
+        .optional(),
+      onDependencyFailed: TaskDependencyFailurePolicySchema.optional().describe(
+        "Policy when a dependency in `dependsOn` fails or is cancelled: `cascade` (default) cascade-fails this task; `hold` leaves this task open so reopening and completing the failed dependency can unblock it.",
+      ),
       offeredTo: z.string().optional(),
       dir: z.string().optional(),
       vcsRepo: z
@@ -416,6 +509,12 @@ const createTask = route({
       profile: z.string().trim().min(1).optional(),
       /** Model group name, resolved per agent at claim. Exclusive with `model`, `modelTier` and `profile`. */
       modelGroup: z.string().trim().min(1).optional(),
+      continueModelGroup: z
+        .boolean()
+        .optional()
+        .describe(
+          "Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller.",
+        ),
       /**
        * Create in `draft` status instead of the normal pending/unassigned/offered
        * status (#1240) — the task exists and is visible to its owner, but is not
@@ -440,6 +539,23 @@ const createTask = route({
         .describe("Slack thread ts in `slackChannelId` the task posts into."),
     })
     .superRefine((body, ctx) => {
+      if (
+        body.continueModelGroup &&
+        (!body.parentTaskId ||
+          !body.profile ||
+          !body.agentId ||
+          body.model !== undefined ||
+          body.modelTier !== undefined ||
+          body.modelGroup !== undefined ||
+          body.offeredTo !== undefined)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "continueModelGroup requires parentTaskId, profile and agentId, without model, modelTier, modelGroup or offeredTo.",
+          path: ["continueModelGroup"],
+        });
+      }
       if ((body.slackChannelId === undefined) !== (body.slackThreadTs === undefined)) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
@@ -549,6 +665,46 @@ const cancelTaskRoute = route({
     400: { description: "Cannot cancel terminal task" },
     403: { description: "Agent caller is neither a lead nor the task creator" },
     404: { description: "Task not found" },
+  },
+});
+
+const reopenTaskRoute = route({
+  method: "post",
+  path: "/api/tasks/{id}/reopen",
+  pattern: ["api", "tasks", null, "reopen"],
+  session: { taskParam: "id" },
+  rbac: { permission: "task.action.own" },
+  summary: "Reopen a failed task in place",
+  description:
+    "Transitions a `failed` task back to `pending` (if assigned to an existing agent, or when `agentId` is given) or `unassigned` (if unassigned, if the previous assignee no longer exists, or when `unassign: true`). Clears terminal fields (`finishedAt`, `failureReason`, `statusKind`, `output`, `notifiedAt`) while recording a `task_reopened` history entry. Refuses non-failed tasks and workflow-owned tasks (`workflowRunId` / `workflowRunStepId`).",
+  tags: ["Tasks"],
+  params: z.object({ id: z.string() }),
+  body: z
+    .object({
+      reason: z.string().trim().min(1).max(1000).optional(),
+      unassign: z.boolean().optional(),
+      agentId: z.string().trim().min(1).optional(),
+    })
+    .superRefine((body, ctx) => {
+      if (body.unassign && body.agentId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Cannot specify both unassign and agentId.",
+          path: ["agentId"],
+        });
+      }
+    }),
+  responses: {
+    200: { description: "Task reopened", schema: TaskActionResultSchema },
+    400: {
+      description:
+        "Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity",
+    },
+    403: {
+      description:
+        "Caller does not own this task, agent caller is neither a lead nor the task creator, or target agent violates task routing affinity",
+    },
+    404: { description: "Task or target agent not found" },
   },
 });
 
@@ -752,7 +908,10 @@ const updateTaskProgressRoute = route({
   tags: ["Tasks"],
   rbac: { permission: "task.progress.write" },
   params: z.object({ id: z.string() }),
-  body: z.object({ progress: z.string().min(1) }),
+  body: z.object({
+    progress: z.string().min(1),
+    claimEpoch: z.number().int().min(0).optional(),
+  }),
   responses: {
     200: {
       description: "Progress updated; a no-op once the task is terminal",
@@ -760,6 +919,7 @@ const updateTaskProgressRoute = route({
     },
     403: { description: "Task is assigned to another agent" },
     404: { description: "Task not found" },
+    409: { description: "Stale task claim epoch" },
   },
 });
 
@@ -780,6 +940,8 @@ const finishTask = route({
     force: z.boolean().optional(),
     /** Harness that ran the task. Recorded only when no session reported one (spawn failure). */
     provider: ProviderNameSchema.optional(),
+    /** Claim epoch from the poll/claim response; rejects delayed writes from an older attempt. */
+    claimEpoch: z.number().int().min(0).optional(),
   }),
   auth: { apiKey: true, agentId: true },
   responses: {
@@ -904,11 +1066,22 @@ const supersedeTaskRoute = route({
   session: { taskParam: "id" },
   summary: "Supersede an in-progress task (terminate + spawn resume follow-up)",
   description:
-    "Marks the original task `superseded` (terminal) and creates a fresh `taskType=\"resume\"` follow-up so a worker can pick up the work in a new provider session. Workflow-step tasks (those with `workflowRunStepId`) are carved out: the original is marked `failed` with reason `superseded_workflow_task` and no follow-up is created — the workflow engine's retry/failure policy applies, and the task moves to `superseded` once the engine queues the step's retry or the step ends without failing. With `reason: provider_fallback` (and its `errorClass`), the resume runs on the same agent: on the same profile while a key-scoped error (`rate_limit`, `credits`) leaves another unbenched key in its pool, else on the next fallback profile that passes the profile check; when none is left, or the task is a workflow step, nothing changes and `kind: noFallback` tells the worker to fail the task itself, led by `failureReason` when set.",
+    "Marks the original task `superseded` (terminal) and creates a fresh `taskType=\"resume\"` follow-up so a worker can pick up the work in a new provider session. Workflow-step tasks (those with `workflowRunStepId`) are carved out: the original is marked `failed` with reason `superseded_workflow_task` and no follow-up is created — the workflow engine's retry/failure policy applies, and the task moves to `superseded` once the engine queues the step's retry or the step ends without failing. With `reason: provider_fallback` (and its `errorClass`), the resume runs on the same agent: on the same profile while a key-scoped error (`rate_limit`, `credits`) leaves another unbenched key in its pool, else on the next fallback profile that passes the profile check. A model group task whose members on the agent's harness are used up moves to the next member on another harness, as a pool task only that harness's agents claim, when `workspace` shows no unsaved change since the work began on this agent; when none is left, or the task is a workflow step, nothing changes and `kind: noFallback` tells the worker to fail the task itself, led by `failureReason` when set.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
   body: z
-    .object({ reason: ResumeReasonSchema, errorClass: ProviderErrorClassSchema.optional() })
+    .object({
+      reason: ResumeReasonSchema,
+      errorClass: ProviderErrorClassSchema.optional(),
+      workspace: z
+        .object({
+          latestChangeAt: z.string().datetime().nullable(),
+        })
+        .optional()
+        .describe(
+          "The worker's git workspace: `latestChangeAt` is its newest unsaved change (uncommitted or unpushed), null when there is none. Sent with `provider_fallback`; without it the resume never leaves the agent.",
+        ),
+    })
     .refine((body) => (body.reason === "provider_fallback") === (body.errorClass !== undefined), {
       message: "`errorClass` is required with `reason: provider_fallback` and only allowed with it",
       path: ["errorClass"],
@@ -1207,6 +1380,7 @@ export async function handleTasks(
       keyPrefix: parsed.query.keyPrefix,
       search: parsed.query.search || undefined,
       includeHeartbeat: parsed.query.includeHeartbeat === "true" || undefined,
+      readyOnly: parsed.query.readyOnly === "true" || undefined,
       createdAfter: parsed.query.createdAfter || undefined,
       createdBefore: parsed.query.createdBefore || undefined,
       source,
@@ -1237,6 +1411,394 @@ export async function handleTasks(
       listTasks.respond(res, 200, { tasks, total });
     } else {
       listTasks.respond(res, 200, { tasks });
+    }
+    return true;
+  }
+
+  if (createTaskBatch.match(req.method, pathSegments)) {
+    const headerIdempotency = readIdempotencyKey(req, res, myAgentId);
+    if (headerIdempotency === null) return true;
+    const parsed = await createTaskBatch.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+
+    const bodyKey = parsed.body.idempotencyKey;
+    if (headerIdempotency && bodyKey && headerIdempotency.key !== bodyKey) {
+      jsonError(res, "Conflicting Idempotency-Key header and body idempotencyKey", 400);
+      return true;
+    }
+
+    let claim: TaskIdempotencyClaim | undefined;
+    const resolvedKey = headerIdempotency?.key ?? bodyKey;
+    if (resolvedKey) {
+      const principalId = headerIdempotency?.principal ?? idempotencyPrincipal(req, myAgentId);
+      if (!principalId) {
+        jsonError(res, "Idempotency-Key needs an identified caller", 400);
+        return true;
+      }
+      claim = {
+        principal: principalId,
+        key: resolvedKey,
+        fingerprint: requestFingerprint("task.batch_create", {
+          parentTaskId: parsed.body.parentTaskId,
+          tasks: parsed.body.tasks,
+        }),
+      };
+    }
+
+    const sessionActor = await resolveSessionActor(req, myAgentId);
+    const readableBy = readableByFor(sessionActor);
+
+    const replayBatchCreate = async (): Promise<boolean> => {
+      if (!claim) return false;
+      const accepted = await findAcceptedTaskBatchCreate(claim);
+      if (!accepted) return false;
+      if (accepted.fingerprint !== claim.fingerprint) {
+        jsonError(res, "Idempotency-Key was already used for a different request", 409);
+        return true;
+      }
+      const replayed = await loadReplayedBatchTasks(accepted.entries);
+      if (replayed.missingTaskIds.length > 0) {
+        jsonError(res, "One or more tasks created under this Idempotency-Key were deleted", 410);
+        return true;
+      }
+      if (readableBy) {
+        const readableIds = await getStorage().repos.tasks.findReadableTaskIds(
+          replayed.tasks.map((t) => t.id),
+          readableBy,
+        );
+        if (replayed.tasks.some((t) => !readableIds.has(t.id))) {
+          jsonError(res, SESSION_READ_DENIED, 403);
+          return true;
+        }
+      }
+      res.setHeader(IDEMPOTENT_REPLAYED_HEADER, "true");
+      createTaskBatch.respond(res, 200, {
+        tasks: replayed.tasks,
+        keyMap: replayed.keyMap,
+        replayed: true,
+      });
+      return true;
+    };
+    if (await replayBatchCreate()) return true;
+
+    const dag = validateAndOrderTaskPlan(parsed.body.tasks);
+    if (!dag.ok) {
+      jsonError(res, dag.message, 400);
+      return true;
+    }
+
+    const extCheck = await validateExternalDependencies(dag.plan.externalDepIds, { readableBy });
+    if (!extCheck.ok) {
+      jsonError(res, extCheck.message, extCheck.status);
+      return true;
+    }
+
+    const trustedUserId = await resolveHttpRequesterUserId(req, myAgentId);
+    const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    const swarmRepos = parsed.body.tasks.some((item) => item.vcsRepo)
+      ? await getSwarmRepos()
+      : null;
+    const parentCache = new Map<string, AgentTask | null>();
+    const preparedByIndex: PreparedBatchItem[] = [];
+
+    for (let i = 0; i < parsed.body.tasks.length; i++) {
+      const item = parsed.body.tasks[i]!;
+      const label = item.key ? `tasks[${i}] ("${item.key}")` : `tasks[${i}]`;
+      const requestedByUserId = await resolveTaskRequester(
+        req,
+        myAgentId,
+        item.requestedByUserId,
+        trustedUserId,
+      );
+
+      let vcsRepo: string | undefined;
+      if (item.vcsRepo && swarmRepos) {
+        const requested = item.vcsRepo;
+        const [repo, ...others] = swarmRepos.filter((r) => vcsRepoUrlMatches(r.url, requested));
+        if (!repo) {
+          jsonError(res, `${label}: Unknown repo "${requested}": register it in Repos first.`, 400);
+          return true;
+        }
+        if (others.length > 0) {
+          jsonError(
+            res,
+            `${label}: Repo "${requested}" matches several registered repos: pass its URL.`,
+            400,
+          );
+          return true;
+        }
+        vcsRepo = normalizeVcsRepo(repo.url);
+      }
+
+      const effectiveParentTaskId = item.parentTaskId ?? parsed.body.parentTaskId;
+      let parentTask: AgentTask | null = null;
+      if (effectiveParentTaskId) {
+        if (!parentCache.has(effectiveParentTaskId)) {
+          parentCache.set(effectiveParentTaskId, await getTaskById(effectiveParentTaskId));
+        }
+        parentTask = parentCache.get(effectiveParentTaskId) ?? null;
+        if (!parentTask) {
+          jsonError(res, `${label}: Parent task "${effectiveParentTaskId}" not found.`, 400);
+          return true;
+        }
+        if (await denyParentAttach(req, res, myAgentId, parentTask, principal)) {
+          return true;
+        }
+        if (parentTask.routingAffinityInvalid) {
+          jsonError(res, `${label}: Cannot continue a task with an invalid routing affinity.`, 403);
+          return true;
+        }
+      }
+
+      if (
+        item.contextKey &&
+        item.contextKey !== parentTask?.contextKey &&
+        chatThreadOfContextKey(item.contextKey) &&
+        !(await mayBindChatThread(principal))
+      ) {
+        jsonError(
+          res,
+          "Permission denied: only a lead or an admin can bind a task to a chat thread.",
+          403,
+        );
+        return true;
+      }
+
+      const contextSlack = slackChannelFromContextKey(item.contextKey);
+      const bindsSlackThread =
+        Boolean(item.slackChannelId) ||
+        (contextSlack !== null &&
+          (contextSlack.channelId !== parentTask?.slackChannelId ||
+            contextSlack.threadTs !== parentTask?.slackThreadTs));
+      if (bindsSlackThread && !(await mayBindSlackThread(principal))) {
+        jsonError(
+          res,
+          "Permission denied: binding a task to a Slack thread needs task.slack.thread.bind.",
+          403,
+        );
+        return true;
+      }
+      if (
+        item.contextKey &&
+        item.contextKey !== parentTask?.contextKey &&
+        (await deniesForeignContext(req, item.contextKey))
+      ) {
+        jsonError(res, "You don't have access to the tasks in this context.", 403);
+        return true;
+      }
+
+      const effectiveLeadOnly =
+        Boolean(item.leadOnly) || parentTask?.routingAffinity?.leadOnly === true;
+      const explicitRoutingAffinity =
+        effectiveLeadOnly || item.requiredCapabilities?.length
+          ? {
+              leadOnly: effectiveLeadOnly,
+              capabilities: [
+                ...new Set([
+                  ...(parentTask?.routingAffinity?.leadOnly
+                    ? (parentTask.routingAffinity.capabilities ?? [])
+                    : []),
+                  ...(item.requiredCapabilities ?? []),
+                ]),
+              ],
+            }
+          : effectiveParentTaskId && (principal.kind === "user" || principal.kind === "operator")
+            ? { capabilities: [] }
+            : undefined;
+
+      const targetAgentId = item.agentId || undefined;
+      if (targetAgentId) {
+        const targetAgent = await getAgentById(targetAgentId);
+        if (!targetAgent) {
+          jsonError(res, `${label}: Agent with ID "${targetAgentId}" not found.`, 400);
+          return true;
+        }
+        if (isExtensionAgent(targetAgent)) {
+          jsonError(res, `${label}: ${extensionAgentAssignmentError(targetAgent)}`, 400);
+          return true;
+        }
+        if (
+          explicitRoutingAffinity &&
+          (explicitRoutingAffinity.leadOnly || explicitRoutingAffinity.capabilities.length > 0) &&
+          !isAgentEligibleForTask(targetAgent, { routingAffinity: explicitRoutingAffinity })
+        ) {
+          jsonError(
+            res,
+            explicitRoutingAffinity.leadOnly
+              ? `${label}: Lead-only task routing affinity does not authorize assignment or offer to agent "${targetAgentId}".`
+              : `${label}: Task routing affinity does not authorize assignment or offer to agent "${targetAgentId}".`,
+            403,
+          );
+          return true;
+        }
+      }
+
+      const normalizedModel = splitLegacyModelAlias({
+        model: item.model,
+        modelTier: item.modelTier,
+      });
+      const modelError = await explicitModelErrorForAgent({
+        model: normalizedModel.model,
+        allowCustomModel: item.allowCustomModel,
+        agentId: targetAgentId,
+      });
+      if (modelError) {
+        jsonError(res, `${label}: ${modelError}`, 400);
+        return true;
+      }
+      const profileError = await taskProfileError({
+        profile: item.profile,
+        modelGroup: item.modelGroup,
+        ...normalizedModel,
+        agentId: targetAgentId,
+        vcsRepo: vcsRepo ?? parentTask?.vcsRepo,
+      });
+      if (profileError) {
+        jsonError(res, `${label}: ${profileError}`, 400);
+        return true;
+      }
+
+      let assetKey: string | undefined;
+      try {
+        const requestedAssetKey = item.assetKey ?? parentTask?.key;
+        assetKey = requestedAssetKey
+          ? await authorizeHttpAssetKeyWrite(req, myAgentId, requestedAssetKey, trustedUserId)
+          : undefined;
+      } catch (error) {
+        if (error instanceof AssetKeyAuthorizationError) {
+          jsonError(res, `${label}: ${error.message}`, error.statusCode);
+          return true;
+        }
+        throw error;
+      }
+
+      const externalItemDeps = (item.dependsOn ?? []).filter(
+        (dep): dep is string => typeof dep === "string",
+      );
+      try {
+        const prepared = await prepareTaskWithSiblingAwareness(
+          item.task,
+          {
+            key: assetKey,
+            agentId: item.offerMode ? undefined : targetAgentId,
+            offeredTo: item.offerMode ? targetAgentId : undefined,
+            routingReason: targetAgentId ? item.routingReason : undefined,
+            routingSource: targetAgentId ? "declared" : undefined,
+            routingNote: item.routingNote,
+            creatorAgentId: myAgentId || undefined,
+            taskType: item.taskType || undefined,
+            tags: item.tags || undefined,
+            priority: item.priority,
+            dependsOn: externalItemDeps,
+            onDependencyFailed: item.onDependencyFailed,
+            dir: item.dir || undefined,
+            vcsRepo,
+            parentTaskId: effectiveParentTaskId,
+            inheritParentOutputSchema: principal.kind === "agent",
+            routingAffinity: explicitRoutingAffinity,
+            source: item.source || "api",
+            outputSchema: item.outputSchema || undefined,
+            followUpConfig: item.followUpConfig || undefined,
+            contextKey: item.contextKey || undefined,
+            slackChannelId: item.slackChannelId,
+            slackThreadTs: item.slackThreadTs,
+            slackUserId: item.slackUserId,
+            overrideSlackContext: item.overrideSlackContext,
+            requestedByUserId,
+            ...normalizedModel,
+            effort: item.effort,
+            profile: item.profile,
+            modelGroup: item.modelGroup,
+          },
+          { origin: "rest", allowCustomModel: item.allowCustomModel },
+        );
+        preparedByIndex.push({
+          index: i,
+          key: item.key,
+          description: prepared.description,
+          options: prepared.options,
+          dependsOn: item.dependsOn ?? [],
+        });
+      } catch (error) {
+        if (error instanceof TaskCreationBlockedError) {
+          createTaskBatch.respond(res, 422, {
+            error: error.reason,
+            extension: error.extension,
+            taskIndex: i,
+          });
+          return true;
+        }
+        throw error;
+      }
+    }
+
+    const finalized = await finalizePreparedBatchDependencies(preparedByIndex, dag.plan, {
+      readableBy,
+    });
+    if (!finalized.ok) {
+      jsonError(res, finalized.message, finalized.status);
+      return true;
+    }
+
+    try {
+      const executed = await executeAtomicBatchPlan({
+        preparedByIndex,
+        plan: finalized.plan,
+        claim,
+      });
+
+      for (let i = 0; i < executed.tasks.length; i++) {
+        const task = executed.tasks[i]!;
+        const source = parsed.body.tasks[i]?.source || "api";
+        ensure({
+          id: "created",
+          flow: "task",
+          runId: task.id,
+          data: {
+            taskId: task.id,
+            agentId: task.agentId,
+            source,
+            status: task.status,
+            task: task.task.slice(0, 200),
+            priority: task.priority,
+            tags: task.tags,
+            parentTaskId: task.parentTaskId,
+          },
+        });
+        if (principal.kind === "user" || principal.kind === "operator") {
+          getStorage().afterCommit(() => mirrorSessionPrompt(task));
+        }
+      }
+
+      createTaskBatch.respond(res, 201, {
+        tasks: executed.tasks,
+        keyMap: executed.keyMap,
+        replayed: false,
+      });
+    } catch (error) {
+      if (error instanceof IdempotencyKeyTakenError && (await replayBatchCreate())) return true;
+      if (error instanceof BatchPlanError) {
+        jsonError(res, error.message, error.status);
+        return true;
+      }
+      if (error instanceof TaskRoutingAuthorizationError) {
+        jsonError(res, error.message, 403);
+        return true;
+      }
+      if (error instanceof ExtensionAgentAssignmentError) {
+        jsonError(res, error.message, 400);
+        return true;
+      }
+      if (modelGroupRefError(error)) {
+        jsonError(res, "Unknown model group in batch task plan", 400);
+        return true;
+      }
+      if (modelProfileRefError(error) === "missing") {
+        jsonError(res, "Unknown model profile in batch task plan", 400);
+        return true;
+      }
+      console.error("[HTTP] Failed to create task batch:", error);
+      jsonError(res, "Failed to create task batch", 500);
     }
     return true;
   }
@@ -1335,6 +1897,26 @@ export async function handleTasks(
     if (parentTask && (await denyParentAttach(req, res, myAgentId, parentTask, principal))) {
       return true;
     }
+    if (parsed.body.continueModelGroup) {
+      const group = parentTask?.modelGroup
+        ? await getModelGroupByName(parentTask.modelGroup)
+        : null;
+      if (
+        !parentTask ||
+        !isTerminalTaskStatus(parentTask.status) ||
+        !parentTask.profile ||
+        parentTask.profile !== parsed.body.profile ||
+        parentTask.agentId !== parsed.body.agentId ||
+        !group?.members.includes(parentTask.profile)
+      ) {
+        jsonError(
+          res,
+          "continueModelGroup requires a terminal parent with the same agent and current member profile in its model group.",
+          400,
+        );
+        return true;
+      }
+    }
     // A chat-sdk contextKey binds the task to a chat thread that its assignee and creator
     // may then read and post to. Only a caller with chat post permission may name a thread
     // other than the parent's.
@@ -1429,6 +2011,7 @@ export async function handleTasks(
           tags: parsed.body.tags || undefined,
           priority: parsed.body.priority,
           dependsOn: parsed.body.dependsOn || undefined,
+          onDependencyFailed: parsed.body.onDependencyFailed,
           offeredTo: parsed.body.offeredTo || undefined,
           dir: parsed.body.dir || undefined,
           vcsRepo,
@@ -1455,9 +2038,30 @@ export async function handleTasks(
           effort: parsed.body.effort,
           profile: parsed.body.profile,
           modelGroup: parsed.body.modelGroup,
+          ...(parsed.body.continueModelGroup && parentTask
+            ? { modelGroup: parentTask.modelGroup, fallbackHops: parentTask.fallbackHops }
+            : {}),
         },
         { origin: "rest", allowCustomModel: parsed.body.allowCustomModel },
       );
+      if (
+        parsed.body.continueModelGroup &&
+        (prepared.options.agentId !== parentTask?.agentId ||
+          prepared.options.profile !== parentTask?.profile ||
+          prepared.options.modelGroup !== parentTask?.modelGroup ||
+          prepared.options.offeredTo ||
+          prepared.options.model ||
+          prepared.options.modelTier ||
+          JSON.stringify(prepared.options.fallbackHops) !==
+            JSON.stringify(parentTask?.fallbackHops))
+      ) {
+        jsonError(
+          res,
+          "A group continuation cannot change its agent, model selection or fallback history.",
+          400,
+        );
+        return true;
+      }
       // Extension pre-hooks ran above, outside the transaction; the key record
       // commits with the task, so a rollback drops both.
       const task = claim
@@ -1516,7 +2120,10 @@ export async function handleTasks(
         createTask.respond(res, 422, { error: error.reason, extension: error.extension });
         return true;
       }
-      if (error instanceof ExtensionAgentAssignmentError) {
+      if (
+        error instanceof ExtensionAgentAssignmentError ||
+        error instanceof TaskDependencyValidationError
+      ) {
         jsonError(res, error.message, 400);
         return true;
       }
@@ -1721,6 +2328,55 @@ export async function handleTasks(
     }
 
     cancelTaskRoute.respond(res, 200, { success: true, task: cancelledTask });
+    return true;
+  }
+
+  if (reopenTaskRoute.match(req.method, pathSegments)) {
+    const parsed = await reopenTaskRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const task = await getTaskById(parsed.params.id);
+
+    if (!task) {
+      jsonError(res, "Task not found", 404);
+      return true;
+    }
+
+    if (await deniesNonOwnerTaskWrite(req, task)) {
+      jsonError(res, NOT_YOUR_TASK_DENIED, 403);
+      return true;
+    }
+
+    const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    if (
+      principal.kind === "agent" &&
+      !can({
+        principal,
+        verb: "task.reopen.any",
+        resource: { kind: "task", taskId: task.id, creatorAgentId: task.creatorAgentId },
+        source: "http",
+      }).allow
+    ) {
+      jsonError(res, "Only the lead or task creator can reopen tasks.", 403);
+      return true;
+    }
+
+    const reopened = await reopenTask(parsed.params.id, {
+      reason: parsed.body.reason,
+      unassign: parsed.body.unassign,
+      agentId: parsed.body.agentId,
+    });
+    if (!reopened.ok) {
+      const status =
+        reopened.code === "not_found" || reopened.code === "agent_not_found"
+          ? 404
+          : reopened.code === "routing_affinity"
+            ? 403
+            : 400;
+      jsonError(res, reopened.message, status);
+      return true;
+    }
+
+    reopenTaskRoute.respond(res, 200, { success: true, task: reopened.task });
     return true;
   }
 
@@ -2028,7 +2684,7 @@ export async function handleTasks(
     const principal = await resolveTaskWritePrincipal(req, myAgentId);
 
     // Check and write in one transaction so a reassignment cannot slip between.
-    const status = await getStorage().transaction(async (): Promise<200 | 403 | 404> => {
+    const status = await getStorage().transaction(async (): Promise<200 | 403 | 404 | 409> => {
       const task = await getTaskById(parsed.params.id);
       if (!task) return 404;
       const decision = can({
@@ -2038,6 +2694,13 @@ export async function handleTasks(
         source: "http",
       });
       if (!decision.allow) return 403;
+      const currentEpoch = task.claimEpoch ?? 0;
+      const staleEpoch =
+        (parsed.body.claimEpoch !== undefined && parsed.body.claimEpoch !== currentEpoch) ||
+        ((task.reopenCount ?? 0) > 0 && parsed.body.claimEpoch !== currentEpoch);
+      if (staleEpoch) {
+        return 409;
+      }
       // A harness keeps streaming after the agent finishes the task; its
       // late progress must not overwrite a terminal task's last line.
       if (!isTerminalTaskStatus(task.status)) {
@@ -2052,6 +2715,10 @@ export async function handleTasks(
     }
     if (status === 403) {
       jsonError(res, "Task is assigned to another agent", 403);
+      return true;
+    }
+    if (status === 409) {
+      jsonError(res, "Stale task claim epoch", 409);
       return true;
     }
     updateTaskProgressRoute.respond(res, 200, { success: true });
@@ -2132,6 +2799,17 @@ export async function handleTasks(
 
         if (task.agentId && task.agentId !== myAgentId) {
           return { error: "Task is assigned to another agent", status: 403 };
+        }
+
+        const currentEpoch = task.claimEpoch ?? 0;
+        const staleEpoch =
+          (parsed.body.claimEpoch !== undefined && parsed.body.claimEpoch !== currentEpoch) ||
+          ((task.reopenCount ?? 0) > 0 && parsed.body.claimEpoch !== currentEpoch);
+        if (staleEpoch) {
+          return {
+            error: `Stale task claim epoch: expected ${currentEpoch}, got ${parsed.body.claimEpoch ?? "none"}`,
+            status: 409,
+          };
         }
 
         const skipReason =
@@ -2609,6 +3287,7 @@ export async function handleTasks(
                 getRequestAuth(req),
                 task.agentId ? await getAgentById(task.agentId) : null,
               ),
+              workspace: parsed.body.workspace,
             })
           : ({ kind: "none", message: null } as const);
       if (pick.kind === "none") {

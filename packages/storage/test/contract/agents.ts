@@ -486,6 +486,16 @@ export function agentsContract(engine: ContractEngine): void {
       expect(await repo.firstAgentCreatedAt()).toBe("2000-01-01T00:00:00.000Z");
     });
 
+    test("agent names by ids", async () => {
+      expect(await repo.listAgentNamesByIds([])).toEqual([]);
+      await repo.insertAgent(newAgent({ id: "n2", name: "Two" }));
+      await repo.insertAgent(newAgent({ id: "n1", name: "One" }));
+      expect(await repo.listAgentNamesByIds(["n2", "n1", "nope"])).toEqual([
+        { id: "n1", name: "One" },
+        { id: "n2", name: "Two" },
+      ]);
+    });
+
     test("steering fields by ids and the total agent count", async () => {
       expect(await repo.listSteeringFieldsByIds([])).toEqual([]);
       await repo.insertAgent(newAgent({ id: "s2", isLead: true, harnessProvider: "codex" }));

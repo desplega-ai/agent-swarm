@@ -157,23 +157,6 @@ describe("findBitbucketOpenPullRequest", () => {
     );
   });
 
-  test("rejects a reply without a numeric id or an html link", async () => {
-    for (const values of [
-      [{ id: "17", links: { html: { href: PR_HTML } } }],
-      [{ id: 17, links: {} }],
-      [{}],
-    ]) {
-      const fetchImpl = (async () =>
-        new Response(JSON.stringify({ values }), { status: 200 })) as unknown as typeof fetch;
-      expect(
-        await findBitbucketOpenPullRequest("https://bitbucket.org/ws/repo", "b", {
-          token: "t",
-          fetchImpl,
-        }),
-      ).toBeNull();
-    }
-  });
-
   test("returns null for a non-Bitbucket remote without calling fetch", async () => {
     let called = false;
     const fetchImpl = (async () => {

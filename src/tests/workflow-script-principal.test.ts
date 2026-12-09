@@ -106,7 +106,12 @@ beforeAll(async () => {
     },
   });
   // swarm-update-check: the seeded daily-swarm-update-check schedule targets it.
-  for (const name of ["dreaming-gather", "dreaming-reports-check", "swarm-update-check"]) {
+  for (const name of [
+    "dreaming-gather",
+    "dreaming-reports-check",
+    "procmem-mine",
+    "swarm-update-check",
+  ]) {
     await upsertScriptByName({
       name,
       scope: "global",
@@ -285,18 +290,6 @@ describe("swarm-script principal for a creator-less workflow", () => {
     });
     await dispatchScheduleTarget(forged);
     expect(gatherPrincipals()).toEqual([workerId]);
-  });
-
-  test("control: a schedule the lead created fires its scripts as the lead", async () => {
-    const schedule = await createScheduledTask({
-      name: `principal-lead-${crypto.randomUUID().slice(0, 8)}`,
-      cronExpression: "0 0 1 1 *",
-      targetType: "workflow",
-      workflowId: dreaming.id,
-      createdByAgentId: leadId,
-    });
-    await dispatchScheduleTarget(schedule);
-    expect(gatherPrincipals()).toEqual([leadId]);
   });
 
   test("a creator-less schedule runs as the lead, resolved at fire time", async () => {

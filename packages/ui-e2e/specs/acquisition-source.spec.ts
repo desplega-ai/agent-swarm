@@ -1,0 +1,329 @@
+import type { Page, Request } from "@playwright/test";
+import { expect, test } from "../fixtures";
+
+interface ConfigRow {
+  id: string;
+  key: string;
+  value: string;
+}
+
+const FEEDBACK = "https://feedback.e2e.test/v1/feedback";
+const KEYS = ["SWARM_ORG_ACQUISITION_SOURCE", "SWARM_ORG_ACQUISITION_DETAIL", "feedback_endpoint"];
+
+/** Stub the feedback proxy (CORS included) and collect what the dashboard posts to it. */
+async function stubFeedback(page: Page): Promise<Array<Record<string, unknown>>> {
+  const posts: Array<Record<string, unknown>> = [];
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+  };
+  await page.route(`${FEEDBACK}**`, async (route) => {
+    const request: Request = route.request();
+    if (request.method() === "POST") posts.push(request.postDataJSON());
+    await route.fulfill({ status: request.method() === "OPTIONS" ? 204 : 200, headers: cors });
+  });
+  return posts;
+}
+
+/** Hold `method` requests to `path` on the API until the returned function runs. */
+async function holdRequests(page: Page, method: string, path: string): Promise<() => void> {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().method() === method) await released;
+      await route.fallback();
+    },
+  );
+  return release;
+}
+
+test.describe("how did you hear about us", () => {
+  test.describe.configure({ mode: "serial" });
+
+  test.beforeEach(async ({ api, seed }) => {
+    test.skip(!seed, "remote run without seed");
+    await api.put("/api/config", {
+      scope: "global",
+      key: "feedback_endpoint",
+      value: FEEDBACK,
+      isSecret: false,
+    });
+  });
+
+  test.afterEach(async ({ api, seed }) => {
+    if (!seed) return;
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    for (const row of configs.filter((entry) => KEYS.includes(entry.key))) {
+      await api.delete(`/api/config/${row.id}`);
+    }
+  });
+
+  test("the Home card asks once setup is done, stores a pick, and posts it to the feedback channel", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    // A pick made before the user ID resolves stored the answer and never posted it.
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    let usersReleased = false;
+    setTimeout(() => {
+      usersReleased = true;
+      releaseUsers();
+    }, 2_000);
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await expect(card).toBeVisible();
+    expect(usersReleased).toBe(true);
+    await card.getByRole("radio", { name: "GitHub" }).click();
+    await expect(card).toBeHidden();
+
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("github");
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]).toMatchObject({
+      acquisition_source: "github",
+      message: "[acquisition] source=github surface=home_card",
+      newsletter_consent: false,
+    });
+    await clean.assertClean();
+  });
+
+  test("the Home card's Other takes optional Where? text, then stores and posts both", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await card.getByRole("radio", { name: "Other" }).click();
+    // Other waits for Send, so the text box is still there.
+    const where = card.getByLabel("Where? (optional)");
+    await expect(where).toHaveAttribute("maxlength", "120");
+    await where.fill("A friend's Discord");
+    await card.getByRole("button", { name: "Send" }).click();
+    await expect(card).toBeHidden();
+
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("other");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=home_card\nA friend's Discord");
+    await clean.assertClean();
+  });
+
+  test("a failed Where? write keeps the Home card, and Send again stores both and posts once", async ({
+    page,
+    api,
+  }) => {
+    const posts = await stubFeedback(page);
+    let detailDown = true;
+    await page.route(
+      (url) => url.pathname === "/api/config",
+      async (route) => {
+        const request = route.request();
+        if (
+          detailDown &&
+          request.method() === "PUT" &&
+          request.postDataJSON()?.key === "SWARM_ORG_ACQUISITION_DETAIL"
+        ) {
+          await route.fulfill({ status: 503, json: { error: "e2e: detail write down" } });
+          return;
+        }
+        await route.fallback();
+      },
+    );
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await card.getByRole("radio", { name: "Other" }).click();
+    const where = card.getByLabel("Where? (optional)");
+    await where.fill("A friend's Discord");
+    const failed = page.waitForResponse(
+      (response) => response.status() === 503 && new URL(response.url()).pathname === "/api/config",
+    );
+    await card.getByRole("button", { name: "Send" }).click();
+    await failed;
+
+    // Nothing is stored or posted, and the typed text waits for a retry.
+    await expect(card.getByRole("button", { name: "Send" })).toBeEnabled();
+    await expect(where).toHaveValue("A friend's Discord");
+    let { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.some((row) => row.key.startsWith("SWARM_ORG_ACQUISITION_"))).toBe(false);
+    expect(posts).toEqual([]);
+
+    detailDown = false;
+    await card.getByRole("button", { name: "Send" }).click();
+    await expect(card).toBeHidden();
+    ({ configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global"));
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value).toBe("other");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]?.message).toBe(
+      "[acquisition] source=other surface=home_card\nA friend's Discord",
+    );
+    // No clean.assertClean(): the stubbed 503 is the point of this test.
+  });
+
+  test("the feedback popup stops a paste at 120 characters in Where? and at 150 in the colleague text", async ({
+    page,
+    swarm,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    // The fixture stores a fresh dismissal to keep the popup shut; this test wants it open.
+    await page.addInitScript(() => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("swarm:feedback-popup:")) localStorage.removeItem(key);
+      }
+    });
+    // A completed workflow run is one of the popup's triggers.
+    await page.route(`${swarm.apiUrl}/status`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto("/");
+    const popup = page.locator("[data-feedback-popup]");
+    await popup.getByRole("button", { name: "9 out of 10" }).click();
+    await popup.getByRole("radio", { name: "Other" }).last().click();
+    // insertText is a paste's input path: the browser applies maxlength to it.
+    const where = popup.getByRole("textbox", { name: "Where?" });
+    await where.focus();
+    await page.keyboard.insertText("x".repeat(121));
+    await expect(where).toHaveValue("x".repeat(120));
+    const colleague = popup.getByRole("textbox", { name: "What would you tell a colleague?" });
+    await colleague.focus();
+    await page.keyboard.insertText("y".repeat(151));
+    await expect(colleague).toHaveValue("y".repeat(150));
+    await expect(popup.getByText("150/150")).toBeVisible();
+    await popup.getByRole("button", { name: "Submit" }).click();
+    await expect
+      .poll(() => posts.map((post) => post.message))
+      .toEqual(
+        expect.arrayContaining([
+          `[acquisition] source=other surface=feedback\n${"x".repeat(120)}`,
+          "y".repeat(150),
+        ]),
+      );
+    await clean.assertClean();
+  });
+
+  test("the setup step stores Other with its text and posts both", async ({ page, api, clean }) => {
+    const posts = await stubFeedback(page);
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    await page.goto("/setup?step=source");
+    await expect(page.getByRole("heading", { name: "How did you hear about us?" })).toBeVisible();
+    const other = page.getByRole("radio", { name: /^Other/ });
+    // No pick until the user ID resolves: the post needs it.
+    await expect(other).toBeDisabled();
+    releaseUsers();
+    await expect(other).toBeEnabled();
+    await other.check({ force: true });
+    const where = page.getByLabel("Where? (optional)");
+    await where.fill("A friend's Discord");
+    await where.blur();
+
+    await expect
+      .poll(async () => {
+        const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+        return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value;
+      })
+      .toBe("A friend's Discord");
+    const onboarding = await api.get<{ state: { steps: { source: { status: string } } } }>(
+      "/api/onboarding",
+    );
+    expect(onboarding.state.steps.source.status).toBe("done");
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=setup\nA friend's Discord");
+    expect(posts.at(-1)).toMatchObject({ acquisition_source: "other" });
+    await clean.assertClean();
+  });
+
+  test("an edit to a stored Other waits for the user ID, then stores and posts", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    for (const [key, value] of [
+      ["SWARM_ORG_ACQUISITION_SOURCE", "other"],
+      ["SWARM_ORG_ACQUISITION_DETAIL", "A podcast"],
+    ]) {
+      await api.put("/api/config", { scope: "global", key, value, isSecret: false });
+    }
+    const releaseUsers = await holdRequests(page, "GET", "/api/users");
+    await page.goto("/setup?step=source");
+    const where = page.getByLabel("Where? (optional)");
+    await expect(where).toHaveValue("A podcast");
+    // An edit saved before the user ID resolves stored the text and never posted it.
+    await expect(where).toBeDisabled();
+    releaseUsers();
+    await expect(where).toBeEnabled();
+    await where.fill("A friend's Discord");
+    await where.blur();
+
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=other surface=setup\nA friend's Discord");
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "A friend's Discord",
+    );
+    await clean.assertClean();
+  });
+
+  test("a save in flight holds Skip, so a skipped step never stores an answer", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    await stubFeedback(page);
+    // Earlier tests complete the step; show it unanswered so Skip renders.
+    await page.route("**/api/onboarding", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch({ maxRetries: 2 });
+      const data = await response.json();
+      data.state.steps.source = { status: "todo", at: null, method: null, errorClass: null };
+      await route.fulfill({ response, json: data });
+    });
+    const releaseSave = await holdRequests(page, "PUT", "/api/config");
+    try {
+      await page.goto("/setup?step=source");
+      const skip = page.getByRole("button", { name: /^Skip/ });
+      await expect(skip).toBeVisible();
+      await expect(skip).not.toHaveAttribute("aria-disabled", "true");
+
+      await page.getByRole("radio", { name: "GitHub" }).check({ force: true });
+      await expect(skip).toHaveAttribute("aria-disabled", "true");
+      releaseSave();
+      await expect
+        .poll(async () => {
+          const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+          return configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_SOURCE")?.value;
+        })
+        .toBe("github");
+      await clean.assertClean();
+    } finally {
+      // The setup page refetches `/api/onboarding` after the save, so the handler
+      // above can still be reading a response body when the test ends. Playwright
+      // then throws "Response has been disposed" from the handler and fails an
+      // otherwise green test. Drop the routes and let in-flight handlers finish
+      // without reporting errors.
+      releaseSave();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+});

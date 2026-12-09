@@ -1,5 +1,6 @@
 import { telemetry } from "../telemetry";
 import { ProviderNameSchema, TERMINAL_TASK_STATUSES } from "../types";
+import { COMPANY_ACQUISITION_SOURCES } from "../utils/company-profile";
 import { getCurrentRequestUserId } from "../utils/request-auth-context";
 import { z } from "../utils/zod-openapi";
 import { deleteSwarmConfigByKey, getSwarmConfigs, getTaskById, upsertSwarmConfig } from "./db";
@@ -11,6 +12,7 @@ const ONBOARDING_CONFIG_KEY = "onboarding_state";
 export const OnboardingStepIdSchema = z.enum([
   "connect",
   "name",
+  "source",
   "ai",
   "agents",
   "memory",
@@ -36,6 +38,8 @@ export type OnboardingErrorClass = z.infer<typeof OnboardingErrorClassSchema>;
 export const OnboardingStepStatusSchema = z.enum(["todo", "done", "skipped", "failed"]);
 export const OnboardingConnectMethodSchema = z.enum(["api_key"]);
 export const OnboardingNameMethodSchema = z.enum(["custom_name", "default_name"]);
+/** The answer to "How did you hear about us?" (`SWARM_ORG_ACQUISITION_SOURCE`). */
+export const OnboardingSourceMethodSchema = z.enum(COMPANY_ACQUISITION_SOURCES);
 export const OnboardingAiMethodSchema = z.enum([
   "claude_setup_token",
   "claude_api_key",
@@ -83,6 +87,7 @@ export const OnboardingFirstTaskMethodSchema = z.enum(["suggestion", "free_form"
 export const OnboardingStepMethodSchema = z.union([
   OnboardingConnectMethodSchema,
   OnboardingNameMethodSchema,
+  OnboardingSourceMethodSchema,
   OnboardingAiMethodSchema,
   OnboardingAgentsMethodSchema,
   OnboardingMemoryPresetSchema,
@@ -110,6 +115,7 @@ function onboardingStepStateSchema<T extends z.ZodEnum>(method: T) {
 
 const OnboardingConnectStepStateSchema = onboardingStepStateSchema(OnboardingConnectMethodSchema);
 const OnboardingNameStepStateSchema = onboardingStepStateSchema(OnboardingNameMethodSchema);
+const OnboardingSourceStepStateSchema = onboardingStepStateSchema(OnboardingSourceMethodSchema);
 const OnboardingAiStepStateSchema = onboardingStepStateSchema(OnboardingAiMethodSchema);
 const OnboardingAgentsStepStateSchema = onboardingStepStateSchema(OnboardingAgentsMethodSchema);
 const OnboardingMemoryStepStateSchema = onboardingStepStateSchema(OnboardingMemoryPresetSchema);
@@ -121,7 +127,7 @@ const OnboardingFirstTaskStepStateSchema = onboardingStepStateSchema(
   OnboardingFirstTaskMethodSchema,
 );
 
-export const OnboardingStateSchema = z.object({
+const OnboardingStateSchema = z.object({
   version: z.literal(1),
   startedAt: z.string().datetime(),
   currentStep: OnboardingStepIdSchema,
@@ -133,6 +139,7 @@ export const OnboardingStateSchema = z.object({
   steps: z.object({
     connect: OnboardingConnectStepStateSchema,
     name: OnboardingNameStepStateSchema,
+    source: OnboardingSourceStepStateSchema,
     ai: OnboardingAiStepStateSchema,
     agents: OnboardingAgentsStepStateSchema,
     memory: OnboardingMemoryStepStateSchema,
@@ -217,6 +224,13 @@ export const OnboardingActionSchema = z.union([
   z
     .object({
       action: z.literal("complete"),
+      step: z.literal("source"),
+      method: OnboardingSourceMethodSchema,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("complete"),
       step: z.literal("ai"),
       method: OnboardingAiMethodSchema,
     })
@@ -245,7 +259,16 @@ export const OnboardingActionSchema = z.union([
   z
     .object({
       action: z.literal("skip"),
-      step: z.enum(["name", "ai", "agents", "memory", "integrations", "files", "first_task"]),
+      step: z.enum([
+        "name",
+        "source",
+        "ai",
+        "agents",
+        "memory",
+        "integrations",
+        "files",
+        "first_task",
+      ]),
     })
     .strict(),
   z
@@ -370,6 +393,7 @@ function freshState(now: string, autoCompleted: boolean): OnboardingState {
     steps: {
       connect: emptyStep(),
       name: emptyStep(),
+      source: emptyStep(),
       ai: emptyStep(),
       agents: emptyStep(),
       memory: emptyStep(),
@@ -577,6 +601,13 @@ async function deriveState(
   const orgName = process.env.SWARM_ORG_NAME?.trim();
   if (state.steps.name.status !== "done" && orgName && orgName !== "Your Swarm") {
     changed = completeStep(state, "name", "custom_name", true, events) || changed;
+  }
+  // An answer saved anywhere (setup, the Home card, the feedback popup, Settings) answers the step.
+  const source = OnboardingSourceMethodSchema.safeParse(
+    process.env.SWARM_ORG_ACQUISITION_SOURCE?.trim(),
+  );
+  if (state.steps.source.status !== "done" && source.success) {
+    changed = completeStep(state, "source", source.data, true, events) || changed;
   }
   if (
     state.steps.ai.status !== "done" &&

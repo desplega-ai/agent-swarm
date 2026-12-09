@@ -1,4 +1,5 @@
 import { getMcpServerById, getResolvedConfig } from "@/be/db";
+import { isHiddenFromConfigReads } from "@/be/swarm-config-guard";
 import { McpHttpClient, type McpTool, type McpToolCallEnvelope } from "@/mcp-client/http-client";
 import { ensureMcpToken } from "@/oauth/ensure-mcp-token";
 import { assertUrlSafe, publicEndpointSsrfOptions } from "@/oauth/mcp-wrapper";
@@ -44,7 +45,10 @@ async function resolveHeaderConfigKeys(
     return {};
   }
 
-  const configs = await getResolvedConfig(context.agentId, context.repoId);
+  // API-only and internal rows stay on the API: they never resolve into a header.
+  const configs = (await getResolvedConfig(context.agentId, context.repoId)).filter(
+    (config) => !isHiddenFromConfigReads(config.key),
+  );
   const configMap = new Map(configs.map((config) => [config.key, config.value]));
   const secretKeys = new Set(configs.filter((config) => config.isSecret).map((c) => c.key));
   const resolved: Record<string, string> = {};

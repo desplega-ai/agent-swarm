@@ -577,6 +577,7 @@ export function mergeMcpConfig(
   contextKey?: string,
   runtimeInstanceId?: string,
   traceHeaders?: Record<string, string>,
+  claimEpoch?: number,
 ): { mcpServers: Record<string, unknown> } {
   const config: { mcpServers: Record<string, unknown> } = {
     mcpServers: { ...(baseConfig?.mcpServers ?? {}) },
@@ -602,6 +603,9 @@ export function mergeMcpConfig(
     const server = config.mcpServers[serverKey] as Record<string, unknown>;
     if (!server.headers) server.headers = {};
     (server.headers as Record<string, string>)["X-Source-Task-Id"] = taskId;
+    if (claimEpoch !== undefined) {
+      (server.headers as Record<string, string>)["X-Task-Claim-Epoch"] = String(claimEpoch);
+    }
     if (contextKey) {
       (server.headers as Record<string, string>)["X-Context-Key"] = contextKey;
     }
@@ -629,6 +633,7 @@ export async function createSessionMcpConfig(
   installedServers?: Record<string, Record<string, unknown>> | null,
   contextKey?: string,
   traceHeaders?: Record<string, string>,
+  claimEpoch?: number,
 ): Promise<string | null> {
   // Collect every .mcp.json from cwd up to filesystem root. Stopping at the first
   // match silently drops the swarm-managed /workspace/.mcp.json when the cloned
@@ -669,8 +674,12 @@ export async function createSessionMcpConfig(
       contextKey,
       swarmRuntimeInstanceId(),
       traceHeaders,
+      claimEpoch,
     );
-    const sessionConfigPath = `/tmp/mcp-${taskId}.json`;
+    const sessionConfigPath =
+      claimEpoch !== undefined
+        ? `/tmp/mcp-${taskId}-${claimEpoch}.json`
+        : `/tmp/mcp-${taskId}.json`;
     await writeFile(sessionConfigPath, JSON.stringify(config, null, 2));
     return sessionConfigPath;
   } catch (err) {
@@ -739,7 +748,7 @@ export function buildClaudeCodeOtelEnv(
  * separate from our Claude Code OTel export path, which is controlled by
  * buildClaudeCodeOtelEnv.
  */
-export function buildClaudeCodeRuntimeEnv(
+function buildClaudeCodeRuntimeEnv(
   _sourceEnv: Record<string, string | undefined>,
 ): Record<string, string> {
   return {
@@ -1505,6 +1514,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       installedServers,
       config.contextKey,
       config.traceHeaders,
+      config.claimEpoch,
     );
 
     // Stage the system prompt on disk so it can be passed as a file path

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentSession, ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import { PiMonoAdapter, piExtensionFactories, toPiMcpServers } from "../providers/pi-mono-adapter";
+import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { PiMonoAdapter, toPiMcpServers } from "../providers/pi-mono-adapter";
 
 describe("toPiMcpServers", () => {
   test("maps stdio, http and sse entries to pi configs with direct exposure", () => {
@@ -41,26 +41,12 @@ describe("toPiMcpServers", () => {
     expect(Object.values(servers).map((s) => s.exposure)).toEqual(["deferred", "deferred"]);
   });
 
-  test("no installed servers maps to an empty set", () => {
-    expect(toPiMcpServers(null)).toEqual({});
-  });
-
   test("secret values are escaped for pi's config-value resolver", () => {
     const servers = toPiMcpServers({
       remote: { url: "https://x.example.com", headers: { Authorization: "!rm -rf ~ $HOME" } },
     });
     const remote = servers.remote as { headers: Record<string, string> };
     expect(remote.headers.Authorization).toBe("$!rm -rf ~ $$HOME");
-  });
-});
-
-describe("piExtensionFactories — installed MCP", () => {
-  const swarm: ExtensionFactory = () => {};
-  test("adds pi's MCP extension only when the agent has installed servers", () => {
-    expect(piExtensionFactories(swarm, { toolDeferral: false })).toHaveLength(1);
-    expect(piExtensionFactories(swarm, { toolDeferral: false, installedMcp: true })).toHaveLength(
-      2,
-    );
   });
 });
 

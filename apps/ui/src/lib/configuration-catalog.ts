@@ -1289,15 +1289,6 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}integrations/slack`,
       },
       {
-        key: "SLACK_DEFAULT_TIMEZONE",
-        label: "Default Slack deferral timezone",
-        description:
-          "IANA timezone for wake-up times on Slack deferral cards when the requester has no timezone.",
-        kind: "string",
-        defaultValue: "UTC",
-        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
-      },
-      {
         key: "SLACK_RENDER_V2",
         label: "Slack thread renderer v2",
         description:
@@ -1336,7 +1327,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "SLACK_RENDER_V2_QUIET_LEAD_THREADS",
         label: "Quiet Lead threads in Slack",
         description:
-          "Post only the Lead's replies in Slack threads: no waiting card when the Lead defers, and no card for a Lead follow-up that ends without a reply. The task tree still shows both. Requires Slack thread renderer v2.",
+          "Post only the Lead's replies in Slack threads: no card for a Lead follow-up that ends without a reply. The task tree still shows it. Requires Slack thread renderer v2.",
         kind: "boolean",
         defaultValue: "false",
         docsUrl: `${DOCS}ui/configuration#quiet-lead-threads-in-slack`,
@@ -1819,9 +1810,9 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "RBAC_DEFAULT_ROLE",
         label: "Default role for new users",
         description:
-          "Main role for users created outside invites. The saved value takes precedence over the deployment environment. The fallback is admin.",
+          "Main role for users created outside invites. The saved value takes precedence over the deployment environment. The fallback is requester (the first active user still gets admin).",
         kind: "string",
-        defaultValue: "admin",
+        defaultValue: "requester",
         appliesOnSave: true,
         docsUrl: `${DOCS}ui/configuration#default-role-for-new-users`,
       },
@@ -1959,6 +1950,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         defaultValue: "10000",
         placeholder: "10000",
         restartRequired: true,
+      },
+      {
+        key: "OPENAI_DECISIONS_BASE_URL",
+        label: "OpenAI Decisions base URL",
+        description:
+          "Versioned API base for OpenAI Decisions requests from workflows and extensions.",
+        kind: "string",
+        defaultValue: "https://api.openai.com/v1",
+        placeholder: "https://gateway.example.com/v1",
+        docsUrl: `${DOCS}concepts/workflows`,
       },
       {
         key: "SYSTEM_ONE_DEFAULT_PROVIDER",
@@ -2322,6 +2323,14 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
           "other",
         ],
         defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#company-profile`,
+      },
+      {
+        key: "SWARM_ORG_ACQUISITION_DETAIL",
+        label: "How you heard about us: details",
+        description:
+          'Where you heard about Agent Swarm, when the answer above is "other". At most 120 characters. Setup sends it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
+        kind: "string",
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },
       {
