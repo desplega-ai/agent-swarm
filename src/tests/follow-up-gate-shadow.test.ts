@@ -520,4 +520,30 @@ describe("clean completions", () => {
     });
     await finish(await unscheduled({ parentTaskId: started.id, source: "mcp" }));
   });
+
+  test("a resumed scheduled run or a hand-off to the Lead keeps the follow-up", async () => {
+    // Resume and defer wake-up tasks carry no scheduleId; the chain reaches it.
+    const scheduled = await workerTask({ scheduleId: NOT_GATED });
+    const resumed = await unscheduled({
+      parentTaskId: scheduled.id,
+      source: "system",
+      taskType: "resume",
+    });
+    expect(resumed.scheduleId).toBeFalsy();
+    await finish(resumed);
+
+    for (const output of [
+      "PR opened.\n\nFollow-ups for Lead: route a reviewer.",
+      "lead should merge it",
+    ]) {
+      const task = await unscheduled();
+      expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).not.toBeNull();
+    }
+
+    const brief = await createTaskExtended("Open the PR. Lead owns every downstream step.", {
+      agentId: workerId,
+    });
+    await startTask(brief.id);
+    await finish((await getTaskById(brief.id)) as AgentTask);
+  });
 });

@@ -714,6 +714,14 @@ async function findDeferredWakeFor(task: AgentTask, agentId: string): Promise<De
 const CONVERSATION_KEY_FAMILIES = new Set(["slack", "agentmail", "chat-sdk", "ui"]);
 
 /**
+ * A worker hand-off to the Lead keeps a clean completion's follow-up: output
+ * such as "Follow-ups for Lead:" or "Lead should change that line", or a brief
+ * that says "Lead owns every downstream step". Plain phrase match, no parsing.
+ */
+const LEAD_HANDOFF_IN_OUTPUT = /follow-ups? for (the )?lead\b|\blead should\b/i;
+const LEAD_OWNS_DOWNSTREAM_IN_BRIEF = /\blead owns every downstream step/i;
+
+/**
  * Create the lead follow-up for a finished worker task.
  *
  * Deferred worker completions are skipped, including explicit onCompleted
@@ -728,9 +736,10 @@ const CONVERSATION_KEY_FAMILIES = new Set(["slack", "agentmail", "chat-sdk", "ui
  * rejected `chainedTaskId` keeps it for the same reason.
  *
  * A clean completion creates no follow-up: no instructions, no rejected
- * chain, no extension `modify`, no schedule, and no conversation (Slack,
- * email, chat, dashboard session) a person reads the result in. Failures
- * always create one.
+ * chain, no extension `modify`, no hand-off to the Lead in the output or
+ * brief, no schedule on the task or the work it resumes, and no conversation
+ * (Slack, email, chat, dashboard session) a person reads the result in.
+ * Failures always create one.
  *
  * With `FOLLOW_UP_GATE_MODE=shadow`, a gated scheduled run also records a
  * verifier's would-skip decision after commit; the follow-up is never skipped.
@@ -939,10 +948,13 @@ export async function createWorkerTaskFollowUp(args: {
     !instructions &&
     !chainRejection &&
     preFollowUp.action !== "modify" &&
-    !task.scheduleId &&
+    !LEAD_HANDOFF_IN_OUTPUT.test(output ?? "") &&
+    !LEAD_OWNS_DOWNSTREAM_IN_BRIEF.test(task.task) &&
     !(task.slackChannelId && task.slackThreadTs) &&
     !CONVERSATION_KEY_FAMILIES.has(task.contextKey?.split(":")[1] ?? "") &&
     !chatContextKey &&
+    // Resume and defer wake-up tasks carry no scheduleId of their own.
+    !(await findOnContinuationChain(task, (t) => t.scheduleId || undefined)) &&
     !(await inDashboardSession(task))
   ) {
     try {
@@ -1081,7 +1093,7 @@ async function inDashboardSession(task: AgentTask): Promise<boolean> {
   return rootTask?.source === "ui" || rootTask?.taskType === LEAD_SESSION_TASK_TYPE;
 }
 
-/** Hop cap for `deferredWorkChatContextKey`; a defer/resume chain is short. */
+/** Hop cap for `findOnContinuationChain`; a defer/resume chain is short. */
 const MAX_CONTINUATION_HOPS = 32;
 
 /**
@@ -1095,10 +1107,25 @@ const MAX_CONTINUATION_HOPS = 32;
  */
 async function deferredWorkChatContextKey(task: AgentTask): Promise<string | undefined> {
   if (chatThreadOfContextKey(task.contextKey)) return undefined;
+  return findOnContinuationChain(task, (t) =>
+    chatThreadOfContextKey(t.contextKey) ? t.contextKey : undefined,
+  );
+}
+
+/**
+ * The first value `pick` returns for the task or, walking back through its
+ * defer wake-up (`schedule/deferred`) and resume (`system/resume`) parents,
+ * for the work it continues.
+ */
+async function findOnContinuationChain<T>(
+  task: AgentTask,
+  pick: (task: AgentTask) => T | undefined,
+): Promise<T | undefined> {
   const seen = new Set<string>();
   let current: AgentTask | null = task;
   while (current && !seen.has(current.id) && seen.size < MAX_CONTINUATION_HOPS) {
-    if (chatThreadOfContextKey(current.contextKey)) return current.contextKey;
+    const found = pick(current);
+    if (found !== undefined) return found;
     const continuation =
       (current.source === "schedule" && current.taskType === "deferred") ||
       (current.source === "system" && current.taskType === "resume");
