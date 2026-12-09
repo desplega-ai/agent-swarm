@@ -791,6 +791,7 @@ Form details:
 - On submit, chosen files upload first, create-only, to `<dir>/<timestamp>-<id>-<n>-<sanitized name>`: a random id per submit and a counter across all fields, so two fields or two submits never write the same path; then the chain runs. `$form.<name>` is the stored path, or an array of paths with `multiple: true`. An upload failure (the error shows agent-fs's text, e.g. its size limit) stops the chain and keeps the form's values. Without an agent-fs connection the field shows a "Connect agent-fs" card, and a required file field disables submit.
 - Values live at `/forms/<formId>/<fieldName>`. `onSubmit` is an action chain.
 - The submit button shows a pending spinner while the chain runs, and `app.mutate` failures in the chain render inline under the fields (not the page banner) — no extra wiring needed.
+- `submitAlign` places the submit button: `start` (default) on its own row at the left, `end` on its own row at the right, `inline` inside the bottom-right corner of the last field's box when that field is `kind: "text"` (a chat-style prompt box; any other last field falls back to `end`). A `text` field's `rows` (1-20) sets its minimum height in lines; it still grows with longer text. For a centered prompt column, wrap the Form in a `Stack` with `maxWidth` (px, or `sm`|`md`|`lg`|`xl`|`2xl`), which caps the width and centers it.
 
 Drawer details:
 

@@ -190,6 +190,11 @@ const stackProps = z.object({
    * to build a viewport-height layout with no page scroll.
    */
   fill: z.boolean().optional(),
+  /**
+   * Caps the width (px, or a token: sm 384, md 448, lg 512, xl 576, 2xl 672)
+   * and centers the Stack horizontally, e.g. a centered composer column.
+   */
+  maxWidth: z.union([z.number().int().min(1), z.enum(["sm", "md", "lg", "xl", "2xl"])]).optional(),
 });
 
 /** Grid tracks are capped at 6 — beyond that a page is a table, not a layout. */
@@ -1152,6 +1157,8 @@ const formFieldSchema = z.object({
    * row by default, every other kind takes one column. `span` overrides that.
    */
   span: z.enum(["half", "full"]).optional(),
+  /** `kind: "text"` — minimum height in lines; the box still grows with longer text. */
+  rows: z.number().int().min(1).max(20).optional(),
 });
 
 const formProps = z.object({
@@ -1160,6 +1167,13 @@ const formProps = z.object({
   title: z.string().optional(),
   fields: z.array(formFieldSchema),
   submitLabel: z.string().optional(),
+  /**
+   * Submit button placement: `start` (default) left on its own row, `end`
+   * right-aligned on its own row, `inline` inside the bottom-right corner of
+   * the last field's box when that field is `kind: "text"` (a chat-style send
+   * button; any other last field falls back to `end`).
+   */
+  submitAlign: z.enum(["start", "end", "inline"]).optional(),
   /**
    * Prefill: `{ <field>: value }`, usually bound to a row (`{ "$state": "/queries/q/data/0" }`).
    * Written into the fields on mount; a later change re-seeds only fields the user has not
@@ -1525,7 +1539,7 @@ export const swarmCatalogSpec = {
       props: stackProps,
       slots: ["default"],
       description:
-        "THE primary layout primitive \u2014 a flex column (default) or row of its children. `gap`/`padding` use the shared spacing scale (none|xs|sm|md|lg|xl, default gap md); `align` is the cross axis, `justify` the main axis, `wrap` lets a row reflow. For rows, set `collapseBelow` (sm|md|lg) so the row stacks vertically on narrow viewports \u2014 filter bars should always set it. `motion` (rise|fade|none, default rise) is the entrance of the direct children on first paint: a 200ms fade plus a 4px rise, staggered 30ms; it never replays on data polls, nested Stacks inherit the parent's entrance, and reduced-motion viewers get a short fade. Use this as the page root and for every section; `Container` is the legacy 2-prop alias kept for older pages. `fill: true` makes this Stack grow to fill the remaining height of a `fill`-aware parent instead of sizing to content — chain it from the page root down to a scrolling leaf to build a viewport-height layout with no page scroll; a non-`fill` sibling keeps its natural height and the `fill` sibling absorbs whatever is left.",
+        "THE primary layout primitive \u2014 a flex column (default) or row of its children. `gap`/`padding` use the shared spacing scale (none|xs|sm|md|lg|xl, default gap md); `align` is the cross axis, `justify` the main axis, `wrap` lets a row reflow. For rows, set `collapseBelow` (sm|md|lg) so the row stacks vertically on narrow viewports \u2014 filter bars should always set it. `motion` (rise|fade|none, default rise) is the entrance of the direct children on first paint: a 200ms fade plus a 4px rise, staggered 30ms; it never replays on data polls, nested Stacks inherit the parent's entrance, and reduced-motion viewers get a short fade. Use this as the page root and for every section; `Container` is the legacy 2-prop alias kept for older pages. `fill: true` makes this Stack grow to fill the remaining height of a `fill`-aware parent instead of sizing to content — chain it from the page root down to a scrolling leaf to build a viewport-height layout with no page scroll; a non-`fill` sibling keeps its natural height and the `fill` sibling absorbs whatever is left. `maxWidth` (px, or sm|md|lg|xl|2xl) caps the width and centers the Stack, e.g. a centered prompt column.",
     },
     Grid: {
       props: gridProps,
@@ -1690,7 +1704,7 @@ export const swarmCatalogSpec = {
     Form: {
       props: formProps,
       description:
-        'Field form. Two columns on desktop: short fields (string, number, date, enum, boolean) pair up, `text` and `file` fields span the row, and `span: "half" | "full"` on a field overrides that; order fields so related pairs sit side by side. `enum` fields are searchable. Values live in state under `/forms/<id>/<field>`; `onSubmit` chains receive `$form` (all collected values) and `$form: "<field>"` for one. `app.mutate` failures in the chain surface inline under the fields (not the page banner), and the submit button shows a pending spinner while the chain runs. `kind: "file"` attaches agent-fs files with the VIEWER\'s own agent-fs key (swarm default drive): `source: "upload"` (default) picks local files and uploads them on submit, before the chain, to `<dir>/<timestamp>-<id>-<n>-<name>` (unique per file, across fields and submits); `"pick"` opens a browser of `dir` (or `/`) to attach a file that already exists; `"both"` offers both. `$form.<name>` is the path, or an array of paths with `multiple: true`. `accept` filters the file picker. An upload failure stops the chain and keeps the values. After an `app.mutate` create step, later steps read the new row\'s id as `{ "$chain": "createdRowId" }` (to open it, or as an `app.action` session key); before one runs the key is null and its param is dropped. Use it, not `$state`: the renderer resolves a chain\'s `$state` reads when the form renders. Without an agent-fs connection the field shows a "Connect agent-fs" card, and a required file field disables submit.',
+        'Field form. Two columns on desktop: short fields (string, number, date, enum, boolean) pair up, `text` and `file` fields span the row, and `span: "half" | "full"` on a field overrides that; order fields so related pairs sit side by side. `enum` fields are searchable. Values live in state under `/forms/<id>/<field>`; `onSubmit` chains receive `$form` (all collected values) and `$form: "<field>"` for one. `app.mutate` failures in the chain surface inline under the fields (not the page banner), and the submit button shows a pending spinner while the chain runs. `kind: "file"` attaches agent-fs files with the VIEWER\'s own agent-fs key (swarm default drive): `source: "upload"` (default) picks local files and uploads them on submit, before the chain, to `<dir>/<timestamp>-<id>-<n>-<name>` (unique per file, across fields and submits); `"pick"` opens a browser of `dir` (or `/`) to attach a file that already exists; `"both"` offers both. `$form.<name>` is the path, or an array of paths with `multiple: true`. `accept` filters the file picker. An upload failure stops the chain and keeps the values. After an `app.mutate` create step, later steps read the new row\'s id as `{ "$chain": "createdRowId" }` (to open it, or as an `app.action` session key); before one runs the key is null and its param is dropped. Use it, not `$state`: the renderer resolves a chain\'s `$state` reads when the form renders. Without an agent-fs connection the field shows a "Connect agent-fs" card, and a required file field disables submit. `submitAlign`: `start` (default), `end` (right on its own row) or `inline` (inside the bottom-right corner of a last `text` field, chat-style). `rows` on a `text` field sets its minimum height in lines.',
     },
     Dialog: {
       props: dialogProps,

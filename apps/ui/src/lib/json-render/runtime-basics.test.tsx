@@ -246,3 +246,68 @@ test("a collapsible row Stack left-aligns only as a phone column and keeps its a
   expect(plain.some((c) => c.endsWith(":items-start"))).toBe(false);
   await act(async () => root.unmount());
 });
+
+test("Form.submitAlign docks the button in a last text field and rows sets its floor", async () => {
+  const Form = swarmComponents.Form as Renderable;
+  const root = mountRoot();
+  const host = document.body.lastElementChild as HTMLElement;
+  const render = (props: Record<string, unknown>) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <StateProvider store={createStateStore({})}>
+            <ActionProvider handlers={{}}>
+              <Form props={{ id: "p", onSubmit: [], ...props }} />
+            </ActionProvider>
+          </StateProvider>
+        </QueryClientProvider>,
+      ),
+    );
+  const prompt = [{ name: "idea", kind: "text", rows: 5 }];
+  await render({ fields: prompt, submitAlign: "inline" });
+  const button = host.querySelector("button[type=submit]") as HTMLElement;
+  expect(button.parentElement?.previousElementSibling?.tagName).toBe("TEXTAREA");
+  const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+  expect(textarea.className).toContain("pb-12");
+  expect(textarea.style.minHeight).toBe("calc(5lh + 3.5rem + 2px)");
+  // A last field that is not text has no box to dock in: the button sits on its own row, right.
+  await render({ fields: [...prompt, { name: "title" }], submitAlign: "inline" });
+  const row = (host.querySelector("button[type=submit]") as HTMLElement).parentElement;
+  expect(row?.className).toBe("md:col-span-2 flex justify-end");
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.minHeight).toBe(
+    "calc(5lh + 1rem + 2px)",
+  );
+  // Default: unchanged markup (left-aligned row, no style or padding on the textarea).
+  await render({ fields: [{ name: "idea", kind: "text" }] });
+  const plain = host.querySelector("textarea") as HTMLTextAreaElement;
+  expect(plain.getAttribute("style")).toBeNull();
+  expect(plain.className).not.toContain("pb-12");
+  expect((host.querySelector("button[type=submit]") as HTMLElement).parentElement?.className).toBe(
+    "md:col-span-2",
+  );
+  await act(async () => root.unmount());
+});
+
+test("Stack.maxWidth caps the width and centers it; no maxWidth adds nothing", async () => {
+  const Stack = swarmComponents.Stack as (arg: {
+    props: unknown;
+    children?: ReactNode;
+  }) => ReactNode;
+  const root = mountRoot();
+  const el = async (props: Record<string, unknown>) => {
+    await act(async () => root.render(<Stack props={props}>x</Stack>));
+    return document.body.lastElementChild?.firstElementChild as HTMLElement;
+  };
+  const px = await el({ maxWidth: 720 });
+  expect(px.style.maxWidth).toBe("720px");
+  expect(px.className.split(" ")).toEqual(expect.arrayContaining(["mx-auto", "w-full"]));
+  const token = await el({ maxWidth: "2xl" });
+  expect(token.className.split(" ")).toEqual(
+    expect.arrayContaining(["mx-auto", "w-full", "max-w-2xl"]),
+  );
+  expect(token.getAttribute("style")).toBeNull();
+  const plain = await el({});
+  expect(plain.getAttribute("style")).toBeNull();
+  expect(plain.className).not.toContain("mx-auto");
+  await act(async () => root.unmount());
+});
