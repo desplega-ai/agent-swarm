@@ -376,13 +376,16 @@ export async function waitForOutcome(
   }
 }
 
-export function expectChannelWakeTime(
+/**
+ * A deferral shows no wake-up time anywhere in the thread: the time is a
+ * ceiling, not an estimate. `timeZone` is the zone a card would have used.
+ */
+export function expectNoChannelWakeTime(
   ctx: ScenarioContext,
   threadTs: string,
   label: string,
   deferredUntil: string,
   timeZone = "UTC",
-  labelZone = false,
 ): void {
   const visible = JSON.stringify(
     ctx.slack
@@ -390,32 +393,22 @@ export function expectChannelWakeTime(
       .filter((message) => message.ts === threadTs || message.thread_ts === threadTs)
       .map((message) => [message.text, message.blocks]),
   );
-  for (const [what, pattern] of [
-    ["an `at the latest` ceiling", /at the latest/],
-    ["a stored-card wake-up day", /\b(?:today|tomorrow|on \d{2}-\d{2}) at\b/],
-  ] as const) {
-    const match = visible.match(pattern);
-    expect(!match, `${label} Slack thread showed ${what}: ${JSON.stringify(match?.[0])}`);
-  }
-  const target = new Date(deferredUntil);
   const clock = new Intl.DateTimeFormat("en-GB", {
     timeZone,
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-  }).format(target);
-  const abbreviation = new Intl.DateTimeFormat(timeZone.startsWith("Europe/") ? "en-GB" : "en-US", {
-    timeZone,
-    timeZoneName: "short",
-  })
-    .formatToParts(target)
-    .find((part) => part.type === "timeZoneName")!.value;
-  const labelled = `${clock} ${abbreviation}`;
-  expect(
-    visible.includes(labelled) === labelZone,
-    `${label} expected timezone label: ${labelZone}, got ${visible}`,
-  );
-  expect(visible.includes(clock), `${label} Slack thread did not show the wake-up time ${clock}`);
+  }).format(new Date(deferredUntil));
+  for (const [what, pattern] of [
+    ["an `at the latest` ceiling", /at the latest/],
+    ["a stored-card wake-up day", /\b(?:today|tomorrow|on \d{2}-\d{2}) at\b/],
+    ["a check-back line", /Checking back/],
+    ["a resumes-by line", /resumes by/],
+    ["the wake-up time", new RegExp(`\\b${clock}\\b`)],
+  ] as const) {
+    const match = visible.match(pattern);
+    expect(!match, `${label} Slack thread showed ${what}: ${JSON.stringify(match?.[0])}`);
+  }
 }
 
 /**

@@ -1,3 +1,4 @@
+import { getTaskById } from "../be/db";
 import { getTrackerSync, updateTrackerSync } from "../be/db-queries/tracker";
 import { ensureToken } from "../oauth/ensure-token";
 import { withUiSpecFallback } from "../ui-spec/fallback";
@@ -70,6 +71,17 @@ async function handleTaskCreated(data: unknown): Promise<void> {
   const { taskId, source } = data as { taskId: string; source?: string };
   if (!taskId) return;
 
+  // A deferral's wake-up continues its AgentSession, so the final answer closes it.
+  if (source === "schedule") {
+    const wake = await getTaskById(taskId);
+    const sessionId = wake?.parentTaskId && taskSessionMap.get(wake.parentTaskId);
+    if (wake?.taskType === "deferred" && wake.parentTaskId && sessionId) {
+      taskSessionMap.set(taskId, sessionId);
+      taskSessionMap.delete(wake.parentTaskId);
+    }
+    return;
+  }
+
   // Only post action activities for Linear-sourced tasks that have an AgentSession
   if (source !== "linear") return;
 
@@ -136,6 +148,8 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
   if (!sync) return;
 
   if (shouldSkipForLoopPrevention(sync)) return;
+  // A deferral posts nothing: its wake-up takes over this sync and its AgentSession.
+  if ((await getTaskById(taskId))?.deferredAt) return;
 
   const sessionId = taskSessionMap.get(taskId);
   // The card text joins the prose before formatLinearOutcomeBody, so the body cap still holds.

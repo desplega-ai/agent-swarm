@@ -1251,7 +1251,7 @@ Completes this task now with status `completed` and books a wake-up for you. Use
 | `summary` | `string` | Yes | - | What you did so far and where things stand. Stored in the task log. |
 | `output` | `string` | No | - | Required when the task has an outputSchema: a JSON string matching that schema, stored verbatim as terminal output. Ignored for tasks without an outputSchema. |
 | `note` | `string` | Yes | - | What is pending, and what to check on wake-up. |
-| `statusText` | `string` | No | - | A short update for the requester, e.g. 'Editing slide 13 now.' The engine adds the next update time. |
+| `statusText` | `string` | No | - | A short Sessions update for the requester, e.g. 'Editing slide 13 now.' The engine adds the next update time. |
 | `checks` | `array` | No | - | Concrete things to verify on wake-up, one per entry. |
 
 ### update-schedule

@@ -573,6 +573,27 @@ still seed normally. Once an external target exists, its schedule can seed on th
 
 Voice-note transcription is configured on the **Transcription** card under **Connect → AI providers**, not on this page. See [Voice notes](/docs/integrations/chat-sdk#voice-notes).
 
+## Deferral updates
+
+Sessions and stored task output show the next update in the requester’s timezone. An unknown requester timezone falls back to the swarm timezone (`TZ`, default UTC). A different requester timezone gets a short label.
+
+| Config key | Default text or value |
+| --- | --- |
+| `DEFERRAL_TEXT_WAITING` | `Working on it with {who}. Next update by {when}.` |
+| `DEFERRAL_TEXT_CHECKING` | `Next update by {when}.` |
+| `DEFERRAL_HIDE_AGENT_NAMES` | `false`. Set to `true` to replace the wait target with “the team”. If the highest-priority setting is marked secret, the card also shows “the team”. |
+
+Set a global default here, or set a repository or agent entry in swarm config.
+Repository settings take precedence over agent settings, then global settings. New deferrals
+capture the selected template and requester timezone so a later profile edit keeps the posted card and the Sessions view consistent. An empty template selects the built-in wording.
+Use `{who}` for the wait target (empty for timers), `{when}` for the complete check-in time,
+`{date}` for today, tomorrow or a month and day, `{time}` for the 24-hour clock and
+`{tz}` for the zone abbreviation or offset at the scheduled instant. For example,
+`Update from {who} by {when}.` can read “Update from the team by tomorrow 09:00 CET.”
+
+An agent can supply a single requester-facing `statusText` of up to 160 characters without URLs. Bare domains count as links, including names such as `README.md` that also identify files.
+It replaces the template and is followed by “Next update by {when}.” The wake-up note stays in the agent handoff.
+
 ## Task prep concurrency
 
 `RUNNER_PREP_CONCURRENCY` (integer, at least `1`, default `1`) sets how many claimed tasks a worker prepares at once: memories, parent context, repo refresh, skills and prompt, before each session starts. At `1` the worker prepares one task, starts it, then claims the next. Above `1` it claims the next task while earlier ones prepare. Tasks in prep count toward `MAX_CONCURRENT_TASKS`, one git operation runs at a time per clone, follow-ups of one parent start in claim order, and provider sessions start one at a time.
@@ -863,32 +884,6 @@ A saved `http` value uses the native signed HTTP receiver. The setup wizard conf
 Socket Mode and selects `socket` whenever you save its Slack tokens.
 See [Slack integration](/docs/integrations/slack) for the request URL and app manifest setup.
 
-### Slack deferral timezone
-
-Slack deferral cards show wake-up times in the requester's saved timezone. A Slack message
-fills an empty user timezone from the sender's Slack profile. If the requester has no
-timezone, **Default Slack deferral timezone** (`SLACK_DEFAULT_TIMEZONE`) supplies an IANA
-zone such as `America/New_York`. Without this setting, cards use the swarm timezone (`TZ`, default UTC).
-Slack and Sessions show the next update in the requester's timezone and add its short
-label when it differs from the default.
-
-| Config key | Default text or value |
-| --- | --- |
-| `DEFERRAL_TEXT_WAITING` | `Working on it with {who}. Next update by {when}.` |
-| `DEFERRAL_TEXT_CHECKING` | `Next update by {when}.` |
-| `DEFERRAL_HIDE_AGENT_NAMES` | `false`. Set to `true` to replace the wait target with “the team”. If the highest-priority setting is marked secret, the card also shows “the team”. |
-
-Set a global default here, or set a repository or agent entry in swarm config.
-Repository settings take precedence over agent settings, then global settings. New deferrals
-capture the selected template and requester timezone so a later profile edit keeps the posted card and the Sessions view consistent. An empty template selects the built-in wording.
-Use `{who}` for the wait target (empty for timers), `{when}` for the complete check-in time,
-`{date}` for today, tomorrow or a month and day, `{time}` for the 24-hour clock and
-`{tz}` for the zone abbreviation or offset at the scheduled instant. For example,
-`Update from {who} by {when}.` can read “Update from the team by tomorrow 09:00 CET.”
-
-An agent can supply a single requester-facing `statusText` of up to 160 characters without URLs. Bare domains count as links, including names such as `README.md` that also identify files.
-It replaces the template and is followed by “Next update by {when}.” The wake-up note stays in the agent handoff.
-
 ### Slack task-tree visibility
 
 **Show task tree in Slack threads** (`SLACK_RENDER_V2_TASK_TREE_ENABLED`) is On by default,
@@ -908,15 +903,12 @@ the deployment value, or On when unset.
 **Quiet Lead threads in Slack** (`SLACK_RENDER_V2_QUIET_LEAD_THREADS`) is Off by default.
 Turn it on when a Lead fans work out and answers with `slack-reply` once everything is done:
 
-- A Lead deferral (`defer-task`) posts no ⏳ waiting card. The task tree shows the wait,
-  and the request keeps its 👀 reaction until a wake-up answers.
 - A Lead follow-up that completes without `slack-reply` posts no card. Its output stays
   on the task. A failed or cancelled one still posts its card, and so does a resume,
   whose output may be the only answer to the request.
 
 The thread then shows the request, the task tree and the Lead's replies. A wake-up that
-finishes without replying still posts its result card. With the task tree off, nothing
-in the thread shows the wait. Requires `SLACK_RENDER_V2=true`; applies on the next render
+finishes without replying still posts its result card. Requires `SLACK_RENDER_V2=true`; applies on the next render
 tick through the normal global config reload.
 
 ### Slack reply footer

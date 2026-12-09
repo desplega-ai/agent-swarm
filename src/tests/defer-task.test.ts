@@ -68,9 +68,9 @@ describe("defer-task handler", () => {
   let agentId: string;
   let otherAgentId: string;
 
-  const originalDefault = process.env.SLACK_DEFAULT_TIMEZONE;
+  const originalDefault = process.env.TZ;
   beforeAll(async () => {
-    process.env.SLACK_DEFAULT_TIMEZONE = "UTC";
+    process.env.TZ = "UTC";
     for (const suffix of ["", "-wal", "-shm"]) {
       try {
         await unlink(`${TEST_DB_PATH}${suffix}`);
@@ -102,8 +102,8 @@ describe("defer-task handler", () => {
   });
 
   afterAll(async () => {
-    if (originalDefault === undefined) delete process.env.SLACK_DEFAULT_TIMEZONE;
-    else process.env.SLACK_DEFAULT_TIMEZONE = originalDefault;
+    if (originalDefault === undefined) delete process.env.TZ;
+    else process.env.TZ = originalDefault;
     closeDb();
     for (const suffix of ["", "-wal", "-shm"]) {
       try {

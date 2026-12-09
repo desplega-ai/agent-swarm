@@ -380,6 +380,36 @@ export const slackSessionMirror: Scenario = {
         "The agent's slack-reply did not land exactly once",
       );
 
+      // A deferral mirrors nothing: its wake-up time is a ceiling, not an estimate.
+      const deferringId = await sessionFollowUp(
+        ctx,
+        repliedId,
+        userId,
+        leadId,
+        `mirror deferred prompt ${ctx.nonce}`,
+      );
+      await waitForThreadMessage(ctx, threadTs, "mirror deferred prompt");
+      await claim(ctx, leadId, deferringId);
+      const deferConn = await ctx.connectMcp(leadId);
+      try {
+        expectToolOk(
+          await callTool(deferConn, "defer-task", {
+            taskId: deferringId,
+            delayMs: 86_400_000,
+            summary: "Waiting for the build.",
+            note: "Check the build.",
+          }),
+          "defer-task in the follow-up",
+        );
+      } finally {
+        await deferConn.close();
+      }
+      await waitForOutcomeAbsence(ctx, threadTs, "Deferred");
+      expect(
+        threadMessages(ctx, threadTs, "Checking back").length === 0,
+        "A mirrored deferral showed its wake-up time",
+      );
+
       // reply: only the card.
       await setMirrorMode(ctx, "reply");
       const replyId = await sessionFollowUp(

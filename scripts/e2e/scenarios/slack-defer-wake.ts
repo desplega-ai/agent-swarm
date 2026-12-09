@@ -6,7 +6,7 @@ import {
   ask,
   createChildTask,
   enableSlackRenderV2Only,
-  expectChannelWakeTime,
+  expectNoChannelWakeTime,
   findSlackTask,
   finish,
   registerLead,
@@ -16,6 +16,7 @@ import {
   slackPace,
   waitForEyes,
   waitForOutcome,
+  waitForOutcomeAbsence,
   waitForReaction,
 } from "./slack-helpers";
 
@@ -91,12 +92,10 @@ function reactionNames(ctx: ScenarioContext, ts: string): string[] {
 }
 
 /**
- * The event-based half of the deferral card lifecycle, end to end on v2:
- * a lead defers on a delegated child (`wakeOn`), the card names the worker and the
- * next update time, the child settles, the wake-up task
- * answers, and the ⏳ card is rewritten IN PLACE (same ts) by
- * `refreshResolvedDeferralCards()` with the answer. The wake-up posts no card
- * of its own, so the answer lands in the thread exactly once.
+ * The event-based deferral, end to end on v2: a lead defers on a delegated
+ * child (`wakeOn`) and the thread gets no card and no wake-up time; the child
+ * settles, the wake-up task answers, and its card is the first and only
+ * message carrying the answer.
  *
  * While parked, the ask keeps 👀 rather than ✅; once resolved it reads done.
  */
@@ -150,21 +149,9 @@ async function deferOnChildAndWake(ctx: ScenarioContext): Promise<void> {
     `Stored output must keep the event card with its ceiling, got: ${JSON.stringify(storedOutput)}`,
   );
 
-  // Slack shows who the deferral waits on and the next update in the default clock.
-  const card = await waitForOutcome(
-    ctx,
-    message.ts,
-    `Working on it with ${workerName}. Next update by `,
-  );
-  expect(card.bot_id === ctx.slack.bot.botId, "Deferral card must come from the bot");
-  const stopped = await ctx.slack.waitForApiCall("chat.stopStream", {
-    timeoutMs: 30_000,
-    where: (call) => call.args.ts === card.ts && call.args.channel === "C0GENERAL0",
-  });
-  expect(stopped.ok === true, "Deferral card did not finish streaming");
-  expect(JSON.stringify(card).includes("⏳"), "Event-based deferral card must read as waiting");
-  expect(!JSON.stringify(card).includes("✅"), "Event-based deferral card must not read as done");
-  expectChannelWakeTime(ctx, message.ts, "v2 event-based", deferredUntil);
+  // Slack posts no deferral card and no wake-up time.
+  await waitForOutcomeAbsence(ctx, message.ts, `Waiting on ${workerName}`);
+  expectNoChannelWakeTime(ctx, message.ts, "v2 event-based", deferredUntil);
   // Parked is not answered: no ✅ on the ask. (The tree reads "🔄 working"
   // here, since Researcher is still running; slack-defer-eta-v2 covers the
   // "⏳ waiting" header of a thread with nothing else running.)
@@ -204,37 +191,19 @@ async function deferOnChildAndWake(ctx: ScenarioContext): Promise<void> {
 
   const answer = `Release notes published after staging checked out ${ctx.nonce}`;
   await finish(ctx, leadId, wakeId, { status: "completed", output: answer });
-  await waitForOutcome(ctx, message.ts, answer);
-
-  // Same ts, new body: the ⏳ card is closed where it stands.
-  const rewritten = await ctx.slack.waitForApiCall("chat.update", {
-    timeoutMs: 30_000,
-    where: (call) =>
-      call.args.ts === card.ts &&
-      call.args.channel === "C0GENERAL0" &&
-      String(call.args.text ?? "").startsWith("✅"),
-  });
-  expect(rewritten.ok === true, "chat.update rewriting the deferral card failed");
-  const cardNow = ctx.slack
-    .messages("general")
-    .find((entry) => entry.ts === card.ts && entry.thread_ts === message.ts);
-  expect(cardNow !== undefined, "The rewritten deferral card is no longer in the thread");
-  const cardText = JSON.stringify(cardNow);
-  expect(!cardText.includes("⏳"), `Resolved deferral card still reads as waiting: ${cardText}`);
-  expect(cardText.includes("✅"), `Resolved deferral card does not read as done: ${cardText}`);
+  const card = await waitForOutcome(ctx, message.ts, answer);
+  expect(card.bot_id === ctx.slack.bot.botId, "The wake-up's card must come from the bot");
+  expect(JSON.stringify(card).includes("✅"), "The wake-up's card does not read as done");
 
   const threadMessages = () => threadMessagesOf(ctx, message.ts);
   const answerCardsNow = () =>
     threadMessages().filter((entry) => JSON.stringify(entry).includes(answer));
-  // The rewrite IS the answer; the wake-up must not post it a second time in
-  // a card of its own. Give such a card the window a render tick needs.
+  // The answer lands once. Give a duplicate card the window a render tick needs.
   await pollUntil(() => answerCardsNow().length > 1, 10_000);
   const answerCards = answerCardsNow();
   expect(
-    answerCards.length === 1 && answerCards[0]!.ts === card.ts,
-    `The wake-up answer landed ${answerCards.length} times in the thread (ts ${answerCards
-      .map((entry) => entry.ts)
-      .join(", ")}); it belongs once, in the rewritten deferral card ${card.ts}`,
+    answerCards.length === 1,
+    `The wake-up answer landed ${answerCards.length} times in the thread`,
   );
   // Resolved: the ask is answered, so it and the tree now read done.
   await waitForReaction(ctx, message.ts, "white_check_mark");
@@ -289,9 +258,9 @@ export const slackDeferWakeV2: Scenario = {
 };
 
 /**
- * The wake-up answers with `slack-reply` instead of in its output: the ⏳
- * card would only say "<lead> completed" above that reply, so it is deleted
- * and the thread keeps the person's ask, the tree and the one reply.
+ * The wake-up answers with `slack-reply` instead of in its output: the
+ * deferral posted no card and the wake-up posts none above the reply, so the
+ * thread keeps the person's ask, the tree and the one reply.
  */
 async function deferThenReplyFromWake(ctx: ScenarioContext): Promise<void> {
   await registerLead(ctx, `e2e-lead-defer-reply-${ctx.nonce}`);
@@ -322,15 +291,7 @@ async function deferThenReplyFromWake(ctx: ScenarioContext): Promise<void> {
       note: "Merge once the review is approved.",
     });
     expect(!result.isError, `defer-task failed: ${JSON.stringify(result)}`);
-    const card = await waitForOutcome(
-      ctx,
-      message.ts,
-      `Working on it with ${workerName}. Next update by `,
-    );
-    await ctx.slack.waitForApiCall("chat.stopStream", {
-      timeoutMs: 30_000,
-      where: (call) => call.args.ts === card.ts,
-    });
+    await waitForOutcomeAbsence(ctx, message.ts, `Waiting on ${workerName}`);
     await slackPace("waiting-on");
 
     await finish(ctx, workerId, childId, { status: "completed", output: "Approved." });
@@ -349,11 +310,6 @@ async function deferThenReplyFromWake(ctx: ScenarioContext): Promise<void> {
     );
     await finish(ctx, leadId, wakeId, { status: "completed", output: "Replied in the thread." });
 
-    const deleted = await ctx.slack.waitForApiCall("chat.delete", {
-      timeoutMs: 30_000,
-      where: (call) => call.args.ts === card.ts && call.args.channel === "C0GENERAL0",
-    });
-    expect(deleted.ok === true, "chat.delete of the answered deferral card failed");
     await waitForReaction(ctx, message.ts, "white_check_mark");
     await waitForTreeHeader(ctx, message.ts, "🧵 ✅ done");
     // The tree is the one bot message that may say "completed".

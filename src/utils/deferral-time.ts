@@ -1,6 +1,4 @@
-// Pure time formatting for deferral cards, shared by `defer-task` and the
-// channel renderers. Kept apart from the tool so Slack rendering does not load
-// the tool's module graph.
+// Shared by stored task output and the Sessions UI.
 
 export function isValidTimezone(zone: unknown): zone is string {
   if (typeof zone !== "string" || !zone) return false;

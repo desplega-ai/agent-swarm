@@ -242,7 +242,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
           .min(1)
           .optional()
           .describe(
-            "A short update for the requester, e.g. 'Editing slide 13 now.' The engine adds the next update time.",
+            "A short Sessions update for the requester, e.g. 'Editing slide 13 now.' The engine adds the next update time.",
           ),
         checks: z
           .array(z.string().min(1))
@@ -347,7 +347,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
         deferralSetting("DEFERRAL_HIDE_AGENT_NAMES", agent.id, repoId),
       ]);
       const hideNames = hideSetting === null || parseEnvFlag(hideSetting, false);
-      const fallbackZone = process.env.SLACK_DEFAULT_TIMEZONE || process.env.TZ;
+      const fallbackZone = process.env.TZ;
       const defaultTimezone = isValidTimezone(fallbackZone) ? fallbackZone : "UTC";
       const { tz } = await resolveRequesterTimezone(task.requestedByUserId, defaultTimezone);
 

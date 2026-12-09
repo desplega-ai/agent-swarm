@@ -183,6 +183,32 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
     icon: ListTodo,
     entries: [
       {
+        key: "DEFERRAL_TEXT_WAITING",
+        label: "Update while waiting on work",
+        description:
+          "Template for a task or external event. Supports {who}, {when}, {time}, {date}, and {tz}. An empty value uses the default.",
+        kind: "string",
+        defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#deferral-updates`,
+      },
+      {
+        key: "DEFERRAL_TEXT_CHECKING",
+        label: "Scheduled update",
+        description:
+          "Template for a timed check-in. Supports {when}, {time}, {date}, {tz}, and {who} (empty for timers). An empty value uses the default.",
+        kind: "string",
+        defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#deferral-updates`,
+      },
+      {
+        key: "DEFERRAL_HIDE_AGENT_NAMES",
+        label: "Hide names in deferral updates",
+        description: "Use “the team” for the subject of requester-facing deferrals.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}ui/configuration#deferral-updates`,
+      },
+      {
         key: "TASK_AUTO_TITLE_ENABLED",
         label: "Automatic task titles",
         description:
@@ -1289,41 +1315,6 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}integrations/slack`,
       },
       {
-        key: "DEFERRAL_TEXT_WAITING",
-        label: "Update while waiting on work",
-        description:
-          "Template for a task or external event. Supports {who}, {when}, {time}, {date}, and {tz}. An empty value uses the default.",
-        kind: "string",
-        defaultValue: "",
-        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
-      },
-      {
-        key: "DEFERRAL_TEXT_CHECKING",
-        label: "Scheduled update",
-        description:
-          "Template for a timed check-in. Supports {when}, {time}, {date}, {tz}, and {who} (empty for timers). An empty value uses the default.",
-        kind: "string",
-        defaultValue: "",
-        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
-      },
-      {
-        key: "DEFERRAL_HIDE_AGENT_NAMES",
-        label: "Hide names in deferral updates",
-        description: "Use “the team” for the subject of requester-facing deferrals.",
-        kind: "boolean",
-        defaultValue: "false",
-        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
-      },
-      {
-        key: "SLACK_DEFAULT_TIMEZONE",
-        label: "Default Slack deferral timezone",
-        description:
-          "IANA timezone for wake-up times on Slack deferral cards when the requester has no timezone.",
-        kind: "string",
-        defaultValue: "UTC",
-        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
-      },
-      {
         key: "SLACK_RENDER_V2",
         label: "Slack thread renderer v2",
         description:
@@ -1362,7 +1353,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "SLACK_RENDER_V2_QUIET_LEAD_THREADS",
         label: "Quiet Lead threads in Slack",
         description:
-          "Post only the Lead's replies in Slack threads: no waiting card when the Lead defers, and no card for a Lead follow-up that ends without a reply. The task tree still shows both. Requires Slack thread renderer v2.",
+          "Post only the Lead's replies in Slack threads: no card for a Lead follow-up that ends without a reply. The task tree still shows it. Requires Slack thread renderer v2.",
         kind: "boolean",
         defaultValue: "false",
         docsUrl: `${DOCS}ui/configuration#quiet-lead-threads-in-slack`,

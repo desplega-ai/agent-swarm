@@ -17,7 +17,7 @@ import {
   COMPANY_USE_CASES,
 } from "../utils/company-profile";
 import { envExportRestrictedError, isEnvExportRestrictedKey } from "../utils/config-env-export";
-import { isValidTimezone, validateDeferralTemplate } from "../utils/deferral-time";
+import { validateDeferralTemplate } from "../utils/deferral-time";
 import { validateEgressAllowlist } from "../utils/egress-guard";
 import { parseEnabledTools } from "../utils/enabled-tools";
 import {
@@ -572,8 +572,6 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   DEFERRAL_TEXT_WAITING: validateDeferralTemplate,
   DEFERRAL_TEXT_CHECKING: validateDeferralTemplate,
   ...booleanValidators(["DEFERRAL_HIDE_AGENT_NAMES"]),
-  SLACK_DEFAULT_TIMEZONE: (value) =>
-    isValidTimezone(value) ? null : "SLACK_DEFAULT_TIMEZONE must be a valid IANA timezone",
   ...booleanValidators(["RESTRICT_WORKER_WRITES"]),
   WORKFLOW_INPUT_ENV_ALLOWLIST: validateWorkflowInputEnvAllowlist,
   [UI_SPEC_SCRIPT_ACTIONS_KEY]: validateScriptActionAllowlist,
