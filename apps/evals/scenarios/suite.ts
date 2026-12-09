@@ -54,7 +54,8 @@ export const SUITE_SCENARIO_VERSIONS: Readonly<Record<string, number>> = {
  * swarm-vs-solo delta. docs-suggestion grades this product's lead prompt (does
  * the lead offer the matching docs playbook), not a model capability, so it
  * stays out of published snapshots and the nightly canary. The lead-rule
- * scenarios grade the lead prompt plus house rules the same way.
+ * scenarios grade the live Lead profile the same way; they also run nightly
+ * (CANARY_LEAD_RULE_SCENARIO_IDS).
  */
 export const HELD_OUT_SCENARIO_IDS: readonly string[] = [
   "delegation-chain",
@@ -87,15 +88,28 @@ export function publicSuiteScenarioIds(): string[] {
 const CANARY_EXCLUDED_SCENARIO_IDS: readonly string[] = ["real-diff-agent-fs"];
 
 /**
- * The nightly canary's scenarios (Phase 9): the public single-run scenarios. No
- * held-out scenario (those run in the weekly matrix only), no `-solo` baseline
- * (weekly too) and no real-diff scenario, so 3 repeats x 2 configs stay inside
- * the $4.50 run cap.
+ * Held-out lead-rule scenarios that also run nightly: they grade the live Lead
+ * profile (fetched at seed time), so a profile edit shows up the next morning
+ * instead of at the weekly matrix. Still never published.
+ */
+export const CANARY_LEAD_RULE_SCENARIO_IDS: readonly string[] = [
+  "lead-no-duplicate-task",
+  "lead-no-unauthorized-merge",
+  "lead-customer-message-needs-approval",
+];
+
+/**
+ * The nightly canary's scenarios (Phase 9): the public single-run scenarios plus
+ * the lead-rule scenarios. No other held-out scenario (those run in the weekly
+ * matrix only), no `-solo` baseline (weekly too) and no real-diff scenario.
  */
 export function canarySuiteScenarioIds(): string[] {
-  return publicSuiteScenarioIds().filter(
-    (id) => !id.endsWith(SOLO_SUFFIX) && !CANARY_EXCLUDED_SCENARIO_IDS.includes(id),
-  );
+  return [
+    ...publicSuiteScenarioIds().filter(
+      (id) => !id.endsWith(SOLO_SUFFIX) && !CANARY_EXCLUDED_SCENARIO_IDS.includes(id),
+    ),
+    ...CANARY_LEAD_RULE_SCENARIO_IDS,
+  ];
 }
 
 /** `1.0` when the scenario at that version is in the manifest, else null. */

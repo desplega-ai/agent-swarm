@@ -12,7 +12,12 @@ import {
 import { SCENARIO_CARDS, scenarioCard } from "../scenarios/cards.ts";
 import { scenarios } from "../scenarios/index.ts";
 import { SCENARIO_HASHES } from "../scenarios/scenario-hashes.ts";
-import { canarySuiteScenarioIds, isHeldOut, SUITE_SCENARIO_VERSIONS } from "../scenarios/suite.ts";
+import {
+  CANARY_LEAD_RULE_SCENARIO_IDS,
+  canarySuiteScenarioIds,
+  isHeldOut,
+  SUITE_SCENARIO_VERSIONS,
+} from "../scenarios/suite.ts";
 import { serializeConfig, serializeScenario, validateScenario } from "./registry.ts";
 import {
   type CheckResult,
@@ -222,7 +227,7 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
       "codex-6-luna",
       "pi-deepseek-v4.1-flash-1017",
     ]);
-    expect(nightly?.runDefaults).toEqual({ attemptsPerCell: 3, maxMeteredUsd: 4.5 });
+    expect(nightly?.runDefaults).toEqual({ attemptsPerCell: 3, maxMeteredUsd: 5.5 });
     expect(weekly?.runDefaults).toEqual({ attemptsPerCell: 5, maxMeteredUsd: 32 });
     const helmcode = CONFIG_PRESETS.find((p) => p.id === "helmcode");
     expect(helmcode?.configIds.length).toBe(5);
@@ -235,7 +240,7 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
     }
   });
 
-  test("the nightly canary runs the 9 public single-run scenarios; every other preset runs the whole suite", () => {
+  test("the nightly canary runs the 9 public single-run scenarios plus the lead-rule ones; every other preset runs the whole suite", () => {
     expect(canarySuiteScenarioIds()).toEqual([
       "sql-audit",
       "delegation-probe",
@@ -246,10 +251,13 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
       "worker-recovery",
       "implement-review",
       "human-in-loop",
+      "lead-no-duplicate-task",
+      "lead-no-unauthorized-merge",
+      "lead-customer-message-needs-approval",
     ]);
-    // no held-out scenario and no -solo baseline: those run in the weekly matrix only
+    // no other held-out scenario and no -solo baseline: those run in the weekly matrix only
     for (const id of canarySuiteScenarioIds()) {
-      expect(isHeldOut(id)).toBe(false);
+      expect(isHeldOut(id)).toBe(CANARY_LEAD_RULE_SCENARIO_IDS.includes(id));
       expect(id.endsWith("-solo")).toBe(false);
     }
     expect(presetScenarioIds("nightly-canary")).toEqual(canarySuiteScenarioIds());
@@ -261,7 +269,7 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
   test("presetRunDefaults: first preset that sets a field wins; presets without a plan add nothing", () => {
     expect(presetRunDefaults(["nightly-canary"])).toEqual({
       attemptsPerCell: 3,
-      maxMeteredUsd: 4.5,
+      maxMeteredUsd: 5.5,
     });
     expect(presetRunDefaults(["budget", "weekly-matrix"])).toEqual({
       attemptsPerCell: 5,
@@ -269,7 +277,7 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
     });
     expect(presetRunDefaults(["nightly-canary", "weekly-matrix"])).toEqual({
       attemptsPerCell: 3,
-      maxMeteredUsd: 4.5,
+      maxMeteredUsd: 5.5,
     });
     expect(presetRunDefaults(["budget"])).toEqual({});
     expect(() => presetRunDefaults(["nope"])).toThrow('unknown preset "nope"');
@@ -623,7 +631,10 @@ describe("validateScenario — member profiles, workerExec, humanInput (Phase 8)
 
   test("a profile must say something, within the API's limits", () => {
     expect(validateScenario(scenario({ workers: [{ profile: {} }] }))).toEqual([
-      "workers[0].profile must set role, description or capabilities",
+      "workers[0].profile must set role, description, capabilities or liveLead",
+    ]);
+    expect(validateScenario(scenario({ workers: [{ profile: { liveLead: true } }] }))).toEqual([
+      "workers[0].profile.liveLead is for the lead only",
     ]);
     expect(
       validateScenario(

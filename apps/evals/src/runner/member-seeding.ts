@@ -5,6 +5,7 @@
  * a teammate without its profile or its files makes the scenario unfair.
  */
 
+import type { LeadIdentity, LiveLeadProfile } from "../swarm/live-lead-profile.ts";
 import type { ScenarioSeed, WorkerProfile } from "../types.ts";
 
 export interface SeedMember {
@@ -15,17 +16,44 @@ export interface SeedMember {
   profile?: WorkerProfile;
 }
 
+/** Resolves `profile.liveLead`: where the live files come from and how to read the written row back. */
+export interface LiveLeadDeps {
+  fetch: () => Promise<LiveLeadProfile>;
+  /** sha256 (leadIdentitySha) of the member's stored claudeMd/soulMd/identityMd. */
+  readSha: (agentId: string) => Promise<string>;
+  /** Wait before the read-back; default 5 s. */
+  settleMs?: number;
+}
+
 /** Write each member's declared profile. Returns the members it wrote, for the log. */
 export async function applyMemberProfiles(
   members: SeedMember[],
-  update: (agentId: string, profile: WorkerProfile) => Promise<void>,
+  update: (agentId: string, profile: WorkerProfile & Partial<LeadIdentity>) => Promise<void>,
   log: (msg: string) => void = () => {},
+  live?: LiveLeadDeps,
 ): Promise<number[]> {
   const written: number[] = [];
   for (const m of members) {
     if (!m.profile) continue;
     try {
-      await update(m.agentId, m.profile);
+      const { liveLead, ...declared } = m.profile;
+      if (!liveLead) {
+        await update(m.agentId, declared);
+      } else {
+        if (!live) throw new Error("profile.liveLead needs a live lead source");
+        const src = await live.fetch();
+        // The runner pushes template files for empty fields once at boot; a push that
+        // lands after ours would replace the live text, so read back and rewrite once.
+        for (let i = 0; ; i++) {
+          await update(m.agentId, { ...declared, ...src.fields });
+          await Bun.sleep(live.settleMs ?? 5_000);
+          if ((await live.readSha(m.agentId)) === src.sha256) break;
+          if (i === 1) throw new Error("live lead profile did not stick after 2 writes");
+        }
+        log(
+          `[seed] live lead profile ${m.role} ${m.index}: sha256=${src.sha256} source lead=${src.leadId} updated=${src.lastUpdatedAt ?? "-"}`,
+        );
+      }
     } catch (err) {
       throw new Error(
         `profile for ${m.role} ${m.index} failed: ${err instanceof Error ? err.message : err}`,
