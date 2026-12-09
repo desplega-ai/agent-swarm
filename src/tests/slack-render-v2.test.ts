@@ -2139,7 +2139,7 @@ describe("Slack renderer v2", () => {
     await startTask(ask.id);
     // Mirrors defer-task.ts: the human card as stored output, plus the marker
     // that tells "parked" from "done" on a row whose status is `completed`.
-    await completeTask(ask.id, "Opaque task output", {
+    await completeTask(ask.id, "Another update Jan 15 03:00.", {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
       deferralCard: {
@@ -2156,11 +2156,11 @@ describe("Slack renderer v2", () => {
 
     // Only the task tree's ⏳ line shows the wait: no card, no wake-up time.
     expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
-    expect(JSON.stringify(calls)).not.toContain("Checking back");
+    expect(JSON.stringify(calls)).not.toContain("Another update");
     expect(JSON.stringify(calls)).not.toContain("03:00");
     expect((await getSlackOutcomeMessage(ask.id))?.deliveryAbandonedAt).toBeDefined();
     // The stored output keeps the wake-up time for Sessions and the task log.
-    expect((await getTaskById(ask.id))?.output).toBe("Checking back today at 18:38");
+    expect((await getTaskById(ask.id))?.output).toBe("Another update Jan 15 03:00.");
 
     const schedule = await createScheduledTask({
       name: "deferred-silent",
