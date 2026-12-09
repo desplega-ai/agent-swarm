@@ -1855,6 +1855,9 @@ export interface ScheduledTask {
   enabled: boolean;
   lastRunAt?: string;
   nextRunAt?: string;
+  consecutiveErrors?: number;
+  lastErrorAt?: string;
+  lastErrorMessage?: string;
   createdByAgentId?: string;
   timezone: string;
   model?: string;
@@ -2069,6 +2072,8 @@ export interface WorkflowRun {
   finishedAt?: string;
   /** The `sub-workflow` step that started this run. Unset on a top-level run. */
   parentStepId?: string;
+  /** The schedule that triggered this run. */
+  scheduleId?: string;
 }
 
 /** The run and `sub-workflow` step that started a child run. */
@@ -2204,6 +2209,8 @@ export interface ScriptRun {
   /** Set on a workflow swarm-script step's row: its run and step (output stays on the step). */
   workflowRunId?: string;
   sourceStepId?: string;
+  /** Set when this script run was triggered by a schedule. */
+  scheduleId?: string;
 }
 
 export type ScriptRunListItem = Omit<ScriptRun, "source" | "args" | "output">;

@@ -318,6 +318,7 @@ const VCS_KINDS: ReadonlySet<string> = new Set<VcsEventKind>([
   "pull_request_review",
   "pipeline",
   "check_run",
+  "work_item",
 ]);
 const VCS_PREFIXES = [...VCS_PROVIDERS].map((provider) => `${provider}.`);
 
@@ -332,16 +333,18 @@ function parseVcsEventName(name: string): Pick<VcsEvent, "provider" | "kind" | "
 async function bridgeVcsEvent(name: string, data: unknown): Promise<void> {
   const parsed = parseVcsEventName(name);
   const source = (data ?? {}) as Record<string, unknown>;
-  const repo = text(source.repo);
+  // An Azure DevOps work item names its project, its id, and its comment in its own fields.
+  const workItem = parsed?.kind === "work_item";
+  const repo = text(workItem ? source.project : source.repo);
   if (!parsed || !repo) return;
-  const body = source.body;
+  const body = workItem ? source.comment : source.body;
   const pullRequests = source.pullRequests;
   await dispatchPost(
     "post.vcs.event",
     compact<VcsEvent>({
       ...parsed,
       repo,
-      number: count(source.number),
+      number: count(workItem ? source.work_item_id : source.number),
       // A check run has no title; its name stands in.
       title: text(source.title) ?? text(source.name),
       body: typeof body === "string" || body === null ? body : undefined,

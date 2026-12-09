@@ -343,11 +343,8 @@ export const slackLeadFollowUpCard: Scenario = {
     expectStatus(older, [201], "create the older non-Slack context task");
     const olderId = String(asRecord(older.json).id);
     await claim(ctx, workerId, olderId);
+    // A clean completion outside any conversation creates no Lead follow-up.
     await finish(ctx, workerId, olderId, { status: "completed", output: "older work done" });
-    // Its own follow-up would be the Lead's next poll; clear it first.
-    const olderFollowUpId = await findWorkerFollowUp(ctx, posted.leadId, olderId);
-    await claim(ctx, posted.leadId, olderFollowUpId);
-    await finish(ctx, posted.leadId, olderFollowUpId, { status: "completed", output: "noted" });
     const dispatchMessage = await ctx.slack.postMessage({
       channel: GENERAL,
       user: asker(),
@@ -463,6 +460,8 @@ export const slackLeadFollowUpCard: Scenario = {
         routingReason: "human_pinned",
         agentId: workerId,
         source: "api",
+        // A person waits on an email thread, so the clean completion still gets a follow-up.
+        contextKey: `task:agentmail:plain-${ctx.nonce}`,
       },
     });
     expectStatus(plainRes, [201], "create a worker task outside Slack");

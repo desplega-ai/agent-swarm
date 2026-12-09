@@ -1,4 +1,5 @@
 import { createTaskExtended, getAgentById, getTaskById } from "@/be/db";
+import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { carryUnhandledSteering } from "@/be/steering";
 import { getStorage } from "@/be/storage";
 import { chatThreadOfContextKey, scheduleContextKey } from "@/tasks/context-key";
@@ -116,6 +117,8 @@ export async function createStandaloneScheduleTask(
     // The wake-up continues the deferred task, so it takes over steering the
     // deferred task received but never accepted.
     await carryUnhandledSteering(schedule.parentTaskId, task.id);
+    // The deferral posted nothing to its Linear/Jira issue, so the wake-up answers there.
+    await repointTrackerSyncBySwarmId(schedule.parentTaskId, task.id);
   }
   return task;
 }

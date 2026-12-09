@@ -104,6 +104,17 @@ export class SqliteWorkflowsRepository extends BaseWorkflowsRepository {
     return sql`LIMIT -1 OFFSET ${offset}`;
   }
 
+  protected scheduleTriggerCondition(scheduleId: string): SqlQuery {
+    return sql`EXISTS (
+      SELECT 1 FROM json_each(
+        CASE WHEN json_valid(workflows.triggers) AND json_type(workflows.triggers) = 'array'
+          THEN workflows.triggers ELSE '[]' END
+      ) AS t
+       WHERE json_extract(t.value, '$.type') = 'schedule'
+         AND json_extract(t.value, '$.scheduleId') = ${scheduleId}
+    )`;
+  }
+
   listEnabledByScheduleId(scheduleId: string): Promise<WorkflowRow[]> {
     return this.db.query<WorkflowRow>(sql`
       SELECT w.* FROM workflows w, json_each(w.triggers) AS t

@@ -134,7 +134,7 @@ describe("Session templates: composite resolution", () => {
     // Shared blocks: workspace, memory, communication, secrets.
     for (const shared of [
       "`/workspace/personal/` is yours.",
-      "You MUST use the `memory` skill",
+      "Load the `memory` skill",
       "## How you write",
       "## Secrets",
     ]) {

@@ -453,6 +453,8 @@ describe("store-progress terminal result reporting", () => {
     const task = await createTaskExtended("terminal race guard", {
       agentId: agent.id,
       taskType: "heartbeat",
+      // A person waits on an email thread, so the first completion creates a follow-up.
+      contextKey: "task:agentmail:thread-1",
     });
     await startTask(task.id);
     let completedEvents = 0;

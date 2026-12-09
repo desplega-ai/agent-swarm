@@ -160,6 +160,8 @@ const listWorkflowsRoute = route({
     keyPrefix: AssetKeySchema.optional(),
     /** Matches the name, description or key anywhere, case-insensitive. */
     q: z.string().trim().min(1).max(200).optional(),
+    /** Matches workflows with a schedule trigger bound to this schedule ID. */
+    scheduleId: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(500).optional(),
     /** `full` restores the legacy shape (includes `definition`); default is slim. */
     fields: z.enum(["full", "slim"]).optional(),
@@ -396,6 +398,7 @@ const listWorkflowRunsRoute = route({
   params: z.object({ id: z.string() }),
   query: z.object({
     status: WorkflowRunStatusSchema.optional(),
+    scheduleId: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
     offset: z.coerce.number().int().min(0).optional(),
   }),
@@ -711,6 +714,7 @@ export async function handleWorkflows(
       key: parsed.query.key,
       keyPrefix: parsed.query.keyPrefix,
       q: parsed.query.q,
+      scheduleId: parsed.query.scheduleId,
       limit: parsed.query.limit,
     };
     // List responses default to slim (no `definition`); `?fields=full` restores it.
@@ -1195,6 +1199,7 @@ export async function handleWorkflows(
     if (!parsed) return true;
     const page = await listWorkflowRunsPage(parsed.params.id, {
       status: parsed.query?.status,
+      scheduleId: parsed.query?.scheduleId,
       limit: parsed.query?.limit ?? DEFAULT_WORKFLOW_RUNS_LIMIT,
       offset: parsed.query?.offset ?? 0,
     });

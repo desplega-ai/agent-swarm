@@ -72,8 +72,15 @@ beforeAll(async () => {
 afterEach(() => stopDeferredTaskWaits());
 afterAll(() => closeDb());
 
+// A person waits on an email thread, so a clean completion still gets a follow-up to suppress.
+const CONVERSATION_KEY = "task:agentmail:thread-1";
+
 async function activeTask(agentId: string, options: Parameters<typeof createTaskExtended>[1] = {}) {
-  const task = await createTaskExtended("work in progress", { agentId, ...options });
+  const task = await createTaskExtended("work in progress", {
+    agentId,
+    contextKey: CONVERSATION_KEY,
+    ...options,
+  });
   await startTask(task.id);
   return task;
 }
