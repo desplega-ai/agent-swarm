@@ -94,9 +94,17 @@ function validateWorkerSpec(
     }
   }
   if (spec.profile !== undefined) {
-    const { role, description, capabilities } = spec.profile;
-    if (role === undefined && description === undefined && capabilities === undefined) {
-      errors.push(`${label}.profile must set role, description or capabilities`);
+    const { role, description, capabilities, liveLead } = spec.profile;
+    if (
+      role === undefined &&
+      description === undefined &&
+      capabilities === undefined &&
+      !liveLead
+    ) {
+      errors.push(`${label}.profile must set role, description, capabilities or liveLead`);
+    }
+    if (liveLead && label !== "lead") {
+      errors.push(`${label}.profile.liveLead is for the lead only`);
     }
     // The swarm API's profile route caps role at 100 chars.
     if (role !== undefined && (role.trim().length === 0 || role.length > 100)) {
