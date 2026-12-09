@@ -2237,6 +2237,63 @@ describe("Slack renderer v2", () => {
     });
   }
 
+  // A worker's wake dedups only against the answer to its own ask.
+  for (const path of ["reconcile", "event"] as const) {
+    test(`an independent answer in the thread leaves the direct worker's wake deliverable by ${path}`, async () => {
+      const worker = await createAgent({ name: "Build worker", isLead: false, status: "idle" });
+      const { channelId, threadTs } = uniqueSlackAddress("C_OVERLAP");
+      const direct = {
+        agentId: worker.id,
+        source: "slack" as const,
+        slackChannelId: channelId,
+        slackThreadTs: threadTs,
+        contextKey: slackContextKey({ channelId, threadTs }),
+      };
+      const ask = await createTaskExtended("Check the build", direct);
+      await startTask(ask.id);
+      await completeTask(ask.id, "Checking back today at 18:38", {
+        addTags: ["deferred"],
+        deferredAt: new Date().toISOString(),
+      });
+      await backdateLastUpdated([ask.id], 20);
+      await processSlackRenderV2();
+      const schedule = await createScheduledTask({
+        name: `overlap-defer-${path}`,
+        scheduleType: "one_time",
+        taskTemplate: "Deliver build status",
+        taskType: "deferred",
+        tags: ["deferred"],
+        parentTaskId: ask.id,
+        targetAgentId: worker.id,
+        createdByAgentId: worker.id,
+        nextRunAt: new Date().toISOString(),
+      });
+      const wake = await createStandaloneScheduleTask(schedule);
+      await startTask(wake.id);
+      const version = await createTaskExtended("Which version is running?", direct);
+      await startTask(version.id);
+      await completeTask(version.id, "The deployed version is 7.");
+      await backdateLastUpdated([version.id], 20);
+      await processSlackRenderV2();
+      expect((await getSlackOutcomeMessage(version.id))?.finalizedAt).toBeTruthy();
+      await completeTask(wake.id, "Build 1234 passed.");
+      calls.length = 0;
+      if (path === "event") {
+        markSlackThreadDirty(channelId, threadTs);
+        await flushSlackRenderV2DirtyThreads();
+      } else {
+        await processSlackRenderV2();
+      }
+      await processSlackRenderV2();
+      const deliveries = calls.filter(
+        (c) =>
+          ["chat.update", "chat.startStream"].includes(c.method) &&
+          JSON.stringify(c.payload).includes("Build 1234 passed."),
+      );
+      expect(deliveries).toHaveLength(1);
+    });
+  }
+
   test("a delegated worker's wake-up stays silent: the Lead reports it", async () => {
     const lead = await createAgent({ name: "Delegating Lead", isLead: true, status: "idle" });
     const worker = await createAgent({ name: "Delegated Worker", isLead: false, status: "idle" });

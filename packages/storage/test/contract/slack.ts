@@ -441,6 +441,58 @@ export function slackContract(engine: ContractEngine): void {
       expect(await repo.threadHasAgentReplyOnTasksSince("C1", "1.0", T0, "lead", [])).toBe(false);
     });
 
+    test("reconcile: a worker wake counts only its own answer; a Lead wake counts any", async () => {
+      await storage.executor.run(
+        sql`INSERT INTO slack_render_v2_state (id, activated_at) VALUES (1, ${T0})`,
+      );
+      for (const [id, isLead] of [
+        ["lead", true],
+        ["worker", false],
+      ] as const) {
+        await storage.executor.run(sql`
+          INSERT INTO agents (id, name, "isLead", status, "createdAt", "lastUpdatedAt")
+          VALUES (${id}, ${id}, ${isLead}, 'idle', ${T0}, ${T0})`);
+      }
+      const thread = { slackChannelId: "C5", slackThreadTs: "1.0", status: "completed" };
+      await seedTask(storage, { id: "ask", ...thread, source: "slack", agentId: "worker" });
+      await seedTask(storage, { id: "other", ...thread, source: "slack", agentId: "worker" });
+      for (const [id, agentId] of [
+        ["wake-l", "lead"],
+        ["wake-w", "worker"],
+      ]) {
+        await seedTask(storage, {
+          id,
+          ...thread,
+          source: "schedule",
+          taskType: "deferred",
+          agentId,
+          parentTaskId: "ask",
+          createdAt: T1,
+          finishedAt: T2,
+        });
+      }
+      const reply = (id: string, kind: string, task: string, by: string | null) =>
+        storage.executor.run(sql`
+          INSERT INTO slack_messages (id, context_key, channel_id, thread_ts, ts, kind, task_id,
+            finalized_at, created_at, updated_at, created_by)
+          VALUES (${id}, ${`ctx-${id}`}, 'C5', '1.0', ${`${id}.ts`}, ${kind}, ${task}, ${T2},
+            ${T2}, ${T2}, ${by})`);
+      const EPOCH = "1970-01-01T00:00:00.000Z";
+      const window = { finishedAfter: EPOCH, closureActiveAfter: EPOCH, delegationEnabled: false };
+      const eligibleWakes = async () =>
+        (await repo.pageReconcileCandidates("terminal", "", 50, false, window))
+          .filter((row) => row.id.startsWith("wake") && !!row.eligible)
+          .map((row) => row.id);
+      expect(await eligibleWakes()).toEqual(["wake-l", "wake-w"]);
+      // Another ask answered in the thread: only the Lead wake treats it as answered.
+      await reply("o-other", "outcome", "other", null);
+      await reply("a-other", "agent", "other", "worker");
+      expect(await eligibleWakes()).toEqual(["wake-w"]);
+      // The worker's own reply on its ask answers the wake.
+      await reply("a-ask", "agent", "ask", "worker");
+      expect(await eligibleWakes()).toEqual([]);
+    });
+
     test("trees: render work, settling and the reconcile pages", async () => {
       await storage.executor.run(
         sql`INSERT INTO slack_render_v2_state (id, activated_at) VALUES (1, ${T0})`,

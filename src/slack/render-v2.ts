@@ -2802,10 +2802,20 @@ function endedBefore(task: AgentTask, cutoff: string): boolean {
   return Date.parse(task.finishedAt ?? task.lastUpdatedAt) < Date.parse(cutoff);
 }
 
-/** A Lead wake whose answer already reached the thread. Mirrors SLACK_WAKE_ALREADY_ANSWERED_SQL. */
+/** A wake whose answer already reached the thread. Mirrors WAKE_ALREADY_ANSWERED in storage. */
 async function isWakeAnsweredByReply(task: AgentTask): Promise<boolean> {
-  if (!task.slackChannelId || !task.slackThreadTs) return false;
+  if (!task.slackChannelId || !task.slackThreadTs || !task.agentId) return false;
   if ((await getTaskById(task.id))?.slackReplySent) return true;
+  // A worker's wake answers its own ask; another ask answered in the thread is not its answer.
+  if (!(await getAgentById(task.agentId))?.isLead) {
+    return slackThreadHasAgentReplyOnTasksSince(
+      task.slackChannelId,
+      task.slackThreadTs,
+      task.createdAt,
+      task.agentId,
+      task.parentTaskId ? [task.id, task.parentTaskId] : [task.id],
+    );
+  }
   return slackThreadHasBotReplySince(
     task.slackChannelId,
     task.slackThreadTs,
