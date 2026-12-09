@@ -2,7 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { unlink } from "node:fs/promises";
 import { createServer as createHttpServer, type Server } from "node:http";
 import { initAgentMail, resetAgentMail } from "../agentmail";
-import { closeDb, deleteSwarmConfig, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
+import {
+  closeDb,
+  deleteSwarmConfig,
+  getDbClient,
+  getResolvedConfig,
+  initDb,
+  upsertSwarmConfig,
+} from "../be/db";
 import { getEmbeddingProvider, resetEmbeddingProvider } from "../be/memory";
 import { initGitHub, resetGitHub } from "../github";
 import {
@@ -163,13 +170,29 @@ describe("reload-config", () => {
   });
 
   test("loadGlobalConfigsIntoEnv skips legacy reserved keys instead of injecting them", async () => {
-    await insertLegacyReservedRow("API_KEY", "legacy-api-key");
+    for (const [key, stored, deployed] of [
+      ["API_KEY", "legacy-api-key", undefined],
+      ["AGENT_SWARM_TEST_MODE", "false", "true"],
+    ] as const) {
+      const original = process.env[key];
+      const rowId = await insertLegacyReservedRow(key, stored);
+      try {
+        if (deployed === undefined) delete process.env[key];
+        else process.env[key] = deployed;
 
-    delete process.env.API_KEY;
-    const updated = await loadGlobalConfigsIntoEnv(true);
+        expect(await loadGlobalConfigsIntoEnv(true)).not.toContain(key);
+        expect(process.env[key]).toBe(deployed);
 
-    expect(updated).not.toContain("API_KEY");
-    expect(process.env.API_KEY).toBeUndefined();
+        if (key === "AGENT_SWARM_TEST_MODE") {
+          // The worker entrypoint exports rows from /api/config/resolved at boot.
+          expect((await getResolvedConfig()).map((config) => config.key)).not.toContain(key);
+        }
+      } finally {
+        if (original === undefined) delete process.env[key];
+        else process.env[key] = original;
+        await deleteSwarmConfig(rowId);
+      }
+    }
   });
 
   test("stored CORS bypass cannot enable or override deployment CORS at boot or reload", async () => {

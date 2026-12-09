@@ -536,13 +536,15 @@ const stackGapClass: Record<SpacingToken, string> = {
   xl: "gap-8",
 };
 
+// Below `md` the larger steps shrink: a padded page root inside the padded canvas
+// otherwise leaves a phone ~32px of gutter a side before any card padding.
 const paddingClass: Record<SpacingToken, string> = {
   none: "p-0",
   xs: "p-1",
   sm: "p-2",
-  md: "p-4",
-  lg: "p-6",
-  xl: "p-8",
+  md: "p-2 md:p-4",
+  lg: "p-3 md:p-6",
+  xl: "p-4 md:p-8",
 };
 
 const alignClass = {
@@ -686,6 +688,14 @@ function StackComponent({ props, children }: { props: StackProps; children: Reac
           : "flex-col",
         stackGapClass[props.gap ?? "md"],
         props.align ? alignClass[props.align] : undefined,
+        // A row collapsed to a column on a phone starts its children at the left:
+        // "center" there would center every child across the screen. From 768px
+        // (or a row at `sm`) the author's align holds.
+        collapse && props.align && props.align !== "stretch"
+          ? collapse === "sm"
+            ? "max-sm:items-start"
+            : "max-md:items-start"
+          : undefined,
         props.justify ? justifyClass[props.justify] : undefined,
         props.wrap ? "flex-wrap" : undefined,
         props.padding ? paddingClass[props.padding] : undefined,
@@ -908,7 +918,8 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
       className="gap-3"
       data-testid="json-render-tabs"
     >
-      <TabsList>
+      {/* On a phone a tab row wider than the screen scrolls sideways instead of running off the edge. */}
+      <TabsList className="max-md:max-w-full max-md:justify-start max-md:overflow-x-auto max-md:[scrollbar-width:none]">
         {tabs.map((tab) => (
           <TabsTrigger key={tab.key} value={tab.key}>
             {tabLabel(tab)}
@@ -1070,9 +1081,6 @@ function normalizeSelectOptions(options: SelectOption[]): NormalizedSelectOption
   return normalized;
 }
 
-/** Past this many options a Select filters as you type unless told otherwise. */
-const SELECT_SEARCHABLE_AFTER = 8;
-
 function SelectFilterComponent({ props }: { props: SelectFilterProps }) {
   const { state, get, set } = useStateStore();
   const themeAttr = useJsonRenderThemeAttr();
@@ -1082,7 +1090,7 @@ function SelectFilterComponent({ props }: { props: SelectFilterProps }) {
   const clearable = props.clearable ?? true;
 
   const multiple = props.multiple === true;
-  const searchable = props.searchable ?? options.length > SELECT_SEARCHABLE_AFTER;
+  const searchable = props.searchable ?? true;
 
   const stored = getByPath(state, path);
   const value = typeof stored === "string" ? stored : "";
@@ -2047,8 +2055,16 @@ function TableComponent({ props }: { props: TableProps }) {
     };
   };
 
+  // When every column pins a `width`, the grid ends short of its border and leaves a dead
+  // strip. The last text-like column then stretches from its pinned width instead.
+  const stretchKey = columns.every((column) => column.width)
+    ? [...columns]
+        .reverse()
+        .find((column) => !(column.align === "end" || END_ALIGNED_KINDS.has(column.kind)))?.key
+    : undefined;
   const builtColumnDefs: ColDef<Record<string, unknown>>[] = columns.map((column) => {
     const template = column.format;
+    const pinnedWidth = column.key === stretchKey ? undefined : column.width;
     // A templated column renders its `{{field}}` text verbatim — `kind` only
     // drives a single-field column.
     const kind = template ? undefined : column.kind;
@@ -2072,9 +2088,9 @@ function TableComponent({ props }: { props: TableProps }) {
       // Explicit `width` pins a column; everything else stretches (`flex: 1`) from
       // a kind-appropriate floor. Never `sizeColumnsToFit` here — see the
       // `columnSizing="flex"` note on `DataGrid`.
-      width: column.width,
-      flex: column.width ? undefined : flexForKind(kind),
-      minWidth: column.width ? undefined : minWidthForKind(kind),
+      width: pinnedWidth,
+      flex: pinnedWidth ? undefined : flexForKind(kind),
+      minWidth: pinnedWidth ? undefined : (column.width ?? minWidthForKind(kind)),
       // Pinned columns survive horizontal scroll (id on the left, status on the
       // right) — the mobile answer for wide tables.
       pinned: column.pinned,
@@ -2575,7 +2591,10 @@ function TableComponent({ props }: { props: TableProps }) {
           )}
           columnSizing="flex"
           pagination={paginated}
-          rowHeight={props.density === "compact" ? 34 : undefined}
+          // Apps default to 38px rows (the dashboard's 42px only on `density: "comfortable"`).
+          rowHeight={
+            props.density === "comfortable" ? undefined : props.density === "compact" ? 32 : 38
+          }
           cellFocus={rowActions.length > 0 || hasRowClick}
           onCellKeyDown={rowActions.length > 0 || hasRowClick ? onCellKeyDown : undefined}
         />
@@ -2785,18 +2804,45 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
   const TrendIcon = trendStyle?.icon;
   const detail =
     trend || props.detail ? (
-      <span className="inline-flex flex-wrap items-center gap-x-1.5">
+      // One line. With a trend the detail moves into the trend's tooltip, so a
+      // tile reads label, value, trend; alone it ellipsizes. Hidden or cut text
+      // opens on hover, keyboard focus, or a tap (`interactive`).
+      <span className="flex min-w-0 items-center">
         {trend && trendStyle && TrendIcon ? (
-          <span className={cn("inline-flex items-center gap-1 font-medium", trendStyle.text)}>
-            <TrendIcon aria-hidden className="size-3" />
-            {trend.label}
-          </span>
-        ) : null}
-        {props.detail ? <span>{props.detail}</span> : null}
+          // The tip repeats the trend label: on a narrow tile it is cut too.
+          <OverflowTip
+            interactive
+            always={!!props.detail}
+            content={props.detail ? `${trend.label} · ${props.detail}` : trend.label}
+            className={cn(
+              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:group-data-narrow/tile:items-start",
+              trendStyle.text,
+            )}
+          >
+            <TrendIcon
+              aria-hidden
+              className="size-3 shrink-0 max-md:group-data-narrow/tile:mt-0.5"
+            />
+            {/* A narrow phone tile (`StatPanel`'s `tile` group) wraps the label rather than cut it. */}
+            <span className="truncate max-md:group-data-narrow/tile:whitespace-normal">
+              {trend.label}
+            </span>
+            {props.detail ? <span className="sr-only">{props.detail}</span> : null}
+          </OverflowTip>
+        ) : (
+          <OverflowTip
+            interactive
+            content={props.detail}
+            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:group-data-narrow/tile:whitespace-normal"
+          >
+            {props.detail}
+          </OverflowTip>
+        )}
       </span>
     ) : undefined;
   return (
     <StatPanel
+      compact
       icon={catalogIcon(props.icon)}
       label={props.label}
       value={
@@ -2986,14 +3032,16 @@ function FormComponent({ props }: { props: FormProps }) {
 
   return (
     <form
-      className="flex flex-col gap-4"
+      // Two columns from 768px: short fields pair up, multi-line and file fields
+      // span the row. Capped at ~900px so a pair never stretches across a wide canvas.
+      className="grid w-full max-w-4xl grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2"
       data-testid="json-render-form"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
       }}
     >
-      {props.title ? <h3 className={headingClass.h3}>{props.title}</h3> : null}
+      {props.title ? <h3 className={cn(headingClass.h3, "md:col-span-2")}>{props.title}</h3> : null}
       {fields.map((field) => {
         const inputId = `form-${props.id}-${field.name}`;
         const value = readField(field.name);
@@ -3004,6 +3052,12 @@ function FormComponent({ props }: { props: FormProps }) {
             label={field.label ?? field.name}
             htmlFor={inputId}
             required={field.required}
+            className={cn(
+              "min-w-0",
+              (field.span === "full" ||
+                (field.span !== "half" && (kind === "text" || kind === "file"))) &&
+                "md:col-span-2",
+            )}
           >
             {kind === "file" ? (
               <FormFileField
@@ -3033,21 +3087,15 @@ function FormComponent({ props }: { props: FormProps }) {
                 onCheckedChange={(checked) => set(`${basePath}/${field.name}`, checked)}
               />
             ) : kind === "enum" ? (
-              <Select
+              <SearchableSelect
+                id={inputId}
                 value={value === undefined || value === null ? "" : String(value)}
-                onValueChange={(next) => set(`${basePath}/${field.name}`, next)}
-              >
-                <SelectTrigger id={inputId} className="w-full">
-                  <SelectValue placeholder={field.placeholder ?? "Select…"} />
-                </SelectTrigger>
-                <SelectContent {...themeAttr}>
-                  {(field.options ?? []).map((option) => (
-                    <SelectItem key={option} value={option}>
-                      {option}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onChange={(next) => set(`${basePath}/${field.name}`, next)}
+                options={(field.options ?? []).map((option) => ({ value: option, label: option }))}
+                placeholder={field.placeholder ?? "Select…"}
+                contentAttrs={themeAttr}
+                triggerClassName="w-full min-w-0"
+              />
             ) : (
               <Input
                 id={inputId}
@@ -3061,11 +3109,11 @@ function FormComponent({ props }: { props: FormProps }) {
         );
       })}
       {validationError || submitError ? (
-        <AlertCallout tone="error" icon={AlertCircle}>
+        <AlertCallout tone="error" icon={AlertCircle} className="md:col-span-2">
           {validationError ?? submitError}
         </AlertCallout>
       ) : null}
-      <div>
+      <div className="md:col-span-2">
         <Button type="submit" disabled={submitting || blockedByConnection}>
           {submitting ? <Spinner className="size-3.5" /> : null}
           {props.submitLabel ?? "Submit"}
@@ -3666,7 +3714,10 @@ function KanbanComponent({ props }: { props: KanbanComponentProps }) {
                   name={item.name}
                 >
                   <div
-                    className={cn("flex flex-col gap-1.5", props.onCardClick && "cursor-pointer")}
+                    className={cn(
+                      "flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]",
+                      props.onCardClick && "cursor-pointer",
+                    )}
                     onClick={
                       props.onCardClick
                         ? () => void runChain(props.onCardClick as ActionChain, item.row)
@@ -3685,15 +3736,19 @@ function KanbanComponent({ props }: { props: KanbanComponentProps }) {
                     )}
                     {cardFields.map((field) => (
                       <div
-                        className="flex items-center justify-between gap-2 text-xs"
+                        className="flex items-baseline justify-between gap-2 text-xs"
                         key={field.key}
                       >
-                        <span className="text-muted-foreground">{field.label ?? field.key}</span>
-                        <DetailFieldValue
-                          field={field}
-                          value={item.row[field.key]}
-                          data={item.row}
-                        />
+                        <span className="shrink-0 text-muted-foreground">
+                          {field.label ?? field.key}
+                        </span>
+                        <div className="min-w-0">
+                          <DetailFieldValue
+                            field={field}
+                            value={item.row[field.key]}
+                            data={item.row}
+                          />
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -4361,15 +4416,27 @@ export const swarmComponents: Components<typeof swarmCatalog> = {
       </div>
     );
   },
+  // App cards use 16px padding and a 12px header gap, not the dashboard card's 24px:
+  // an app page holds many cards, and 24px around small content reads as empty.
+  // The title is body-size semibold: it labels the content, it is not a page heading.
   Card: ({ props, children }) => (
-    <UiCard>
+    <UiCard
+      className={cn(
+        "gap-3 py-4",
+        // Sticky inside the scrolling canvas; self-start so a grid cell does not stretch it.
+        props.sticky &&
+          "md:sticky md:top-0 md:max-h-[calc(100dvh-8rem)] md:w-full md:self-start md:overflow-y-auto",
+      )}
+    >
       {(props.title || props.description) && (
-        <CardHeader>
-          {props.title && <CardTitle>{props.title}</CardTitle>}
-          {props.description && <CardDescription>{props.description}</CardDescription>}
+        <CardHeader className="gap-1 px-4">
+          {props.title && <CardTitle className="text-sm">{props.title}</CardTitle>}
+          {props.description && (
+            <CardDescription className="text-xs">{props.description}</CardDescription>
+          )}
         </CardHeader>
       )}
-      <CardContent>{children}</CardContent>
+      <CardContent className="px-4">{children}</CardContent>
     </UiCard>
   ),
   Heading: ({ props }) => {
@@ -4413,6 +4480,8 @@ export const swarmComponents: Components<typeof swarmCatalog> = {
   Progress: ({ props }) => <ProgressComponent props={props} />,
   EmptyState: ({ props, emit }) => (
     <EmptyState
+      // Half the dashboard's page-level py-16: in an app it usually sits inside a card or pane.
+      className="py-8"
       icon={catalogIcon(props.icon) ?? Inbox}
       title={props.title}
       description={props.body}

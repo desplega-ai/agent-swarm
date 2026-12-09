@@ -428,6 +428,7 @@ export const workflowSchedules: Scenario = {
         body: {
           cronExpression: cron,
           timezone: "UTC",
+          nextRunAt: null,
           description: "moved to four",
           tags: ["e2e", "moved"],
         },
@@ -506,6 +507,11 @@ export const workflowSchedules: Scenario = {
       );
       for (const method of ["PUT", "PATCH"] as const) {
         expectStatus(
+          await ctx.api(method, `/api/schedules/${flowId}`, { body: { nextRunAt: null } }),
+          [400],
+          `${method} rejects clearing the next run of an enabled recurring schedule`,
+        );
+        expectStatus(
           await ctx.api(method, `/api/schedules/${crypto.randomUUID()}`, {
             body: { description: "x" },
           }),
@@ -542,6 +548,13 @@ export const workflowSchedules: Scenario = {
           `${method} to an empty template`,
         );
       }
+      const afterRejectedClear = await ctx.api("GET", `/api/schedules/${flowId}`);
+      expectStatus(afterRejectedClear, [200], "read the schedule after rejected edits");
+      const stored = asRecord(afterRejectedClear.json);
+      expect(
+        stored.enabled === true && stored.nextRunAt === reenabled.nextRunAt,
+        "rejecting a null deadline preserves the pending recurring run",
+      );
       expectStatus(
         await ctx.api("PUT", `/api/schedules/${taskScheduleId}`, {
           body: { targetType: "workflow" },

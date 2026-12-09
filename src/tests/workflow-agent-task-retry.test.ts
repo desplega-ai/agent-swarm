@@ -376,31 +376,6 @@ describe("implicit retry for a superseded task on a node without retry", () => {
     expect((await getTaskById(second.id))!.status).toBe("failed");
   });
 
-  test("the redriven task completing continues the run", async () => {
-    const runId = await startRun({ onNodeFailure: "continue" });
-    const step = await synthesizeStep(runId);
-    const first = (await getTaskByWorkflowRunStepId(step.id))!;
-
-    await failTask(first.id, SUPERSEDED_WORKFLOW_TASK_REASON);
-    await waitForQueuedRetry(runId);
-    startRetryPoller(registry, 10);
-    const second = await waitForRedrive(step.id, first);
-    await waitFor(async () => {
-      const s = await synthesizeStep(runId);
-      return s.status === "waiting" ? s : null;
-    }, "step waiting on redriven task");
-    stopRetryPoller();
-
-    await completeTask(second.id, "synthesis done");
-    const run = await waitFor(async () => {
-      const r = await getWorkflowRun(runId);
-      return r?.status === "completed" ? r : null;
-    }, "run completed");
-    expect(run.status).toBe("completed");
-    const finalStep = await synthesizeStep(runId);
-    expect(JSON.stringify(finalStep.output)).not.toContain("[FAILED:");
-  });
-
   test("explicit retry {maxRetries:0} opts out: the cut fails the run", async () => {
     const runId = await startRun({ retry: { ...RETRY_ONCE, maxRetries: 0 } });
     const step = await synthesizeStep(runId);

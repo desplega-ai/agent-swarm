@@ -14,6 +14,7 @@ import {
   getDbClient,
   initDb,
 } from "../be/db";
+import { ensureRbacSeedsSynced } from "../be/rbac-roles";
 import { type IdentityActor, mintToken, revokeToken } from "../be/users";
 import { handleCore } from "../http/core";
 import { handleTasks } from "../http/tasks";
@@ -53,6 +54,7 @@ describe("normal REST API user-bound token auth", () => {
   beforeAll(async () => {
     cleanupDb();
     initDb(TEST_DB_PATH);
+    await ensureRbacSeedsSynced({ quiet: true });
     await createAgent({ name: "Lead", isLead: true, status: "idle" });
     server = createTestServer();
     port = await listenOnFreePort(server);

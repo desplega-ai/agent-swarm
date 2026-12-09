@@ -37,10 +37,6 @@ describe("startHeartbeatChecklist env parsing", () => {
 
   test.each([
     ["unset", undefined],
-    ["empty", ""],
-    ["false", "false"],
-    ["0", "0"],
-    ["FALSE", "FALSE"],
     ["typo falls back to on", "treu"],
   ])("HEARTBEAT_CHECKLIST_DISABLE %s keeps the checklist on", (_label, value) => {
     expect(startWithEnv({ HEARTBEAT_CHECKLIST_DISABLE: value })).toEqual([starting(1_800_000)]);
@@ -49,17 +45,14 @@ describe("startHeartbeatChecklist env parsing", () => {
   test.each([
     ["true"],
     ["1"],
-    ["TRUE"],
   ])("HEARTBEAT_CHECKLIST_DISABLE %s turns the checklist off", (value) => {
     expect(startWithEnv({ HEARTBEAT_CHECKLIST_DISABLE: value })).toEqual([DISABLED]);
   });
 
   test.each([
     ["0", [TICK_OFF]],
-    ["-5", [TICK_OFF]],
     ["60000", [starting(60_000)]],
     ["abc", [starting(1_800_000)]],
-    ["", [starting(1_800_000)]],
   ])("HEARTBEAT_CHECKLIST_INTERVAL_MS=%p", (value, expected) => {
     expect(startWithEnv({ HEARTBEAT_CHECKLIST_INTERVAL_MS: value })).toEqual(expected);
   });

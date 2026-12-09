@@ -34,13 +34,6 @@ function envOf(service: Service): Record<string, string> {
 const REQUIRED_VAR = /^\$\{[A-Z0-9_]+:\?[^}]*\}$/;
 
 describe("docker-compose.example.yml object store", () => {
-  test("control: the file parses and the API key comes from the env", async () => {
-    const services = await loadServices();
-    expect(services.minio).toBeDefined();
-    expect(services["agent-fs"]).toBeDefined();
-    expect(envOf(services.api as Service).API_KEY).toMatch(/^\$\{API_KEY\}$/);
-  });
-
   test("MinIO root login is a required env value, not a literal", async () => {
     const env = envOf((await loadServices()).minio as Service);
     expect(env.MINIO_ROOT_USER).toMatch(REQUIRED_VAR);

@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "
 import { unlink } from "node:fs/promises";
 import { closeDb, createUser, getDbClient, initDb, upsertSwarmConfig } from "../be/db";
 import {
+  ADMIN_ROLE_ID,
   attachRole,
   DEFAULT_ROLE_ID,
   detachRole,
@@ -181,9 +182,11 @@ describe("role attachment helpers", () => {
   });
 
   test("createUser receives the default admin role from the users trigger", async () => {
-    const user = await createUser({ name: "Trigger User" });
+    const first = await createUser({ name: "First Trigger User" });
+    const second = await createUser({ name: "Second Trigger User" });
 
-    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
+    expect((await listUserRoles(first.id)).map((role) => role.id)).toEqual([ADMIN_ROLE_ID]);
+    expect((await listUserRoles(second.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
   });
 });
 
@@ -230,7 +233,7 @@ describe("ensureRbacSeedsSynced", () => {
 
   test("throws when a custom role owns a missing built-in role name", async () => {
     await getDbClient().transaction(async (tx) => {
-      await tx.run("DELETE FROM roles WHERE id = ?", [DEFAULT_ROLE_ID]);
+      await tx.run("DELETE FROM roles WHERE id = ?", [ADMIN_ROLE_ID]);
       await tx.run(
         "INSERT INTO roles (id, name, description, isBuiltin, grantsAll) VALUES (?, ?, ?, 0, 0)",
         ["custom-role-admin-collision", "admin", "Conflicting admin role"],
@@ -274,9 +277,11 @@ describe("ensureRbacSeedsSynced", () => {
     await getDbClient().run("DROP TRIGGER trg_users_default_role");
 
     await ensureRbacSeedsSynced({ quiet: true });
-    const user = await createUser({ name: "Recreated Trigger User" });
+    const first = await createUser({ name: "Recreated Trigger Admin" });
+    const second = await createUser({ name: "Recreated Trigger User" });
 
-    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
+    expect((await listUserRoles(first.id)).map((role) => role.id)).toEqual([ADMIN_ROLE_ID]);
+    expect((await listUserRoles(second.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
   });
 
   test("backfills the default role for users with zero roles", async () => {
@@ -287,11 +292,11 @@ describe("ensureRbacSeedsSynced", () => {
     const stats = await ensureRbacSeedsSynced({ quiet: true });
 
     expect(stats.usersBackfilled).toBe(1);
-    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([DEFAULT_ROLE_ID]);
+    expect((await listUserRoles(user.id)).map((role) => role.id)).toEqual([ADMIN_ROLE_ID]);
 
     const another = await createUser({ name: "Second Backfilled User" });
     await detachRole(user.id, "admin");
-    await detachRole(another.id, "admin");
+    await detachRole(another.id, "requester");
     await upsertSwarmConfig({ scope: "global", key: "RBAC_DEFAULT_ROLE", value: "viewer" });
 
     expect((await ensureRbacSeedsSynced({ quiet: true })).usersBackfilled).toBe(2);

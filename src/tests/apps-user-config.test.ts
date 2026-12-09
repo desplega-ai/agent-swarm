@@ -15,6 +15,7 @@ import {
   getDbClient,
   initDb,
 } from "../be/db";
+import { ensureRbacSeedsSynced } from "../be/rbac-roles";
 import { type IdentityActor, mintToken } from "../be/users";
 import { handleApps } from "../http/apps";
 import { resolveHttpRequestAuth } from "../http/auth";
@@ -122,6 +123,8 @@ beforeAll(async () => {
   for (const suffix of ["", "-wal", "-shm"])
     await unlink(`${TEST_DB_PATH}${suffix}`).catch(() => undefined);
   initDb(TEST_DB_PATH);
+  // The default role is requester. Its app verbs come from the built-in role sync.
+  await ensureRbacSeedsSynced({ quiet: true });
   await createAgent({
     id: AGENT_ID,
     name: "apps-user-config-agent",

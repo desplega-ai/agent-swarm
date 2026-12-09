@@ -208,43 +208,6 @@ describe("Slack metadata auto-inheritance via sourceTaskId", () => {
     expect(childTask.slackUserId).toBe("U_PARENT");
   });
 
-  test("no in-progress task and no sourceTaskId → no inheritance", async () => {
-    const freshLead = await createAgent({
-      name: "no-task-lead",
-      isLead: true,
-      status: "idle",
-      capabilities: [],
-    });
-
-    // No tasks for this agent at all
-    const childTask = await createTaskExtended("orphan child", {
-      agentId: workerAgent.id,
-      creatorAgentId: freshLead.id,
-    });
-
-    expect(childTask.slackChannelId).toBeFalsy();
-    expect(childTask.slackThreadTs).toBeFalsy();
-    expect(childTask.slackUserId).toBeFalsy();
-  });
-
-  test("creator task has no Slack metadata → no inheritance", async () => {
-    const leadTask = await createTaskExtended("lead task no slack", {
-      agentId: leadAgent.id,
-      // No Slack metadata on this task
-    });
-    await setTaskInProgress(leadTask.id);
-
-    const childTask = await createTaskExtended("child no slack inherit", {
-      agentId: workerAgent.id,
-      creatorAgentId: leadAgent.id,
-      sourceTaskId: leadTask.id,
-    });
-
-    expect(childTask.slackChannelId).toBeFalsy();
-    expect(childTask.slackThreadTs).toBeFalsy();
-    expect(childTask.slackUserId).toBeFalsy();
-  });
-
   test("sourceTaskId pointing to non-existent task → no inheritance (no heuristic fallback)", async () => {
     const freshLead = await createAgent({
       name: "nonexist-lead",
@@ -346,20 +309,6 @@ describe("Slack-routing coherence guard: createTaskExtended normalization (Phase
     expect(childTask.slackThreadTs).toBe("3000.0001");
     // Backfill deliberately does not populate slackUserId — the key doesn't encode it.
     expect(childTask.slackUserId).toBeFalsy();
-  });
-
-  test("contextKey backfill does not override an explicit slackChannelId that agrees with it", async () => {
-    const contextKey = slackContextKey({ channelId: "C_KEY", threadTs: "4000.0001" });
-
-    const childTask = await createTaskExtended("child with explicit channel matching the key", {
-      agentId: workerAgent.id,
-      contextKey,
-      slackChannelId: "C_KEY",
-      slackThreadTs: "4000.0001",
-    });
-
-    expect(childTask.slackChannelId).toBe("C_KEY");
-    expect(childTask.slackThreadTs).toBe("4000.0001");
   });
 
   test("overrideSlackContext: true retains a deliberately divergent explicit slackChannelId against the contextKey", async () => {

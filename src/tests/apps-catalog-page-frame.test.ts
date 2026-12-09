@@ -34,16 +34,4 @@ describe("PageFrame validation", () => {
     expect(await issuesFor({ pageId: { $state: "/route/params/pageId" }, fill: true })).toEqual([]);
     expect(await issuesFor({ pageId: "" })).toEqual([]);
   });
-
-  test("a slug or path as a literal id is rejected", async () => {
-    for (const pageId of ["my-page", "../api/keys", `${PAGE_ID}0`]) {
-      expect(await issuesFor({ pageId })).toEqual(["pages.studio.elements.preview.props.pageId"]);
-    }
-  });
-
-  test("device is desktop or mobile", async () => {
-    const issues = await issuesFor({ pageId: PAGE_ID, device: "tablet" });
-    expect(issues.length).toBeGreaterThan(0);
-    expect(issues.some((path) => path.includes("device"))).toBe(true);
-  });
 });

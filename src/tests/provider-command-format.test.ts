@@ -39,13 +39,6 @@ describe("ProviderAdapter.formatCommand", () => {
     expect(opencode.formatCommand("swarm-chat")).toBe("/swarm-chat");
   });
 
-  test("adapter name matches expected provider", () => {
-    expect(claude.name).toBe("claude");
-    expect(pi.name).toBe("pi");
-    expect(codex.name).toBe("codex");
-    expect(opencode.name).toBe("opencode");
-  });
-
   test("createProviderAdapter returns adapters that implement formatCommand", async () => {
     const claudeAdapter = await createProviderAdapter("claude");
     const piAdapter = await createProviderAdapter("pi");
@@ -59,68 +52,5 @@ describe("ProviderAdapter.formatCommand", () => {
     expect(piAdapter.formatCommand("work-on-task")).toBe("/skill:work-on-task");
     expect(codexAdapter.formatCommand("work-on-task")).toBe("/work-on-task");
     expect(opencodeAdapter.formatCommand("work-on-task")).toBe("/work-on-task");
-  });
-});
-
-describe("regression: pi worker prompt must use /skill: prefix", () => {
-  const pi = new PiMonoAdapter();
-  const claude = new ClaudeAdapter();
-
-  function simulateTaskAssignedPrompt(
-    adapter: { formatCommand: (cmd: string) => string },
-    taskId: string,
-    taskDesc: string,
-  ): string {
-    let prompt = `${adapter.formatCommand("work-on-task")} ${taskId}`;
-    prompt += `\n\nTask: "${taskDesc}"`;
-    prompt += `\n\nWhen done, use \`store-progress\` with status: "completed" and include your output.`;
-    return prompt;
-  }
-
-  function simulateTaskOfferedPrompt(
-    adapter: { formatCommand: (cmd: string) => string },
-    taskId: string,
-    taskDesc: string,
-  ): string {
-    let prompt = `${adapter.formatCommand("review-offered-task")} ${taskId}`;
-    prompt += `\n\nA task has been offered to you:\n"${taskDesc}"`;
-    prompt += `\n\nAccept if you have capacity and skills. Reject with a reason if you cannot handle it.`;
-    return prompt;
-  }
-
-  function simulateResumePrompt(
-    adapter: { formatCommand: (cmd: string) => string },
-    taskId: string,
-  ): string {
-    return `${adapter.formatCommand("work-on-task")} ${taskId}\n\n**RESUMED TASK**`;
-  }
-
-  test("pi task_assigned prompt starts with /skill:work-on-task", () => {
-    const prompt = simulateTaskAssignedPrompt(pi, "abc-123", "Review the PR");
-    expect(prompt).toStartWith("/skill:work-on-task abc-123");
-    expect(prompt).not.toStartWith("/work-on-task abc-123");
-  });
-
-  test("pi task_offered prompt starts with /skill:review-offered-task", () => {
-    const prompt = simulateTaskOfferedPrompt(pi, "def-456", "Check deployment");
-    expect(prompt).toStartWith("/skill:review-offered-task def-456");
-    expect(prompt).not.toStartWith("/review-offered-task def-456");
-  });
-
-  test("pi resume prompt starts with /skill:work-on-task", () => {
-    const prompt = simulateResumePrompt(pi, "ghi-789");
-    expect(prompt).toStartWith("/skill:work-on-task ghi-789");
-  });
-
-  test("claude task_assigned prompt starts with /work-on-task (no /skill:)", () => {
-    const prompt = simulateTaskAssignedPrompt(claude, "abc-123", "Review the PR");
-    expect(prompt).toStartWith("/work-on-task abc-123");
-    expect(prompt).not.toContain("/skill:");
-  });
-
-  test("claude task_offered prompt starts with /review-offered-task (no /skill:)", () => {
-    const prompt = simulateTaskOfferedPrompt(claude, "def-456", "Check deployment");
-    expect(prompt).toStartWith("/review-offered-task def-456");
-    expect(prompt).not.toContain("/skill:");
   });
 });

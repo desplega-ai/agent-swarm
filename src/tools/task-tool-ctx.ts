@@ -1,4 +1,4 @@
-import { can, type PermissionVerb } from "@/rbac";
+import { type AdmissionGrant, can, type PermissionVerb } from "@/rbac";
 import type { AgentTask, User } from "@/types";
 import { type RequestInfo, type SwarmToolResult, toolErr } from "./utils";
 
@@ -11,7 +11,7 @@ export type ToolCtx =
       sessionId?: string;
       requestInfo?: RequestInfo;
     }
-  | { kind: "user"; userId: string; user: User; sessionId?: string };
+  | { kind: "user"; userId: string; user: User; sessionId?: string; grant?: AdmissionGrant };
 
 export function ownerCtx(info: RequestInfo): ToolCtx {
   return {
@@ -24,12 +24,13 @@ export function ownerCtx(info: RequestInfo): ToolCtx {
   };
 }
 
-export function userCtx(user: User, sessionId?: string): ToolCtx {
+export function userCtx(user: User, sessionId?: string, grant?: AdmissionGrant): ToolCtx {
   return {
     kind: "user",
     userId: user.id,
     user,
     sessionId,
+    grant,
   };
 }
 
@@ -38,14 +39,13 @@ export function assertOwnsTask(
   task: AgentTask,
   verb: PermissionVerb = "task.read.own",
 ): SwarmToolResult | null {
-  // RBAC chokepoint — a future admin/role tier widens visibility here, in this one function.
   const decision = can({
     principal:
       ctx.kind === "owner"
         ? ctx.agentId
           ? { kind: "agent", agentId: ctx.agentId, isLead: false }
           : { kind: "operator" }
-        : { kind: "user", userId: ctx.userId },
+        : { kind: "user", userId: ctx.userId, grant: ctx.grant },
     verb,
     resource: { kind: "task", taskId: task.id, requestedByUserId: task.requestedByUserId },
     source: "mcp",
@@ -54,7 +54,12 @@ export function assertOwnsTask(
     return null;
   }
 
-  return toolErr(`Forbidden: this task is not yours (task ${task.id}).`, {
-    data: { code: "forbidden" },
-  });
+  return toolErr(
+    decision.reason.startsWith("missing permission")
+      ? `Forbidden: ${decision.reason}`
+      : `Forbidden: this task is not yours (task ${task.id}).`,
+    {
+      data: { code: "forbidden" },
+    },
+  );
 }

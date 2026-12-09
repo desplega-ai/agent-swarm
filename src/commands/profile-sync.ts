@@ -170,7 +170,7 @@ const PROFILE_FIELD_DETAILS: Record<
 };
 
 /** Render one persisted sync rejection through the prompt-template registry. */
-export async function renderProfileSyncRejectionBanner(event: SwarmEvent): Promise<string | null> {
+async function renderProfileSyncRejectionBanner(event: SwarmEvent): Promise<string | null> {
   const data = event.data;
   const field = data?.field;
   const diskSize = data?.diskSize;

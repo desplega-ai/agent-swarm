@@ -126,7 +126,7 @@ export const ScriptConfigSchema = z.object({
   cwd: z.string().optional(),
 });
 
-export const ScriptOutputSchema = z.object({
+const ScriptOutputSchema = z.object({
   exitCode: z.number(),
   stdout: z.string(),
   stderr: z.string(),

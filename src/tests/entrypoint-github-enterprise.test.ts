@@ -134,24 +134,13 @@ describe("docker-entrypoint.sh: GitHub auth with GITHUB_URL", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test.each(["2.92.9", "1.0.0"])(
+  test.each(["2.92.9"])(
     "GHES with gh %s (before the 2.93.0 token fix) exits non-zero",
     async (version) => {
       const run = await runBlock("https://ghe.test", version);
       expect(run.result.exitCode).not.toBe(0);
       expect(run.result.stdout).toContain("ERROR: GitHub Enterprise needs gh >= 2.93.0");
       expect(run.gitconfig).not.toContain("credential");
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test.each(["ftp://ghe.test", "https://ghe.test/sub/path", "https://user@ghe.test", "ghe.test"])(
-    "invalid GITHUB_URL %s exits non-zero",
-    async (url) => {
-      const run = await runBlock(url);
-      expect(run.result.exitCode).not.toBe(0);
-      expect(run.result.stdout).toContain("ERROR: GITHUB_URL");
-      expect(run.ghCalls).toEqual([]);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );

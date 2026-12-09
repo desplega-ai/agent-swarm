@@ -748,7 +748,7 @@ export function buildClaudeCodeOtelEnv(
  * separate from our Claude Code OTel export path, which is controlled by
  * buildClaudeCodeOtelEnv.
  */
-export function buildClaudeCodeRuntimeEnv(
+function buildClaudeCodeRuntimeEnv(
   _sourceEnv: Record<string, string | undefined>,
 ): Record<string, string> {
   return {

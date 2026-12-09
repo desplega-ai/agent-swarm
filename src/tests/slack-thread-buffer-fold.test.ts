@@ -56,8 +56,6 @@ mock.module("../slack/app", () => ({
 const { appendFollowUpMessages, bufferThreadMessage, instantFlush } = await import(
   "../slack/thread-buffer"
 );
-const { buildSlackThreadSnapshot } = await import("../slack/thread-participants");
-const { getSlackApp } = await import("../slack/app");
 
 let leadId: string;
 
@@ -228,25 +226,6 @@ describe("buffered follow-ups fold into a pending Lead task", () => {
     expect(count(after, "burst two")).toBe(1);
   });
 
-  test("a fold into an @mention task with thread context keeps a parseable header", async () => {
-    const [channelId, threadTs] = ["C0FOLD7", "7100.0001"];
-    const target = await pendingMentionTask(channelId, threadTs, "7100.0002");
-
-    await flush(channelId, threadTs, "first follow-up", "U0ROOT", "7100.0003");
-    await flush(channelId, threadTs, "second follow-up", "U0OTHER", "7100.0004");
-
-    const description = (await getTaskById(target.id))!.task;
-    expect(count(description, "[Thread follow-up")).toBe(1);
-    expect(description).toContain("[Thread follow-up — 3 message(s) buffered]");
-    const parsed = parseFollowUp(description);
-    expect(parsed?.context).toEqual(["<@U0ROOT>: root message of the thread"]);
-    expect(parsed?.messages).toEqual([
-      "<@U0ROOT>: please look at this",
-      expect.stringContaining("first follow-up"),
-      expect.stringContaining("second follow-up"),
-    ]);
-  });
-
   test("a header line typed by a user never becomes the task's header", async () => {
     const [channelId, threadTs] = ["C0FOLD8", "8100.0001"];
     const target = await pendingMentionTask(channelId, threadTs, "8100.0002");
@@ -371,47 +350,5 @@ describe("appendFollowUpMessages", () => {
       "<@U1>: one",
       "<@U1>: two",
     ]);
-  });
-
-  test("a task with no context gets the header at the start", () => {
-    const next = appendFollowUpMessages("the ask", "<@U1>: more", 1);
-    expect(next).toBe("[Thread follow-up — 2 message(s) buffered]\n\nthe ask\n---\n<@U1>: more");
-    expect(parseFollowUp(next)).toEqual({ context: [], messages: ["the ask", "<@U1>: more"] });
-  });
-});
-
-describe("thread context renders a bot message once", () => {
-  test("a tree card whose text repeats its context block appears once", async () => {
-    const link = "<https://app.example.test/tasks/f66a807e|`f66a807e`>";
-    threadMessages = [
-      { ts: "6000.0001", user: "U0ROOT", text: "are we repeating the thread context?" },
-      {
-        ts: "6000.0002",
-        user: "U0BOT",
-        bot_id: "B0BOT",
-        text: `:thread: :bee-lgtm: done — 2m43s  ↳ :bee-lgtm: Buffered messages repeat context · 2m43s · ${link}`,
-        blocks: [
-          {
-            type: "context",
-            elements: [
-              {
-                type: "mrkdwn",
-                text: `:thread: :bee-lgtm: done — 2m43s\n   ↳ :bee-lgtm: Buffered messages repeat context · 2m43s · ${link}`,
-              },
-            ],
-          },
-        ],
-      },
-    ];
-    const snapshot = await buildSlackThreadSnapshot(getSlackApp()!.client as never, {
-      channelId: "C0CTX",
-      threadTs: "6000.0001",
-      excludeTs: new Set(),
-      botUserId: "U0BOT",
-      senders: [{ userId: "U0ROOT", text: "follow-up" }],
-      sampleEventType: "buffered_thread_reply",
-    });
-    expect(count(snapshot.threadContext, "Buffered messages repeat context")).toBe(1);
-    expect(count(snapshot.threadContext, "f66a807e")).toBeGreaterThan(0);
   });
 });

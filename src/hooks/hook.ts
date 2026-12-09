@@ -535,7 +535,7 @@ export async function runStopHookSessionSummarySubprocess(
  * Dev mode must preserve the interpreted entry-point path; compiled mode can
  * dispatch the internal CLI subcommand directly through the executable.
  */
-export function resolveSessionSummaryRunnerArgv(
+function resolveSessionSummaryRunnerArgv(
   runtime: { execPath?: string; argv?: string[] } = {},
 ): string[] {
   const execPath = runtime.execPath ?? process.execPath;

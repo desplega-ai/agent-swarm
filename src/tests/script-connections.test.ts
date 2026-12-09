@@ -688,8 +688,10 @@ describe("script connections", () => {
       markMigrationApplied(database, "418_custom_roles_drop_model_group_write.sql");
       // 411 alters script_runs, which this fixture does not create.
       markMigrationApplied(database, "411_script_runs_workflow_run.sql");
-      // 421 alters runtime_instances, which this fixture does not create.
-      markMigrationApplied(database, "421_profile_sync_receipts.sql");
+      // 424 alters script_runs and workflow_runs, which this fixture does not create.
+      markMigrationApplied(database, "424_runs_schedule_id.sql");
+      // 428 alters runtime_instances, which this fixture does not create.
+      markMigrationApplied(database, "428_profile_sync_receipts.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

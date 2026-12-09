@@ -236,6 +236,7 @@ import {
   planAllowsModelFamily,
   SUBSCRIPTION_KEY_TYPES,
 } from "../utils/subscription-plans";
+import { TEST_MODE_ENV_KEY } from "../utils/test-mode";
 import { auditAssetKeys, auditAssetKeysAsync } from "./asset-key-audit";
 import { decryptSecret, encryptSecret, getEncryptionKey } from "./crypto";
 import { normalizeDate, normalizeDateRequired, serializeNextRunAt } from "./date-utils";
@@ -319,6 +320,7 @@ import {
   isTerminalWorkflowRunStatus,
   rowToWorkflowRun,
   rowToWorkflowRunStep,
+  scheduleIdFromTriggerData,
   WorkflowStepNotExecutableError,
   wakeParentsOfDeletedRuns,
 } from "./db/workflow-runs";
@@ -5276,6 +5278,7 @@ export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
   const rows = await getStorage().repos.config.listGlobalConfigsExcept([
     "API_KEY",
     "AGENT_SWARM_API_KEY",
+    TEST_MODE_ENV_KEY,
     "SECRETS_ENCRYPTION_KEY",
     "CORS_ALLOW_ANY_ORIGIN",
     "EXTENSION_ALLOW_LEAD_ACTIVATION",
@@ -5518,7 +5521,10 @@ export async function getResolvedConfig(
     }
   }
 
-  return Array.from(configMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+  // The worker entrypoint exports resolved config before the runner starts.
+  return Array.from(configMap.values())
+    .filter((config) => config.key.toUpperCase() !== TEST_MODE_ENV_KEY)
+    .sort((a, b) => a.key.localeCompare(b.key));
 }
 
 // ============================================================================
@@ -6079,6 +6085,8 @@ export interface WorkflowFilters {
   keyPrefix?: string;
   /** Matches the name, description or key anywhere, case-insensitive. */
   q?: string;
+  /** Matches workflows with an implicit schedule trigger bound to this schedule ID. */
+  scheduleId?: string;
   /** At most this many rows, newest first. */
   limit?: number;
 }
@@ -6100,6 +6108,7 @@ export async function listWorkflows(
     lastRunStatus: filters?.lastRunStatus,
     consecutiveErrorsMin: filters?.consecutiveErrorsMin,
     textPattern: filters?.q ? `%${literalPrefixPattern(filters.q)}` : undefined,
+    scheduleId: filters?.scheduleId,
     limit: filters?.limit,
   });
   return opts?.slim ? rows.map(rowToWorkflowSummary) : rows.map(rowToWorkflow);
@@ -6231,8 +6240,13 @@ export async function createWorkflowRun(data: {
   definitionHash?: string;
   /** JSON `WorkflowRunPrincipal` decided from the pinned definition (migration 367). */
   principal?: string;
+  /** The schedule that triggered this run (migration 424). */
+  scheduleId?: string;
 }): Promise<WorkflowRun> {
   const now = new Date().toISOString();
+  const scheduleId =
+    data.scheduleId ??
+    (data.triggerType === "schedule" ? scheduleIdFromTriggerData(data.triggerData) : null);
   const row = await getStorage().repos.workflows.insertRun({
     id: data.id,
     workflowId: data.workflowId,
@@ -6254,6 +6268,7 @@ export async function createWorkflowRun(data: {
         ? null
         : (getCurrentRunProvenance()?.sourceStepId ?? null),
     principal: data.principal ?? null,
+    scheduleId,
   });
   if (!row) throw new Error("Failed to create workflow run");
   return rowToWorkflowRun(row);
@@ -6344,6 +6359,7 @@ export async function updateWorkflowRun(
 
 export type WorkflowRunListOptions = {
   status?: WorkflowRunStatus;
+  scheduleId?: string;
   limit?: number;
   offset?: number;
   /**
@@ -6370,6 +6386,7 @@ export async function listWorkflowRuns(
 ): Promise<WorkflowRun[]> {
   const rows = await getStorage().repos.workflows.listRuns(workflowId, {
     status: options.status,
+    scheduleId: options.scheduleId,
     limit: options.limit,
     offset: options.offset,
     includeContext: options.includeContext === true,
@@ -6380,18 +6397,25 @@ export async function listWorkflowRuns(
 
 export async function countWorkflowRuns(
   workflowId: string,
-  options: Pick<WorkflowRunListOptions, "status"> = {},
+  options: Pick<WorkflowRunListOptions, "status" | "scheduleId"> = {},
 ): Promise<number> {
-  return getStorage().repos.workflows.countRuns(workflowId, options.status || undefined);
+  return getStorage().repos.workflows.countRuns(
+    workflowId,
+    options.status || undefined,
+    options.scheduleId || undefined,
+  );
 }
 
 export async function listWorkflowRunsPage(
   workflowId: string,
   options: Required<Pick<WorkflowRunListOptions, "limit" | "offset">> &
-    Pick<WorkflowRunListOptions, "status" | "includeContext">,
+    Pick<WorkflowRunListOptions, "status" | "scheduleId" | "includeContext">,
 ): Promise<WorkflowRunPage> {
   const runs = await listWorkflowRuns(workflowId, options);
-  const total = await countWorkflowRuns(workflowId, { status: options.status });
+  const total = await countWorkflowRuns(workflowId, {
+    status: options.status,
+    scheduleId: options.scheduleId,
+  });
   const nextOffset = options.offset + runs.length;
   const hasMore = nextOffset < total;
   return {
@@ -10763,6 +10787,7 @@ function rowToScriptRun(row: ScriptRunRow): ScriptRun {
     sourceTaskId: row.sourceTaskId ?? undefined,
     sourceStepId: row.sourceStepId ?? undefined,
     workflowRunId: row.workflowRunId ?? undefined,
+    scheduleId: row.scheduleId ?? undefined,
   };
 }
 
@@ -10785,6 +10810,7 @@ function rowToScriptRunListItem(row: ScriptRunListRow): ScriptRunListItem {
     requestedByUserId: row.requestedByUserId ?? undefined,
     sourceStepId: row.sourceStepId ?? undefined,
     workflowRunId: row.workflowRunId ?? undefined,
+    scheduleId: row.scheduleId ?? undefined,
   };
 }
 
@@ -10863,6 +10889,8 @@ export async function recordInlineScriptRun(data: {
   /** A workflow swarm-script step's own row: its run and step. */
   workflowRunId?: string;
   sourceStepId?: string;
+  /** The schedule that triggered this inline script run (migration 424). */
+  scheduleId?: string;
 }): Promise<ScriptRun> {
   // The run already executed, so args and output are a record, not an input:
   // redact them here so every caller is covered.
@@ -10895,6 +10923,7 @@ export async function recordInlineScriptRun(data: {
       objectId: data.objectId ?? null,
       objectMethod: data.objectMethod ?? null,
       workflowRunId: data.workflowRunId ?? null,
+      scheduleId: data.scheduleId ?? null,
     });
     if (!row) throw new Error("Failed to record inline script run");
     return rowToScriptRun({ ...row, storedSource: data.source });

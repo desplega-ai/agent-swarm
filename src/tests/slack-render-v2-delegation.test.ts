@@ -226,6 +226,14 @@ describe("Slack render v2 delegation — full pipeline (T6)", () => {
       followUpConfig: { disabled: true },
     });
     await startTask(child.id);
+    // A second child defers: it gets no card, and the conclusion shows no wake-up time.
+    const parked = await createTaskExtended("delegate: watch the deploy", {
+      agentId: worker.id,
+      source: "mcp",
+      parentTaskId: ask.id,
+      followUpConfig: { disabled: true },
+    });
+    await startTask(parked.id);
     await processSlackRenderV2();
 
     // 4. Glyphs update: both ask and child show the running glyph, no card
@@ -239,8 +247,12 @@ describe("Slack render v2 delegation — full pipeline (T6)", () => {
     expect(await getSlackOutcomeMessage(child.id)).toBeNull();
     expect(calls.some((call) => call.method === "reactions.add")).toBe(false);
 
-    // 5. Child completes.
+    // 5. Child completes; the other defers.
     await completeTask(child.id, "Found the X result.");
+    await completeTask(parked.id, "Checking back today at 18:38", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
     calls.length = 0;
     await processSlackRenderV2();
 
@@ -252,6 +264,7 @@ describe("Slack render v2 delegation — full pipeline (T6)", () => {
     )?.payload.markdown_text;
     expect(String(childCardText)).toContain("↳ ✅ Pipeline Worker — result");
     expect(await getSlackOutcomeMessage(ask.id)).toBeNull();
+    expect(await getSlackOutcomeMessage(parked.id)).toBeNull();
 
     // 7. Follow-up task completes (the lead's wrap-up after the child ends).
     const followUp = await createTaskExtended("[Thread follow-up] wrap up", {
@@ -267,7 +280,7 @@ describe("Slack render v2 delegation — full pipeline (T6)", () => {
 
     // 8. Settle: every closure member is terminal; back-date so the settle
     //    window (default 10s) has elapsed without a real sleep.
-    await backdateLastUpdated([ask.id, child.id, followUp.id], 60);
+    await backdateLastUpdated([ask.id, child.id, parked.id, followUp.id], 60);
     calls.length = 0;
     await processSlackRenderV2();
 
@@ -282,6 +295,8 @@ describe("Slack render v2 delegation — full pipeline (T6)", () => {
     )?.payload.markdown_text;
     expect(conclusionText).toBeDefined();
     expect(String(conclusionText)).toContain(childCard!.permalink);
+    expect(String(conclusionText)).not.toContain("Checking back");
+    expect(await getSlackOutcomeMessage(parked.id)).toBeNull();
 
     // 10. Reaction finalizes to white_check_mark only now — not earlier.
     expect(calls).toContainEqual({
@@ -289,10 +304,11 @@ describe("Slack render v2 delegation — full pipeline (T6)", () => {
       payload: { channel: channelId, name: "white_check_mark", timestamp: triggerTs },
     });
 
-    // 11. Final tree shows every member as done, and the header reads done.
+    // 11. Final tree: the parked child still waits, with no wake-up time.
     const finalTree = await getSlackTreeMessageByThread(channelId, threadTs);
     const finalTreeText = remoteMessages.get(remoteKey(channelId, finalTree!.ts))?.text;
-    expect(finalTreeText).toContain("🧵 ✅ done");
+    expect(finalTreeText).toContain("🧵 ⏳ waiting");
+    expect(finalTreeText).not.toContain("18:38");
 
     // 12. Observability trail (plan section 3.10): a slack_delivery log per
     //     finalize, for both the child outcome and the conclusion.

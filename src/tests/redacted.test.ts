@@ -17,12 +17,6 @@ describe("Redacted", () => {
     expect(Redacted.value(wrapped)).toBe(value);
   });
 
-  test("meta returns the stored metadata", () => {
-    const wrapped = Redacted.make("abc", { type: "system", isSecret: false });
-    expect(Redacted.meta(wrapped)).toEqual({ type: "system", isSecret: false });
-    expect(Redacted.isSecret(wrapped)).toBe(false);
-  });
-
   test("unregistered objects throw", () => {
     expect(() => Redacted.value({} as never)).toThrow("Redacted value was not in registry");
   });

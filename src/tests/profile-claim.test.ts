@@ -14,6 +14,7 @@ import {
   initDb,
   upsertSwarmConfig,
 } from "../be/db";
+import { createModelGroup } from "../be/db/model-groups";
 import { createModelProfile, getAgentDefaultProfileName } from "../be/db/model-profiles";
 import { checkProfileForAgent } from "../be/model-profile-check";
 import { upsertRuntimeInstance } from "../be/multi-runtime";
@@ -26,8 +27,10 @@ import { routePoolTasks } from "../be/runtime-pools/routing";
 import { mintRuntimeToken } from "../be/users";
 import { handlePoll } from "../http/poll";
 import { taskModelPin } from "../tasks/model-pin";
-import { inheritedModelSelection } from "../tasks/worker-follow-up";
+import { inheritedModelSelection, nextFallback } from "../tasks/worker-follow-up";
 import { registerPollTaskTool } from "../tools/poll-task";
+import { taskActionHandler } from "../tools/task-action";
+import { ownerCtx } from "../tools/task-tool-ctx";
 import { setRequestAuth } from "../utils/request-auth-context";
 
 const TEST_DB_PATH = "./test-profile-claim.sqlite";
@@ -146,6 +149,8 @@ beforeEach(async () => {
   await client.run("DELETE FROM swarm_config WHERE scope IN ('agent', 'repo')");
   await client.run("DELETE FROM swarm_repos");
   await client.run("DELETE FROM agents");
+  await client.run("DELETE FROM model_group_members");
+  await client.run("DELETE FROM model_groups");
   await client.run("DELETE FROM model_profiles");
   await createModelProfile({
     name: "claude-opus-high",
@@ -207,6 +212,31 @@ describe("a task's own profile", () => {
     const trigger = await callPoll(claude.id);
     expect(trigger?.taskId).toBe(task.id);
     expect(trigger?.task.resolvedProfile).toBe("claude-opus-high");
+
+    // A cross-harness resume waits for a known match: a worker with no harness
+    // recorded may run the harness the work just left, so it neither polls,
+    // claims nor gets routed the resume while a Claude worker is free.
+    const unknown = await createAgent({ name: "p-pool-unknown", isLead: false, status: "idle" });
+    const free = await worker("p-pool-claude-free", "claude");
+    const resume = await createTaskExtended("cross-harness resume", {
+      profile: "claude-opus-high",
+      fallbackHops: [
+        {
+          from: "codex-sol",
+          profile: "claude-opus-high",
+          errorClass: "model_window",
+          at: new Date().toISOString(),
+          crossHarness: true,
+        },
+      ],
+    });
+    expect(await callPoll(unknown.id)).toBeNull();
+    const claim = await taskActionHandler(ownerCtx({ agentId: unknown.id }), {
+      action: "claim",
+      taskId: resume.id,
+    } as Parameters<typeof taskActionHandler>[1]);
+    expect(claim.ok).toBe(false);
+    expect(await routePoolTasks()).toEqual([{ taskId: resume.id, agentId: free.id }]);
   });
 
   test("a pool task waits for a worker that passes the profile check", async () => {
@@ -361,6 +391,48 @@ describe("a task's own profile", () => {
       expect(await routePoolTasks()).toEqual([]);
       expect(await callPoll(w.id, runtimeId)).toBeNull();
       expect((await getTaskById(task.id))?.status).toBe("unassigned");
+      // A cross-harness group hop judges its pool resume the same way, so it never
+      // strands a resume on a worker whose runtime cannot read the key.
+      const source = await worker("p-route-runtime-source", "codex");
+      // The resume drops the source's role (a worker with none still takes it) but keeps
+      // the capabilities the task's creator declared.
+      await getDbClient().run(
+        `UPDATE agents SET role = 'implementer', capabilities = '["widgets"]' WHERE id = ?`,
+        [source.id],
+      );
+      await createModelGroup({ name: "hop-runtime", members: ["codex-sol", task.profile!] });
+      const hopParent = {
+        ...(await createTaskExtended("hop work", {
+          agentId: source.id,
+          modelGroup: "hop-runtime",
+          vcsRepo: "acme/widgets",
+          routingAffinity: { capabilities: ["widgets"] },
+        })),
+        resolvedProfile: "codex-sol",
+        modelSource: "profile:group",
+      };
+      const hop = () =>
+        nextFallback(hopParent, "model_window", { workspace: { latestChangeAt: null } });
+      expect(await hop()).toMatchObject({ kind: "none" });
+      // After a same-harness retry the resume holds the source's snapshot; the hop reads
+      // back to the creator's `widgets`, and never needs the source's incidental `gpu`.
+      const retryParent = {
+        ...(await createTaskExtended("hop work retry", {
+          agentId: source.id,
+          parentTaskId: hopParent.id,
+          modelGroup: "hop-runtime",
+          vcsRepo: "acme/widgets",
+          routingAffinity: {
+            sourceAgentId: source.id,
+            role: "implementer",
+            capabilities: ["widgets", "gpu"],
+          },
+        })),
+        resolvedProfile: "codex-sol",
+        modelSource: "profile:group",
+      };
+      const retryHop = () =>
+        nextFallback(retryParent, "model_window", { workspace: { latestChangeAt: null } });
 
       // Control: the same key as a plain repo row reaches the runtime, and routes.
       await upsertSwarmConfig({
@@ -375,6 +447,13 @@ describe("a task's own profile", () => {
       const trigger = await callPoll(w.id, runtimeId);
       expect(trigger?.taskId).toBe(task.id);
       expect(trigger?.task.resolvedProfile).toBe("claude-secret-repo-key");
+      expect(await hop()).toMatchObject({ kind: "none" });
+      expect(await retryHop()).toMatchObject({ kind: "none" });
+      await getDbClient().run(`UPDATE agents SET capabilities = '["widgets"]' WHERE id = ?`, [
+        w.id,
+      ]);
+      expect(await hop()).toMatchObject({ kind: "picked", profile: "claude-secret-repo-key" });
+      expect(await retryHop()).toMatchObject({ kind: "picked", profile: "claude-secret-repo-key" });
     } finally {
       await getDbClient().run("DELETE FROM runtime_instances");
       for (const [key, value] of Object.entries(saved)) {

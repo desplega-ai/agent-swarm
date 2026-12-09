@@ -23,6 +23,9 @@ function syncPassError(sync: Awaited<ReturnType<typeof runAppSync>>): string | u
 /** The error a failed action's script_runs row stores; the detail goes only to the caller. */
 const ACTION_RUN_ROOT_ERROR = "the app action script failed; its error is in the action response";
 
+/** Follow-up instructions for an app action called with `followUp: true`. */
+export const APP_ACTION_REVIEW = "The app caller asked for a review of this action's result.";
+
 export async function runAppAction({
   app,
   name,
@@ -39,7 +42,7 @@ export async function runAppAction({
   input?: Record<string, unknown>;
   /** Task-kind actions only: chains the created task under an existing one. The HTTP route rejects it (400) for script and sync actions, which never read it. */
   parentTaskId?: string;
-  /** Task-kind actions only: `false` creates the task with no Lead follow-up (review) when it finishes. */
+  /** Task-kind actions only: `false` creates the task with no Lead follow-up (review) when it finishes; `true` asks for one even on a clean completion. */
   followUp?: boolean;
   /**
    * Task-kind actions only: the person the task is for, already resolved by
@@ -206,9 +209,15 @@ export async function runAppAction({
       requestedByUserId:
         requestedByUserId ?? (actor.startsWith("user:") ? actor.slice("user:".length) : undefined),
       ...(parentTaskId ? { parentTaskId } : {}),
-      // The worker task's Lead follow-up reviews its result; a chat-style
-      // caller (SessionThread) opts out so each message stays one task.
-      followUpConfig: followUp === false ? { disabled: true } : undefined,
+      // A chat-style caller (SessionThread) opts out so each message stays one
+      // task. A clean completion creates no Lead follow-up unless asked, so an
+      // explicit `true` becomes instructions for that review.
+      followUpConfig:
+        followUp === false
+          ? { disabled: true }
+          : followUp === true
+            ? { onCompleted: APP_ACTION_REVIEW }
+            : undefined,
       contextKey,
     },
     { origin: "app" },

@@ -772,7 +772,8 @@ const runActionRoute = route({
     /**
      * `false`: no Lead follow-up (review) task when the created task finishes
      * (`followUpConfig.disabled`). A json-render `SessionThread` sends it, so
-     * the chat stays one task per message. Script and sync actions create no
+     * the chat stays one task per message. `true`: a follow-up even on a clean
+     * completion (`followUpConfig.onCompleted`). Script and sync actions create no
      * task and ignore it, so a generic caller may always send it.
      */
     followUp: z.boolean().optional(),
@@ -866,6 +867,7 @@ async function authorizeAppCaller(
   myAgentId: string | undefined,
   verb: "app.manage" | "app.use",
   resource: RbacResource,
+  allowRead = false,
 ): Promise<{ actor: string; caller: AppActionCaller } | null> {
   const auth = getRequestAuth(req);
   const principal = await requestPrincipal(req, myAgentId, {
@@ -892,9 +894,19 @@ async function authorizeAppCaller(
     caller = { kind: "agent", id: myAgentId ?? null, name: agent?.name };
   }
   if (auth?.page) caller.pageId = auth.page.id;
+  const effectiveVerb =
+    allowRead &&
+    verb === "app.use" &&
+    principal.kind === "user" &&
+    principal.grant &&
+    !principal.grant.grantsAll &&
+    !principal.grant.verbs.has("app.use") &&
+    principal.grant.verbs.has("app.read")
+      ? "app.read"
+      : verb;
   const decision = can({
     principal,
-    verb,
+    verb: effectiveVerb,
     resource,
     source: "http",
   });
@@ -909,8 +921,9 @@ async function authorizeApp(
   myAgentId: string | undefined,
   verb: "app.manage" | "app.use",
   resource: RbacResource,
+  allowRead = false,
 ): Promise<string | null> {
-  return (await authorizeAppCaller(req, res, myAgentId, verb, resource))?.actor ?? null;
+  return (await authorizeAppCaller(req, res, myAgentId, verb, resource, allowRead))?.actor ?? null;
 }
 
 async function authorizeAppManage(
@@ -935,6 +948,15 @@ async function authorizeAppUse(
   appId: string,
 ): Promise<string | null> {
   return await authorizeApp(req, res, myAgentId, "app.use", { kind: "app", appId });
+}
+
+async function authorizeAppRead(
+  req: IncomingMessage,
+  res: ServerResponse,
+  myAgentId: string | undefined,
+  appId: string,
+): Promise<string | null> {
+  return await authorizeApp(req, res, myAgentId, "app.use", { kind: "app", appId }, true);
 }
 
 function invalidDefinition(res: ServerResponse, issues: AppValidationIssue[]): void {
@@ -1559,7 +1581,7 @@ export async function handleApps(
   if (listRowsRoute.match(req.method, pathSegments)) {
     const parsed = await listRowsRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppUse(req, res, myAgentId, parsed.params.id))) return true;
+    if (!(await authorizeAppRead(req, res, myAgentId, parsed.params.id))) return true;
     const resolved = await resolveModel(parsed.params.id, parsed.params.model, res);
     if (!resolved) return true;
     const { filters, issues } = filtersFromQuery(queryParams, resolved.model);
@@ -1590,7 +1612,7 @@ export async function handleApps(
   if (getRowRoute.match(req.method, pathSegments)) {
     const parsed = await getRowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppUse(req, res, myAgentId, parsed.params.id))) return true;
+    if (!(await authorizeAppRead(req, res, myAgentId, parsed.params.id))) return true;
     if (!(await resolveModel(parsed.params.id, parsed.params.model, res))) return true;
     const row = await getAppRow(parsed.params.id, parsed.params.model, parsed.params.rowId);
     if (!row) {
@@ -1653,7 +1675,7 @@ export async function handleApps(
   if (runNamedQueryRoute.match(req.method, pathSegments)) {
     const parsed = await runNamedQueryRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppUse(req, res, myAgentId, parsed.params.id))) return true;
+    if (!(await authorizeAppRead(req, res, myAgentId, parsed.params.id))) return true;
     const app = await getApp(parsed.params.id);
     if (definitionNeedsRepair(res, app)) return true;
     const queries = app?.definition.queries;
@@ -2057,7 +2079,7 @@ export async function handleApps(
   if (getAppRoute.match(req.method, pathSegments)) {
     const parsed = await getAppRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppUse(req, res, myAgentId, parsed.params.id))) return true;
+    if (!(await authorizeAppRead(req, res, myAgentId, parsed.params.id))) return true;
     const app = await getApp(parsed.params.id);
     if (!app) {
       jsonError(res, "app not found", 404);
@@ -2076,7 +2098,7 @@ export async function handleApps(
   if (getUserConfigRoute.match(req.method, pathSegments)) {
     const parsed = await getUserConfigRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppUse(req, res, myAgentId, parsed.params.id))) return true;
+    if (!(await authorizeAppRead(req, res, myAgentId, parsed.params.id))) return true;
     const app = await getApp(parsed.params.id);
     if (!app) {
       jsonError(res, "app not found", 404);

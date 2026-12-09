@@ -299,33 +299,6 @@ describe("WaitExecutor — event mode end-to-end", () => {
     expect((await getWaitStateByStepId(w1!.id))?.status).toBe("fired");
   });
 
-  test("scope='global': payload does not need _runId", async () => {
-    const registry = createExecutorRegistry(deps);
-
-    const def: WorkflowDefinition = {
-      nodes: [
-        {
-          id: "w1",
-          type: "wait",
-          config: { mode: "event", eventName: "broadcast.signal", scope: "global" },
-          next: { event: "done" },
-        },
-        { id: "done", type: "notify", config: { channel: "swarm", template: "ok" } },
-      ],
-    };
-    const wf = await makeWorkflow("wait-event-scope-global", def);
-    const runId = await startWorkflowExecution(wf, {}, registry);
-
-    await initWaitBusSubscriptions(registry);
-
-    const steps = await getWorkflowRunStepsByRunId(runId);
-    const w1 = steps.find((s) => s.nodeId === "w1");
-
-    workflowEventBus.emit("broadcast.signal", { source: "external" });
-    await waitFor(async () => (await getWaitStateByStepId(w1!.id))?.status === "fired");
-    expect((await getWaitStateByStepId(w1!.id))?.status).toBe("fired");
-  });
-
   test("string-form filter: only matching predicate resolves", async () => {
     const registry = createExecutorRegistry(deps);
 

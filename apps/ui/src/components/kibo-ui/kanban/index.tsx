@@ -180,7 +180,9 @@ export const KanbanCards = <T extends KanbanItemProps = KanbanItemProps>({
   const items = filteredData.map((item) => item.id);
 
   return (
-    <ScrollArea className="overflow-hidden">
+    // Radix wraps the viewport content in a display:table box that grows to the
+    // widest unbreakable string; block keeps cards at the column width.
+    <ScrollArea className="overflow-hidden [&_[data-slot=scroll-area-viewport]>div]:block!">
       <SortableContext items={items}>
         <div className={cn("flex flex-grow flex-col gap-2 p-2", className)} {...props}>
           {filteredData.map(children)}

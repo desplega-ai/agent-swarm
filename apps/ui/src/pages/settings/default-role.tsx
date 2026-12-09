@@ -13,9 +13,9 @@ const CONTROL_ID = "default-role";
 
 /**
  * The main role for people created outside invites: the stored config row,
- * then the deployment env, then admin. Only a user token can write the key:
- * the server checks the credential, so a picked user on an operator-key tab
- * does not count.
+ * then the deployment env, then requester (the first active person gets admin).
+ * Only a user token can write the key: the server checks the credential, so a
+ * picked user on an operator-key tab does not count.
  */
 export function DefaultRole({
   roles,
@@ -39,7 +39,7 @@ export function DefaultRole({
         <div className="min-w-0 space-y-1.5 sm:flex-1">
           <Label htmlFor={CONTROL_ID}>Default for new people</Label>
           <p id="default-role-help" className="text-xs text-muted-foreground">
-            The role of people who join without an invite.
+            The role of people who join without an invite. The first active person gets admin.
             {note ? <span className="block">{note}</span> : null}
             {operatorTab ? (
               <span className="block">
@@ -78,7 +78,7 @@ export function DefaultRole({
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Remove the saved role. The deployment env value, or admin, applies again.
+                Remove the saved role. The deployment env value, or requester, applies again.
               </TooltipContent>
             </Tooltip>
           ) : null}

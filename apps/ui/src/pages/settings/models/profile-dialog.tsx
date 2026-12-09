@@ -6,6 +6,7 @@ import { ModelsApiError } from "@/api/client";
 import { useCreateModelProfile, useUpdateModelProfile } from "@/api/hooks/use-model-profiles";
 import { useModelsCatalog } from "@/api/hooks/use-models-catalog";
 import type { ModelProfile, ProviderName } from "@/api/types";
+import { HarnessIcon } from "@/components/shared/harness-icon";
 import { ModelCombobox } from "@/components/shared/model-combobox";
 import { REASONING_EFFORT_LABEL } from "@/components/shared/reasoning-effort-icon";
 import { AlertCallout } from "@/components/ui/alert-callout";
@@ -202,7 +203,8 @@ export function ProfileDialog({
                 <SelectContent>
                   {PROFILE_HARNESSES.map((harness) => (
                     <SelectItem key={harness} value={harness}>
-                      {HARNESS_LABEL[harness]}
+                      <HarnessIcon harness={harness} className="size-3.5" />
+                      <span>{HARNESS_LABEL[harness]}</span>
                     </SelectItem>
                   ))}
                 </SelectContent>

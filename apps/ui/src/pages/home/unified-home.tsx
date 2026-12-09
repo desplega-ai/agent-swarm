@@ -22,6 +22,7 @@
  */
 
 import { AlertTriangle } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import {
@@ -36,16 +37,18 @@ import { ActivityDensity } from "@/components/home/activity-density";
 import { ActivityTvLink, useActivityView } from "@/components/home/activity-view";
 import { Favorites } from "@/components/home/favorites";
 import { HomeMetrics } from "@/components/home/home-metrics";
+import { useHomeCollapsed } from "@/components/home/home-widget";
 import { NeedsYou } from "@/components/home/needs-you";
 import { LocalNetworkHelp } from "@/components/shared/local-network-help";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useConfig } from "@/hooks/use-config";
+import { cn } from "@/lib/utils";
 import { isAgentPreview } from "../../lib/deployment-config";
 
 /** The side column from `@5xl` (container `home`): it scrolls on its own under the fixed strip. */
-const SIDE_COLUMN =
-  "flex min-w-0 flex-col gap-4 @5xl/home:min-h-0 @5xl/home:overflow-y-auto @5xl/home:pb-6 @5xl/home:[scrollbar-gutter:stable] [&>*]:shrink-0";
+const SIDE_COLUMN_BASE =
+  "flex min-w-0 flex-col gap-4 @5xl/home:min-h-0 @5xl/home:pb-6 [&>*]:shrink-0";
 /** The main column from `@5xl` (container `home`): Needs you and the activity share its height. */
 const MAIN_COLUMN = "flex min-w-0 flex-col gap-4 @5xl/home:min-h-0 @5xl/home:pb-6";
 
@@ -54,6 +57,29 @@ export function UnifiedHome() {
   const { config, pendingConnection } = useConfig();
   // Setup done: the checklist card hides itself and Favorites lists everything.
   const setupComplete = useSetupComplete();
+  const favoritesCollapse = useHomeCollapsed("favorites");
+  const sideColumnRef = useRef<HTMLDivElement | null>(null);
+  const [hasOtherSideCards, setHasOtherSideCards] = useState(false);
+
+  // Track whether any non-Favorites card (onboarding, ranking, acquisition) is
+  // currently rendered in the side column so collapsing Favorites alone can
+  // hand the column width back to Needs you and Swarm activity.
+  useLayoutEffect(() => {
+    const el = sideColumnRef.current;
+    if (!el) return;
+    const sync = () => {
+      const hasOther = Array.from(el.children).some(
+        (child) => !child.hasAttribute("data-home-favorites"),
+      );
+      setHasOtherSideCards(hasOther);
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(el, { childList: true });
+    return () => observer.disconnect();
+  }, []);
+
+  const compactFavoritesRail = favoritesCollapse.collapsed && !hasOtherSideCards;
 
   // The greeting lives in the top bar's breadcrumb slot (Breadcrumbs renders
   // it on `/`).
@@ -67,7 +93,14 @@ export function UnifiedHome() {
       <div className="flex flex-col gap-4 px-4 pb-4 pt-4 md:px-6 md:pb-6 @5xl/home:min-h-0 @5xl/home:flex-1 @5xl/home:pb-0">
         {!isAgentPreview && <DashboardNudges />}
         <HomeMetrics className="shrink-0" />
-        <div className="grid grid-cols-1 gap-4 @5xl/home:min-h-0 @5xl/home:flex-1 @5xl/home:grid-cols-[minmax(0,1fr)_minmax(320px,380px)] @5xl/home:grid-rows-[minmax(0,1fr)]">
+        <div
+          className={cn(
+            "grid grid-cols-1 gap-4 @5xl/home:min-h-0 @5xl/home:flex-1 @5xl/home:grid-rows-[minmax(0,1fr)]",
+            compactFavoritesRail
+              ? "@5xl/home:grid-cols-[minmax(0,1fr)_auto]"
+              : "@5xl/home:grid-cols-[minmax(0,1fr)_minmax(320px,380px)]",
+          )}
+        >
           <div className={MAIN_COLUMN}>
             <NeedsYou className="shrink-0 @5xl/home:max-h-[50%] @5xl/home:min-h-0" />
             <div className="flex min-h-0 flex-col @5xl/home:flex-1">
@@ -82,10 +115,22 @@ export function UnifiedHome() {
               />
             </div>
           </div>
-          <div className={SIDE_COLUMN}>
+          <div
+            ref={sideColumnRef}
+            className={cn(
+              SIDE_COLUMN_BASE,
+              !compactFavoritesRail &&
+                "@5xl/home:overflow-y-auto @5xl/home:[scrollbar-gutter:stable]",
+            )}
+          >
             <AcquisitionSourceCard />
             <AddToRankingButton />
-            <Favorites showAll={setupComplete} />
+            <Favorites
+              showAll={setupComplete}
+              collapsed={favoritesCollapse.collapsed}
+              onToggleCollapse={favoritesCollapse.toggle}
+              compactRail={compactFavoritesRail}
+            />
             <PostOnboardingChecklistCard />
           </div>
         </div>
@@ -99,8 +144,8 @@ function HomeActivity() {
   const { view, toggle } = useActivityView();
   const actions = (
     <>
-      {toggle}
       <ActivityTvLink />
+      {toggle}
     </>
   );
   return view === "density" ? (

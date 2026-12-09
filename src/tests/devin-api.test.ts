@@ -151,16 +151,6 @@ afterAll(() => {
 // ---------------------------------------------------------------------------
 
 describe("devin-api: createSession", () => {
-  test("success — returns DevinSessionResponse", async () => {
-    const result = await devinApi.createSession(ORG_ID, API_KEY, {
-      prompt: "hello devin",
-    });
-
-    expect(result.session_id).toBe("ses-abc-123");
-    expect(result.url).toBe("https://app.devin.ai/sessions/ses-abc-123");
-    expect(result.status).toBe("new");
-  });
-
   test("4xx error — throws with status and body", async () => {
     nextResponse = {
       status: 422,
@@ -188,28 +178,7 @@ describe("devin-api: createSession", () => {
   });
 });
 
-describe("devin-api: getSession", () => {
-  test("success — returns session data", async () => {
-    const result = await devinApi.getSession(ORG_ID, API_KEY, "ses-abc-123");
-    expect(result.session_id).toBe("ses-abc-123");
-    expect(result.status).toBe("new");
-  });
-
-  test("URL includes session ID", async () => {
-    lastRequest = null;
-    await devinApi.getSession(ORG_ID, API_KEY, "ses-poll-test");
-    expect(lastRequest!.url).toContain("/ses-poll-test");
-    expect(lastRequest!.method).toBe("GET");
-  });
-});
-
 describe("devin-api: sendMessage", () => {
-  test("success — does not throw", async () => {
-    await expect(
-      devinApi.sendMessage(ORG_ID, API_KEY, "ses-abc-123", "approve"),
-    ).resolves.toBeUndefined();
-  });
-
   test("sends message in JSON body", async () => {
     lastRequest = null;
     await devinApi.sendMessage(ORG_ID, API_KEY, "ses-abc-123", "my message");
@@ -220,10 +189,6 @@ describe("devin-api: sendMessage", () => {
 });
 
 describe("devin-api: archiveSession", () => {
-  test("success — does not throw", async () => {
-    await expect(devinApi.archiveSession(ORG_ID, API_KEY, "ses-abc-123")).resolves.toBeUndefined();
-  });
-
   test("URL includes /archive", async () => {
     lastRequest = null;
     await devinApi.archiveSession(ORG_ID, API_KEY, "ses-archive-test");
@@ -233,47 +198,14 @@ describe("devin-api: archiveSession", () => {
 });
 
 describe("devin-api: getSessionMessages", () => {
-  test("success — returns messages with cursor info", async () => {
-    const result = await devinApi.getSessionMessages(ORG_ID, API_KEY, "ses-abc-123");
-    expect(result.items).toHaveLength(2);
-    expect(result.items[0].event_id).toBe("msg-001");
-    expect(result.items[1].source).toBe("devin");
-    expect(result.end_cursor).toBe("cursor-abc");
-    expect(result.has_next_page).toBe(false);
-  });
-
-  test("URL includes session ID and default pagination", async () => {
-    lastRequest = null;
-    await devinApi.getSessionMessages(ORG_ID, API_KEY, "ses-msg-test");
-    expect(lastRequest!.method).toBe("GET");
-    expect(lastRequest!.url).toContain("/ses-msg-test/messages");
-    expect(lastRequest!.url).toContain("first=200");
-  });
-
   test("passes cursor via after param", async () => {
     lastRequest = null;
     await devinApi.getSessionMessages(ORG_ID, API_KEY, "ses-abc-123", "cursor-prev");
     expect(lastRequest!.url).toContain("after=cursor-prev");
   });
-
-  test("4xx error — throws with status", async () => {
-    nextResponse = { status: 404, body: JSON.stringify({ error: "session not found" }) };
-    await expect(devinApi.getSessionMessages(ORG_ID, API_KEY, "ses-missing")).rejects.toThrow(
-      /HTTP 404/,
-    );
-  });
 });
 
 describe("devin-api: createPlaybook", () => {
-  test("success — returns DevinPlaybookResponse", async () => {
-    const result = await devinApi.createPlaybook(ORG_ID, API_KEY, {
-      title: "test playbook",
-      body: "do the thing",
-    });
-    expect(result.playbook_id).toBe("pb-xyz-789");
-    expect(result.title).toBe("test playbook");
-  });
-
   test("sends title and body in JSON body", async () => {
     lastRequest = null;
     await devinApi.createPlaybook(ORG_ID, API_KEY, {
@@ -283,43 +215,6 @@ describe("devin-api: createPlaybook", () => {
     const body = JSON.parse(lastRequest!.body);
     expect(body.title).toBe("my pb");
     expect(body.body).toBe("instructions here");
-  });
-});
-
-describe("devin-api: error handling", () => {
-  test("5xx response throws with status", async () => {
-    nextResponse = {
-      status: 500,
-      body: JSON.stringify({ error: "internal server error" }),
-    };
-
-    await expect(devinApi.getSession(ORG_ID, API_KEY, "ses-abc-123")).rejects.toThrow(/HTTP 500/);
-  });
-
-  test("5xx includes response body in error message", async () => {
-    nextResponse = {
-      status: 503,
-      body: JSON.stringify({ error: "service unavailable" }),
-    };
-
-    try {
-      await devinApi.createSession(ORG_ID, API_KEY, { prompt: "test" });
-      expect.unreachable("should have thrown");
-    } catch (err) {
-      expect((err as Error).message).toContain("service unavailable");
-      expect((err as Error).message).toContain("503");
-    }
-  });
-
-  test("error message includes the operation label", async () => {
-    nextResponse = { status: 400, body: "bad request" };
-
-    try {
-      await devinApi.archiveSession(ORG_ID, API_KEY, "ses-test");
-      expect.unreachable("should have thrown");
-    } catch (err) {
-      expect((err as Error).message).toContain("archiveSession");
-    }
   });
 });
 

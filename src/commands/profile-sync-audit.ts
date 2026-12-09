@@ -16,7 +16,7 @@ export interface ProfileSyncAuditConfig {
   claudeMdPath?: string;
 }
 
-export async function runProfileSyncAudit(
+async function runProfileSyncAudit(
   config: ProfileSyncAuditConfig,
   deps: { fetchImpl?: typeof fetch; readFile?: FileReader } = {},
 ): Promise<{ agentId: string; divergences: ProfileDivergence[] }> {
@@ -27,7 +27,7 @@ export async function runProfileSyncAudit(
   return { agentId: config.agentId, divergences };
 }
 
-export function profileSyncAuditExitCode(divergences: ProfileDivergence[]): 0 | 2 {
+function profileSyncAuditExitCode(divergences: ProfileDivergence[]): 0 | 2 {
   return divergences.length > 0 ? 2 : 0;
 }
 

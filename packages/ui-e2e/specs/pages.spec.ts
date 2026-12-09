@@ -171,6 +171,10 @@ test("page viewer forwards its query params to the page body", async ({
     "href",
     `/pages/${id}?target=pr-1373&status=failed`,
   );
+  await expect(page.getByRole("link", { name: "Open chromeless in a new tab" })).toHaveAttribute(
+    "href",
+    `/pages/${id}?target=pr-1373&status=failed&mode=chromeless`,
+  );
 
   await clean.assertClean();
 });

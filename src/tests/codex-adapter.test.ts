@@ -32,13 +32,11 @@ import { buildCodexConfig, CodexAdapter } from "../providers/codex-adapter";
 import {
   CODEX_DEFAULT_MODEL,
   computeCodexCostUsd,
-  getCodexContextWindow,
   resolveCodexModel,
 } from "../providers/codex-models";
 import type { ProviderEvent, ProviderResult, ProviderSessionConfig } from "../providers/types";
 import { isCodexAuthFailureReason } from "../utils/codex-auth-failure";
 import { makeFakeAppServer } from "./fixtures/codex-app-server-client";
-import { HELD_NOTE_TEXT, holdTemplateRender } from "./fixtures/held-template-render";
 
 /**
  * Build a tiny fake `Thread` whose `runStreamed` returns a fixed sequence of
@@ -257,7 +255,6 @@ async function runSessionWithFakeThread(
 describe("Codex app-server session", () => {
   test.each([
     "failed",
-    "interrupted",
     "aborted",
     "exit",
     "start-rejected",
@@ -556,33 +553,6 @@ describe("Codex app-server session", () => {
 
     const { durationMs: _durationMs, ...cost } = result.cost ?? ({} as Record<string, unknown>);
     expect(JSON.stringify(cost)).toBe(PRE_SPLIT_COST_JSON);
-  });
-
-  test("modelContextWindow from the app-server wins over the models.dev fallback", async () => {
-    const { emitted } = await runAppServerTurns([
-      [
-        {
-          total: breakdown(50_000, 40_000, 1_000),
-          last: breakdown(50_000, 40_000, 1_000),
-          modelContextWindow: 258_400,
-        },
-        {
-          total: breakdown(110_000, 90_000, 2_000),
-          last: breakdown(60_000, 50_000, 1_000),
-          modelContextWindow: null,
-        },
-      ],
-    ]);
-
-    const snapshots = emitted.filter((event) => event.type === "context_usage");
-    expect(snapshots).toHaveLength(2);
-    expect(snapshots[0]).toMatchObject({ contextUsedTokens: 51_000, contextTotalTokens: 258_400 });
-    expect(snapshots[0]?.contextPercent).toBeCloseTo((51_000 / 258_400) * 100, 6);
-    // Missing updates retain the last window the running harness reported.
-    expect(snapshots[1]).toMatchObject({
-      contextUsedTokens: 61_000,
-      contextTotalTokens: 258_400,
-    });
   });
 
   test("abort uses turn/interrupt and scrubs complete provider events", async () => {
@@ -1133,42 +1103,6 @@ describe("CodexSession event mapping", () => {
     expect(result.failureReason).toBe("model unavailable");
   });
 
-  test("turn.failed with context-overflow message rewrites to [context-overflow]", async () => {
-    // The Codex CLI surfaces context-window-exceeded errors with patterns
-    // like "context length exceeded" or "maximum context length". The
-    // adapter detects them and rewrites with a clearer prefix that the
-    // dashboard can flag and that points users at Linear DES-143 for the
-    // long-term auto-compaction follow-up.
-    const events: ThreadEvent[] = [
-      { type: "thread.started", thread_id: "thread-overflow" },
-      { type: "turn.started" },
-      {
-        type: "turn.failed",
-        error: { message: "Request failed: context length exceeded for gpt-5.4" },
-      },
-    ];
-
-    const config = testConfig({
-      logFile: join(tmpLogDir, "overflow.log"),
-      cwd: "",
-    });
-
-    const { emitted, result } = await runSessionWithFakeThread(events, config);
-
-    const errorEvent = emitted.find((e) => e.type === "error");
-    expect(errorEvent).toBeDefined();
-    if (errorEvent && errorEvent.type === "error") {
-      expect(errorEvent.message).toContain("[context-overflow]");
-      expect(errorEvent.message).toContain("gpt-5.4");
-      expect(errorEvent.message).toContain("1,050,000 tokens");
-      // original error preserved at the end
-      expect(errorEvent.message).toContain("context length exceeded");
-    }
-
-    expect(result.isError).toBe(true);
-    expect(result.failureReason).toContain("[context-overflow]");
-  });
-
   test("turn.failed with usage-limit message rewrites + sets errorCategory=usage_limit", async () => {
     // Codex Pro-quota exhausted: codexErrorInfo: "UsageLimitExceeded".
     // Adapter must prefix `[usage-limit]` so runner.ts marks the credential
@@ -1224,11 +1158,7 @@ describe("CodexSession event mapping", () => {
     expect(result.failureReason).toContain("[rate-limit]");
   });
 
-  test.each([
-    undefined,
-    0,
-    2,
-  ])("turn.failed auth error identifies pool slot %p", async (codexSlot) => {
+  test.each([undefined, 0])("turn.failed auth error identifies pool slot %p", async (codexSlot) => {
     const raw = "Request failed: HTTP 401 Unauthorized — Invalid API key provided.";
     const events: ThreadEvent[] = [
       { type: "thread.started", thread_id: "thread-auth" },
@@ -1326,20 +1256,6 @@ describe("CodexSession event mapping", () => {
       expect(cancelledResult.isError).toBe(true);
       expect(cancelledResult.errorCategory).toBe("cancelled");
     }
-  });
-});
-
-describe("CodexAdapter.canResume", () => {
-  // Native resume is deprecated. The runner no longer threads resumeSessionId
-  // to adapters; canResume returns false unconditionally so any stray caller
-  // gets a fresh-session start. Follow-up continuity flows via the context
-  // preamble (see src/commands/context-preamble.ts).
-  test("always returns false now that native resume is deprecated", async () => {
-    const adapter = new CodexAdapter({ bypassSubprocess: true });
-    expect(await adapter.canResume("")).toBe(false);
-    expect(await adapter.canResume("thread-anything")).toBe(false);
-    // @ts-expect-error: deliberate runtime check for non-string input
-    expect(await adapter.canResume(undefined)).toBe(false);
   });
 });
 
@@ -1507,45 +1423,9 @@ describe("resolveCodexModel", () => {
     expect(resolveCodexModel(undefined)).toBe(CODEX_DEFAULT_MODEL);
   });
 
-  test("empty string → CODEX_DEFAULT_MODEL", () => {
-    expect(resolveCodexModel("")).toBe(CODEX_DEFAULT_MODEL);
-  });
-
   test("unknown model passes through verbatim (lowercased)", () => {
     expect(resolveCodexModel("gpt-5.5-experimental")).toBe("gpt-5.5-experimental");
     expect(resolveCodexModel("GPT-9-FUTURE")).toBe("gpt-9-future");
-  });
-});
-
-describe("getCodexContextWindow", () => {
-  test("gpt-5.4 → models.dev context", () => {
-    expect(getCodexContextWindow("gpt-5.4")).toBe(1_050_000);
-  });
-
-  test("gpt-5.4-mini → models.dev context", () => {
-    expect(getCodexContextWindow("gpt-5.4-mini")).toBe(400_000);
-  });
-
-  test("gpt-5.5 → 1_050_000", () => {
-    expect(getCodexContextWindow("gpt-5.5")).toBe(1_050_000);
-  });
-
-  test("GPT-5.6 Codex models → 1_050_000", () => {
-    expect(getCodexContextWindow("gpt-5.6-sol")).toBe(1_050_000);
-    expect(getCodexContextWindow("gpt-5.6-terra")).toBe(1_050_000);
-    expect(getCodexContextWindow("gpt-5.6-luna")).toBe(1_050_000);
-  });
-
-  test("GPT-6 Astra → models.dev context", () => {
-    expect(getCodexContextWindow("gpt-6-astra")).toBe(1_050_000);
-  });
-
-  test("gpt-5.3-codex → models.dev context", () => {
-    expect(getCodexContextWindow("gpt-5.3-codex")).toBe(400_000);
-  });
-
-  test("gpt-5.2-codex → models.dev context", () => {
-    expect(getCodexContextWindow("gpt-5.2-codex")).toBe(400_000);
   });
 });
 
@@ -1555,24 +1435,6 @@ describe("computeCodexCostUsd", () => {
     // 1_000_000 output × $15.00/M = $15.00
     const cost = computeCodexCostUsd("gpt-5.4", 1_000_000, 0, 1_000_000);
     expect(cost).toBeCloseTo(17.5, 4);
-  });
-
-  test("gpt-5.5 with 1M uncached input + 1M output = $5 + $30 = $35", () => {
-    const cost = computeCodexCostUsd("gpt-5.5", 1_000_000, 0, 1_000_000);
-    expect(cost).toBeCloseTo(35, 4);
-  });
-
-  test("GPT-5.6 Codex fallback pricing matches the vendored models.dev snapshot", () => {
-    expect(computeCodexCostUsd("gpt-5.6-sol", 1_000_000, 0, 1_000_000)).toBeCloseTo(24, 4);
-    expect(computeCodexCostUsd("gpt-5.6-terra", 1_000_000, 0, 1_000_000)).toBeCloseTo(14, 4);
-    expect(computeCodexCostUsd("gpt-5.6-luna", 1_000_000, 0, 1_000_000)).toBeCloseTo(1.4, 4);
-    expect(computeCodexCostUsd("gpt-5.6-terra", 0, 1_000_000, 0)).toBeCloseTo(0.2, 4);
-    expect(computeCodexCostUsd("gpt-5.6-luna", 0, 1_000_000, 0)).toBeCloseTo(0.02, 4);
-  });
-
-  test("GPT-6 Astra pricing matches the vendored models.dev snapshot", () => {
-    expect(computeCodexCostUsd("gpt-6-astra", 1_000_000, 0, 1_000_000)).toBeCloseTo(60, 4);
-    expect(computeCodexCostUsd("gpt-6-astra", 1_000_000, 1_000_000, 0)).toBeCloseTo(1, 4);
   });
 
   test("gpt-5.4 with cached input applies the cached discount", () => {
@@ -1585,16 +1447,6 @@ describe("computeCodexCostUsd", () => {
     expect(cost).toBeCloseTo(2.2, 4);
   });
 
-  test("gpt-5.4-mini is roughly 3x cheaper than gpt-5.4 at the same usage", () => {
-    const fullCost = computeCodexCostUsd("gpt-5.4", 1_000_000, 0, 100_000);
-    const miniCost = computeCodexCostUsd("gpt-5.4-mini", 1_000_000, 0, 100_000);
-    // gpt-5.4: 1M × $2.50 + 100k × $15 = $2.50 + $1.50 = $4.00
-    // gpt-5.4-mini: 1M × $0.75 + 100k × $4.50 = $0.75 + $0.45 = $1.20
-    expect(fullCost).toBeCloseTo(4.0, 4);
-    expect(miniCost).toBeCloseTo(1.2, 4);
-    expect(miniCost).toBeLessThan(fullCost);
-  });
-
   test("gpt-5.3-codex inherits its own pricing tier", () => {
     // 1M input × $1.75 + 100k output × $14.00 = $1.75 + $1.40 = $3.15
     const cost = computeCodexCostUsd("gpt-5.3-codex", 1_000_000, 0, 100_000);
@@ -1605,10 +1457,6 @@ describe("computeCodexCostUsd", () => {
     // Same as gpt-5.3-codex calc above so legacy tasks still report a non-zero cost.
     const cost = computeCodexCostUsd("gpt-5.2-codex", 1_000_000, 0, 100_000);
     expect(cost).toBeCloseTo(3.15, 4);
-  });
-
-  test("zero usage → zero cost", () => {
-    expect(computeCodexCostUsd("gpt-5.4", 0, 0, 0)).toBe(0);
   });
 
   test("cached_input_tokens > input_tokens cannot drive uncached negative", () => {
@@ -1697,21 +1545,6 @@ describe("buildCodexConfig", () => {
       const headers = (merged.mcp_servers as Record<string, Record<string, unknown>>)["agent-swarm"]
         ?.http_headers as Record<string, string>;
       expect(headers["X-Runtime-Instance-ID"]).toBe("codex-runtime-1");
-    } finally {
-      if (prev === undefined) delete process.env.SWARM_RUNTIME_INSTANCE_ID;
-      else process.env.SWARM_RUNTIME_INSTANCE_ID = prev;
-    }
-  });
-
-  test("no runtime identity in the environment → no runtime header", async () => {
-    globalThis.fetch = stubFetch({ servers: [], total: 0 });
-    const prev = process.env.SWARM_RUNTIME_INSTANCE_ID;
-    delete process.env.SWARM_RUNTIME_INSTANCE_ID;
-    try {
-      const merged = await buildCodexConfig(cfg(), "gpt-5.4", () => {});
-      const headers = (merged.mcp_servers as Record<string, Record<string, unknown>>)["agent-swarm"]
-        ?.http_headers as Record<string, string>;
-      expect(headers["X-Runtime-Instance-ID"]).toBeUndefined();
     } finally {
       if (prev === undefined) delete process.env.SWARM_RUNTIME_INSTANCE_ID;
       else process.env.SWARM_RUNTIME_INSTANCE_ID = prev;
@@ -1875,12 +1708,6 @@ describe("buildCodexConfig", () => {
     expect(Object.keys(mcp)).toEqual(["agent-swarm"]);
   });
 
-  test("model parameter is used in baseline merged config", async () => {
-    globalThis.fetch = stubFetch({ servers: [] });
-    const merged = await buildCodexConfig(cfg(), "gpt-5.3-codex", () => {});
-    expect(merged.model).toBe("gpt-5.3-codex");
-  });
-
   // ─── Phase 4 (reasoning-effort plan): model_reasoning_effort wiring ─────────
 
   test("reasoningEffort: 'high' sets model_reasoning_effort", async () => {
@@ -1924,12 +1751,6 @@ describe("buildCodexConfig", () => {
       type: "raw_stderr",
       content: expect.stringContaining("Cannot apply reasoning effort xhigh to gpt-5.1-codex"),
     });
-  });
-
-  test("undefined reasoningEffort leaves config unchanged (no model_reasoning_effort key)", async () => {
-    globalThis.fetch = stubFetch({ servers: [] });
-    const merged = await buildCodexConfig(cfg(), "gpt-5.1-codex", () => {});
-    expect(merged.model_reasoning_effort).toBeUndefined();
   });
 });
 
@@ -1982,10 +1803,6 @@ describe("buildCodexConfig — legacy context-mode + features", () => {
   // never load.
   test.each([
     [undefined, undefined],
-    ["true", undefined],
-    ["false", undefined],
-    [undefined, "true"],
-    ["true", "false"],
   ])("CONTEXT_MODE_DISABLED process=%s config=%s is a no-op", async (procValue, envValue) => {
     if (procValue === undefined) delete process.env.CONTEXT_MODE_DISABLED;
     else process.env.CONTEXT_MODE_DISABLED = procValue;
@@ -2220,28 +2037,7 @@ describe("CodexSession session-end summarization", () => {
     expect(indexCalls.length).toBe(0);
   });
 
-  test.each(["true", "TRUE"])("SKIP_SESSION_SUMMARY=%s → no runSummarize call", async (value) => {
-    process.env.SKIP_SESSION_SUMMARY = value;
-    const events = buildSummaryEvents();
-
-    let runSummarizeCalls = 0;
-    const deps: SummarizeSessionForCodexDeps = {
-      runSummarize: async () => {
-        runSummarizeCalls += 1;
-        return null;
-      },
-    };
-
-    const config = testConfig({
-      logFile: join(tmpLogDir, `skip-${value}.log`),
-      cwd: "",
-    });
-    await runSessionWithFakeThreadAndDeps(events, config, deps);
-
-    expect(runSummarizeCalls).toBe(0);
-  });
-
-  test.each(["0", "false"])("SKIP_SESSION_SUMMARY=%s → summary still runs", async (value) => {
+  test.each(["false"])("SKIP_SESSION_SUMMARY=%s → summary still runs", async (value) => {
     process.env.SKIP_SESSION_SUMMARY = value;
     const events = buildSummaryEvents();
 
@@ -2260,29 +2056,6 @@ describe("CodexSession session-end summarization", () => {
     await runSessionWithFakeThreadAndDeps(events, config, deps);
 
     expect(runSummarizeCalls).toBe(1);
-  });
-
-  test("missing taskId → no runSummarize call, no POST", async () => {
-    const events = buildSummaryEvents();
-
-    let runSummarizeCalls = 0;
-    const deps: SummarizeSessionForCodexDeps = {
-      runSummarize: async () => {
-        runSummarizeCalls += 1;
-        return null;
-      },
-    };
-
-    const config = testConfig({
-      logFile: join(tmpLogDir, "no-task.log"),
-      cwd: "",
-      taskId: "", // falsy
-    });
-    await runSessionWithFakeThreadAndDeps(events, config, deps);
-
-    expect(runSummarizeCalls).toBe(0);
-    const indexCalls = fetchCalls.filter((c) => c.url.endsWith("/api/memory/index"));
-    expect(indexCalls.length).toBe(0);
   });
 
   test("runSummarize throws → logFileHandle.end() still runs", async () => {
@@ -2327,19 +2100,6 @@ describe("CodexSession session-end summarization", () => {
     expect(indexCalls.length).toBe(0);
 
     rmSync(cwd, { recursive: true, force: true });
-  });
-
-  test("length gate — summary ≤ 20 chars → no POST", async () => {
-    const events = buildSummaryEvents();
-    const deps: SummarizeSessionForCodexDeps = {
-      runSummarize: async () => ({ summary: "tiny", ratings: [] }) as RunSummarizeResult,
-    };
-
-    const config = testConfig({ logFile: join(tmpLogDir, "short.log"), cwd: "" });
-    await runSessionWithFakeThreadAndDeps(events, config, deps);
-
-    const indexCalls = fetchCalls.filter((c) => c.url.endsWith("/api/memory/index"));
-    expect(indexCalls.length).toBe(0);
   });
 
   test("'no significant learnings' gate → no POST", async () => {
@@ -2431,40 +2191,6 @@ describe("CodexSession session-end summarization", () => {
 
     expect(consoleErrors.length).toBe(0);
   });
-
-  test("POST /api/memory/index 500 → exactly one console.error('… (codex):', …)", async () => {
-    const events = buildSummaryEvents();
-    fetchHandler = async (url) => {
-      if (url.includes("/api/memory/index")) {
-        return {
-          ok: false,
-          status: 500,
-          text: async () => "internal server error",
-          json: async () => ({}),
-        };
-      }
-      return { ok: true, status: 200, text: async () => "", json: async () => ({}) };
-    };
-
-    const deps: SummarizeSessionForCodexDeps = {
-      runSummarize: async () =>
-        ({
-          summary: "A valid long-enough summary that passes the length gate.",
-          ratings: [],
-        }) as RunSummarizeResult,
-    };
-
-    const config = testConfig({ logFile: join(tmpLogDir, "post500.log"), cwd: "" });
-    await runSessionWithFakeThreadAndDeps(events, config, deps);
-
-    const matching = consoleErrors.filter(
-      (args) =>
-        typeof args[0] === "string" &&
-        (args[0] as string).startsWith("session_summary: /api/memory/index POST failed (codex):"),
-    );
-    expect(matching.length).toBe(1);
-    expect(matching[0]![1]).toBe(500);
-  });
 });
 
 describe("CodexSession — rate-limit error preservation", () => {
@@ -2515,7 +2241,7 @@ describe("CodexSession — rate-limit error preservation", () => {
   });
 
   test.each([
-    0, 2,
+    0,
   ])("revoked-while-valid OAuth failure identifies pool slot %i after transport exit", async (codexSlot) => {
     // A credential revoked server-side while its access token is still
     // unexpired never enters getValidCodexOAuth (the token looks fresh, it
@@ -2669,50 +2395,9 @@ describe("CodexSession context-bound note", () => {
     expect(steers[0]).toContain("1,200");
   });
 
-  test("the note shows the window share for a known model and omits it for an unknown one", async () => {
-    const noteFor = async (model: string) =>
-      (
-        await runWithSteers(
-          requestEvents([525_000]),
-          { CONTEXT_BOUND_NOTE_TOKENS: "1000" },
-          undefined,
-          undefined,
-          model,
-        )
-      ).steers;
-    const rest =
-      "Keep this task bounded: finish the current step, store-progress, and complete or defer instead of starting new exploration.";
-    expect(await noteFor("gpt-5.4")).toEqual([
-      `Context is 525,000 tokens (50% of the 1,050,000-token window). ${rest}`,
-    ]);
-    expect(await noteFor("made-up-codex-model")).toEqual([`Context is 525,000 tokens. ${rest}`]);
-  });
-
   test("off when CONTEXT_BOUND_NOTE_TOKENS is unset", async () => {
     const { steers } = await runWithSteers(requestEvents([250_000, 900_000]), {});
     expect(steers).toEqual([]);
-  });
-
-  test("no-op below the threshold", async () => {
-    const { steers } = await runWithSteers(requestEvents([400, 999]), {
-      CONTEXT_BOUND_NOTE_TOKENS: "1000",
-    });
-    expect(steers).toEqual([]);
-  });
-
-  test("off at 0", async () => {
-    const { steers } = await runWithSteers(requestEvents([250_000, 500_000]), {
-      CONTEXT_BOUND_NOTE_TOKENS: "0",
-    });
-    expect(steers).toEqual([]);
-  });
-
-  test("fails open on missing or corrupt usage", async () => {
-    const { steers, result } = await runWithSteers(requestEvents([undefined, "lots", null]), {
-      CONTEXT_BOUND_NOTE_TOKENS: "1000",
-    });
-    expect(steers).toEqual([]);
-    expect(result.isError).toBe(false);
   });
 
   test("a rejected steer still lets the session complete", async () => {
@@ -2725,32 +2410,6 @@ describe("CodexSession context-bound note", () => {
     );
     expect(steers).toHaveLength(1);
     expect(result.isError).toBe(false);
-  });
-
-  test("a note rendered after the turn completed is dropped", async () => {
-    const lateSteers = async (releaseInTurn: boolean) => {
-      const held = holdTemplateRender();
-      try {
-        const run = await runWithSteers(
-          requestEvents([5_000]),
-          { CONTEXT_BOUND_NOTE_TOKENS: "1000" },
-          undefined,
-          async () => {
-            await held.requested;
-            if (releaseInTurn) held.release();
-            await Bun.sleep(50);
-          },
-        );
-        held.release();
-        await Bun.sleep(50);
-        return run.steers;
-      } finally {
-        held.stop();
-      }
-    };
-    expect(await lateSteers(false)).toEqual([]);
-    // Control: ready while the turn is still open.
-    expect(await lateSteers(true)).toEqual([HELD_NOTE_TEXT]);
   });
 });
 

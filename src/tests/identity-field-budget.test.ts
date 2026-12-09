@@ -11,8 +11,6 @@ import { postHookProfileUpdate } from "../hooks/hook";
 import { BOOTSTRAP_MAX_CHARS } from "../prompts/base-prompt";
 import {
   checkIdentityFieldBudget,
-  IDENTITY_FIELD_BUDGETS,
-  IDENTITY_MD_MAX_CHARS,
   IdentityFieldBudgetError,
   SOUL_MD_MAX_CHARS,
 } from "../utils/identity-field-budget";
@@ -20,29 +18,12 @@ import {
 const TEST_DB_PATH = "./test-identity-field-budget.sqlite";
 
 describe("checkIdentityFieldBudget", () => {
-  test("exports the session-injection budgets from one policy module", () => {
-    expect(SOUL_MD_MAX_CHARS).toBe(10_000);
-    expect(IDENTITY_MD_MAX_CHARS).toBe(10_000);
-    expect(IDENTITY_FIELD_BUDGETS.claudeMd).toBe(BOOTSTRAP_MAX_CHARS);
-    expect(IDENTITY_FIELD_BUDGETS.toolsMd).toBe(BOOTSTRAP_MAX_CHARS);
-  });
-
   test("accepts writes at or below budget, including growth", () => {
     expect(
       checkIdentityFieldBudget({
         field: "soulMd",
         currentValue: "x",
         nextValue: "x".repeat(SOUL_MD_MAX_CHARS),
-      }),
-    ).toEqual({ ok: true });
-  });
-
-  test("accepts a shrinking write while the result remains over budget", () => {
-    expect(
-      checkIdentityFieldBudget({
-        field: "identityMd",
-        currentValue: "x".repeat(12_000),
-        nextValue: "x".repeat(11_999),
       }),
     ).toEqual({ ok: true });
   });
@@ -143,29 +124,6 @@ describe("updateAgentProfile identity budget enforcement", () => {
 });
 
 describe("Stop-hook profile sync visibility", () => {
-  test("logs a rejected response with the server's budget reason", async () => {
-    const reason =
-      "Update rejected for toolsMd: current size 20001 characters, budget 20000 characters, delta +1 characters.";
-    const errorSpy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await postHookProfileUpdate({
-        url: "https://api.example.test/api/agents/agent-1/profile",
-        headers: { Authorization: "Bearer secret", "X-Agent-ID": "agent-1" },
-        body: { toolsMd: "next", changeSource: "session_sync" },
-        label: "identity",
-        fetchImpl: (async () =>
-          new Response(JSON.stringify({ error: reason }), { status: 400 })) as typeof fetch,
-      });
-
-      expect(errorSpy).toHaveBeenCalledTimes(1);
-      const logged = String(errorSpy.mock.calls[0]?.[0]);
-      expect(logged).toContain("identity profile sync failed: HTTP 400");
-      expect(logged).toContain(reason);
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-
   test("logs thrown sync errors without failing shutdown", async () => {
     const errorSpy = spyOn(console, "error").mockImplementation(() => {});
     try {

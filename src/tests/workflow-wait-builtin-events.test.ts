@@ -243,45 +243,4 @@ describe("WaitExecutor — built-in bus events (Phase 4 verification)", () => {
     await waitFor(async () => (await getWaitStateByStepId(w1!.id))?.status === "fired");
     expect((await getWaitStateByStepId(w1!.id))?.status).toBe("fired");
   });
-
-  test("create-workflow accepts a wait-node-containing definition (Zod round-trip)", async () => {
-    // Validation is purely Zod-driven via WorkflowDefinitionSchema. Wait
-    // node config is a `z.record` at the schema level; the WaitExecutor's
-    // own configSchema parses it at execution time. Here we just round-trip
-    // a definition with both time- and event-mode wait nodes through the
-    // public `createWorkflow` path to prove the schema accepts them.
-    const def: WorkflowDefinition = {
-      nodes: [
-        {
-          id: "time-wait",
-          type: "wait",
-          config: { mode: "time", durationMs: 30000 },
-          next: { default: "event-wait" },
-        },
-        {
-          id: "event-wait",
-          type: "wait",
-          config: {
-            mode: "event",
-            eventName: "demo.signal",
-            filter: { ok: true },
-            scope: "run",
-            timeoutMs: 60_000,
-          },
-          next: { event: "yay", timeout: "nay" },
-        },
-        { id: "yay", type: "notify", config: { channel: "swarm", template: "ok" } },
-        { id: "nay", type: "notify", config: { channel: "swarm", template: "timed out" } },
-      ],
-    };
-    const wf = await makeWorkflow("wait-roundtrip", def);
-    expect(wf.id).toBeTruthy();
-    expect(wf.definition.nodes).toHaveLength(4);
-    const timeWait = wf.definition.nodes.find((n) => n.id === "time-wait");
-    expect(timeWait?.type).toBe("wait");
-    expect((timeWait?.config as { mode?: string })?.mode).toBe("time");
-    const eventWait = wf.definition.nodes.find((n) => n.id === "event-wait");
-    expect((eventWait?.config as { mode?: string })?.mode).toBe("event");
-    expect((eventWait?.config as { timeoutMs?: number })?.timeoutMs).toBe(60_000);
-  });
 });

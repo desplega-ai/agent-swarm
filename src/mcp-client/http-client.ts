@@ -101,7 +101,10 @@ export class McpHttpClient {
       });
 
       if (!res.ok) {
-        throw new Error(`MCP request failed: ${res.status} ${res.statusText}`);
+        // `status` lets callers tell an auth failure from a retryable server error.
+        throw Object.assign(new Error(`MCP request failed: ${res.status} ${res.statusText}`), {
+          status: res.status,
+        });
       }
 
       // Capture session ID from response.

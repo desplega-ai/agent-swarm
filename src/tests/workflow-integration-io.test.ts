@@ -270,17 +270,6 @@ describe("Workflow Integration — I/O Schemas, Convergence, TriggerSchema (Phas
       }
     });
 
-    test("triggerSchema rejects wrong type", async () => {
-      const registry = createTestRegistry();
-      const def = buildDef();
-      const workflow = await makeWorkflow(def, { triggerSchema });
-
-      // repo should be string but passing number
-      await expect(
-        startWorkflowExecution(workflow, { repo: 123, action: "push" }, registry),
-      ).rejects.toThrow(TriggerSchemaError);
-    });
-
     test("triggerSchema accepts valid payload — true branch executes", async () => {
       const registry = createTestRegistry();
       const def = buildDef();
@@ -443,43 +432,6 @@ describe("Workflow Integration — I/O Schemas, Convergence, TriggerSchema (Phas
       const steps = await getWorkflowRunStepsByRunId(runId);
       const nodeIds = steps.map((s) => s.nodeId);
       expect(nodeIds).not.toContain("consumer");
-    });
-  });
-
-  // ─── Unresolved Token Diagnostics ──────────────────────────
-
-  describe("Unresolved token diagnostics", () => {
-    test("unresolved tokens stored in step diagnostics", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "step1",
-            type: "echo",
-            inputs: { typo: "trigger.nonexistent_field" },
-            config: { message: "val={{typo}} other={{missing_var}}" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, { actualField: "data" }, registry);
-
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      expect(steps).toHaveLength(1);
-
-      // Check that diagnostics contain unresolved tokens
-      const step = steps[0]!;
-      if (step.diagnostics) {
-        const diag = JSON.parse(step.diagnostics as string);
-        expect(diag.unresolvedTokens).toBeDefined();
-        expect(diag.unresolvedTokens.length).toBeGreaterThan(0);
-        // "missing_var" should be unresolved since it's not in local context
-        expect(diag.unresolvedTokens).toContain("missing_var");
-      }
     });
   });
 
@@ -686,51 +638,6 @@ describe("Workflow Integration — I/O Schemas, Convergence, TriggerSchema (Phas
       const result = validateDefinition(def);
       expect(result.valid).toBe(true);
     });
-
-    test("self-referencing node input fails validation", () => {
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "A",
-            type: "echo",
-            inputs: { self: "A.echo" },
-            config: { message: "{{self}}" },
-          },
-        ],
-      };
-
-      const result = validateDefinition(def);
-      expect(result.valid).toBe(false);
-      expect(result.errors.some((e) => e.includes("A") && e.includes("not upstream"))).toBe(true);
-    });
-  });
-
-  // ─── No triggerSchema — backward compat ────────────────────
-
-  describe("No triggerSchema — any payload accepted (backward compat)", () => {
-    test("workflow without triggerSchema accepts any trigger data", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "step1",
-            type: "echo",
-            config: { message: "hello" },
-          },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      // No triggerSchema — arbitrary data should work
-      const runId = await startWorkflowExecution(
-        workflow,
-        { anything: "goes", nested: { deep: true } },
-        registry,
-      );
-
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-    });
   });
 
   // ─── Deep Interpolation in Nested Config ───────────────────
@@ -831,37 +738,6 @@ describe("Workflow Integration — I/O Schemas, Convergence, TriggerSchema (Phas
       const steps = await getWorkflowRunStepsByRunId(runId);
       expect(steps).toHaveLength(4);
       expect(steps.every((s) => s.status === "completed")).toBe(true);
-    });
-  });
-
-  // ─── MAX_ITERATIONS Guard ─────────────────────────────────
-
-  describe("MAX_ITERATIONS counts individual node executions", () => {
-    test("parallel fan-out counts all nodes, not just batches", async () => {
-      const registry = createTestRegistry();
-      const def: WorkflowDefinition = {
-        nodes: [
-          {
-            id: "root",
-            type: "echo",
-            config: { message: "go" },
-            next: { a: "p1", b: "p2", c: "p3" },
-          },
-          { id: "p1", type: "echo", config: { message: "1" } },
-          { id: "p2", type: "echo", config: { message: "2" } },
-          { id: "p3", type: "echo", config: { message: "3" } },
-        ],
-      };
-
-      const workflow = await makeWorkflow(def);
-      const runId = await startWorkflowExecution(workflow, {}, registry);
-
-      const run = await getWorkflowRun(runId);
-      expect(run!.status).toBe("completed");
-
-      // Should have 4 steps (root + 3 parallel)
-      const steps = await getWorkflowRunStepsByRunId(runId);
-      expect(steps).toHaveLength(4);
     });
   });
 

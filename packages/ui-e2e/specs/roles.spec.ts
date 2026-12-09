@@ -300,13 +300,13 @@ test.describe("roles @local", () => {
 
     // The operator key: the tab has a picked user, the credential has none.
     await page.goto("/settings/roles");
-    await expect(control(page)).toHaveText("admin");
+    await expect(control(page)).toHaveText("requester");
     await expect(control(page)).toBeDisabled();
     await expect(page.getByText("The operator key cannot change this.")).toBeVisible();
 
     const tab = await (await asUser(seed!.user.id)).open();
     await tab.goto("/settings/roles");
-    await expect(control(tab)).toHaveText("admin");
+    await expect(control(tab)).toHaveText("requester");
     await expect(tab.getByText("The operator key cannot change this.")).toHaveCount(0);
     await control(tab).click();
     await expect(tab.getByRole("option")).toHaveText(["admin", "requester", "viewer", name]);
@@ -320,7 +320,7 @@ test.describe("roles @local", () => {
     await expect(page.getByRole("button", reset)).toBeDisabled();
 
     await tab.getByRole("button", reset).press("Enter");
-    await expect(control(tab)).toHaveText("admin");
+    await expect(control(tab)).toHaveText("requester");
     await expect(control(tab)).toBeFocused();
     await expect(tab.getByRole("button", reset)).toHaveCount(0);
     expect(await stored()).toEqual([]);

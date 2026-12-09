@@ -57,6 +57,8 @@ export type WorkflowRunRow = {
   parentStepId?: string | null;
   /** That step's attempt (`retryCount`) when it started this run (migration 240). */
   parentStepAttempt?: number | null;
+  /** The schedule that triggered this run (migration 424). */
+  scheduleId?: string | null;
 };
 
 export type WorkflowRunStepRow = {
@@ -211,6 +213,8 @@ export type WorkflowListFilter = {
   consecutiveErrorsMin?: number;
   /** A LIKE pattern with `\` escapes, matched against name, description and key. */
   textPattern?: string;
+  /** Matches workflows whose `triggers` array contains a `schedule` trigger for this schedule ID. */
+  scheduleId?: string;
   limit?: number;
 };
 
@@ -227,6 +231,7 @@ export type NewWorkflowRun = {
   definitionHash: string | null;
   sourceStepId: string | null;
   principal: string | null;
+  scheduleId?: string | null;
 };
 
 /** Columns a run update may set. `undefined` leaves a column unchanged. */
@@ -414,7 +419,7 @@ export type StuckWaitRunRow = {
  * trigger, failure reports). The parent link and attempt stay so a list row
  * identifies a child's invocation.
  */
-const RUN_SUMMARY_COLUMNS = sql`id, "workflowId", status, "triggerType", "triggerData", error, created_by, "startedAt", "lastUpdatedAt", "finishedAt", "parentStepId", "parentStepAttempt"`;
+const RUN_SUMMARY_COLUMNS = sql`id, "workflowId", status, "triggerType", "triggerData", error, created_by, "startedAt", "lastUpdatedAt", "finishedAt", "parentStepId", "parentStepAttempt", "scheduleId"`;
 
 /** Every `workflow_run_steps` column but `input` and `output_replay`. */
 export const WORKFLOW_RUN_STEP_SLIM_COLUMNS = sql`id, "runId", "nodeId", "nodeType", status, output, error, "startedAt", "finishedAt", "retryCount", "maxRetries", "nextRetryAt", "idempotencyKey", diagnostics, "nextPort"`;
@@ -599,9 +604,15 @@ export interface WorkflowsRepository {
    */
   listRuns(
     workflowId: string,
-    opts: { status?: string; limit?: number; offset?: number; includeContext: boolean },
+    opts: {
+      status?: string;
+      scheduleId?: string;
+      limit?: number;
+      offset?: number;
+      includeContext: boolean;
+    },
   ): Promise<WorkflowRunRow[]>;
-  countRuns(workflowId: string, status?: string): Promise<number>;
+  countRuns(workflowId: string, status?: string, scheduleId?: string): Promise<number>;
   /** Latest completed run by `finishedAt`. */
   lastSuccessfulRun(workflowId: string): Promise<WorkflowRunRow | null>;
   /** Latest run that was not skipped, by `startedAt`. */
@@ -776,10 +787,16 @@ export interface WorkflowsRepository {
     end: string,
   ): Promise<boolean>;
   /** The earliest top-level failed `needs_setup:` run started in `[start, end)`, or null. */
+  /**
+   * Earliest failed top-level `needs_setup:` run in `[start, end)`.
+   * When `scheduleId` is provided (string or null), scopes reuse to that schedule
+   * (or unscheduled runs when `null`) so distinct schedules keep separate failure history.
+   */
   findFirstTopLevelSetupFailureRunId(
     workflowId: string,
     start: string,
     end: string,
+    scheduleId?: string | null,
   ): Promise<string | null>;
   /** Inserts a top-level run that is already `failed` and finished at `now`. */
   insertFailedRun(run: {
@@ -790,6 +807,7 @@ export interface WorkflowsRepository {
     error: string;
     createdBy: string | null;
     now: string;
+    scheduleId?: string | null;
   }): Promise<void>;
   /** Completed runs across every workflow. */
   countCompletedRunsAll(): Promise<number>;
@@ -1159,6 +1177,9 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.get<WorkflowRow>(sql`SELECT * FROM workflows WHERE id = ${id}`);
   }
 
+  /** Dialect-specific predicate matching workflows with a `schedule` trigger on `scheduleId`. */
+  protected abstract scheduleTriggerCondition(scheduleId: string): SqlQuery;
+
   listWorkflows(f: WorkflowListFilter): Promise<WorkflowRow[]> {
     const conditions: SqlQuery[] = [];
     if (f.enabled !== undefined) conditions.push(sql`enabled = ${f.enabled}`);
@@ -1190,6 +1211,9 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
       conditions.push(
         sql`(${likeAsciiCi(sql`name`, p, "\\")} OR ${likeAsciiCi(sql`description`, p, "\\")} OR ${likeAsciiCi(sql`"key"`, p, "\\")})`,
       );
+    }
+    if (f.scheduleId !== undefined) {
+      conditions.push(this.scheduleTriggerCondition(f.scheduleId));
     }
     const limit = f.limit === undefined ? EMPTY : sql` LIMIT ${f.limit}`;
     return this.db.query<WorkflowRow>(sql`
@@ -1257,10 +1281,10 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.get<WorkflowRunRow>(sql`
       INSERT INTO workflow_runs (id, "workflowId", "triggerType", "startedAt", "triggerData",
         created_by, "parentStepId", "parentStepAttempt", "triggeredByAgentId", "definitionHash",
-        "sourceStepId", principal)
+        "sourceStepId", principal, "scheduleId")
       VALUES (${r.id}, ${r.workflowId}, ${r.triggerType}, ${r.startedAt}, ${jsonText(r.triggerData)},
         ${r.createdBy}, ${r.parentStepId}, ${r.parentStepAttempt}, ${r.triggeredByAgentId},
-        ${r.definitionHash}, ${r.sourceStepId}, ${r.principal})
+        ${r.definitionHash}, ${r.sourceStepId}, ${r.principal}, ${r.scheduleId ?? null})
       RETURNING *`);
   }
 
@@ -1287,10 +1311,17 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
 
   listRuns(
     workflowId: string,
-    opts: { status?: string; limit?: number; offset?: number; includeContext: boolean },
+    opts: {
+      status?: string;
+      scheduleId?: string;
+      limit?: number;
+      offset?: number;
+      includeContext: boolean;
+    },
   ): Promise<WorkflowRunRow[]> {
     const columns = opts.includeContext ? sql`*` : RUN_SUMMARY_COLUMNS;
     const status = opts.status ? sql` AND status = ${opts.status}` : EMPTY;
+    const schedule = opts.scheduleId ? sql` AND "scheduleId" = ${opts.scheduleId}` : EMPTY;
     const page =
       opts.limit !== undefined
         ? sql` LIMIT ${opts.limit} OFFSET ${opts.offset ?? 0}`
@@ -1299,14 +1330,16 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
           : EMPTY;
     return this.db.query<WorkflowRunRow>(sql`
       SELECT ${columns} FROM workflow_runs
-       WHERE "workflowId" = ${workflowId}${status}
+       WHERE "workflowId" = ${workflowId}${status}${schedule}
        ORDER BY "startedAt" DESC, id DESC${page}`);
   }
 
-  async countRuns(workflowId: string, status?: string): Promise<number> {
-    const filter = status ? sql` AND status = ${status}` : EMPTY;
+  async countRuns(workflowId: string, status?: string, scheduleId?: string): Promise<number> {
+    const statusFilter = status ? sql` AND status = ${status}` : EMPTY;
+    const scheduleFilter = scheduleId ? sql` AND "scheduleId" = ${scheduleId}` : EMPTY;
     const row = await this.db.get<{ count: number | string }>(sql`
-      SELECT COUNT(*) AS count FROM workflow_runs WHERE "workflowId" = ${workflowId}${filter}`);
+      SELECT COUNT(*) AS count FROM workflow_runs
+       WHERE "workflowId" = ${workflowId}${statusFilter}${scheduleFilter}`);
     return Number(row?.count ?? 0);
   }
 
@@ -1792,12 +1825,19 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     workflowId: string,
     start: string,
     end: string,
+    scheduleId?: string | null,
   ): Promise<string | null> {
+    const scheduleClause =
+      scheduleId === undefined
+        ? EMPTY
+        : scheduleId === null
+          ? sql` AND "scheduleId" IS NULL`
+          : sql` AND "scheduleId" = ${scheduleId}`;
     const row = await this.db.get<{ id: string }>(sql`
       SELECT id FROM workflow_runs
        WHERE "workflowId" = ${workflowId} AND status = 'failed' AND "parentStepId" IS NULL
          AND ${likeAsciiCi(sql`error`, sql`'needs_setup:%'`)}
-         AND "startedAt" >= ${start} AND "startedAt" < ${end}
+         AND "startedAt" >= ${start} AND "startedAt" < ${end}${scheduleClause}
        ORDER BY "startedAt" ASC LIMIT 1`);
     return row?.id ?? null;
   }
@@ -1810,13 +1850,14 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     error: string;
     createdBy: string | null;
     now: string;
+    scheduleId?: string | null;
   }): Promise<void> {
     await this.db.run(sql`
       INSERT INTO workflow_runs
         (id, "workflowId", status, "triggerType", "triggerData", error, created_by,
-         "startedAt", "lastUpdatedAt", "finishedAt")
+         "startedAt", "lastUpdatedAt", "finishedAt", "scheduleId")
       VALUES (${r.id}, ${r.workflowId}, 'failed', ${r.triggerType}, ${jsonText(r.triggerData)}, ${r.error},
-        ${r.createdBy}, ${r.now}, ${r.now}, ${r.now})`);
+        ${r.createdBy}, ${r.now}, ${r.now}, ${r.now}, ${r.scheduleId ?? null})`);
   }
 
   async countCompletedRunsAll(): Promise<number> {

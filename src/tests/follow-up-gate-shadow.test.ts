@@ -182,7 +182,10 @@ describe("follow-up gate shadow runner", () => {
     const ungated = await workerTask({ scheduleId: NOT_GATED });
     const unscheduled = await workerTask({ scheduleId: undefined });
     await finish(ungated);
-    await finish(unscheduled);
+    // A clean unscheduled completion creates no follow-up at all.
+    expect(
+      await createWorkerTaskFollowUp({ task: unscheduled, status: "completed", output: "done" }),
+    ).toBeNull();
     expect(await shadowRows(ungated.id)).toHaveLength(0);
     expect(await shadowRows(unscheduled.id)).toHaveLength(0);
     expect(calls).toEqual({ getVerifier: 0, runVerifier: 0 });
@@ -459,5 +462,88 @@ describe("follow-up gate enforce", () => {
     await finish(task);
     expect(await shadowRows(task.id)).toHaveLength(0);
     expect(calls.runVerifier).toBe(0);
+  });
+});
+
+describe("clean completions", () => {
+  async function unscheduled(options: Parameters<typeof createTaskExtended>[1] = {}) {
+    return workerTask({ scheduleId: undefined, ...options });
+  }
+
+  test("a clean completion creates no follow-up and logs why", async () => {
+    // A delegation under a non-dashboard root stays quiet too.
+    const root = await createTaskExtended("api ask", { agentId: leadId, source: "api" });
+    for (const task of [await unscheduled(), await unscheduled({ parentTaskId: root.id })]) {
+      expect(
+        await createWorkerTaskFollowUp({ task, status: "completed", output: "done" }),
+      ).toBeNull();
+      const logs = await getLogsByTaskIdAndEventType(task.id, "task_follow_up_suppressed");
+      expect(logs.map((log) => JSON.parse(log.metadata ?? "{}"))).toEqual([
+        { reason: "clean_completion", status: "completed" },
+      ]);
+    }
+  });
+
+  test("a failure, instructions, a blocked Slack card or a conversation keep the follow-up", async () => {
+    const failed = await finish(await unscheduled(), "failed");
+    expect(failed.taskType).toBe("follow-up");
+
+    const instructed = await finish(
+      await unscheduled({ followUpConfig: { onCompleted: "Dispatch the reviewer." } }),
+    );
+    expect(instructed.task).toContain("Dispatch the reviewer.");
+
+    // No Slack ask in the chain, so the engine posts no card and the Lead must know.
+    const blocked = await finish(
+      await unscheduled({ slackChannelId: "C123", slackThreadTs: "1700000000.000100" }),
+    );
+    expect(blocked.task).toContain("Result card NOT posted");
+
+    const emailed = await finish(await unscheduled({ contextKey: "task:agentmail:thread-1" }));
+    expect(emailed.taskType).toBe("follow-up");
+
+    // A dashboard New session root (source ui) carries no context key; the
+    // Lead's delegation inherits only the parent chain, also on a later message.
+    const session = await createTaskExtended("dashboard ask", { agentId: leadId, source: "ui" });
+    const delegated = await finish(await unscheduled({ parentTaskId: session.id, source: "mcp" }));
+    expect(delegated.contextKey).toBeUndefined();
+    const nextMessage = await createTaskExtended("second message", {
+      agentId: leadId,
+      source: "ui",
+      parentTaskId: session.id,
+    });
+    await finish(await unscheduled({ parentTaskId: nextMessage.id, source: "mcp" }));
+    const started = await createTaskExtended("lead started session", {
+      agentId: leadId,
+      source: "mcp",
+      taskType: "lead-session",
+    });
+    await finish(await unscheduled({ parentTaskId: started.id, source: "mcp" }));
+  });
+
+  test("a resumed scheduled run or a hand-off to the Lead keeps the follow-up", async () => {
+    // Resume and defer wake-up tasks carry no scheduleId; the chain reaches it.
+    const scheduled = await workerTask({ scheduleId: NOT_GATED });
+    const resumed = await unscheduled({
+      parentTaskId: scheduled.id,
+      source: "system",
+      taskType: "resume",
+    });
+    expect(resumed.scheduleId).toBeFalsy();
+    await finish(resumed);
+
+    for (const output of [
+      "PR opened.\n\nFollow-ups for Lead: route a reviewer.",
+      "lead should merge it",
+    ]) {
+      const task = await unscheduled();
+      expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).not.toBeNull();
+    }
+
+    const brief = await createTaskExtended("Open the PR. Lead owns every downstream step.", {
+      agentId: workerId,
+    });
+    await startTask(brief.id);
+    await finish((await getTaskById(brief.id)) as AgentTask);
   });
 });

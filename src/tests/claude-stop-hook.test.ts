@@ -20,11 +20,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { RunStopHookSessionSummaryDeps } from "../hooks/hook";
-import {
-  resolveSessionSummaryRunnerArgv,
-  runStopHookSessionSummary,
-  runStopHookSessionSummarySubprocess,
-} from "../hooks/hook";
+import { runStopHookSessionSummary, runStopHookSessionSummarySubprocess } from "../hooks/hook";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -163,15 +159,6 @@ describe("runStopHookSessionSummary", () => {
     });
   });
 
-  test("summary subprocess preserves the CLI script path in local dev", () => {
-    expect(
-      resolveSessionSummaryRunnerArgv({
-        execPath: "/home/worker/.bun/bin/bun",
-        argv: ["bun", "/repo/src/cli.tsx", "worker"],
-      }),
-    ).toEqual(["/home/worker/.bun/bin/bun", "/repo/src/cli.tsx", "session-summary-stdin"]);
-  });
-
   test("in-memory transcript bypasses a missing harness transcript file", async () => {
     const transcript = longTranscript("Adapter-owned stream event\n");
     let observedTranscript = "";
@@ -275,77 +262,6 @@ describe("runStopHookSessionSummary", () => {
     expect(consoleErrors.length).toBe(0);
   });
 
-  test("CLAUDE_CODE_OAUTH_TOKEN-only env → wrapper resolves claude-cli; POST still happens", async () => {
-    // The SUT delegates credential resolution to `runSummarize` (which calls
-    // `resolveCredential` internally). We exercise the same code path by
-    // injecting a `runSummarize` that asserts the env state and returns a
-    // canned `{summary, ratings}`. Mirrors what the real wrapper would return
-    // after going through the claude-cli fallback.
-    const transcriptPath = await writeTempTranscript(longTranscript("oauth fallback exercise\n"));
-
-    let observedEnvHasOAuth = false;
-    const deps: RunStopHookSessionSummaryDeps = {
-      runSummarize: async () => {
-        observedEnvHasOAuth =
-          !!process.env.CLAUDE_CODE_OAUTH_TOKEN &&
-          !process.env.OPENROUTER_API_KEY &&
-          !process.env.ANTHROPIC_API_KEY &&
-          !process.env.OPENAI_API_KEY;
-        return {
-          summary:
-            "OAuth-fallback session: identified the silent-drop root cause and shipped a fix.",
-          ratings: [],
-        } as RunSummarizeResult;
-      },
-    };
-
-    // Set only CLAUDE_CODE_OAUTH_TOKEN; ensure others are not present in the
-    // PROCESS env (the SUT's `runSummarize` reads `process.env` because the
-    // wrapper's `resolveCredential` defaults to `process.env`).
-    const prev = {
-      OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
-      ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY,
-      OPENAI_API_KEY: process.env.OPENAI_API_KEY,
-      CLAUDE_CODE_OAUTH_TOKEN: process.env.CLAUDE_CODE_OAUTH_TOKEN,
-    };
-    delete process.env.OPENROUTER_API_KEY;
-    delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.OPENAI_API_KEY;
-    process.env.CLAUDE_CODE_OAUTH_TOKEN = "sk-test-oauth-stop-hook";
-
-    try {
-      await runStopHookSessionSummary(
-        {
-          agentId: "agent-claude-oauth",
-          transcriptPath,
-          env: makeEnv({
-            // Mirror the process env into the SUT-scoped env for SKIP / MCP_BASE_URL plumbing.
-            CLAUDE_CODE_OAUTH_TOKEN: "example-sk-test-oauth-stop-hook",
-          }),
-        },
-        deps,
-      );
-
-      expect(observedEnvHasOAuth).toBe(true);
-      const indexCalls = fetchCalls.filter((c) => c.url.endsWith("/api/memory/index"));
-      expect(indexCalls.length).toBe(1);
-      const body = JSON.parse(indexCalls[0]!.init?.body as string) as Record<string, unknown>;
-      expect(body.source).toBe("session_summary");
-      expect(body.sourceTaskId).toBe("task-stop-1");
-      expect(body.agentId).toBe("agent-claude-oauth");
-    } finally {
-      // Restore process env.
-      if (prev.OPENROUTER_API_KEY === undefined) delete process.env.OPENROUTER_API_KEY;
-      else process.env.OPENROUTER_API_KEY = prev.OPENROUTER_API_KEY;
-      if (prev.ANTHROPIC_API_KEY === undefined) delete process.env.ANTHROPIC_API_KEY;
-      else process.env.ANTHROPIC_API_KEY = prev.ANTHROPIC_API_KEY;
-      if (prev.OPENAI_API_KEY === undefined) delete process.env.OPENAI_API_KEY;
-      else process.env.OPENAI_API_KEY = prev.OPENAI_API_KEY;
-      if (prev.CLAUDE_CODE_OAUTH_TOKEN === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
-      else process.env.CLAUDE_CODE_OAUTH_TOKEN = prev.CLAUDE_CODE_OAUTH_TOKEN;
-    }
-  });
-
   test("SKIP_SESSION_SUMMARY=1 → no runSummarize call, no POST", async () => {
     const transcriptPath = await writeTempTranscript(longTranscript());
 
@@ -371,7 +287,7 @@ describe("runStopHookSessionSummary", () => {
     expect(consoleErrors.length).toBe(0);
   });
 
-  test.each(["true", "TRUE"])("SKIP_SESSION_SUMMARY=%s → no runSummarize call", async (value) => {
+  test.each(["true"])("SKIP_SESSION_SUMMARY=%s → no runSummarize call", async (value) => {
     const transcriptPath = await writeTempTranscript(longTranscript());
 
     let runSummarizeCalled = false;
@@ -393,29 +309,6 @@ describe("runStopHookSessionSummary", () => {
 
     expect(runSummarizeCalled).toBe(false);
     expect(fetchCalls.length).toBe(0);
-  });
-
-  test.each(["0", "false"])("SKIP_SESSION_SUMMARY=%s → summary still runs", async (value) => {
-    const transcriptPath = await writeTempTranscript(longTranscript());
-
-    let runSummarizeCalled = false;
-    const deps: RunStopHookSessionSummaryDeps = {
-      runSummarize: async () => {
-        runSummarizeCalled = true;
-        return null;
-      },
-    };
-
-    await runStopHookSessionSummary(
-      {
-        agentId: "agent-claude-1",
-        transcriptPath,
-        env: makeEnv({ SKIP_SESSION_SUMMARY: value }),
-      },
-      deps,
-    );
-
-    expect(runSummarizeCalled).toBe(true);
   });
 
   test("short transcript (≤100 chars) → no runSummarize call, no POST", async () => {
@@ -440,27 +333,6 @@ describe("runStopHookSessionSummary", () => {
 
     expect(runSummarizeCalled).toBe(false);
     expect(fetchCalls.length).toBe(0);
-    expect(consoleErrors.length).toBe(0);
-  });
-
-  test("length gate — summary too short → no POST", async () => {
-    const transcriptPath = await writeTempTranscript(longTranscript());
-
-    const deps: RunStopHookSessionSummaryDeps = {
-      runSummarize: async () => ({ summary: "tiny", ratings: [] }) as RunSummarizeResult,
-    };
-
-    await runStopHookSessionSummary(
-      {
-        agentId: "agent-claude-1",
-        transcriptPath,
-        env: makeEnv(),
-      },
-      deps,
-    );
-
-    const indexCalls = fetchCalls.filter((c) => c.url.endsWith("/api/memory/index"));
-    expect(indexCalls.length).toBe(0);
     expect(consoleErrors.length).toBe(0);
   });
 

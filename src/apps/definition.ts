@@ -47,7 +47,7 @@ export const DEFAULT_JSON_COLUMN_MAX_BYTES = 256 * 1024;
  * falls back to the default, and the config API rejects writes outside the
  * same `APPS_JSON_COLUMN_MAX_BYTES_BOUNDS`.
  */
-export function jsonColumnMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
+function jsonColumnMaxBytes(env: NodeJS.ProcessEnv = process.env): number {
   return boundedIntegerKnob(
     env.APPS_JSON_COLUMN_MAX_BYTES,
     DEFAULT_JSON_COLUMN_MAX_BYTES,
@@ -428,6 +428,8 @@ const AppPageSchema = z
     description: z.string().max(280).optional(),
     /** Element of this page rendered in the header's actions slot, outside `root`'s tree. */
     headerActions: z.string().optional(),
+    /** Element of this page pinned to the bottom of the sidebar, outside `root`'s tree. */
+    sidebarFooter: z.string().optional(),
     /** `false` leaves the page out of the sidebar. Pages with a required param never list. */
     nav: z.boolean().optional(),
     /** Page-local state: initial JSON values, read and written at `/local/<name>`. */
@@ -524,7 +526,8 @@ export const AppDefinitionSchema = z
     theme: AppThemeIdSchema.optional(),
     /**
      * `sidebar` wraps every page in the app shell: a left sidebar listing the
-     * pages and a sticky page header (title, description, `headerActions`).
+     * pages (optional `sidebarFooter` at its bottom) and a sticky page header
+     * (title, description, `headerActions`).
      * Omitted = the plain page canvas.
      */
     layout: z.enum(["sidebar"]).optional(),

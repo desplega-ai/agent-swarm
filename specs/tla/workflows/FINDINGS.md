@@ -1488,3 +1488,18 @@ their verdicts, and every config that holds keeps its distinct-state count (for 
 1,569,285); distinct states and trace lengths at a violation vary with worker scheduling. The same
 ten test files plus `src/tests/workflow-resume-task-row.test.ts`: 176 pass / 0 fail / 0
 `test.failing`.
+
+## Sync with #4013 (`main` @ `24f57733f`)
+
+#4013 keeps the test-mode environment key out of the injectable global configs and filters it out
+of `getResolvedConfig`, so a worker never exports it. Both edits sit in the config readers of
+`src/be/db.ts`, outside every workflow guard, ordering and write path, so the `.tla` and `.cfg`
+files are unchanged. ACTIONS.md re-pins every `db.ts` line (+1 from the import up to
+`getResolvedConfig`, +5 after it); the cited code is byte-identical.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 47 configs keep their
+verdicts and distinct-state counts (for example `Probe-child-run.cfg` 7,825,516,
+`Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285). The same eleven test
+files: 156 pass / 0 fail / 0 `test.failing`. The drop from 176 is #4012, which cut 20 low-value
+tests from these files; none of them is a repro this spec cites.

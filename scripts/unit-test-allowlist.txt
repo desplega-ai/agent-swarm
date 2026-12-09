@@ -41,6 +41,7 @@ src/utils/config-env-export.ts  # key list the worker entrypoint copies; its ent
 src/tests/vcs-provider.test.ts  # worker VCS detection needs a remote URL and deployment env matrix the black-box API suite cannot drive
 src/tests/pi-mono-adapter.test.ts  # checking offline and refreshed model resolution needs control of the worker's Pi SDK catalog and session factory, which the contract E2E suite never starts
 src/providers/  # harness adapters, worker runtime
+src/tests/provider-result.test.ts  # Pi MCP discovery retry runs inside the worker harness; it drives the real MCP client with a fixture fetch the contract E2E suite cannot inject
 src/hooks/  # harness hooks, worker runtime
 src/prompts/  # prompt-template registry, worker runtime
 src/claude.ts  # Claude CLI launcher, worker runtime
@@ -109,7 +110,6 @@ src/tests/task-dependencies-postgres.test.ts  # pausing an unkeyed POST /api/tas
 src/tests/script-connection-catalog-cache.test.ts  # counting catalog queries per script run needs a spy on the in-process storage repository; the black-box API exposes no per-request query count, and a scenario cannot tell a cache hit from a fresh read
 src/tests/script-db-errors.test.ts  # the db-query route always answers a success with rows, so the success-without-rows branch of ctx.db.query cannot be reached by a scenario; the case feeds dbQueryRows and createScriptDb that reply directly (the sql-shape case is also in the script-tool-errors scenario)
 src/tests/schedule-health-db-errors.test.ts  # a db_query 408 needs a query that outlasts the wall-clock budget, which no scenario can make deterministic; the case feeds createScriptDb a 408 envelope. Run counts and the row-cap error are in the schedule-health scenario
-src/tests/otel-swarm-state-metrics.test.ts  # OTel export is not observable through the black-box API; same as the existing otel-*.test.ts files, the gauges are read with an in-memory metric reader
 src/tests/tool-call-idempotency.test.ts  # lease ownership of keyed bridge calls needs the clock moved past the 2-minute claim lease inside a running call and a stalled owner raced against a takeover; the black-box API cannot pause a tool call or move the server clock
 src/be/seed-scripts/catalog/workflow-suggest-scan.ts  # repeat grouping needs a requester's asks spread over several days; the black-box API stamps createdAt at insert, so a scenario cannot create that history
 src/tests/script-runs-scrub.test.ts  # an executor that throws on start needs setScriptRunExecutor injected in-process; the black-box API always runs the real local executor, so a scenario cannot make a durable run fail to spawn and then check its run token was revoked
@@ -122,3 +122,4 @@ src/tests/batch-plan-and-idempotency.test.ts  # injecting raw SQLSTATE 23505 err
 src/tests/task-reopen-hardening.test.ts  # mocking Slack WebClient chat.update for single and grouped finalized outcome cards on reopen settlement and asserting retained DEFERRED_WAIT_WOKE_EVENT history requires in-process Slack mocks and direct deferred-wait setup unreachable black-box
 src/tests/route-budgets.test.ts  # counts every SQLite driver call a hot route makes, including statements inside transactions, by spying on the in-process database handle; the black-box suite sees only HTTP, and the nightly Postgres bench gates commits and writes, not reads
 src/tests/perf-worker-chatter.test.ts  # counts SQL statements per /ping and per context snapshot with a db client spy, backdates agents.lastUpdatedAt to show a stale ping still writes, and calls the API drain's liveness query with an injected clock; the black-box API has none of these (read-only db, real clock). The HTTP behaviours are in scripts/e2e/scenarios/http-edge-chatter.ts and platform-edge.ts
+src/tests/dreaming-verify-skill-files.test.ts  # dreaming-verify controls backdate skill_files.lastUpdatedAt to 2000, force identical timestamps, cap db_query at maxRows=1, and inject a zero-row truncated response; the black-box API stamps timestamps on write and fixes DB_QUERY_HTTP_MAX_ROWS at boot

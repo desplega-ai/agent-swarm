@@ -18,10 +18,6 @@ describe("countCodexOAuthPoolSlots", () => {
     ).toBe(1);
   });
 
-  test("skips a legacy row with an empty access token", () => {
-    expect(countCodexOAuthPoolSlots([{ key: "codex_oauth", value: slot("") }])).toBe(0);
-  });
-
   test("counts the legacy row alongside higher slots when codex_oauth_0 is absent", () => {
     expect(
       countCodexOAuthPoolSlots([

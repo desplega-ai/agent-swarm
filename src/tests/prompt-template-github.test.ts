@@ -74,7 +74,7 @@ Context:
 Some PR body text
 
 ---
-\u26a0\ufe0f As lead, DELEGATE this task to a worker agent - do not tackle it yourself.
+As lead, delegate work that needs a checkout, code changes or a review to a worker. Handle a status-only event yourself.
 \ud83d\udca1 Suggested: /review-pr or /respond-github`;
 
     expect(result.text).toBe(expected);
@@ -109,7 +109,7 @@ Can you fix this?
 ---
 Related task: task-123
 \ud83d\udd00 Consider routing to the same agent working on the related task.
-\u26a0\ufe0f As lead, DELEGATE this task to a worker agent - do not tackle it yourself.
+As lead, delegate work that needs a checkout, code changes or a review to a worker. Handle a status-only event yourself.
 \ud83d\udca1 Suggested: /respond-github or /review-pr`;
 
     expect(result.text).toBe(expected);

@@ -635,6 +635,7 @@ describe("POST /api/users/:id/merge", () => {
     const target = await createUser({ name: "VanishTarget", email: "vanish-target@x.com" });
     const source = await createUser({ name: "VanishSource", email: "vanish-source@x.com" });
     const other = await createUser({ name: "VanishOther", email: "vanish-other@x.com" });
+    await setUserRoles(other.id, ["admin"], null);
     await seedKvRows(source.id, 2);
 
     pauseUserMergeRunnerForTests(true);

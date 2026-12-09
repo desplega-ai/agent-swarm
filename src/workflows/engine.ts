@@ -120,6 +120,8 @@ export interface WorkflowExecutionOptions {
    * strips it, so steps never see it.
    */
   successorDebt?: SuccessorWalkDebt;
+  /** The schedule that triggered this run (set by scheduler/triggers). */
+  scheduleId?: string;
 }
 
 /**
@@ -174,6 +176,7 @@ export async function startWorkflowExecution(
         triggerData,
         failureReason: preflight.failureReason!,
         createdBy: options.requestedByUserId,
+        scheduleId: options.scheduleId,
       });
       await options.accept?.({ runId: failure.runId, skipped: false, admitted: false });
       return failure;
@@ -391,6 +394,7 @@ async function createRunWithInitialState(
       triggeredByAgentId: options.triggeredByAgentId,
       definitionHash,
       principal: JSON.stringify(principal),
+      scheduleId: options.scheduleId,
     });
     await updateWorkflowRun(
       runId,

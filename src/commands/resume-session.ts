@@ -44,7 +44,7 @@ export interface ResumeSessionResolution {
   skipped: ResumeSessionSkip[];
 }
 
-export const RESUME_DEPRECATED_REASON = "native resume deprecated — using context preamble";
+const RESUME_DEPRECATED_REASON = "native resume deprecated — using context preamble";
 
 /**
  * Observability shim. Records the candidates that *would* have been resume

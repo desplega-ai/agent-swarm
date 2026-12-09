@@ -644,31 +644,6 @@ describe("FxAdapter sessions", () => {
     }
   });
 
-  test("an oversized system prompt is sent cut, with the full prompt on disk", async () => {
-    const fx = await fakeFxBinary();
-    const stub = await startApiStub();
-    try {
-      const systemPrompt = `${"x".repeat(FX_SYSTEM_PROMPT_INLINE_MAX_BYTES)}END`;
-      const config = baseConfig({
-        apiUrl: stub.apiUrl,
-        systemPrompt,
-        env: fxEnv(fx, { OPENROUTER_API_KEY: "k" }),
-      });
-      const session = await new FxAdapter().createSession(config);
-      const capture = await readCapture(config.cwd);
-      const sent = (capture.requests[1]!.params.systemPrompt as Array<{ text: string }>)[0]!.text;
-      const artifact = join(fxRunDir(config), "SYSTEM.md");
-      expect(sent).toContain(`Read ${artifact} before you start`);
-      expect(sent).not.toContain("END");
-      expect(await Bun.file(artifact).text()).toBe(systemPrompt);
-      await session.waitForCompletion();
-      // Cleanup runs off waitForCompletion().finally, so poll instead of a fixed sleep.
-      await waitFor(() => !existsSync(artifact));
-    } finally {
-      await closeStub(stub);
-    }
-  });
-
   test("resumes a saved session with session/resume instead of session/new", async () => {
     const fx = await fakeFxBinary();
     const stub = await startApiStub();

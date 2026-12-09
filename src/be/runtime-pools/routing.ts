@@ -1,4 +1,5 @@
-import type { Agent, AgentTask } from "../../types";
+import type { TaskModelPinFields } from "../../tasks/model-pin";
+import type { Agent, AgentTask, RuntimePool } from "../../types";
 import { isMultiRuntimeEnabled } from "../../utils/multi-runtime";
 import { isRuntimePoolsEnabled } from "../../utils/runtime-pools-flag";
 import { scrubSecrets } from "../../utils/secret-scrubber";
@@ -47,6 +48,135 @@ async function eligibleRuntimeSlots(agentId?: string): Promise<Map<string, numbe
     agentId,
   );
   return new Map(runtimes.map((runtime) => [runtime.agent_id, runtime.free_slots]));
+}
+
+/** A worker the router hands pool tasks to now. Legacy workers at the empty-poll limit would exit on their next poll. */
+function isWarmWorker(
+  agent: Agent,
+  enabled: boolean,
+  withLiveRuntime: Set<string> | null,
+): boolean {
+  return (
+    !agent.isLead &&
+    agent.status !== "offline" &&
+    agent.status !== "waiting_for_credentials" &&
+    (enabled || (agent.emptyPollCount ?? 0) < MAX_EMPTY_POLLS) &&
+    (withLiveRuntime === null || withLiveRuntime.has(agent.id))
+  );
+}
+
+/** A worker the router can wake for a pool task: its runtime pool is wakeable. */
+function isWakeWorker(agent: Agent, pools: RuntimePool[], now: Date): boolean {
+  if (agent.isLead || agent.status === "waiting_for_credentials" || !agent.runtimePoolId)
+    return false;
+  const pool = pools.find((p) => p.id === agent.runtimePoolId);
+  return pool !== undefined && isRuntimePoolWakeable(pool, now);
+}
+
+type PoolTaskFields = Pick<
+  AgentTask,
+  | "routingAffinity"
+  | "routingAffinityInvalid"
+  | "profile"
+  | "modelGroup"
+  | "vcsRepo"
+  | "fallbackHops"
+> &
+  TaskModelPinFields;
+
+/**
+ * Whether a pool task fits an agent, free slots aside: routing affinity, harness, and
+ * (for an explicit `profile` or model group) the profile check, as on the poll's
+ * unassigned scan. A runtime token's config read may omit secret repo rows while a
+ * shared-key runtime reads them, so judge the config each runtime that could start
+ * the task gets: every live runtime, plus the token a woken runtime is minted for a
+ * wake. `runtimeAuthModes` null: no runtimes, the agent reads its own config. Memoized.
+ */
+function poolTaskFit(
+  runtimeAuthModes: Map<string, boolean[]> | null,
+): (agent: Agent, task: PoolTaskFields, viaWake: boolean) => Promise<boolean> {
+  const secretViews = (agent: Agent, viaWake: boolean): boolean[] => {
+    if (runtimeAuthModes === null) return [true];
+    const tokenView = runtimeReadsRepoSecrets(agent);
+    const views = (runtimeAuthModes.get(agent.id) ?? []).map((runtimeToken) =>
+      runtimeToken ? tokenView : true,
+    );
+    if (viaWake || !views.length) views.push(tokenView);
+    return [...new Set(views)];
+  };
+  const profileOk = new Map<string, boolean>();
+  const passesProfileCheck = async (
+    agent: Agent,
+    task: PoolTaskFields,
+    viaWake: boolean,
+  ): Promise<boolean> => {
+    // A model group task waits for an agent with a member that passes; a hop's
+    // resume names its member as `profile`, which wins.
+    const profile = task.profile;
+    const group = profile ? undefined : task.modelGroup;
+    if (!profile && !group) return true;
+    for (const includeRepoSecrets of secretViews(agent, viaWake)) {
+      const memoKey = JSON.stringify([
+        agent.id,
+        profile ? "profile" : "group",
+        profile ?? group,
+        task.vcsRepo ?? null,
+        includeRepoSecrets,
+      ]);
+      let ok = profileOk.get(memoKey);
+      if (ok === undefined) {
+        if (profile) {
+          const result = await checkProfileForAgent(agent.id, profile, {
+            vcsRepo: task.vcsRepo,
+            includeRepoSecrets,
+            fallbacks: false,
+          });
+          ok = result?.ok !== false;
+        } else {
+          const resolution = await resolveGroupForAgent(group as string, agent.id, {
+            vcsRepo: task.vcsRepo,
+            includeRepoSecrets,
+          });
+          ok = resolution.kind !== "none";
+        }
+        profileOk.set(memoKey, ok);
+      }
+      if (!ok) return false;
+    }
+    return true;
+  };
+  return async (agent, task, viaWake) =>
+    isAgentEligibleForTask(agent, task) &&
+    (await poolTaskRunsOnHarness(task, agent.harnessProvider ?? agent.provider ?? null)) &&
+    (await passesProfileCheck(agent, task, viaWake));
+}
+
+/**
+ * Whether the router could hand `task` to some worker now or by a wake, free slots
+ * aside (a busy worker takes it once a slot frees). Same worker filters and profile
+ * check as `routePoolTasks`. With `harness`, only a worker known to run that harness
+ * counts: one with no harness recorded passes the router's check, but may run another.
+ */
+export async function hasPoolWorkerFor(
+  task: PoolTaskFields,
+  opts: { harness?: string } = {},
+): Promise<boolean> {
+  const enabled = isRuntimePoolsEnabled() && isMultiRuntimeEnabled();
+  const now = new Date();
+  const pools = enabled ? await listRuntimePools() : [];
+  const withLiveRuntime = enabled
+    ? new Set((await eligibleRuntimeSlots()).keys())
+    : isMultiRuntimeEnabled()
+      ? await agentsWithLiveRuntime()
+      : null;
+  const fits = poolTaskFit(withLiveRuntime === null ? null : await liveRuntimeAuthModes());
+  for (const agent of await getAllAgents()) {
+    if (opts.harness && (agent.harnessProvider ?? agent.provider) !== opts.harness) continue;
+    if (isWarmWorker(agent, enabled, withLiveRuntime) && (await fits(agent, task, false)))
+      return true;
+    if (enabled && isWakeWorker(agent, pools, now) && (await fits(agent, task, true))) return true;
+  }
+  return false;
 }
 
 export async function routePoolTasks(
@@ -113,24 +243,10 @@ export async function routePoolTasks(
     : isMultiRuntimeEnabled()
       ? await agentsWithLiveRuntime()
       : null;
-  // Legacy workers at the empty-poll limit would exit on their next poll.
-  const warm = (enabled ? allAgents : await getIdleWorkersWithCapacity()).filter(
-    (a) =>
-      !a.isLead &&
-      a.status !== "offline" &&
-      a.status !== "waiting_for_credentials" &&
-      (enabled || (a.emptyPollCount ?? 0) < MAX_EMPTY_POLLS) &&
-      (withLiveRuntime === null || withLiveRuntime.has(a.id)),
+  const warm = (enabled ? allAgents : await getIdleWorkersWithCapacity()).filter((a) =>
+    isWarmWorker(a, enabled, withLiveRuntime),
   );
-  const wake: Agent[] = [];
-  if (enabled) {
-    for (const agent of allAgents) {
-      if (agent.isLead || agent.status === "waiting_for_credentials" || !agent.runtimePoolId)
-        continue;
-      const pool = pools.find((p) => p.id === agent.runtimePoolId);
-      if (pool && isRuntimePoolWakeable(pool, now)) wake.push(agent);
-    }
-  }
+  const wake = enabled ? allAgents.filter((a) => isWakeWorker(a, pools, now)) : [];
   if (!warm.length && !wake.length) return [];
 
   const reserved = new Map<string, number>();
@@ -145,67 +261,9 @@ export async function routePoolTasks(
     }
     return (agent.maxTasks ?? 1) - count;
   };
-  // A task with an explicit `profile` waits for an agent that passes the profile
-  // check, as on the poll's unassigned scan. Memoized per pass. A runtime token's
-  // config read may omit secret repo rows while a shared-key runtime reads them,
-  // so judge the config each runtime that could start the task gets: every live
-  // runtime, plus the token a woken runtime is minted for a wake.
-  const runtimeAuthModes = withLiveRuntime === null ? null : await liveRuntimeAuthModes();
-  const secretViews = (agent: Agent, viaWake: boolean): boolean[] => {
-    if (runtimeAuthModes === null) return [true];
-    const tokenView = runtimeReadsRepoSecrets(agent);
-    const views = (runtimeAuthModes.get(agent.id) ?? []).map((runtimeToken) =>
-      runtimeToken ? tokenView : true,
-    );
-    if (viaWake || !views.length) views.push(tokenView);
-    return [...new Set(views)];
-  };
-  const profileOk = new Map<string, boolean>();
-  const passesProfileCheck = async (
-    agent: Agent,
-    task: AgentTask,
-    viaWake: boolean,
-  ): Promise<boolean> => {
-    // A model group task waits for an agent with a member that passes; a hop's
-    // resume names its member as `profile`, which wins.
-    const profile = task.profile;
-    const group = profile ? undefined : task.modelGroup;
-    if (!profile && !group) return true;
-    for (const includeRepoSecrets of secretViews(agent, viaWake)) {
-      const memoKey = JSON.stringify([
-        agent.id,
-        profile ? "profile" : "group",
-        profile ?? group,
-        task.vcsRepo ?? null,
-        includeRepoSecrets,
-      ]);
-      let ok = profileOk.get(memoKey);
-      if (ok === undefined) {
-        if (profile) {
-          const result = await checkProfileForAgent(agent.id, profile, {
-            vcsRepo: task.vcsRepo,
-            includeRepoSecrets,
-            fallbacks: false,
-          });
-          ok = result?.ok !== false;
-        } else {
-          const resolution = await resolveGroupForAgent(group as string, agent.id, {
-            vcsRepo: task.vcsRepo,
-            includeRepoSecrets,
-          });
-          ok = resolution.kind !== "none";
-        }
-        profileOk.set(memoKey, ok);
-      }
-      if (!ok) return false;
-    }
-    return true;
-  };
+  const fits = poolTaskFit(withLiveRuntime === null ? null : await liveRuntimeAuthModes());
   const eligible = async (agent: Agent, task: AgentTask, viaWake = false): Promise<boolean> =>
-    (await headroom(agent)) > 0 &&
-    isAgentEligibleForTask(agent, task) &&
-    (await poolTaskRunsOnHarness(task, agent.harnessProvider ?? agent.provider ?? null)) &&
-    (await passesProfileCheck(agent, task, viaWake));
+    (await headroom(agent)) > 0 && (await fits(agent, task, viaWake));
 
   const assigned: Array<{ taskId: string; agentId: string }> = [];
   const limit = nonnegativeEnv("HEARTBEAT_MAX_AUTO_ASSIGN", 5);

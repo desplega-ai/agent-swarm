@@ -53,7 +53,7 @@ A Kapso webhook fired on the swarm's provisioned WhatsApp number. Load the \`kap
 registerTemplate({
   eventType: "task.worker.completed",
   header: "",
-  defaultBody: `Worker task completed \u2014 review needed.
+  defaultBody: `Worker task completed.
 
 Agent: {{agent_name}}
 Original task created by agent {{creator_agent}}
@@ -62,10 +62,11 @@ Task: "{{task_desc}}"
 Output:
 {{output_summary}}{{follow_up_instructions}}
 
-IMPORTANT: Do NOT re-delegate or re-answer the original request. The worker has already handled it. Your job is ONLY to:
-1. Review the output above
-2. Do not relay the worker's raw output to Slack; the engine owns the thread tree and outcome card
-3. Complete this follow-up task
+The worker has handled the original request, so do not re-delegate or re-answer it.
+1. Follow the creator's instructions above, when there are any.
+2. Act only when the result needs a decision or a next step. A person waiting on a thread reads your \`output\` as the answer, so carry every deliverable link there.
+3. Do not relay the worker's raw output to Slack; the engine owns the thread tree and outcome card.
+4. Complete this follow-up task.
 
 Use \`get-task-details\` with taskId "{{task_id}}" for full details.`,
   variables: [

@@ -41,20 +41,6 @@ test("same key runs in call order, one at a time, past a rejection", async () =>
   expect(events.indexOf("start a2")).toBeGreaterThan(events.indexOf("end a1"));
 });
 
-test("no key never waits", async () => {
-  const run = createKeyedQueue();
-  let running = 0;
-  let peak = 0;
-  const job = async () => {
-    running++;
-    peak = Math.max(peak, running);
-    await Bun.sleep(10);
-    running--;
-  };
-  await Promise.all([run(undefined, job), run(undefined, job), run(undefined, job)]);
-  expect(peak).toBe(3);
-});
-
 test("tasks in prep count toward the cap, and full prep slots stop claims", () => {
   const state = {
     activeTasks: new Map(

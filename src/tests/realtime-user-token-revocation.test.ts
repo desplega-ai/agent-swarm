@@ -26,6 +26,8 @@ async function createUserToken(): Promise<{ userId: string; tokenId: string; tok
   const created = await api("POST", "/api/users", { name: `Realtime ${randomUUID().slice(0, 6)}` });
   expect(created.status).toBe(200);
   const userId = ((await created.json()) as { user: { id: string } }).user.id;
+  const promoted = await api("PUT", `/api/users/${userId}/roles`, { roles: ["admin"] });
+  expect(promoted.status).toBe(200);
   const minted = await api("POST", `/api/users/${userId}/mcp-tokens`, { label: "realtime" });
   expect(minted.status).toBe(200);
   const body = (await minted.json()) as { plaintext: string; token: { id: string } };

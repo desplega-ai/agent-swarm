@@ -184,9 +184,10 @@ bunx @desplega.ai/agent-swarm antigravity-login --from-file
 
 ### rbac bootstrap
 
-Seed the built-in RBAC roles and backfill the default role onto any zero-role
-users. This is idempotent and is the operator-side bootstrap step before
-turning `RBAC_ENABLED=true`.
+Seed the built-in RBAC roles and backfill role-less users (`admin` only when no
+other active user holds full access, otherwise the configured default role or
+`requester`, never `admin`). This is idempotent and is the operator-side
+bootstrap step before turning `RBAC_ENABLED=true`.
 
 ```bash
 bunx @desplega.ai/agent-swarm rbac bootstrap

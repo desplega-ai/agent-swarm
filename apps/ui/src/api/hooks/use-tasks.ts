@@ -63,6 +63,8 @@ export interface UseTasksOptions {
   keepPreviousData?: boolean;
   /** Poll interval in ms. Defaults to `LIVE_POLL_MS`. */
   refetchInterval?: number;
+  /** Disable the query when the caller does not need task rows. */
+  enabled?: boolean;
 }
 
 export function useTasks(filters?: TaskFilters, opts?: UseTasksOptions) {
@@ -72,6 +74,7 @@ export function useTasks(filters?: TaskFilters, opts?: UseTasksOptions) {
     queryKey: ["tasks", filters],
     queryFn: () => api.fetchTasks(filters),
     select: (data) => ({ tasks: data.tasks, total: data.total }),
+    enabled: opts?.enabled ?? true,
     ...(opts?.keepPreviousData ? { placeholderData: keepPrevious } : {}),
     refetchInterval: opts?.refetchInterval ?? LIVE_POLL_MS,
   });

@@ -76,14 +76,11 @@ async function fanOutAndReplyOnce(
       note: "Ship once the review is in.",
     });
     expect(!deferred.isError, `defer-task failed: ${JSON.stringify(deferred)}`);
-    if (quiet) {
-      expect(
-        await pollUntil(() => cardAbandoned(ctx, askId), 30_000),
-        "The quiet deferral card was never settled",
-      );
-    } else {
-      await waitForOutcome(ctx, message.ts, "Waiting on ");
-    }
+    // A deferral posts no card, quiet or not.
+    expect(
+      await pollUntil(() => cardAbandoned(ctx, askId), 30_000),
+      "The deferral card was never settled",
+    );
 
     // The draft is not waited on, so it books a Lead follow-up that stays quiet.
     await finish(ctx, writerId, draftId, { status: "completed", output: "Release note drafted." });

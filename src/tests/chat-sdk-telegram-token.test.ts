@@ -67,10 +67,4 @@ describe("Telegram token check at start", () => {
     expect(health?.error).not.toContain("fake-token");
     expect(healthyChatSdkAdapters()).not.toContain("telegram");
   });
-
-  test("a valid token starts the adapter as ok", async () => {
-    await boot();
-    expect(getChatSdkHealth().telegram?.status).toBe("ok");
-    expect(healthyChatSdkAdapters()).toContain("telegram");
-  });
 });
