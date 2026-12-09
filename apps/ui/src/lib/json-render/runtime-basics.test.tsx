@@ -268,8 +268,9 @@ test("Form.submitAlign docks the button in a last text field and rows sets its f
   const button = host.querySelector("button[type=submit]") as HTMLElement;
   expect(button.parentElement?.previousElementSibling?.tagName).toBe("TEXTAREA");
   const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
-  expect(textarea.className).toContain("pb-12");
-  expect(textarea.style.minHeight).toBe("calc(5lh + 3.5rem + 2px)");
+  // The button sits in its own strip under the text, so scrolled text never runs beneath it.
+  expect(textarea.className).toContain("border-0");
+  expect(textarea.style.minHeight).toBe("calc(5lh + 1rem)");
   // A last field that is not text has no box to dock in: the button sits on its own row, right.
   await render({ fields: [...prompt, { name: "title" }], submitAlign: "inline" });
   const row = (host.querySelector("button[type=submit]") as HTMLElement).parentElement;
@@ -281,7 +282,7 @@ test("Form.submitAlign docks the button in a last text field and rows sets its f
   await render({ fields: [{ name: "idea", kind: "text" }] });
   const plain = host.querySelector("textarea") as HTMLTextAreaElement;
   expect(plain.getAttribute("style")).toBeNull();
-  expect(plain.className).not.toContain("pb-12");
+  expect(plain.className).not.toContain("border-0");
   expect((host.querySelector("button[type=submit]") as HTMLElement).parentElement?.className).toBe(
     "md:col-span-2",
   );

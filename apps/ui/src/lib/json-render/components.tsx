@@ -3160,8 +3160,9 @@ function FormComponent({ props }: { props: FormProps }) {
 /**
  * A Form `text` field. `rows` is a floor and `maxRows` a cap in lines (`lh`),
  * since the textarea sizes to its content and scrolls past the cap;
- * `inlineAction` docks in the bottom-right corner, with bottom padding so text
- * never runs under it. `onSubmitKey` makes Enter submit and Shift+Enter a new line.
+ * `inlineAction` docks in a strip under the text, inside the same bordered box,
+ * so scrolled text never runs under it. `onSubmitKey` makes Enter submit and
+ * Shift+Enter a new line.
  */
 function FormTextarea({
   id,
@@ -3182,17 +3183,20 @@ function FormTextarea({
   onSubmitKey?: () => void;
   inlineAction?: ReactNode;
 }) {
-  // py-2 (1rem) or pt-2 + pb-12 (3.5rem) of padding, plus the 2px border. The resize grip
-  // would sit under the docked button, so an inline box does not resize.
-  const padding = inlineAction ? "3.5rem" : "1rem";
-  const lines = (count: number | undefined) =>
-    count ? `calc(${count}lh + ${padding} + 2px)` : undefined;
+  // py-2 (1rem) of padding, plus the 2px border unless the inline wrapper draws it.
+  const chrome = inlineAction ? "1rem" : "1rem + 2px";
+  const lines = (count: number | undefined) => (count ? `calc(${count}lh + ${chrome})` : undefined);
   const textarea = (
     <Textarea
       id={id}
       value={value}
       placeholder={placeholder}
-      className={inlineAction ? "resize-none pb-12" : undefined}
+      // The wrapper draws the border and focus ring; a resize grip would sit over the button.
+      className={
+        inlineAction
+          ? "resize-none rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
+          : undefined
+      }
       style={rows || maxRows ? { minHeight: lines(rows), maxHeight: lines(maxRows) } : undefined}
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={
@@ -3210,9 +3214,9 @@ function FormTextarea({
   );
   if (!inlineAction) return textarea;
   return (
-    <div className="relative">
+    <div className="border-input focus-within:border-ring focus-within:ring-ring/60 dark:bg-input/30 rounded-md border shadow-xs transition-[color,box-shadow] focus-within:ring-2">
       {textarea}
-      <div className="absolute right-2 bottom-2">{inlineAction}</div>
+      <div className="flex justify-end px-2 pb-2">{inlineAction}</div>
     </div>
   );
 }
