@@ -83,7 +83,7 @@ See [Cost and context computation](/docs/guides/cost-and-context-computation).
 
 ## Limits
 
-- **NaN keys do not work** with fx 0.0.17. Every NaN model fails with `InconsistentFinishReason`: NaN's trailing usage chunk carries a choice with no `finish_reason` after the `stop` chunk, and fx's parser rejects it. `nan/...` and `helmcode/...` models are refused until a fixed fx ships.
+- **NaN and Helmcode models are refused.** fx 0.0.18 and earlier failed every NaN model with `InconsistentFinishReason`: NaN's trailing usage chunk carries a choice with no `finish_reason` after the `stop` chunk, and fx's parser rejected it. fx 0.0.19 accepts that chunk ([upstream regression test](https://github.com/vercel-labs/fx/blob/v0.0.19/src/gateway/chat_completions_protocol.zig#L2330)), but no live NaN or Helmcode model has run on it yet, so `nan/...` and `helmcode/...` stay refused until one is verified.
 - **No Anthropic keys.** fx has no Anthropic Messages protocol and no custom-header auth.
 - **No fx subscription logins** (fx's Codex or Grok sign-in), no `fx ask`, no Ultrafast and no `auto` mode.
 - The AI Gateway route has not run live yet.
