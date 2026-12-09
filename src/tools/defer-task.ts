@@ -136,9 +136,8 @@ function renderWhen(nextRunAt: string, tz: string, isFallbackTz: boolean): strin
 
 /**
  * Human-facing deferral text for tasks without an outputSchema — the task's
- * terminal output, shown in the UI's task-detail output row. Slack reads it
- * through `slackTaskOutput`, which re-renders the wake-up time from
- * `deferredUntil`.
+ * terminal output, shown in the UI's task-detail output row. Slack, chat
+ * channels and trackers post none of it (`slackTaskOutput` drops the time).
  *
  * It answers one question — when does this come back — in the two shapes a
  * deferral actually has:
