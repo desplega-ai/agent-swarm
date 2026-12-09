@@ -462,10 +462,11 @@ function Reply({
   onToggle: () => void;
 }) {
   const task = shownTry(step);
+  const earlier = step.tries.slice(0, -1);
   return isDeferral(task) ? (
-    <DeferralLine task={task} waits={waits} now={now} onToggle={onToggle} />
+    <DeferralLine task={task} earlier={earlier} waits={waits} now={now} onToggle={onToggle} />
   ) : (
-    <SwarmReply task={task} earlier={step.tries.slice(0, -1)} waits={waits} />
+    <SwarmReply task={task} earlier={earlier} waits={waits} />
   );
 }
 

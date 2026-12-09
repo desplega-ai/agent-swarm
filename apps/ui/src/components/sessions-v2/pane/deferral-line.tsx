@@ -70,11 +70,13 @@ function WaitRow({
  */
 export function DeferralLine({
   task,
+  earlier,
   waits,
   now,
   onToggle,
 }: {
   task: AgentTask;
+  earlier?: AgentTask[];
   waits?: ReactNode;
   now?: number;
   onToggle?: () => void;
@@ -92,7 +94,7 @@ export function DeferralLine({
       onToggle={onToggle}
     >
       <div className="pt-1.5 pb-1">
-        <SwarmReply task={task} waits={waits} />
+        <SwarmReply task={task} earlier={earlier} waits={waits} />
       </div>
     </WaitRow>
   );
@@ -153,9 +155,10 @@ export function DeferralGroup({
   now?: number;
   onToggle?: () => void;
 }) {
+  const nowDate = now !== undefined ? new Date(now) : undefined;
   const texts = parts.map((part) => {
     const answer = shownTry(part.answer);
-    return deferralText(answer.output, answer.deferredUntil);
+    return deferralText(answer.output, answer.deferredUntil, nowDate);
   });
   const names = [...new Set(texts.flatMap((text) => (text.who ? [text.who] : [])))];
   const latest = texts.at(-1)?.by;
@@ -166,7 +169,18 @@ export function DeferralGroup({
     <WaitRow label={label} onToggle={onToggle}>
       <div className="flex min-w-0 flex-col gap-1 pt-1 pl-5">
         {parts.map((part) => (
-          <DeferralLine key={part.id} task={shownTry(part.answer)} now={now} onToggle={onToggle} />
+          <DeferralLine
+            key={part.id}
+            task={shownTry(part.answer)}
+            earlier={part.answer.tries.slice(0, -1)}
+            waits={
+              part.waits?.length ? (
+                <ResumedWaits waits={part.waits} onToggle={onToggle} />
+              ) : undefined
+            }
+            now={now}
+            onToggle={onToggle}
+          />
         ))}
       </div>
     </WaitRow>

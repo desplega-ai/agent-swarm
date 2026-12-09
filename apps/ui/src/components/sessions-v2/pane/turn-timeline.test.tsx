@@ -4,30 +4,68 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentTask, SessionApproval } from "../../../api/types";
 import { localClockTime } from "../../../lib/session-turns";
 
-// Resolve the UI alias for the real turn model; stub child views and data hooks.
+// Resolve the UI alias for the real turn model and pane components; stub leaf UI and data hooks.
+mock.module("streamdown", () => ({
+  Streamdown: ({ children }: { children?: ReactNode }) => <>{children}</>,
+}));
+mock.module("streamdown/styles.css", () => ({}));
 mock.module("@/lib/utils", () => require("../../../lib/utils"));
 mock.module("@/lib/session-turns", () => require("../../../lib/session-turns"));
 mock.module("@/lib/task-activity", () => require("../../../lib/task-activity"));
-mock.module("@/lib/agent-name", () => ({ agentName: () => "Lead" }));
+mock.module("@/lib/format-duration-ms", () => require("../../../lib/format-duration-ms"));
+mock.module("@/lib/agent-name", () => ({
+  agentName: (_agents: unknown, id: string | null) => id ?? "Unassigned",
+}));
 mock.module("@/lib/chat-width", () => ({ CHAT_COLUMN: "" }));
+mock.module("@/app/status-context", () => ({ useGitHubWebUrl: () => "https://github.com" }));
 mock.module("@/api/hooks/use-agents", () => ({ useAgents: () => ({ data: [] }) }));
+mock.module("@/hooks/use-reveal-text", () => ({ useRevealText: (text: string) => text }));
+mock.module("@/hooks/use-task-sheet-param", () => ({
+  useTaskSheetParam: () => [false, () => {}],
+}));
+mock.module("@/components/sessions/chain-of-thought", () => ({
+  ChainOfThought: ({ taskId, before }: { taskId: string; before?: ReactNode }) => (
+    <div data-slot="chain-of-thought" data-task-id={taskId}>
+      {before}
+    </div>
+  ),
+}));
+mock.module("@/components/sessions/task-detail-sheet", () => ({ TaskDetailSheet: () => null }));
+mock.module("@/components/sessions/task-outcome", () => ({
+  TaskOutcome: ({ task }: { task: AgentTask }) => <div data-slot="outcome">{task.output}</div>,
+  outcomeCopyText: () => null,
+}));
 mock.module("@/components/sessions/task-card", () => ({ TaskCard: () => null }));
+mock.module("@/components/shared/agent-avatar", () => ({ AgentAvatar: () => null }));
 mock.module("@/components/shared/empty-state", () => ({ EmptyState: () => null }));
+mock.module("@/components/shared/message-copy-button", () => ({
+  MessageCopyButton: () => null,
+  messageActionClass: () => "",
+}));
+mock.module("@/components/shared/relative-time", () => ({
+  RelativeTime: ({ children }: { children?: ReactNode }) => <>{children}</>,
+}));
+mock.module("@/components/shared/task-status-icon", () => ({ TaskStatusIcon: () => null }));
 mock.module("@/components/shared/user-avatar", () => ({ UserAvatar: () => null }));
 mock.module("@/components/ui/button", () => ({
-  Button: ({ children }: { children: ReactNode }) => <button type="button">{children}</button>,
+  Button: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,
+}));
+mock.module("@/components/ui/tooltip", () => ({
+  Tooltip: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  TooltipTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
+  TooltipContent: () => null,
 }));
 mock.module("@/components/shared/animated-reveal", () => ({
-  AnimatedReveal: ({ children }: { children: ReactNode }) => <>{children}</>,
+  AnimatedReveal: ({ children }: { children?: ReactNode }) => <>{children}</>,
 }));
 mock.module("./use-step-blocks", () => ({
   useStepBlocks: () => ({ isOpen: () => false, toggle: () => {} }),
 }));
 mock.module("./person-bubble", () => ({ PersonBubble: () => null }));
 mock.module("./internal-line", () => ({ InternalLine: () => null }));
-mock.module("./worker-step", () => ({ WorkerStep: () => <div>Worker step</div> }));
 mock.module("./worker-summary", () => ({ WorkerSummaryLine: () => null }));
 mock.module("./swarm-reply", () => ({
+  MessageTime: () => null,
   SwarmReply: ({ task, waits }: { task: AgentTask; waits?: ReactNode }) => (
     <div data-slot="reply">
       {waits}
@@ -89,8 +127,8 @@ test("a lead follow-up answer renders by default, and later work renders after i
       typing={[]}
     />,
   );
-  const first = html.indexOf("Worker step");
-  const last = html.lastIndexOf("Worker step");
+  const first = html.indexOf('data-slot="worker-step"');
+  const last = html.lastIndexOf('data-slot="worker-step"');
   expect(html.indexOf("First answer")).toBeLessThan(first);
   expect(first).toBeLessThan(html.indexOf("Approved"));
   expect(html.indexOf("Approved")).toBeLessThan(last);
@@ -178,7 +216,7 @@ test("live deferral renders pulsing line; resumed and multiple waits fold into t
   );
   expect(resumedHtml).not.toContain('data-slot="deferral-line"');
   expect(resumedHtml).not.toContain('data-slot="live-dot"');
-  expect(resumedHtml).toContain("Worker step");
+  expect(resumedHtml).toContain('data-slot="worker-step"');
   expect(resumedHtml).toContain('data-slot="resumed-wait"');
   expect(resumedHtml).toContain(
     `Waited 8m on Fast Coder (${localClockTime(deferredAt)} → ${localClockTime(resumedAt)})`,
@@ -238,4 +276,124 @@ test("live deferral renders pulsing line; resumed and multiple waits fold into t
   expect(multiHtml).toContain("Waited 4m on Reviewer");
   expect(multiHtml).toContain("Waited 5m on Picateclas");
   expect(multiHtml).toContain("Final answer");
+});
+
+test("worker-assigned UI deferral stops pulsing when deferred child finishes and renders wait in worker step", () => {
+  const futureUntil = new Date(Date.now() + 15 * 60_000).toISOString();
+  const deferredAt = "2026-12-09T15:24:00.000Z";
+  const resumedAt = "2026-12-09T15:30:00.000Z";
+  const root = task("w-root", {
+    source: "ui",
+    agentId: "fast-coder",
+    isLeadTask: false,
+    createdAt: "2026-12-09T15:23:00.000Z",
+    finishedAt: deferredAt,
+    deferredAt,
+    deferredUntil: futureUntil,
+    output: "Waiting on CI — or today at 16:40 at the latest",
+  });
+
+  // Before wake-up: parent pulses Waiting.
+  const liveHtml = renderToStaticMarkup(
+    <TurnTimeline
+      rootTaskId={root.id}
+      chain={[root]}
+      approvals={[]}
+      showHandoffs={false}
+      typing={[]}
+    />,
+  );
+  expect(liveHtml).toContain('data-slot="deferral-line"');
+  expect(liveHtml).toContain('data-slot="live-dot"');
+  expect(liveHtml).toContain("Waiting on CI · ~15m left");
+
+  // After worker deferred child completes: parent no longer pulses Waiting; worker step stays and carries the wait.
+  const wake = task("w-wake", {
+    parentTaskId: root.id,
+    source: "schedule",
+    taskType: "deferred",
+    agentId: "fast-coder",
+    isLeadTask: false,
+    createdAt: resumedAt,
+    finishedAt: "2026-12-09T15:31:00.000Z",
+    output: "CI is green and PR is ready.",
+  });
+  const doneHtml = renderToStaticMarkup(
+    <TurnTimeline
+      rootTaskId={root.id}
+      chain={[root, wake]}
+      approvals={[]}
+      showHandoffs={false}
+      typing={[]}
+    />,
+  );
+  expect(doneHtml).not.toContain('data-slot="deferral-line"');
+  expect(doneHtml).not.toContain('data-slot="live-dot"');
+  expect(doneHtml).toContain('data-slot="worker-step"');
+  expect(doneHtml).toContain("fast-coder");
+  expect(doneHtml).toContain("CI is green and PR is ready.");
+  expect(doneHtml).toContain('data-slot="chain-of-thought" data-task-id="w-wake"');
+  expect(doneHtml).toContain('data-slot="resumed-wait"');
+  expect(doneHtml).toContain(
+    `Waited 6m on CI (${localClockTime(deferredAt)} → ${localClockTime(resumedAt)})`,
+  );
+  expect(doneHtml).toContain("Waiting on CI — or today at 16:40 at the latest");
+});
+
+test("grouped live deferrals preserve historical waits inside a re-deferred wake-up", () => {
+  const futureReviewer = new Date(Date.now() + 10 * 60_000).toISOString();
+  const futureBuilder = new Date(Date.now() + 20 * 60_000).toISOString();
+  const rootDeferredAt = "2026-12-09T15:01:00.000Z";
+  const wakeCreatedAt = "2026-12-09T15:05:00.000Z";
+  const root = task("g-root", {
+    source: "ui",
+    isLeadTask: true,
+    createdAt: "2026-12-09T15:00:00.000Z",
+    finishedAt: rootDeferredAt,
+    deferredAt: rootDeferredAt,
+    deferredUntil: "2026-12-09T15:30:00.000Z",
+    output: "Waiting on Fast Coder — or today at 16:30 at the latest",
+  });
+  const leadFollowUp = task("g-fu", {
+    parentTaskId: root.id,
+    source: "system",
+    taskType: "follow-up",
+    isLeadTask: true,
+    createdAt: "2026-12-09T15:02:00.000Z",
+    finishedAt: "2026-12-09T15:03:00.000Z",
+    deferredAt: "2026-12-09T15:03:00.000Z",
+    deferredUntil: futureReviewer,
+    output: "Waiting on Reviewer — or today at 16:40 at the latest",
+  });
+  const wakeDefer = task("g-wake", {
+    parentTaskId: root.id,
+    source: "schedule",
+    taskType: "deferred",
+    isLeadTask: true,
+    createdAt: wakeCreatedAt,
+    finishedAt: "2026-12-09T15:06:00.000Z",
+    deferredAt: "2026-12-09T15:06:00.000Z",
+    deferredUntil: futureBuilder,
+    output: "Waiting on Builder — or today at 16:50 at the latest",
+  });
+
+  const html = renderToStaticMarkup(
+    <TurnTimeline
+      rootTaskId={root.id}
+      chain={[root, leadFollowUp, wakeDefer]}
+      approvals={[]}
+      showHandoffs={false}
+      typing={[]}
+    />,
+  );
+  // Both Reviewer and Builder render inside DeferralGroup.
+  expect(html).toContain("Waited 2 times (Reviewer, Builder)");
+  expect(html).toContain("Waiting on Reviewer · ~10m left");
+  expect(html).toContain("Waiting on Builder · ~20m left");
+  // Fast Coder's historical wait survives grouping and renders inside Builder's reply/Worked-for waits.
+  const waitLabel = `Waited 4m on Fast Coder (${localClockTime(rootDeferredAt)} → ${localClockTime(wakeCreatedAt)})`;
+  expect(html).toContain('data-slot="resumed-wait"');
+  expect(html).toContain(waitLabel);
+  expect(html).toContain("Waiting on Fast Coder — or today at 16:30 at the latest");
+  expect(html.indexOf(waitLabel)).toBeGreaterThan(html.indexOf("Waiting on Builder"));
 });

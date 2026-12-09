@@ -36,6 +36,8 @@ export interface WorkerStep {
   taskType: string;
   /** Oldest first. Every try but the last did not pass. */
   tries: AgentTask[];
+  /** Resolved waits that preceded this step's answer, oldest first. */
+  waits?: ResolvedWait[];
 }
 
 export interface TurnWorker {
@@ -379,30 +381,60 @@ function placeByTime(drafts: DraftTurn[]): Turn[] {
   return turns;
 }
 
+type WaitHolder =
+  | { kind: "part"; node: TurnPart; shown: AgentTask }
+  | { kind: "step"; node: WorkerStep; shown: AgentTask };
+
 /**
- * Links each deferred part to its wake-up part (`taskType === "deferred"` whose
- * `parentTaskId` matches one of the deferred part's tries). Chained waits carry
- * forward onto the final resumed answer so every wait collapses into one list.
+ * Links each deferred task (a turn part or worker step) to its wake-up
+ * (`taskType === "deferred"` whose `parentTaskId` matches one of its tries),
+ * whether that wake-up opened a lead part or stayed a worker step. Chained
+ * waits carry forward onto the final resumed answer so every wait collapses
+ * into one list.
  */
 function linkResumedWaits(turns: Turn[]): void {
   const allParts = turns.flatMap((turn) => turn.parts);
-  const partByTryId = new Map<string, TurnPart>();
+  const holderByTryId = new Map<string, WaitHolder>();
+  const wakeups: Array<{ wake: AgentTask; target: TurnPart | WorkerStep }> = [];
+
   for (const part of allParts) {
-    for (const attempt of part.answer.tries) partByTryId.set(attempt.id, part);
+    const partHolder: WaitHolder = { kind: "part", node: part, shown: shownTry(part.answer) };
+    for (const attempt of part.answer.tries) holderByTryId.set(attempt.id, partHolder);
+    if (part.reply.taskType === "deferred" && part.reply.parentTaskId) {
+      wakeups.push({ wake: part.reply, target: part });
+    }
+    for (const worker of part.workers) {
+      for (const step of worker.steps) {
+        const stepHolder: WaitHolder = {
+          kind: "step",
+          node: step,
+          shown: step.tries[step.tries.length - 1],
+        };
+        for (const attempt of step.tries) {
+          holderByTryId.set(attempt.id, stepHolder);
+          if (attempt.taskType === "deferred" && attempt.parentTaskId) {
+            wakeups.push({ wake: attempt, target: step });
+          }
+        }
+      }
+    }
   }
-  for (const part of allParts) {
-    if (part.reply.taskType !== "deferred" || !part.reply.parentTaskId) continue;
-    const prev = partByTryId.get(part.reply.parentTaskId);
-    if (!prev || prev === part || prev.resumed) continue;
-    const deferred = shownTry(prev.answer);
-    if (!isDeferral(deferred)) continue;
-    prev.resumed = true;
-    const carried = prev.waits ?? [];
-    delete prev.waits;
-    part.waits = [
-      ...(part.waits ?? []),
+
+  wakeups.sort((a, b) => a.wake.createdAt.localeCompare(b.wake.createdAt));
+  const resumed = new Set<TurnPart | WorkerStep>();
+
+  for (const { wake, target } of wakeups) {
+    const prev = wake.parentTaskId ? holderByTryId.get(wake.parentTaskId) : undefined;
+    if (!prev || prev.node === target || resumed.has(prev.node)) continue;
+    if (!isDeferral(prev.shown)) continue;
+    resumed.add(prev.node);
+    if (prev.kind === "part") prev.node.resumed = true;
+    const carried = prev.node.waits ?? [];
+    delete prev.node.waits;
+    target.waits = [
+      ...(target.waits ?? []),
       ...carried,
-      { task: deferred, resumedAt: part.reply.createdAt },
+      { task: prev.shown, resumedAt: wake.createdAt },
     ];
   }
 }
