@@ -318,6 +318,15 @@ export function pagesContract(engine: ContractEngine): void {
       const pwPublic = await repo.updatePage("p-pw", { authMode: "public" }, T2);
       expect(pwPublic?.passwordEncrypted).toBeNull();
 
+      // A stale password reset arriving after authMode left "password" must not restore ciphertext.
+      const staleReset = await repo.updatePage(
+        "p-pw",
+        { passwordHash: "hash-stale", passwordEncrypted: "enc-stale" },
+        T2,
+      );
+      expect(staleReset?.authMode).toBe("public");
+      expect(staleReset?.passwordEncrypted).toBeNull();
+
       // Non-password inserts never retain passwordEncrypted.
       const nonPw = await repo.insertPage(
         pageRow("p-pub", { authMode: "public", passwordEncrypted: "should-drop" }),

@@ -620,10 +620,19 @@ export abstract class BasePagesRepository implements PagesRepository {
     if (u.contentType !== undefined) sets.push(sql`"contentType" = ${u.contentType}`);
     if (u.authMode !== undefined) sets.push(sql`"authMode" = ${u.authMode}`);
     if (u.passwordHash !== undefined) sets.push(sql`"passwordHash" = ${u.passwordHash}`);
-    const passwordEncrypted =
-      u.authMode !== undefined && u.authMode !== "password" ? null : u.passwordEncrypted;
-    if (passwordEncrypted !== undefined) {
-      sets.push(sql`"passwordEncrypted" = ${passwordEncrypted}`);
+    if (u.authMode !== undefined && u.authMode !== "password") {
+      sets.push(sql`"passwordEncrypted" = ${null}`);
+    } else if (u.passwordEncrypted !== undefined) {
+      if (u.passwordEncrypted === null || u.authMode === "password") {
+        sets.push(sql`"passwordEncrypted" = ${u.passwordEncrypted}`);
+      } else {
+        // Check the stored authMode atomically in the same UPDATE so a
+        // concurrent switch to public/authed cannot have its cleared ciphertext
+        // restored by an in-flight password reset.
+        sets.push(
+          sql`"passwordEncrypted" = CASE WHEN "authMode" = 'password' THEN ${u.passwordEncrypted} ELSE NULL END`,
+        );
+      }
     }
     if (u.body !== undefined) sets.push(sql`body = ${u.body}`);
     if (u.needsCredentials !== undefined)

@@ -909,6 +909,18 @@ export async function handlePages(
     const parsed = await getPagePasswordRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
 
+    // Reject any request originating from a page session (/@swarm/api proxy),
+    // even when the viewer is an admin or operator: untrusted page code must
+    // never inherit its viewer's access to plaintext page passwords.
+    if (
+      getRequestAuth(req)?.page !== undefined ||
+      req.headers["x-page-session"] !== undefined ||
+      req.headers["x-page-id"] !== undefined
+    ) {
+      jsonError(res, "Forbidden: page sessions cannot read page passwords", 403);
+      return true;
+    }
+
     const principal = await resolveRequestPrincipal(req, myAgentId, {
       precedence: "agent-first",
       unauthenticatedFallback: "operator",

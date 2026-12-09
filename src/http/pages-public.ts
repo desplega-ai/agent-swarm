@@ -585,10 +585,16 @@ function wantsHtmlPasswordPrompt(req: IncomingMessage): boolean {
   return accept.includes("text/html");
 }
 
+const COOKIE_BLOCKED_ERROR =
+  "Your browser blocked the page session cookie. Enable cookies for this site and try again.";
+
 function renderPasswordPromptHtml(pageId: string, errorMessage?: string): string {
   const encodedId = encodeURIComponent(pageId);
   const unlockAction = `/p/${encodedId}/unlock`;
+  const probeUrl = `/p/${encodedId}.json`;
   const safeActionJson = JSON.stringify(unlockAction).replace(/</g, "\\u003c");
+  const safeProbeJson = JSON.stringify(probeUrl).replace(/</g, "\\u003c");
+  const safeCookieErrorJson = JSON.stringify(COOKIE_BLOCKED_ERROR).replace(/</g, "\\u003c");
   const initialError = errorMessage ? escapeHtml(errorMessage) : "";
   const errorHidden = errorMessage ? "" : " hidden";
   return `<!doctype html>
@@ -776,10 +782,21 @@ function renderPasswordPromptHtml(pageId: string, errorMessage?: string): string
           })
             .then(function (res) {
               if (res.ok) {
-                var next = new URL(window.location.href);
-                next.searchParams.delete("key");
-                window.location.replace(next.toString());
-                return null;
+                return fetch(${safeProbeJson}, { credentials: "same-origin" }).then(function (probe) {
+                  if (probe.ok) {
+                    var next = new URL(window.location.href);
+                    next.searchParams.delete("key");
+                    next.searchParams.delete("unlocked");
+                    window.location.replace(next.toString());
+                    return null;
+                  }
+                  errorEl.textContent = ${safeCookieErrorJson};
+                  errorEl.hidden = false;
+                  submitBtn.disabled = false;
+                  submitBtn.textContent = "Unlock";
+                  input.focus();
+                  return null;
+                });
               }
               return res.json().catch(function () { return {}; }).then(function (data) {
                 var msg = (data && data.error === "incorrect password")
@@ -844,10 +861,15 @@ function sendPasswordChallenge(
   pageId: string,
   isJsonRoute: boolean,
   errorCode: "password required" | "incorrect password",
+  queryParams: URLSearchParams,
 ): void {
   if (!isJsonRoute && wantsHtmlPasswordPrompt(req)) {
     const message =
-      errorCode === "incorrect password" ? "Incorrect password. Please try again." : undefined;
+      errorCode === "incorrect password"
+        ? "Incorrect password. Please try again."
+        : queryParams.get("unlocked") === "1"
+          ? COOKIE_BLOCKED_ERROR
+          : undefined;
     res.writeHead(401, {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
@@ -950,7 +972,7 @@ export async function handlePagesPublic(
     });
     if (isFormSubmit) {
       res.writeHead(303, {
-        Location: `/p/${encodeURIComponent(page.id)}`,
+        Location: `/p/${encodeURIComponent(page.id)}?unlocked=1`,
         "Cache-Control": "no-store",
         "Set-Cookie": cookies,
       });
@@ -1023,13 +1045,13 @@ export async function handlePagesPublic(
         } else {
           // Wrong password: never emit WWW-Authenticate so browsers do not pop
           // up a native Basic Auth dialog.
-          sendPasswordChallenge(req, res, page.id, isJsonRoute, "incorrect password");
+          sendPasswordChallenge(req, res, page.id, isJsonRoute, "incorrect password", queryParams);
           return true;
         }
       } else {
         // No password yet: render an HTML form for browser navigations and a
         // clean JSON 401 for API/SPA fetches, without WWW-Authenticate.
-        sendPasswordChallenge(req, res, page.id, isJsonRoute, "password required");
+        sendPasswordChallenge(req, res, page.id, isJsonRoute, "password required", queryParams);
         return true;
       }
     } else {

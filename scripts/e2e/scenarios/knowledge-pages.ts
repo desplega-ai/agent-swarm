@@ -320,6 +320,8 @@ export const knowledgePages: Scenario = {
           (response.headers.get("content-type") ?? "").includes("text/html") &&
           response.text.includes("Password required") &&
           response.text.includes(`/p/${locked.id}/unlock`) &&
+          response.text.includes(`/p/${locked.id}.json`) &&
+          response.text.includes("blocked the page session cookie") &&
           !response.text.includes(`${marker}-locked`) &&
           !response.text.includes("Password page"),
         "browser password prompt renders HTML without WWW-Authenticate or page leak",
@@ -391,11 +393,31 @@ export const knowledgePages: Scenario = {
         redirect: "manual",
       });
       expectStatus(response, [303], "form unlock redirects on valid password");
+      const formUnlockLocation = response.headers.get("location");
+      const formUnlockCookies = cookieHeader(response.headers);
       expect(
-        response.headers.get("location") === `/p/${locked.id}` &&
-          cookieHeader(response.headers).startsWith(`page_session_${locked.id}=`),
-        "form unlock redirects to /p/:id and sets cookie",
+        formUnlockLocation === `/p/${locked.id}?unlocked=1` &&
+          formUnlockCookies.startsWith(`page_session_${locked.id}=`),
+        "form unlock redirects to /p/:id?unlocked=1 and sets cookie",
       );
+      // Following the redirect without the cookie (blocked cookies) explains why unlock looped.
+      response = await ctx.api("GET", formUnlockLocation!, {
+        apiKey: null,
+        headers: { Accept: "text/html" },
+      });
+      expectStatus(response, [401], "blocked cookies after form unlock return 401 HTML explanation");
+      expect(
+        response.headers.get("www-authenticate") === null &&
+          response.text.includes("blocked the page session cookie"),
+        "blocked cookies prompt explains why the session cookie is missing",
+      );
+      // Following the redirect with the cookie renders the unlocked page.
+      response = await ctx.api("GET", formUnlockLocation!, {
+        apiKey: null,
+        headers: { Accept: "text/html", Cookie: formUnlockCookies },
+      });
+      expectStatus(response, [200], "form unlock redirect with cookie renders the unlocked page");
+      expect(response.text.includes(`${marker}-locked`), "unlocked page renders after redirect");
       response = await ctx.api("POST", `/p/${pub.id}/unlock`, {
         apiKey: null,
         body: { password: "anything" },
@@ -522,6 +544,55 @@ export const knowledgePages: Scenario = {
         asRecord(response.json).viewable === true && asRecord(response.json).password === password,
         "admin revealed password matches",
       );
+      // Page-backed sessions (/@swarm/api) must NEVER inherit admin or operator access to page passwords.
+      const opLaunch = await ctx.api("POST", `/api/pages/${authed.id}/launch`);
+      expectStatus(opLaunch, [204], "operator launches authed page for proxy boundary check");
+      const opPageCookies = cookieHeader(opLaunch.headers);
+      expectStatus(
+        await ctx.api("GET", `/@swarm/api/pages/${authed.id}/meta`, {
+          apiKey: null,
+          headers: { Cookie: opPageCookies, "X-Swarm-Page-Id": authed.id },
+        }),
+        [200],
+        "operator page-backed session can reach normal page meta endpoint",
+      );
+      expectStatus(
+        await ctx.api("GET", `/@swarm/api/pages/${locked.id}/password`, {
+          apiKey: null,
+          headers: { Cookie: opPageCookies, "X-Swarm-Page-Id": authed.id },
+        }),
+        [403],
+        "operator page-backed session must not read another page's plaintext password",
+      );
+      const adminLaunch = await ctx.api("POST", `/api/pages/${authed.id}/launch`, {
+        apiKey: adminApiKey,
+      });
+      expectStatus(adminLaunch, [204], "admin launches authed page for proxy boundary check");
+      const adminPageCookies = cookieHeader(adminLaunch.headers);
+      expectStatus(
+        await ctx.api("GET", `/@swarm/api/pages/${authed.id}/meta`, {
+          apiKey: null,
+          headers: { Cookie: adminPageCookies, "X-Swarm-Page-Id": authed.id },
+        }),
+        [200],
+        "admin page-backed session can reach normal page meta endpoint",
+      );
+      expectStatus(
+        await ctx.api("GET", `/@swarm/api/pages/${locked.id}/password`, {
+          apiKey: null,
+          headers: { Cookie: adminPageCookies, "X-Swarm-Page-Id": authed.id },
+        }),
+        [403],
+        "admin page-backed session must not read another page's plaintext password",
+      );
+      expectStatus(
+        await ctx.api("GET", `/@swarm/api/pages/${locked.id}/password`, {
+          apiKey: null,
+          headers: { Cookie: unlockedCookies, "X-Swarm-Page-Id": locked.id },
+        }),
+        [403],
+        "guest page-backed session must not read page password",
+      );
       response = await ctx.api("GET", `/api/pages/${locked.id}/password`, { apiKey: reqApiKey });
       expectStatus(response, [403], "requester user cannot reveal stored page password");
       response = await ctx.api("GET", `/api/pages/${locked.id}/password`, { agentId: owner });
@@ -562,6 +633,36 @@ export const knowledgePages: Scenario = {
         body: { password: resetPassword },
       });
       expectStatus(response, [200], "new password unlocks after admin reset");
+
+      // Mode change to public while a password reset is hashing must not restore passwordEncrypted.
+      const racePage = await createPage(ctx, owner, {
+        slug: `e2e-race-${ctx.nonce}`,
+        title: "Race page",
+        contentType: "text/html",
+        authMode: "password",
+        password: `race-init-${ctx.nonce}`,
+        body: "<p>race</p>",
+      });
+      cleanupPages.push(racePage.id);
+      const pendingReset = ctx.api("PUT", `/api/pages/${racePage.id}`, {
+        apiKey: adminApiKey,
+        body: { password: `race-new-${ctx.nonce}` },
+      });
+      await Bun.sleep(10);
+      const modeFlip = await ctx.api("PUT", `/api/pages/${racePage.id}`, {
+        apiKey: adminApiKey,
+        body: { authMode: "public" },
+      });
+      const resetDone = await pendingReset;
+      expectStatus(modeFlip, [200], "concurrent switch to public succeeds");
+      expectStatus(resetDone, [200], "concurrent password reset completes");
+      const raceRow = ctx.db.get<{ authMode: string; passwordEncrypted: string | null }>(
+        sql`SELECT "authMode", "passwordEncrypted" FROM pages WHERE id = ${racePage.id}`,
+      );
+      expect(
+        raceRow?.authMode === "public" && raceRow.passwordEncrypted === null,
+        `concurrent reset must not restore ciphertext on a public page: ${JSON.stringify(raceRow)}`,
+      );
 
       response = await ctx.api("POST", `/api/pages/${locked.id}/launch`);
       expectStatus(response, [400], "bearer launch is refused for a password page");
