@@ -152,7 +152,7 @@ const BASE_PLAN_TASK_ITEM_SHAPE = {
     .optional()
     .describe("Registered requester ID (32 lowercase hexadecimal characters)."),
   followUpConfig: FollowUpConfigSchema.optional().describe(
-    "Control the lead follow-up created when this task finishes.",
+    "Control the lead follow-up created when this task finishes. A failure always creates one; a clean completion only in a conversation, on a schedule, or with `onCompleted` set. Set `onCompleted` whenever a next step depends on the result.",
   ),
   outputSchema: z
     .record(z.string(), z.unknown())
