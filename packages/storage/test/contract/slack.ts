@@ -495,6 +495,80 @@ export function slackContract(engine: ContractEngine): void {
       expect(await repo.threadHasBotReplySince("C5", "1.0", T1, "wake-l")).toBe(true);
     });
 
+    test("reconcile: a worker dispatched for ask B under an old non-Slack parent never answers ask A's wake", async () => {
+      await storage.executor.run(
+        sql`INSERT INTO slack_render_v2_state (id, activated_at) VALUES (1, ${T0})`,
+      );
+      for (const [id, isLead] of [
+        ["lead", true],
+        ["worker", false],
+      ] as const) {
+        await storage.executor.run(sql`
+          INSERT INTO agents (id, name, "isLead", status, "createdAt", "lastUpdatedAt")
+          VALUES (${id}, ${id}, ${isLead}, 'idle', ${T0}, ${T0})`);
+      }
+      const thread = { slackChannelId: "C6", slackThreadTs: "1.0", status: "completed" };
+      await seedTask(storage, { id: "ask-a", ...thread, source: "slack", agentId: "lead" });
+      await seedTask(storage, { id: "ask-b", ...thread, source: "slack", agentId: "lead" });
+      // An old non-Slack chain 51 links below ask A, past the old 50-link walk cap.
+      for (let i = 1; i <= 51; i++) {
+        await seedTask(storage, {
+          id: `x${i}`,
+          ...thread,
+          source: "mcp",
+          agentId: "worker",
+          parentTaskId: i === 1 ? "ask-a" : `x${i - 1}`,
+        });
+      }
+      const late = { createdAt: T1, finishedAt: T2 };
+      await seedTask(storage, {
+        id: "wake",
+        ...thread,
+        ...late,
+        source: "schedule",
+        taskType: "deferred",
+        agentId: "lead",
+        parentTaskId: "x51",
+      });
+      // Ask B's Lead sends a worker, parented to the old chain for context.
+      await seedTask(storage, {
+        id: "w-b",
+        ...thread,
+        ...late,
+        source: "mcp",
+        agentId: "worker",
+        parentTaskId: "x51",
+        dispatchedByTaskId: "ask-b",
+      });
+      const reply = (id: string, kind: string, task: string | null, by: string | null) =>
+        storage.executor.run(sql`
+          INSERT INTO slack_messages (id, context_key, channel_id, thread_ts, ts, kind, task_id,
+            finalized_at, created_at, updated_at, created_by)
+          VALUES (${id}, ${`ctx-${id}`}, 'C6', '1.0', ${`${id}.ts`}, ${kind}, ${task}, ${T2},
+            ${T2}, ${T2}, ${by})`);
+      const EPOCH = "1970-01-01T00:00:00.000Z";
+      const window = { finishedAfter: EPOCH, closureActiveAfter: EPOCH, delegationEnabled: false };
+      const wakeEligible = async () =>
+        (await repo.pageReconcileCandidates("terminal", "", 100, false, window)).some(
+          (row) => row.id === "wake" && !!row.eligible,
+        );
+      expect(await wakeEligible()).toBe(true);
+      // Ask B's worker answers, and a reply with no task: neither is ask A's answer.
+      await reply("a-wb", "agent", "w-b", "worker");
+      await reply("o-wb", "outcome", "w-b", null);
+      await reply("a-none", "agent", null, "lead");
+      // A parent cycle ends the uncapped walk with no owner.
+      await seedTask(storage, { id: "cy1", ...thread, source: "mcp", parentTaskId: "cy2" });
+      await seedTask(storage, { id: "cy2", ...thread, source: "mcp", parentTaskId: "cy1" });
+      await reply("a-cy", "agent", "cy1", "worker");
+      expect(await wakeEligible()).toBe(true);
+      expect(await repo.threadHasBotReplySince("C6", "1.0", T1, "wake")).toBe(false);
+      // A reply on ask A's own chain answers the wake.
+      await reply("a-x51", "agent", "x51", "worker");
+      expect(await wakeEligible()).toBe(false);
+      expect(await repo.threadHasBotReplySince("C6", "1.0", T1, "wake")).toBe(true);
+    });
+
     test("trees: render work, settling and the reconcile pages", async () => {
       await storage.executor.run(
         sql`INSERT INTO slack_render_v2_state (id, activated_at) VALUES (1, ${T0})`,

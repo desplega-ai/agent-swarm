@@ -10,26 +10,32 @@ import type { TaskRow } from "./tasks";
  */
 
 /**
- * The Slack ask that owns `taskId`: the task itself or its nearest ancestor
- * with source 'slack' (NULL when none). A later ask parented to an earlier one
- * owns itself, as in buildAskClosure.
+ * The Slack ask that owns `taskId`: the task itself or the first task with
+ * source 'slack' up its chain (NULL when none). Each step follows the task
+ * that dispatched it, else its parent: a worker sent for ask B but parented to
+ * an older task for context belongs to B. A later ask parented to an earlier
+ * one owns itself, as in buildAskClosure. The walk has no depth cap; UNION
+ * drops a repeated row, so a cycle ends it.
  */
 export function slackOwningAsk(taskId: SqlQuery): SqlQuery {
-  return sql`(WITH RECURSIVE up(id, parent_id, source, depth) AS (
-    SELECT id, "parentTaskId", source, 0 FROM agent_tasks WHERE id = ${taskId}
-    UNION ALL
-    SELECT p.id, p."parentTaskId", p.source, up.depth + 1
-    FROM agent_tasks p JOIN up ON p.id = up.parent_id
-    WHERE up.source <> 'slack' AND up.depth < 50
-  ) SELECT id FROM up WHERE source = 'slack' ORDER BY depth LIMIT 1)`;
+  return sql`(WITH RECURSIVE up(id, next_id, source) AS (
+    SELECT id, COALESCE("dispatchedByTaskId", "parentTaskId"), source
+    FROM agent_tasks WHERE id = ${taskId}
+    UNION
+    SELECT p.id, COALESCE(p."dispatchedByTaskId", p."parentTaskId"), p.source
+    FROM agent_tasks p JOIN up ON p.id = up.next_id
+    WHERE up.source <> 'slack'
+  ) SELECT id FROM up WHERE source = 'slack' LIMIT 1)`;
 }
 
 /**
- * A Lead wake's reply check: true unless `replyTaskId` belongs to another,
- * independent Slack ask than `wakeTaskId` (a reply with no known ask counts).
+ * A Lead wake's reply check: true only when `replyTaskId` belongs to the same
+ * Slack ask as `wakeTaskId`; a reply with no known ask does not count. A wake
+ * with no known ask keeps counting any reply.
  */
 export function slackReplyOnSameAsk(replyTaskId: SqlQuery, wakeTaskId: SqlQuery): SqlQuery {
-  return sql`COALESCE(${slackOwningAsk(replyTaskId)} = ${slackOwningAsk(wakeTaskId)}, TRUE)`;
+  const wakeAsk = slackOwningAsk(wakeTaskId);
+  return sql`COALESCE(${slackOwningAsk(replyTaskId)} = ${wakeAsk}, ${wakeAsk} IS NULL)`;
 }
 
 export type SlackInboundReceiptRow = {
