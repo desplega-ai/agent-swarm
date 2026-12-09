@@ -923,6 +923,11 @@ describe("Chat SDK inbound voice notes and size limit", () => {
       port: 0,
       hostname: "127.0.0.1",
       async fetch(req) {
+        // A stray request on this reused port (another test's /health poll)
+        // must not throw here: Bun fails the running test on a handler error.
+        if (req.method !== "POST" || !new URL(req.url).pathname.endsWith("/audio/transcriptions")) {
+          return new Response("not found", { status: 404 });
+        }
         const form = await req.formData();
         const file = form.get("file") as File;
         requests.push({
