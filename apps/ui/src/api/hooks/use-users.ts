@@ -75,6 +75,22 @@ export function useUpdateUser() {
   });
 }
 
+/**
+ * Queues background user deletion (`DELETE /api/users/{id}`, 202).
+ * Identities and credentials clear immediately and the user disappears from `/api/users`.
+ */
+export function useDeleteUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteUser(id),
+    onSuccess: (_job, id) => {
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      queryClient.invalidateQueries({ queryKey: ["user", id] });
+      queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
+    },
+  });
+}
+
 export function useMintUserToken() {
   const queryClient = useQueryClient();
   return useMutation({

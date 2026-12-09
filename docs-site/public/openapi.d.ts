@@ -30615,7 +30615,7 @@ export interface paths {
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
-                        preferredChannel?: string;
+                        preferredChannel?: string | null;
                         timezone?: string;
                         metadata?: {
                             [key: string]: unknown;
@@ -31096,7 +31096,79 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a user: revokes credentials, unlinks identities, queues background cleanup
+         * @description Revokes the user's credentials, unlinks all external identities, marks the user as deleting so it immediately disappears from active lists and cannot authenticate, and queues a background job that clears retained references in batches and deletes the row. Poll GET /api/users/merge-jobs/{jobId} until status is done or failed.
+         */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The queued delete job */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            job: components["schemas"]["UserMergeJob"];
+                        };
+                    };
+                };
+                /** @description Cannot delete your own authenticated user account (self_delete) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Unauthorized */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Target holds an operator-granted role (auditor) and the caller is not the operator key */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description User not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description User is the last active admin (last_admin), or a merge/delete job is already active (merge_in_progress / delete_in_progress) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         /** Update an existing user (profile / budget / status / email-aliases / identities) */
@@ -31124,7 +31196,7 @@ export interface paths {
                         role?: string;
                         notes?: string;
                         emailAliases?: string[];
-                        preferredChannel?: string;
+                        preferredChannel?: string | null;
                         timezone?: string;
                         metadata?: {
                             [key: string]: unknown;
@@ -31233,7 +31305,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description last_admin: the last active admin must stay active */
+                /** @description last_admin: the last active admin must stay active, or delete_in_progress: user is being deleted */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -36054,8 +36126,8 @@ export interface components {
             notes?: string;
             /** @default [] */
             emailAliases: string[];
-            /** @default slack */
-            preferredChannel: string;
+            /** @default null */
+            preferredChannel: string | null;
             timezone?: string;
             metadata?: {
                 [key: string]: unknown;
@@ -36067,6 +36139,7 @@ export interface components {
              */
             status: "invited" | "active" | "suspended";
             mergedIntoUserId?: string | null;
+            deletingAt?: string | null;
             avatar?: {
                 /** @enum {string} */
                 type: "lucide";
@@ -36092,7 +36165,7 @@ export interface components {
         UserMergeJob: {
             id: string;
             sourceUserId: string;
-            targetUserId: string;
+            targetUserId: string | null;
             /** @enum {string} */
             status: "pending" | "running" | "done" | "failed";
             phase: string | null;

@@ -32,7 +32,7 @@ const resolveUserOutputShape = z.looseObject({
   role: z.string().optional().describe("Deprecated alias for title."),
   notes: z.string().optional(),
   emailAliases: z.array(z.string()).optional(),
-  preferredChannel: z.string().optional(),
+  preferredChannel: z.string().nullable().optional(),
   timezone: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   dailyBudgetUsd: z.number().nullable().optional(),

@@ -18,6 +18,7 @@
  *   POST   /api/users/unmapped/restore
  *   GET    /api/users/:id
  *   PATCH  /api/users/:id
+ *   DELETE /api/users/:id                           (202: queues a background delete job)
  *   POST   /api/users/:id/mcp-tokens
  *   DELETE /api/users/:id/mcp-tokens/:tokenId
  *   POST   /api/users/:id/connector-codes
@@ -74,6 +75,7 @@ import {
   restoreUnmappedIdentity,
 } from "../be/unmapped-identities";
 import {
+  createUserDeleteJob,
   createUserMergeJob,
   findActiveUserMergeJob,
   findFailedUserMergeJob,
@@ -90,6 +92,7 @@ import {
   linkIdentity,
   listUserEvents,
   listUserTokens,
+  markUserDeleting,
   markUserMergedInto,
   mintToken,
   recordIdentityEvent,
@@ -302,7 +305,7 @@ const createUserRoute = route({
       ...UserTitleFields,
       notes: z.string().optional(),
       emailAliases: z.array(z.string()).optional(),
-      preferredChannel: z.string().optional(),
+      preferredChannel: z.string().nullable().optional(),
       timezone: z.string().optional(),
       metadata: z.record(z.string(), z.unknown()).optional(),
       dailyBudgetUsd: z.number().nullable().optional(),
@@ -461,7 +464,7 @@ const updateUserRoute = route({
       ...UserTitleFields,
       notes: z.string().optional(),
       emailAliases: z.array(z.string()).optional(),
-      preferredChannel: z.string().optional(),
+      preferredChannel: z.string().nullable().optional(),
       timezone: z.string().optional(),
       metadata: z.record(z.string(), z.unknown()).nullable().optional(),
       comms: UserCommsPrefsSchema.nullable()
@@ -495,7 +498,40 @@ const updateUserRoute = route({
         "Target holds an operator-granted role (auditor) and the caller is not the operator key",
     },
     404: { description: "User not found" },
-    409: { description: "last_admin: the last active admin must stay active" },
+    409: {
+      description:
+        "last_admin: the last active admin must stay active, or delete_in_progress: user is being deleted",
+    },
+  },
+  auth: { apiKey: true },
+  rbac: { ungated: USER_ADMIN_UNGATED },
+});
+
+const deleteUserRoute = route({
+  method: "delete",
+  path: "/api/users/{id}",
+  pattern: ["api", "users", null],
+  summary: "Delete a user: revokes credentials, unlinks identities, queues background cleanup",
+  description:
+    "Revokes the user's credentials, unlinks all external identities, marks the user as deleting so it immediately disappears from active lists and cannot authenticate, and queues a background job that clears retained references in batches and deletes the row. Poll GET /api/users/merge-jobs/{jobId} until status is done or failed.",
+  tags: ["Users"],
+  params: z.object({ id: z.string().min(1) }),
+  responses: {
+    202: {
+      description: "The queued delete job",
+      schema: z.object({ job: UserMergeJobSchema }),
+    },
+    400: { description: "Cannot delete your own authenticated user account (self_delete)" },
+    401: { description: "Unauthorized" },
+    403: {
+      description:
+        "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+    },
+    404: { description: "User not found" },
+    409: {
+      description:
+        "User is the last active admin (last_admin), or a merge/delete job is already active (merge_in_progress / delete_in_progress)",
+    },
   },
   auth: { apiKey: true },
   rbac: { ungated: USER_ADMIN_UNGATED },
@@ -1078,6 +1114,14 @@ function apiReachability(apiUrl: string): "public" | "local" {
 
 class InviteUserExistsError extends Error {}
 
+class UserJobConflictError extends Error {
+  constructor(readonly code: "merge_in_progress" | "delete_in_progress") {
+    super(code);
+  }
+}
+
+class UserNotFoundError extends Error {}
+
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
 export async function handleUsers(
@@ -1245,6 +1289,10 @@ export async function handleUsers(
           jsonError(res, "Target user not found", 404);
           return true;
         }
+        if (existing.deletingAt) {
+          jsonError(res, "delete_in_progress", 409);
+          return true;
+        }
         targetUserId = existing.id;
         await writeGuarded(actor, targetUserId, () =>
           linkIdentity(targetUserId, kind, externalId, actor),
@@ -1298,8 +1346,13 @@ export async function handleUsers(
     if (!parsed) return true;
     const actor = getOperatorActor(req, res);
     if (!actor) return true;
-    if (!(await getUserById(parsed.params.id))) {
+    const existingTarget = await getUserById(parsed.params.id);
+    if (!existingTarget) {
       jsonError(res, "User not found", 404);
+      return true;
+    }
+    if (existingTarget.deletingAt) {
+      jsonError(res, "delete_in_progress", 409);
       return true;
     }
     try {
@@ -1325,8 +1378,13 @@ export async function handleUsers(
     if (!parsed) return true;
     const actor = getOperatorActor(req, res);
     if (!actor) return true;
-    if (!(await getUserById(parsed.params.id))) {
+    const connectorTarget = await getUserById(parsed.params.id);
+    if (!connectorTarget) {
       jsonError(res, "User not found", 404);
+      return true;
+    }
+    if (connectorTarget.deletingAt) {
+      jsonError(res, "delete_in_progress", 409);
       return true;
     }
     // The connector refuses non-HTTPS swarm origins, so fail before minting a code.
@@ -1591,8 +1649,13 @@ export async function handleUsers(
     if (!parsed) return true;
     const actor = getOperatorActor(req, res);
     if (!actor) return true;
-    if (!(await getUserById(parsed.params.id))) {
+    const identityTarget = await getUserById(parsed.params.id);
+    if (!identityTarget) {
       jsonError(res, "User not found", 404);
+      return true;
+    }
+    if (identityTarget.deletingAt) {
+      jsonError(res, "delete_in_progress", 409);
       return true;
     }
     try {
@@ -1687,15 +1750,22 @@ export async function handleUsers(
       jsonError(res, "Source user not found", 404);
       return true;
     }
+    if (targetBefore.deletingAt || sourceBefore.deletingAt) {
+      jsonError(res, "delete_in_progress", 409);
+      return true;
+    }
     // A user still being merged (either way) cannot take part in another merge:
     // the running job would race the rewrite. A target that is itself a merge
     // source is on its way out and cannot receive anything.
-    if (
-      targetBefore.mergedIntoUserId ||
-      (await findActiveUserMergeJob(sourceId)) ||
-      (await findActiveUserMergeJob(targetId))
-    ) {
-      jsonError(res, "merge_in_progress", 409);
+    const activeSourceJob = await findActiveUserMergeJob(sourceId);
+    const activeTargetJob = activeSourceJob ? null : await findActiveUserMergeJob(targetId);
+    const activeJob = activeSourceJob ?? activeTargetJob;
+    if (targetBefore.mergedIntoUserId || activeJob) {
+      jsonError(
+        res,
+        activeJob && activeJob.targetUserId === null ? "delete_in_progress" : "merge_in_progress",
+        409,
+      );
       return true;
     }
     // A source marked by an earlier merge whose job failed for good: the same
@@ -1820,6 +1890,10 @@ export async function handleUsers(
     const before = await getUserById(parsed.params.id);
     if (!before) {
       jsonError(res, "User not found", 404);
+      return true;
+    }
+    if (before.deletingAt) {
+      jsonError(res, "delete_in_progress", 409);
       return true;
     }
     const { identities: newIdentities, email: newEmail, emailAliases: newAliases } = parsed.body;
@@ -1966,6 +2040,111 @@ export async function handleUsers(
         return true;
       }
       jsonError(res, err instanceof Error ? err.message : "Failed to update user", 500);
+    }
+    return true;
+  }
+
+  // ─── DELETE /api/users/:id ─────────────────────────────────────────────────
+  if (deleteUserRoute.match(req.method, pathSegments)) {
+    const parsed = await deleteUserRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const actor = getOperatorActor(req, res);
+    if (!actor) return true;
+
+    const userId = parsed.params.id;
+    if (actor.kind === "user" && actor.id === userId) {
+      jsonError(res, "self_delete", 400);
+      return true;
+    }
+
+    const target = await getUserById(userId);
+    if (!target) {
+      jsonError(res, "User not found", 404);
+      return true;
+    }
+
+    const activeJob = await findActiveUserMergeJob(userId);
+    if (activeJob) {
+      jsonError(
+        res,
+        activeJob.targetUserId === null ? "delete_in_progress" : "merge_in_progress",
+        409,
+      );
+      return true;
+    }
+    if (target.mergedIntoUserId) {
+      jsonError(res, "merge_in_progress", 409);
+      return true;
+    }
+
+    try {
+      // Retry a previously failed delete job instead of repeating Phase A.
+      if (target.deletingAt) {
+        const failed = await findFailedUserMergeJob(userId, null);
+        if (failed) {
+          const requeued = await writeGuarded(actor, userId, () => requeueUserMergeJob(failed.id));
+          if (requeued) {
+            void runUserMergeJobs();
+            deleteUserRoute.respond(res, 202, { job: requeued });
+            return true;
+          }
+        }
+      }
+
+      // Phase A, one short transaction: immediate security and directory
+      // cleanup (guards, unlink identities, revoke tokens and codes, clear
+      // budget mirror, mark deletingAt + suspended + clear email/aliases) and
+      // enqueue the resumable batched delete job.
+      const job = await getStorage().transaction(async () => {
+        const fresh = await getUserById(userId);
+        if (!fresh) {
+          throw new UserNotFoundError();
+        }
+        if (fresh.mergedIntoUserId) {
+          throw new UserJobConflictError("merge_in_progress");
+        }
+        const racedJob = await findActiveUserMergeJob(userId);
+        if (racedJob) {
+          throw new UserJobConflictError(
+            racedJob.targetUserId === null ? "delete_in_progress" : "merge_in_progress",
+          );
+        }
+        await assertMayActOnOperatorGrantedTarget(actor, userId);
+        await assertNotLastAdmin(userId);
+
+        const identities = await getUserIdentities(userId);
+        for (const ident of identities) {
+          await unlinkIdentity(userId, ident.kind, ident.externalId, actor);
+        }
+        await revokeAllUserCredentials(userId, actor);
+        await deleteBudget("user", userId);
+        await markUserDeleting(userId);
+
+        const queued = await createUserDeleteJob({
+          sourceUserId: userId,
+          createdBy: authUser(getRequestAuth(req))?.id ?? null,
+        });
+        getStorage().afterCommit(() => {
+          void runUserMergeJobs();
+        });
+        return queued;
+      });
+      deleteUserRoute.respond(res, 202, { job });
+    } catch (err) {
+      if (respondOperatorGrantedRefusal(res, err)) return true;
+      if (err instanceof LastAdminError) {
+        jsonError(res, "last_admin", 409);
+        return true;
+      }
+      if (err instanceof UserNotFoundError) {
+        jsonError(res, "User not found", 404);
+        return true;
+      }
+      if (err instanceof UserJobConflictError) {
+        jsonError(res, err.code, 409);
+        return true;
+      }
+      jsonError(res, err instanceof Error ? err.message : "Failed to delete user", 500);
     }
     return true;
   }

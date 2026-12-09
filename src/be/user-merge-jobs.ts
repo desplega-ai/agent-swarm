@@ -57,6 +57,7 @@ import { invalidateTelemetryUserRole, scheduleOrgDomainRecompute } from "../tele
 import type { UserMergeJob, UserMergeJobStatus } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { nextRestRatio } from "./boot-scrub-sweep";
+import { reclassifyTaskHumanFree } from "./db/tasks/human-free";
 import {
   discoverUserReferenceColumns,
   rewriteUserReferenceColumn,
@@ -114,13 +115,13 @@ function rowToJob(row: UserMergeJobRow): UserMergeJob {
 // Job rows
 // ---------------------------------------------------------------------------
 
-/** Insert a pending job. Joins the caller's transaction when there is one. */
+/** Insert a pending merge or delete job. Joins the caller's transaction when there is one. */
 export async function createUserMergeJob(input: {
   sourceUserId: string;
-  targetUserId: string;
+  targetUserId: string | null;
   createdBy?: string | null;
 }): Promise<UserMergeJob> {
-  if (input.sourceUserId === input.targetUserId) {
+  if (input.targetUserId !== null && input.sourceUserId === input.targetUserId) {
     throw new Error("Merge source and target must differ");
   }
   const id = crypto.randomUUID();
@@ -134,6 +135,18 @@ export async function createUserMergeJob(input: {
   });
   if (!row) throw new Error("Failed to create user merge job");
   return rowToJob(row);
+}
+
+/** Insert a pending background user delete job (`targetUserId = null`). */
+export async function createUserDeleteJob(input: {
+  sourceUserId: string;
+  createdBy?: string | null;
+}): Promise<UserMergeJob> {
+  return createUserMergeJob({
+    sourceUserId: input.sourceUserId,
+    targetUserId: null,
+    createdBy: input.createdBy ?? null,
+  });
 }
 
 export async function getUserMergeJob(id: string): Promise<UserMergeJob | null> {
@@ -156,10 +169,10 @@ export async function findActiveUserMergeJob(userId: string): Promise<UserMergeJ
   return row ? rowToJob(row) : null;
 }
 
-/** The newest failed job that merges `sourceUserId` into `targetUserId`, if any. */
+/** The newest failed job for `sourceUserId` and `targetUserId` (null for deletes), if any. */
 export async function findFailedUserMergeJob(
   sourceUserId: string,
-  targetUserId: string,
+  targetUserId: string | null,
 ): Promise<UserMergeJob | null> {
   const row = await usersRepo().findFailedMergeJob(sourceUserId, targetUserId);
   return row ? rowToJob(row) : null;
@@ -275,6 +288,13 @@ async function finishJob(
   const done = await storage.transaction(async () => {
     const next = { ...progress };
     if (references.length > 0) {
+      // Deletion sets requester and workflow creator references to NULL, which
+      // can flip tasks to human-free. Capture any late-written tasks before
+      // the tail sweep clears those columns.
+      const reclassifySeedIds =
+        job.targetUserId === null
+          ? await storage.repos.tasks.listTaskIdsRequestedByUser(job.sourceUserId)
+          : [];
       const runIds = await selectWorkflowRunsRequestedBy(job.sourceUserId);
       const contexts = await rewriteWorkflowRunRequester(
         runIds,
@@ -295,6 +315,9 @@ async function finishJob(
           next[phase] = (next[phase] ?? 0) + changes;
         }
       }
+      if (reclassifySeedIds.length > 0) {
+        await reclassifyTaskHumanFree(reclassifySeedIds);
+      }
     }
     const deleted = await usersRepo().deleteUser(job.sourceUserId);
     next[DELETE_USER_PHASE] = (next[DELETE_USER_PHASE] ?? 0) + deleted;
@@ -306,7 +329,7 @@ async function finishJob(
     );
     storage.afterCommit(() => {
       invalidateTelemetryUserRole(job.sourceUserId);
-      invalidateTelemetryUserRole(job.targetUserId);
+      if (job.targetUserId) invalidateTelemetryUserRole(job.targetUserId);
       scheduleOrgDomainRecompute();
     });
     return next;
@@ -334,7 +357,7 @@ async function runJob(job: UserMergeJob, options: UserMergeRunnerOptions): Promi
     await finishJob(job, progress, []);
     return;
   }
-  if (!(await userExists(job.targetUserId))) {
+  if (job.targetUserId !== null && !(await userExists(job.targetUserId))) {
     throw new TerminalUserMergeError("Target user not found");
   }
 
@@ -374,12 +397,40 @@ async function runJob(job: UserMergeJob, options: UserMergeRunnerOptions): Promi
       const started = performance.now();
       const { changes, next } = await storage.transaction(async () => {
         const next = { ...progress };
-        const rewritten = await rewriteUserReferenceColumn(
-          reference,
-          job.sourceUserId,
-          job.targetUserId,
-          batchSize,
-        );
+        let rewritten: number;
+        if (
+          job.targetUserId === null &&
+          reference.tableName === "agent_tasks" &&
+          reference.columnName === "requestedByUserId"
+        ) {
+          const clearedTaskIds = await usersRepo().clearTaskRequestedByUserBatch(
+            job.sourceUserId,
+            batchSize,
+          );
+          rewritten = clearedTaskIds.length;
+          if (rewritten > 0) await reclassifyTaskHumanFree(clearedTaskIds);
+        } else if (
+          job.targetUserId === null &&
+          reference.tableName === "workflow_runs" &&
+          reference.columnName === "created_by"
+        ) {
+          const clearedRunIds = await usersRepo().clearWorkflowRunCreatedByBatch(
+            job.sourceUserId,
+            batchSize,
+          );
+          rewritten = clearedRunIds.length;
+          if (rewritten > 0) {
+            const affectedTaskIds = await usersRepo().listTaskIdsByWorkflowRunIds(clearedRunIds);
+            if (affectedTaskIds.length > 0) await reclassifyTaskHumanFree(affectedTaskIds);
+          }
+        } else {
+          rewritten = await rewriteUserReferenceColumn(
+            reference,
+            job.sourceUserId,
+            job.targetUserId,
+            batchSize,
+          );
+        }
         if (rewritten > 0) next[phase] = (next[phase] ?? 0) + rewritten;
         await saveProgress(job.id, phase, next);
         return { changes: rewritten, next };

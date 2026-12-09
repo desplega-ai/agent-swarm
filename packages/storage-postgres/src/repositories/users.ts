@@ -27,26 +27,30 @@ export class PostgresUsersRepository extends BaseUsersRepository {
   // ---- users ----
 
   listUsers(): Promise<UserRow[]> {
-    return this.db.query<UserRow>(sql`SELECT * FROM users ORDER BY name, "_rowid"`);
+    return this.db.query<UserRow>(
+      sql`SELECT * FROM users WHERE "deletingAt" IS NULL ORDER BY name, "_rowid"`,
+    );
   }
 
   // lower() folds ASCII letters only under the C ctype, as SQLite's LOWER.
   findUserByPrimaryEmail(email: string): Promise<UserRow | null> {
     return this.db.get<UserRow>(sql`
-      SELECT * FROM users WHERE lower(email) = lower(${email}) AND "mergedIntoUserId" IS NULL
+      SELECT * FROM users
+      WHERE lower(email) = lower(${email}) AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
       ORDER BY "_rowid" LIMIT 1`);
   }
 
   listUsersWithEmailAliases(): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]'::jsonb AND "mergedIntoUserId" IS NULL
+      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]'::jsonb AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
       ORDER BY "_rowid"`);
   }
 
   listUsersByName(name: string): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
-      SELECT * FROM users WHERE lower(name) = lower(${name}) AND "mergedIntoUserId" IS NULL
+      SELECT * FROM users
+      WHERE lower(name) = lower(${name}) AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
       ORDER BY "_rowid"`);
   }
 
@@ -54,7 +58,7 @@ export class PostgresUsersRepository extends BaseUsersRepository {
     // SQLite's LIKE has no escape character: `%` and `_` in the prefix stay wildcards.
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE ${likeAsciiCi(sql`name`, sql`(CAST(${prefix} AS text) || '%')`)} AND "mergedIntoUserId" IS NULL
+      WHERE ${likeAsciiCi(sql`name`, sql`(CAST(${prefix} AS text) || '%')`)} AND "mergedIntoUserId" IS NULL AND "deletingAt" IS NULL
       ORDER BY "_rowid"`);
   }
 
@@ -146,10 +150,17 @@ export class PostgresUsersRepository extends BaseUsersRepository {
       ORDER BY "createdAt", "_rowid" LIMIT 1`);
   }
 
-  findFailedMergeJob(sourceUserId: string, targetUserId: string): Promise<UserMergeJobRow | null> {
+  findFailedMergeJob(
+    sourceUserId: string,
+    targetUserId: string | null,
+  ): Promise<UserMergeJobRow | null> {
+    const targetFilter =
+      targetUserId === null
+        ? sql`"targetUserId" IS NULL`
+        : sql`"targetUserId" = ${targetUserId}`;
     return this.db.get<UserMergeJobRow>(sql`
       SELECT * FROM user_merge_jobs
-      WHERE status = 'failed' AND "sourceUserId" = ${sourceUserId} AND "targetUserId" = ${targetUserId}
+      WHERE status = 'failed' AND "sourceUserId" = ${sourceUserId} AND ${targetFilter}
       ORDER BY "createdAt" DESC, "_rowid" LIMIT 1`);
   }
 

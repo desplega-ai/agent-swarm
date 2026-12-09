@@ -22,6 +22,7 @@ export type UserRow = {
   dailyBudgetUsd: number | null;
   status: string;
   mergedIntoUserId: string | null;
+  deletingAt: string | null;
   avatar: string | null;
   createdAt: string;
   lastUpdatedAt: string;
@@ -37,7 +38,7 @@ export type NewUser = {
   notes: string | null;
   /** JSON array text. */
   emailAliases: string;
-  preferredChannel: string;
+  preferredChannel: string | null;
   timezone: string | null;
   /** JSON object text. */
   metadata: string | null;
@@ -55,7 +56,7 @@ export type UserColumnUpdate = {
   role?: string;
   notes?: string;
   emailAliases?: string;
-  preferredChannel?: string;
+  preferredChannel?: string | null;
   timezone?: string;
   metadata?: string | null;
   dailyBudgetUsd?: number | null;
@@ -97,7 +98,7 @@ export type NewUserToken = {
 export type UserMergeJobRow = {
   id: string;
   sourceUserId: string;
-  targetUserId: string;
+  targetUserId: string | null;
   status: "pending" | "running" | "done" | "failed";
   phase: string | null;
   progress: string;
@@ -185,6 +186,12 @@ export interface UsersRepository {
   activateInvitedUser(id: string, now: string): Promise<number>;
   /** Marks `sourceId` as merged into `targetId`. */
   markUserMergedInto(sourceId: string, targetId: string, now: string): Promise<void>;
+  /**
+   * Marks `userId` as deleting: sets `deletingAt`, suspends the row, and clears
+   * `email` and `emailAliases` so the user disappears from active lists/lookups
+   * and cannot authenticate while the background delete job drains.
+   */
+  markUserDeleting(userId: string, now: string): Promise<void>;
   /** Deletes the user row. Returns the changed row count. */
   deleteUser(id: string): Promise<number>;
   /**
@@ -286,7 +293,7 @@ export interface UsersRepository {
   insertMergeJob(job: {
     id: string;
     sourceUserId: string;
-    targetUserId: string;
+    targetUserId: string | null;
     createdAt: string;
     createdBy: string | null;
   }): Promise<UserMergeJobRow | null>;
@@ -298,8 +305,11 @@ export interface UsersRepository {
   }): Promise<UserMergeJobRow[]>;
   /** The oldest pending or running job naming the user (ties: first inserted). */
   findActiveMergeJob(userId: string): Promise<UserMergeJobRow | null>;
-  /** The newest failed job of the pair (ties: first inserted). */
-  findFailedMergeJob(sourceUserId: string, targetUserId: string): Promise<UserMergeJobRow | null>;
+  /** The newest failed job of the pair (ties: first inserted). Pass null targetUserId for delete jobs. */
+  findFailedMergeJob(
+    sourceUserId: string,
+    targetUserId: string | null,
+  ): Promise<UserMergeJobRow | null>;
   /** Puts a failed job back to pending with a fresh attempt budget. */
   requeueFailedMergeJob(id: string): Promise<UserMergeJobRow | null>;
   /**
@@ -369,6 +379,18 @@ export interface UsersRepository {
     replacementUserId: string | null,
     limit?: number,
   ): Promise<number>;
+  /**
+   * Clear `agent_tasks.requestedByUserId` to NULL for up to `limit` rows of
+   * `userId` and return the affected task ids for human-free reclassification.
+   */
+  clearTaskRequestedByUserBatch(userId: string, limit: number): Promise<string[]>;
+  /**
+   * Clear `workflow_runs.created_by` to NULL for up to `limit` rows of
+   * `userId` and return the affected run ids for human-free reclassification.
+   */
+  clearWorkflowRunCreatedByBatch(userId: string, limit: number): Promise<string[]>;
+  /** Task ids attached to any of `runIds`, ordered by id. */
+  listTaskIdsByWorkflowRunIds(runIds: readonly string[]): Promise<string[]>;
   /** Ids of the workflow runs whose context names `userId` as the requester, ordered by id. */
   listWorkflowRunIdsRequestedBy(userId: string, limit?: number): Promise<string[]>;
   /** Sealed replay copies of the given runs whose context names `userId` (no order). */
@@ -467,6 +489,17 @@ export abstract class BaseUsersRepository implements UsersRepository {
       WHERE id = ${sourceId}`);
   }
 
+  async markUserDeleting(userId: string, now: string): Promise<void> {
+    await this.db.run(sql`
+      UPDATE users
+      SET "deletingAt" = ${now},
+          status = 'suspended',
+          email = NULL,
+          "emailAliases" = ${jsonText("[]")},
+          "lastUpdatedAt" = ${now}
+      WHERE id = ${userId}`);
+  }
+
   async deleteUser(id: string): Promise<number> {
     return (await this.db.run(sql`DELETE FROM users WHERE id = ${id}`)).changes;
   }
@@ -496,7 +529,9 @@ export abstract class BaseUsersRepository implements UsersRepository {
   }
 
   countUsersByStatus(status: string): Promise<number> {
-    return this.count(sql`SELECT COUNT(*) AS n FROM users WHERE status = ${status}`);
+    return this.count(
+      sql`SELECT COUNT(*) AS n FROM users WHERE status = ${status} AND "deletingAt" IS NULL`,
+    );
   }
 
   countActiveGrantAllUsers(): Promise<number> {
@@ -686,7 +721,7 @@ export abstract class BaseUsersRepository implements UsersRepository {
   insertMergeJob(j: {
     id: string;
     sourceUserId: string;
-    targetUserId: string;
+    targetUserId: string | null;
     createdAt: string;
     createdBy: string | null;
   }): Promise<UserMergeJobRow | null> {
@@ -711,7 +746,7 @@ export abstract class BaseUsersRepository implements UsersRepository {
   /** Insertion-order tiebreak differs per engine (SQLite `rowid`). */
   abstract findFailedMergeJob(
     sourceUserId: string,
-    targetUserId: string,
+    targetUserId: string | null,
   ): Promise<UserMergeJobRow | null>;
 
   requeueFailedMergeJob(id: string): Promise<UserMergeJobRow | null> {
@@ -840,7 +875,7 @@ export abstract class BaseUsersRepository implements UsersRepository {
 
   async listUserEmails(): Promise<string[]> {
     const rows = await this.db.query<{ email: string }>(
-      sql`SELECT email FROM users WHERE email IS NOT NULL ORDER BY email`,
+      sql`SELECT email FROM users WHERE email IS NOT NULL AND "deletingAt" IS NULL ORDER BY email`,
     );
     return rows.map((row) => row.email);
   }
@@ -854,6 +889,35 @@ export abstract class BaseUsersRepository implements UsersRepository {
     replacementUserId: string | null,
     limit?: number,
   ): Promise<number>;
+
+  async clearTaskRequestedByUserBatch(userId: string, limit: number): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>(sql`
+      UPDATE agent_tasks SET "requestedByUserId" = NULL
+      WHERE id IN (SELECT id FROM agent_tasks WHERE "requestedByUserId" = ${userId} LIMIT ${limit})
+      RETURNING id`);
+    return rows.map((row) => row.id);
+  }
+
+  async clearWorkflowRunCreatedByBatch(userId: string, limit: number): Promise<string[]> {
+    const rows = await this.db.query<{ id: string }>(sql`
+      UPDATE workflow_runs SET created_by = NULL
+      WHERE id IN (SELECT id FROM workflow_runs WHERE created_by = ${userId} LIMIT ${limit})
+      RETURNING id`);
+    return rows.map((row) => row.id);
+  }
+
+  async listTaskIdsByWorkflowRunIds(runIds: readonly string[]): Promise<string[]> {
+    if (runIds.length === 0) return [];
+    const ids: string[] = [];
+    for (let i = 0; i < runIds.length; i += 500) {
+      const chunk = runIds.slice(i, i + 500);
+      const rows = await this.db.query<{ id: string }>(sql`
+        SELECT id FROM agent_tasks WHERE "workflowRunId" IN (${sqlList(chunk)}) ORDER BY id`);
+      for (const row of rows) ids.push(row.id);
+    }
+    return ids;
+  }
+
   abstract listWorkflowRunIdsRequestedBy(userId: string, limit?: number): Promise<string[]>;
   abstract listSealedWorkflowContextsRequestedBy(
     runIds: string[],

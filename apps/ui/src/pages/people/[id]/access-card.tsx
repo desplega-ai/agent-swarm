@@ -17,7 +17,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
-import { SettingsRow } from "@/components/ui/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useCurrentUser } from "@/contexts/current-user-context";
@@ -43,6 +42,7 @@ function ErrorCallout({ children }: { children: string }) {
 }
 
 const MAIN_ROLE_ID = "main-role";
+const MAIN_ROLE_HELP_ID = "main-role-help";
 const extraRoleId = (role: RbacRole) => `extra-role-${role.id}`;
 
 function ExtraRole({
@@ -64,13 +64,17 @@ function ExtraRole({
 }) {
   const id = extraRoleId(role);
   return (
-    <div className="flex items-start justify-between gap-4 p-3">
-      <div className="min-w-0 space-y-1">
-        <Label htmlFor={id}>{role.name}</Label>
-        <p id={`${id}-help`} className="text-xs text-muted-foreground">
-          {role.description}
-          {note ? <span className="block font-medium">{note}</span> : null}
-        </p>
+    <div className="flex items-center justify-between gap-3 px-3 py-2">
+      <div className="min-w-0 space-y-0.5">
+        <Label htmlFor={id} className="text-xs font-medium leading-tight">
+          {role.name}
+        </Label>
+        {(role.description || note) && (
+          <p id={`${id}-help`} className="text-xs text-muted-foreground leading-snug">
+            {role.description}
+            {note ? <span className="block font-medium text-foreground">{note}</span> : null}
+          </p>
+        )}
       </div>
       <Switch
         id={id}
@@ -80,8 +84,8 @@ function ExtraRole({
         onCheckedChange={(on) => {
           if (!busy) onCheckedChange(on);
         }}
-        aria-describedby={`${id}-help`}
-        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        aria-describedby={role.description || note ? `${id}-help` : undefined}
+        className="shrink-0 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
       />
     </div>
   );
@@ -156,10 +160,16 @@ export function AccessCard({ user }: { user: User }) {
   const refusedMain = save.variables !== undefined && "main" in save.variables.change;
   const confirmsRevoke = toConfirm !== null && isOperatorGranted(toConfirm.role);
 
+  const mainRoleHelper =
+    mains.length > 1
+      ? `Holds ${mains.map((role) => role.name).join(" and ")}. Pick one.`
+      : main?.description;
+  const extraRoles = roles.filter((role) => !role.primary);
+
   return (
-    <Card>
-      <CardContent className="space-y-5 p-5">
-        <div className="space-y-1">
+    <Card className="py-0 gap-0">
+      <CardContent className="p-4 space-y-3">
+        <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-sm font-semibold tracking-tight">Access</h2>
           <p className="text-xs text-muted-foreground">
             {unidentified
@@ -172,20 +182,25 @@ export function AccessCard({ user }: { user: User }) {
           </p>
         </div>
         {!stored.isFetchedAfterMount || !catalog.isFetchedAfterMount ? (
-          <Skeleton className="h-80" />
+          <Skeleton className="h-44" />
         ) : !stored.data || !catalog.data ? (
           <ErrorCallout>{`Failed to load roles: ${loadError?.message ?? "no data"}`}</ErrorCallout>
         ) : (
-          <>
-            <SettingsRow
-              label="Main role"
-              htmlFor={MAIN_ROLE_ID}
-              helper={
-                mains.length > 1
-                  ? `Holds ${mains.map((role) => role.name).join(" and ")}. Pick one.`
-                  : main?.description
-              }
-            >
+          <div className="space-y-3">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 space-y-0.5">
+                <Label
+                  htmlFor={MAIN_ROLE_ID}
+                  className="text-meta font-medium uppercase tracking-wide text-muted-foreground"
+                >
+                  Main role
+                </Label>
+                {mainRoleHelper ? (
+                  <p id={MAIN_ROLE_HELP_ID} className="text-xs text-muted-foreground leading-snug">
+                    {mainRoleHelper}
+                  </p>
+                ) : null}
+              </div>
               <RoleSelect
                 id={MAIN_ROLE_ID}
                 value={main?.name}
@@ -193,17 +208,19 @@ export function AccessCard({ user }: { user: User }) {
                 placeholder="Pick a role"
                 disabled={!canEdit}
                 busy={save.isPending}
+                describedBy={mainRoleHelper ? MAIN_ROLE_HELP_ID : undefined}
                 onValueChange={(name) => request(name, { main: name })}
-                className="sm:max-w-80"
+                className="sm:w-52 shrink-0 data-[size=default]:h-8"
               />
-            </SettingsRow>
+            </div>
             {refused && refusedMain ? <ErrorCallout>{refused}</ErrorCallout> : null}
-            <fieldset className="min-w-0">
-              <legend className="mb-2 text-sm leading-none font-medium">Extra roles</legend>
-              <div className="divide-y rounded-md border">
-                {roles
-                  .filter((role) => !role.primary)
-                  .map((role) => {
+            {extraRoles.length > 0 ? (
+              <fieldset className="min-w-0 space-y-1.5">
+                <legend className="text-meta font-medium uppercase tracking-wide text-muted-foreground">
+                  Extra roles
+                </legend>
+                <div className="divide-y divide-border-subtle rounded-md border border-border bg-surface">
+                  {extraRoles.map((role) => {
                     const operatorOnly =
                       isOperatorGranted(role) &&
                       !operatorTab &&
@@ -220,10 +237,11 @@ export function AccessCard({ user }: { user: User }) {
                       />
                     );
                   })}
-              </div>
-            </fieldset>
+                </div>
+              </fieldset>
+            ) : null}
             {refused && !refusedMain ? <ErrorCallout>{refused}</ErrorCallout> : null}
-          </>
+          </div>
         )}
       </CardContent>
 

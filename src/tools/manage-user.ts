@@ -39,7 +39,7 @@ const userOutputShape = z.looseObject({
   ...UserTitleFields,
   notes: z.string().optional(),
   emailAliases: z.array(z.string()).optional(),
-  preferredChannel: z.string().optional(),
+  preferredChannel: z.string().nullable().optional(),
   timezone: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   dailyBudgetUsd: z.number().nullable().optional(),
@@ -80,7 +80,11 @@ const InputSchema = z.object({
       "List of platform identities to link. On create: every entry is linked. On update: the list is treated as the desired set — entries not currently linked are added (identity_added), entries currently linked but missing are removed (identity_removed).",
     ),
   emailAliases: z.array(z.string()).optional().describe("Additional email addresses"),
-  preferredChannel: z.string().optional().describe("Preferred contact channel"),
+  preferredChannel: z
+    .string()
+    .nullable()
+    .optional()
+    .describe("Preferred contact channel (null clears it)"),
   timezone: z.string().optional().describe("Timezone (e.g., America/New_York)"),
   dailyBudgetUsd: z
     .number()

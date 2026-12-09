@@ -1,5 +1,5 @@
 import type { ColDef } from "ag-grid-community";
-import { GitMerge, Inbox, Search, Send, UserPlus, Users } from "lucide-react";
+import { GitMerge, Inbox, Search, Send, Trash2, UserPlus, Users } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useInvitesSupport } from "@/api/hooks/use-invites-support";
@@ -20,12 +20,15 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCurrentUser } from "@/contexts/current-user-context";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useRolesGate } from "@/hooks/use-roles-gate";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { formatRelative } from "@/lib/relative-time";
-import { useIsAdmin } from "@/lib/use-can";
+import { useGrantsState, useIsAdmin } from "@/lib/use-can";
 import { userTitle } from "@/lib/user-title";
+import { DeletePersonDialog } from "./delete-person-dialog";
 import { IdentityBadgeList } from "./identity-badges";
 import { InviteDialog } from "./invite-dialog";
 import { MergeModal } from "./merge-modal";
@@ -83,6 +86,9 @@ function PeopleTable({
   users,
   isLoading,
   showRoles,
+  canDelete,
+  selfUserId,
+  onDelete,
   onRowClick,
   columns,
 }: {
@@ -90,6 +96,9 @@ function PeopleTable({
   isLoading: boolean;
   /** The API sends each person's RBAC role names. */
   showRoles: boolean;
+  canDelete: boolean;
+  selfUserId: string | null;
+  onDelete: (user: User) => void;
   onRowClick: (id: string) => void;
   columns: DataGridColumnsState;
 }) {
@@ -202,8 +211,54 @@ function PeopleTable({
           </Tooltip>
         ),
       },
+      ...(canDelete
+        ? [
+            {
+              colId: "actions",
+              headerName: "",
+              width: 56,
+              minWidth: 56,
+              maxWidth: 56,
+              sortable: false,
+              resizable: false,
+              suppressHeaderMenuButton: true,
+              cellRenderer: (params: { data: User | undefined }) => {
+                const target = params.data;
+                if (!target) return null;
+                const isSelf = selfUserId !== null && target.id === selfUserId;
+                return (
+                  <div
+                    className="flex h-full items-center justify-end"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="size-7 text-muted-foreground hover:text-status-error hover:bg-status-error/10"
+                            disabled={isSelf}
+                            aria-label={`Delete ${target.name}`}
+                            onClick={() => onDelete(target)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        {isSelf ? "You cannot delete your own account" : `Delete ${target.name}`}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                );
+              },
+            } satisfies ColDef<User>,
+          ]
+        : []),
     ],
-    [showRoles],
+    [showRoles, canDelete, selfUserId, onDelete],
   );
 
   // The grid clips every column but the first two at phone width; rows keep
@@ -247,6 +302,13 @@ function PeopleTable({
       emptyMessage="No users yet — invite the first one with the New user button."
       paginationQueryKey="people"
       onRowClicked={(e) => {
+        const target = e.event?.target;
+        if (
+          isRowNavigationSuppressed(target) ||
+          (target instanceof Element && target.closest('[col-id="actions"]') != null)
+        ) {
+          return;
+        }
         if (e.data) onRowClick(e.data.id);
       }}
     />
@@ -275,18 +337,25 @@ export default function PeoplePage() {
   const query = readStringParam(searchParams, "q");
   const deferredQuery = useDeferredValue(query);
 
+  const activeUsers = useMemo(() => users?.filter((u) => !u.deletingAt), [users]);
+
   const filteredUsers = useMemo(() => {
-    if (!users) return undefined;
+    if (!activeUsers) return undefined;
     const q = deferredQuery.trim();
-    if (!q) return users;
-    return users.filter((u) => tokenMatch(buildHaystack(u), q));
-  }, [users, deferredQuery]);
+    if (!q) return activeUsers;
+    return activeUsers.filter((u) => tokenMatch(buildHaystack(u), q));
+  }, [activeUsers, deferredQuery]);
 
   const [newUserOpen, setNewUserOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   // Invites assign a role: admins only, on an API that serves them.
   const isAdmin = useIsAdmin();
+  const { operatorTab } = useGrantsState();
+  const { userId: ownId } = useCurrentUser();
+  const canDelete = isAdmin && (operatorTab || ownId !== null);
+  const selfUserId = operatorTab ? null : ownId;
   const invitesSupported = useInvitesSupport();
   const canInvite = isAdmin && invitesSupported;
 
@@ -328,7 +397,7 @@ export default function PeoplePage() {
               />
               {query && (
                 <div className="absolute right-2 top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground">
-                  {filteredUsers?.length ?? 0} / {users?.length ?? 0}
+                  {filteredUsers?.length ?? 0} / {activeUsers?.length ?? 0}
                 </div>
               )}
             </div>
@@ -337,7 +406,7 @@ export default function PeoplePage() {
           <TabsList className="shrink-0 max-md:min-w-0 max-md:flex-1 md:ml-auto">
             <TabsTrigger value="people" className="max-md:flex-1">
               <Users className="mr-1.5 h-3.5 w-3.5 max-md:hidden" />
-              People ({users?.length ?? 0})
+              People ({activeUsers?.length ?? 0})
             </TabsTrigger>
             <TabsTrigger value="unmapped" className="max-md:flex-1">
               <Inbox className="mr-1.5 h-3.5 w-3.5 max-md:hidden" />
@@ -401,6 +470,9 @@ export default function PeoplePage() {
             users={filteredUsers}
             isLoading={isLoading}
             showRoles={showRoles}
+            canDelete={canDelete}
+            selfUserId={selfUserId}
+            onDelete={setDeleteTarget}
             columns={gridColumns}
             onRowClick={(id) => navigate(`/people/${id}`)}
           />
@@ -414,6 +486,13 @@ export default function PeoplePage() {
       <NewUserDialog open={newUserOpen} onOpenChange={setNewUserOpen} />
       {canInvite ? <InviteDialog open={inviteOpen} onOpenChange={setInviteOpen} /> : null}
       <MergeModal open={mergeOpen} onOpenChange={setMergeOpen} />
+      <DeletePersonDialog
+        user={deleteTarget}
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+      />
     </div>
   );
 }

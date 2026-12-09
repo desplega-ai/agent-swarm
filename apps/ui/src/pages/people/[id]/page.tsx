@@ -1,4 +1,4 @@
-import { ArrowLeft, Plus, UserRound, X } from "lucide-react";
+import { ArrowLeft, Minus, Plus, Trash2, UserRound, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
+  DangerZone,
   DetailPageBody,
   DetailPageRail,
   QuickStat,
@@ -31,24 +32,39 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCurrentUser } from "@/contexts/current-user-context";
 import { useRolesGate } from "@/hooks/use-roles-gate";
 import { formatRelative } from "@/lib/relative-time";
+import { useGrantsState, useIsAdmin } from "@/lib/use-can";
 import { titleEdit, titleWriteKey, userTitle } from "@/lib/user-title";
 import { formatSmartTime } from "@/lib/utils";
+import { DeletePersonDialog } from "../delete-person-dialog";
 import { IdentitiesTable } from "../identities-table";
 import { getIntegrationLabel, IntegrationIcon } from "../integration-icons";
-import { BudgetBadge, UserStatusPill } from "../user-status";
+import { UserStatusPill } from "../user-status";
 import { AccessCard } from "./access-card";
 import { EventsTable } from "./events-table";
 import { TokensTable } from "./tokens-table";
 
 const STATUS_OPTIONS: Array<User["status"]> = ["invited", "active", "suspended"];
+
+/** Sentinel value for Radix Select when preferredChannel is unset (`null`). */
+const PREFERRED_CHANNEL_NONE = "__none__";
+
 const CHANNEL_OPTIONS = [
   { value: "slack", label: "Slack" },
+  { value: "telegram", label: "Telegram" },
+  { value: "discord", label: "Discord" },
+  { value: "teams", label: "Microsoft Teams" },
+  { value: "rocketchat", label: "Rocket.Chat" },
+  { value: "kapso", label: "WhatsApp" },
   { value: "email", label: "Email" },
+  { value: "agentmail", label: "AgentMail" },
   { value: "linear", label: "Linear" },
   { value: "github", label: "GitHub" },
-  { value: "agentmail", label: "AgentMail" },
+  { value: "gitlab", label: "GitLab" },
+  { value: "bitbucket", label: "Bitbucket" },
+  { value: "jira", label: "Jira" },
 ];
 
 const TZ_DATALIST = [
@@ -98,7 +114,7 @@ interface ProfileDraft {
   status: User["status"];
   dailyBudgetUsdRaw: string;
   dailyBudgetUnlimited: boolean;
-  preferredChannel: string;
+  preferredChannel: string | null;
   timezone: string;
   commsTone: string;
   commsLanguage: string;
@@ -116,7 +132,7 @@ function userToDraft(user: User): ProfileDraft {
     status: user.status,
     dailyBudgetUsdRaw: user.dailyBudgetUsd == null ? "" : user.dailyBudgetUsd.toString(),
     dailyBudgetUnlimited: user.dailyBudgetUsd == null,
-    preferredChannel: user.preferredChannel || "slack",
+    preferredChannel: user.preferredChannel ?? null,
     timezone: user.timezone ?? "",
     commsTone: comms.tone ?? "",
     commsLanguage: comms.language ?? "",
@@ -141,7 +157,7 @@ function draftDiff(
   if ((draft.notes.trim() || undefined) !== (user.notes ?? undefined)) {
     changes.notes = draft.notes.trim() === "" ? undefined : draft.notes.trim();
   }
-  // emailAliases — compare arrays case-sensitive after trim
+  // emailAliases: compare arrays case-sensitive after trim.
   const beforeAliases = (user.emailAliases ?? []).slice().sort();
   const afterAliases = draft.emailAliases
     .map((a) => a.trim())
@@ -162,8 +178,10 @@ function draftDiff(
     budget = parsed;
   }
   if ((user.dailyBudgetUsd ?? null) !== budget) changes.dailyBudgetUsd = budget;
-  if ((draft.preferredChannel || "slack") !== (user.preferredChannel || "slack")) {
-    changes.preferredChannel = draft.preferredChannel;
+  const beforeChannel = user.preferredChannel ?? null;
+  const afterChannel = draft.preferredChannel ?? null;
+  if (afterChannel !== beforeChannel) {
+    changes.preferredChannel = afterChannel;
   }
   if ((draft.timezone.trim() || undefined) !== (user.timezone ?? undefined)) {
     changes.timezone = draft.timezone.trim() === "" ? undefined : draft.timezone.trim();
@@ -195,8 +213,8 @@ function AvatarCard({ user }: { user: User }) {
     await updateUser.mutateAsync({ id: user.id, data: { avatar } });
   }
   return (
-    <Card>
-      <CardContent className="p-5 space-y-3">
+    <Card className="py-0 gap-0">
+      <CardContent className="p-4 space-y-2.5">
         <h2 className="text-sm font-semibold tracking-tight">Avatar</h2>
         <MediaIconField
           value={user.avatar}
@@ -227,6 +245,20 @@ function ProfileCard({ user }: { user: User }) {
     [user, draft, titleKey],
   );
   const hasChanges = Object.keys(changes).length > 0;
+
+  // Keep any non-standard stored channel selectable rather than blanking the Select.
+  const channelOptions = useMemo(() => {
+    if (
+      !draft.preferredChannel ||
+      CHANNEL_OPTIONS.some((option) => option.value === draft.preferredChannel)
+    ) {
+      return CHANNEL_OPTIONS;
+    }
+    return [
+      ...CHANNEL_OPTIONS,
+      { value: draft.preferredChannel, label: getIntegrationLabel(draft.preferredChannel) },
+    ];
+  }, [draft.preferredChannel]);
 
   async function save() {
     if (error) {
@@ -262,9 +294,9 @@ function ProfileCard({ user }: { user: User }) {
   }
 
   return (
-    <Card>
-      <CardContent className="p-5 space-y-5">
-        <div className="flex items-center justify-between">
+    <Card className="py-0 gap-0">
+      <CardContent className="p-4 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold tracking-tight">Profile</h2>
           {hasChanges && (
             <Badge
@@ -277,17 +309,16 @@ function ProfileCard({ user }: { user: User }) {
           )}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-4">
-          {/* LEFT COLUMN: identity, title, aliases. Notes moved to the
-              full-width row below so its textarea can actually breathe. */}
-          <div className="space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-5 gap-y-3">
+          {/* LEFT COLUMN: identity, title, email aliases. */}
+          <div className="space-y-2.5">
             <Field label="Name" htmlFor="f-name" required>
               <Input
                 id="f-name"
                 value={draft.name}
                 onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                 placeholder="Jane Smith"
-                className="h-9"
+                className="h-8"
               />
             </Field>
 
@@ -298,7 +329,7 @@ function ProfileCard({ user }: { user: User }) {
                 value={draft.email}
                 onChange={(e) => setDraft((d) => ({ ...d, email: e.target.value }))}
                 placeholder="jane@example.com"
-                className="h-9 font-mono"
+                className="h-8 font-mono"
               />
             </Field>
 
@@ -307,8 +338,8 @@ function ProfileCard({ user }: { user: User }) {
               htmlFor="f-title"
               helper={
                 titleKey === "title"
-                  ? "Shown to agents in task prompts. It grants nothing."
-                  : "Shown to agents in task prompts. An API before 2.16.5 can also match it against the roles that an approval lists."
+                  ? "Shown in task prompts. Grants nothing."
+                  : "Shown in task prompts. APIs before 2.16.5 also match it in approvals."
               }
             >
               <Input
@@ -316,19 +347,19 @@ function ProfileCard({ user }: { user: User }) {
                 value={draft.title}
                 onChange={(e) => setDraft((d) => ({ ...d, title: e.target.value }))}
                 placeholder="Head of support"
-                className="h-9"
+                className="h-8"
               />
             </Field>
 
             <Field label="Email aliases" htmlFor="f-alias">
-              <div className="space-y-2">
-                {draft.emailAliases.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
+              <div className="space-y-1.5">
+                {draft.emailAliases.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
                     {draft.emailAliases.map((alias) => (
                       <Badge
                         key={alias}
                         variant="outline"
-                        className="font-mono gap-1 normal-case text-[11px] py-0 h-6"
+                        className="font-mono gap-1 normal-case text-meta py-0 h-5"
                       >
                         <span>{alias}</span>
                         <button
@@ -342,10 +373,6 @@ function ProfileCard({ user }: { user: User }) {
                       </Badge>
                     ))}
                   </div>
-                ) : (
-                  <span className="text-xs italic text-muted-foreground/60">
-                    No aliases. Add an alternate email below.
-                  </span>
                 )}
                 <div className="flex items-center gap-1.5">
                   <Input
@@ -353,7 +380,7 @@ function ProfileCard({ user }: { user: User }) {
                     value={newAlias}
                     onChange={(e) => setNewAlias(e.target.value)}
                     placeholder="alias@example.com"
-                    className="h-9 text-sm max-w-xs"
+                    className="h-8 text-sm font-mono flex-1 min-w-0"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -364,6 +391,7 @@ function ProfileCard({ user }: { user: User }) {
                   <Button
                     size="sm"
                     variant="outline"
+                    className="h-8 shrink-0"
                     onClick={addAlias}
                     disabled={!newAlias.trim()}
                   >
@@ -375,14 +403,14 @@ function ProfileCard({ user }: { user: User }) {
             </Field>
           </div>
 
-          {/* RIGHT COLUMN — operational settings (status / budget / channel / tz). */}
-          <div className="space-y-4">
+          {/* RIGHT COLUMN: operational settings (status / budget / channel / tz). */}
+          <div className="space-y-2.5">
             <Field label="Status" htmlFor="f-status">
               <Select
                 value={draft.status}
                 onValueChange={(v) => setDraft((d) => ({ ...d, status: v as User["status"] }))}
               >
-                <SelectTrigger id="f-status" className="h-9 capitalize">
+                <SelectTrigger id="f-status" size="sm" className="w-full capitalize">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -398,9 +426,9 @@ function ProfileCard({ user }: { user: User }) {
             <Field
               label="Daily budget"
               htmlFor="f-budget"
-              helper="Soft cap, enforced at task claim time for this user's MCP-created tasks."
+              helper="Soft cap enforced at claim time for MCP tasks."
             >
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-3 min-h-8">
                 <div className="flex items-center gap-2">
                   <Switch
                     id="f-budget-unlimited"
@@ -424,7 +452,7 @@ function ProfileCard({ user }: { user: User }) {
                         setDraft((d) => ({ ...d, dailyBudgetUsdRaw: e.target.value }))
                       }
                       placeholder="5.00"
-                      className="h-9 w-24 text-sm font-mono"
+                      className="h-8 w-24 text-sm font-mono tabular-nums"
                     />
                     <span className="text-muted-foreground text-xs">/day</span>
                   </div>
@@ -434,17 +462,31 @@ function ProfileCard({ user }: { user: User }) {
 
             <Field label="Preferred channel" htmlFor="f-channel">
               <Select
-                value={draft.preferredChannel}
-                onValueChange={(v) => setDraft((d) => ({ ...d, preferredChannel: v }))}
+                value={draft.preferredChannel ?? PREFERRED_CHANNEL_NONE}
+                onValueChange={(v) =>
+                  setDraft((d) => ({
+                    ...d,
+                    preferredChannel: v === PREFERRED_CHANNEL_NONE ? null : v,
+                  }))
+                }
               >
-                <SelectTrigger id="f-channel" className="h-9">
+                <SelectTrigger id="f-channel" size="sm" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {CHANNEL_OPTIONS.map((c) => (
+                  <SelectItem value={PREFERRED_CHANNEL_NONE}>
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <Minus className="h-3.5 w-3.5 shrink-0" />
+                      <span>Not set (UI only)</span>
+                    </div>
+                  </SelectItem>
+                  {channelOptions.map((c) => (
                     <SelectItem key={c.value} value={c.value}>
                       <div className="flex items-center gap-2">
-                        <IntegrationIcon kind={c.value} className="h-4 w-4 text-foreground/70" />
+                        <IntegrationIcon
+                          kind={c.value}
+                          className="h-3.5 w-3.5 text-muted-foreground"
+                        />
                         <span>{c.label}</span>
                       </div>
                     </SelectItem>
@@ -453,17 +495,13 @@ function ProfileCard({ user }: { user: User }) {
               </Select>
             </Field>
 
-            <Field
-              label="Timezone"
-              htmlFor="f-tz"
-              helper="IANA tz string (e.g. America/New_York). Free-form."
-            >
+            <Field label="Timezone" htmlFor="f-tz">
               <Input
                 id="f-tz"
                 value={draft.timezone}
                 onChange={(e) => setDraft((d) => ({ ...d, timezone: e.target.value }))}
                 placeholder="America/New_York"
-                className="h-9 font-mono"
+                className="h-8 font-mono"
                 list="people-tz-list"
               />
               <datalist id="people-tz-list">
@@ -475,43 +513,35 @@ function ProfileCard({ user }: { user: User }) {
           </div>
         </div>
 
-        {/* Full-width Notes row — pulled out of the left column so the
-            textarea is wide enough to be useful. Min height covers ~5 lines;
-            the textarea grows on user-resize and content overflow. */}
-        <Field
-          label="Notes"
-          htmlFor="f-notes"
-          helper="Free-form operator notes. Not shown to the user."
-        >
+        {/* Full-width Notes row: compact default height, still user-resizable. */}
+        <Field label="Notes" htmlFor="f-notes" helper="Operator notes only. Not shown to the user.">
           <Textarea
             id="f-notes"
             value={draft.notes}
             onChange={(e) => setDraft((d) => ({ ...d, notes: e.target.value }))}
             placeholder="On parental leave through June. Reach out via Slack DM, not email."
-            className="min-h-[120px] text-sm resize-y"
+            className="min-h-[76px] text-sm resize-y"
           />
         </Field>
 
-        {/* Communication preferences: free-form strings persisted under
-            `metadata.comms`. Agents read them via the Requester Profile,
-            alongside Notes. */}
-        <div className="space-y-3 pt-4 border-t border-border/40">
-          <div className="space-y-1">
-            <h3 className="text-xs uppercase tracking-wide text-muted-foreground">
+        {/* Communication preferences: free-form strings persisted under `metadata.comms`. */}
+        <div className="space-y-2 pt-3 border-t border-border-subtle">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-meta font-medium uppercase tracking-wide text-muted-foreground">
               Communication preferences
             </h3>
-            <p className="text-[11px] text-muted-foreground/80">
-              Read by agents to adapt replies to this person (tone, language, verbosity).
-            </p>
+            <span className="text-meta text-muted-foreground">
+              Guides agent replies (tone, language, verbosity).
+            </span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-x-6 gap-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Field label="Tone" htmlFor="f-comms-tone">
               <Input
                 id="f-comms-tone"
                 value={draft.commsTone}
                 onChange={(e) => setDraft((d) => ({ ...d, commsTone: e.target.value }))}
                 placeholder="casual"
-                className="h-9"
+                className="h-8"
               />
             </Field>
 
@@ -521,7 +551,7 @@ function ProfileCard({ user }: { user: User }) {
                 value={draft.commsLanguage}
                 onChange={(e) => setDraft((d) => ({ ...d, commsLanguage: e.target.value }))}
                 placeholder="Ukrainian"
-                className="h-9"
+                className="h-8"
               />
             </Field>
 
@@ -531,13 +561,13 @@ function ProfileCard({ user }: { user: User }) {
                 value={draft.commsVerbosity}
                 onChange={(e) => setDraft((d) => ({ ...d, commsVerbosity: e.target.value }))}
                 placeholder="terse"
-                className="h-9"
+                className="h-8"
               />
             </Field>
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/40">
+        <div className="flex items-center justify-end gap-2 pt-3 border-t border-border-subtle">
           {error && <span className="text-xs text-status-error-strong mr-auto">{error}</span>}
           <Button variant="outline" size="sm" onClick={reset} disabled={!hasChanges}>
             Discard
@@ -569,13 +599,16 @@ function Field({
   children: React.ReactNode;
 }) {
   return (
-    <div className="space-y-1.5">
-      <Label htmlFor={htmlFor} className="text-xs uppercase tracking-wide text-muted-foreground">
+    <div className="space-y-1">
+      <Label
+        htmlFor={htmlFor}
+        className="text-meta font-medium uppercase tracking-wide text-muted-foreground"
+      >
         {label}
         {required && <span className="text-status-error-strong">*</span>}
       </Label>
       {children}
-      {helper && <p className="text-[11px] text-muted-foreground/80">{helper}</p>}
+      {helper && <p className="text-meta text-muted-foreground">{helper}</p>}
     </div>
   );
 }
@@ -587,6 +620,10 @@ export default function PersonDetailPage() {
   const navigate = useNavigate();
   const { data: user, isLoading, error } = useUser(id);
   const roles = useRolesGate();
+  const isAdmin = useIsAdmin();
+  const { operatorTab } = useGrantsState();
+  const { userId: ownId } = useCurrentUser();
+  const [deleteOpen, setDeleteOpen] = useState(false);
 
   // Tabs are URL-driven (`?tab=profile|identities|events`) so deep-linking,
   // refresh, and shared screenshots all land on the right tab. Mirrors the
@@ -635,6 +672,9 @@ export default function PersonDetailPage() {
   }
 
   const title = userTitle(user);
+  const isSelfToken = !operatorTab && user.id === ownId;
+  const canDelete = isAdmin && (operatorTab || ownId !== null);
+
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-3 overflow-hidden">
       <div className="shrink-0">
@@ -671,15 +711,15 @@ export default function PersonDetailPage() {
           <TabsTrigger value="events">Events</TabsTrigger>
         </TabsList>
 
-        <TabsContent value="profile" className="mt-4 overflow-y-auto">
+        <TabsContent value="profile" className="mt-3 overflow-y-auto">
           <DetailPageBody
             main={
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {roles.supported ? (
                   <AccessCard key={user.id} user={user} />
                 ) : roles.pending ? (
                   // Reserve the card's place, so it does not push the profile down.
-                  <Skeleton className="h-96 rounded-xl" />
+                  <Skeleton className="h-48 rounded-xl" />
                 ) : null}
                 <ProfileCard user={user} />
                 <AvatarCard user={user} />
@@ -688,35 +728,18 @@ export default function PersonDetailPage() {
             rail={
               <DetailPageRail>
                 <QuickStats>
-                  <QuickStat label="Status" value={<UserStatusPill status={user.status} />} />
                   <QuickStat
-                    label="Daily budget"
-                    value={<BudgetBadge value={user.dailyBudgetUsd} />}
+                    label="Identities"
+                    value={<span className="font-mono tabular-nums">{identitiesCount}</span>}
                   />
                   <QuickStat
-                    label="Preferred channel"
-                    value={
-                      <div className="flex items-center gap-1.5">
-                        <IntegrationIcon
-                          kind={user.preferredChannel || "slack"}
-                          className="h-3.5 w-3.5 text-foreground/70"
-                        />
-                        <span>{getIntegrationLabel(user.preferredChannel || "slack")}</span>
-                      </div>
-                    }
+                    label="Aliases"
+                    value={<span className="font-mono tabular-nums">{aliasesCount}</span>}
                   />
                   <QuickStat
-                    label="Timezone"
-                    value={
-                      user.timezone ? (
-                        <span className="font-mono text-xs">{user.timezone}</span>
-                      ) : (
-                        <span className="text-muted-foreground/60">—</span>
-                      )
-                    }
+                    label="Tokens"
+                    value={<span className="font-mono tabular-nums">{tokensCount}</span>}
                   />
-                  <QuickStat label="Identities" value={identitiesCount.toString()} />
-                  <QuickStat label="Aliases" value={aliasesCount.toString()} />
                   <QuickStat
                     label="Joined"
                     value={
@@ -744,31 +767,59 @@ export default function PersonDetailPage() {
                     }
                   />
                 </QuickStats>
+
+                {canDelete ? (
+                  <DangerZone>
+                    <Button
+                      type="button"
+                      variant="destructive-outline"
+                      size="sm"
+                      className="w-full"
+                      disabled={isSelfToken}
+                      onClick={() => setDeleteOpen(true)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete person
+                    </Button>
+                    {isSelfToken ? (
+                      <p className="text-meta text-muted-foreground">
+                        You cannot delete your own account.
+                      </p>
+                    ) : null}
+                  </DangerZone>
+                ) : null}
               </DetailPageRail>
             }
           />
         </TabsContent>
 
-        <TabsContent value="identities" className="mt-4 overflow-y-auto">
-          <Card>
+        <TabsContent value="identities" className="mt-3 overflow-y-auto">
+          <Card className="py-0 gap-0">
             <CardContent className="p-4">
               <IdentitiesTable user={user} />
             </CardContent>
           </Card>
         </TabsContent>
 
-        <TabsContent value="tokens" className="mt-4 overflow-y-auto">
+        <TabsContent value="tokens" className="mt-3 overflow-y-auto">
           <TokensTable user={user} />
         </TabsContent>
 
-        <TabsContent value="events" className="mt-4 overflow-y-auto">
-          <Card>
+        <TabsContent value="events" className="mt-3 overflow-y-auto">
+          <Card className="py-0 gap-0">
             <CardContent className="p-4">
               <EventsTable userId={user.id} />
             </CardContent>
           </Card>
         </TabsContent>
       </Tabs>
+
+      <DeletePersonDialog
+        user={user}
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        onDeleted={() => void navigate("/people")}
+      />
     </div>
   );
 }

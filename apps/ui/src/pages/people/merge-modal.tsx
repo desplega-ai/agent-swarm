@@ -139,13 +139,17 @@ export function MergeModal({
     if (!job || job.status !== "done" || finishedJobId.current === job.id) return;
     finishedJobId.current = job.id;
     void queryClient.invalidateQueries({ queryKey: ["users"] });
-    void queryClient.invalidateQueries({ queryKey: ["user", job.targetUserId] });
+    if (job.targetUserId) {
+      void queryClient.invalidateQueries({ queryKey: ["user", job.targetUserId] });
+      void queryClient.invalidateQueries({ queryKey: ["user-events", job.targetUserId] });
+    }
     void queryClient.invalidateQueries({ queryKey: ["user", job.sourceUserId] });
-    void queryClient.invalidateQueries({ queryKey: ["user-events", job.targetUserId] });
     toast.success("Merged. Source user deleted. manual_merge event recorded.");
     onOpenChange(false);
     reset();
-    void navigate(`/people/${job.targetUserId}`);
+    if (job.targetUserId) {
+      void navigate(`/people/${job.targetUserId}`);
+    }
   });
 
   // Preview math — what moves from source into target.

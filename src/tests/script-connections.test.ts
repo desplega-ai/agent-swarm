@@ -688,6 +688,9 @@ describe("script connections", () => {
       markMigrationApplied(database, "418_custom_roles_drop_model_group_write.sql");
       // 411 alters script_runs, which this fixture does not create.
       markMigrationApplied(database, "411_script_runs_workflow_run.sql");
+      // 425 rebuilds user_merge_jobs via RENAME TABLE, so SQLite revalidates
+      // 144's agent_tasks triggers against this fixture's id-only agent_tasks.
+      markMigrationApplied(database, "425_user_delete_jobs.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

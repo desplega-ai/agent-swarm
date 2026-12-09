@@ -3852,6 +3852,21 @@ class ApiClient {
     return body.user;
   }
 
+  /** Queues background deletion (202): credentials and identities clear at once. */
+  async deleteUser(id: string): Promise<UserMergeJob> {
+    const url = `${this.getBaseUrl()}/api/users/${encodeURIComponent(id)}`;
+    const res = await fetch(url, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ error: "Failed to delete user" }));
+      throw new Error(err.error || `Failed to delete user: ${res.status}`);
+    }
+    const body = (await res.json()) as UserMergeJobResponse;
+    return body.job;
+  }
+
   async mintUserToken(id: string, label?: string | null): Promise<MintTokenResponse> {
     const url = `${this.getBaseUrl()}/api/users/${encodeURIComponent(id)}/mcp-tokens`;
     const res = await fetch(url, {

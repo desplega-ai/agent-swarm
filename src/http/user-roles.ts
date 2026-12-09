@@ -455,8 +455,13 @@ async function handleRoleRoutes(
     const actor = getOperatorActor(req, res);
     if (!actor) return true;
     const userId = parsed.params.id;
-    if (!(await getUserById(userId))) {
+    const targetUser = await getUserById(userId);
+    if (!targetUser) {
       jsonError(res, "User not found", 404);
+      return true;
+    }
+    if (targetUser.deletingAt) {
+      jsonError(res, "delete_in_progress", 409);
       return true;
     }
     try {

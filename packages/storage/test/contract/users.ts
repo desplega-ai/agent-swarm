@@ -76,8 +76,19 @@ export function usersContract(engine: ContractEngine): void {
 
     test("updateUser sets only the given columns, and null when the row is missing", async () => {
       await repo.insertUser(newUser({ id: "u1", name: "Ada", role: "eng", timezone: "UTC" }));
-      const row = await repo.updateUser("u1", { name: "Ada L", email: null, metadata: null }, T1);
-      expect(row).toMatchObject({ name: "Ada L", role: "eng", timezone: "UTC", lastUpdatedAt: T1 });
+      const row = await repo.updateUser(
+        "u1",
+        { name: "Ada L", email: null, metadata: null, preferredChannel: null },
+        T1,
+      );
+      expect(row).toMatchObject({
+        name: "Ada L",
+        role: "eng",
+        timezone: "UTC",
+        preferredChannel: null,
+        lastUpdatedAt: T1,
+      });
+      expect((await repo.findUserById("u1"))?.preferredChannel).toBeNull();
       expect(await repo.updateUser("missing", { name: "x" }, T1)).toBeNull();
     });
 
@@ -98,8 +109,20 @@ export function usersContract(engine: ContractEngine): void {
 
       await repo.markUserMergedInto("u1", "u2", T2);
       expect((await repo.findUserById("u1"))?.mergedIntoUserId).toBe("u2");
+
+      await repo.markUserDeleting("u2", T2);
+      expect(await repo.findUserById("u2")).toMatchObject({
+        deletingAt: T2,
+        status: "suspended",
+        email: null,
+        emailAliases: "[]",
+        lastUpdatedAt: T2,
+      });
+      expect((await repo.listUsers()).map((r) => r.id)).toEqual(["u1"]);
+
       expect(await repo.deleteUser("u1")).toBe(1);
       expect(await repo.deleteUser("u1")).toBe(0);
+      expect(await repo.deleteUser("u2")).toBe(1);
     });
 
     test("user lists: name order with insertion-order ties, ASCII case folds", async () => {
@@ -461,6 +484,21 @@ export function usersContract(engine: ContractEngine): void {
       await job("j4", T2);
       await repo.markMergeJobFailed("j4", "dead", T2);
       expect((await repo.findFailedMergeJob("s", "t"))?.id).toBe("j4");
+
+      // Delete jobs carry targetUserId = null and match via IS NULL.
+      const delJob = await repo.insertMergeJob({
+        id: "jdel",
+        sourceUserId: "s-del",
+        targetUserId: null,
+        createdAt: T2,
+        createdBy: null,
+      });
+      expect(delJob).toMatchObject({ id: "jdel", sourceUserId: "s-del", targetUserId: null });
+      expect((await repo.findActiveMergeJob("s-del"))?.id).toBe("jdel");
+      await repo.markMergeJobFailed("jdel", "boom", T2);
+      expect((await repo.findFailedMergeJob("s-del", null))?.id).toBe("jdel");
+      expect(await repo.findFailedMergeJob("s-del", "t")).toBeNull();
+
       expect(await repo.requeueFailedMergeJob("j1")).toBeNull();
       expect(await repo.requeueFailedMergeJob("j2")).toMatchObject({
         status: "pending",

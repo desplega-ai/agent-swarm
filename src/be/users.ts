@@ -23,7 +23,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { IdentityEventRow, UserRow } from "@desplega/storage";
 import { userAccessTopic } from "../realtime/access-topics";
 import { realtimeBus } from "../realtime/bus";
-import { scheduleOrgDomainRecompute } from "../telemetry-identity";
+import { invalidateTelemetryUserRole, scheduleOrgDomainRecompute } from "../telemetry-identity";
 import type { User } from "../types";
 import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
@@ -101,12 +101,13 @@ function rowToUser(row: UserRow): User {
     role: row.role ?? undefined,
     notes: row.notes ?? undefined,
     emailAliases: row.emailAliases ? (JSON.parse(row.emailAliases) as string[]) : [],
-    preferredChannel: row.preferredChannel ?? "slack",
+    preferredChannel: row.preferredChannel ?? null,
     timezone: row.timezone ?? undefined,
     metadata: row.metadata ? (JSON.parse(row.metadata) as Record<string, unknown>) : undefined,
     dailyBudgetUsd: row.dailyBudgetUsd ?? null,
     status: (row.status as "invited" | "active" | "suspended") ?? "active",
     ...(row.mergedIntoUserId ? { mergedIntoUserId: row.mergedIntoUserId } : {}),
+    ...(row.deletingAt ? { deletingAt: row.deletingAt } : {}),
     createdAt: row.createdAt,
     lastUpdatedAt: row.lastUpdatedAt,
   };
@@ -130,9 +131,10 @@ export async function findUserById(id: string): Promise<User | null> {
  * and the job itself still see the source row.
  */
 async function followMergedUser(row: UserRow): Promise<User | null> {
+  if (row.deletingAt) return null;
   if (!row.mergedIntoUserId) return rowToUser(row);
   const target = await usersRepo().findUserById(row.mergedIntoUserId);
-  return target ? rowToUser(target) : null;
+  return target && !target.deletingAt ? rowToUser(target) : null;
 }
 
 /**
@@ -384,7 +386,7 @@ export async function recordIdentityEvent(
  */
 export async function findOrCreateUserByEmail(
   email: string,
-  hints: { name?: string; role?: string; notes?: string; preferredChannel?: string },
+  hints: { name?: string; role?: string; notes?: string; preferredChannel?: string | null },
   actor: IdentityActor,
 ): Promise<{ user: User; created: boolean }> {
   const existing = await findUserByEmail(email);
@@ -406,7 +408,7 @@ export async function findOrCreateUserByEmail(
       role: hints.role ?? null,
       notes: hints.notes ?? null,
       emailAliases: "[]",
-      preferredChannel: hints.preferredChannel ?? "slack",
+      preferredChannel: hints.preferredChannel ?? null,
       timezone: null,
       metadata: null,
       dailyBudgetUsd: null,
@@ -433,6 +435,21 @@ export async function markUserMergedInto(sourceId: string, targetId: string): Pr
   const storage = getStorage();
   await storage.repos.users.markUserMergedInto(sourceId, targetId, new Date().toISOString());
   storage.afterCommit(() => realtimeBus.publish(userAccessTopic(sourceId), null));
+}
+
+/**
+ * Mark `userId` as deleting while its background delete job drains: hides the
+ * user from active lists/lookups, clears its email/aliases, suspends the row,
+ * and drops live access sessions post-commit.
+ */
+export async function markUserDeleting(userId: string): Promise<void> {
+  const storage = getStorage();
+  await storage.repos.users.markUserDeleting(userId, new Date().toISOString());
+  storage.afterCommit(() => {
+    invalidateTelemetryUserRole(userId);
+    scheduleOrgDomainRecompute();
+    realtimeBus.publish(userAccessTopic(userId), null);
+  });
 }
 
 /** A profile lookup can finish after a manual edit. Test the stored value in the write. */

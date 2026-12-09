@@ -9424,6 +9424,7 @@ type UserRow = {
   dailyBudgetUsd: number | null;
   status: string;
   mergedIntoUserId: string | null;
+  deletingAt: string | null;
   // Migration 344: JSON of UserAvatar. NULL = initials.
   avatar: string | null;
   createdAt: string;
@@ -9439,12 +9440,13 @@ function rowToUser(row: UserRow): User {
     role: row.role ?? undefined,
     notes: row.notes ?? undefined,
     emailAliases: row.emailAliases ? JSON.parse(row.emailAliases) : [],
-    preferredChannel: row.preferredChannel ?? "slack",
+    preferredChannel: row.preferredChannel ?? null,
     timezone: row.timezone ?? undefined,
     metadata: row.metadata ? (JSON.parse(row.metadata) as Record<string, unknown>) : undefined,
     dailyBudgetUsd: row.dailyBudgetUsd ?? null,
     status: (row.status as "invited" | "active" | "suspended") ?? "active",
     ...(row.mergedIntoUserId ? { mergedIntoUserId: row.mergedIntoUserId } : {}),
+    ...(row.deletingAt ? { deletingAt: row.deletingAt } : {}),
     avatar: parseUserAvatar(row.avatar),
     createdAt: row.createdAt,
     lastUpdatedAt: row.lastUpdatedAt,
@@ -9468,7 +9470,7 @@ export async function createUser(
     role?: string;
     notes?: string;
     emailAliases?: string[];
-    preferredChannel?: string;
+    preferredChannel?: string | null;
     timezone?: string;
     metadata?: Record<string, unknown>;
     dailyBudgetUsd?: number | null;
@@ -9488,7 +9490,7 @@ export async function createUser(
       role: data.role ?? null,
       notes: data.notes ?? null,
       emailAliases: JSON.stringify(data.emailAliases ?? []),
-      preferredChannel: data.preferredChannel ?? "slack",
+      preferredChannel: data.preferredChannel ?? null,
       timezone: data.timezone ?? null,
       metadata: data.metadata !== undefined ? JSON.stringify(data.metadata) : null,
       dailyBudgetUsd: data.dailyBudgetUsd ?? null,
@@ -9512,7 +9514,7 @@ export async function updateUser(
     role: string;
     notes: string;
     emailAliases: string[];
-    preferredChannel: string;
+    preferredChannel: string | null;
     timezone: string;
     metadata: Record<string, unknown> | null;
     dailyBudgetUsd: number | null;
