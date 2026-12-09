@@ -31,6 +31,15 @@ page iris-indigo ':root{--color-primary:oklch(0.541 0.281 293.009)}' '<button st
 page emoji-hidden '' '<button style="padding:12px 24px">Export<span hidden>🚀</span></button>'
 page emoji-submit '' '<input type="submit" value="🚀 Publish" style="padding:12px 24px">'
 page blue-button '' '<button style="background:#1d4ed8;color:#fff;padding:12px 24px">Save</button><p><a href="#x">A default blue link</a></p>'
+page blob '' '<div aria-hidden="true" style="position:absolute;top:0;left:0;width:300px;height:300px;background:#a855f7;filter:blur(64px);z-index:-1"></div><h1>Report</h1><p>Body</p>'
+page glow '' '<button style="background:#1d4ed8;color:#fff;padding:12px 24px;box-shadow:0 0 24px rgba(59,130,246,.6)">Save</button>'
+page gray-shadow '' '<div style="padding:16px;box-shadow:0 10px 15px -3px rgba(0,0,0,.1)"><p>A card with a plain drop shadow</p></div>'
+TILE='<div style="width:40px;height:40px;border-radius:12px;background:rgba(99,102,241,.12)"><svg width="20" height="20"></svg></div>'
+page icon-tiles '' "<h1>Features</h1>$TILE$TILE$TILE"
+page icon-tile-one '' "<h1>Acme</h1>$TILE"
+CARDS='<div style="display:grid;gap:16px"><div class="card" style="border:1px solid #ccc;padding:16px"><h3>Fast</h3><p>Runs in seconds.</p></div><div class="card" style="border:1px solid #ccc;padding:16px"><h3>Safe</h3><p>Runs in seconds.</p></div><div class="card" style="border:1px solid #ccc;padding:16px"><h3>Open</h3><p>Runs in seconds.</p></div></div>'
+page card-grids '' "<h1>Product</h1>$CARDS<h2>More</h2>$CARDS"
+page card-grid-one '' "<h1>Plans</h1>$CARDS"
 : >"$DIR/not-a-dir"
 
 FAILED=0
@@ -67,6 +76,13 @@ expect 1 indigo-under-iris-fails iris-indigo; saw indigo-under-iris-fails 1 '^FA
 expect 0 hidden-emoji-passes emoji-hidden         # a hidden span is not part of the visible label
 expect 1 submit-emoji-fails emoji-submit; saw submit-emoji-fails 1 '^FAIL emoji'   # a native button input shows its value
 expect 0 blue-button-passes blue-button            # control: blue-700 and Chrome's default link blue are not violet
+expect 1 blur-blob-fails blob; saw blur-blob-fails 1 '^FAIL blur-blob'   # a hidden, covered blob still counts
+expect 1 glow-fails glow; saw glow-fails 1 '^FAIL glow'
+expect 0 gray-shadow-passes gray-shadow             # control: a gray drop shadow is not a glow
+expect 1 icon-tiles-fail icon-tiles; saw icon-tiles-fail 1 '^FAIL icon-tile'
+expect 0 one-icon-tile-passes icon-tile-one         # control: one tile is a logo, not a pattern
+expect 1 card-grids-fail card-grids; saw card-grids-fail 1 '^FAIL card-grid'
+expect 0 one-card-grid-passes card-grid-one         # control: one grid of items that compare is allowed
 expect 2 bad-ignore-regex tiny "" IGNORE='['       # a broken filter is "could not run", never clean
 expect 2 out-is-a-file clean "$DIR/not-a-dir"      # no evidence written is "could not run"
 expect 1 endless-loading late "" SETTLE_MS=1000   # still loading at the deadline fails
