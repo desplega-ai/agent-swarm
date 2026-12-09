@@ -4,7 +4,8 @@ import { expect, test } from "../fixtures";
 // intrinsic width at every viewport; a Metric in a 6-column Grid keeps its icon
 // chip on a desktop and wraps its label in a two-column phone grid; a centered
 // collapsible row stays centered from 768px; the clamped app description fades
-// from 768px. happy-dom does no layout, so only a real browser proves it.
+// from 768px; a Grid in a row Stack keeps its cells' intrinsic width. happy-dom
+// does no layout, so only a real browser proves it.
 
 // Long enough to pass the 3-line clamp even at 1280px.
 const DESCRIPTION = Array(4)
@@ -22,7 +23,14 @@ const definition = {
       title: "Overview",
       root: "body",
       elements: {
-        body: { type: "Stack", props: {}, children: ["row", "centered", "grid"] },
+        body: { type: "Stack", props: {}, children: ["row", "centered", "grid", "gridRow"] },
+        // B9: a Grid in a row Stack sizes to its content; a size container on
+        // its cells zeroed that width and overlapped the labels.
+        gridRow: { type: "Stack", props: { direction: "row" }, children: ["costGrid", "forecast"] },
+        costGrid: { type: "Grid", props: { columns: 2 }, children: ["costA", "costB"] },
+        costA: { type: "Text", props: { content: "Marketing expenses" } },
+        costB: { type: "Text", props: { content: "Engineering expenses" } },
+        forecast: { type: "Text", props: { content: "Forecast" } },
         row: { type: "Stack", props: { direction: "row" }, children: ["rowMetric", "rowText"] },
         rowMetric: {
           type: "Metric",
@@ -57,6 +65,8 @@ const definition = {
 
 type Probe = {
   rowMetricWidth: number;
+  rowGridCellWidth: number;
+  rowGridOverlap: boolean;
   rowAlign: string;
   gridChipWidth: number;
   gridLabelCut: boolean;
@@ -83,7 +93,17 @@ function probe(): Probe {
   const desc = Array.from(document.querySelectorAll<HTMLElement>("p")).find((el) =>
     el.textContent?.startsWith("Weekly view of the review factory"),
   ) as HTMLElement;
+  const costA = textEl("Marketing expenses").getBoundingClientRect();
+  const costB = textEl("Engineering expenses").getBoundingClientRect();
+  const cell = textEl("Marketing expenses").closest(".grid > *") as HTMLElement;
   return {
+    rowGridCellWidth: cell.getBoundingClientRect().width,
+    // Below 640px the two columns stack, so overlap means the boxes intersect.
+    rowGridOverlap:
+      costA.right > costB.left + 1 &&
+      costB.right > costA.left + 1 &&
+      costA.bottom > costB.top + 1 &&
+      costB.bottom > costA.top + 1,
     rowMetricWidth: cardOf("Completed reviews").getBoundingClientRect().width,
     rowAlign: getComputedStyle(row).alignItems,
     gridChipWidth: chip ? chip.getBoundingClientRect().width : 0,
@@ -115,11 +135,15 @@ for (const { width, phone } of [
       // Not "Completed reviews": the collapsed tile (B7) is the thing under test.
       await expect(page.getByText("Row sibling text")).toBeVisible();
       await expect(page.getByText("Reviews needing follow-up 6")).toBeVisible();
+      await expect(page.getByText("Forecast", { exact: true })).toBeVisible();
       const got = await page.evaluate(probe);
       // One soft check per property, so a red run names every regression.
 
       // B7: size containment on the tile zeroed its intrinsic width in a row.
       expect.soft(got.rowMetricWidth, "row Metric width").toBeGreaterThan(120);
+      // B9: the first cell of a Grid in a row Stack was 0px wide.
+      expect.soft(got.rowGridCellWidth, "row Grid cell width").toBeGreaterThan(100);
+      expect.soft(got.rowGridOverlap, "row Grid labels overlap").toBe(false);
       if (phone) {
         expect.soft(got.rowAlign, "collapsed row on a phone").toBe("flex-start");
         expect

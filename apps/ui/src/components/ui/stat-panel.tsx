@@ -1,5 +1,5 @@
 import type { LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { InfoTip } from "@/components/ui/info-tip";
 import { cn } from "@/lib/utils";
@@ -117,16 +117,22 @@ export function StatPanel({
   className,
 }: StatPanelProps) {
   const t = TONE_CLASSES[tone];
+  const tileRef = useRef<HTMLDivElement>(null);
+  const narrow = useNarrow(tileRef, compact);
   const rowClass = cn("flex", compact ? "gap-2.5" : "gap-3", Icon ? "items-center" : "items-start");
   const padClass = compact ? "px-4 py-3.5" : Icon ? "p-3" : "p-4";
   return (
     // Number-first tiles (no icon) drop the Card's own vertical padding and
     // top-align: label, value, and detail read as one block, about 96px tall.
-    // On a phone, a compact tile in a Grid cell (the `tile` container) under 14rem
-    // drops the icon chip for a small inline icon and wraps its label and detail.
-    // The Card is not the container itself: size containment would zero its
-    // intrinsic width and collapse it in a row Stack.
-    <Card className={cn((!Icon || compact) && "py-0", compact && "gap-0", className)}>
+    // On a phone, a compact tile under 14rem (`data-narrow`, measured) drops the
+    // icon chip for a small inline icon and wraps its label and detail. Measured,
+    // not a CSS size container: containment zeroes intrinsic width, so a tile or
+    // a Grid in a row Stack would collapse.
+    <Card
+      ref={tileRef}
+      data-narrow={compact && narrow ? "" : undefined}
+      className={cn((!Icon || compact) && "py-0", compact && "group/tile gap-0", className)}
+    >
       <CardContent
         className={
           footer
@@ -139,7 +145,7 @@ export function StatPanel({
             <div
               className={cn(
                 "rounded-md",
-                compact ? "p-1.5 max-md:@max-[14rem]/tile:hidden" : "p-2",
+                compact ? "p-1.5 max-md:group-data-narrow/tile:hidden" : "p-2",
                 t.iconBg,
               )}
             >
@@ -150,20 +156,23 @@ export function StatPanel({
             <p
               className={cn(
                 "flex items-center gap-1 text-xs text-muted-foreground",
-                compact && "max-md:@max-[14rem]/tile:items-start",
+                compact && "max-md:group-data-narrow/tile:items-start",
               )}
             >
               {Icon && compact ? (
                 <Icon
                   aria-hidden
                   className={cn(
-                    "mt-px hidden size-3.5 shrink-0 max-md:@max-[14rem]/tile:block",
+                    "mt-px hidden size-3.5 shrink-0 max-md:group-data-narrow/tile:block",
                     t.iconText,
                   )}
                 />
               ) : null}
               <span
-                className={cn("truncate", compact && "max-md:@max-[14rem]/tile:whitespace-normal")}
+                className={cn(
+                  "truncate",
+                  compact && "max-md:group-data-narrow/tile:whitespace-normal",
+                )}
               >
                 {label}
               </span>
@@ -200,4 +209,24 @@ function StatPanelRow({
   children: ReactNode;
 }) {
   return footer ? <div className={className}>{children}</div> : children;
+}
+
+/**
+ * True while the element is under 14rem wide. Hiding the chip only narrows the
+ * tile further, so the flag cannot flip back and forth.
+ */
+function useNarrow(ref: RefObject<HTMLElement | null>, enabled: boolean): boolean {
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!enabled || !el) return;
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+    const measure = () => setNarrow(el.getBoundingClientRect().width < 14 * rem);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, enabled]);
+  return narrow;
 }

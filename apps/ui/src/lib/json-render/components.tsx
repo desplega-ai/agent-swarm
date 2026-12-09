@@ -751,9 +751,7 @@ function GridComponent({ props, children }: { props: GridProps; children: ReactN
   return (
     <div
       className={cn(
-        // Each cell is a `tile` size container: its track sets its width, so the
-        // containment is safe here and lets a narrow phone Metric reflow.
-        "grid min-w-0 *:@container/tile",
+        "grid min-w-0",
         ...gridColumnClasses(props.columns as GridColumns),
         stackGapClass[props.gap ?? "md"],
         props.padding ? paddingClass[props.padding] : undefined,
@@ -2817,13 +2815,16 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
             always={!!props.detail}
             content={props.detail ? `${trend.label} · ${props.detail}` : trend.label}
             className={cn(
-              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:@max-[14rem]/tile:items-start",
+              "inline-flex min-w-0 items-center gap-1 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:group-data-narrow/tile:items-start",
               trendStyle.text,
             )}
           >
-            <TrendIcon aria-hidden className="size-3 shrink-0 max-md:@max-[14rem]/tile:mt-0.5" />
-            {/* A narrow phone tile (a Grid cell's `tile` container) wraps the label rather than cut it. */}
-            <span className="truncate max-md:@max-[14rem]/tile:whitespace-normal">
+            <TrendIcon
+              aria-hidden
+              className="size-3 shrink-0 max-md:group-data-narrow/tile:mt-0.5"
+            />
+            {/* A narrow phone tile (`StatPanel`'s `tile` group) wraps the label rather than cut it. */}
+            <span className="truncate max-md:group-data-narrow/tile:whitespace-normal">
               {trend.label}
             </span>
             {props.detail ? <span className="sr-only">{props.detail}</span> : null}
@@ -2832,7 +2833,7 @@ function MetricComponent({ props }: { props: MetricComponentProps }) {
           <OverflowTip
             interactive
             content={props.detail}
-            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:@max-[14rem]/tile:whitespace-normal"
+            className="min-w-0 truncate rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring max-md:group-data-narrow/tile:whitespace-normal"
           >
             {props.detail}
           </OverflowTip>
