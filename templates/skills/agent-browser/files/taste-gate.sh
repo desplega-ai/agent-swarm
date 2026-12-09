@@ -239,10 +239,11 @@ read -r -d '' CHECKS <<'JS'
   }
 
   // blur-blob: a big blurred color shape behind the content. Blobs are aria-hidden and covered,
-  // so this reads every painted element, not only the shown ones.
+  // so this reads every painted element, not only the shown ones; one under an opacity:0 ancestor is not seen.
+  const seeThrough = (e) => { for (let p = e; p; p = p.parentElement) if (+cs(p).opacity === 0) return true; return false; };
   for (const e of document.body.querySelectorAll('*')) {
     const s = cs(e), px = +(/blur\(([\d.]+)px\)/.exec(s.filter)?.[1] || 0);
-    if (px < 40 || s.display === 'none' || s.visibility === 'hidden' || !painted(s)) continue;
+    if (px < 40 || s.display === 'none' || s.visibility === 'hidden' || !painted(s) || seeThrough(e)) continue;
     const r = e.getBoundingClientRect();
     if (r.width * r.height >= 20000) add('blur-blob', 'FAIL', e, `blur(${px}px) on a ${Math.round(r.width)}x${Math.round(r.height)}px shape; use a plain background or a real picture`);
   }
@@ -258,27 +259,36 @@ read -r -d '' CHECKS <<'JS'
   }
 
   // icon-tile: three or more icons each alone in a tinted rounded square (the AI feature-card icon).
-  // One tile (a logo) passes. A circle is an avatar, not a tile.
+  // One tile (a logo) passes. A circle is an avatar, not a tile. "Alone" counts what is on screen:
+  // an SVG <title> or an sr-only label does not make the tile a labelled control.
+  const onScreen = new Set(els);
   const tiles = els.filter((e) => {
     const r = e.getBoundingClientRect(), s = cs(e), rad = parseFloat(s.borderTopLeftRadius);
     if (r.width < 24 || r.width > 72 || Math.abs(r.width - r.height) > 4 || rad < 6 || rad >= r.width / 2 - 1) return false;
-    if (e.textContent.trim() || e.children.length !== 1 || !e.querySelector('svg, img, i')) return false;
+    if (label(e) || [...e.children].filter((k) => onScreen.has(k)).length !== 1 || !e.querySelector('svg, img, i')) return false;
     const bg = rgba(s.backgroundColor), { s: sat, l } = hue(bg);
     return bg[3] > 0 && sat >= 0.25 && (bg[3] < 0.4 || l > 0.8); // a see-through tint or an opaque pastel
   });
   if (tiles.length >= 3) add('icon-tile', 'FAIL', tiles[0], `${tiles.length} icons in tinted rounded squares; drop the squares, or show a screenshot or a number instead`);
 
-  // card-grid: two or more rows of identical cards (same tag and classes, same size, each a painted box
-  // with a heading). One grid where the items really compare passes.
-  const onScreen = new Set(els);
+  // card-grid: two or more rows of identical cards (same tag and classes, same size, each an enclosed box
+  // with a heading). One grid where the items really compare passes. A list row with only a divider
+  // line, or a fill the same as what is behind it, is not a card.
+  const SIDES = ['Top', 'Right', 'Bottom', 'Left'];
+  const card = (k) => {
+    const s = cs(k);
+    if (s.boxShadow !== 'none' || SIDES.every((d) => parseFloat(s[`border${d}Width`]) > 0)) return true;
+    if (s.backgroundImage !== 'none') return true;
+    const c = rgba(s.backgroundColor), g = c[3] > 0 && ground(k.parentElement);
+    return c[3] > 0 && (!g || !near(blend(c, g), g));
+  };
   const grids = els.filter((p) => {
     const kids = [...p.children].filter((k) => onScreen.has(k));
     if (kids.length < 3) return false;
-    const k0 = kids[0], r0 = k0.getBoundingClientRect(), s0 = cs(k0);
-    if (!(painted(s0) || parseFloat(s0.borderTopWidth) > 0 || s0.boxShadow !== 'none') || !k0.querySelector('h2, h3, h4, h5, h6')) return false;
+    const k0 = kids[0], r0 = k0.getBoundingClientRect();
     return kids.every((k) => {
       const r = k.getBoundingClientRect();
-      return k.tagName === k0.tagName && k.className === k0.className && Math.abs(r.width - r0.width) <= 2 && Math.abs(r.height - r0.height) <= 2 && k.querySelector('h2, h3, h4, h5, h6');
+      return k.tagName === k0.tagName && k.className === k0.className && Math.abs(r.width - r0.width) <= 2 && Math.abs(r.height - r0.height) <= 2 && card(k) && k.querySelector('h2, h3, h4, h5, h6');
     });
   });
   if (grids.length >= 2) add('card-grid', 'FAIL', grids[1], `${grids.length} grids of identical cards; keep one where the items compare, turn the rest into a list or a lead item`);
