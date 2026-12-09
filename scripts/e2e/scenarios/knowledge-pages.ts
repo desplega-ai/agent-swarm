@@ -421,6 +421,16 @@ export const knowledgePages: Scenario = {
         "blocked cookies prompt renders a visible #unlock-error explaining why the session cookie is missing",
       );
       // Following the redirect with the cookie renders the unlocked page and adds exactly one view.
+      // Wait for the earlier GET /p/:id.json view bump to commit before snapshotting view_count.
+      const settledPriorView = await pollUntil(
+        () =>
+          (ctx.db.get<{ view_count: number }>(
+            sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
+          )?.view_count ?? 0) >= 1,
+        5_000,
+        100,
+      );
+      expect(settledPriorView, "prior /p/:id.json view bump settled before unlock view check");
       const viewsBeforeOpen =
         ctx.db.get<{ view_count: number }>(
           sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
@@ -442,12 +452,23 @@ export const knowledgePages: Scenario = {
       });
       expectStatus(response, [200], "unlock redirect with cookie renders the unlocked page");
       expect(response.text.includes(`${marker}-locked`), "unlocked page renders after redirect");
-      expect(
-        (ctx.db.get<{ view_count: number }>(
-          sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
-        )?.view_count ?? -1) ===
+      const unlockedViewCounted = await pollUntil(
+        () =>
+          (ctx.db.get<{ view_count: number }>(
+            sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
+          )?.view_count ?? 0) >=
           viewsBeforeOpen + 1,
-        "unlocking and opening the page must add exactly one view",
+        5_000,
+        100,
+      );
+      expect(unlockedViewCounted, "opening the unlocked page must bump view_count");
+      const viewsAfterOpen =
+        ctx.db.get<{ view_count: number }>(
+          sql`SELECT view_count FROM pages WHERE id = ${locked.id}`,
+        )?.view_count ?? -1;
+      expect(
+        viewsAfterOpen === viewsBeforeOpen + 1,
+        `unlocking and opening the page must add exactly one view (before=${viewsBeforeOpen}, after=${viewsAfterOpen})`,
       );
       response = await ctx.api("POST", `/p/${pub.id}/unlock`, {
         apiKey: null,
