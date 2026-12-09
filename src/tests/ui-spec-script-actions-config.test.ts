@@ -118,6 +118,19 @@ describe("PUT and DELETE /api/config", () => {
     expect((await write({ "x-test-user-id": plainUserId })).status).toBe(403);
     expect((await write({ "x-test-user-id": adminId, "x-test-page": "1" })).status).toBe(403);
     expect((await write({ "x-test-user-id": adminId }, "global")).status).toBe(400);
+    const secretPolicy = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-test-user-id": adminId },
+      body: JSON.stringify({
+        scope: "agent",
+        scopeId: LEAD_ID,
+        key: "OPENCODE_ALLOWED_AGENTS",
+        value: '["project-reviewer"]',
+        isSecret: true,
+      }),
+    });
+    expect(secretPolicy.status).toBe(400);
+    expect(await secretPolicy.text()).toContain("must not be secret");
     const allowed = await write({ "x-test-user-id": adminId });
     expect(allowed.status).toBe(200);
     const row = (await allowed.json()) as { id: string };

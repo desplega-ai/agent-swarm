@@ -24,6 +24,9 @@ export async function opencodeAgentSelectionError(input: {
     scopeId: input.agentId,
     key: OPENCODE_ALLOWED_AGENTS,
   });
+  if (rows.some((row) => row.isSecret)) {
+    return "OPENCODE_ALLOWED_AGENTS must not be secret";
+  }
   try {
     if (
       rows.length !== 1 ||

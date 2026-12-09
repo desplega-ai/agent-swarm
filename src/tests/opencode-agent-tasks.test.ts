@@ -4,6 +4,7 @@ import {
   createAgent,
   createTaskExtended,
   failTask,
+  getDbClient,
   getPendingTaskForAgent,
   getTaskById,
   initDb,
@@ -47,6 +48,37 @@ test("policy denies non-approved selection before storage", async () => {
   await expect(createTaskExtended("denied synthetic task", options)).rejects.toThrow(
     "not permitted",
   );
+});
+
+test("secret-marked allowlists are rejected at write and admission boundaries", async () => {
+  const policy = {
+    scope: "agent" as const,
+    scopeId: "native-worker",
+    key: "OPENCODE_ALLOWED_AGENTS",
+    value: '["team/reviewer"]',
+  };
+  await expect(upsertSwarmConfig({ ...policy, isSecret: true })).rejects.toThrow(
+    "must not be secret",
+  );
+  const stored = await upsertSwarmConfig(policy);
+  // A pre-fix record can be secret-marked even when its bytes are plaintext.
+  await getDbClient().run("UPDATE swarm_config SET isSecret = 1 WHERE id = ?", [stored.id]);
+  try {
+    expect(
+      await opencodeAgentSelectionError({
+        agentId: "native-worker",
+        opencodeAgent: "team/reviewer",
+      }),
+    ).toContain("must not be secret");
+    await expect(
+      createTaskExtended("Legacy secret policy denied", {
+        agentId: "native-worker",
+        opencodeAgent: "team/reviewer",
+      }),
+    ).rejects.toThrow("must not be secret");
+  } finally {
+    await getDbClient().run("UPDATE swarm_config SET isSecret = 0 WHERE id = ?", [stored.id]);
+  }
 });
 
 test("omitted selector remains absent", async () => {

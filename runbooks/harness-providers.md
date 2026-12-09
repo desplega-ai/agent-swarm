@@ -131,6 +131,8 @@ the existing config API/dashboard configuration editor:
 }
 ```
 
+The list must not be secret-marked; its IDs are admission metadata, not credentials.
+Secret-marked legacy rows fail admission until a human admin resaves them as non-secret.
 The list is human-only (admin when RBAC is enabled), agent-scoped, and never
 exported to a task environment. Agents, including the lead, cannot widen it.
 No global/repository inheritance or wildcard matching applies. Absent/empty
@@ -157,6 +159,8 @@ are retained. The effective definition is captured before the first model call
 and pinned for that attempt. Same-worker retries/recovery preserve the requested
 ID but revalidate current policy and resolve a fresh definition. Ordinary child
 tasks and lead follow-ups do not automatically inherit this persona.
+If policy is revoked, recovery is explicitly skipped and dependencies settle
+without a replacement; heartbeat sweeps continue rather than retrying an exception.
 
 Null, blank/malformed IDs, explicit `swarm`, missing/disabled/hidden/subagent-only
 definitions, non-approved selections, harness mismatch, and unavailable explicit

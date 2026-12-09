@@ -990,6 +990,7 @@ export function validateConfigEntry(entry: {
   key: string;
   value: unknown;
   exportToEnv?: boolean;
+  isSecret?: boolean;
 }): string | null {
   if (entry.scope === "global" && entry.scopeId) return "Global scope must not have scopeId";
   if ((entry.scope === "agent" || entry.scope === "repo") && !entry.scopeId) {
@@ -998,6 +999,9 @@ export function validateConfigEntry(entry: {
   const keyError = invalidConfigKeyError(entry.key);
   if (entry.key.toUpperCase() === OPENCODE_ALLOWED_AGENTS && entry.scope !== "agent") {
     return "OPENCODE_ALLOWED_AGENTS requires agent scope";
+  }
+  if (entry.key.toUpperCase() === OPENCODE_ALLOWED_AGENTS && entry.isSecret) {
+    return "OPENCODE_ALLOWED_AGENTS must not be secret";
   }
   if (keyError) return keyError;
   if (isReservedConfigKey(entry.key)) return reservedKeyError(entry.key).message;

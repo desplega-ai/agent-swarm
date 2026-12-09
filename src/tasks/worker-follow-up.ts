@@ -53,6 +53,7 @@ import { isEnvFlagEnabled } from "../utils/env-flag";
 import { modelFamilyOf, windowForModelFamily } from "../utils/model-rate-limit-windows";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
 import { chatThreadOfContextKey } from "./context-key";
+import { NativeOpencodePolicyError } from "./errors";
 import {
   isFollowUpGateEnforced,
   readFollowUpGateConfig,
@@ -1142,7 +1143,11 @@ export type CreateResumeFollowUpResult =
   | { kind: "workflow-skip"; stepId: string }
   | {
       kind: "skipped";
-      reason: "parent_not_found" | "lead_not_found" | "native_agent_routing_denied";
+      reason:
+        | "parent_not_found"
+        | "lead_not_found"
+        | "native_agent_routing_denied"
+        | "native_agent_policy_denied";
     };
 
 /**
@@ -1365,7 +1370,11 @@ export async function createResumeFollowUp(args: {
     inheritParentFollowUpConfig: true,
     routingAffinity,
     ...resumeModelSelection(parent, args.fallback),
+  }).catch((error: unknown) => {
+    if (error instanceof NativeOpencodePolicyError) return null;
+    throw error;
   });
+  if (!created) return { kind: "skipped", reason: "native_agent_policy_denied" };
   // The resume continues the work, so it takes over unaccepted steering.
   await carryUnhandledSteering(parent.id, created.id);
 

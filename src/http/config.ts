@@ -599,7 +599,14 @@ export async function handleConfig(
     const { scope, scopeId, key, value, isSecret, envPath, description, exportToEnv } = parsed.body;
     if (!(await ensureHumanOnlyConfigWrite(req, res, key))) return true;
 
-    const validationError = validateConfigEntry({ scope, scopeId, key, value, exportToEnv });
+    const validationError = validateConfigEntry({
+      scope,
+      scopeId,
+      key,
+      value,
+      exportToEnv,
+      isSecret,
+    });
     if (validationError) {
       jsonError(res, validationError, 400);
       return true;

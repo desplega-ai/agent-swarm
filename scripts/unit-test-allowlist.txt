@@ -30,6 +30,7 @@ src/commands/opencode-agent-admission.ts  # worker pre-discovery HTTP snapshot a
 src/tests/opencode-agent-policy.test.ts  # bounded native-ID and allowlist parser corpus (Unicode, nested IDs, malformed inputs); HTTP authorization is covered by core-opencode-native-agent
 src/tests/opencode-agent-tasks.test.ts  # storage-boundary direct calls and policy revocation between create/start need in-process control; REST and MCP behavior is covered by core-opencode-native-agent
 src/tests/heartbeat-reboot-live.test.ts  # reboot recovery requires backdated task/session clocks and an offline worker; regression checks native selector cannot escape onto the legacy pool path
+src/tests/heartbeat-orphan-resume.test.ts  # orphan recovery requires a superseded task backdated past the heartbeat repair threshold; checks revoked native policy does not abort recurring sweeps
 src/tests/create-task-vcs-repo.test.ts  # existing handler fixture pins registered repository resolution and native ingress validation; public native selection is covered by core-opencode-native-agent
 src/tests/ui-spec-script-actions-config.test.ts  # existing injected-auth fixture covers page-principal and HITL config writers absent from operator-only scenario clients; native REST/MCP gates are also covered by core-opencode-native-agent
 src/commands/profile-sync.ts  # worker runtime helper imported by the runner

@@ -64,7 +64,7 @@ import {
 } from "../prompts/defaults";
 import { userAccessTopic } from "../realtime/access-topics";
 import { realtimeBus } from "../realtime/bus";
-import { TaskRoutingAuthorizationError } from "../tasks/errors";
+import { NativeOpencodePolicyError, TaskRoutingAuthorizationError } from "../tasks/errors";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { _resolveIntegrationType, emitIntegrationConnected, telemetry } from "../telemetry";
 import { recordHitlCreated, recordHitlSettled, recordWorkflowStep } from "../telemetry-activity";
@@ -1959,7 +1959,7 @@ export async function createTaskExtended(
   if (options.opencodeAgent !== undefined) {
     const { opencodeAgentSelectionError } = await import("./opencode-agent-policy");
     const error = await opencodeAgentSelectionError(options);
-    if (error) throw new Error(error);
+    if (error) throw new NativeOpencodePolicyError(error);
   }
   if (
     options.inheritParentRoutingAffinity === false &&

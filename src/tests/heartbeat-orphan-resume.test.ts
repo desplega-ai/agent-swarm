@@ -18,6 +18,7 @@ import {
   initDb,
   startTask,
   supersedeTask,
+  upsertSwarmConfig,
 } from "../be/db";
 import {
   codeLevelTriage,
@@ -128,5 +129,46 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
     const after = await getTaskById(dependent.id);
     expect(after?.status).toBe("failed");
     expect(after?.failureReason).toContain("was superseded");
+  });
+
+  test("revoked native recovery is skipped and orphan repair still settles dependencies", async () => {
+    const agent = await createAgent({
+      name: "native-orphan-worker",
+      provider: "opencode",
+      isLead: false,
+      status: "idle",
+    });
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: '["project-reviewer"]',
+    });
+    const parent = await createTaskExtended("Restricted orphan recovery", {
+      agentId: agent.id,
+      opencodeAgent: "project-reviewer",
+    });
+    const dependent = await createTaskExtended("Waits on restricted recovery", {
+      dependsOn: [parent.id],
+    });
+    await startTask(parent.id);
+    await supersedeTask(parent.id, { reason: "crash_recovery", resumeTaskId: null });
+    await getDbClient().run("UPDATE agent_tasks SET finishedAt = ? WHERE id = ?", [
+      new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      parent.id,
+    ]);
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: "[]",
+    });
+    await expect(
+      createResumeFollowUp({ parentId: parent.id, reason: "crash_recovery" }),
+    ).resolves.toEqual({ kind: "skipped", reason: "native_agent_policy_denied" });
+    await expect(codeLevelTriage()).resolves.toBeDefined();
+    expect(await getChildTasks(parent.id)).toHaveLength(0);
+    expect((await getTaskById(dependent.id))?.status).toBe("failed");
+    await expect(codeLevelTriage()).resolves.toBeDefined();
   });
 });

@@ -308,6 +308,7 @@ export function parseConfigAnswer(
     scopeId: config.scopeId ?? null,
     key: config.key,
     value: answer.value,
+    isSecret,
   });
   if (error) return fail(isSecret ? `value rejected by ${config.key} validation` : error);
   return { ok: true, answer };

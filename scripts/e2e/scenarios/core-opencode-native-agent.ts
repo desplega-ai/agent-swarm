@@ -51,6 +51,11 @@ export const coreOpencodeNativeAgent: Scenario = {
       const approved = await ctx.api("PUT", "/api/config", { apiKey, body: policy });
       expectStatus(approved, [200], "human admin approves exact native ID");
       policyId = asString(asRecord(approved.json).id, "policy id");
+      expectStatus(
+        await ctx.api("PUT", "/api/config", { apiKey, body: { ...policy, isSecret: true } }),
+        [400],
+        "native allowlist cannot be secret-marked",
+      );
       await expectToolError(connection, "set-config", policy, "requires a user token");
       const body = {
         task: `Native review ${ctx.nonce}`,
@@ -146,6 +151,27 @@ export const coreOpencodeNativeAgent: Scenario = {
       expect(
         asRecord(asRecord(reopened.json).task).opencodeAgent === "project-reviewer",
         "retry retains selector",
+      );
+      const retryPoll = await ctx.api("GET", "/api/poll", { agentId: worker });
+      expectStatus(retryPoll, [200], "reclaim native task before policy revocation");
+      const retriedTask = asRecord(asRecord(asRecord(retryPoll.json).trigger).task);
+      expectStatus(
+        await ctx.api("PUT", "/api/config", { apiKey, body: { ...policy, value: "[]" } }),
+        [200],
+        "revoke running native policy",
+      );
+      const recovery = await ctx.api(
+        "POST",
+        `/api/tasks/${asString(retriedTask.id, "retry id")}/supersede`,
+        {
+          agentId: worker,
+          body: { reason: "context_limits" },
+        },
+      );
+      expectStatus(recovery, [200], "revoked native recovery settles instead of throwing");
+      expect(
+        asRecord(recovery.json).resumeTaskId === null,
+        "revoked selection must not create a recovery child",
       );
     } finally {
       for (const id of tasks) await cancelQuietly(ctx, id);
