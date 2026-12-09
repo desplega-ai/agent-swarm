@@ -471,14 +471,17 @@ describe("clean completions", () => {
   }
 
   test("a clean completion creates no follow-up and logs why", async () => {
-    const task = await unscheduled();
-    expect(
-      await createWorkerTaskFollowUp({ task, status: "completed", output: "done" }),
-    ).toBeNull();
-    const logs = await getLogsByTaskIdAndEventType(task.id, "task_follow_up_suppressed");
-    expect(logs.map((log) => JSON.parse(log.metadata ?? "{}"))).toEqual([
-      { reason: "clean_completion", status: "completed" },
-    ]);
+    // A delegation under a non-dashboard root stays quiet too.
+    const root = await createTaskExtended("api ask", { agentId: leadId, source: "api" });
+    for (const task of [await unscheduled(), await unscheduled({ parentTaskId: root.id })]) {
+      expect(
+        await createWorkerTaskFollowUp({ task, status: "completed", output: "done" }),
+      ).toBeNull();
+      const logs = await getLogsByTaskIdAndEventType(task.id, "task_follow_up_suppressed");
+      expect(logs.map((log) => JSON.parse(log.metadata ?? "{}"))).toEqual([
+        { reason: "clean_completion", status: "completed" },
+      ]);
+    }
   });
 
   test("a failure, instructions, a blocked Slack card or a conversation keep the follow-up", async () => {
@@ -498,5 +501,23 @@ describe("clean completions", () => {
 
     const emailed = await finish(await unscheduled({ contextKey: "task:agentmail:thread-1" }));
     expect(emailed.taskType).toBe("follow-up");
+
+    // A dashboard New session root (source ui) carries no context key; the
+    // Lead's delegation inherits only the parent chain, also on a later message.
+    const session = await createTaskExtended("dashboard ask", { agentId: leadId, source: "ui" });
+    const delegated = await finish(await unscheduled({ parentTaskId: session.id, source: "mcp" }));
+    expect(delegated.contextKey).toBeUndefined();
+    const nextMessage = await createTaskExtended("second message", {
+      agentId: leadId,
+      source: "ui",
+      parentTaskId: session.id,
+    });
+    await finish(await unscheduled({ parentTaskId: nextMessage.id, source: "mcp" }));
+    const started = await createTaskExtended("lead started session", {
+      agentId: leadId,
+      source: "mcp",
+      taskType: "lead-session",
+    });
+    await finish(await unscheduled({ parentTaskId: started.id, source: "mcp" }));
   });
 });

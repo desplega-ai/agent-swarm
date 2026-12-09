@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LEAD_SESSION_TASK_TYPE } from "../assets/source-key";
 import {
   buildRoutingAffinityFromAgent,
   createLogEntry,
@@ -25,6 +26,7 @@ import {
 import { checkProfileForAgent, configPools } from "../be/model-profile-check";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
 import { hasPoolWorkerFor } from "../be/runtime-pools/routing";
+import { getSessionRoot } from "../be/session-shares";
 import { carryUnhandledSteering } from "../be/steering";
 import { dispatchPre } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
@@ -940,7 +942,8 @@ export async function createWorkerTaskFollowUp(args: {
     !task.scheduleId &&
     !(task.slackChannelId && task.slackThreadTs) &&
     !CONVERSATION_KEY_FAMILIES.has(task.contextKey?.split(":")[1] ?? "") &&
-    !chatContextKey
+    !chatContextKey &&
+    !(await inDashboardSession(task))
   ) {
     try {
       await createLogEntry({
@@ -1064,6 +1067,18 @@ async function checkChainedTask(
     return reject(`it is ${child.status}, not live`);
   }
   return { ok: true, child };
+}
+
+/**
+ * True when the task sits in a dashboard session a person reads: its session
+ * root came from the Sessions UI (`source: "ui"`, which carries no context
+ * key) or a Lead `startSession`. Delegations inherit only the parent chain.
+ */
+async function inDashboardSession(task: AgentTask): Promise<boolean> {
+  const root = await getSessionRoot(task.id);
+  if (!root) return false;
+  const rootTask = root.id === task.id ? task : await getTaskById(root.id);
+  return rootTask?.source === "ui" || rootTask?.taskType === LEAD_SESSION_TASK_TYPE;
 }
 
 /** Hop cap for `deferredWorkChatContextKey`; a defer/resume chain is short. */
