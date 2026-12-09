@@ -21,7 +21,7 @@ export TLC_HOME=/path/with/jre-and-jar
 ./long-run.sh                                          # larger constants + -simulate
 ```
 
-`MaxReopens = 1` (#3951) grows the graph about elevenfold: 10,304,440 distinct states at `NTasks=2`, against 942,784 with `MaxReopens=0`. At the cfg's `NTasks = 3` the check does not finish on a shared host, so run it at `NTasks=2`, or with `MaxReopens=0` for the rest of the model.
+`MaxReopens = 1` (#3951) grows the graph about fivefold: 16,776,432 distinct states at `NTasks=2`, against 3,401,408 with `MaxReopens=0` (both with the cross-harness pool resume of #4018). At the cfg's `NTasks = 3` the check does not finish on a shared host, so run it at `NTasks=2`, or with `MaxReopens=0` for the rest of the model.
 
 Worker and memory defaults live in `tlc.sh`, with regression coverage in `test-tlc.sh`. At these defaults, three concurrent runs budget 30 GiB for heap and direct memory. Allow additional capacity for JVM and native overhead. These caps do not limit total process RSS.
 
