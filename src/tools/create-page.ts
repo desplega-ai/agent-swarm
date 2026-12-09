@@ -26,6 +26,7 @@ import * as z from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId, resolveTaskGroupKey } from "@/be/audit-user";
 import { fileCallerSessionIntoGroup } from "@/be/caller-session-group";
+import { encryptSecret, getEncryptionKey } from "@/be/crypto";
 import { createPage, getPage, getPageBySlug, updatePage } from "@/be/db";
 import { getPageEditCounter } from "@/be/db/page-versions";
 import { getDesignSystem } from "@/be/design-system";
@@ -192,12 +193,15 @@ export const registerCreatePageTool = (server: McpServer) => {
       const slug = input.slug ?? slugify(input.title);
       const finalSlug = slug || "page"; // Fallback if title slugifies to empty.
 
-      // Hash password if provided. We always hash (even for non-password
-      // modes) so the column reflects what the caller intended; the mode
-      // governs whether the hash is checked at /p/:id serve time.
+      // Hash password if provided, and store an AES-256-GCM encrypted copy
+      // for password-mode pages so dashboard admins can view or copy it.
       let passwordHash: string | undefined;
+      let passwordEncrypted: string | null | undefined;
       if (input.password) {
         passwordHash = await Bun.password.hash(input.password, "bcrypt");
+        if (input.authMode === "password") {
+          passwordEncrypted = encryptSecret(input.password, getEncryptionKey());
+        }
       }
 
       // `needsCredentials` is declared as `[{name, description}]` on the
@@ -243,6 +247,7 @@ export const registerCreatePageTool = (server: McpServer) => {
           contentType: input.contentType,
           authMode: input.authMode,
           passwordHash: passwordHash ?? null,
+          passwordEncrypted: passwordEncrypted ?? null,
           body: input.body,
           needsCredentials: needsCredentialsNames ?? null,
           // Omitted design fields keep the stored values.
@@ -268,6 +273,7 @@ export const registerCreatePageTool = (server: McpServer) => {
             contentType: input.contentType,
             authMode: input.authMode,
             passwordHash,
+            passwordEncrypted: passwordEncrypted ?? null,
             body: input.body,
             needsCredentials: needsCredentialsNames,
             theme: themeFields.theme,

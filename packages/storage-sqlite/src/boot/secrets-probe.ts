@@ -33,6 +33,8 @@ export function hasEncryptedSecretRows(
              WHERE clientSecretEncrypted = 1 AND clientSecret IS NOT NULL
            UNION ALL
            SELECT 1 FROM oauth_authorizations WHERE tokensEncrypted = 1
+           UNION ALL
+           SELECT 1 FROM pages WHERE passwordEncrypted IS NOT NULL
            ${arms.join("\n           ")}
          ) AS present`,
       )

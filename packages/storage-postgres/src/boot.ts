@@ -62,6 +62,8 @@ export async function hasEncryptedSecretRowsPostgres(
          WHERE "clientSecretEncrypted" AND "clientSecret" IS NOT NULL
        UNION ALL
        SELECT 1 FROM oauth_authorizations WHERE "tokensEncrypted"
+       UNION ALL
+       SELECT 1 FROM pages WHERE "passwordEncrypted" IS NOT NULL
        ${arms.join("\n       ")}
      ) AS present`,
     [sealedPrefix.length, sealedPrefix],

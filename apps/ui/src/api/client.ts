@@ -111,6 +111,7 @@ import type {
   PageFeedbackResult,
   PageListItem,
   PageMetadata,
+  PagePasswordResponse,
   PagesListResponse,
   PreviewResponse,
   PricingProvider,
@@ -200,6 +201,7 @@ import type {
   UnmappedIdentity,
   UnmappedIdentityRef,
   UnmappedResponse,
+  UpdatePagePayload,
   UpdateUserInput,
   UpsertCredentialBindingInput,
   UpsertOAuthAppInput,
@@ -4716,6 +4718,75 @@ class ApiClient {
       credentials: "include",
     });
     if (!res.ok) throw new Error(`launchPage ${id}: ${res.status}`);
+  }
+
+  /**
+   * Verify a password-protected page's password via `POST /p/:id/unlock` and
+   * commit the returned HttpOnly `page_session_<id>` cookie on the API origin.
+   * Never triggers the browser's native Basic Auth prompt on wrong passwords.
+   */
+  async unlockPage(id: string, password: string): Promise<void> {
+    const url = `${this.getAbsoluteApiUrl()}/p/${encodeURIComponent(id)}/unlock`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({ password }),
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        detail = ((await res.json()) as { error?: string }).error ?? "";
+      } catch {
+        /* ignore */
+      }
+      const message =
+        res.status === 401 && detail === "incorrect password"
+          ? "Incorrect password. Please try again."
+          : detail || `Unable to unlock page (${res.status}).`;
+      const err = new Error(message) as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
+  }
+
+  /** Admin-only: fetch the decrypted password for a password-protected page on demand. */
+  async getPagePassword(id: string): Promise<PagePasswordResponse> {
+    const url = `${this.getBaseUrl()}/api/pages/${encodeURIComponent(id)}/password`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        detail = ((await res.json()) as { error?: string }).error ?? "";
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail || `Failed to load page password (${res.status})`);
+    }
+    return res.json();
+  }
+
+  /** Update mutable fields on a page (such as resetting its password as an admin). */
+  async updatePage(
+    id: string,
+    payload: UpdatePagePayload,
+  ): Promise<{ id: string; key: string; version: number; designVersion: number }> {
+    const url = `${this.getBaseUrl()}/api/pages/${encodeURIComponent(id)}`;
+    const res = await fetch(url, {
+      method: "PUT",
+      headers: this.getHeaders(),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let detail = "";
+      try {
+        detail = ((await res.json()) as { error?: string }).error ?? "";
+      } catch {
+        /* ignore */
+      }
+      throw new Error(detail || `Failed to update page (${res.status})`);
+    }
+    return res.json();
   }
 
   /**

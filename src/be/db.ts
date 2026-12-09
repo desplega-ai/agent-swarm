@@ -6711,6 +6711,7 @@ function rowToPage(row: PageRow): Page {
     contentType: row.contentType as PageContentType,
     authMode: row.authMode as PageAuthMode,
     passwordHash: row.passwordHash ?? undefined,
+    ...(row.authMode === "password" ? { hasViewablePassword: row.passwordEncrypted !== null } : {}),
     body: row.body,
     needsCredentials: row.needsCredentials
       ? (JSON.parse(row.needsCredentials) as string[])
@@ -6733,6 +6734,7 @@ export async function createPage(data: {
   contentType: PageContentType;
   authMode?: PageAuthMode;
   passwordHash?: string;
+  passwordEncrypted?: string | null;
   body: string;
   needsCredentials?: string[];
   theme?: string | null;
@@ -6753,6 +6755,8 @@ export async function createPage(data: {
     contentType: data.contentType,
     authMode: data.authMode ?? "authed",
     passwordHash: data.passwordHash ?? null,
+    passwordEncrypted:
+      (data.authMode ?? "authed") === "password" ? (data.passwordEncrypted ?? null) : null,
     body: data.body,
     needsCredentials: data.needsCredentials ? JSON.stringify(data.needsCredentials) : null,
     theme: data.theme ?? null,
@@ -6767,6 +6771,8 @@ export async function getPage(id: string): Promise<Page | null> {
   const row = await getStorage().repos.pages.findPage(id);
   return row ? rowToPage(row) : null;
 }
+
+export { getPagePassword } from "./db/page-password";
 
 export async function getPageBySlug(agentId: string, slug: string): Promise<Page | null> {
   const row = await getStorage().repos.pages.findPageBySlug(agentId, slug);
@@ -6888,6 +6894,7 @@ export async function updatePage(
     contentType?: PageContentType;
     authMode?: PageAuthMode;
     passwordHash?: string | null;
+    passwordEncrypted?: string | null;
     body?: string;
     needsCredentials?: string[] | null;
     slug?: string;
@@ -6905,6 +6912,12 @@ export async function updatePage(
     contentType: data.contentType,
     authMode: data.authMode,
     passwordHash: data.passwordHash === undefined ? undefined : (data.passwordHash ?? null),
+    passwordEncrypted:
+      data.authMode !== undefined && data.authMode !== "password"
+        ? null
+        : data.passwordEncrypted === undefined
+          ? undefined
+          : (data.passwordEncrypted ?? null),
     body: data.body,
     needsCredentials:
       data.needsCredentials === undefined

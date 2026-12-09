@@ -32,6 +32,7 @@ import {
   Database,
   ExternalLink,
   FileDown,
+  KeyRound,
   Lock,
   Maximize2,
   MessageSquarePlus,
@@ -58,6 +59,7 @@ import { UpgradeRequired } from "@/components/feature-gate/upgrade-required";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { FavoriteButton } from "@/components/shared/favorite-button";
 import { PageActions } from "@/components/shared/page-actions";
+import { SecretInput } from "@/components/shared/secret-input";
 import {
   showVersionUpdatedToast,
   useVersionUpdateToast,
@@ -65,7 +67,6 @@ import {
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -77,11 +78,13 @@ import { getConfig } from "@/lib/config";
 import { getPageContext } from "@/lib/page-context";
 import { PAGE_MODE_PARAM, PAGE_THEME_PARAM, pageFrameQuery } from "@/lib/page-query";
 import { DEFAULT_THEME_ID } from "@/lib/themes";
+import { useCanRequest } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { usePageFeedbackBridge } from "./feedback-bridge";
 import { FeedbackConfirmDialog } from "./feedback-confirm-dialog";
 import { JsonPageRenderer } from "./json-page-renderer";
 import { PageHeaderSummary } from "./page-header-summary";
+import { AdminCardPasswordSection, PagePasswordDialog } from "./page-password-controls";
 import { RoomInspectorDialog } from "./room-inspector";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -144,6 +147,8 @@ function pageContentRevision(page: PageListItem): string {
     "createdAt",
     "api_url",
     "app_url",
+    "passwordHash",
+    "hasViewablePassword",
   ]);
   return JSON.stringify(Object.entries(page).filter(([key]) => !ignored.has(key)));
 }
@@ -384,16 +389,35 @@ function AuthedHtmlFrame({ id, title, frameQuery, iframeRef, className, revision
   );
 }
 
-function PasswordHtmlFrame({ id, title, frameQuery, iframeRef, className, revision }: FrameProps) {
-  const [password, setPassword] = useState("");
-  const [unlocked, setUnlocked] = useState(false);
+interface PasswordFrameExtras {
+  onPasswordUnlocked?: () => Promise<boolean>;
+  canViewPassword?: boolean;
+  canResetPassword?: boolean;
+  hasViewablePassword?: boolean;
+}
 
-  // The src comes from the current `frameQuery` on each render, so a theme or
-  // mode switch reloads the unlocked frame too. The form is gone after the
-  // submit, so `password` keeps the submitted key.
-  if (unlocked) {
+function PasswordHtmlFrame({
+  id,
+  title,
+  frameQuery,
+  iframeRef,
+  className,
+  revision,
+  onPasswordUnlocked,
+  canViewPassword,
+  canResetPassword,
+  hasViewablePassword,
+}: FrameProps & PasswordFrameExtras) {
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  // Used only when a strict cross-site browser drops the Set-Cookie from /unlock.
+  const [fallbackKey, setFallbackKey] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  if (fallbackKey !== null) {
     const params = new URLSearchParams(frameQuery);
-    params.set("key", password);
+    params.set("key", fallbackKey);
     return (
       <PageIframe
         src={`${getPageHtmlUrl(id)}?${params.toString()}`}
@@ -405,9 +429,24 @@ function PasswordHtmlFrame({ id, title, frameQuery, iframeRef, className, revisi
     );
   }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setUnlocked(true);
+    if (!password || submitting) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await api.unlockPage(id, password);
+      const cookieActive = onPasswordUnlocked ? await onPasswordUnlocked() : false;
+      if (!cookieActive) {
+        setFallbackKey(password);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Incorrect password. Please try again.");
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -420,22 +459,46 @@ function PasswordHtmlFrame({ id, title, frameQuery, iframeRef, className, revisi
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="page-password">Password</Label>
-              <Input
+              <SecretInput
+                ref={inputRef}
                 id="page-password"
-                type="password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(value) => {
+                  setPassword(value);
+                  if (error) setError(null);
+                }}
+                autoComplete="off"
+                placeholder="Enter password"
+                disabled={submitting}
+                invalid={Boolean(error)}
+                describedBy={error ? "page-password-error" : undefined}
                 autoFocus
                 required
               />
+              {error ? (
+                <p
+                  id="page-password-error"
+                  role="alert"
+                  className="text-sm text-status-error-strong"
+                >
+                  {error}
+                </p>
+              ) : null}
             </div>
-            <Button type="submit" className="w-full">
-              Unlock
+            <Button type="submit" className="w-full" disabled={submitting || !password}>
+              {submitting ? "Unlocking..." : "Unlock"}
             </Button>
           </form>
+          {canViewPassword ? (
+            <AdminCardPasswordSection
+              pageId={id}
+              canReset={Boolean(canResetPassword)}
+              hasViewablePassword={hasViewablePassword}
+            />
+          ) : null}
         </CardContent>
       </Card>
     </div>
@@ -463,7 +526,11 @@ function PageBody({
   className,
   revision,
   bare = false,
-}: Omit<FrameProps, "title"> & { data: PageMetadata; bare?: boolean }) {
+  onPasswordUnlocked,
+  canViewPassword,
+  canResetPassword,
+  hasViewablePassword,
+}: Omit<FrameProps, "title"> & PasswordFrameExtras & { data: PageMetadata; bare?: boolean }) {
   if (data.contentType === "application/json" && bare) {
     return (
       <div className="min-h-0 flex-1 overflow-auto p-4 md:p-6">
@@ -496,7 +563,18 @@ function PageBody({
     case "authed":
       return <AuthedHtmlFrame {...frame} />;
     case "password":
-      return <PasswordHtmlFrame {...frame} />;
+      if (data.version === 0) {
+        return (
+          <PasswordHtmlFrame
+            {...frame}
+            onPasswordUnlocked={onPasswordUnlocked}
+            canViewPassword={canViewPassword}
+            canResetPassword={canResetPassword}
+            hasViewablePassword={hasViewablePassword}
+          />
+        );
+      }
+      return <PublicHtmlFrame {...frame} />;
   }
 }
 
@@ -523,7 +601,9 @@ export function PagePreviewBody({
 }) {
   const dashboard = useTheme();
   const viewer = themePreset ? { ...dashboard, preset: themePreset } : dashboard;
-  const { data, error, isLoading } = useQuery({
+  const canViewPassword = useCanRequest("page.read.secrets");
+  const canResetPassword = useCanRequest();
+  const { data, error, isLoading, refetch } = useQuery({
     queryKey: ["page-metadata", id],
     queryFn: () => fetchPageMetadataWithLaunchRetry(id),
     staleTime: Infinity,
@@ -533,6 +613,10 @@ export function PagePreviewBody({
     refetchOnReconnect: false,
     retry: false,
   });
+  const handlePasswordUnlocked = useCallback(async () => {
+    const result = await refetch();
+    return Boolean(result.data && result.data.version > 0);
+  }, [refetch]);
   if (isLoading) return <Skeleton className={className} />;
   if (error || !data) {
     return <ArtifactPageError message={error instanceof Error ? error.message : "Not found"} />;
@@ -544,6 +628,9 @@ export function PagePreviewBody({
       frameQuery={withViewerTheme(frameQuery, viewer)}
       className={className}
       revision={revision}
+      onPasswordUnlocked={handlePasswordUnlocked}
+      canViewPassword={canViewPassword}
+      canResetPassword={canResetPassword}
     />
   );
 }
@@ -640,6 +727,8 @@ export default function ArtifactPage() {
   const [frameRevision, setFrameRevision] = useState(0);
   const [frameInstance] = useState(() => String(Date.now()));
   const favoriteToggle = useFavoriteToggle("page");
+  const canViewPassword = useCanRequest("page.read.secrets");
+  const canResetPassword = useCanRequest();
 
   const {
     data,
@@ -712,6 +801,11 @@ export default function ArtifactPage() {
   // top-level navigation so authed/password pages still resolve. Triggered
   // synchronously from the click so the pop-up isn't blocked. The PDF keeps
   // the viewer's preset but never the dark mode: print is always light.
+  const handlePasswordUnlocked = useCallback(async () => {
+    const result = await refetchMetadata();
+    return Boolean(result.data && result.data.version > 0);
+  }, [refetchMetadata]);
+
   const handleExportPdf = useCallback(() => {
     if (!pageId) return;
     const query = withViewerTheme("?print=1", { preset: viewer.preset, theme: "light" });
@@ -741,6 +835,12 @@ export default function ArtifactPage() {
     return <ArtifactPageError message={msg} />;
   }
 
+  const displayTitle = data.version === 0 && pageRow?.title ? pageRow.title : data.title;
+  const displayDescription =
+    data.version === 0 && pageRow?.description !== undefined
+      ? (pageRow.description ?? null)
+      : data.description;
+
   const body = (
     <PageBody
       id={pageId!}
@@ -750,6 +850,10 @@ export default function ArtifactPage() {
       className={chromeless ? FRAME_CHROMELESS_CLASS : fullMode ? undefined : FRAME_FILL_CLASS}
       revision={`${frameInstance}-${frameRevision}`}
       bare={chromeless}
+      onPasswordUnlocked={handlePasswordUnlocked}
+      canViewPassword={canViewPassword}
+      canResetPassword={canResetPassword}
+      hasViewablePassword={pageRow?.hasViewablePassword}
     />
   );
 
@@ -794,17 +898,19 @@ export default function ArtifactPage() {
       <PageHeader
         // One row at every width: the summary truncates, the icon actions
         // keep their size.
-        title={data.title}
+        title={displayTitle}
         description={
-          <PageHeaderSummary description={data.description} slug={pageRow?.slug ?? null} />
+          <PageHeaderSummary description={displayDescription} slug={pageRow?.slug ?? null} />
         }
         action={
           <PageHeaderActions
             id={pageId!}
-            title={data.title}
+            title={displayTitle}
             frameQuery={frameQuery}
             themedFrameQuery={themedFrameQuery}
             authMode={data.authMode}
+            canViewPassword={canViewPassword}
+            canResetPassword={canResetPassword}
             favorite={pageRow?.favorite}
             favoriteDisabled={favoriteToggle.isPending}
             onToggleFavorite={() =>
@@ -855,10 +961,11 @@ function HeaderIconButton({
 
 /**
  * The header's icon actions. "Open" pops `/p/:id` (the canonical API-served
- * URL) in a new tab. For password mode, opening the link triggers the
- * browser's native Basic-auth dialog; for authed mode it 401s unless the
- * page-session cookie still applies (works fine when the SPA is at the same
- * origin as the API; in cross-origin dev the cookie may not flow).
+ * URL) in a new tab. For password mode, opening the link renders the HTML
+ * password form unless the page-session cookie already applies; for authed
+ * mode it 401s unless the page-session cookie still applies (works fine when
+ * the SPA is at the same origin as the API; in cross-origin dev the cookie may
+ * not flow).
  */
 function PageHeaderActions({
   id,
@@ -866,6 +973,8 @@ function PageHeaderActions({
   frameQuery,
   themedFrameQuery,
   authMode,
+  canViewPassword,
+  canResetPassword,
   favorite,
   favoriteDisabled,
   onToggleFavorite,
@@ -880,6 +989,8 @@ function PageHeaderActions({
   /** `frameQuery` plus the viewer theme, for the "Open" link. */
   themedFrameQuery: string;
   authMode: PageMetadata["authMode"];
+  canViewPassword?: boolean;
+  canResetPassword?: boolean;
   favorite?: boolean;
   favoriteDisabled?: boolean;
   onToggleFavorite: () => void;
@@ -888,6 +999,8 @@ function PageHeaderActions({
   feedback?: { on: boolean; onToggle: () => void };
 }) {
   const [roomOpen, setRoomOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const showPasswordControl = authMode === "password" && Boolean(canViewPassword);
   // The share link carries the same query as the iframe, so "Open" keeps
   // whatever filter, theme and mode the page is showing.
   const href = getPageHtmlUrl(id) + themedFrameQuery;
@@ -929,6 +1042,13 @@ function PageHeaderActions({
                 onSelect={feedback.onToggle}
               />
             ) : null}
+            {showPasswordControl ? (
+              <ActionSheetItem
+                icon={KeyRound}
+                label="Manage access"
+                onSelect={() => setPasswordOpen(true)}
+              />
+            ) : null}
             <ActionSheetItem
               icon={ExternalLink}
               label={authMode === "password" ? "Open in a new tab (password)" : "Open in a new tab"}
@@ -965,6 +1085,15 @@ function PageHeaderActions({
               <MessageSquarePlus className="size-4" />
             </HeaderIconButton>
           ) : null}
+          {showPasswordControl ? (
+            <HeaderIconButton
+              label="Manage access"
+              tooltip="View or reset page password"
+              onClick={() => setPasswordOpen(true)}
+            >
+              <KeyRound className="size-4" />
+            </HeaderIconButton>
+          ) : null}
           <HeaderIconButton
             asChild
             label="Open"
@@ -992,6 +1121,15 @@ function PageHeaderActions({
         </div>
       </PageActions>
       <RoomInspectorDialog key={id} pageId={id} open={roomOpen} onOpenChange={setRoomOpen} />
+      {showPasswordControl ? (
+        <PagePasswordDialog
+          key={`pw-${id}`}
+          pageId={id}
+          open={passwordOpen}
+          onOpenChange={setPasswordOpen}
+          canReset={Boolean(canResetPassword)}
+        />
+      ) : null}
     </>
   );
 }

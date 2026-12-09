@@ -108,6 +108,32 @@ const publicPageJsonRoute = route({
   auth: { apiKey: false },
 });
 
+const unlockPageRoute = route({
+  method: "post",
+  path: "/p/{id}/unlock",
+  pattern: ["p", null, "unlock"],
+  summary: "Verify a password-protected page password and mint a page-session cookie",
+  tags: ["Pages"],
+  params: z.object({ id: z.string() }),
+  body: z.object({ password: z.string().min(1) }),
+  maxBodyBytes: 4096,
+  responses: {
+    200: {
+      description: "Password verified and page-session cookie minted",
+      schema: z.object({ ok: z.literal(true) }),
+    },
+    303: { description: "Redirect back to /p/{id} after form-based unlock" },
+    400: { description: "Invalid request or page is not password-protected" },
+    401: { description: "Incorrect password" },
+    404: { description: "Page not found" },
+  },
+  auth: { apiKey: false },
+  rbac: {
+    ungated:
+      "public password-unlock endpoint; verifies the page password via bcrypt and mints a guest page-session cookie",
+  },
+});
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /**
@@ -531,6 +557,327 @@ function extractPasswordCandidate(
   return decoded.slice(colonIdx + 1);
 }
 
+function buildPromptCsp(): string {
+  // Never allow framing of the password prompt (not even 'self'): agent-authored
+  // public pages run scripts on the same API origin and could read the framed
+  // password input DOM. The dashboard renders its own React unlock card.
+  return [
+    "default-src 'none'",
+    "base-uri 'none'",
+    "script-src 'unsafe-inline'",
+    "style-src 'unsafe-inline'",
+    "connect-src 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+function sendPasswordPromptHtml(res: ServerResponse, pageId: string, errorMessage?: string): void {
+  res.writeHead(401, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Content-Security-Policy": buildPromptCsp(),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(renderPasswordPromptHtml(pageId, errorMessage));
+}
+
+/**
+ * True when the caller expects an HTML document (browser tab navigation or
+ * iframe load) rather than a JSON API response. Never emits WWW-Authenticate:
+ * browsers render the returned HTML password form cleanly instead of popping
+ * up a native Basic Auth dialog.
+ */
+function wantsHtmlPasswordPrompt(req: IncomingMessage): boolean {
+  const fetchDest = String(req.headers["sec-fetch-dest"] ?? "").toLowerCase();
+  if (fetchDest === "document" || fetchDest === "iframe") return true;
+  const accept = String(req.headers.accept ?? "").toLowerCase();
+  return accept.includes("text/html");
+}
+
+const COOKIE_BLOCKED_ERROR =
+  "Your browser blocked the page session cookie. Enable cookies for this site and try again.";
+
+function renderPasswordPromptHtml(pageId: string, errorMessage?: string): string {
+  const encodedId = encodeURIComponent(pageId);
+  const unlockAction = `/p/${encodedId}/unlock`;
+  const safeActionJson = JSON.stringify(unlockAction).replace(/</g, "\\u003c");
+  const initialError = errorMessage ? escapeHtml(errorMessage) : "";
+  const errorHidden = errorMessage ? "" : " hidden";
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Password required</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --card: #ffffff;
+        --fg: #18181b;
+        --muted: #71717a;
+        --border: #e4e4e7;
+        --input-bg: #ffffff;
+        --primary: #b45309;
+        --primary-hover: #92400e;
+        --primary-fg: #fafafa;
+        --error: #b91c1c;
+        --error-bg: rgba(185, 28, 28, 0.08);
+        --error-border: rgba(185, 28, 28, 0.25);
+        --ring: rgba(180, 83, 9, 0.4);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #18181b;
+          --card: #27272a;
+          --fg: #fafafa;
+          --muted: #a1a1aa;
+          --border: rgba(255, 255, 255, 0.12);
+          --input-bg: rgba(255, 255, 255, 0.05);
+          --primary: #d97706;
+          --primary-hover: #b45309;
+          --primary-fg: #18181b;
+          --error: #fca5a5;
+          --error-bg: rgba(239, 68, 68, 0.12);
+          --error-border: rgba(239, 68, 68, 0.35);
+          --ring: rgba(217, 119, 6, 0.45);
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .card {
+        width: 100%;
+        max-width: 380px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 24px;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 16px;
+        font-weight: 600;
+        line-height: 1.3;
+      }
+      .subtitle {
+        margin: 0 0 18px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+      label {
+        display: block;
+        margin-bottom: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--fg);
+      }
+      .field {
+        position: relative;
+        margin-bottom: 12px;
+      }
+      input[type="password"], input[type="text"] {
+        width: 100%;
+        height: 36px;
+        padding: 6px 64px 6px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--input-bg);
+        color: var(--fg);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 13px;
+        outline: none;
+      }
+      input:focus {
+        border-color: var(--primary);
+        box-shadow: 0 0 0 2px var(--ring);
+      }
+      .toggle {
+        position: absolute;
+        top: 50%;
+        right: 6px;
+        transform: translateY(-50%);
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 4px 6px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      .toggle:hover { color: var(--fg); }
+      .error {
+        margin: 0 0 12px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--error-border);
+        background: var(--error-bg);
+        color: var(--error);
+        font-size: 13px;
+      }
+      .error[hidden] { display: none; }
+      button[type="submit"] {
+        width: 100%;
+        height: 36px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--primary);
+        color: var(--primary-fg);
+        font-size: 14px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      button[type="submit"]:hover:not(:disabled) { background: var(--primary-hover); }
+      button[type="submit"]:disabled { opacity: 0.5; cursor: not-allowed; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>Password required</h1>
+      <p class="subtitle">Enter the page password to continue.</p>
+      <form id="unlock-form" method="post" action="${escapeHtml(unlockAction)}">
+        <label for="page-password">Password</label>
+        <div class="field">
+          <input id="page-password" name="password" type="password" autocomplete="off" required autofocus>
+          <button id="toggle-visibility" class="toggle" type="button" aria-label="Show password">Show</button>
+        </div>
+        <p id="unlock-error" class="error" role="alert"${errorHidden}>${initialError}</p>
+        <button id="unlock-submit" type="submit">Unlock</button>
+      </form>
+    </main>
+    <script>
+      (function () {
+        var form = document.getElementById("unlock-form");
+        var input = document.getElementById("page-password");
+        var errorEl = document.getElementById("unlock-error");
+        var submitBtn = document.getElementById("unlock-submit");
+        var toggleBtn = document.getElementById("toggle-visibility");
+        toggleBtn.addEventListener("click", function () {
+          var showing = input.type === "text";
+          input.type = showing ? "password" : "text";
+          toggleBtn.textContent = showing ? "Show" : "Hide";
+          toggleBtn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+          input.focus();
+        });
+        form.addEventListener("submit", function (event) {
+          event.preventDefault();
+          var password = input.value;
+          if (!password) return;
+          errorEl.hidden = true;
+          errorEl.textContent = "";
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Unlocking...";
+          fetch(${safeActionJson}, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ password: password }),
+          })
+            .then(function (res) {
+              if (res.ok) {
+                var next = new URL(window.location.href);
+                next.searchParams.delete("key");
+                next.searchParams.set("unlocked", "1");
+                window.location.replace(next.toString());
+                return null;
+              }
+              return res.json().catch(function () { return {}; }).then(function (data) {
+                var msg = (data && data.error === "incorrect password")
+                  ? "Incorrect password. Please try again."
+                  : (data && typeof data.error === "string" && data.error)
+                    ? data.error
+                    : "Unable to unlock page.";
+                errorEl.textContent = msg;
+                errorEl.hidden = false;
+                submitBtn.disabled = false;
+                submitBtn.textContent = "Unlock";
+                input.focus();
+                input.select();
+              });
+            })
+            .catch(function () {
+              errorEl.textContent = "Network error. Please try again.";
+              errorEl.hidden = false;
+              submitBtn.disabled = false;
+              submitBtn.textContent = "Unlock";
+            });
+        });
+      })();
+    </script>
+  </body>
+</html>`;
+}
+
+async function readFormUrlEncodedPassword(
+  req: IncomingMessage,
+  maxBytes = 4096,
+): Promise<{ ok: true; password: string } | { ok: false; tooLarge: boolean }> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) return { ok: false, tooLarge: true };
+    chunks.push(buf);
+  }
+  const raw = Buffer.concat(chunks).toString("utf8");
+  const password = new URLSearchParams(raw).get("password");
+  if (!password || password.length === 0) return { ok: false, tooLarge: false };
+  return { ok: true, password };
+}
+
+async function verifyPagePassword(
+  candidate: string,
+  passwordHash: string | undefined,
+): Promise<boolean> {
+  if (!passwordHash) return false;
+  try {
+    return await Bun.password.verify(candidate, passwordHash);
+  } catch {
+    return false;
+  }
+}
+
+function sendPasswordChallenge(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pageId: string,
+  isJsonRoute: boolean,
+  errorCode: "password required" | "incorrect password",
+  queryParams: URLSearchParams,
+): void {
+  if (!isJsonRoute && wantsHtmlPasswordPrompt(req)) {
+    const message =
+      errorCode === "incorrect password"
+        ? "Incorrect password. Please try again."
+        : queryParams.get("unlocked") === "1"
+          ? COOKIE_BLOCKED_ERROR
+          : undefined;
+    sendPasswordPromptHtml(res, pageId, message);
+    return;
+  }
+  res.writeHead(401, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+  });
+  res.end(JSON.stringify({ error: errorCode }));
+}
+
 // ─── Handler ────────────────────────────────────────────────────────────────
 
 export async function handlePagesPublic(
@@ -539,10 +886,88 @@ export async function handlePagesPublic(
   pathSegments: string[],
   queryParams: URLSearchParams,
 ): Promise<boolean> {
-  // Both routes share the same `["p", null]` pattern; we discriminate by
+  // POST /p/:id/unlock: verify password and mint page-session cookie without
+  // ever emitting WWW-Authenticate.
+  if (unlockPageRoute.match(req.method, pathSegments)) {
+    const contentType = String(req.headers["content-type"] ?? "").toLowerCase();
+    const isFormSubmit = contentType.startsWith("application/x-www-form-urlencoded");
+    let id: string;
+    let password: string;
+    if (isFormSubmit) {
+      id = pathSegments[1] ?? "";
+      const formResult = await readFormUrlEncodedPassword(req);
+      if (!formResult.ok) {
+        if (formResult.tooLarge) {
+          res.writeHead(413, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(JSON.stringify({ error: "Payload too large" }));
+          return true;
+        }
+        const missingPage = await getPage(id);
+        if (!missingPage) {
+          res.writeHead(404, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(JSON.stringify({ error: "Page not found" }));
+          return true;
+        }
+        if (missingPage.authMode !== "password") {
+          res.writeHead(400, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(JSON.stringify({ error: "Page is not password-protected" }));
+          return true;
+        }
+        sendPasswordPromptHtml(res, missingPage.id, "Password is required.");
+        return true;
+      }
+      password = formResult.password;
+    } else {
+      const parsed = await unlockPageRoute.parse(req, res, pathSegments, queryParams);
+      if (!parsed) return true;
+      id = parsed.params.id;
+      password = parsed.body.password;
+    }
+
+    const page = await getPage(id);
+    if (!page) {
+      res.writeHead(404, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ error: "Page not found" }));
+      return true;
+    }
+    if (page.authMode !== "password") {
+      res.writeHead(400, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ error: "Page is not password-protected" }));
+      return true;
+    }
+
+    const matched = await verifyPagePassword(password, page.passwordHash);
+    if (!matched) {
+      if (isFormSubmit) {
+        sendPasswordPromptHtml(res, page.id, "Incorrect password. Please try again.");
+      } else {
+        res.writeHead(401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(JSON.stringify({ error: "incorrect password" }));
+      }
+      return true;
+    }
+
+    const cookies = await pageSessionSetCookies(req, page.id, {
+      dev: isLocalDevPageRequest(req),
+    });
+    if (isFormSubmit) {
+      res.writeHead(303, {
+        Location: `/p/${encodeURIComponent(page.id)}?unlocked=1`,
+        "Cache-Control": "no-store",
+        "Set-Cookie": cookies,
+      });
+      res.end();
+      return true;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Set-Cookie", cookies);
+    unlockPageRoute.respond(res, 200, { ok: true });
+    return true;
+  }
+
+  // Both GET routes share the same `["p", null]` pattern; we discriminate by
   // suffix on the second segment. The route() registrations exist mainly so
-  // isPublicRoute() lets these through the bearer gate — actual dispatch is
-  // handled here.
+  // isPublicRoute() lets these through the bearer gate.
   if (pathSegments.length !== 2 || pathSegments[0] !== "p") return false;
   if (req.method !== "GET") return false;
 
@@ -585,40 +1010,28 @@ export async function handlePagesPublic(
   let inlineSetCookie: string[] = [];
 
   if (!access.ok) {
-    // Password flow: cookie missing/invalid, try `?key=` then Basic.
+    // Password flow: cookie missing/invalid, try `?key=` then Basic header.
     if (access.needsPassword) {
       const candidate = extractPasswordCandidate(req, queryParams);
       if (candidate !== null && page.passwordHash) {
         // Bun.password.verify is constant-time (bcrypt). NEVER log the
-        // candidate or hash — they may carry user-provided secrets.
-        let matched = false;
-        try {
-          matched = await Bun.password.verify(candidate, page.passwordHash);
-        } catch {
-          matched = false;
-        }
+        // candidate or hash: they may carry user-provided secrets.
+        const matched = await verifyPagePassword(candidate, page.passwordHash);
         if (matched) {
           inlineSetCookie = await pageSessionSetCookies(req, page.id, {
             dev: isLocalDevPageRequest(req),
           });
           // fall through to the regular 200 path below.
         } else {
-          // Wrong password → 401 + WWW-Authenticate so the browser re-prompts.
-          res.writeHead(401, {
-            "Content-Type": "application/json",
-            "WWW-Authenticate": `Basic realm="page ${page.id}"`,
-          });
-          res.end(JSON.stringify({ error: "incorrect password" }));
+          // Wrong password: never emit WWW-Authenticate so browsers do not pop
+          // up a native Basic Auth dialog.
+          sendPasswordChallenge(req, res, page.id, isJsonRoute, "incorrect password", queryParams);
           return true;
         }
       } else {
-        // No candidate at all → 401 + WWW-Authenticate so the browser shows
-        // the native Basic auth dialog.
-        res.writeHead(401, {
-          "Content-Type": "application/json",
-          "WWW-Authenticate": `Basic realm="page ${page.id}"`,
-        });
-        res.end(JSON.stringify({ error: "password required" }));
+        // No password yet: render an HTML form for browser navigations and a
+        // clean JSON 401 for API/SPA fetches, without WWW-Authenticate.
+        sendPasswordChallenge(req, res, page.id, isJsonRoute, "password required", queryParams);
         return true;
       }
     } else {

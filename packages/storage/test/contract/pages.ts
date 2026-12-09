@@ -231,6 +231,7 @@ export function pagesContract(engine: ContractEngine): void {
       contentType: "text/html",
       authMode: "authed",
       passwordHash: null,
+      passwordEncrypted: null,
       body: "<p/>",
       needsCredentials: null,
       theme: null,
@@ -296,6 +297,41 @@ export function pagesContract(engine: ContractEngine): void {
         sql`SELECT 1 AS one FROM kv_entries WHERE namespace = 'task:page:p1'`,
       );
       expect(kv).toBeNull();
+
+      // passwordEncrypted persists for password pages, updates on reset, and clears when leaving password mode.
+      const pw = await repo.insertPage(
+        pageRow("p-pw", {
+          authMode: "password",
+          passwordHash: "hash-1",
+          passwordEncrypted: "enc-1",
+        }),
+      );
+      expect(pw?.passwordEncrypted).toBe("enc-1");
+      const pwUntouched = await repo.updatePage("p-pw", { title: "Renamed" }, T1);
+      expect(pwUntouched?.passwordEncrypted).toBe("enc-1");
+      const pwReset = await repo.updatePage(
+        "p-pw",
+        { passwordHash: "hash-2", passwordEncrypted: "enc-2" },
+        T1,
+      );
+      expect(pwReset?.passwordEncrypted).toBe("enc-2");
+      const pwPublic = await repo.updatePage("p-pw", { authMode: "public" }, T2);
+      expect(pwPublic?.passwordEncrypted).toBeNull();
+
+      // A stale password reset arriving after authMode left "password" must not restore ciphertext.
+      const staleReset = await repo.updatePage(
+        "p-pw",
+        { passwordHash: "hash-stale", passwordEncrypted: "enc-stale" },
+        T2,
+      );
+      expect(staleReset?.authMode).toBe("public");
+      expect(staleReset?.passwordEncrypted).toBeNull();
+
+      // Non-password inserts never retain passwordEncrypted.
+      const nonPw = await repo.insertPage(
+        pageRow("p-pub", { authMode: "public", passwordEncrypted: "should-drop" }),
+      );
+      expect(nonPw?.passwordEncrypted).toBeNull();
     });
 
     test("metrics and metric and app versions", async () => {

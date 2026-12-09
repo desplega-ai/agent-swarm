@@ -21,6 +21,7 @@ import {
   createUser,
   getDbClient,
   getPageBySlug,
+  getPagePassword,
   getPageVersions,
   initDb,
 } from "../be/db";
@@ -276,7 +277,7 @@ describe("create_page MCP tool", () => {
     expect(result.isError).toBe(true);
   });
 
-  test("password is hashed (not stored verbatim)", async () => {
+  test("password is hashed and stored encrypted for password-mode pages (and cleared on mode change)", async () => {
     const tool = buildServer();
     await tool.handler(
       {
@@ -293,6 +294,29 @@ describe("create_page MCP tool", () => {
     expect(row?.passwordHash).toBeDefined();
     expect(row?.passwordHash).not.toBe("example-open-sesame");
     expect(await Bun.password.verify("example-open-sesame", row!.passwordHash!)).toBe(true);
+    expect(row?.hasViewablePassword).toBe(true);
+    expect(await getPagePassword(row!.id)).toEqual({
+      authMode: "password",
+      password: "example-open-sesame",
+      viewable: true,
+    });
+
+    // Upserting to public mode clears passwordEncrypted to NULL.
+    await tool.handler(
+      {
+        title: "Pw",
+        slug: "pw-tool",
+        body: "public now",
+        contentType: "text/html",
+        authMode: "public",
+      },
+      fakeMeta,
+    );
+    const cleared = await getDbClient().get<{ passwordEncrypted: string | null }>(
+      `SELECT "passwordEncrypted" FROM pages WHERE id = ?`,
+      [row!.id],
+    );
+    expect(cleared?.passwordEncrypted).toBeNull();
   });
 
   describe("design fields", () => {
