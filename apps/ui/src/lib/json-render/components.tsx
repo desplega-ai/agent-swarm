@@ -3107,9 +3107,10 @@ function FormComponent({ props }: { props: FormProps }) {
                 onChange={(next) => set(`${basePath}/${field.name}`, next)}
                 onSubmitKey={
                   props.submitOnEnter
-                    ? () => {
+                    ? (form) => {
                         // Same gate as the disabled submit button: no double submit mid-chain.
-                        if (!submitting && !blockedByConnection) void submit();
+                        // requestSubmit runs native validation first, as a Send click does.
+                        if (!submitting && !blockedByConnection) form?.requestSubmit();
                       }
                     : undefined
                 }
@@ -3180,7 +3181,7 @@ function FormTextarea({
   rows?: number;
   maxRows?: number;
   onChange: (value: string) => void;
-  onSubmitKey?: () => void;
+  onSubmitKey?: (form: HTMLFormElement | null) => void;
   inlineAction?: ReactNode;
 }) {
   // py-2 (1rem) of padding, plus the 2px border unless the inline wrapper draws it.
@@ -3197,7 +3198,18 @@ function FormTextarea({
           ? "resize-none rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
           : undefined
       }
-      style={rows || maxRows ? { minHeight: lines(rows), maxHeight: lines(maxRows) } : undefined}
+      style={
+        rows || maxRows
+          ? {
+              // min-height beats max-height in CSS, so no floor may exceed the cap:
+              // rows clamps to maxRows, and without rows the Textarea's 4rem (min-h-16) does.
+              minHeight: rows
+                ? lines(maxRows ? Math.min(rows, maxRows) : rows)
+                : `min(4rem, ${lines(maxRows)})`,
+              maxHeight: lines(maxRows),
+            }
+          : undefined
+      }
       onChange={(event) => onChange(event.target.value)}
       onKeyDown={
         onSubmitKey
@@ -3206,7 +3218,7 @@ function FormTextarea({
               const composing = event.nativeEvent.isComposing || event.keyCode === 229;
               if (event.key !== "Enter" || event.shiftKey || composing) return;
               event.preventDefault();
-              onSubmitKey();
+              onSubmitKey(event.currentTarget.form);
             }
           : undefined
       }

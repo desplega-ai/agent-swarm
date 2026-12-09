@@ -349,10 +349,35 @@ test("Form.submitOnEnter submits on Enter only; maxRows caps a text field's heig
   expect(submits).toBe(0);
   expect(await press({ key: "Enter" })).toBe(true);
   expect(submits).toBe(1);
+  // Enter goes through native validation like a Send click: bad input in an
+  // optional number (Chromium's `e`) blocks it instead of being dropped.
+  await render({
+    fields: [
+      { name: "budget", kind: "number" },
+      { name: "idea", kind: "text", maxRows: 1 },
+    ],
+    submitOnEnter: true,
+  });
+  const budget = host.querySelector("input") as HTMLInputElement;
+  budget.setCustomValidity("bad input");
+  expect(await press({ key: "Enter" })).toBe(true);
+  expect(submits).toBe(1);
+  budget.setCustomValidity("");
+  await press({ key: "Enter" });
+  expect(submits).toBe(2);
+  // maxRows alone bounds the Textarea's 4rem floor, so a one-line cap holds.
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.minHeight).toBe(
+    "min(4rem, calc(1lh + 1rem + 2px))",
+  );
+  // rows past the cap clamps to it.
+  await render({ fields: [{ name: "idea", kind: "text", rows: 5, maxRows: 2 }] });
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.minHeight).toBe(
+    "calc(2lh + 1rem + 2px)",
+  );
   // Off by default: Enter is a plain newline and the box has no cap.
   await render({ fields: [{ name: "idea", kind: "text", rows: 2 }] });
   expect(await press({ key: "Enter" })).toBe(false);
-  expect(submits).toBe(1);
+  expect(submits).toBe(2);
   expect((host.querySelector("textarea") as HTMLTextAreaElement).style.maxHeight).toBe("");
   await act(async () => root.unmount());
 });
