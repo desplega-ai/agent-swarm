@@ -19,6 +19,7 @@ import dreamingVerify, {
 } from "../be/seed-scripts/catalog/dreaming-verify";
 import { executeReadOnlyQuery } from "../http/db-query-shared";
 import { scrubObject } from "../utils/secret-scrubber";
+import { validateJsonSchema } from "../workflows/json-schema-validator";
 
 const TEST_DB_PATH = "./test-dreaming-verify-skill-files.sqlite";
 
@@ -35,17 +36,29 @@ async function removeDbFiles(path: string): Promise<void> {
   }
 }
 
-const ctx = {
-  swarm: {
-    db_query: async ({ sql, params = [] }: { sql: string; params?: unknown[] }) =>
-      scrubObject(executeReadOnlyQuery(sql, params)),
-    kv_getOrNull: async ({ namespace, key }: { namespace: string; key: string }) =>
-      scrubObject(await getKv(namespace, key)),
-    kv_set: async ({ namespace, key, value }: { namespace: string; key: string; value: unknown }) =>
-      scrubObject(await upsertKv({ namespace, key, value, valueType: "json", expiresAt: null })),
-    kv_list: async () => ({ entries: [] }),
-  },
-} as any;
+function makeCtx(maxRows?: number) {
+  return {
+    swarm: {
+      db_query: async ({ sql, params = [] }: { sql: string; params?: unknown[] }) =>
+        scrubObject(executeReadOnlyQuery(sql, params, maxRows)),
+      kv_getOrNull: async ({ namespace, key }: { namespace: string; key: string }) =>
+        scrubObject(await getKv(namespace, key)),
+      kv_set: async ({
+        namespace,
+        key,
+        value,
+      }: {
+        namespace: string;
+        key: string;
+        value: unknown;
+      }) =>
+        scrubObject(await upsertKv({ namespace, key, value, valueType: "json", expiresAt: null })),
+      kv_list: async () => ({ entries: [] }),
+    },
+  } as any;
+}
+
+const ctx = makeCtx();
 
 describe("dreaming-verify bundled skill files", () => {
   let leadId = "";
@@ -123,12 +136,68 @@ describe("dreaming-verify bundled skill files", () => {
     ]);
   });
 
-  test("positive control: confirms claimed file without sha256 when the file exists", async () => {
+  test("B1 negative control: rejects path-only file claims including stale files dated before the run", async () => {
     const since = new Date(Date.now() - 10_000).toISOString();
-    const skillBody = "---\nname: no-sha-skill\ndescription: test\n---\nBody\n";
-    const fileBody = "# Reference\n";
+    const skillBody = "---\nname: stale-claim-skill\ndescription: test\n---\nBody\n";
     const skill = await createSkill({
-      name: "no-sha-skill",
+      name: "stale-claim-skill",
+      description: "test",
+      content: skillBody,
+      scope: "swarm",
+    });
+    await upsertSkillFile(skill.id, {
+      path: "references/stale.md",
+      content: "# Old content from 2000\n",
+      mimeType: "text/markdown",
+    });
+    await getDbClient().run(
+      'UPDATE skill_files SET "lastUpdatedAt" = $1 WHERE "skillId" = $2 AND path = $3',
+      ["2000-01-01T00:00:00.000Z", skill.id, "references/stale.md"],
+    );
+    const updated = (await getSkillById(skill.id))!;
+
+    for (const files of [
+      [{ path: "references/stale.md" }],
+      ["references/stale.md"],
+      [{ path: "references/stale.md", contentSha256: "   " }],
+      { "references/stale.md": "" },
+    ]) {
+      const out: any = await dreamingVerify(
+        {
+          dryRun: false,
+          since,
+          leadAgentId: leadId,
+          skills: {
+            results: [
+              {
+                actionId: "A1",
+                status: "applied",
+                skillId: skill.id,
+                versionAfter: updated.version,
+                contentSha256: await sha256(skillBody),
+                files,
+              },
+            ],
+          },
+        },
+        ctx,
+      );
+
+      expect(out.ok).toBe(false);
+      expect(out.confirmed).toEqual([]);
+      expect(out.claimMismatch).toHaveLength(1);
+      expect(out.claimMismatch[0].detail).toContain(
+        "file references/stale.md missing contentSha256",
+      );
+    }
+  });
+
+  test("B1 positive and negative controls: accepts inline content evidence and rejects mismatched content", async () => {
+    const since = new Date(Date.now() - 10_000).toISOString();
+    const skillBody = "---\nname: inline-content-skill\ndescription: test\n---\nBody\n";
+    const fileBody = "# Fresh Reference\n";
+    const skill = await createSkill({
+      name: "inline-content-skill",
       description: "test",
       content: skillBody,
       scope: "swarm",
@@ -138,6 +207,80 @@ describe("dreaming-verify bundled skill files", () => {
       content: fileBody,
       mimeType: "text/markdown",
     });
+    const updated = (await getSkillById(skill.id))!;
+
+    const okOut: any = await dreamingVerify(
+      {
+        dryRun: false,
+        since,
+        leadAgentId: leadId,
+        skills: {
+          results: [
+            {
+              actionId: "A1",
+              status: "applied",
+              skillId: skill.id,
+              versionAfter: updated.version,
+              contentSha256: await sha256(skillBody),
+              files: [{ path: "references/notes.md", content: fileBody }],
+            },
+          ],
+        },
+      },
+      ctx,
+    );
+
+    expect(okOut.ok).toBe(true);
+    expect(okOut.claimMismatch).toEqual([]);
+    expect(okOut.unclaimed).toEqual([]);
+    expect(okOut.confirmed[0].files).toEqual([
+      { path: "references/notes.md", contentSha256: await sha256(fileBody) },
+    ]);
+
+    const badOut: any = await dreamingVerify(
+      {
+        dryRun: false,
+        since,
+        leadAgentId: leadId,
+        skills: {
+          results: [
+            {
+              actionId: "A1",
+              status: "applied",
+              skillId: skill.id,
+              versionAfter: updated.version,
+              contentSha256: await sha256(skillBody),
+              files: [{ path: "references/notes.md", content: "# Stale Reference\n" }],
+            },
+          ],
+        },
+      },
+      ctx,
+    );
+
+    expect(badOut.ok).toBe(false);
+    expect(badOut.confirmed).toEqual([]);
+    expect(badOut.claimMismatch[0].detail).toContain("file references/notes.md: sha");
+  });
+
+  test("B1 compatibility control: preserves historical actions with no files field", async () => {
+    const since = new Date(Date.now() - 10_000).toISOString();
+    const skillBody = "---\nname: legacy-skill\ndescription: test\n---\nBody\n";
+    const skill = await createSkill({
+      name: "legacy-skill",
+      description: "test",
+      content: skillBody,
+      scope: "swarm",
+    });
+    await upsertSkillFile(skill.id, {
+      path: "references/historical.md",
+      content: "untouched bundled file",
+      mimeType: "text/markdown",
+    });
+    await getDbClient().run(
+      'UPDATE skill_files SET "lastUpdatedAt" = $1 WHERE "skillId" = $2 AND path = $3',
+      ["2000-01-01T00:00:00.000Z", skill.id, "references/historical.md"],
+    );
     const updated = (await getSkillById(skill.id))!;
 
     const out: any = await dreamingVerify(
@@ -153,7 +296,6 @@ describe("dreaming-verify bundled skill files", () => {
               skillId: skill.id,
               versionAfter: updated.version,
               contentSha256: await sha256(skillBody),
-              files: [{ path: "references/notes.md" }],
             },
           ],
         },
@@ -164,8 +306,14 @@ describe("dreaming-verify bundled skill files", () => {
     expect(out.ok).toBe(true);
     expect(out.claimMismatch).toEqual([]);
     expect(out.unclaimed).toEqual([]);
-    expect(out.confirmed[0].files).toEqual([
-      { path: "references/notes.md", contentSha256: await sha256(fileBody) },
+    expect(out.confirmed).toEqual([
+      {
+        actionId: "A1",
+        lane: "skills",
+        skillId: skill.id,
+        version: updated.version,
+        contentSha256: await sha256(skillBody),
+      },
     ]);
   });
 
@@ -322,6 +470,175 @@ describe("dreaming-verify bundled skill files", () => {
     );
   });
 
+  test("B2 negative control: pages through capped db_query (maxRows=1) to catch trailing undeclared file on same skill", async () => {
+    const since = new Date(Date.now() - 10_000).toISOString();
+    const skillBody = "---\nname: capped-scan-skill\ndescription: test\n---\nBody\n";
+    const skill = await createSkill({
+      name: "capped-scan-skill",
+      description: "test",
+      content: skillBody,
+      scope: "swarm",
+    });
+    await upsertSkillFile(skill.id, {
+      path: "references/declared.md",
+      content: "declared",
+      mimeType: "text/markdown",
+    });
+    await upsertSkillFile(skill.id, {
+      path: "references/undeclared.md",
+      content: "undeclared",
+      mimeType: "text/markdown",
+    });
+    const t1 = new Date(Date.now() - 2_000).toISOString();
+    const t2 = new Date(Date.now() - 1_000).toISOString();
+    await getDbClient().run(
+      'UPDATE skill_files SET "lastUpdatedAt" = $1 WHERE "skillId" = $2 AND path = $3',
+      [t1, skill.id, "references/declared.md"],
+    );
+    await getDbClient().run(
+      'UPDATE skill_files SET "lastUpdatedAt" = $1 WHERE "skillId" = $2 AND path = $3',
+      [t2, skill.id, "references/undeclared.md"],
+    );
+    const updated = (await getSkillById(skill.id))!;
+    const cappedCtx = makeCtx(1);
+
+    const args = {
+      dryRun: false,
+      since,
+      leadAgentId: leadId,
+      skills: {
+        results: [
+          {
+            actionId: "A1",
+            status: "applied",
+            skillId: skill.id,
+            versionAfter: updated.version,
+            contentSha256: await sha256(skillBody),
+            files: [{ path: "references/declared.md", contentSha256: await sha256("declared") }],
+          },
+        ],
+      },
+    };
+
+    const distinctOut: any = await dreamingVerify(args, cappedCtx);
+    expect(distinctOut.ok).toBe(false);
+    expect(distinctOut.errors).toEqual([]);
+    expect(distinctOut.claimMismatch).toEqual([]);
+    expect(distinctOut.unclaimed).toEqual([
+      expect.objectContaining({
+        table: "skill_files",
+        skillId: skill.id,
+        path: "references/undeclared.md",
+      }),
+    ]);
+
+    // Same-timestamp tie-breaker: both files share identical lastUpdatedAt; cursor must advance by id.
+    await getDbClient().run('UPDATE skill_files SET "lastUpdatedAt" = $1 WHERE "skillId" = $2', [
+      t2,
+      skill.id,
+    ]);
+    const sameTsOut: any = await dreamingVerify(args, cappedCtx);
+    expect(sameTsOut.ok).toBe(false);
+    expect(sameTsOut.errors).toEqual([]);
+    expect(sameTsOut.claimMismatch).toEqual([]);
+    expect(sameTsOut.unclaimed).toEqual([
+      expect.objectContaining({
+        table: "skill_files",
+        skillId: skill.id,
+        path: "references/undeclared.md",
+      }),
+    ]);
+  });
+
+  test("B2 sibling scan control: pages through capped db_query (maxRows=1) to catch trailing undeclared skill", async () => {
+    const since = new Date(Date.now() - 10_000).toISOString();
+    const skillBody = "---\nname: declared-skill\ndescription: test\n---\nBody\n";
+    const declared = await createSkill({
+      name: "declared-skill",
+      description: "test",
+      content: skillBody,
+      scope: "swarm",
+    });
+    const undeclared = await createSkill({
+      name: "undeclared-skill",
+      description: "test",
+      content: "---\nname: undeclared-skill\ndescription: test\n---\nSneaky\n",
+      scope: "swarm",
+    });
+    const t1 = new Date(Date.now() - 2_000).toISOString();
+    const t2 = new Date(Date.now() - 1_000).toISOString();
+    await getDbClient().run('UPDATE skills SET "lastUpdatedAt" = $1 WHERE id = $2', [
+      t1,
+      declared.id,
+    ]);
+    await getDbClient().run('UPDATE skills SET "lastUpdatedAt" = $1 WHERE id = $2', [
+      t2,
+      undeclared.id,
+    ]);
+    const updated = (await getSkillById(declared.id))!;
+
+    const out: any = await dreamingVerify(
+      {
+        dryRun: false,
+        since,
+        leadAgentId: leadId,
+        skills: {
+          results: [
+            {
+              actionId: "A1",
+              status: "applied",
+              skillId: declared.id,
+              versionAfter: updated.version,
+              contentSha256: await sha256(skillBody),
+            },
+          ],
+        },
+      },
+      makeCtx(1),
+    );
+
+    expect(out.ok).toBe(false);
+    expect(out.errors).toEqual([]);
+    expect(out.unclaimed).toEqual([
+      expect.objectContaining({
+        table: "skills",
+        id: undeclared.id,
+        name: "undeclared-skill",
+      }),
+    ]);
+  });
+
+  test("B2 fail-closed control: fails explicitly when a truncated scan returns no rows to advance", async () => {
+    const since = new Date(Date.now() - 10_000).toISOString();
+    const brokenTruncatedCtx = {
+      swarm: {
+        ...ctx.swarm,
+        db_query: async ({ sql, params = [] }: { sql: string; params?: unknown[] }) => {
+          if (sql.includes("FROM skill_files sf")) {
+            return {
+              columns: ["id", "skillId", "skillName", "systemDefault", "path", "lastUpdatedAt"],
+              rows: [],
+              total: 2,
+              truncated: true,
+              elapsed: 0,
+            };
+          }
+          return scrubObject(executeReadOnlyQuery(sql, params));
+        },
+      },
+    } as any;
+
+    const out: any = await dreamingVerify(
+      { dryRun: false, since, leadAgentId: leadId },
+      brokenTruncatedCtx,
+    );
+
+    expect(out.ok).toBe(false);
+    expect(
+      out.errors.some((e: string) => e.includes("skillFileWrites") && e.includes("truncated")),
+    ).toBe(true);
+  });
+
   test("helper edge cases: parseSkillFileClaims normalizes paths and formats", () => {
     expect(
       parseSkillFileClaims([
@@ -338,6 +655,9 @@ describe("dreaming-verify bundled skill files", () => {
       { path: "references/d.md", contentSha256: "123" },
     ]);
     expect(skillFileClaimDetail({ path: "" }, true, "a")).toContain("missing path");
+    expect(skillFileClaimDetail({ path: "references/a.md" }, true, "a")).toContain(
+      "missing contentSha256",
+    );
     expect(
       skillFileUnclaimed(
         { skillId: "s1", path: "./references/a.md", systemDefault: 0 },
@@ -357,7 +677,30 @@ describe("dreaming-verify bundled skill files", () => {
     expect(template).toContain("files:{<path>: <prior content or null>}");
     expect(template).toContain("files:[{path, contentSha256}]");
     expect(skillsNode!.config.model).toBeUndefined();
-    const props = (skillsNode!.config.outputSchema as any)?.properties?.results?.items?.properties;
+    const schema = skillsNode!.config.outputSchema as Record<string, unknown>;
+    const props = (schema as any)?.properties?.results?.items?.properties;
     expect(props?.files?.type).toBe("array");
+    expect(props?.files?.items?.required).toEqual(["path", "contentSha256"]);
+    expect(
+      validateJsonSchema(schema, {
+        results: [{ actionId: "A1", status: "applied", files: [{ path: "references/a.md" }] }],
+      }),
+    ).toEqual([expect.stringContaining('missing required property "contentSha256"')]);
+    expect(
+      validateJsonSchema(schema, {
+        results: [{ actionId: "A1", status: "applied", skillId: "s1" }],
+      }),
+    ).toEqual([]);
+    expect(
+      validateJsonSchema(schema, {
+        results: [
+          {
+            actionId: "A1",
+            status: "applied",
+            files: [{ path: "references/a.md", contentSha256: "a".repeat(64) }],
+          },
+        ],
+      }),
+    ).toEqual([]);
   });
 });

@@ -651,7 +651,8 @@ Trim backups and heartbeat drafts use the assigned worker's default agent-fs dri
                     "items": {
                       "type": "object",
                       "required": [
-                        "path"
+                        "path",
+                        "contentSha256"
                       ],
                       "properties": {
                         "path": {

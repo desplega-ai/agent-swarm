@@ -86,6 +86,12 @@ const rows = (r: any): any[] => {
   const c: string[] = d?.columns ?? [];
   return d.rows.map((x: any[]) => Object.fromEntries(c.map((k, i) => [k, x[i]])));
 };
+export function isDbQueryTruncated(r: any, rowCount?: number): boolean {
+  const d = r?.data ?? r;
+  if (d?.truncated === true) return true;
+  const count = rowCount ?? (Array.isArray(d?.rows) ? d.rows.length : 0);
+  return typeof d?.total === "number" && d.total > count;
+}
 
 // db_query runs the engine's own SQL dialect and states it on every response (`rows` records it). Portable
 // statements are plain strings; a statement with no portable form carries one text per dialect. Reads that feed a
@@ -102,6 +108,20 @@ async function sqlText(ctx: ScriptContext, sql: Sql): Promise<string> {
 }
 async function dbRows(ctx: ScriptContext, sql: Sql, params: unknown[] = []): Promise<any[]> {
   return rows(await ctx.swarm.db_query({ sql: await sqlText(ctx, sql), params }));
+}
+async function dbRowsWithMeta(
+  ctx: ScriptContext,
+  sql: Sql,
+  params: unknown[] = [],
+): Promise<{ items: any[]; truncated: boolean; total: number | null }> {
+  const res: any = await ctx.swarm.db_query({ sql: await sqlText(ctx, sql), params });
+  const d = res?.data ?? res;
+  const items = rows(res);
+  return {
+    items,
+    truncated: isDbQueryTruncated(res, items.length),
+    total: typeof d?.total === "number" ? d.total : null,
+  };
 }
 
 // Lead agent id: the `leadAgentId` arg when set (workflow input), else the swarm's lead (agents.isLead = 1).
@@ -158,6 +178,7 @@ const normSkillFilePath = (p: unknown) =>
     .replace(/\\/g, "/")
     .replace(/^(\.\/|\/)+/, "");
 export function parseSkillFileClaims(raw: unknown): SkillFileClaim[] {
+  if (raw === undefined || raw === null) return [];
   if (Array.isArray(raw)) {
     return raw.map((item) => {
       if (typeof item === "string") return { path: normSkillFilePath(item) };
@@ -171,7 +192,7 @@ export function parseSkillFileClaims(raw: unknown): SkillFileClaim[] {
       return { path: "" };
     });
   }
-  if (raw && typeof raw === "object") {
+  if (typeof raw === "object") {
     return Object.entries(raw as Record<string, unknown>).map(([k, v]) => {
       const hash = typeof v === "string" ? v : v && typeof v === "object" ? ((v as any).contentSha256 ?? (v as any).sha256) : undefined;
       const contentSha256 = typeof hash === "string" && hash.trim() ? hash.trim() : undefined;
@@ -179,15 +200,17 @@ export function parseSkillFileClaims(raw: unknown): SkillFileClaim[] {
       return { path: normSkillFilePath(k), ...(contentSha256 ? { contentSha256 } : {}), ...(content !== undefined ? { content } : {}) };
     });
   }
-  return [];
+  return [{ path: typeof raw === "string" ? normSkillFilePath(raw) : "" }];
 }
 // One bundled skill-file claim against the re-read skill_files row: null when the row exists and
-// (if a sha256 was claimed) its stored bytes match, else the mismatch detail.
+// its stored bytes match the required expected digest, else the mismatch detail.
 export function skillFileClaimDetail(claim: SkillFileClaim, exists: boolean, actualSha: string | null): string | null {
   if (!claim.path) return "file claim missing path";
+  const expectedSha = typeof claim.contentSha256 === "string" ? claim.contentSha256.trim() : "";
+  if (!expectedSha) return `file ${claim.path} missing contentSha256`;
   if (!exists) return `file ${claim.path} missing`;
-  if (claim.contentSha256 && actualSha !== claim.contentSha256) {
-    return `file ${claim.path}: sha ${String(actualSha ?? "").slice(0, 12)} vs ${claim.contentSha256.slice(0, 12)}`;
+  if (actualSha !== expectedSha) {
+    return `file ${claim.path}: sha ${String(actualSha ?? "").slice(0, 12)} vs ${expectedSha.slice(0, 12)}`;
   }
   return null;
 }
@@ -204,7 +227,7 @@ function skillFileControls() {
   const shaB = "b".repeat(64);
   const cases: Array<[string, boolean]> = [
     ["file+ exists and sha matches -> confirmed", skillFileClaimDetail({ path: "references/a.md", contentSha256: shaA }, true, shaA) === null],
-    ["file+ exists with no sha claimed -> confirmed", skillFileClaimDetail({ path: "references/a.md" }, true, shaA) === null],
+    ["file- path-only claim without sha -> mismatch", (skillFileClaimDetail({ path: "references/a.md" }, true, shaA) ?? "").includes("missing contentSha256")],
     ["file- missing row -> mismatch", (skillFileClaimDetail({ path: "references/a.md", contentSha256: shaA }, false, null) ?? "").includes("missing")],
     ["file- sha differs -> mismatch", (skillFileClaimDetail({ path: "references/a.md", contentSha256: shaA }, true, shaB) ?? "").includes("sha")],
     ["file- empty path -> mismatch", (skillFileClaimDetail({ path: "" }, true, shaA) ?? "").includes("missing path")],
@@ -212,6 +235,9 @@ function skillFileControls() {
     ["write+ systemDefault skill file -> concurrent", skillFileUnclaimed({ skillId: "s2", path: "references/sys.md", systemDefault: 1 }, claimed) === "concurrent"],
     ["write- unclaimed file on claimed skill -> unclaimed", skillFileUnclaimed({ skillId: "s1", path: "references/extra.md", systemDefault: 0 }, claimed) === "unclaimed"],
     ["write- unclaimed file on other skill -> unclaimed", skillFileUnclaimed({ skillId: "s3", path: "references/other.md", systemDefault: 0 }, claimed) === "unclaimed"],
+    ["scan+ uncapped response -> not truncated", !isDbQueryTruncated({ rows: [["1"]], total: 1 })],
+    ["scan- total > rows.length -> truncated", isDbQueryTruncated({ rows: [["1"]], total: 2 })],
+    ["scan- truncated flag -> truncated", isDbQueryTruncated({ rows: [["1"]], truncated: true })],
   ];
   const results = cases.map(([name, pass]) => ({ name, pass }));
   return { ok: results.every((r) => r.pass), results };
@@ -428,6 +454,42 @@ export default async function (args: unknown, ctx: ScriptContext) {
       return [];
     }
   };
+  const MAX_SCAN_PAGES = 50;
+  const qPaged = async (
+    label: string,
+    buildPage: (cursor: { ts: string; id: string } | null) => { sql: Sql; params: unknown[] },
+    tsCol: string,
+    idCol = "id",
+  ): Promise<any[]> => {
+    const all: any[] = [];
+    let cursor: { ts: string; id: string } | null = null;
+    for (let page = 0; page < MAX_SCAN_PAGES; page++) {
+      let res: { items: any[]; truncated: boolean; total: number | null };
+      try {
+        const { sql, params } = buildPage(cursor);
+        res = await dbRowsWithMeta(ctx, sql, params);
+      } catch (e: any) {
+        errors.push(`${label}: ${String(e?.message ?? e).slice(0, 200)}`);
+        return all;
+      }
+      all.push(...res.items);
+      if (!res.truncated) return all;
+      if (res.items.length === 0) {
+        errors.push(`${label}: truncated response returned 0 rows (total=${res.total ?? "unknown"})`);
+        return all;
+      }
+      const last = res.items[res.items.length - 1];
+      const nextTs = last?.[tsCol] != null ? String(last[tsCol]) : "";
+      const nextId = last?.[idCol] != null ? String(last[idCol]) : "";
+      if (!nextTs || !nextId || (cursor && nextTs === cursor.ts && nextId === cursor.id)) {
+        errors.push(`${label}: truncated response could not advance cursor (page=${page + 1}, total=${res.total ?? "unknown"})`);
+        return all;
+      }
+      cursor = { ts: nextTs, id: nextId };
+    }
+    errors.push(`${label}: truncated after ${MAX_SCAN_PAGES} pages (${all.length} rows read)`);
+    return all;
+  };
   const legacyRead = (dry || replay) && (a.legacyRead === true || a.legacyRead === "true");
   // Current memory rows with `content` = stored bytes via hex (legacyRead: the scrubbed plain read).
   const readMemory = async (label: string, cols: string, memoryId: unknown) =>
@@ -638,8 +700,13 @@ export default async function (args: unknown, ctx: ScriptContext) {
       if (r.skillId && fc.path) claimedSkillFiles.add(`${String(r.skillId)}:${fc.path}`);
       const sf = fc.path ? await readSkillFile("skillFileClaim", r.skillId, fc.path) : [];
       const fSha = sf.length ? await sha(sf[0].content) : null;
-      const expected = !fc.contentSha256 && typeof fc.content === "string" ? { ...fc, contentSha256: await sha(fc.content) } : fc;
-      const fDetail = skillFileClaimDetail(expected, sf.length > 0, fSha);
+      const contentSha = typeof fc.content === "string" ? await sha(fc.content) : undefined;
+      const expected = !fc.contentSha256 && contentSha ? { ...fc, contentSha256: contentSha } : fc;
+      const fDetail =
+        skillFileClaimDetail(expected, sf.length > 0, fSha) ??
+        (contentSha && expected.contentSha256 && contentSha !== expected.contentSha256
+          ? `file ${fc.path}: content sha ${contentSha.slice(0, 12)} vs claimed ${expected.contentSha256.slice(0, 12)}`
+          : null);
       if (fDetail) fileMismatches.push(fDetail);
       else if (fSha !== null) confirmedFiles.push({ path: fc.path, contentSha256: fSha });
     }
@@ -784,12 +851,22 @@ export default async function (args: unknown, ctx: ScriptContext) {
   if (dry) for (const r of skillResults) if (r?.status === "applied") dryRunViolations.push({ kind: "skills-claimed-write", actionId: r.actionId });
 
   // 2. Unclaimed writes since `since`.
-  const cv = await q(
+  const cv = await qPaged(
     "profileWrites",
-    `SELECT id, "agentId", field, "changeSource", "changedByAgentId", "createdAt" FROM context_versions
-     WHERE "agentId" IN (${inList(runAgents.length)}) AND "createdAt" >= $${runAgents.length + 1}
+    (cursor) => {
+      const pSince = runAgents.length + 1;
+      const pUntil = runAgents.length + 2;
+      const cursorClause = cursor
+        ? ` AND ("createdAt" > $${pUntil + 1} OR ("createdAt" = $${pUntil + 1} AND id > $${pUntil + 2}))`
+        : "";
+      return {
+        sql: `SELECT id, "agentId", field, "changeSource", "changedByAgentId", "createdAt" FROM context_versions
+     WHERE "agentId" IN (${inList(runAgents.length)}) AND "createdAt" >= $${pSince} AND "createdAt" <= $${pUntil}${cursorClause}
      ORDER BY "createdAt", id`,
-    [...runAgents, sinceIso],
+        params: cursor ? [...runAgents, sinceIso, untilIso, cursor.ts, cursor.id] : [...runAgents, sinceIso, untilIso],
+      };
+    },
+    "createdAt",
   );
   for (const r of cv) {
     if (r.createdAt > untilIso) continue;
@@ -811,10 +888,15 @@ export default async function (args: unknown, ctx: ScriptContext) {
       if (dry) dryRunViolations.push({ kind: "profile-write", ...item });
     } else concurrent.push(item);
   }
-  const sk = await q(
+  const sk = await qPaged(
     "skillWrites",
-    `SELECT id, name, version, "systemDefault", "lastUpdatedAt" FROM skills WHERE "lastUpdatedAt" >= $1 ORDER BY "lastUpdatedAt", id`,
-    [sinceIso],
+    (cursor) => ({
+      sql: `SELECT id, name, version, "systemDefault", "lastUpdatedAt" FROM skills
+     WHERE "lastUpdatedAt" >= $1 AND "lastUpdatedAt" <= $2${cursor ? ` AND ("lastUpdatedAt" > $3 OR ("lastUpdatedAt" = $3 AND id > $4))` : ""}
+     ORDER BY "lastUpdatedAt", id`,
+      params: cursor ? [sinceIso, untilIso, cursor.ts, cursor.id] : [sinceIso, untilIso],
+    }),
+    "lastUpdatedAt",
   );
   for (const r of sk) {
     if (claimedSkillIds.has(r.id) || r.lastUpdatedAt > untilIso) continue;
@@ -826,13 +908,16 @@ export default async function (args: unknown, ctx: ScriptContext) {
     unclaimed.push(item);
     if (dry) dryRunViolations.push({ kind: "skill-write", ...item });
   }
-  const sf = await q(
+  const sf = await qPaged(
     "skillFileWrites",
-    `SELECT sf.id, sf."skillId", s.name AS "skillName", s."systemDefault", sf.path, sf."lastUpdatedAt"
+    (cursor) => ({
+      sql: `SELECT sf.id, sf."skillId", s.name AS "skillName", s."systemDefault", sf.path, sf."lastUpdatedAt"
      FROM skill_files sf JOIN skills s ON s.id = sf."skillId"
-     WHERE sf."lastUpdatedAt" >= $1
+     WHERE sf."lastUpdatedAt" >= $1 AND sf."lastUpdatedAt" <= $2${cursor ? ` AND (sf."lastUpdatedAt" > $3 OR (sf."lastUpdatedAt" = $3 AND sf.id > $4))` : ""}
      ORDER BY sf."lastUpdatedAt", sf.id`,
-    [sinceIso],
+      params: cursor ? [sinceIso, untilIso, cursor.ts, cursor.id] : [sinceIso, untilIso],
+    }),
+    "lastUpdatedAt",
   );
   for (const r of sf) {
     if (r.lastUpdatedAt > untilIso) continue;
@@ -850,19 +935,30 @@ export default async function (args: unknown, ctx: ScriptContext) {
     ? `OR ("sourceTaskId" IN (${inList(taskIds.length, 2)}) AND source NOT IN (${inList(AUTO_MEMORY_SOURCES.length, 2 + taskIds.length)}))`
     : "";
   // tags is JSON text on SQLite (GLOB: case-sensitive) and jsonb on Postgres (LIKE on its text: case-sensitive too).
-  const mw = await q(
+  const mwBaseParams = [sinceIso, ...(taskIds.length ? [...taskIds, ...AUTO_MEMORY_SOURCES] : [])];
+  const mw = await qPaged(
     "memoryWrites",
-    {
-      sqlite: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
+    (cursor) => {
+      const pTs = mwBaseParams.length + 1;
+      const pId = mwBaseParams.length + 2;
+      const cursorClause = cursor
+        ? ` AND ("createdAt" > $${pTs} OR ("createdAt" = $${pTs} AND id > $${pId}))`
+        : "";
+      return {
+        sql: {
+          sqlite: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
      WHERE ("createdAt" >= $1 OR "updatedAt" >= $1)
-       AND ((tags GLOB '*"dreaming-v2"*') ${memTaskClause})
+       AND ((tags GLOB '*"dreaming-v2"*') ${memTaskClause})${cursorClause}
      ORDER BY "createdAt", id`,
-      postgres: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
+          postgres: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
      WHERE ("createdAt" >= $1 OR "updatedAt" >= $1)
-       AND ((CAST(tags AS text) LIKE '%"dreaming-v2"%') ${memTaskClause})
+       AND ((CAST(tags AS text) LIKE '%"dreaming-v2"%') ${memTaskClause})${cursorClause}
      ORDER BY "createdAt", id`,
+        },
+        params: cursor ? [...mwBaseParams, cursor.ts, cursor.id] : mwBaseParams,
+      };
     },
-    [sinceIso, ...(taskIds.length ? [...taskIds, ...AUTO_MEMORY_SOURCES] : [])],
+    "createdAt",
   );
   for (const r of mw) {
     if (claimedMemoryIds.has(r.id) || claimedMemoryNames.has(r.name)) continue;
