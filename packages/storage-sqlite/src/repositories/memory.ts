@@ -138,7 +138,7 @@ export class SqliteMemoryRepository extends BaseMemoryRepository {
         (SELECT COUNT(*) FROM agent_memory
           WHERE embedding IS NOT NULL AND length(embedding) != ${vectorBytes}) AS "invalidEmbedding",
         (SELECT COUNT(*) FROM agent_memory
-          WHERE ${valid} AND ("expiresAt" IS NULL OR "expiresAt" > datetime('now'))) AS searchable,
+          WHERE ${valid} AND ("expiresAt" IS NULL OR "expiresAt" > strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))) AS searchable,
         ${vecUsable ? sql`(SELECT COUNT(*) FROM memory_vec)` : sql`0`} AS "memoryVec",
         ${
           vecUsable
