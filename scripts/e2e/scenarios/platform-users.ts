@@ -341,6 +341,34 @@ export const platformUsersLifecycle: Scenario = {
       `comms null removes only comms, got ${JSON.stringify(withoutComms.metadata)}`,
     );
 
+    // preferredChannel defaults to null when omitted, updates to any supported channel,
+    // and clears back to null without coercing to "slack".
+    expect(
+      alice.preferredChannel === null,
+      `omitted preferredChannel is null, got ${String(alice.preferredChannel)}`,
+    );
+    const withChannel = await ctx.api("PATCH", `/api/users/${alice.id}`, {
+      body: { preferredChannel: "telegram" },
+    });
+    expectStatus(withChannel, [200], "set preferredChannel to telegram");
+    expect(userOf(withChannel.json).preferredChannel === "telegram", "patch sets preferredChannel");
+    const clearedChannel = await ctx.api("PATCH", `/api/users/${alice.id}`, {
+      body: { preferredChannel: null },
+    });
+    expectStatus(clearedChannel, [200], "clear preferredChannel to null");
+    expect(userOf(clearedChannel.json).preferredChannel === null, "patch clears preferredChannel");
+    expect(
+      (await getUser(ctx, alice.id, "?recentEvents=0")).preferredChannel === null,
+      "get user keeps null preferredChannel",
+    );
+    const listedAfterChannel = await ctx.api("GET", "/api/users?recentEvents=0");
+    expectStatus(listedAfterChannel, [200], "list users after clearing preferredChannel");
+    expect(
+      asRecords(listedAfterChannel.json, "users").find((u) => u.id === alice.id)
+        ?.preferredChannel === null,
+      "list users keeps null preferredChannel",
+    );
+
     // avatar takes an agent's avatar shapes, records profile_changed, and null resets it.
     const avatar = { type: "agent-fs", path: `/users/${alice.id}/avatar-1.png` };
     const withAvatar = userOf(
@@ -888,10 +916,7 @@ export const platformUsersAccess: Scenario = {
       principal.kind === "user" && asRecord(principal.user).id === user.id,
       "the user token resolves to its user",
     );
-    expect(
-      asRecord(principal.grants).grantsAll === true,
-      "an admin user grants everything",
-    );
+    expect(asRecord(principal.grants).grantsAll === true, "an admin user grants everything");
     expect(
       Bun.deepEquals(asRecord(principal.grants).sections, operatorSections),
       "a grant-all user sees the same pages as the operator",
@@ -1157,6 +1182,147 @@ export const platformUsersAccess: Scenario = {
     expect(
       asRecord(exchanged.json).userId === invitedUser.id,
       "the exchange returns the invited user",
+    );
+
+    // ── delete (batched background job) ──────────────────────────────────────
+    expectStatus(
+      await ctx.api("DELETE", `/api/users/${other.id}`, { apiKey: null }),
+      [401],
+      "delete user unauth",
+    );
+    expectStatus(await ctx.api("DELETE", "/api/users/no-such-user"), [404], "delete unknown user");
+
+    const delAdmin = await createUser(ctx, "del-admin", {
+      email: `del-admin-${ctx.nonce}@example.com`,
+    });
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${delAdmin.id}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "promote del-admin",
+    );
+    const delAdminMint = await ctx.api("POST", `/api/users/${delAdmin.id}/mcp-tokens`, {
+      body: { label: "del-admin-token" },
+    });
+    expectStatus(delAdminMint, [200], "mint del-admin token");
+    const delAdminToken = String(asRecord(delAdminMint.json).plaintext);
+
+    const delRequester = await createUser(ctx, "del-requester", {
+      email: `del-req-${ctx.nonce}@example.com`,
+    });
+    const delReqMint = await ctx.api("POST", `/api/users/${delRequester.id}/mcp-tokens`, {
+      body: { label: "del-req-token" },
+    });
+    expectStatus(delReqMint, [200], "mint del-requester token");
+    const delReqToken = String(asRecord(delReqMint.json).plaintext);
+
+    const delAuditor = await createUser(ctx, "del-auditor", {
+      email: `del-aud-${ctx.nonce}@example.com`,
+    });
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${delAuditor.id}/roles`, {
+        body: { roles: ["requester", "auditor"] },
+      }),
+      [200],
+      "grant auditor extra role to del-auditor",
+    );
+
+    const delVictimEmail = `del-victim-${ctx.nonce}@example.com`;
+    const delVictimSlack = `UDEL${ctx.nonce}`;
+    const delVictim = await createUser(ctx, "del-victim", {
+      email: delVictimEmail,
+      dailyBudgetUsd: 15,
+      identities: [{ kind: "slack", externalId: delVictimSlack }],
+    });
+    const delVictimMint = await ctx.api("POST", `/api/users/${delVictim.id}/mcp-tokens`, {
+      body: { label: "del-victim-token" },
+    });
+    expectStatus(delVictimMint, [200], "mint del-victim token");
+    const delVictimToken = String(asRecord(delVictimMint.json).plaintext);
+    expectStatus(
+      await ctx.api("GET", "/api/whoami", { apiKey: delVictimToken }),
+      [200],
+      "del-victim token works before delete",
+    );
+
+    expectStatus(
+      await ctx.api("DELETE", `/api/users/${delVictim.id}`, { apiKey: delReqToken }),
+      [403],
+      "non-admin cannot delete a user",
+    );
+    const selfDelete = await ctx.api("DELETE", `/api/users/${delAdmin.id}`, {
+      apiKey: delAdminToken,
+    });
+    expectStatus(selfDelete, [400], "admin cannot self-delete");
+    expect(asRecord(selfDelete.json).error === "self_delete", "self-delete reports self_delete");
+
+    expectStatus(
+      await ctx.api("DELETE", `/api/users/${delAuditor.id}`, { apiKey: delAdminToken }),
+      [403],
+      "admin user token cannot delete an auditor",
+    );
+
+    const queuedDelete = await ctx.api("DELETE", `/api/users/${delVictim.id}`, {
+      apiKey: delAdminToken,
+    });
+    expectStatus(queuedDelete, [202], "admin queues background user delete");
+    const deleteJob = asRecord(asRecord(queuedDelete.json).job);
+    expect(deleteJob.sourceUserId === delVictim.id, "delete job names the victim");
+    expect(deleteJob.targetUserId === null, "delete job has null targetUserId");
+
+    // Phase A immediately revokes credentials, clears budget, and hides the user from listings.
+    expectStatus(
+      await ctx.api("GET", "/api/whoami", { apiKey: delVictimToken }),
+      [401],
+      "victim token is revoked immediately on delete",
+    );
+    const listAfterDelete = await ctx.api("GET", "/api/users?recentEvents=0");
+    expectStatus(listAfterDelete, [200], "list users after delete");
+    expect(
+      !asRecords(listAfterDelete.json, "users").some((u) => u.id === delVictim.id),
+      "deleting user disappears from GET /api/users immediately",
+    );
+    expect(
+      ctx.db.get(
+        sql`SELECT 1 AS one FROM budgets WHERE scope = 'user' AND scope_id = ${delVictim.id}`,
+      ) === null,
+      "delete removes the user budget mirror immediately",
+    );
+
+    let doneDelete = deleteJob;
+    for (let attempt = 0; attempt < 100 && doneDelete.status !== "done"; attempt++) {
+      expect(doneDelete.status !== "failed", `delete job failed: ${String(doneDelete.error)}`);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const polled = await ctx.api("GET", `/api/users/merge-jobs/${deleteJob.id}`);
+      expectStatus(polled, [200], "poll the delete job");
+      doneDelete = asRecord(asRecord(polled.json).job);
+    }
+    expect(doneDelete.status === "done", `delete job finished, got ${String(doneDelete.status)}`);
+    expect(
+      asRecord(doneDelete.progress)["delete-user"] === 1,
+      "delete job counts the removed user row",
+    );
+    expectStatus(
+      await ctx.api("GET", `/api/users/${delVictim.id}`),
+      [404],
+      "deleted user returns 404 after job completes",
+    );
+
+    // Operator key can delete a user holding an operator-granted auditor role.
+    const auditorDelete = await ctx.api("DELETE", `/api/users/${delAuditor.id}`);
+    expectStatus(auditorDelete, [202], "operator key deletes auditor");
+    const auditorJobId = String(asRecord(asRecord(auditorDelete.json).job).id);
+    const auditorGone = await pollUntil(async () => {
+      const polled = await ctx.api("GET", `/api/users/merge-jobs/${auditorJobId}`);
+      expectStatus(polled, [200], "poll auditor delete job");
+      const current = asRecord(asRecord(polled.json).job);
+      expect(current.status !== "failed", `auditor delete failed: ${String(current.error)}`);
+      return current.status === "done";
+    }, 15_000);
+    expect(auditorGone, "auditor delete job completed");
+    expectStatus(
+      await ctx.api("GET", `/api/users/${delAuditor.id}`),
+      [404],
+      "deleted auditor returns 404",
     );
   },
 };

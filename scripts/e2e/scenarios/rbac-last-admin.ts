@@ -59,6 +59,10 @@ export const rbacLastAdmin: Scenario = {
         expect(asRecord(refused.json).error === "last_admin", "HTTP reports last_admin");
         await expectBActive();
       }
+      const refusedDelete = await api("DELETE", `/api/users/${b}`);
+      expectStatus(refusedDelete, [409], "delete last admin");
+      expect(asRecord(refusedDelete.json).error === "last_admin", "HTTP delete reports last_admin");
+      await expectBActive();
       expect(Bun.deepEquals(await activeAdmins(api), [b]), "admin B is the sole active admin");
 
       const lead = await api("POST", "/api/agents", {
