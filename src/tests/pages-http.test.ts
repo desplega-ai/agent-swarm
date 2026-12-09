@@ -7,7 +7,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { closeDb, initDb } from "../be/db";
+import { closeDb, getPageBySlug, initDb } from "../be/db";
 import { handlePages } from "../http/pages";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import type { Page } from "../types";
@@ -147,6 +147,32 @@ describe("Pages HTTP API", () => {
       }),
     });
     expect(res.status).toBe(400);
+  });
+
+  // A stream body is sent chunked, with no Content-Length, so only a cap on the
+  // streamed bytes can stop it. Before, the page was stored past the 5 MiB cap.
+  test("POST /api/pages with a chunked body over 5 MiB → 413 and no page", async () => {
+    const payload = new TextEncoder().encode(
+      JSON.stringify({
+        slug: "chunked-oversize",
+        title: "Too big",
+        contentType: "text/html",
+        authMode: "public",
+        body: "x".repeat(5 * 1024 * 1024 + 1),
+      }),
+    );
+    const res = await fetch(`${baseUrl}/api/pages`, {
+      method: "POST",
+      headers,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(payload);
+          controller.close();
+        },
+      }),
+    });
+    expect(res.status).toBe(413);
+    expect(await getPageBySlug(agentId, "chunked-oversize")).toBeNull();
   });
 
   // Regression coverage for CWE-639 (high-70bc9231): GET/PUT/DELETE
