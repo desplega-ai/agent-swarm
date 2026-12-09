@@ -260,6 +260,18 @@ export interface OAuthRepository {
   ): Promise<void>;
   deleteAuthorization(id: string): Promise<boolean>;
   deleteAuthorizationsForApp(appId: string): Promise<number>;
+  /**
+   * Deletes personal MCP OAuth authorizations owned by `userId` (`oauth_apps.mcpServerId IS NOT NULL`)
+   * and removes any MCP app left without authorizations or pending flows. Leaves workspace/tracker
+   * authorizations (`mcpServerId IS NULL`, e.g. Jira/Linear) intact so their `userId` can be cleared
+   * to NULL without disconnecting the workspace integration. Returns deleted count.
+   */
+  deletePersonalAuthorizationsForUser(userId: string): Promise<number>;
+  /**
+   * Deletes every pending OAuth flow initiated for `userId` and removes any
+   * orphaned MCP app. Returns deleted count.
+   */
+  deletePendingForUser(userId: string): Promise<number>;
   /** Marks `refresh-failed` unless the row is `revoked`. True when updated. */
   markRefreshFailed(id: string, message: string | null): Promise<boolean>;
   /**
@@ -517,6 +529,42 @@ export abstract class BaseOAuthRepository implements OAuthRepository {
     const result = await this.db.run(
       sql`DELETE FROM oauth_authorizations WHERE "appId" = ${appId}`,
     );
+    return result.changes;
+  }
+
+  async deletePersonalAuthorizationsForUser(userId: string): Promise<number> {
+    // Only personal MCP OAuth authorizations (`oauth_apps."mcpServerId" IS NOT NULL`)
+    // belong to a single user. Workspace/tracker apps (Jira, Linear, generic OAuth apps,
+    // `mcpServerId IS NULL`) store the installing user in `userId` for audit only and
+    // must keep their active authorization when that person is deleted.
+    const apps = await this.db.query<{ appId: string }>(
+      sql`SELECT DISTINCT z."appId" AS "appId"
+          FROM oauth_authorizations z
+          JOIN oauth_apps a ON a.id = z."appId"
+          WHERE z."userId" = ${userId} AND a."mcpServerId" IS NOT NULL`,
+    );
+    const result = await this.db.run(
+      sql`DELETE FROM oauth_authorizations
+          WHERE "userId" = ${userId}
+            AND EXISTS (
+              SELECT 1 FROM oauth_apps a
+              WHERE a.id = oauth_authorizations."appId" AND a."mcpServerId" IS NOT NULL
+            )`,
+    );
+    for (const { appId } of apps) {
+      await this.deleteOrphanMcpApp(appId);
+    }
+    return result.changes;
+  }
+
+  async deletePendingForUser(userId: string): Promise<number> {
+    const apps = await this.db.query<{ appId: string }>(
+      sql`SELECT DISTINCT "appId" FROM oauth_pending WHERE "userId" = ${userId}`,
+    );
+    const result = await this.db.run(sql`DELETE FROM oauth_pending WHERE "userId" = ${userId}`);
+    for (const { appId } of apps) {
+      await this.deleteOrphanMcpApp(appId);
+    }
     return result.changes;
   }
 

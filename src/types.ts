@@ -1444,7 +1444,7 @@ export const UserSchema = z
     ...UserTitleFields,
     notes: z.string().optional(),
     emailAliases: z.array(z.string()).default([]),
-    preferredChannel: z.string().default("slack"),
+    preferredChannel: z.string().nullable().default(null),
     timezone: z.string().optional(),
     // Phase 064: free-form JSON for operator notes + integration hints.
     metadata: z.record(z.string(), z.unknown()).optional(),
@@ -1456,6 +1456,10 @@ export const UserSchema = z
     // user's rows into the target. Such a user cannot authenticate, and
     // identity lookups resolve to the target. Absent once the job deletes it.
     mergedIntoUserId: z.string().nullable().optional(),
+    // Set while a delete job (DELETE /api/users/{id}) drains this user's
+    // references in the background. Hidden from active lists and unable to
+    // authenticate until the row is deleted.
+    deletedAt: z.string().nullable().optional(),
     // Custom avatar, same shapes as an agent's. Null/missing = initials.
     // Migration 344 adds the column.
     avatar: z
@@ -1473,19 +1477,21 @@ export const UserMergeJobStatusSchema = z.enum(["pending", "running", "done", "f
 export type UserMergeJobStatus = z.infer<typeof UserMergeJobStatusSchema>;
 
 /**
- * Background merge of one user into another (`user_merge_jobs`). The route
- * moves identities and aliases synchronously and queues the attribution
- * rewrite; `src/be/user-merge-jobs.ts` runs it in batches and deletes the
- * source when done. `progress` counts rewritten rows per step, keyed like
- * `phase` (`workflow-context`, `<table>.<column>`, `delete-user`). A failed
- * attempt keeps the job `pending` with `error` set and `nextAttemptAt` in the
- * future until the attempt cap, then the job is `failed`.
+ * Background merge or delete of a user (`user_merge_jobs`). When `targetUserId`
+ * is a user id, references move to that target (POST /api/users/{id}/merge).
+ * When `targetUserId` is null, references are cleared to NULL and affected
+ * tasks are reclassified (DELETE /api/users/{id}). `src/be/user-merge-jobs.ts`
+ * runs the job in batches and deletes the source when done. `progress` counts
+ * rewritten rows per step, keyed like `phase` (`workflow-context`,
+ * `<table>.<column>`, `delete-user`). A failed attempt keeps the job `pending`
+ * with `error` set and `nextAttemptAt` in the future until the attempt cap,
+ * then the job is `failed`.
  */
 export const UserMergeJobSchema = z
   .object({
     id: z.string(),
     sourceUserId: z.string(),
-    targetUserId: z.string(),
+    targetUserId: z.string().nullable(),
     status: UserMergeJobStatusSchema,
     phase: z.string().nullable(),
     progress: z.record(z.string(), z.number()),

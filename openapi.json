@@ -5808,8 +5808,11 @@
             "default": []
           },
           "preferredChannel": {
-            "type": "string",
-            "default": "slack"
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
           },
           "timezone": {
             "type": "string"
@@ -5834,6 +5837,12 @@
             "default": "active"
           },
           "mergedIntoUserId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deletedAt": {
             "type": [
               "string",
               "null"
@@ -5941,7 +5950,10 @@
             "type": "string"
           },
           "targetUserId": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
             "type": "string",
@@ -77051,7 +77063,10 @@
                     }
                   },
                   "preferredChannel": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "timezone": {
                     "type": "string"
@@ -78160,7 +78175,10 @@
                     }
                   },
                   "preferredChannel": {
-                    "type": "string"
+                    "type": [
+                      "string",
+                      "null"
+                    ]
                   },
                   "timezone": {
                     "type": "string"
@@ -78486,7 +78504,103 @@
             }
           },
           "409": {
-            "description": "last_admin: the last active admin must stay active",
+            "description": "last_admin: the last active admin must stay active, or delete_in_progress: user is being deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete a user: revokes credentials, unlinks identities, queues background cleanup",
+        "description": "Revokes the user's credentials, unlinks all external identities, marks the user as deleting so it immediately disappears from active lists and cannot authenticate, and queues a background job that clears retained references in batches and deletes the row. Poll GET /api/users/merge-jobs/{jobId} until status is done or failed.",
+        "tags": [
+          "Users"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The queued delete job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "job": {
+                      "$ref": "#/components/schemas/UserMergeJob"
+                    }
+                  },
+                  "required": [
+                    "job"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Cannot delete your own authenticated user account (self_delete)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Target holds an operator-granted role (auditor) and the caller is not the operator key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "User is the last active admin (last_admin), or a merge/delete job is already active (merge_in_progress / delete_in_progress)",
             "content": {
               "application/json": {
                 "schema": {

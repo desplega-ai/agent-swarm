@@ -32,7 +32,7 @@ const resolveUserOutputShape = z.looseObject({
   role: z.string().optional().describe("Deprecated alias for title."),
   notes: z.string().optional(),
   emailAliases: z.array(z.string()).optional(),
-  preferredChannel: z.string().optional(),
+  preferredChannel: z.string().nullable().optional(),
   timezone: z.string().optional(),
   metadata: z.record(z.string(), z.unknown()).optional(),
   dailyBudgetUsd: z.number().nullable().optional(),
@@ -148,7 +148,7 @@ export const registerResolveUserTool = (server: McpServer) => {
         const resolution = await resolveIdentity(kind, externalId);
         if (resolution.status === "unknown") return unknownResult(kind, externalId);
         const user = await findUserById(resolution.userId);
-        if (!user) return unknownResult(kind, externalId);
+        if (!user || user.deletedAt) return unknownResult(kind, externalId);
         return profileResult(user);
       }
 
@@ -156,13 +156,13 @@ export const registerResolveUserTool = (server: McpServer) => {
         const resolution = await resolveIdentityByEmail(email);
         if (resolution.status === "unknown") return unknownResult("email", email);
         const user = await findUserById(resolution.userId);
-        if (!user) return unknownResult("email", email);
+        if (!user || user.deletedAt) return unknownResult("email", email);
         return profileResult(user);
       }
 
       if (userId) {
         const user = await findUserById(userId);
-        if (!user) return unknownResult("userId", userId);
+        if (!user || user.deletedAt) return unknownResult("userId", userId);
         return profileResult(user);
       }
 

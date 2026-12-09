@@ -503,6 +503,7 @@ export function sessionsContract(engine: ContractEngine): void {
         id: "leaf",
         parentTaskId: "child",
         requestedByUserId: null,
+        ownerDeleted: 0,
         scheduleId: null,
       });
     });

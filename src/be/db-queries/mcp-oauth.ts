@@ -3,6 +3,7 @@ import { decryptSecret, encryptSecret, getEncryptionKey } from "../crypto";
 import { normalizeDateRequired } from "../date-utils";
 import { oauthSecretName, registerStoredSecret } from "../secret-registry";
 import { getStorage } from "../storage";
+import { assertUserNotDeleting } from "../users";
 import {
   type OAuthAuthorizationStatus,
   updateAuthorizationTokens,
@@ -494,6 +495,7 @@ export interface UpsertMcpOAuthTokenInput {
 export async function upsertMcpOAuthToken(input: UpsertMcpOAuthTokenInput): Promise<void> {
   await getStorage().transaction(async () => {
     const userId = input.userId ?? null;
+    if (userId) await assertUserNotDeleting(userId);
     const existing = await rawMcpToken(input.mcpServerId, userId);
     const appId = await upsertMcpApp({
       ...(existing ? { appId: existing.appId } : {}),
@@ -618,6 +620,7 @@ export interface InsertMcpOAuthPendingInput {
 export async function insertMcpOAuthPending(input: InsertMcpOAuthPendingInput): Promise<void> {
   await getStorage().transaction(async () => {
     const userId = input.userId ?? null;
+    if (userId) await assertUserNotDeleting(userId);
     const existingToken = await rawMcpToken(input.mcpServerId, userId);
     const clientSource = existingToken
       ? decryptTokenRow(existingToken).clientSource

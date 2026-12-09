@@ -35,32 +35,37 @@ export class SqliteUsersRepository extends BaseUsersRepository {
   // ---- users ----
 
   listUsers(): Promise<UserRow[]> {
-    return this.db.query<UserRow>(sql`SELECT * FROM users ORDER BY name, rowid`);
+    return this.db.query<UserRow>(
+      sql`SELECT * FROM users WHERE "deletedAt" IS NULL ORDER BY name, rowid`,
+    );
   }
 
   // SQLite LOWER folds ASCII letters only.
   findUserByPrimaryEmail(email: string): Promise<UserRow | null> {
     return this.db.get<UserRow>(sql`
-      SELECT * FROM users WHERE LOWER(email) = LOWER(${email}) AND "mergedIntoUserId" IS NULL
+      SELECT * FROM users
+      WHERE LOWER(email) = LOWER(${email}) AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid LIMIT 1`);
   }
 
   listUsersWithEmailAliases(): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
       SELECT * FROM users
-      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]' AND "mergedIntoUserId" IS NULL
+      WHERE "emailAliases" IS NOT NULL AND "emailAliases" != '[]' AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid`);
   }
 
   listUsersByName(name: string): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
-      SELECT * FROM users WHERE LOWER(name) = LOWER(${name}) AND "mergedIntoUserId" IS NULL
+      SELECT * FROM users
+      WHERE LOWER(name) = LOWER(${name}) AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid`);
   }
 
   listUsersByNamePrefix(prefix: string): Promise<UserRow[]> {
     return this.db.query<UserRow>(sql`
-      SELECT * FROM users WHERE LOWER(name) LIKE LOWER(${prefix}) || '%' AND "mergedIntoUserId" IS NULL
+      SELECT * FROM users
+      WHERE LOWER(name) LIKE LOWER(${prefix}) || '%' AND "mergedIntoUserId" IS NULL AND "deletedAt" IS NULL
       ORDER BY rowid`);
   }
 
@@ -151,10 +156,17 @@ export class SqliteUsersRepository extends BaseUsersRepository {
       ORDER BY "createdAt", rowid LIMIT 1`);
   }
 
-  findFailedMergeJob(sourceUserId: string, targetUserId: string): Promise<UserMergeJobRow | null> {
+  findFailedMergeJob(
+    sourceUserId: string,
+    targetUserId: string | null,
+  ): Promise<UserMergeJobRow | null> {
+    const targetFilter =
+      targetUserId === null
+        ? sql`"targetUserId" IS NULL`
+        : sql`"targetUserId" = ${targetUserId}`;
     return this.db.get<UserMergeJobRow>(sql`
       SELECT * FROM user_merge_jobs
-      WHERE status = 'failed' AND "sourceUserId" = ${sourceUserId} AND "targetUserId" = ${targetUserId}
+      WHERE status = 'failed' AND "sourceUserId" = ${sourceUserId} AND ${targetFilter}
       ORDER BY "createdAt" DESC, rowid LIMIT 1`);
   }
 

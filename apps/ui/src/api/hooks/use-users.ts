@@ -75,6 +75,26 @@ export function useUpdateUser() {
   });
 }
 
+/**
+ * Queues background user deletion (`DELETE /api/users/{id}`, 202).
+ * Identities and credentials clear immediately and the user disappears from `/api/users`.
+ */
+export function useDeleteUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.deleteUser(id),
+    onSuccess: (job, id) => {
+      // A retried failed delete reuses the same job id, so replace the cached
+      // failed state immediately to resume polling in useUserMergeJob.
+      queryClient.setQueryData(["user-merge-job", job.id], job);
+      queryClient.invalidateQueries({ queryKey: ["user-merge-job", job.id] });
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      queryClient.invalidateQueries({ queryKey: ["user", id] });
+      queryClient.invalidateQueries({ queryKey: ["rbac-roles"] });
+    },
+  });
+}
+
 export function useMintUserToken() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -146,7 +166,9 @@ export function useMergeUsers() {
   return useMutation({
     mutationFn: ({ targetId, sourceUserId }: { targetId: string; sourceUserId: string }) =>
       api.mergeUsers(targetId, sourceUserId),
-    onSuccess: (_data, { targetId, sourceUserId }) => {
+    onSuccess: (job, { targetId, sourceUserId }) => {
+      queryClient.setQueryData(["user-merge-job", job.id], job);
+      queryClient.invalidateQueries({ queryKey: ["user-merge-job", job.id] });
       queryClient.invalidateQueries({ queryKey: ["users"] });
       queryClient.invalidateQueries({ queryKey: ["user", targetId] });
       queryClient.invalidateQueries({ queryKey: ["user", sourceUserId] });

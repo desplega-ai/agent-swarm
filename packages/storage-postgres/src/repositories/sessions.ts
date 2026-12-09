@@ -454,7 +454,7 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
         SELECT t."parentTaskId" FROM agent_tasks t JOIN up ON t.id = up.id
         WHERE t."parentTaskId" IS NOT NULL
       )
-      SELECT t.id, t."parentTaskId", t."requestedByUserId", t."scheduleId"
+      SELECT t.id, t."parentTaskId", t."requestedByUserId", CAST(t."ownerDeleted" AS integer) AS "ownerDeleted", t."scheduleId"
       FROM up JOIN agent_tasks t ON t.id = up.id`);
   }
 
@@ -545,7 +545,7 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
     visibleRule: { mine: boolean; userId: string | null; readAll?: boolean } | null,
   ): Promise<SessionTreeRow[]> {
     const visible = visibleRule
-      ? sql`(r."requestedByUserId" IS NOT NULL${
+      ? sql`((r."requestedByUserId" IS NOT NULL OR r."ownerDeleted" != 0)${
           visibleRule.mine
             ? sql` AND ${sessionMineSql(rules, visibleRule.userId, visibleRule.readAll)}`
             : EMPTY

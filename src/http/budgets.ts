@@ -18,6 +18,7 @@ import {
   upsertBudget,
 } from "../be/db";
 import { getStorage } from "../be/storage";
+import { UserDeletingError } from "../be/users";
 import { BudgetRefusalNotificationSchema, BudgetSchema, BudgetScopeSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { refuseAgentTokenWithout } from "./request-principal";
@@ -181,10 +182,22 @@ export async function handleBudgets(
 
     // One transaction so the audit log's `before` cannot be a stale read from
     // a concurrent budget write.
-    const { before, updated } = await getStorage().transaction(async () => ({
-      before: await getBudget(parsed.params.scope, scopeId),
-      updated: await upsertBudget(parsed.params.scope, scopeId, parsed.body.dailyBudgetUsd),
-    }));
+    let before: Awaited<ReturnType<typeof getBudget>>;
+    let updated: Awaited<ReturnType<typeof upsertBudget>>;
+    try {
+      const result = await getStorage().transaction(async () => ({
+        before: await getBudget(parsed.params.scope, scopeId),
+        updated: await upsertBudget(parsed.params.scope, scopeId, parsed.body.dailyBudgetUsd),
+      }));
+      before = result.before;
+      updated = result.updated;
+    } catch (err) {
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
+        return true;
+      }
+      throw err;
+    }
 
     await createLogEntry({
       eventType: "budget.upserted",

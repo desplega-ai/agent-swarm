@@ -243,6 +243,7 @@ export type TaskAncestorRow = {
   id: string;
   parentTaskId: string | null;
   requestedByUserId: string | null;
+  ownerDeleted?: number | boolean | null;
   scheduleId: string | null;
 };
 

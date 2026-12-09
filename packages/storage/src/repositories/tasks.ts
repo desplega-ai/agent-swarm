@@ -245,8 +245,8 @@ export function readableSessionSql(
   opts: { nullable?: boolean } = {},
 ): SqlQuery {
   const otherOwner = userId
-    ? sql`r."requestedByUserId" IS NOT NULL AND r."requestedByUserId" != ${userId}`
-    : sql`r."requestedByUserId" IS NOT NULL`;
+    ? sql`((r."requestedByUserId" IS NOT NULL AND r."requestedByUserId" != ${userId}) OR r."ownerDeleted" != 0)`
+    : sql`(r."requestedByUserId" IS NOT NULL OR r."ownerDeleted" != 0)`;
   const shareMatch = userId
     ? sql`(s."userId" IS NULL OR s."userId" = ${userId})`
     : sql`s."userId" IS NULL`;
@@ -306,18 +306,18 @@ const READABLE_WALK_MAX_DEPTH = 64;
  */
 export function readableSessionRowSql(userId: string | null): SqlQuery {
   const otherOwner = userId
-    ? sql`up."requestedByUserId" IS NOT NULL AND up."requestedByUserId" != ${userId}`
-    : sql`up."requestedByUserId" IS NOT NULL`;
+    ? sql`((up."requestedByUserId" IS NOT NULL AND up."requestedByUserId" != ${userId}) OR up."ownerDeleted" != 0)`
+    : sql`(up."requestedByUserId" IS NOT NULL OR up."ownerDeleted" != 0)`;
   const shareMatch = userId
     ? sql`(s."userId" IS NULL OR s."userId" = ${userId})`
     : sql`s."userId" IS NULL`;
   const set = readableSessionSql(userId, sql`agent_tasks.id`);
   return sql`(CASE (
-      WITH RECURSIVE up(id, "parentTaskId", "requestedByUserId", "scheduleId", depth) AS (
-        SELECT u.id, u."parentTaskId", u."requestedByUserId", u."scheduleId", 0
+      WITH RECURSIVE up(id, "parentTaskId", "requestedByUserId", "ownerDeleted", "scheduleId", depth) AS (
+        SELECT u.id, u."parentTaskId", u."requestedByUserId", u."ownerDeleted", u."scheduleId", 0
         FROM agent_tasks u WHERE u.id = agent_tasks.id
         UNION ALL
-        SELECT p.id, p."parentTaskId", p."requestedByUserId", p."scheduleId", up.depth + 1
+        SELECT p.id, p."parentTaskId", p."requestedByUserId", p."ownerDeleted", p."scheduleId", up.depth + 1
         FROM up JOIN agent_tasks p ON p.id = up."parentTaskId"
         WHERE up.depth < ${new SqlQuery([String(READABLE_WALK_MAX_DEPTH)], [])}
       )

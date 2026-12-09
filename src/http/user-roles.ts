@@ -28,7 +28,7 @@ import {
   setUserRoles,
 } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
-import { recordIdentityEvent } from "../be/users";
+import { recordIdentityEvent, UserDeletingError } from "../be/users";
 import { can, isRbacEnabled } from "../rbac";
 import { AREAS, expandLevels, type Level } from "../rbac/permission-areas";
 import { RoleNameSchema } from "../rbac/role-name";
@@ -455,8 +455,13 @@ async function handleRoleRoutes(
     const actor = getOperatorActor(req, res);
     if (!actor) return true;
     const userId = parsed.params.id;
-    if (!(await getUserById(userId))) {
+    const targetUser = await getUserById(userId);
+    if (!targetUser) {
       jsonError(res, "User not found", 404);
+      return true;
+    }
+    if (targetUser.deletedAt) {
+      jsonError(res, "delete_in_progress", 409);
       return true;
     }
     try {
@@ -490,6 +495,10 @@ async function handleRoleRoutes(
       }
       if (err instanceof OperatorGrantedRoleError) {
         jsonError(res, err.message, 403);
+        return true;
+      }
+      if (err instanceof UserDeletingError) {
+        jsonError(res, "delete_in_progress", 409);
         return true;
       }
       throw err;

@@ -20,7 +20,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { assertMayActOnOperatorGrantedTarget, userHoldsOperatorGrantedRole } from "./rbac-roles";
 import { getStorage } from "./storage";
-import { type IdentityActor, mintToken, recordIdentityEvent } from "./users";
+import { assertUserNotDeleting, type IdentityActor, mintToken, recordIdentityEvent } from "./users";
 
 const usersRepo = () => getStorage().repos.users;
 
@@ -52,6 +52,7 @@ export async function createConnectorCode(
   // Check and insert under one write lock, so an operator grant cannot land
   // between them (OperatorGrantedTargetError for another user's auditor).
   await getStorage().transaction(async () => {
+    await assertUserNotDeleting(userId);
     await assertMayActOnOperatorGrantedTarget(actor, userId);
     await usersRepo().insertConnectorCode({
       codeHash: sha256Hex(code),
@@ -83,6 +84,8 @@ export async function exchangeConnectorCode(
   return getStorage().transaction(async () => {
     const row = await usersRepo().redeemConnectorCode(sha256Hex(code), kind, nowIso);
     if (!row) return null;
+    const owner = await usersRepo().findUserById(row.user_id);
+    if (!owner || owner.deletedAt || owner.mergedIntoUserId) return null;
     const actor: IdentityActor = {
       kind: row.actor_kind as IdentityActor["kind"],
       id: row.actor_id,

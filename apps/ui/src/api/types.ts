@@ -763,7 +763,7 @@ export interface User {
   role?: string;
   notes?: string;
   emailAliases: string[];
-  preferredChannel: string;
+  preferredChannel: string | null;
   timezone?: string;
   // Phase 064: list of platform identities composed from `user_external_ids`.
   identities?: UserIdentity[];
@@ -776,6 +776,8 @@ export interface User {
   status: "invited" | "active" | "suspended";
   /** Set while a merge job still moves this user into another one; the row disappears when it is done. */
   mergedIntoUserId?: string | null;
+  /** Set while a background delete job clears this user's references before removing the row. */
+  deletedAt?: string | null;
   metadata?: Record<string, unknown>;
   /** Custom avatar, same shapes as an agent's. Null/missing = initials. */
   avatar?: MediaIcon | null;
@@ -971,7 +973,7 @@ export interface CreateUserInput {
   role?: string;
   notes?: string;
   emailAliases?: string[];
-  preferredChannel?: string;
+  preferredChannel?: string | null;
   timezone?: string;
   identities?: UserIdentity[];
   dailyBudgetUsd?: number | null;
@@ -1004,7 +1006,7 @@ export interface UpdateUserInput {
   role?: string;
   notes?: string;
   emailAliases?: string[];
-  preferredChannel?: string;
+  preferredChannel?: string | null;
   timezone?: string;
   identities?: UserIdentity[];
   dailyBudgetUsd?: number | null;
@@ -1119,7 +1121,7 @@ export type UserMergeJobStatus = "pending" | "running" | "done" | "failed";
 export interface UserMergeJob {
   id: string;
   sourceUserId: string;
-  targetUserId: string;
+  targetUserId: string | null;
   status: UserMergeJobStatus;
   phase: string | null;
   progress: Record<string, number>;
