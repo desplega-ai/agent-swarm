@@ -932,10 +932,10 @@ export default async function (args: unknown, ctx: ScriptContext) {
     if (dry) dryRunViolations.push({ kind: "skill-file-write", ...item });
   }
   const memTaskClause = taskIds.length
-    ? `OR ("sourceTaskId" IN (${inList(taskIds.length, 2)}) AND source NOT IN (${inList(AUTO_MEMORY_SOURCES.length, 2 + taskIds.length)}))`
+    ? `OR ("sourceTaskId" IN (${inList(taskIds.length, 3)}) AND source NOT IN (${inList(AUTO_MEMORY_SOURCES.length, 3 + taskIds.length)}))`
     : "";
   // tags is JSON text on SQLite (GLOB: case-sensitive) and jsonb on Postgres (LIKE on its text: case-sensitive too).
-  const mwBaseParams = [sinceIso, ...(taskIds.length ? [...taskIds, ...AUTO_MEMORY_SOURCES] : [])];
+  const mwBaseParams = [sinceIso, untilIso, ...(taskIds.length ? [...taskIds, ...AUTO_MEMORY_SOURCES] : [])];
   const mw = await qPaged(
     "memoryWrites",
     (cursor) => {
@@ -947,11 +947,11 @@ export default async function (args: unknown, ctx: ScriptContext) {
       return {
         sql: {
           sqlite: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
-     WHERE ("createdAt" >= $1 OR "updatedAt" >= $1)
+     WHERE (("createdAt" >= $1 AND "createdAt" <= $2) OR ("updatedAt" >= $1 AND "updatedAt" <= $2))
        AND ((tags GLOB '*"dreaming-v2"*') ${memTaskClause})${cursorClause}
      ORDER BY "createdAt", id`,
           postgres: `SELECT id, name, source, "sourceTaskId", "createdAt", "updatedAt" FROM agent_memory
-     WHERE ("createdAt" >= $1 OR "updatedAt" >= $1)
+     WHERE (("createdAt" >= $1 AND "createdAt" <= $2) OR ("updatedAt" >= $1 AND "updatedAt" <= $2))
        AND ((CAST(tags AS text) LIKE '%"dreaming-v2"%') ${memTaskClause})${cursorClause}
      ORDER BY "createdAt", id`,
         },
@@ -962,7 +962,9 @@ export default async function (args: unknown, ctx: ScriptContext) {
   );
   for (const r of mw) {
     if (claimedMemoryIds.has(r.id) || claimedMemoryNames.has(r.name)) continue;
-    if (!(r.createdAt >= sinceIso && r.createdAt <= untilIso) && r.updatedAt > untilIso) continue;
+    const createdInWindow = r.createdAt >= sinceIso && r.createdAt <= untilIso;
+    const updatedInWindow = typeof r.updatedAt === "string" && r.updatedAt >= sinceIso && r.updatedAt <= untilIso;
+    if (!createdInWindow && !updatedInWindow) continue;
     const item = { table: "agent_memory", id: r.id, name: r.name, source: r.source, sourceTaskId: r.sourceTaskId };
     unclaimed.push(item);
     if (dry) dryRunViolations.push({ kind: "memory-write", ...item });

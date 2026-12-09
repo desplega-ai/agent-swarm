@@ -4,6 +4,10 @@ import {
   closeDb,
   createAgent,
   createSkill,
+  createTaskExtended,
+  createWorkflow,
+  createWorkflowRun,
+  createWorkflowRunStep,
   getDbClient,
   getKv,
   getSkillById,
@@ -73,6 +77,11 @@ describe("dreaming-verify bundled skill files", () => {
     const db = getDbClient();
     await db.run("DELETE FROM skill_files");
     await db.run("DELETE FROM skills");
+    await db.run("DELETE FROM agent_memory");
+    await db.run("DELETE FROM agent_tasks");
+    await db.run("DELETE FROM workflow_run_steps");
+    await db.run("DELETE FROM workflow_runs");
+    await db.run("DELETE FROM workflows");
   });
 
   afterAll(async () => {
@@ -664,6 +673,247 @@ describe("dreaming-verify bundled skill files", () => {
         new Set(["s1:references/a.md"]),
       ),
     ).toBe("claimed");
+  });
+
+  test("B3 regression control: replay filters memoryWrites by window in SQL before paging while preserving older-memory edits and boundaries", async () => {
+    const db = getDbClient();
+    const since = "2026-01-01T00:00:00.000Z";
+    const until = "2026-01-02T00:00:00.000Z";
+    const wf = await createWorkflow({
+      name: "dreaming-replay-window-test",
+      definition: { nodes: [], edges: [] },
+    });
+    const runId = crypto.randomUUID();
+    await createWorkflowRun({ id: runId, workflowId: wf.id });
+    const verifyStep = await createWorkflowRunStep({
+      id: crypto.randomUUID(),
+      runId,
+      nodeId: "verify",
+      nodeType: "script",
+    });
+    await db.run('UPDATE workflow_run_steps SET "startedAt" = $1 WHERE id = $2', [
+      until,
+      verifyStep.id,
+    ]);
+
+    const insertMem = async (opts: {
+      id: string;
+      name: string;
+      createdAt: string;
+      updatedAt: string | null;
+      tags?: string[];
+      source?: "manual" | "task_completion";
+      sourceTaskId?: string | null;
+    }) => {
+      await db.run(
+        `INSERT INTO agent_memory (id, "agentId", scope, name, content, source, "sourceTaskId", tags, "createdAt", "accessedAt", "updatedAt")
+         VALUES ($1, $2, 'swarm', $3, 'body', $4, $5, $6, $7, $7, $8)`,
+        [
+          opts.id,
+          leadId,
+          opts.name,
+          opts.source ?? "manual",
+          opts.sourceTaskId ?? null,
+          JSON.stringify(opts.tags ?? ["dreaming-v2"]),
+          opts.createdAt,
+          opts.updatedAt,
+        ],
+      );
+    };
+
+    const cappedCtx = makeCtx(1);
+    const replayArgs = {
+      replay: true,
+      dryRun: false,
+      runId,
+      since,
+      leadAgentId: leadId,
+    };
+
+    // Baseline: empty replay passes before any post-window rows exist.
+    const emptyOut: any = await dreamingVerify(replayArgs, cappedCtx);
+    expect(emptyOut.ok).toBe(true);
+    expect(emptyOut.errors).toEqual([]);
+    expect(emptyOut.unclaimed).toEqual([]);
+
+    // Exact B3 repro: 51 dreaming-v2-tagged manual memories created and updated after the replay window.
+    for (let i = 0; i < 51; i++) {
+      const ts = `2026-01-03T00:00:${String(i).padStart(2, "0")}.000Z`;
+      await insertMem({
+        id: `post-${String(i).padStart(2, "0")}`,
+        name: `post-window-${i}`,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+    }
+    // Pre-window and just-outside-boundary noise:
+    // untouched old memory, NULL updatedAt, old memory edited only after the window, and 1ms outside both edges.
+    await insertMem({
+      id: "pre-untouched",
+      name: "pre-untouched",
+      createdAt: "2025-12-10T00:00:00.000Z",
+      updatedAt: "2025-12-31T23:59:59.999Z",
+    });
+    await insertMem({
+      id: "pre-null-updated",
+      name: "pre-null-updated",
+      createdAt: "2025-12-31T23:59:59.999Z",
+      updatedAt: null,
+    });
+    await insertMem({
+      id: "pre-edited-after-window",
+      name: "pre-edited-after-window",
+      createdAt: "2025-12-12T00:00:00.000Z",
+      updatedAt: "2026-01-02T00:00:00.001Z",
+    });
+    await insertMem({
+      id: "post-just-after-until",
+      name: "post-just-after-until",
+      createdAt: "2026-01-02T00:00:00.001Z",
+      updatedAt: "2026-01-02T00:00:00.001Z",
+    });
+
+    let sqliteNoiseMemoryQueries = 0;
+    const countedCappedCtx = {
+      swarm: {
+        ...cappedCtx.swarm,
+        db_query: async (q: { sql: string; params?: unknown[] }) => {
+          if (q.sql.includes("FROM agent_memory")) sqliteNoiseMemoryQueries++;
+          return cappedCtx.swarm.db_query(q);
+        },
+      },
+    } as any;
+
+    const afterNoiseOut: any = await dreamingVerify(replayArgs, countedCappedCtx);
+    expect(afterNoiseOut.errors).toEqual([]);
+    expect(afterNoiseOut.ok).toBe(true);
+    expect(afterNoiseOut.unclaimed).toEqual([]);
+    // SQL must filter all 55 out-of-window rows before paging (single empty page, zero extra scans).
+    expect(sqliteNoiseMemoryQueries).toBe(1);
+
+    // Boundary & older-memory-edit controls (still with all 51 post-window memories present under maxRows=1):
+    // 1. Older memory edited exactly at lower boundary (since).
+    await insertMem({
+      id: "old-edited-at-since",
+      name: "old-edited-at-since",
+      createdAt: "2025-12-01T00:00:00.000Z",
+      updatedAt: since,
+    });
+    // 2. Older memory edited exactly at upper boundary (until).
+    await insertMem({
+      id: "old-edited-at-until",
+      name: "old-edited-at-until",
+      createdAt: "2025-12-02T00:00:00.000Z",
+      updatedAt: until,
+    });
+    // 3. Memory created exactly at lower boundary (since) with NULL updatedAt.
+    await insertMem({
+      id: "created-at-since-null-updated",
+      name: "created-at-since-null-updated",
+      createdAt: since,
+      updatedAt: null,
+    });
+    // 4. Memory created inside the window and edited later after the window.
+    await insertMem({
+      id: "created-in-window-edited-later",
+      name: "created-in-window-edited-later",
+      createdAt: "2026-01-01T12:00:00.000Z",
+      updatedAt: "2026-01-03T12:00:00.000Z",
+    });
+    // 5. Memory created exactly at upper boundary (until) with NULL updatedAt.
+    await insertMem({
+      id: "created-at-until-null-updated",
+      name: "created-at-until-null-updated",
+      createdAt: until,
+      updatedAt: null,
+    });
+    // 6. Run-task memory (exercises memTaskClause $3.. parameter shift under maxRows=1 paging).
+    const runTask = await createTaskExtended("dreaming-replay-task", {
+      agentId: leadId,
+      workflowRunId: runId,
+    });
+    await insertMem({
+      id: "task-created-in-window",
+      name: "task-created-in-window",
+      createdAt: "2026-01-01T18:00:00.000Z",
+      updatedAt: "2026-01-01T18:00:00.000Z",
+      tags: [],
+      source: "manual",
+      sourceTaskId: runTask.id,
+    });
+    // Post-window memory tied to the same task must stay excluded too.
+    await insertMem({
+      id: "task-created-after-window",
+      name: "task-created-after-window",
+      createdAt: "2026-01-03T18:00:00.000Z",
+      updatedAt: "2026-01-03T18:00:00.000Z",
+      tags: [],
+      source: "manual",
+      sourceTaskId: runTask.id,
+    });
+
+    const boundaryOut: any = await dreamingVerify(replayArgs, cappedCtx);
+    expect(boundaryOut.ok).toBe(false);
+    expect(boundaryOut.errors).toEqual([]);
+    const unclaimedIds = boundaryOut.unclaimed
+      .filter((u: any) => u.table === "agent_memory")
+      .map((u: any) => u.id)
+      .sort();
+    expect(unclaimedIds).toEqual([
+      "created-at-since-null-updated",
+      "created-at-until-null-updated",
+      "created-in-window-edited-later",
+      "old-edited-at-since",
+      "old-edited-at-until",
+      "task-created-in-window",
+    ]);
+
+    // Postgres dialect SQL + parameter-order control: capture every memoryWrites query emitted when
+    // dialect="postgres", verify window bounds sit in SQL before paging, and run the emitted SQL on
+    // SQLite (compatible syntax) to prove placeholder numbering and cursor advancement match.
+    const pgMemoryQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const pgSpyCtx = {
+      swarm: {
+        ...cappedCtx.swarm,
+        db_query: async ({ sql, params = [] }: { sql: string; params?: unknown[] }) => {
+          if (sql.includes("FROM agent_memory") && sql.includes("CAST(tags AS text) LIKE")) {
+            pgMemoryQueries.push({ sql, params });
+            return { ...scrubObject(executeReadOnlyQuery(sql, params, 1)), dialect: "postgres" };
+          }
+          if (sql.includes("encode(convert_to(")) {
+            return {
+              dialect: "postgres",
+              columns: ["plain", "hx", "nplain", "nhx", "vhx"],
+              rows: [],
+              total: 0,
+              elapsed: 0,
+            };
+          }
+          if (sql.includes("jsonb_typeof") || sql.includes("EXTRACT(EPOCH")) {
+            return { dialect: "postgres", columns: [], rows: [], total: 0, elapsed: 0 };
+          }
+          if (sql.includes("#>> CAST($1 AS text[])")) {
+            return { dialect: "postgres", columns: ["v"], rows: [], total: 0, elapsed: 0 };
+          }
+          return { ...scrubObject(executeReadOnlyQuery(sql, params, 1)), dialect: "postgres" };
+        },
+      },
+    } as any;
+
+    const pgOut: any = await dreamingVerify(replayArgs, pgSpyCtx);
+    expect(pgMemoryQueries.length).toBe(unclaimedIds.length);
+    for (const q of pgMemoryQueries) {
+      expect(q.sql).toContain('("createdAt" >= $1 AND "createdAt" <= $2)');
+      expect(q.sql).toContain('("updatedAt" >= $1 AND "updatedAt" <= $2)');
+      expect(q.params[0]).toBe(since);
+      expect(q.params[1]).toBe(until);
+    }
+    expect(pgOut.errors.filter((e: string) => e.startsWith("memoryWrites:"))).toEqual([]);
+    const pgUnclaimedIds = pgOut.unclaimed
+      .filter((u: any) => u.table === "agent_memory")
+      .map((u: any) => u.id)
+      .sort();
+    expect(pgUnclaimedIds).toEqual(unclaimedIds);
   });
 
   test("seeded dreaming workflow template carries the soft skill cap and files output field", () => {
