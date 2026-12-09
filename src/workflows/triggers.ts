@@ -418,6 +418,7 @@ export async function handleScheduleTrigger(
         triggerType: "schedule",
         triggeredByAgentId: schedule.createdByAgentId,
         requestedByUserId: schedule.createdBy,
+        scheduleId,
       });
       runIds.push(runId);
       console.log(

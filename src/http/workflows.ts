@@ -396,6 +396,7 @@ const listWorkflowRunsRoute = route({
   params: z.object({ id: z.string() }),
   query: z.object({
     status: WorkflowRunStatusSchema.optional(),
+    scheduleId: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
     offset: z.coerce.number().int().min(0).optional(),
   }),
@@ -1195,6 +1196,7 @@ export async function handleWorkflows(
     if (!parsed) return true;
     const page = await listWorkflowRunsPage(parsed.params.id, {
       status: parsed.query?.status,
+      scheduleId: parsed.query?.scheduleId,
       limit: parsed.query?.limit ?? DEFAULT_WORKFLOW_RUNS_LIMIT,
       offset: parsed.query?.offset ?? 0,
     });

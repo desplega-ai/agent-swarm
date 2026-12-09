@@ -33810,6 +33810,7 @@ export interface paths {
             parameters: {
                 query?: {
                     status?: "running" | "waiting" | "completed" | "failed" | "skipped" | "cancelled";
+                    scheduleId?: string;
                     limit?: number;
                     offset?: number | null;
                 };
@@ -35782,6 +35783,7 @@ export interface components {
             sourceTaskId?: string;
             sourceStepId?: string;
             workflowRunId?: string;
+            scheduleId?: string;
         };
         ScriptRunJournalEntry: {
             /** Format: uuid */
@@ -36385,6 +36387,7 @@ export interface components {
             finishedAt?: string;
             parentStepId?: string;
             parentStepAttempt?: number;
+            scheduleId?: string;
         };
         WorkflowRun: {
             /** Format: uuid */
@@ -36404,6 +36407,7 @@ export interface components {
             finishedAt?: string;
             parentStepId?: string;
             parentStepAttempt?: number;
+            scheduleId?: string;
         };
         WorkflowRunStep: {
             /** Format: uuid */
@@ -39087,6 +39091,7 @@ export interface operations {
                 scriptName?: string;
                 objectScriptId?: string;
                 objectId?: string;
+                scheduleId?: string;
                 source?: "workflow" | "direct";
                 limit?: number;
                 offset?: number | null;
@@ -39125,6 +39130,7 @@ export interface operations {
                             requestedByUserId?: string;
                             sourceStepId?: string;
                             workflowRunId?: string;
+                            scheduleId?: string;
                         }[];
                         total: number;
                     };

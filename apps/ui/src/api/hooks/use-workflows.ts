@@ -22,11 +22,15 @@ export function useWorkflow(id: string, options?: { refetchInterval?: number }) 
   });
 }
 
-export function useWorkflowRuns(workflowId: string, page: { limit: number; offset: number }) {
+export function useWorkflowRuns(
+  workflowId: string,
+  page: { limit: number; offset: number; scheduleId?: string },
+  options?: { enabled?: boolean },
+) {
   return useQuery({
-    queryKey: ["workflow-runs", workflowId, page.limit, page.offset],
+    queryKey: ["workflow-runs", workflowId, page.limit, page.offset, page.scheduleId ?? null],
     queryFn: () => api.fetchWorkflowRuns(workflowId, page),
-    enabled: !!workflowId,
+    enabled: !!workflowId && (options?.enabled ?? true),
     refetchInterval: LIVE_POLL_MS,
     // Keep the current rows on screen while the next page loads.
     placeholderData: keepPreviousData,

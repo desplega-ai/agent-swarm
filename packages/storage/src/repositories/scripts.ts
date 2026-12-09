@@ -319,6 +319,8 @@ export type ScriptRunRow = {
   sourceStepId: string | null;
   /** Set only on the row of a workflow swarm-script step. */
   workflowRunId: string | null;
+  /** Set on a script run triggered by a schedule. */
+  scheduleId: string | null;
 };
 
 /** The list columns of a run (no source, args or output). */
@@ -341,6 +343,7 @@ export type ScriptRunListRow = Pick<
   | "objectMethod"
   | "sourceStepId"
   | "workflowRunId"
+  | "scheduleId"
 >;
 
 /** Equality filters shared by the run list and count. */
@@ -350,6 +353,7 @@ export type ScriptRunListFilter = {
   scriptName?: string;
   objectScriptId?: string;
   objectId?: string;
+  scheduleId?: string;
   /** `workflow`: rows of workflow swarm-script steps; `direct`: every other run. */
   source?: "workflow" | "direct";
 };
@@ -411,6 +415,7 @@ export type NewInlineScriptRunRow = {
   objectId: string | null;
   objectMethod: string | null;
   workflowRunId: string | null;
+  scheduleId?: string | null;
 };
 
 /** Columns a run update may set; an `undefined` value leaves the column alone. */
@@ -1207,12 +1212,12 @@ export abstract class BaseScriptsRepository implements ScriptsRepository {
         (id, "agentId", "scriptName", source, "sourceHash", args, kind, status, output, error,
          "startedAt", "finishedAt", "requestedByUserId", created_by, updated_by, "apiEndpointId",
          "sourceStepId", "parentScriptRunId", "objectScriptId", "objectId", "objectMethod",
-         "workflowRunId")
+         "workflowRunId", "scheduleId")
       VALUES (${r.id}, ${r.agentId}, ${r.scriptName}, '', ${r.sourceHash}, ${r.args}, 'inline',
         ${r.status}, ${r.output}, ${r.error}, ${r.startedAt}, ${r.finishedAt}, ${r.requestedByUserId},
         ${r.created_by}, ${r.updated_by}, ${r.apiEndpointId}, ${r.sourceStepId},
         ${r.parentScriptRunId}, ${r.objectScriptId}, ${r.objectId}, ${r.objectMethod},
-        ${r.workflowRunId})
+        ${r.workflowRunId}, ${r.scheduleId ?? null})
       RETURNING *`);
   }
 
@@ -1223,6 +1228,7 @@ export abstract class BaseScriptsRepository implements ScriptsRepository {
     if (f.scriptName) conditions.push(sql`"scriptName" = ${f.scriptName}`);
     if (f.objectScriptId) conditions.push(sql`"objectScriptId" = ${f.objectScriptId}`);
     if (f.objectId) conditions.push(sql`"objectId" = ${f.objectId}`);
+    if (f.scheduleId) conditions.push(sql`"scheduleId" = ${f.scheduleId}`);
     if (f.source === "workflow") conditions.push(sql`"workflowRunId" IS NOT NULL`);
     if (f.source === "direct") conditions.push(sql`"workflowRunId" IS NULL`);
     return sqlWhere(conditions);

@@ -220,6 +220,7 @@ import type {
   WorkflowRun,
   WorkflowRunParent,
   WorkflowRunSlimWithSteps,
+  WorkflowRunStatus,
   WorkflowRunStep,
   WorkflowRunStepSlim,
   WorkflowRunSummary,
@@ -2038,11 +2039,18 @@ class ApiClient {
 
   async fetchWorkflowRuns(
     workflowId: string,
-    options: { limit?: number; offset?: number } = {},
+    options: {
+      limit?: number;
+      offset?: number;
+      scheduleId?: string;
+      status?: WorkflowRunStatus;
+    } = {},
   ): Promise<WorkflowRunsPage> {
     const query = new URLSearchParams();
     if (options.limit !== undefined) query.set("limit", String(options.limit));
     if (options.offset !== undefined) query.set("offset", String(options.offset));
+    if (options.scheduleId) query.set("scheduleId", options.scheduleId);
+    if (options.status) query.set("status", options.status);
     const qs = query.size > 0 ? `?${query}` : "";
     const url = `${this.getBaseUrl()}/api/workflows/${workflowId}/runs${qs}`;
     const res = await fetch(url, { headers: this.getHeaders() });
@@ -2131,6 +2139,7 @@ class ApiClient {
     scriptName?: string;
     objectScriptId?: string;
     objectId?: string;
+    scheduleId?: string;
     limit?: number;
     offset?: number;
   }): Promise<ScriptRunsResponse> {
@@ -2140,6 +2149,7 @@ class ApiClient {
     if (filters?.scriptName) params.set("scriptName", filters.scriptName);
     if (filters?.objectScriptId) params.set("objectScriptId", filters.objectScriptId);
     if (filters?.objectId) params.set("objectId", filters.objectId);
+    if (filters?.scheduleId) params.set("scheduleId", filters.scheduleId);
     if (filters?.limit) params.set("limit", String(filters.limit));
     if (filters?.offset) params.set("offset", String(filters.offset));
     const suffix = params.toString() ? `?${params.toString()}` : "";

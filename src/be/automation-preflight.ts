@@ -397,11 +397,22 @@ export async function recordWorkflowPreflightFailure(input: {
   triggerData: unknown;
   failureReason: string;
   createdBy?: string;
+  scheduleId?: string;
   now?: Date;
 }): Promise<{ runId: string; recorded: boolean }> {
   const now = input.now ?? new Date();
   const bounds = utcDayBounds(now);
   const workflows = getStorage().repos.workflows;
+  const triggerScheduleId =
+    input.triggerType === "schedule" &&
+    input.triggerData &&
+    typeof input.triggerData === "object" &&
+    !Array.isArray(input.triggerData) &&
+    typeof (input.triggerData as Record<string, unknown>).scheduleId === "string" &&
+    ((input.triggerData as Record<string, unknown>).scheduleId as string).length > 0
+      ? ((input.triggerData as Record<string, unknown>).scheduleId as string)
+      : null;
+  const scheduleId = input.scheduleId ?? triggerScheduleId;
   return await getStorage().transaction(async () => {
     // Child runs record their own linked failure (`startWorkflowExecution`);
     // a top-level trigger never reuses one.
@@ -422,6 +433,7 @@ export async function recordWorkflowPreflightFailure(input: {
       error: scrubSecrets(input.failureReason),
       createdBy: input.createdBy ?? null,
       now: timestamp,
+      scheduleId,
     });
     emitRunFinished(runId, input.workflowId, "failed");
     // Claimed in this transaction, which also sees every child failure run

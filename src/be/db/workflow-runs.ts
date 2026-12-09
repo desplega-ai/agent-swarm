@@ -44,6 +44,7 @@ export function rowToWorkflowRun(
     finishedAt: normalizeDate(row.finishedAt) ?? undefined,
     parentStepId: row.parentStepId ?? undefined,
     parentStepAttempt: row.parentStepId ? (row.parentStepAttempt ?? 0) : undefined,
+    scheduleId: row.scheduleId ?? undefined,
   };
   return defineWorkflowPayload(run, "context", row.context, row.context_replay, view, {
     runId: row.id,

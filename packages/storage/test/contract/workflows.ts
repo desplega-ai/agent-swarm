@@ -103,6 +103,7 @@ export function workflowsContract(engine: ContractEngine): void {
         finishedAt: null,
         parentStepId: null,
         parentStepAttempt: 0,
+        scheduleId: null,
       });
       expect(await repo.getRunPrincipal("r1")).toEqual({
         principal: '{"kind":"user"}',
@@ -703,6 +704,73 @@ export function workflowsContract(engine: ContractEngine): void {
       expect((await repo.lastSuccessfulRun("w1"))?.id).toBe("r1");
       expect((await repo.lastRunStart("w1"))?.status).not.toBe("skipped");
       expect(await repo.lastSuccessfulRun("missing")).toBeNull();
+
+      // Schedule-filtered listing, pagination, and count isolation (including failed preflight runs).
+      await repo.insertRun({
+        id: "rs1",
+        workflowId: "w1",
+        triggerType: "schedule",
+        startedAt: "2026-11-21T13:00:00.000Z",
+        triggerData: '{"scheduleId":"sched-a"}',
+        createdBy: null,
+        parentStepId: null,
+        parentStepAttempt: 0,
+        triggeredByAgentId: null,
+        definitionHash: null,
+        sourceStepId: null,
+        principal: null,
+        scheduleId: "sched-a",
+      });
+      await repo.updateRunColumns(
+        "rs1",
+        { status: "completed", finishedAt: "2026-11-21T13:01:00.000Z" },
+        "2026-11-21T13:01:00.000Z",
+      );
+      await repo.insertFailedRun({
+        id: "rs2",
+        workflowId: "w1",
+        triggerType: "schedule",
+        triggerData: '{"scheduleId":"sched-a"}',
+        error: "needs_setup: slack",
+        createdBy: null,
+        now: "2026-11-21T14:00:00.000Z",
+        scheduleId: "sched-a",
+      });
+      await repo.insertRun({
+        id: "rs3",
+        workflowId: "w1",
+        triggerType: "schedule",
+        startedAt: "2026-11-21T15:00:00.000Z",
+        triggerData: '{"scheduleId":"sched-b"}',
+        createdBy: null,
+        parentStepId: null,
+        parentStepAttempt: 0,
+        triggeredByAgentId: null,
+        definitionHash: null,
+        sourceStepId: null,
+        principal: null,
+        scheduleId: "sched-b",
+      });
+      const schedARuns = await repo.listRuns("w1", {
+        scheduleId: "sched-a",
+        includeContext: false,
+      });
+      expect(schedARuns.map((r) => [r.id, r.scheduleId])).toEqual([
+        ["rs2", "sched-a"],
+        ["rs1", "sched-a"],
+      ]);
+      expect(await repo.countRuns("w1", undefined, "sched-a")).toBe(2);
+      expect(await repo.countRuns("w1", "failed", "sched-a")).toBe(1);
+      expect(
+        (
+          await repo.listRuns("w1", {
+            scheduleId: "sched-a",
+            limit: 1,
+            offset: 1,
+            includeContext: false,
+          })
+        ).map((r) => r.id),
+      ).toEqual(["rs1"]);
     });
 
     test("listStuckRuns: waiting steps of waiting runs whose task ended, by task creation", async () => {
