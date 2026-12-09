@@ -1045,7 +1045,7 @@ function PageHeaderActions({
             {showPasswordControl ? (
               <ActionSheetItem
                 icon={KeyRound}
-                label="Page password"
+                label="Manage access"
                 onSelect={() => setPasswordOpen(true)}
               />
             ) : null}
@@ -1087,7 +1087,7 @@ function PageHeaderActions({
           ) : null}
           {showPasswordControl ? (
             <HeaderIconButton
-              label="Page password"
+              label="Manage access"
               tooltip="View or reset page password"
               onClick={() => setPasswordOpen(true)}
             >

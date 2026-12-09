@@ -296,20 +296,50 @@ export const knowledgePages: Scenario = {
         response.headers.get("www-authenticate") === null,
         "password page must not emit WWW-Authenticate",
       );
+      response = await ctx.api("GET", `/p/${locked.id}.json`, { apiKey: null });
+      expectStatus(response, [401], "a password page JSON without a password");
+      expect(
+        response.headers.get("www-authenticate") === null &&
+          asRecord(response.json).error === "password required",
+        "password page JSON omits WWW-Authenticate",
+      );
+      response = await ctx.api("GET", `/p/${locked.id}.json?key=wrong`, { apiKey: null });
+      expectStatus(response, [401], "a password page JSON with a wrong password");
+      expect(
+        response.headers.get("www-authenticate") === null &&
+          asRecord(response.json).error === "incorrect password",
+        "wrong password JSON omits WWW-Authenticate",
+      );
       response = await ctx.api("GET", `/p/${locked.id}`, {
         apiKey: null,
-        headers: { Accept: "text/html" },
+        headers: { Accept: "text/html", "Sec-Fetch-Dest": "document" },
       });
       expectStatus(response, [401], "browser request to password page returns 401 HTML form");
       expect(
         response.headers.get("www-authenticate") === null &&
           (response.headers.get("content-type") ?? "").includes("text/html") &&
-          response.text.includes("Password required"),
-        "browser password prompt renders HTML without WWW-Authenticate",
+          response.text.includes("Password required") &&
+          response.text.includes(`/p/${locked.id}/unlock`) &&
+          !response.text.includes(`${marker}-locked`) &&
+          !response.text.includes("Password page"),
+        "browser password prompt renders HTML without WWW-Authenticate or page leak",
+      );
+      response = await ctx.api("GET", `/p/${locked.id}?key=wrong`, {
+        apiKey: null,
+        headers: { Accept: "text/html" },
+      });
+      expectStatus(response, [401], "browser request with wrong ?key= returns 401 HTML error");
+      expect(
+        response.headers.get("www-authenticate") === null &&
+          response.text.includes("Incorrect password"),
+        "browser wrong-password HTML omits WWW-Authenticate",
       );
       response = await ctx.api("GET", `/p/${locked.id}?key=wrong`, { apiKey: null });
       expectStatus(response, [401], "a password page with a wrong password");
-      expect(response.headers.get("www-authenticate") === null, "wrong password omits WWW-Authenticate");
+      expect(
+        response.headers.get("www-authenticate") === null,
+        "wrong password omits WWW-Authenticate",
+      );
       expect(asRecord(response.json).error === "incorrect password", "wrong password message");
       response = await ctx.api("POST", `/p/${locked.id}/unlock`, {
         apiKey: null,
@@ -322,11 +352,55 @@ export const knowledgePages: Scenario = {
         body: { password },
       });
       expectStatus(response, [200], "unlock endpoint verifies password and sets cookie");
+      expect(
+        response.headers.get("cache-control") === "no-store",
+        "unlock sets Cache-Control: no-store",
+      );
       const unlockedCookies = cookieHeader(response.headers);
       expect(
         unlockedCookies.startsWith(`page_session_${locked.id}=`),
         "/unlock mints a session cookie",
       );
+      response = await ctx.api("GET", `/p/${locked.id}.json`, {
+        apiKey: null,
+        headers: { Cookie: unlockedCookies },
+      });
+      expectStatus(response, [200], "password page JSON with unlock cookie");
+      expect(
+        asRecord(response.json).passwordEncrypted === undefined &&
+          asRecord(response.json).passwordHash === undefined,
+        "unlocked JSON never leaks password fields",
+      );
+      // Non-JS form fallback on POST /p/:id/unlock.
+      response = await ctx.api("POST", `/p/${locked.id}/unlock`, {
+        apiKey: null,
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        rawBody: "password=wrong",
+        redirect: "manual",
+      });
+      expectStatus(response, [401], "form unlock rejects wrong password");
+      expect(
+        response.headers.get("www-authenticate") === null &&
+          response.text.includes("Incorrect password"),
+        "form unlock wrong password renders HTML without WWW-Authenticate",
+      );
+      response = await ctx.api("POST", `/p/${locked.id}/unlock`, {
+        apiKey: null,
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        rawBody: `password=${encodeURIComponent(password)}`,
+        redirect: "manual",
+      });
+      expectStatus(response, [303], "form unlock redirects on valid password");
+      expect(
+        response.headers.get("location") === `/p/${locked.id}` &&
+          cookieHeader(response.headers).startsWith(`page_session_${locked.id}=`),
+        "form unlock redirects to /p/:id and sets cookie",
+      );
+      response = await ctx.api("POST", `/p/${pub.id}/unlock`, {
+        apiKey: null,
+        body: { password: "anything" },
+      });
+      expectStatus(response, [400], "unlock rejects non-password page");
       response = await ctx.api("GET", `/p/${locked.id}?key=${encodeURIComponent(password)}`, {
         apiKey: null,
       });
@@ -352,6 +426,10 @@ export const knowledgePages: Scenario = {
         headers: { Authorization: basicAuth("nope") },
       });
       expectStatus(response, [401], "a password page with a wrong Basic password");
+      expect(
+        response.headers.get("www-authenticate") === null,
+        "wrong Basic password omits WWW-Authenticate",
+      );
       response = await ctx.api("GET", `/p/${locked.id}.json?key=${encodeURIComponent(password)}`, {
         apiKey: null,
       });
@@ -360,14 +438,131 @@ export const knowledgePages: Scenario = {
         asRecord(response.json).passwordEncrypted === undefined,
         "public JSON never exposes passwordEncrypted",
       );
+
+      // Encrypted password storage, non-leakage on standard reads, and RBAC on GET /api/pages/:id/password.
+      const encryptedRow = ctx.db.get<{ passwordEncrypted: string | null }>(
+        sql`SELECT "passwordEncrypted" FROM pages WHERE id = ${locked.id}`,
+      );
+      expect(
+        typeof encryptedRow?.passwordEncrypted === "string" &&
+          encryptedRow.passwordEncrypted.length > 0 &&
+          encryptedRow.passwordEncrypted !== password,
+        "pages.passwordEncrypted stores ciphertext, not plaintext",
+      );
+      for (const readPath of [
+        "/api/pages",
+        "/api/pages?fields=full",
+        `/api/pages/${locked.id}`,
+        `/api/pages/${locked.id}/meta`,
+        `/api/pages/resolve?slug=e2e-locked-${ctx.nonce}`,
+      ]) {
+        const readRes = await ctx.api("GET", readPath);
+        expectStatus(readRes, [200], `non-leak check on ${readPath}`);
+        expect(
+          !readRes.text.includes("passwordEncrypted") && !readRes.text.includes(password),
+          `${readPath} must never expose passwordEncrypted or plaintext`,
+        );
+      }
+      const lockedDetail = await ctx.api("GET", `/api/pages/${locked.id}`);
+      expectStatus(lockedDetail, [200], "read locked page detail");
+      expect(
+        asRecord(lockedDetail.json).hasViewablePassword === true,
+        "locked page detail exposes hasViewablePassword: true",
+      );
+
+      const adminUserRes = await ctx.api("POST", "/api/users", {
+        body: { name: `Page Admin ${ctx.nonce}`, status: "active" },
+      });
+      expectStatus(adminUserRes, [200], "create admin user for page password test");
+      const adminUserId = asString(
+        asRecord(asRecord(adminUserRes.json).user).id,
+        "admin user id",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/users/${adminUserId}/roles`, { body: { roles: ["admin"] } }),
+        [200],
+        "assign admin role",
+      );
+      const adminTokRes = await ctx.api("POST", `/api/users/${adminUserId}/mcp-tokens`, {
+        body: { label: "e2e-pages-admin" },
+      });
+      expectStatus(adminTokRes, [200], "mint admin token");
+      const adminApiKey = asString(asRecord(adminTokRes.json).plaintext, "admin token");
+
+      const reqUserRes = await ctx.api("POST", "/api/users", {
+        body: { name: `Page Requester ${ctx.nonce}`, status: "active" },
+      });
+      expectStatus(reqUserRes, [200], "create requester user for page password test");
+      const reqUserId = asString(
+        asRecord(asRecord(reqUserRes.json).user).id,
+        "requester user id",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/users/${reqUserId}/roles`, { body: { roles: ["requester"] } }),
+        [200],
+        "assign requester role",
+      );
+      const reqTokRes = await ctx.api("POST", `/api/users/${reqUserId}/mcp-tokens`, {
+        body: { label: "e2e-pages-requester" },
+      });
+      expectStatus(reqTokRes, [200], "mint requester token");
+      const reqApiKey = asString(asRecord(reqTokRes.json).plaintext, "requester token");
+
       response = await ctx.api("GET", `/api/pages/${locked.id}/password`);
       expectStatus(response, [200], "operator reveals stored page password");
       expect(
-        asRecord(response.json).viewable === true && asRecord(response.json).password === password,
-        "revealed page password matches",
+        response.headers.get("cache-control") === "no-store" &&
+          asRecord(response.json).viewable === true &&
+          asRecord(response.json).password === password,
+        "revealed page password matches with no-store",
       );
+      response = await ctx.api("GET", `/api/pages/${locked.id}/password`, { apiKey: adminApiKey });
+      expectStatus(response, [200], "admin user reveals stored page password");
+      expect(
+        asRecord(response.json).viewable === true && asRecord(response.json).password === password,
+        "admin revealed password matches",
+      );
+      response = await ctx.api("GET", `/api/pages/${locked.id}/password`, { apiKey: reqApiKey });
+      expectStatus(response, [403], "requester user cannot reveal stored page password");
       response = await ctx.api("GET", `/api/pages/${locked.id}/password`, { agentId: owner });
-      expectStatus(response, [403], "agents cannot reveal stored page passwords");
+      expectStatus(response, [403], "worker agent cannot reveal stored page password");
+      response = await ctx.api("GET", `/api/pages/${locked.id}/password`, { agentId: lead });
+      expectStatus(response, [403], "lead agent cannot reveal stored page password");
+      response = await ctx.api("GET", `/api/pages/${crypto.randomUUID()}/password`, {
+        apiKey: adminApiKey,
+      });
+      expectStatus(response, [404], "unknown page password returns 404");
+
+      // Non-admin cannot reset password; admin reset updates both hash and encrypted copy.
+      response = await ctx.api("PUT", `/api/pages/${locked.id}`, {
+        apiKey: reqApiKey,
+        body: { password: "should-not-apply" },
+      });
+      expectStatus(response, [403], "requester cannot reset page password");
+      const resetPassword = `reset-${ctx.nonce}`;
+      response = await ctx.api("PUT", `/api/pages/${locked.id}`, {
+        apiKey: adminApiKey,
+        body: { password: resetPassword },
+      });
+      expectStatus(response, [200], "admin resets page password");
+      response = await ctx.api("GET", `/api/pages/${locked.id}/password`, { apiKey: adminApiKey });
+      expectStatus(response, [200], "admin reveals reset password");
+      expect(
+        asRecord(response.json).viewable === true &&
+          asRecord(response.json).password === resetPassword,
+        "reset password is immediately viewable",
+      );
+      response = await ctx.api("POST", `/p/${locked.id}/unlock`, {
+        apiKey: null,
+        body: { password },
+      });
+      expectStatus(response, [401], "old password fails after admin reset");
+      response = await ctx.api("POST", `/p/${locked.id}/unlock`, {
+        apiKey: null,
+        body: { password: resetPassword },
+      });
+      expectStatus(response, [200], "new password unlocks after admin reset");
+
       response = await ctx.api("POST", `/api/pages/${locked.id}/launch`);
       expectStatus(response, [400], "bearer launch is refused for a password page");
 
@@ -534,6 +729,20 @@ export const knowledgePages: Scenario = {
         body: { body: "x".repeat(5 * 1024 * 1024 + 1) },
       });
       expectStatus(response, [413], "update with a body above 5 MiB");
+      response = await ctx.api("PUT", `/api/pages/${locked.id}`, {
+        agentId: owner,
+        body: { authMode: "public" },
+      });
+      expectStatus(response, [200], "switch password page to public clears passwordEncrypted");
+      const clearedRow = ctx.db.get<{ passwordEncrypted: string | null }>(
+        sql`SELECT "passwordEncrypted" FROM pages WHERE id = ${locked.id}`,
+      );
+      expect(
+        clearedRow?.passwordEncrypted === null,
+        "switching authMode off password clears passwordEncrypted to NULL",
+      );
+      response = await ctx.api("GET", `/api/pages/${locked.id}/password`);
+      expectStatus(response, [400], "password endpoint rejects non-password page");
       response = await ctx.api("PUT", `/api/pages/${locked.id}`, {
         agentId: owner,
         body: { password: null, authMode: "public" },

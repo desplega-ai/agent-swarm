@@ -1953,6 +1953,9 @@
     "passwordHash": {
       "exempt": "hash or digest"
     },
+    "passwordEncrypted": {
+      "exempt": "ciphertext"
+    },
     "body": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },

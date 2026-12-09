@@ -7,7 +7,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { closeDb, initDb } from "../be/db";
+import { closeDb, getDbClient, getPagePassword, initDb } from "../be/db";
 import { handlePages } from "../http/pages";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import type { Page } from "../types";
@@ -110,6 +110,34 @@ describe("Pages HTTP API", () => {
     expect(page.passwordHash).toBeDefined();
     expect(page.passwordHash).not.toBe(password);
     expect(await Bun.password.verify(password, page.passwordHash!)).toBe(true);
+    expect(page.hasViewablePassword).toBe(true);
+    expect(await getPagePassword(id)).toEqual({
+      authMode: "password",
+      password,
+      viewable: true,
+    });
+
+    // Legacy bcrypt-only page (passwordEncrypted NULL) returns viewable: false until reset.
+    await getDbClient().run(`UPDATE pages SET "passwordEncrypted" = NULL WHERE id = ?`, [id]);
+    const legacyDetail = (await (
+      await fetch(`${baseUrl}/api/pages/${id}`, { headers })
+    ).json()) as Page;
+    expect(legacyDetail.hasViewablePassword).toBe(false);
+
+    const legacyReveal = await fetch(`${baseUrl}/api/pages/${id}/password`);
+    expect(legacyReveal.status).toBe(200);
+    expect(await legacyReveal.json()).toEqual({ password: null, viewable: false });
+
+    const resetPassword = "example-reset-password-2026";
+    const resetRes = await fetch(`${baseUrl}/api/pages/${id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: resetPassword }),
+    });
+    expect(resetRes.status).toBe(200);
+    const afterReveal = await fetch(`${baseUrl}/api/pages/${id}/password`);
+    expect(afterReveal.status).toBe(200);
+    expect(await afterReveal.json()).toEqual({ password: resetPassword, viewable: true });
   });
 
   test("POST /api/pages with duplicate slug → 409", async () => {
