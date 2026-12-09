@@ -441,7 +441,7 @@ export function slackContract(engine: ContractEngine): void {
       expect(await repo.threadHasAgentReplyOnTasksSince("C1", "1.0", T0, "lead", [])).toBe(false);
     });
 
-    test("reconcile: a worker wake counts only its own answer; a Lead wake counts any", async () => {
+    test("reconcile: a wake never counts another ask's answer; a worker wake only its own", async () => {
       await storage.executor.run(
         sql`INSERT INTO slack_render_v2_state (id, activated_at) VALUES (1, ${T0})`,
       );
@@ -484,13 +484,15 @@ export function slackContract(engine: ContractEngine): void {
           .filter((row) => row.id.startsWith("wake") && !!row.eligible)
           .map((row) => row.id);
       expect(await eligibleWakes()).toEqual(["wake-l", "wake-w"]);
-      // Another ask answered in the thread: only the Lead wake treats it as answered.
+      // Another, independent ask answered in the thread answers neither wake.
       await reply("o-other", "outcome", "other", null);
       await reply("a-other", "agent", "other", "worker");
-      expect(await eligibleWakes()).toEqual(["wake-w"]);
-      // The worker's own reply on its ask answers the wake.
+      expect(await eligibleWakes()).toEqual(["wake-l", "wake-w"]);
+      expect(await repo.threadHasBotReplySince("C5", "1.0", T1, "wake-l")).toBe(false);
+      // A reply on the wakes' own ask answers both.
       await reply("a-ask", "agent", "ask", "worker");
       expect(await eligibleWakes()).toEqual([]);
+      expect(await repo.threadHasBotReplySince("C5", "1.0", T1, "wake-l")).toBe(true);
     });
 
     test("trees: render work, settling and the reconcile pages", async () => {

@@ -9,6 +9,29 @@ import type { TaskRow } from "./tasks";
  * (timestamps as the text the column stores).
  */
 
+/**
+ * The Slack ask that owns `taskId`: the task itself or its nearest ancestor
+ * with source 'slack' (NULL when none). A later ask parented to an earlier one
+ * owns itself, as in buildAskClosure.
+ */
+export function slackOwningAsk(taskId: SqlQuery): SqlQuery {
+  return sql`(WITH RECURSIVE up(id, parent_id, source, depth) AS (
+    SELECT id, "parentTaskId", source, 0 FROM agent_tasks WHERE id = ${taskId}
+    UNION ALL
+    SELECT p.id, p."parentTaskId", p.source, up.depth + 1
+    FROM agent_tasks p JOIN up ON p.id = up.parent_id
+    WHERE up.source <> 'slack' AND up.depth < 50
+  ) SELECT id FROM up WHERE source = 'slack' ORDER BY depth LIMIT 1)`;
+}
+
+/**
+ * A Lead wake's reply check: true unless `replyTaskId` belongs to another,
+ * independent Slack ask than `wakeTaskId` (a reply with no known ask counts).
+ */
+export function slackReplyOnSameAsk(replyTaskId: SqlQuery, wakeTaskId: SqlQuery): SqlQuery {
+  return sql`COALESCE(${slackOwningAsk(replyTaskId)} = ${slackOwningAsk(wakeTaskId)}, TRUE)`;
+}
+
 export type SlackInboundReceiptRow = {
   id: string;
   dedup_key: string;
@@ -171,7 +194,10 @@ export interface SlackRepository {
   listTreesNeedingRender(thread?: SlackThreadRef): Promise<SlackMessageRow[]>;
   /** Closes the tree when the sweep has nothing left to do for it. True when closed. */
   closeTreeIfSettled(id: string, now: string): Promise<boolean>;
-  /** True when the bot replied in the thread at or after `since`, other than `taskId`'s card. */
+  /**
+   * True when the bot replied in the thread at or after `since`, other than
+   * `taskId`'s card and replies owned by another, independent Slack ask.
+   */
   threadHasBotReplySince(
     channelId: string,
     threadTs: string,
@@ -549,6 +575,7 @@ export abstract class BaseSlackRepository implements SlackRepository {
           AND reply.created_at >= ${since}
           AND (reply.kind = 'agent'
             OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != ${taskId}))
+          AND ${slackReplyOnSameAsk(sql`reply.task_id`, sql`${taskId}`)}
       ) AS found`);
     return !!row?.found;
   }

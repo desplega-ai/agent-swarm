@@ -2237,10 +2237,19 @@ describe("Slack renderer v2", () => {
     });
   }
 
-  // A worker's wake dedups only against the answer to its own ask.
-  for (const path of ["reconcile", "event"] as const) {
-    test(`an independent answer in the thread leaves the direct worker's wake deliverable by ${path}`, async () => {
-      const worker = await createAgent({ name: "Build worker", isLead: false, status: "idle" });
+  // A wake dedups only against the answer to its own ask, never another ask's.
+  for (const [role, path] of [
+    ["worker", "reconcile"],
+    ["worker", "event"],
+    ["Lead", "reconcile"],
+    ["Lead", "event"],
+  ] as const) {
+    test(`an independent answer in the thread leaves the direct ${role}'s wake deliverable by ${path}`, async () => {
+      const worker = await createAgent({
+        name: `Build ${role}`,
+        isLead: role === "Lead",
+        status: "idle",
+      });
       const { channelId, threadTs } = uniqueSlackAddress("C_OVERLAP");
       const direct = {
         agentId: worker.id,

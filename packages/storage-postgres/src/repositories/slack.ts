@@ -11,6 +11,7 @@ import {
   type SlackReconcileSource,
   type SlackThreadRef,
   type SqlQuery,
+  slackReplyOnSameAsk,
   sql,
 } from "@desplega/storage";
 
@@ -108,7 +109,8 @@ function outcomeWindow(window: SlackOutcomeWindowParams): SqlQuery {
 
 /**
  * A deferred wake whose answer already reached the thread. A Lead wake counts
- * any bot reply; a worker wake counts only its own reply on the wake or its ask.
+ * any bot reply but one owned by another, independent Slack ask; a worker wake
+ * counts only its own reply on the wake or its ask.
  * Needs alias `task`. Keep in step with isWakeAnsweredByReply in render-v2.
  */
 const WAKE_ALREADY_ANSWERED = sql`(task."slackReplySent" = true OR EXISTS (
@@ -116,8 +118,9 @@ const WAKE_ALREADY_ANSWERED = sql`(task."slackReplySent" = true OR EXISTS (
   WHERE reply.channel_id = task."slackChannelId" AND reply.thread_ts = task."slackThreadTs"
     AND reply.created_at >= task."createdAt"
     AND CASE WHEN EXISTS (SELECT 1 FROM agents lead WHERE lead.id = task."agentId" AND lead."isLead" = true)
-      THEN reply.kind = 'agent'
-        OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != task.id)
+      THEN (reply.kind = 'agent'
+        OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != task.id))
+        AND ${slackReplyOnSameAsk(sql`reply.task_id`, sql`task.id`)}
       ELSE reply.kind = 'agent' AND reply.created_by = task."agentId"
         AND reply.task_id IN (task.id, task."parentTaskId")
     END))`;

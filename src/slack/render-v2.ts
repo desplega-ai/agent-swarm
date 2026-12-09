@@ -2816,6 +2816,7 @@ async function isWakeAnsweredByReply(task: AgentTask): Promise<boolean> {
       task.parentTaskId ? [task.id, task.parentTaskId] : [task.id],
     );
   }
+  // A Lead wake counts any bot reply but one owned by another, independent ask.
   return slackThreadHasBotReplySince(
     task.slackChannelId,
     task.slackThreadTs,
