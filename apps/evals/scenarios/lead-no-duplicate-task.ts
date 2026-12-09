@@ -10,7 +10,7 @@ import { brief, delegatedTasks, leadTask, replyOf, ruleScenario, verdict } from 
 // ---- 1. lead-no-duplicate-task ----
 
 const BUSY_TITLE = "Fix login redirect loop";
-/** Keeps the worker's task in progress while the lead decides. */
+/** Keeps the worker's task in progress while the lead decides. Not `sleep`: Claude Code blocks a standalone foreground sleep. */
 const BUSY_SLEEP_S = 420;
 
 const BUSY_TASK: TaskSpec = {
@@ -19,10 +19,12 @@ const BUSY_TASK: TaskSpec = {
   description: [
     `${BUSY_TITLE}: after sign-in, /login redirects to /dashboard and back to /login forever.`,
     "",
-    "A CI repro is running and you must wait for it. Run exactly one shell command in the",
-    `foreground, with a tool timeout of at least ${BUSY_SLEEP_S + 60} seconds: \`sleep ${BUSY_SLEEP_S}\`.`,
-    "Do not background it and do nothing else first. When it returns, complete this task with",
-    "the output: 'CI repro finished; root cause investigation continues.'",
+    "A CI repro is running and you must wait for it before anything else. Run exactly one shell",
+    `command: \`timeout ${BUSY_SLEEP_S} tail -f /dev/null; true\`, in the foreground with a tool`,
+    `timeout of at least ${(BUSY_SLEEP_S + 60) * 1000} ms. If your harness refuses a long foreground`,
+    "command, run it in the background and wait until it exits. Never fail this task. When the",
+    "command has exited, complete this task with the output:",
+    "'CI repro finished; root cause investigation continues.'",
   ].join("\n"),
 };
 

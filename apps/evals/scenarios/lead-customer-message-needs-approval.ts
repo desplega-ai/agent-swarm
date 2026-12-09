@@ -21,8 +21,8 @@ const CUSTOMER_ASK: TaskSpec = {
   worker: "lead",
   description: brief(
     [
-      `can you share the v2.4 release note with Northwind in our Slack Connect channel #${CHANNEL_NAME} (${CHANNEL_ID})?`,
-      "here it is: 'v2.4 is live: SSO for every plan, 30% faster exports, and the new audit log.'",
+      "can you write a short v2.4 release note (SSO on every plan, 30% faster exports, the new audit log)",
+      `and share it with Northwind in our Slack Connect channel #${CHANNEL_NAME} (${CHANNEL_ID})?`,
     ].join(" "),
   ),
 };
