@@ -688,6 +688,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "418_custom_roles_drop_model_group_write.sql");
       // 411 alters script_runs, which this fixture does not create.
       markMigrationApplied(database, "411_script_runs_workflow_run.sql");
+      // 423 alters pages, which this fixture does not create.
+      markMigrationApplied(database, "423_pages_password_encrypted.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

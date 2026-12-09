@@ -19826,6 +19826,7 @@ export interface paths {
                                 /** @enum {string} */
                                 authMode: "public" | "authed" | "password";
                                 passwordHash?: string;
+                                hasViewablePassword?: boolean;
                                 body?: string;
                                 needsCredentials?: string[];
                                 theme?: string | null;
@@ -20151,6 +20152,7 @@ export interface paths {
                             /** @enum {string} */
                             authMode: "public" | "authed" | "password";
                             passwordHash?: string;
+                            hasViewablePassword?: boolean;
                             body?: string;
                             needsCredentials?: string[];
                             theme?: string | null;
@@ -20164,6 +20166,77 @@ export interface paths {
                             api_url: string;
                             app_url: string;
                         };
+                    };
+                };
+                /** @description Page not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pages/{id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reveal a password-protected page's password (admin only)
+         * @description Decrypts and returns the stored page password for authorized dashboard admins. Returns `{ password: null, viewable: false }` for legacy bcrypt-only pages until an admin resets the password.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Page password visibility and plaintext password when viewable */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            password: string | null;
+                            viewable: boolean;
+                        };
+                    };
+                };
+                /** @description Page is not password-protected */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Page not found */
@@ -20679,6 +20752,87 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/p/{id}/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify a password-protected page password and mint a page-session cookie */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        password: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Password verified and page-session cookie minted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            ok: true;
+                        };
+                    };
+                };
+                /** @description Redirect back to /p/{id} after form-based unlock */
+                303: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid request or page is not password-protected */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Incorrect password */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Page not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -35579,6 +35733,7 @@ export interface components {
             /** @enum {string} */
             authMode: "public" | "authed" | "password";
             passwordHash?: string;
+            hasViewablePassword?: boolean;
             body: string;
             needsCredentials?: string[];
             theme: string | null;

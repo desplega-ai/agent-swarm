@@ -149,6 +149,7 @@ export const PERMISSION_AREA_MAP = {
   "config.read.secrets": { excluded: "secret read" },
   "mcp-server.read.secrets": { excluded: "secret read" },
   "script.api.read.secrets": { excluded: "secret read" },
+  "page.read.secrets": { excluded: "secret read" },
 
   "agent.act.any": { excluded: "impersonation" },
   "agent.token.manage": { excluded: "impersonation" },

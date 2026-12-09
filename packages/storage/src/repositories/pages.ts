@@ -93,6 +93,7 @@ export type PageRow = {
   contentType: string;
   authMode: string;
   passwordHash: string | null;
+  passwordEncrypted: string | null;
   body: string;
   needsCredentials: string | null;
   createdAt: string;
@@ -115,6 +116,7 @@ export type PageColumnUpdate = Partial<
     | "contentType"
     | "authMode"
     | "passwordHash"
+    | "passwordEncrypted"
     | "body"
     | "needsCredentials"
     | "slug"
@@ -558,11 +560,12 @@ export abstract class BasePagesRepository implements PagesRepository {
   // ---- pages ----
 
   insertPage(r: NewPageRow): Promise<PageRow | null> {
+    const passwordEncrypted = r.authMode === "password" ? r.passwordEncrypted : null;
     return this.db.get<PageRow>(sql`
       INSERT INTO pages (id, "key", "agentId", slug, title, description, "contentType", "authMode",
-        "passwordHash", body, "needsCredentials", theme, theme_tokens, design_version)
+        "passwordHash", "passwordEncrypted", body, "needsCredentials", theme, theme_tokens, design_version)
       VALUES (${r.id}, ${r.key}, ${r.agentId}, ${r.slug}, ${r.title}, ${r.description},
-        ${r.contentType}, ${r.authMode}, ${r.passwordHash}, ${r.body}, ${r.needsCredentials},
+        ${r.contentType}, ${r.authMode}, ${r.passwordHash}, ${passwordEncrypted}, ${r.body}, ${r.needsCredentials},
         ${r.theme}, ${r.theme_tokens}, ${r.design_version})
       RETURNING *`);
   }
@@ -617,6 +620,11 @@ export abstract class BasePagesRepository implements PagesRepository {
     if (u.contentType !== undefined) sets.push(sql`"contentType" = ${u.contentType}`);
     if (u.authMode !== undefined) sets.push(sql`"authMode" = ${u.authMode}`);
     if (u.passwordHash !== undefined) sets.push(sql`"passwordHash" = ${u.passwordHash}`);
+    const passwordEncrypted =
+      u.authMode !== undefined && u.authMode !== "password" ? null : u.passwordEncrypted;
+    if (passwordEncrypted !== undefined) {
+      sets.push(sql`"passwordEncrypted" = ${passwordEncrypted}`);
+    }
     if (u.body !== undefined) sets.push(sql`body = ${u.body}`);
     if (u.needsCredentials !== undefined)
       sets.push(sql`"needsCredentials" = ${u.needsCredentials}`);

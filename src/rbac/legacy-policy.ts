@@ -362,6 +362,8 @@ export const LEGACY_POLICY = {
   "design-system.write": anyAuthenticated,
   // Opening a page is a read. Writes from the page session keep their own verbs.
   "page.launch": anyAuthenticated,
+  // Decrypting a page password is restricted to human admins (and the operator key).
+  "page.read.secrets": operatorOrUser,
   // Global and repo overrides reach every agent's prompts, the lead's included.
   "prompt-template.write": humanOrLeadOrResourceOwner,
   // Humans only: agents edit objects with the board-* and sheet-* tools as themselves.

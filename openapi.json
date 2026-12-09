@@ -3916,6 +3916,9 @@
           "passwordHash": {
             "type": "string"
           },
+          "hasViewablePassword": {
+            "type": "boolean"
+          },
           "body": {
             "type": "string"
           },
@@ -47827,6 +47830,9 @@
                           "passwordHash": {
                             "type": "string"
                           },
+                          "hasViewablePassword": {
+                            "type": "boolean"
+                          },
                           "body": {
                             "type": "string"
                           },
@@ -48295,6 +48301,9 @@
                     "passwordHash": {
                       "type": "string"
                     },
+                    "hasViewablePassword": {
+                      "type": "boolean"
+                    },
                     "body": {
                       "type": "string"
                     },
@@ -48359,6 +48368,90 @@
                     "api_url",
                     "app_url"
                   ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Page not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/pages/{id}/password": {
+      "get": {
+        "summary": "Reveal a password-protected page's password (admin only)",
+        "description": "Decrypts and returns the stored page password for authorized dashboard admins. Returns `{ password: null, viewable: false }` for legacy bcrypt-only pages until an admin resets the password.",
+        "tags": [
+          "Pages"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "page.read.secrets"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page password visibility and plaintext password when viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "password": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "viewable": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "password",
+                    "viewable"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Page is not password-protected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin permission required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -48986,6 +49079,101 @@
           },
           "403": {
             "description": "Cookie does not match this page id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Page not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/p/{id}/unlock": {
+      "post": {
+        "summary": "Verify a password-protected page password and mint a page-session cookie",
+        "tags": [
+          "Pages"
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password verified and page-session cookie minted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          },
+          "303": {
+            "description": "Redirect back to /p/{id} after form-based unlock"
+          },
+          "400": {
+            "description": "Invalid request or page is not password-protected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Incorrect password",
             "content": {
               "application/json": {
                 "schema": {

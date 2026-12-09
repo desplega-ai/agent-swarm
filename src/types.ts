@@ -3734,6 +3734,7 @@ export const PageSchema = z
     contentType: PageContentTypeSchema,
     authMode: PageAuthModeSchema,
     passwordHash: z.string().optional(),
+    hasViewablePassword: z.boolean().optional(),
     body: z.string(),
     needsCredentials: z.array(z.string()).optional(),
     theme: z.string().nullable(),
@@ -3769,7 +3770,7 @@ export type WorkflowSummary = Omit<
  */
 export type PageSummary = Omit<
   Page,
-  "body" | "passwordHash" | "theme" | "themeTokens" | "designVersion"
+  "body" | "passwordHash" | "hasViewablePassword" | "theme" | "themeTokens" | "designVersion"
 >;
 
 /** `/api/schedules` list item — swaps the full `taskTemplate` for a short preview. */

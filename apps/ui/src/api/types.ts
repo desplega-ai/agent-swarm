@@ -4192,6 +4192,7 @@ export interface PageListItem {
   description?: string;
   contentType: PageContentType;
   authMode: PageAuthMode;
+  hasViewablePassword?: boolean;
   body: string;
   needsCredentials?: string[];
   viewCount: number;
@@ -4200,6 +4201,20 @@ export interface PageListItem {
   app_url: string;
   api_url: string;
   favorite?: boolean;
+}
+
+export interface PagePasswordResponse {
+  password: string | null;
+  viewable: boolean;
+}
+
+export interface UpdatePagePayload {
+  title?: string;
+  description?: string | null;
+  contentType?: PageContentType;
+  authMode?: PageAuthMode;
+  password?: string | null;
+  body?: string;
 }
 
 export interface PagesListResponse {

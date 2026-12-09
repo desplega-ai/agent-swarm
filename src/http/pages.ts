@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
+import { encryptSecret, getEncryptionKey } from "../be/crypto";
 import {
   countAllPages,
   countPagesByAgent,
@@ -11,6 +12,7 @@ import {
   getLeadAgent,
   getPage,
   getPageBySlug,
+  getPagePassword,
   getPageVersion,
   getPageVersions,
   listAllPages,
@@ -42,7 +44,7 @@ import { getAppUrl, getPublicMcpBaseUrl } from "../utils/constants";
 import { isLocalDevPageRequest, pageSessionSetCookies } from "../utils/page-session";
 import { authUser, getRequestAuth, isOperatorAuth } from "../utils/request-auth-context";
 import { resolveHttpFavoriteOwner } from "./favorite-owner";
-import { resolveRequestPrincipal } from "./request-principal";
+import { rejectGuest, resolveRequestPrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { resolveTaskRequester } from "./tasks";
 import {
@@ -101,6 +103,7 @@ const PageWithShareUrlsSchema = PageSchema.extend({
 const PageListItemSchema = PageSchema.partial({
   body: true,
   passwordHash: true,
+  hasViewablePassword: true,
   theme: true,
   themeTokens: true,
   designVersion: true,
@@ -210,6 +213,30 @@ const getPageMetaRoute = route({
   params: z.object({ id: z.string() }),
   responses: {
     200: { description: "Page list row", schema: PageListItemSchema },
+    404: { description: "Page not found" },
+  },
+});
+
+const getPagePasswordRoute = route({
+  method: "get",
+  path: "/api/pages/{id}/password",
+  pattern: ["api", "pages", null, "password"],
+  summary: "Reveal a password-protected page's password (admin only)",
+  description:
+    "Decrypts and returns the stored page password for authorized dashboard admins. Returns `{ password: null, viewable: false }` for legacy bcrypt-only pages until an admin resets the password.",
+  tags: ["Pages"],
+  params: z.object({ id: z.string() }),
+  rbac: { permission: "page.read.secrets" },
+  responses: {
+    200: {
+      description: "Page password visibility and plaintext password when viewable",
+      schema: z.object({
+        password: z.string().nullable(),
+        viewable: z.boolean(),
+      }),
+    },
+    400: { description: "Page is not password-protected" },
+    403: { description: "Admin permission required" },
     404: { description: "Page not found" },
   },
 });
@@ -650,11 +677,15 @@ export async function handlePages(
 
     const slug = parsed.body.slug ?? slugify(parsed.body.title);
 
-    // Hash password if provided. Bun.password.hash is async (Argon2 by default;
-    // we explicitly select bcrypt to keep hashes short + portable).
+    // Hash password if provided, and store an AES-256-GCM encrypted copy when
+    // authMode is "password" so dashboard admins can view or copy it.
     let passwordHash: string | undefined;
+    let passwordEncrypted: string | null | undefined;
     if (parsed.body.password) {
       passwordHash = await Bun.password.hash(parsed.body.password, "bcrypt");
+      if (parsed.body.authMode === "password") {
+        passwordEncrypted = encryptSecret(parsed.body.password, getEncryptionKey());
+      }
     }
 
     try {
@@ -670,6 +701,7 @@ export async function handlePages(
         contentType: parsed.body.contentType,
         authMode: parsed.body.authMode,
         passwordHash,
+        passwordEncrypted,
         body: parsed.body.body,
         needsCredentials: parsed.body.needsCredentials,
         theme: themeFields.theme,
@@ -849,6 +881,7 @@ export async function handlePages(
     const {
       body: _body,
       passwordHash: _passwordHash,
+      hasViewablePassword: _hasViewablePassword,
       theme: _theme,
       themeTokens: _themeTokens,
       designVersion: _designVersion,
@@ -866,6 +899,47 @@ export async function handlePages(
       200,
       withShareUrls({ ...page, favorite: decorated?.favorite ?? false }),
     );
+    return true;
+  }
+
+  // GET /api/pages/:id/password: decrypt and return the stored page password
+  // ONLY for authorized human admins (grantsAll / page.read.secrets) or the
+  // operator key without an agent identity.
+  if (getPagePasswordRoute.match(req.method, pathSegments)) {
+    const parsed = await getPagePasswordRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+
+    const principal = await resolveRequestPrincipal(req, myAgentId, {
+      precedence: "agent-first",
+      unauthenticatedFallback: "operator",
+    });
+    const decision = principal
+      ? can({
+          principal,
+          verb: "page.read.secrets",
+          resource: { kind: "none" },
+          source: "http",
+        })
+      : { allow: false as const, reason: "no authenticated principal" };
+    if (!decision.allow) {
+      jsonError(res, `Forbidden: ${decision.reason}`, 403);
+      return true;
+    }
+
+    const info = await getPagePassword(parsed.params.id);
+    if (!info) {
+      jsonError(res, "Page not found", 404);
+      return true;
+    }
+    if (info.authMode !== "password") {
+      jsonError(res, "Page is not password-protected", 400);
+      return true;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    getPagePasswordRoute.respond(res, 200, {
+      password: info.password,
+      viewable: info.viewable,
+    });
     return true;
   }
 
@@ -888,13 +962,17 @@ export async function handlePages(
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const [decorated] = await withFavoriteFlags([page], { favoriteScope, itemType: "page" });
     const body = withShareUrls(decorated ?? page);
-    if (getRequestAuth(req)?.kind === "guest") delete body.passwordHash;
+    if (getRequestAuth(req)?.kind === "guest") {
+      delete body.passwordHash;
+      delete body.hasViewablePassword;
+    }
     getPageRoute.respond(res, 200, body);
     return true;
   }
 
   // PUT /api/pages/:id — update an existing page. Snapshot BEFORE update.
   if (updatePageRoute.match(req.method, pathSegments)) {
+    if (rejectGuest(req, res)) return true;
     if (enforceContentLengthCap(req, res, MAX_PAGE_BODY_BYTES) === BODY_TOO_LARGE) return true;
     const parsed = await updatePageRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
@@ -918,12 +996,22 @@ export async function handlePages(
       return true;
     }
 
-    // Hash password if a new one was provided. `null` → clear the hash.
+    // Hash and encrypt password when a new one is set. Clear passwordEncrypted
+    // when password is cleared or authMode changes away from "password".
+    const nextAuthMode = parsed.body.authMode ?? existing.authMode;
     let passwordHashUpdate: string | null | undefined;
+    let passwordEncryptedUpdate: string | null | undefined;
     if (parsed.body.password === null) {
       passwordHashUpdate = null;
+      passwordEncryptedUpdate = null;
     } else if (parsed.body.password !== undefined) {
       passwordHashUpdate = await Bun.password.hash(parsed.body.password, "bcrypt");
+      passwordEncryptedUpdate =
+        nextAuthMode === "password"
+          ? encryptSecret(parsed.body.password, getEncryptionKey())
+          : null;
+    } else if (parsed.body.authMode !== undefined && parsed.body.authMode !== "password") {
+      passwordEncryptedUpdate = null;
     }
 
     // Snapshot first — failure must NOT block the update (mirrors workflows.ts).
@@ -953,6 +1041,7 @@ export async function handlePages(
       contentType: parsed.body.contentType,
       authMode: parsed.body.authMode,
       passwordHash: passwordHashUpdate,
+      passwordEncrypted: passwordEncryptedUpdate,
       body: parsed.body.body,
       needsCredentials: parsed.body.needsCredentials ?? undefined,
       theme: themeFields.theme,
@@ -1116,7 +1205,7 @@ export async function handlePages(
     // actually verified.
     if (page.authMode === "password") {
       applyLaunchCors(req, res);
-      jsonError(res, "use ?key= or Basic auth on /p/:id directly", 400);
+      jsonError(res, "use POST /p/:id/unlock, ?key=, or Basic auth on /p/:id directly", 400);
       return true;
     }
 
