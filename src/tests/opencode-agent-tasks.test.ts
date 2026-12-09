@@ -1,0 +1,104 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import {
+  closeDb,
+  createAgent,
+  createTaskExtended,
+  failTask,
+  getPendingTaskForAgent,
+  getTaskById,
+  initDb,
+  releaseTask,
+  startTask,
+  upsertSwarmConfig,
+} from "../be/db";
+import { reopenTask } from "../be/db/tasks/reopen";
+import { opencodeAgentSelectionError } from "../be/opencode-agent-policy";
+import { sendTaskHandler, sendTaskInputSchema } from "../tools/send-task";
+
+beforeAll(async () => {
+  initDb(":memory:");
+  await createAgent({
+    id: "native-worker",
+    name: "Synthetic OpenCode worker",
+    isLead: false,
+    status: "idle",
+    provider: "opencode",
+  });
+  await upsertSwarmConfig({
+    scope: "agent",
+    scopeId: "native-worker",
+    key: "OPENCODE_ALLOWED_AGENTS",
+    value: '["team/reviewer"]',
+  });
+});
+afterAll(() => closeDb());
+
+test("native request survives persistence and start without changing Swarm assignee", async () => {
+  const options = { agentId: "native-worker", opencodeAgent: "team/reviewer" };
+  const task = await createTaskExtended("synthetic task", options);
+  expect((await getTaskById(task.id)) as unknown).toMatchObject(options);
+  expect((await startTask(task.id)) as unknown).toMatchObject(options);
+  await failTask(task.id, "synthetic test finished");
+});
+
+test("policy denies non-approved selection before storage", async () => {
+  const options = { agentId: "native-worker", opencodeAgent: "team/other" };
+  expect(await opencodeAgentSelectionError(options)).not.toBeNull();
+  await expect(createTaskExtended("denied synthetic task", options)).rejects.toThrow(
+    "not permitted",
+  );
+});
+
+test("omitted selector remains absent", async () => {
+  const task = await createTaskExtended("ordinary task", { agentId: "native-worker" });
+  expect((task as unknown as { opencodeAgent?: string }).opencodeAgent).toBeUndefined();
+});
+
+test("another Swarm agent selects the prepared native agent through send-task", async () => {
+  const caller = await createAgent({ name: "Synthetic coordinator", isLead: true, status: "idle" });
+  const result = await sendTaskHandler(
+    { kind: "owner", agentId: caller.id },
+    sendTaskInputSchema.parse({
+      task: "Review synthetic implementation",
+      agentId: "native-worker",
+      opencodeAgent: "team/reviewer",
+      routingReason: "skill",
+      routingNote: "Prepared reviewer on the selected OpenCode worker",
+      allowDuplicate: true,
+    }),
+  );
+  expect({ ok: result.ok, message: result.ok ? "ok" : result.message }).toEqual({
+    ok: true,
+    message: "ok",
+  });
+  expect(result.data?.task).toMatchObject({
+    agentId: "native-worker",
+    opencodeAgent: "team/reviewer",
+  });
+});
+
+test("reopen preserves selection, refuses pool reset, and rechecks revoked policy", async () => {
+  const task = await createTaskExtended("retry native task", {
+    agentId: "native-worker",
+    opencodeAgent: "team/reviewer",
+  });
+  await startTask(task.id);
+  expect(await releaseTask(task.id)).toBeNull();
+  await failTask(task.id, "synthetic failure");
+  expect((await reopenTask(task.id, { unassign: true })).ok).toBe(false);
+  const reopened = await reopenTask(task.id);
+  expect(reopened.ok).toBe(true);
+  expect((await getTaskById(task.id))?.opencodeAgent).toBe("team/reviewer");
+  await upsertSwarmConfig({
+    scope: "agent",
+    scopeId: "native-worker",
+    key: "OPENCODE_ALLOWED_AGENTS",
+    value: "[]",
+  });
+  await expect(startTask(task.id)).rejects.toThrow("not permitted");
+  expect((await getTaskById(task.id))?.status).toBe("pending");
+  await createTaskExtended("ordinary work after policy revocation", { agentId: "native-worker" });
+  const pending = await getPendingTaskForAgent("native-worker");
+  expect(pending).not.toBeNull();
+  expect(pending?.opencodeAgent).toBeUndefined();
+});

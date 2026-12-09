@@ -3,6 +3,7 @@ import { taskModelPin } from "../../../../src/tasks/model-pin";
 
 /** The `POST /api/tasks` body that runs a task again. */
 interface RetryTaskInput {
+  opencodeAgent?: string;
   task: string;
   agentId?: string;
   routingReason?: "continuity";
@@ -44,6 +45,7 @@ export function buildRetryInput(
     | "profile"
     | "modelGroup"
     | "effort"
+    | "opencodeAgent"
   >,
   userId: string | null | undefined,
 ): RetryTaskInput {
@@ -66,6 +68,7 @@ export function buildRetryInput(
     priority: task.priority,
     ...selection,
     effort: task.effort,
+    ...(task.opencodeAgent ? { opencodeAgent: task.opencodeAgent } : {}),
     requestedByUserId: userId ?? undefined,
     source: "ui",
   };

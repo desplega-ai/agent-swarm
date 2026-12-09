@@ -17607,6 +17607,7 @@ export interface paths {
                                 model?: string;
                                 /** @enum {string} */
                                 modelTier?: "smol" | "regular" | "smart" | "ultra";
+                                opencodeAgent?: string;
                                 resolvedModel?: string;
                                 modelSource?: string;
                                 modelAlias?: string;
@@ -17719,6 +17720,7 @@ export interface paths {
                         allowCustomModel?: boolean;
                         /** @enum {string} */
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
+                        opencodeAgent?: string;
                         profile?: string;
                         modelGroup?: string;
                         /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
@@ -17828,6 +17830,8 @@ export interface paths {
                     "application/json": {
                         /** @description Ordered list of task specs forming a DAG (1-50 tasks). */
                         tasks: {
+                            /** @description Unsupported for batch creation; use single-task POST /api/tasks or send-task. Any supplied value is rejected. */
+                            opencodeAgent?: string;
                             /** @description Optional symbolic local key within this plan (e.g. 'fix', 'review'). Unique within the plan and referenced by sibling tasks via dependsOn: [{ key }]. Distinct from assetKey (AgentTask.key). */
                             key?: string;
                             /** @description The task description. */
@@ -18907,6 +18911,7 @@ export interface paths {
                                 model?: string;
                                 /** @enum {string} */
                                 modelTier?: "smol" | "regular" | "smart" | "ultra";
+                                opencodeAgent?: string;
                                 resolvedModel?: string;
                                 modelSource?: string;
                                 modelAlias?: string;
@@ -25581,6 +25586,7 @@ export interface paths {
                                     model?: string;
                                     /** @enum {string} */
                                     modelTier?: "smol" | "regular" | "smart" | "ultra";
+                                    opencodeAgent?: string;
                                     /** @enum {string} */
                                     effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
                                     /** @enum {string} */
@@ -34735,6 +34741,7 @@ export interface components {
             parentTaskId?: string;
             dispatchedByTaskId?: string;
             claudeSessionId?: string;
+            opencodeAgent?: string;
             model?: string;
             /** @enum {string} */
             modelTier?: "smol" | "regular" | "smart" | "ultra";

@@ -22,6 +22,7 @@ import {
 } from "@desplega/model-catalog";
 import type { OpenCode, OpenCodeEvent } from "@opencode/sdk";
 import { contextBoundNoteThreshold, createContextBoundNote } from "../hooks/context-bound-note";
+import { OpencodeAgentIdSchema } from "../tasks/opencode-agent";
 import {
   CONTEXT_FORMULA,
   clampContextPercent,
@@ -649,13 +650,17 @@ export class OpencodeSession implements ProviderSession {
     return this.completed;
   }
 
-  emitSessionInit(harnessVariantMeta?: Record<string, unknown>): void {
+  emitSessionInit(
+    harnessVariantMeta?: Record<string, unknown>,
+    providerMeta?: Record<string, unknown>,
+  ): void {
     this.emit({
       type: "session_init",
       sessionId: this._sessionId,
       provider: "opencode",
       harnessVariant: "stock",
       ...(harnessVariantMeta ? { harnessVariantMeta } : {}),
+      ...(providerMeta ? { providerMeta } : {}),
     });
   }
 
@@ -981,6 +986,24 @@ export class OpencodeAdapter implements ProviderAdapter {
   async createSession(config: ProviderSessionConfig): Promise<ProviderSession> {
     const taskId = config.taskId;
     const env = config.env ?? process.env;
+    const nativeAgent = config.opencodeAgent;
+    if (nativeAgent !== undefined) {
+      if (!OpencodeAgentIdSchema.safeParse(nativeAgent).success) {
+        throw new Error("Invalid native OpenCode agent selector");
+      }
+      const separator = config.model.indexOf("/");
+      if (separator <= 0 || separator === config.model.length - 1) {
+        throw new Error("Native OpenCode agent selection requires a resolved provider/model");
+      }
+      if (!config.authorizeOpencodeAgent) {
+        throw new Error("OpenCode native agent selection requires authorization");
+      }
+      try {
+        await config.authorizeOpencodeAgent();
+      } catch (error) {
+        throw new Error(scrubSecrets(errorMessage(error, "Native OpenCode authorization failed")));
+      }
+    }
 
     // Build MCP config: swarm endpoint + installed MCP servers
     const installedMcp =
@@ -1027,6 +1050,10 @@ export class OpencodeAdapter implements ProviderAdapter {
         [SWARM_AGENT_NAME]: { mode: "primary", prompt: config.systemPrompt ?? "" },
       },
     };
+    if (nativeAgent !== undefined) {
+      delete opencodeConfig.agent;
+      delete opencodeConfig.permission;
+    }
 
     // One picked key for the model's provider (D3). It stays in this
     // in-memory config; registering it lets every scrubbed egress redact it
@@ -1081,6 +1108,8 @@ export class OpencodeAdapter implements ProviderAdapter {
     // and errors raised while the SDK parses it are scrubbed before they
     // propagate to the runner.
     let host: OpenCode.Interface;
+    let sessionId: string | undefined;
+    let reportNativeSelection: ((id: string) => void) | undefined;
     try {
       host = await sdk.OpenCode.create({
         config: { content: JSON.stringify(opencodeConfig) },
@@ -1092,6 +1121,16 @@ export class OpencodeAdapter implements ProviderAdapter {
             ...(billing ? { onOpenRouterResponse: (response) => billing.observe(response) } : {}),
             onContext: (event) => onContext?.(event),
             mcpServers: Object.keys(mcp),
+            ...(nativeAgent !== undefined
+              ? {
+                  nativeAgent: {
+                    id: nativeAgent,
+                    rootSessionId: () => sessionId,
+                    systemPrompt: config.systemPrompt,
+                    onResolved: (id) => reportNativeSelection?.(id),
+                  },
+                }
+              : {}),
           }),
         ],
         log: {
@@ -1103,11 +1142,18 @@ export class OpencodeAdapter implements ProviderAdapter {
       throw new Error(scrubSecrets(`opencode host failed to start: ${errorMessage(err, "")}`));
     }
 
-    let sessionId: string;
     try {
       const created = await host.sessions.create({
         location: { directory: config.cwd },
-        agent: SWARM_AGENT_NAME,
+        agent: nativeAgent ?? SWARM_AGENT_NAME,
+        ...(nativeAgent !== undefined
+          ? {
+              model: {
+                providerID: config.model.slice(0, config.model.indexOf("/")),
+                id: config.model.slice(config.model.indexOf("/") + 1),
+              },
+            }
+          : {}),
       });
       sessionId = created.id;
     } catch (err) {
@@ -1124,7 +1170,16 @@ export class OpencodeAdapter implements ProviderAdapter {
       appliedReasoningEffort,
       billing,
     );
-    session.emitSessionInit(opencodeVersion ? { version: opencodeVersion } : undefined);
+    const versionMetadata = opencodeVersion ? { version: opencodeVersion } : undefined;
+    if (nativeAgent !== undefined) {
+      reportNativeSelection = (id) =>
+        session.emitSessionInit(versionMetadata, {
+          requestedOpencodeAgent: nativeAgent,
+          effectiveOpencodeAgent: id,
+        });
+    } else {
+      session.emitSessionInit(versionMetadata);
+    }
     if (config.runnerSessionId && taskId) {
       const composition = new HookCompositionReporter(
         { sessionId: config.runnerSessionId, provider: "opencode" },

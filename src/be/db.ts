@@ -1956,6 +1956,11 @@ export async function createTaskExtended(
   // coerce: a bad shape throws before anything reaches the INSERT; absent
   // fields keep the `??` defaults at the bind site below.
   options = CreateTaskOptionsSchema.parse(options ?? {});
+  if (options.opencodeAgent !== undefined) {
+    const { opencodeAgentSelectionError } = await import("./opencode-agent-policy");
+    const error = await opencodeAgentSelectionError(options);
+    if (error) throw new Error(error);
+  }
   if (
     options.inheritParentRoutingAffinity === false &&
     options.routingAffinity?.leadOnly !== true
@@ -2477,6 +2482,7 @@ export async function createTaskExtended(
         dispatchedByTaskId: options?.dispatchedByTaskId ?? null,
         model: options?.model ?? null,
         modelTier: options?.modelTier ?? null,
+        opencodeAgent: options?.opencodeAgent ?? null,
         effort: options?.effort ?? null,
         profile: options?.profile?.trim() || null,
         modelGroup: options?.modelGroup?.trim() || null,
@@ -2652,6 +2658,7 @@ export async function releaseTask(
 ): Promise<AgentTask | null> {
   const task = wakeSnapshot ?? (await getTaskById(taskId));
   if (!task) return null;
+  if (task.opencodeAgent) return null;
   // Allow releasing both 'pending' (directly assigned) and 'in_progress' (pool-claimed) tasks
   if (task.status !== "pending" && task.status !== "in_progress") return null;
 
@@ -5352,6 +5359,10 @@ export async function upsertSwarmConfig(data: {
     throw new Error(envExportRestrictedError(key));
   }
   const restricted = isEnvExportRestrictedKey(key);
+  if (key === "OPENCODE_ALLOWED_AGENTS") {
+    const error = validateConfigEntry({ ...data, key });
+    if (error) throw new Error(error);
+  }
   if (key === RBAC_DEFAULT_ROLE_KEY) {
     const error = validateConfigEntry({ ...data, key });
     if (error) throw new DefaultRoleConfigError(error);

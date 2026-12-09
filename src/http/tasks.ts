@@ -62,6 +62,7 @@ import {
 import { reopenTask } from "../be/db/tasks/reopen";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
 import { explicitModelErrorForAgent } from "../be/model-validation";
+import { opencodeAgentSelectionError } from "../be/opencode-agent-policy";
 import { getUserGrant } from "../be/rbac-roles";
 import { hasSessionAccess, type SessionAccess } from "../be/session-shares";
 import {
@@ -92,6 +93,7 @@ import {
   TaskDependencyValidationError,
   TaskRoutingAuthorizationError,
 } from "../tasks/errors";
+import { OpencodeAgentIdSchema } from "../tasks/opencode-agent";
 import { prepareTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "../tasks/task-skip";
@@ -199,6 +201,7 @@ const AgentTaskSummarySchema = AgentTaskSchema.pick({
   scheduleId: true,
   model: true,
   modelTier: true,
+  opencodeAgent: true,
   resolvedModel: true,
   modelSource: true,
   modelAlias: true,
@@ -505,6 +508,7 @@ const createTask = route({
        */
       allowCustomModel: z.boolean().optional(),
       effort: ReasoningEffortSchema.optional(),
+      opencodeAgent: OpencodeAgentIdSchema.optional(),
       /** Model profile name, applied at claim. Exclusive with `model` and `modelTier`. */
       profile: z.string().trim().min(1).optional(),
       /** Model group name, resolved per agent at claim. Exclusive with `model`, `modelTier` and `profile`. */
@@ -1961,6 +1965,15 @@ export async function handleTasks(
     }
     // The task's repo (else the parent's, inherited in createTaskExtended) is the one
     // the worker loads config from, so the profile check judges the same pool.
+    const nativeError = await opencodeAgentSelectionError({
+      opencodeAgent: parsed.body.opencodeAgent,
+      agentId: parsed.body.agentId,
+      offeredTo: parsed.body.offeredTo,
+    });
+    if (nativeError) {
+      jsonError(res, nativeError, 403);
+      return true;
+    }
     const profileError = await taskProfileError({
       profile: parsed.body.profile,
       modelGroup: parsed.body.modelGroup,
@@ -2036,6 +2049,7 @@ export async function handleTasks(
             modelTier: parsed.body.modelTier,
           }),
           effort: parsed.body.effort,
+          opencodeAgent: parsed.body.opencodeAgent,
           profile: parsed.body.profile,
           modelGroup: parsed.body.modelGroup,
           ...(parsed.body.continueModelGroup && parentTask
@@ -3216,6 +3230,11 @@ export async function handleTasks(
       return true;
     }
 
+    const nativeResumeError = await opencodeAgentSelectionError(task);
+    if (nativeResumeError) {
+      jsonError(res, nativeResumeError, 403);
+      return true;
+    }
     const resumedTask = await resumeTask(parsed.params.id);
     if (!resumedTask) {
       jsonError(res, "Failed to resume task", 500);
@@ -3301,6 +3320,16 @@ export async function handleTasks(
         return true;
       }
       fallback = { profile: pick.profile, hop: pick.hop };
+      if (task.opencodeAgent && pick.hop.crossHarness) {
+        supersedeTaskRoute.respond(res, 200, {
+          success: true,
+          kind: "noFallback",
+          task,
+          resumeTaskId: null,
+          failureReason: "Native OpenCode selection cannot fall back to another harness",
+        });
+        return true;
+      }
       if (pick.hop.from === pick.profile) {
         console.log(
           `[Supersede] Task ${task.id.slice(0, 8)} hit ${pick.hop.errorClass} on ${pick.profile} (key ...${task.credentialKeySuffix ?? "?"}); retrying the profile on another key`,

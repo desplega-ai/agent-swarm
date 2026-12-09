@@ -144,6 +144,7 @@ export type TaskRow = {
   claudeSessionId: string | null;
   model: string | null;
   modelTier: string | null;
+  opencodeAgent?: string | null;
   effort: string | null;
   resolvedEffort?: string | null;
   resolvedModel?: string | null;
@@ -430,6 +431,7 @@ export type TaskSlimListRow = Pick<
   | "scheduleId"
   | "model"
   | "modelTier"
+  | "opencodeAgent"
   | "resolvedModel"
   | "modelSource"
   | "modelAlias"
@@ -725,6 +727,7 @@ export type NewTaskRow = {
   dispatchedByTaskId: string | null;
   model: string | null;
   modelTier: string | null;
+  opencodeAgent?: string | null;
   effort: string | null;
   profile: string | null;
   modelGroup: string | null;
@@ -3455,7 +3458,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         "vcsInstallationId", "vcsNodeId",
         "agentmailInboxId", "agentmailMessageId", "agentmailThreadId",
         "mentionMessageId", "mentionChannelId", dir, "parentTaskId", "dispatchedByTaskId", model,
-        "modelTier", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
+        "modelTier", "opencodeAgent", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
         "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", "requestedByUserId",
         "requestedByUserIdInherited", "contextKey", "routingAffinity", "swarmVersion", "createdAt",
         "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId"
@@ -3469,7 +3472,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.vcsAuthor}, ${r.vcsUrl}, ${r.vcsInstallationId}, ${r.vcsNodeId},
         ${r.agentmailInboxId}, ${r.agentmailMessageId}, ${r.agentmailThreadId},
         ${r.mentionMessageId}, ${r.mentionChannelId}, ${r.dir}, ${r.parentTaskId},
-        ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.effort}, ${r.profile},
+        ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.opencodeAgent ?? null}, ${r.effort}, ${r.profile},
         ${r.modelGroup}, ${jsonText(r.fallbackHops)}, ${r.scheduleId},
         ${r.workflowRunId}, ${r.workflowRunStepId}, ${jsonText(r.outputSchema)}, ${jsonText(r.followUpConfig)},
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},

@@ -110,6 +110,7 @@ type AgentTaskSummaryRow = Pick<
   | "scheduleId"
   | "model"
   | "modelTier"
+  | "opencodeAgent"
   | "resolvedModel"
   | "modelSource"
   | "modelAlias"
@@ -310,6 +311,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     claudeSessionId: row.claudeSessionId ?? undefined,
     model: row.model ?? undefined,
     modelTier: parseModelTier(row.modelTier) ?? undefined,
+    opencodeAgent: row.opencodeAgent ?? undefined,
     resolvedModel: row.resolvedModel ?? undefined,
     modelSource: row.modelSource ?? undefined,
     modelAlias: row.modelAlias ?? undefined,
@@ -389,6 +391,7 @@ export function rowToAgentTaskSummary(row: AgentTaskSummaryRow): AgentTaskSummar
     scheduleId: row.scheduleId ?? undefined,
     model: row.model ?? undefined,
     modelTier: parseModelTier(row.modelTier) ?? undefined,
+    opencodeAgent: row.opencodeAgent ?? undefined,
     resolvedModel: row.resolvedModel ?? undefined,
     modelSource: row.modelSource ?? undefined,
     modelAlias: row.modelAlias ?? undefined,

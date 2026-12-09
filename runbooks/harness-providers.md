@@ -110,6 +110,65 @@ helper or a separate leaf-stage COPY.
 
 On a codex, opencode or pi bump, run `bun scripts/probe-tool-schema-tokens.ts --harness <name>` and paste its table into the PR. It reports provider-reported turn-1 input tokens with and without the swarm MCP server, and how many swarm tools the request declares. On codex, a swarm-MCP delta above 2k tokens blocks the bump; on opencode, any declared swarm tool does: the new version stopped deferring MCP tools. On pi, the deferral-on leg must declare only the core set (`CORE_TOOLS`, 26 today). A `FAIL` in "swarm tool reached" means the MCP leg never connected, so its numbers do not count.
 
+## Selecting a prepared native OpenCode agent
+
+The embedded `opencode` harness accepts an optional per-task `opencodeAgent`,
+for example `project-reviewer` or `team/project-reviewer`. This selects an
+existing native primary/all definition in the task's working directory. It
+does not rename the Swarm worker, impersonate another agent, install profiles,
+or change the Swarm-resolved model/provider/credentials.
+
+Before use, a human administrator approves exact IDs on the target worker using
+the existing config API/dashboard configuration editor:
+
+```json
+{
+  "scope": "agent",
+  "scopeId": "<opencode-worker-uuid>",
+  "key": "OPENCODE_ALLOWED_AGENTS",
+  "value": "[\"project-reviewer\"]",
+  "exportToEnv": false
+}
+```
+
+The list is human-only (admin when RBAC is enabled), agent-scoped, and never
+exported to a task environment. Agents, including the lead, cannot widen it.
+No global/repository inheritance or wildcard matching applies. Absent/empty
+means no custom selections. Approval of an ID is not proof of worker readiness:
+the repository/config/plugins must already be trusted and prepared on the worker.
+
+In **Tasks → Create task → Advanced settings**, select an OpenCode worker and
+fill **Native OpenCode agent**. Leave it empty for the unchanged `swarm` default.
+The same selection is available through single-task REST creation and another
+Swarm agent's `send-task`:
+
+```json
+{
+  "agentId": "<opencode-worker-uuid>",
+  "routingReason": "skill",
+  "routingNote": "Prepared reviewer on the selected OpenCode worker",
+  "task": "Review the synthetic example change",
+  "opencodeAgent": "project-reviewer"
+}
+```
+
+Native instructions/permissions remain native; Swarm system context and hooks
+are retained. The effective definition is captured before the first model call
+and pinned for that attempt. Same-worker retries/recovery preserve the requested
+ID but revalidate current policy and resolve a fresh definition. Ordinary child
+tasks and lead follow-ups do not automatically inherit this persona.
+
+Null, blank/malformed IDs, explicit `swarm`, missing/disabled/hidden/subagent-only
+definitions, non-approved selections, harness mismatch, and unavailable explicit
+working directories fail without fallback. Pool/offer/batch selection, human
+MCP ingress that routes through the lead, unassignment, worker reassignment and
+cross-harness fallback and scheduled `defer-task` continuation are unsupported
+in this slice. Errors remain authoritative
+server-side regardless of dashboard visibility.
+
+This feature does not fix native background-child host lifetime or isolate child
+Swarm lifecycle tools. Root-only selection is not approval to deploy nested teams.
+
 ## NaN and Helmcode (pi, opencode)
 
 NaN and Helmcode are OpenAI-compatible, flat-rate providers. Their models run

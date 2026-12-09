@@ -179,6 +179,12 @@ export async function getPendingTaskForAgent(
 
   for (const row of rows) {
     const task = rowToAgentTask(row);
+    if (task.opencodeAgent) {
+      const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
+      // Revoking one selection must not prevent unrelated queued work from
+      // dispatching. Keep the task pending for operator correction/reopen.
+      if (await opencodeAgentSelectionError(task)) continue;
+    }
     // `task.agentId` (the WHERE clause above) is a direct-assignment decision
     // already made by the task's creator — `createTaskExtended` enforces a
     // caller-declared requirement at creation time (see
@@ -295,6 +301,11 @@ export async function assignUnassignedTaskPending(
 export async function startTask(taskId: string): Promise<AgentTask | null> {
   const oldTask = await getTaskById(taskId);
   if (!oldTask) return null;
+  if (oldTask.opencodeAgent) {
+    const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
+    const error = await opencodeAgentSelectionError(oldTask);
+    if (error) throw new Error(error);
+  }
 
   // Guard: never revive tasks that are already in a terminal state
   if (isTerminalTaskStatus(oldTask.status)) {
@@ -1132,6 +1143,11 @@ export async function pauseTask(id: string): Promise<AgentTask | null> {
 export async function resumeTask(taskId: string): Promise<AgentTask | null> {
   const oldTask = await getTaskById(taskId);
   if (!oldTask || oldTask.status !== "paused") return null;
+  if (oldTask.opencodeAgent) {
+    const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
+    const error = await opencodeAgentSelectionError(oldTask);
+    if (error) throw new Error(error);
+  }
 
   const row = await tasksRepo().resumePausedTask(taskId);
 

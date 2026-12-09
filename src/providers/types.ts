@@ -160,6 +160,10 @@ export type ProviderEvent =
 export interface ProviderSessionConfig {
   prompt: string;
   systemPrompt: string;
+  /** Exact prepared native OpenCode ID; not a Swarm identity or model profile. */
+  opencodeAgent?: string;
+  /** Internal authoritative policy check, required before native discovery. Never task input. */
+  authorizeOpencodeAgent?: () => Promise<void>;
   model: string;
   role: string;
   agentId: string;

@@ -1,0 +1,198 @@
+/** Actual Swarm adapter, embedded SDK and MCP transport; synthetic loopback only. */
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { OpenCode } from "@opencode/sdk";
+import {
+  _setOpencodeSdkLoaderForTests,
+  _setOpencodeSessionHooksForTests,
+  OpencodeAdapter,
+} from "../../providers/opencode-adapter";
+
+const directory = realpathSync(process.env.NATIVE_AGENT_FIXTURE_DIR!);
+process.env.SKIP_SESSION_SUMMARY = "1";
+const denied = process.env.NATIVE_AGENT_SCENARIO === "denied";
+mkdirSync(join(directory, ".opencode", "agents"), { recursive: true });
+writeFileSync(
+  join(directory, ".opencode", "agents", "project-reviewer.md"),
+  `---
+mode: primary
+permissions:
+  - action: edit
+    resource: "*"
+    effect: deny
+---
+SYNTHETIC_NATIVE_ADAPTER
+`,
+);
+const models: Array<{
+  model: string;
+  native: boolean;
+  swarm: boolean;
+  credential: boolean;
+  effort?: unknown;
+  path: string;
+}> = [];
+const mcpIdentities: Array<{ agent: string | null; task: string | null }> = [];
+const server = Bun.serve({
+  port: 0,
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/mcp") {
+      mcpIdentities.push({
+        agent: request.headers.get("x-agent-id"),
+        task: request.headers.get("x-source-task-id"),
+      });
+      const mcp = new McpServer({ name: "synthetic-swarm", version: "1.0.0" });
+      mcp.registerTool("store-progress", { description: "Synthetic progress" }, async () => ({
+        content: [{ type: "text", text: "ok" }],
+      }));
+      const transport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      await mcp.connect(transport);
+      return transport.handleRequest(request);
+    }
+    if (url.pathname.endsWith("/chat/completions")) {
+      const body = (await request.json()) as {
+        model: string;
+        messages: unknown;
+        reasoning_effort?: unknown;
+      };
+      const text = JSON.stringify(body.messages);
+      models.push({
+        model: body.model,
+        native: text.includes("SYNTHETIC_NATIVE_ADAPTER"),
+        swarm: text.includes("SYNTHETIC_SWARM_ADAPTER"),
+        credential: request.headers.get("authorization") === "Bearer synthetic-model-key",
+        effort: body.reasoning_effort,
+        path: url.pathname,
+      });
+      const chunk = (delta: object, finish_reason: string | null) =>
+        `data: ${JSON.stringify({ id: "synthetic", object: "chat.completion.chunk", created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+      return new Response(
+        chunk({ role: "assistant", content: "native adapter output" }, null) +
+          chunk({}, "stop") +
+          "data: [DONE]\n\n",
+        { headers: { "content-type": "text/event-stream" } },
+      );
+    }
+    if (url.pathname.endsWith("/mcp-servers")) return Response.json({ servers: [] });
+    if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
+    return Response.json({});
+  },
+});
+let hostCalls = 0;
+let closeCalls = 0;
+let storedAgent: string | undefined;
+let effectiveEdit: string | undefined;
+_setOpencodeSessionHooksForTests({
+  autoIndexMemoryFile: async () => {},
+  syncIdentityFilesToServer: async () => {},
+  summarizeTranscript: async () => undefined,
+});
+_setOpencodeSdkLoaderForTests(async () => ({
+  version: "2.5.0",
+  sdk: {
+    OpenCode: {
+      async create(options) {
+        hostCalls++;
+        const config = JSON.parse(options?.config?.content ?? "{}");
+        config.provider.helmcode.options.baseURL = `http://127.0.0.1:${server.port}/v1`;
+        const host = await OpenCode.create({
+          ...options,
+          log: { level: "error", emit: () => {} },
+          config: {
+            directory: process.env.OPENCODE_CONFIG_DIR,
+            claude: false,
+            content: JSON.stringify(config),
+          },
+          models: { fetch: false },
+          instructions: { claude: false },
+          fs: { filewatcher: false, fff: false },
+          fetch: async (input, init) => {
+            const url = new URL(
+              typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+            );
+            if (url.origin !== `http://127.0.0.1:${server.port}`)
+              throw new Error("fixture blocked external egress");
+            return fetch(input, init);
+          },
+        });
+        return {
+          ...host,
+          async close() {
+            closeCalls++;
+            const list = await host.sessions.list();
+            const root = list.data[0];
+            storedAgent = root?.agent;
+            if (root)
+              effectiveEdit = (
+                await host.permission.create({
+                  sessionID: root.id,
+                  action: "edit",
+                  resources: ["example.ts"],
+                })
+              ).effect;
+            await host.close();
+          },
+        };
+      },
+    },
+  } as typeof import("@opencode/sdk"),
+}));
+try {
+  let rejected = false;
+  let output: string | undefined;
+  try {
+    const session = await new OpencodeAdapter().createSession({
+      prompt: "Return synthetic output",
+      systemPrompt: "SYNTHETIC_SWARM_ADAPTER",
+      model: "helmcode/glm5.3",
+      reasoningEffort: "low",
+      opencodeAgent: "project-reviewer",
+      authorizeOpencodeAgent: async () => {
+        if (denied) throw new Error("synthetic policy denial");
+      },
+      role: "worker",
+      agentId: "synthetic-worker",
+      taskId: "synthetic-task",
+      claimEpoch: 3,
+      cwd: directory,
+      apiUrl: `http://127.0.0.1:${server.port}`,
+      apiKey: "synthetic-bearer",
+      logFile: join(directory, "unused.log"),
+      env: {
+        HELMCODE_API_KEY: "synthetic-model-key",
+        SKIP_SESSION_SUMMARY: "1",
+        CONTEXT_MODE_DISABLED: "1",
+      },
+    });
+    session.onEvent((event) => {
+      if (event.type === "message" && event.role === "assistant") output = event.content;
+    });
+    const result = await session.waitForCompletion();
+    if (result.isError) throw new Error("synthetic adapter failed");
+  } catch (error) {
+    if (!denied) throw error;
+    rejected = true;
+  }
+  console.log(
+    JSON.stringify({
+      rejected,
+      output,
+      hostCalls,
+      closeCalls,
+      storedAgent,
+      effectiveEdit,
+      models,
+      mcpIdentities,
+    }),
+  );
+} finally {
+  _setOpencodeSdkLoaderForTests(null);
+  _setOpencodeSessionHooksForTests(null);
+  server.stop(true);
+}

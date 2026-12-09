@@ -32,6 +32,7 @@ import { useCan } from "@/lib/use-can";
 import { userTitle } from "@/lib/user-title";
 import { formatRelativeTime } from "@/lib/utils";
 import { CreateTaskDialog, type TaskFormData } from "./create-task-dialog";
+import { taskCreateInput } from "./task-create-input";
 import { useStalePageCorrection } from "./use-stale-page-correction";
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 200] as const;
@@ -197,25 +198,7 @@ export default function TasksPage() {
   }, [searchParams, setSearchParams, prefillId, templates]);
 
   async function handleCreateSubmit(data: TaskFormData) {
-    const tags = data.tags
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-    await createTask.mutateAsync({
-      task: data.task,
-      agentId: data.agentId,
-      routingReason: data.agentId ? "human_pinned" : undefined,
-      ...(data.taskType && { taskType: data.taskType }),
-      ...(tags.length > 0 && { tags }),
-      ...(data.priority !== 50 && { priority: data.priority }),
-      ...(data.dependsOn.length > 0 && { dependsOn: data.dependsOn }),
-      ...(data.modelTier && { modelTier: data.modelTier }),
-      ...(data.effort && { effort: data.effort }),
-      ...(data.vcsRepo && { vcsRepo: data.vcsRepo }),
-      // Phase 3: attribute the task to the current identity. `source` is left
-      // unset so the server's "api" default applies.
-      ...(currentUserId && { requestedByUserId: currentUserId }),
-    });
+    await createTask.mutateAsync(taskCreateInput(data, currentUserId));
   }
 
   const total = tasksData?.total ?? 0;

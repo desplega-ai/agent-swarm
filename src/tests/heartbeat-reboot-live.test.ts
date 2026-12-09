@@ -19,6 +19,7 @@ import {
   initDb,
   insertActiveSession,
   startTask,
+  upsertSwarmConfig,
 } from "../be/db";
 import { runRebootSweep, setBeforeHeartbeatSupersedeForTests } from "../heartbeat/heartbeat";
 
@@ -119,6 +120,38 @@ describe("Reboot sweep live sessions (TLA+ counterexample)", () => {
       const [retry] = await getChildTasks(task.id);
       expect(retry?.tags).toContain("reboot-retry");
       expect(retry?.model).toBe("claude-fable-5-1");
+    } finally {
+      gs.__runId = original;
+    }
+  });
+  test("native reboot recovery stays on its offline worker and preserves the selector", async () => {
+    const gs = globalThis as typeof globalThis & { __runId?: string };
+    const original = gs.__runId;
+    const bootTime = Date.now();
+    gs.__runId = `run_${bootTime}`;
+    try {
+      const agent = await createAgent({
+        name: "native-dead-worker",
+        isLead: false,
+        status: "offline",
+        provider: "opencode",
+      });
+      await upsertSwarmConfig({
+        scope: "agent",
+        scopeId: agent.id,
+        key: "OPENCODE_ALLOWED_AGENTS",
+        value: '["project-reviewer"]',
+      });
+      const task = await createTaskExtended("Native retry audit", {
+        agentId: agent.id,
+        opencodeAgent: "project-reviewer",
+      });
+      await startTask(task.id);
+      await backdateTask(task.id, new Date(bootTime - 60_000).toISOString());
+      await runRebootSweep();
+      const [retry] = await getChildTasks(task.id);
+      expect(retry?.opencodeAgent).toBe("project-reviewer");
+      expect(retry?.agentId).toBe(agent.id);
     } finally {
       gs.__runId = original;
     }

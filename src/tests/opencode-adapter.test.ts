@@ -68,6 +68,7 @@ type FakeHostOptions = {
   /** Model responses handed to the plugin's `http.response` hook at startup. */
   responses?: Response[];
   syntheticError?: Error;
+  nativeAgent?: { id: string; system: string; mode: string; hidden: boolean } | null;
 };
 
 /**
@@ -103,6 +104,21 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
     },
     tools: opts.tools ?? ["read", "swarm_store-progress"],
     responses: opts.responses ?? [],
+    agent: {
+      get: async () => {
+        if (opts.nativeAgent === null) throw new Error("synthetic missing agent");
+        return {
+          data: opts.nativeAgent ?? {
+            id: "team/project-reviewer",
+            system: "native instructions",
+            mode: "primary",
+            hidden: false,
+            permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+          },
+        };
+      },
+      transform: async () => ({ dispose: async () => {} }),
+    },
     sessions: {
       create: async (input: unknown) => {
         host.created.push(input);
@@ -110,6 +126,7 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
       },
       prompt: async (input: Record<string, unknown>) => {
         if (opts.promptError) throw opts.promptError;
+        await host.sessionHooks.prompt?.fn({ sessionID: SESSION_ID, prompt: { text: input.text } });
         host.prompts.push(input);
         return {};
       },
@@ -149,6 +166,7 @@ function installHost(host: FakeHost, onCreate?: (options: Record<string, unknown
           const plugins = options.plugins as Array<{ setup: (ctx: unknown) => Promise<void> }>;
           for (const plugin of plugins) {
             await plugin.setup({
+              agent: host.agent,
               tool: {
                 hook: async () => {},
                 list: async () => host.tools.map((id) => ({ id })),
@@ -275,6 +293,180 @@ describe("OpencodeAdapter — host and config wiring", () => {
     expect(
       configOf(host).provider.openrouter.models["google/gemini-3-flash-preview"].options,
     ).toEqual({ reasoning: { effort: "low" } });
+  });
+
+  test("explicit native selection starts that agent, not a renamed generated swarm", async () => {
+    const cfg = {
+      ...testConfig(),
+      opencodeAgent: "team/project-reviewer",
+      authorizeOpencodeAgent: async () => {},
+    };
+    const { host, session, emitted } = await startSession([], cfg);
+    try {
+      expect(host.created).toEqual([
+        {
+          location: { directory: cfg.cwd },
+          agent: "team/project-reviewer",
+          model: { providerID: "openrouter", id: "google/gemini-3-flash-preview" },
+        },
+      ]);
+      expect(configOf(host).agent).toBeUndefined();
+      expect(configOf(host).permission).toBeUndefined();
+      await waitFor(() => host.prompts.length > 0);
+      expect(emitted.find((event) => event.type === "session_init")).toMatchObject({
+        providerMeta: {
+          requestedOpencodeAgent: cfg.opencodeAgent,
+          effectiveOpencodeAgent: cfg.opencodeAgent,
+        },
+      });
+      const root = {
+        sessionID: SESSION_ID,
+        system: [{ type: "text", text: "native instructions" }],
+      };
+      await host.sessionHooks.context?.fn(root);
+      await host.sessionHooks.context?.fn(root);
+      expect(root.system.map((part) => part.text)).toEqual([
+        "native instructions",
+        cfg.systemPrompt,
+      ]);
+      const child = { sessionID: "child", system: [] };
+      await host.sessionHooks.context?.fn(child);
+      expect(child.system).toEqual([]);
+      const compaction = {
+        sessionID: SESSION_ID,
+        system: [{ type: "text", text: "native instructions" }],
+      };
+      await host.sessionHooks.compaction?.fn(compaction);
+      expect(compaction.system.map((part) => part.text)).toContain(cfg.systemPrompt);
+    } finally {
+      await session.abort();
+    }
+  });
+
+  test("native selection requires authoritative admission before constructing a host", async () => {
+    const host = makeFakeHost([]);
+    installHost(host);
+    const cfg = { ...testConfig(), opencodeAgent: "team/project-reviewer" };
+    let error: unknown;
+    let session: Awaited<ReturnType<OpencodeAdapter["createSession"]>> | undefined;
+    try {
+      session = await new OpencodeAdapter().createSession(cfg);
+    } catch (cause) {
+      error = cause;
+    } finally {
+      await session?.abort();
+    }
+    expect(String(error)).toContain("native agent selection requires authorization");
+    expect(host.created).toEqual([]);
+  });
+
+  test("missing native definition fails without prompting and closes the host once", async () => {
+    const cfg = {
+      ...testConfig(),
+      opencodeAgent: "team/project-reviewer",
+      authorizeOpencodeAgent: async () => {},
+    };
+    const { host, session } = await startSession([], cfg, { nativeAgent: null });
+    try {
+      await waitFor(() => host.closeCalls > 0 || host.prompts.length > 0);
+      expect(host.prompts).toEqual([]);
+      expect((await session.waitForCompletion()).isError).toBe(true);
+      expect(host.closeCalls).toBe(1);
+    } finally {
+      await session.abort();
+    }
+  });
+
+  for (const nativeAgent of [
+    { id: "team/project-reviewer", system: "native", mode: "subagent", hidden: false },
+    { id: "team/project-reviewer", system: "native", mode: "primary", hidden: true },
+  ]) {
+    test(`ineligible native definition (${nativeAgent.mode}, hidden=${nativeAgent.hidden}) closes once`, async () => {
+      const cfg = {
+        ...testConfig(),
+        opencodeAgent: nativeAgent.id,
+        authorizeOpencodeAgent: async () => {},
+      };
+      const { host, session } = await startSession([], cfg, { nativeAgent });
+      try {
+        await waitFor(() => host.closeCalls > 0 || host.prompts.length > 0);
+        expect(host.prompts).toEqual([]);
+        expect((await session.waitForCompletion()).isError).toBe(true);
+        expect(host.closeCalls).toBe(1);
+      } finally {
+        await session.abort();
+      }
+    });
+  }
+
+  test("denied native policy never creates a host", async () => {
+    const host = makeFakeHost([]);
+    installHost(host);
+    const cfg = {
+      ...testConfig(),
+      opencodeAgent: "team/project-reviewer",
+      authorizeOpencodeAgent: async () => {
+        throw new Error("selection denied");
+      },
+    };
+    await expect(new OpencodeAdapter().createSession(cfg)).rejects.toThrow("selection denied");
+    expect(host.created).toEqual([]);
+    expect(host.createOptions).toBeUndefined();
+  });
+
+  for (const selector of ["", " ", " project-reviewer", "swarm", "bad\nselector", null, 42]) {
+    test(`invalid native selector ${JSON.stringify(selector)} never creates a host`, async () => {
+      const host = makeFakeHost([]);
+      installHost(host);
+      const cfg = {
+        ...testConfig(),
+        opencodeAgent: selector,
+        authorizeOpencodeAgent: async () => {},
+      };
+      await expect(
+        new OpencodeAdapter().createSession(cfg as ProviderSessionConfig),
+      ).rejects.toThrow("Invalid native OpenCode agent selector");
+      expect(host.createOptions).toBeUndefined();
+    });
+  }
+
+  test("native selection rejects an unresolved model before host creation", async () => {
+    const host = makeFakeHost([]);
+    installHost(host);
+    const cfg = {
+      ...testConfig({ model: "unresolved-model" }),
+      opencodeAgent: "team/project-reviewer",
+      authorizeOpencodeAgent: async () => {},
+    };
+    await expect(new OpencodeAdapter().createSession(cfg)).rejects.toThrow(
+      "requires a resolved provider/model",
+    );
+    expect(host.createOptions).toBeUndefined();
+  });
+
+  test("concurrent native sessions keep their root system envelopes separate", async () => {
+    const first = await startSession([], {
+      ...testConfig({ systemPrompt: "first envelope" }),
+      opencodeAgent: "team/project-reviewer",
+      authorizeOpencodeAgent: async () => {},
+    });
+    const second = await startSession([], {
+      ...testConfig({ systemPrompt: "second envelope" }),
+      opencodeAgent: "team/project-reviewer",
+      authorizeOpencodeAgent: async () => {},
+    });
+    try {
+      await waitFor(() => first.host.prompts.length > 0 && second.host.prompts.length > 0);
+      const left = { sessionID: SESSION_ID, system: [] as Array<{ text: string }> };
+      const right = { sessionID: SESSION_ID, system: [] as Array<{ text: string }> };
+      await first.host.sessionHooks.context?.fn(left);
+      await second.host.sessionHooks.context?.fn(right);
+      expect(left.system.map((part) => part.text)).toEqual(["first envelope"]);
+      expect(right.system.map((part) => part.text)).toEqual(["second envelope"]);
+    } finally {
+      await first.session.abort();
+      await second.session.abort();
+    }
   });
 });
 

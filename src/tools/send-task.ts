@@ -52,7 +52,9 @@ import {
   TaskDependencyFailurePolicySchema,
 } from "@/types";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
+import { opencodeAgentSelectionError } from "../be/opencode-agent-policy";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
+import { OpencodeAgentIdSchema } from "../tasks/opencode-agent";
 import { looseAgentTaskOutputSchema } from "./get-task-details";
 
 /**
@@ -174,6 +176,9 @@ export const sendTaskInputSchema = z
       ),
     effort: ReasoningEffortSchema.optional().describe(
       "Reasoning effort for this task: 'off', 'low', 'medium', 'high', 'xhigh', or 'max'. If omitted, the assignee's REASONING_EFFORT_OVERRIDE/default applies.",
+    ),
+    opencodeAgent: OpencodeAgentIdSchema.optional().describe(
+      "Exact prepared native OpenCode agent ID approved for the explicitly assigned worker. Omit for the legacy swarm agent. Does not change Swarm identity or model.",
     ),
     profile: z
       .string()
@@ -331,6 +336,7 @@ export async function sendTaskHandler(
     modelTier,
     allowCustomModel,
     effort,
+    opencodeAgent,
     profile,
     modelGroup,
     allowDuplicate,
@@ -345,6 +351,11 @@ export async function sendTaskHandler(
   }: SendTaskArgs,
 ): Promise<SwarmToolResult> {
   const userLead = ctx.kind === "user" ? await getLeadAgent() : null;
+  if (opencodeAgent && (ctx.kind === "user" || !agentId || offerMode || startSession)) {
+    return toolErr(
+      "Native OpenCode selection requires an explicitly assigned worker; user-to-lead ingress, offers and startSession are unsupported.",
+    );
+  }
   if (ctx.kind === "user" && (!userLead || !(await isAgentReachable(userLead)))) {
     return toolErr("No online Lead is available. Start or register a Lead before sending a task.");
   }
@@ -572,6 +583,11 @@ export async function sendTaskHandler(
     vcsRepo: effectiveVcsRepo || effectiveParentTask?.vcsRepo,
   });
   if (profileError) return toolErr(profileError, { data: { yourAgentId: creatorAgentId } });
+  const nativeError = await opencodeAgentSelectionError({
+    opencodeAgent,
+    agentId: effectiveAgentId,
+  });
+  if (nativeError) return toolErr(nativeError);
   const effectiveRoutingReason = startSession
     ? "skill"
     : requestedAgentId !== undefined
@@ -611,6 +627,7 @@ export async function sendTaskHandler(
     model: normalizedModel.model,
     modelTier: normalizedModel.modelTier,
     effort,
+    opencodeAgent,
     profile,
     modelGroup,
     slackChannelId,

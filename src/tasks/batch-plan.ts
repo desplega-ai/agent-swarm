@@ -59,6 +59,14 @@ export const PLAN_IDEMPOTENCY_KEY_SCHEMA = z
   .regex(IDEMPOTENCY_KEY_PATTERN, "idempotencyKey must be 1-255 visible ASCII characters");
 
 const BASE_PLAN_TASK_ITEM_SHAPE = {
+  // This slice supports single-task creation only; never strip and ignore it.
+  opencodeAgent: z
+    .string()
+    .refine(() => false, "Native OpenCode selection is unsupported for batch creation")
+    .optional()
+    .describe(
+      "Unsupported for batch creation; use single-task POST /api/tasks or send-task. Any supplied value is rejected.",
+    ),
   key: PlanKeySchema.optional().describe(
     "Optional symbolic local key within this plan (e.g. 'fix', 'review'). Unique within the plan and referenced by sibling tasks via dependsOn: [{ key }]. Distinct from assetKey (AgentTask.key).",
   ),

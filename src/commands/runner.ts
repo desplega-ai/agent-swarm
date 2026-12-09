@@ -81,6 +81,7 @@ import { WorkerRealtimeClient } from "../realtime/worker-client";
 import { resumedTaskModelSelection, type TaskModelPinFields } from "../tasks/model-pin.ts";
 import { initTelemetry, telemetry } from "../telemetry.ts";
 import { mapTriggerSurface } from "../telemetry-context.ts";
+import type { AgentTask } from "../types";
 import {
   type DeliveryMode,
   isTerminalTaskStatus,
@@ -175,6 +176,7 @@ import {
   retryBootStep,
 } from "./credential-wait.ts";
 import { refreshIdentityIfChanged } from "./identity-refresh.ts";
+import { authorizeNativeOpencodeAgent } from "./opencode-agent-admission";
 import {
   bootIdentityBaselines,
   fetchProfileSyncRejectionBanner,
@@ -5185,6 +5187,8 @@ export async function spawnProviderProcess(
     prompt: string;
     logFile: string;
     systemPrompt?: string;
+    opencodeAgent?: string;
+    requestedTaskDir?: string;
     additionalArgs?: string[];
     role: string;
     apiUrl: string;
@@ -5463,6 +5467,20 @@ export async function spawnProviderProcess(
   const skillInvokes = createSkillInvokeTracker();
 
   const config: ProviderSessionConfig = {
+    opencodeAgent: opts.opencodeAgent,
+    ...(opts.opencodeAgent
+      ? {
+          authorizeOpencodeAgent: async () => {
+            if (adapter.name !== "opencode")
+              throw new Error("Native OpenCode selection cannot run on another harness");
+            await authorizeNativeOpencodeAgent({
+              ...opts,
+              taskId: effectiveTaskId,
+              opencodeAgent: opts.opencodeAgent!,
+            });
+          },
+        }
+      : {}),
     prompt: opts.prompt,
     systemPrompt: opts.systemPrompt || "",
     model,
@@ -5495,6 +5513,18 @@ export async function spawnProviderProcess(
     onPromptSkill: skillInvokes.promptSkill,
     outputSchema: opts.outputSchema,
   };
+  if (opts.opencodeAgent) {
+    if (adapter.name !== "opencode")
+      throw new Error("Native OpenCode selection cannot run on another harness");
+    if (
+      opts.requestedTaskDir &&
+      (!existsSync(opts.requestedTaskDir) ||
+        !statSync(opts.requestedTaskDir).isDirectory() ||
+        config.cwd !== opts.requestedTaskDir)
+    ) {
+      throw new Error("Native OpenCode task directory is unavailable; refusing fallback discovery");
+    }
+  }
 
   // Both new and resumed tasks reach this boundary with the current harness
   // and resolved env. The caller fails the task and removes its active session
@@ -8444,6 +8474,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               runnerSessionId: resumeRunnerSessionId,
               iteration,
               taskId: task.id,
+              opencodeAgent: (task as { opencodeAgent?: string }).opencodeAgent,
+              requestedTaskDir: task.dir,
               // Only the task's own pin carries over. `model` and the claim
               // record describe the run before the pause; without a pin the
               // resumed run resolves from the agent's current config.
@@ -9214,6 +9246,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                     runnerSessionId: taskRunnerSessionId,
                     iteration,
                     taskId: trigger.taskId,
+                    opencodeAgent: (trigger.task as AgentTask | undefined)?.opencodeAgent,
+                    requestedTaskDir: (trigger.task as AgentTask | undefined)?.dir,
                     triggerSurface: trigger.triggerSurface,
                     requestedByUserId: trigger.requestedBy?.id,
                     model: taskModel,

@@ -350,6 +350,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the tier's group) or profile "<harness>-<tier>" (same model) instead. Portable model tier for this task: 'smol', 'regular', 'smart', or 'ultra'. Resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile of the assignee's harness. Legacy model shortnames map as haiku→smol, sonnet→regular, opus→smart, fable→ultra. |
 | `allowCustomModel` | `boolean` | No | - | Accept a `model` the model catalog does not list. Without it an unknown model id is rejected. Only for ids the catalog cannot know yet (a fresh launch, a private deployment). |
 | `effort` | `off \| low \| medium \| high \| xhigh \| max` | No | - | Reasoning effort for this task: 'off', 'low', 'medium', 'high', 'xhigh', or 'max'. If omitted, the assignee's REASONING_EFFORT_OVERRIDE/default applies. |
+| `opencodeAgent` | `unknown` | No | - | Exact prepared native OpenCode agent ID approved for the explicitly assigned worker. Omit for the legacy swarm agent. Does not change Swarm identity or model. |
 | `profile` | `string` | No | - | Model profile name (see list-model-profiles): a named harness + model + effort, applied when the task is claimed. Must run on the assignee's harness. Exclusive with model and modelTier. A set `effort` still wins over the profile's. |
 | `modelGroup` | `string` | No | - | Model group name (GET /api/model-groups): an ordered list of profiles that may span harnesses. The claiming agent runs the first member on its harness that passes the profile check, and a provider error hops to the next one. With agentId, one member must run on that agent. A pool task waits for an agent where a member runs. Exclusive with model, modelTier and profile. |
 | `allowDuplicate` | `boolean` | No | false | If true, skip duplicate detection and create the task even if a similar one exists. Does not bypass the follow-up re-delegation guard; see allowRedelegation. |
@@ -589,6 +590,7 @@ Perform task pool operations: create unassigned tasks, claim/release tasks from 
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
+| `opencodeAgent` | `string` | No | - | - |
 | `action` | `create \| claim \| release \| accept \| reject \| to_backlog \| from_backlog \| reopen` | Yes | - | The action to perform: 'create' creates an unassigned task, 'claim' takes a task from pool, 'release' returns task to pool, 'accept' accepts offered task, 'reject' declines offered task, 'to_backlog' moves task to backlog, 'from_backlog' moves task from backlog to pool, 'reopen' transitions a failed non-workflow task back to pending or unassigned in place. |
 | `task` | `string` | No | - | Task description (required for 'create'). |
 | `key` | `unknown` | No | - | Logical namespace for a created task. Default: the Slack or chat source key of the task (for example shared/slack/<channel>/thread:<ts>/), else shared/task:<id>/. |

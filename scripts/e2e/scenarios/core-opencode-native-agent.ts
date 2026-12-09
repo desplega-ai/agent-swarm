@@ -1,0 +1,158 @@
+import { asRecord, asString, expect, expectStatus } from "../http";
+import type { Scenario } from "../run";
+import {
+  cancelQuietly,
+  expectToolError,
+  expectToolOk,
+  registerLead,
+  registerWorker,
+  retireAgent,
+} from "./core-helpers";
+
+export const coreOpencodeNativeAgent: Scenario = {
+  name: "core-opencode-native-agent",
+  order: 232,
+  async run(ctx) {
+    const worker = await registerWorker(ctx, "native", {
+      provider: "opencode",
+      harnessProvider: "opencode",
+      maxTasks: 10,
+    });
+    const lead = await registerLead(ctx, "native");
+    const tasks: string[] = [];
+    let policyId: string | undefined;
+    const connection = await ctx.connectMcp(lead);
+    const created = await ctx.api("POST", "/api/users", {
+      body: { name: `Native admin ${ctx.nonce}`, status: "active" },
+    });
+    expectStatus(created, [200], "create synthetic native policy admin");
+    const userId = asString(asRecord(asRecord(created.json).user).id, "user id");
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "assign admin",
+    );
+    const minted = await ctx.api("POST", `/api/users/${userId}/mcp-tokens`, { body: {} });
+    expectStatus(minted, [200], "mint admin user token");
+    const apiKey = asString(asRecord(minted.json).plaintext, "admin token");
+    const policy = {
+      scope: "agent",
+      scopeId: worker,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: '["project-reviewer"]',
+      exportToEnv: false,
+    };
+    try {
+      expectStatus(
+        await ctx.api("PUT", "/api/config", { body: policy }),
+        [403],
+        "operator cannot approve native profiles",
+      );
+      const approved = await ctx.api("PUT", "/api/config", { apiKey, body: policy });
+      expectStatus(approved, [200], "human admin approves exact native ID");
+      policyId = asString(asRecord(approved.json).id, "policy id");
+      await expectToolError(connection, "set-config", policy, "requires a user token");
+      const body = {
+        task: `Native review ${ctx.nonce}`,
+        agentId: worker,
+        routingReason: "human_pinned",
+        opencodeAgent: "project-reviewer",
+      };
+      await expectToolError(
+        connection,
+        "task-action",
+        {
+          action: "create",
+          task: `Unsupported native pool ${ctx.nonce}`,
+          opencodeAgent: "project-reviewer",
+        },
+        "Native OpenCode selection",
+      );
+      const userConnection = await ctx.connectMcp(lead, { path: "/mcp-user", apiKey });
+      try {
+        await expectToolError(
+          userConnection,
+          "send-task",
+          {
+            task: `Unsupported native user ingress ${ctx.nonce}`,
+            opencodeAgent: "project-reviewer",
+          },
+          "Native OpenCode selection",
+        );
+      } finally {
+        await userConnection.close();
+      }
+      const accepted = await ctx.api("POST", "/api/tasks", { body });
+      expectStatus(accepted, [201], "REST chooses prepared native profile");
+      const task = asRecord(accepted.json);
+      tasks.push(asString(task.id, "task id"));
+      expect(
+        task.opencodeAgent === "project-reviewer" && task.agentId === worker,
+        "selector/identity persisted",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/tasks", { body: { ...body, opencodeAgent: "not-approved" } }),
+        [403],
+        "unapproved selector refused",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/tasks", { body: { ...body, opencodeAgent: null } }),
+        [400],
+        "null selector refused",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/tasks", { body: { ...body, agentId: lead } }),
+        [403],
+        "other harness refused",
+      );
+      const mcp = await expectToolOk(connection, "send-task", {
+        ...body,
+        task: `MCP native review ${ctx.nonce}`,
+        routingReason: "skill",
+        routingNote: "Prepared reviewer on this synthetic OpenCode worker",
+        allowDuplicate: true,
+      });
+      const mcpTask = asRecord(mcp.data.task);
+      tasks.push(asString(mcpTask.id, "MCP task id"));
+      expect(mcpTask.opencodeAgent === "project-reviewer", "MCP selector persisted");
+      const poll = await ctx.api("GET", "/api/poll", { agentId: worker });
+      expectStatus(poll, [200], "claim native task");
+      const trigger = asRecord(asRecord(poll.json).trigger);
+      const claimed = asRecord(trigger.task);
+      expect(
+        claimed.opencodeAgent === "project-reviewer" && claimed.agentId === worker,
+        "claim retains native selector and worker identity",
+      );
+      const id = asString(claimed.id, "claimed id");
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/finish`, {
+          agentId: worker,
+          body: {
+            status: "failed",
+            failureReason: "synthetic retry",
+            claimEpoch: claimed.claimEpoch,
+          },
+        }),
+        [200],
+        "finish synthetic attempt",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/reopen`, { body: { unassign: true } }),
+        [400],
+        "native retry cannot move to pool",
+      );
+      const reopened = await ctx.api("POST", `/api/tasks/${id}/reopen`, { body: {} });
+      expectStatus(reopened, [200], "same-worker reopen");
+      expect(
+        asRecord(asRecord(reopened.json).task).opencodeAgent === "project-reviewer",
+        "retry retains selector",
+      );
+    } finally {
+      for (const id of tasks) await cancelQuietly(ctx, id);
+      if (policyId) await ctx.api("DELETE", `/api/config/${policyId}`, { apiKey });
+      await connection.close();
+      await retireAgent(ctx, worker);
+      await retireAgent(ctx, lead);
+    }
+  },
+};

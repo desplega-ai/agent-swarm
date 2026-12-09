@@ -39,6 +39,7 @@ export interface TaskFormData {
   dependsOn: string[];
   modelTier: string;
   effort: string;
+  opencodeAgent: string;
   /** A registered repo's URL; empty links no repo. */
   vcsRepo: string;
 }
@@ -52,6 +53,7 @@ const emptyTaskForm: TaskFormData = {
   dependsOn: [],
   modelTier: "",
   effort: "",
+  opencodeAgent: "",
   vcsRepo: "",
 };
 
@@ -171,7 +173,9 @@ export function CreateTaskDialog({
             modeControl={
               <Select
                 value={form.agentId || leadAgent?.id || ""}
-                onValueChange={(agentId) => setForm({ ...form, agentId, effort: "" })}
+                onValueChange={(agentId) =>
+                  setForm({ ...form, agentId, effort: "", opencodeAgent: "" })
+                }
                 disabled={isPending}
               >
                 <SelectTrigger
@@ -287,6 +291,21 @@ export function CreateTaskDialog({
                   onChange={setEffort}
                   enabled={open}
                 />
+                {(selectedAgent?.harnessProvider ?? selectedAgent?.provider) === "opencode" && (
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor={`${fieldsId}-opencode-agent`}>Native OpenCode agent</Label>
+                    <Input
+                      id={`${fieldsId}-opencode-agent`}
+                      value={form.opencodeAgent}
+                      placeholder="Default (swarm), e.g. project-reviewer"
+                      onChange={(event) => setForm({ ...form, opencodeAgent: event.target.value })}
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Optional. Must already exist and be approved on this worker. Does not change
+                      the Swarm assignee or model.
+                    </p>
+                  </div>
+                )}
                 <div className="space-y-2 sm:col-span-2">
                   <Label htmlFor={`${fieldsId}-dependencies`}>Dependencies</Label>
                   {form.dependsOn.length > 0 && (

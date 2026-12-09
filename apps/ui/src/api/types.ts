@@ -582,6 +582,7 @@ export interface AgentTask {
   /** The `latest:` alias `resolvedModel` came from, when any. */
   modelAlias?: string;
   /** Model profile the creator asked for. */
+  opencodeAgent?: string;
   profile?: string;
   /** Model group the creator asked for, resolved per agent at claim. */
   modelGroup?: string;

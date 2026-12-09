@@ -247,7 +247,11 @@ describe("migration 215", () => {
   ];
   // Restricted after migration 215 shipped. Row readers force the flag off
   // (effectiveExportToEnv), so an older stored true never reaches an agent.
-  const RESTRICTED_AFTER_215 = new Set(["TRANSCRIPTION_API_KEY", "BITBUCKET_WEBHOOK_SECRET"]);
+  const RESTRICTED_AFTER_215 = new Set([
+    "TRANSCRIPTION_API_KEY",
+    "BITBUCKET_WEBHOOK_SECRET",
+    "OPENCODE_ALLOWED_AGENTS",
+  ]);
   const RESTRICTED_AT_215 = [...ENV_EXPORT_RESTRICTED_KEYS].filter(
     (key) => !RESTRICTED_AFTER_215.has(key),
   );

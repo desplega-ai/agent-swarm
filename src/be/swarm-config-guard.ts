@@ -4,6 +4,7 @@ import { RoleNameSchema } from "../rbac/role-name";
 import { validateQuickJSPoolSize } from "../scripts-runtime/executors/quickjs-pool-config";
 import { normalizeSlackReactionShortcode } from "../slack/reaction-shortcode";
 import { SLACK_WORKFLOW_BOT_IDS_KEY, validateSlackWorkflowBotIds } from "../slack/workflow-bots";
+import { OPENCODE_ALLOWED_AGENTS, parseOpencodeAgentAllowlist } from "../tasks/opencode-agent";
 import { ProviderNameSchema } from "../types";
 import {
   UI_SPEC_SCRIPT_ACTIONS_KEY,
@@ -225,12 +226,15 @@ export function internalConfigKeyError(key: string): Error {
 export const RBAC_DEFAULT_ROLE_KEY = "RBAC_DEFAULT_ROLE";
 
 export function normalizeConfigKey(key: string): string {
-  return key.toUpperCase() === RBAC_DEFAULT_ROLE_KEY ? RBAC_DEFAULT_ROLE_KEY : key;
+  return [RBAC_DEFAULT_ROLE_KEY, OPENCODE_ALLOWED_AGENTS].includes(key.toUpperCase())
+    ? key.toUpperCase()
+    : key;
 }
 
 export class DefaultRoleConfigError extends Error {}
 
 const HUMAN_ONLY_CONFIG_KEYS = new Set([
+  OPENCODE_ALLOWED_AGENTS,
   UI_SPEC_SCRIPT_ACTIONS_KEY,
   "WORKFLOW_INPUT_ENV_ALLOWLIST",
   "RESTRICT_WORKER_WRITES",
@@ -564,6 +568,15 @@ function validateWorkflowInputEnvAllowlist(value: unknown): string | null {
 }
 
 const VALIDATED_KEYS: Record<string, ConfigValidator> = {
+  [OPENCODE_ALLOWED_AGENTS]: (value) => {
+    try {
+      if (typeof value !== "string" || value.length > 30_000) throw new Error();
+      parseOpencodeAgentAllowlist(value);
+      return null;
+    } catch {
+      return "OPENCODE_ALLOWED_AGENTS must be a JSON array of at most 100 unique exact native IDs";
+    }
+  },
   [RBAC_DEFAULT_ROLE_KEY]: (value) =>
     RoleNameSchema.safeParse(value).success
       ? null
@@ -983,6 +996,9 @@ export function validateConfigEntry(entry: {
     return "Agent/repo scope requires scopeId";
   }
   const keyError = invalidConfigKeyError(entry.key);
+  if (entry.key.toUpperCase() === OPENCODE_ALLOWED_AGENTS && entry.scope !== "agent") {
+    return "OPENCODE_ALLOWED_AGENTS requires agent scope";
+  }
   if (keyError) return keyError;
   if (isReservedConfigKey(entry.key)) return reservedKeyError(entry.key).message;
   if (isInternalConfigKey(entry.key)) return internalConfigKeyError(entry.key).message;

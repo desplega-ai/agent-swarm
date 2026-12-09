@@ -300,7 +300,16 @@ describe("/mcp-user auth and tool surface", () => {
     );
     const sendTask = result.result.tools.find((tool) => tool.name === "send-task");
     expect(Object.keys(sendTask?.inputSchema.properties ?? {}).sort()).toEqual(
-      ["model", "modelTier", "outputSchema", "priority", "tags", "task", "taskType"].sort(),
+      [
+        "model",
+        "modelTier",
+        "opencodeAgent",
+        "outputSchema",
+        "priority",
+        "tags",
+        "task",
+        "taskType",
+      ].sort(),
     );
   });
 

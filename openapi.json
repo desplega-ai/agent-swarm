@@ -439,6 +439,11 @@
           "claudeSessionId": {
             "type": "string"
           },
+          "opencodeAgent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
           "model": {
             "type": "string"
           },
@@ -43705,6 +43710,11 @@
                                   "ultra"
                                 ]
                               },
+                              "opencodeAgent": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
                               "resolvedModel": {
                                 "type": "string"
                               },
@@ -44087,6 +44097,11 @@
                       "max"
                     ]
                   },
+                  "opencodeAgent": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
                   "profile": {
                     "type": "string",
                     "minLength": 1
@@ -44247,6 +44262,10 @@
                     "items": {
                       "type": "object",
                       "properties": {
+                        "opencodeAgent": {
+                          "type": "string",
+                          "description": "Unsupported for batch creation; use single-task POST /api/tasks or send-task. Any supplied value is rejected."
+                        },
                         "key": {
                           "type": "string",
                           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
@@ -46044,6 +46063,11 @@
                               "smart",
                               "ultra"
                             ]
+                          },
+                          "opencodeAgent": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
                           },
                           "resolvedModel": {
                             "type": "string"
@@ -65391,6 +65415,11 @@
                                       "smart",
                                       "ultra"
                                     ]
+                                  },
+                                  "opencodeAgent": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
                                   },
                                   "effort": {
                                     "type": "string",

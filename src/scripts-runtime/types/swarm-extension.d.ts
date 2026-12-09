@@ -1,6 +1,7 @@
 // biome-ignore-all lint/suspicious/noConfusingVoidType: Extension handlers may explicitly return no result.
 declare module "swarm-extension" {
   export type CreateTaskOptions = {
+    opencodeAgent?: string | undefined;
     key?: string | undefined;
     agentId?: string | null | undefined;
     creatorAgentId?: string | undefined;
@@ -264,6 +265,7 @@ declare module "swarm-extension" {
     parentTaskId?: string | undefined;
     dispatchedByTaskId?: string | undefined;
     claudeSessionId?: string | undefined;
+    opencodeAgent?: string | undefined;
     model?: string | undefined;
     modelTier?: "smol" | "regular" | "smart" | "ultra" | undefined;
     effort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;

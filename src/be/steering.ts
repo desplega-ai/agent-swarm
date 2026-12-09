@@ -213,6 +213,7 @@ export async function promoteSteeringToTask(
 ): Promise<AgentTask> {
   // The follow-up's text names the files, so its worker can fetch them.
   return await createTaskExtended(message.body + steeringAttachmentsSection(message.attachments), {
+    opencodeAgent: task.opencodeAgent,
     agentId: task.agentId,
     routingReason: task.agentId ? "continuity" : undefined,
     routingSource: task.agentId ? "engine_default" : undefined,

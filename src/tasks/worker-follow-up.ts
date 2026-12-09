@@ -1140,7 +1140,10 @@ async function findOnContinuationChain<T>(
 export type CreateResumeFollowUpResult =
   | { kind: "created"; task: AgentTask }
   | { kind: "workflow-skip"; stepId: string }
-  | { kind: "skipped"; reason: "parent_not_found" | "lead_not_found" };
+  | {
+      kind: "skipped";
+      reason: "parent_not_found" | "lead_not_found" | "native_agent_routing_denied";
+    };
 
 /**
  * Create a "resume" follow-up task for a parent that is being superseded
@@ -1266,6 +1269,13 @@ export async function createResumeFollowUp(args: {
   }
 
   const parentDesc = parent.task.slice(0, 200);
+  if (parent.opencodeAgent && (crossHarness || preferredAgentId !== parent.agentId)) {
+    if (crossHarness || !parent.agentId)
+      return { kind: "skipped", reason: "native_agent_routing_denied" };
+    // Prepared native profiles are worker-local; recovery waits for that worker
+    // instead of turning an execution-policy selection into pool work.
+    preferredAgentId = parent.agentId;
+  }
   const followUpDescription = [
     "Resume interrupted task.",
     "",
@@ -1335,6 +1345,7 @@ export async function createResumeFollowUp(args: {
         ((await crossHarnessAffinity(parent)) ?? sourceAffinity)
       : sourceAffinity;
   const created = await createTaskExtended(followUpDescription, {
+    ...(parent.opencodeAgent ? { opencodeAgent: parent.opencodeAgent } : {}),
     agentId: preferredAgentId,
     routingReason:
       preferredAgentId === undefined

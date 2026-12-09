@@ -10,6 +10,7 @@
  * the adapter's event loop, not from here.
  */
 
+import { isDeepStrictEqual } from "node:util";
 import type { Plugin } from "@opencode/plugin";
 import {
   canonicalArgs,
@@ -34,6 +35,13 @@ import {
 export type OpencodeToolLister = () => Promise<ReadonlyArray<{ readonly id: string }>>;
 
 export interface OpencodeSwarmPluginOptions {
+  /** Internal per-attempt native selection, owned by the adapter, never task JSON. */
+  nativeAgent?: {
+    id: string;
+    rootSessionId: () => string | undefined;
+    systemPrompt: string;
+    onResolved?: (id: string) => void;
+  };
   /** Receives the tool lister once OpenCode sets the plugin up. */
   onToolRegistry?: (listTools: OpencodeToolLister) => void;
   /** Receives every OpenRouter model response, for the billed cost. */
@@ -92,6 +100,19 @@ export function createOpencodeSwarmPlugin(
   options: OpencodeSwarmPluginOptions = {},
 ): Plugin.Plugin {
   const mcpServers = options.mcpServers ?? [];
+  const native = options.nativeAgent;
+  const nativeSystem = (event: {
+    sessionID: string;
+    system: Array<{ type: "text"; text: string }>;
+  }) => {
+    if (!native || event.sessionID !== native.rootSessionId()) return;
+    if (!nativeSnapshot) throw new Error("Native OpenCode agent has not passed preflight");
+    if (!event.system.some((part) => part.text === native.systemPrompt)) {
+      event.system.push({ type: "text", text: native.systemPrompt });
+    }
+  };
+  // Outside setup: an OpenCode location reload reactivates this plugin object.
+  let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
   /** Built-in calls in flight, so the post report carries a real duration. */
   const nativeStartedAt = new Map<string, number>();
   const nativeCall = (event: { tool: string; id: string; input: unknown }) => ({
@@ -106,6 +127,45 @@ export function createOpencodeSwarmPlugin(
     id: "agent-swarm",
     async setup(ctx) {
       options.onToolRegistry?.(() => ctx.tool.list());
+      const verifyNativeSnapshot = async (sessionID: string) => {
+        if (!native || sessionID !== native.rootSessionId()) return;
+        const current = await ctx.agent.get({ agentID: native.id }).catch(() => undefined);
+        if (!nativeSnapshot || !current || !isDeepStrictEqual(current.data, nativeSnapshot)) {
+          throw new Error(
+            "Native OpenCode attempt definition changed; refusing execution without its snapshot",
+          );
+        }
+      };
+      if (native) {
+        let pin: Promise<void> | undefined;
+        await ctx.session.hook("prompt", async (event) => {
+          if (event.sessionID !== native.rootSessionId()) return;
+          pin ??= (async () => {
+            if (!nativeSnapshot) {
+              const selected = await ctx.agent.get({ agentID: native.id }).catch(() => undefined);
+              if (
+                !selected ||
+                selected.data.id !== native.id ||
+                selected.data.mode === "subagent" ||
+                selected.data.hidden
+              ) {
+                throw new Error("Native OpenCode agent is unavailable for primary execution");
+              }
+              nativeSnapshot = structuredClone(selected.data);
+              native.onResolved?.(nativeSnapshot.id);
+            }
+            await ctx.agent.transform((agents) => {
+              agents.update(native.id, (agent) => {
+                for (const key of Object.keys(agent)) {
+                  Reflect.deleteProperty(agent, key);
+                }
+                Object.assign(agent, structuredClone(nativeSnapshot));
+              });
+            });
+          })();
+          await pin;
+        });
+      }
 
       // OpenCode runs in-process, so its shell tool spawns with process.env,
       // which every concurrent session shares and which never sees this
@@ -119,6 +179,7 @@ export function createOpencodeSwarmPlugin(
 
       // A throw blocks the tool; OpenCode hands the message back to the model.
       await ctx.tool.hook("execute.before", async (event) => {
+        await verifyNativeSnapshot(event.sessionID);
         if (!config.isLead && config.taskId) {
           const { cancelled, reason } = await isTaskCancelled(config);
           if (cancelled) {
@@ -169,6 +230,8 @@ export function createOpencodeSwarmPlugin(
       // Lead only: tell the model what other sessions are already handling.
       // Then hand the final request to the composition measurement.
       await ctx.session.hook("context", async (event) => {
+        await verifyNativeSnapshot(event.sessionID);
+        nativeSystem(event);
         if (config.isLead) {
           const concurrent = await fetchConcurrentContext(config);
           if (concurrent) event.system.push({ type: "text", text: concurrent });
@@ -196,6 +259,8 @@ export function createOpencodeSwarmPlugin(
 
       // PreCompact parity: keep the task goal in the checkpoint summary.
       await ctx.session.hook("compaction", async (event) => {
+        await verifyNativeSnapshot(event.sessionID);
+        nativeSystem(event);
         if (!config.taskId) return;
         const task = await fetchTaskDetails(config);
         if (!task) return;

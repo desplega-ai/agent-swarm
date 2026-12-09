@@ -17,6 +17,12 @@ const failed = {
 };
 
 describe("buildRetryInput", () => {
+  test("preserves an explicitly selected native OpenCode agent", () => {
+    expect(
+      buildRetryInput({ ...failed, opencodeAgent: "team/reviewer" }, "user-1").opencodeAgent,
+    ).toBe("team/reviewer");
+    expect(buildRetryInput(failed, "user-1")).not.toHaveProperty("opencodeAgent");
+  });
   test("copies the prompt, agent and settings into a child of the original", () => {
     expect(buildRetryInput(failed, "user-1")).toEqual({
       task: "Bump the pi harness to 1.0.3 in Dockerfile.worker.",
