@@ -18,7 +18,7 @@ registerTemplate({
   eventType: "common.delegation_instruction",
   header: "",
   defaultBody:
-    "\u26a0\ufe0f As lead, DELEGATE this task to a worker agent - do not tackle it yourself.",
+    "As lead, delegate work that needs a checkout, code changes or a review to a worker. Handle a status-only event yourself.",
   variables: [],
   category: "common",
 });

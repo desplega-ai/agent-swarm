@@ -6,6 +6,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { APP_ACTION_REVIEW } from "../apps/action-runner";
 import { parseAppDefinition } from "../apps/definition";
 import { createApp } from "../apps/store";
 import {
@@ -22,6 +23,7 @@ import { handleApps } from "../http/apps";
 import { resolveHttpRequestAuth } from "../http/auth";
 import { SESSION_WRITE_DENIED } from "../http/session-access";
 import { getPathSegments, parseQueryParams } from "../http/utils";
+import { createWorkerTaskFollowUp } from "../tasks/worker-follow-up";
 import { setRequestAuth } from "../utils/request-auth-context";
 import { listenOnFreePort } from "./test-net";
 
@@ -103,7 +105,7 @@ function chainedButtonPage() {
   };
 }
 
-function definitionWith(page: Record<string, unknown>) {
+function definitionWith(page: Record<string, unknown>, agentId?: string) {
   return {
     models: {
       note: {
@@ -114,7 +116,11 @@ function definitionWith(page: Record<string, unknown>) {
     },
     queries: { allNotes: { model: "note" } },
     actions: {
-      [TASK_ACTION]: { kind: "task", prompt: "Generate the next screen" },
+      [TASK_ACTION]: {
+        kind: "task",
+        prompt: "Generate the next screen",
+        ...(agentId && { agentId }),
+      },
       // A non-task action, to show parentTaskId is rejected rather than dropped.
       [SYNC_ACTION]: { kind: "sync" },
     },
@@ -124,8 +130,8 @@ function definitionWith(page: Record<string, unknown>) {
 }
 
 /** Stores the chained-Button app the way the API does: validated first. */
-async function createChainedApp(): Promise<string> {
-  const parsed = await parseAppDefinition(definitionWith(chainedButtonPage()));
+async function createChainedApp(agentId?: string): Promise<string> {
+  const parsed = await parseAppDefinition(definitionWith(chainedButtonPage(), agentId));
   if (!parsed.success) throw new Error(JSON.stringify(parsed.issues));
   const app = await createApp({
     name: `Chained ${crypto.randomUUID()}`,
@@ -259,10 +265,27 @@ describe("POST /api/apps/:id/actions/:name with parentTaskId", () => {
 
 describe("POST /api/apps/:id/actions/:name with followUp and requestedByUserId", () => {
   test("followUp: false creates the task with its Lead follow-up disabled", async () => {
-    const appId = await createChainedApp();
+    // Worker-targeted, so the finished task reaches the Lead follow-up path.
+    const appId = await createChainedApp(AGENT_ID);
     const started = await runAction<{ taskId: string }>(appId, { input: {}, followUp: false });
     expect(started.status).toBe(200);
     expect((await getTaskById(started.body.taskId))?.followUpConfig).toEqual({ disabled: true });
+
+    // `true` is an explicit opt-in: a clean completion still wakes the Lead.
+    const opted = await runAction<{ taskId: string }>(appId, { input: {}, followUp: true });
+    expect(opted.status).toBe(200);
+    const optedTask = (await getTaskById(opted.body.taskId))!;
+    expect(optedTask.followUpConfig).toEqual({ onCompleted: APP_ACTION_REVIEW });
+    const review = await createWorkerTaskFollowUp({
+      task: optedTask,
+      status: "completed",
+      output: "done",
+    });
+    expect(review?.task).toContain(APP_ACTION_REVIEW);
+    const quiet = (await getTaskById(started.body.taskId))!;
+    expect(
+      await createWorkerTaskFollowUp({ task: quiet, status: "completed", output: "done" }),
+    ).toBeNull();
   });
 
   test("the shared operator key attributes the task to the picked identity", async () => {
