@@ -1,8 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, completeTask, createTaskExtended, initDb } from "../be/db";
+import { closeDb, completeTask, createScheduledTask, createTaskExtended, initDb } from "../be/db";
 import { createTrackerSync, getTrackerSync, updateTrackerSync } from "../be/db-queries/tracker";
+import { getStorage } from "../be/storage";
 import { initJiraOutboundSync, teardownJiraOutboundSync } from "../jira/outbound";
+import {
+  createStandaloneScheduleTask,
+  prepareStandaloneScheduleTask,
+} from "../scheduler/schedule-task";
 import { workflowEventBus } from "../workflows/event-bus";
 
 const TEST_DB_PATH = "./test-jira-outbound-sync.sqlite";
@@ -138,6 +143,30 @@ describe("Jira Outbound Sync", () => {
       String(((call as unknown[])[1] as { body?: string } | undefined)?.body),
     );
     expect(bodies.filter((body) => !body.includes("Swarm task started"))).toEqual([]);
+
+    // The wake-up takes the row: no "started" comment with its private note, one answer.
+    const schedule = await createScheduledTask({
+      name: `jira-deferred-wake-${deferring.id}`,
+      scheduleType: "one_time",
+      taskTemplate: "Private note: re-run the smoke checks, then answer",
+      taskType: "deferred",
+      parentTaskId: deferring.id,
+      nextRunAt: new Date().toISOString(),
+    });
+    // The scheduler's own path: hooks outside, insert inside the transaction.
+    const prepared = await prepareStandaloneScheduleTask(schedule);
+    const wake = await getStorage().transaction(async () =>
+      createStandaloneScheduleTask(schedule, [], prepared),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await completeTask(wake.id, "The deploy is live.");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const kan42 = mockJiraFetch.mock.calls
+      .filter((call) => String((call as unknown[])[0]).includes("KAN-42"))
+      .map((call) => String(((call as unknown[])[1] as { body?: string } | undefined)?.body));
+    expect(kan42.some((body) => body.includes("Private note"))).toBe(false);
+    expect(kan42.filter((body) => body.includes("The deploy is live."))).toHaveLength(1);
   });
 
   test("loop prevention: skips when lastSyncOrigin='external' within 5s", async () => {

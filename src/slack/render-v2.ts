@@ -1246,17 +1246,32 @@ export async function childOutcomeContent(
   );
 }
 
-// A lead deferred wake continues the human conversation. Worker wakes report
-// through their lead follow-up instead of posting their own outcome cards.
+// A lead deferred wake continues the human conversation, and so does a worker's
+// wake of its own Slack ask: the deferral posted no card, so the wake answers.
+// A delegated worker's wake reports through its lead follow-up instead.
 async function isSlackContinuation(task: AgentTask): Promise<boolean> {
-  return (
-    task.source === "schedule" &&
-    task.taskType === "deferred" &&
-    !!task.slackChannelId &&
-    !!task.slackThreadTs &&
-    !!task.agentId &&
-    !!(await getAgentById(task.agentId))?.isLead
-  );
+  if (
+    task.source !== "schedule" ||
+    task.taskType !== "deferred" ||
+    !task.slackChannelId ||
+    !task.slackThreadTs ||
+    !task.agentId
+  ) {
+    return false;
+  }
+  if ((await getAgentById(task.agentId))?.isLead) return true;
+  const seen = new Set<string>();
+  let current: AgentTask | null = task;
+  while (
+    current?.source === "schedule" &&
+    current.taskType === "deferred" &&
+    current.parentTaskId
+  ) {
+    if (seen.has(current.id)) return false;
+    seen.add(current.id);
+    current = await getTaskById(current.parentTaskId);
+  }
+  return current?.source === "slack" && current.agentId === task.agentId;
 }
 
 /** Lead review tasks the engine creates when a worker finishes or a session resumes. */

@@ -84,8 +84,10 @@ export function teardownJiraOutboundSync(): void {
 }
 
 async function handleTaskCreated(data: unknown): Promise<void> {
-  const { taskId, task } = data as { taskId?: string; task?: string };
+  const { taskId, task, source } = data as { taskId?: string; task?: string; source?: string };
   if (!taskId) return;
+  // A deferral's wake-up took over the issue's sync; its text is the agent's private note.
+  if (source === "schedule" && (await getTaskById(taskId))?.taskType === "deferred") return;
 
   const summary = (task ?? "").trim();
   // Use Unicode emoji directly — Jira REST v2 plaintext bodies do NOT expand

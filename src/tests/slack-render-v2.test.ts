@@ -2178,26 +2178,108 @@ describe("Slack renderer v2", () => {
     expect((await getSlackOutcomeMessage(wake.id))?.finalizedAt).toBeTruthy();
   });
 
-  test("a worker's deferral posts no card either", async () => {
-    const worker = await createAgent({ name: "Parking Worker", isLead: false, status: "idle" });
-    const { channelId, threadTs } = uniqueSlackAddress("C_DEFER_SILENT_WORKER");
+  for (const answeredBy of ["outcome card", "own slack-reply"] as const) {
+    test(`a worker's deferral posts no card; its wake-up answers once by ${answeredBy}`, async () => {
+      const worker = await createAgent({ name: "Parking Worker", isLead: false, status: "idle" });
+      const { channelId, threadTs } = uniqueSlackAddress("C_DEFER_SILENT_WORKER");
+      const ask = await createTaskExtended("answer when the build is done", {
+        agentId: worker.id,
+        source: "slack",
+        slackChannelId: channelId,
+        slackThreadTs: threadTs,
+        contextKey: slackContextKey({ channelId, threadTs }),
+      });
+      await startTask(ask.id);
+      await completeTask(ask.id, "Waiting on Researcher — or today at 18:38 at the latest", {
+        addTags: ["deferred"],
+        deferredAt: new Date().toISOString(),
+      });
+      await backdateLastUpdated([ask.id], 20);
+      calls.length = 0;
+      await processSlackRenderV2();
+      expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
+      expect(JSON.stringify(calls)).not.toContain("Waiting on");
+
+      // The wake-up of the worker's own Slack ask is the thread's answer.
+      const schedule = await createScheduledTask({
+        name: `deferred-silent-worker-${answeredBy.replace(/\W/g, "-")}`,
+        scheduleType: "one_time",
+        taskTemplate: "Deliver the result",
+        taskType: "deferred",
+        tags: ["deferred"],
+        parentTaskId: ask.id,
+        targetAgentId: worker.id,
+        createdByAgentId: worker.id,
+        nextRunAt: new Date().toISOString(),
+      });
+      const wake = await createStandaloneScheduleTask(schedule);
+      await startTask(wake.id);
+      if (answeredBy === "own slack-reply") await markTaskSlackReplySent(wake.id);
+      await completeTask(wake.id, "The build passed.");
+      calls.length = 0;
+      await processSlackRenderV2();
+      await processSlackRenderV2();
+
+      const posts = calls.filter(
+        (call) => call.method === "chat.startStream" || call.method === "chat.update",
+      );
+      if (answeredBy === "own slack-reply") {
+        // The reply already answered: no card repeats it.
+        expect(posts.filter((call) => JSON.stringify(call).includes("The build passed"))).toEqual(
+          [],
+        );
+      } else {
+        const streams = calls.filter((call) => call.method === "chat.startStream");
+        expect(streams).toHaveLength(1);
+        expect(streams[0]?.payload.markdown_text).toBe("✅ The build passed.");
+        expect((await getSlackOutcomeMessage(wake.id))?.finalizedAt).toBeTruthy();
+      }
+    });
+  }
+
+  test("a delegated worker's wake-up stays silent: the Lead reports it", async () => {
+    const lead = await createAgent({ name: "Delegating Lead", isLead: true, status: "idle" });
+    const worker = await createAgent({ name: "Delegated Worker", isLead: false, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_DEFER_DELEGATED_WORKER");
     const ask = await createTaskExtended("answer when the build is done", {
-      agentId: worker.id,
+      agentId: lead.id,
       source: "slack",
       slackChannelId: channelId,
       slackThreadTs: threadTs,
       contextKey: slackContextKey({ channelId, threadTs }),
     });
-    await startTask(ask.id);
-    await completeTask(ask.id, "Waiting on Researcher — or today at 18:38 at the latest", {
+    const child = await createTaskExtended("watch the build", {
+      agentId: worker.id,
+      creatorAgentId: lead.id,
+      source: "mcp",
+      parentTaskId: ask.id,
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+    });
+    await startTask(child.id);
+    await completeTask(child.id, "Checking back today at 18:38", {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
     });
-    await backdateLastUpdated([ask.id], 20);
+    const schedule = await createScheduledTask({
+      name: "deferred-delegated-worker",
+      scheduleType: "one_time",
+      taskTemplate: "Deliver the result",
+      taskType: "deferred",
+      tags: ["deferred"],
+      parentTaskId: child.id,
+      targetAgentId: worker.id,
+      createdByAgentId: worker.id,
+      nextRunAt: new Date().toISOString(),
+    });
+    const wake = await createStandaloneScheduleTask(schedule);
+    await startTask(wake.id);
+    await completeTask(wake.id, "The build passed.");
+    await backdateLastUpdated([child.id, wake.id], 20);
     calls.length = 0;
     await processSlackRenderV2();
-    expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
-    expect(JSON.stringify(calls)).not.toContain("Waiting on");
+    await processSlackRenderV2();
+    expect(JSON.stringify(calls)).not.toContain("The build passed");
   });
 
   test("a ⏳ card posted before deferrals went silent still closes in place", async () => {
