@@ -134,7 +134,7 @@ read -r -d '' CHECKS <<'JS'
     add('overflow', 'FAIL', null, `page scrolls sideways by ${over}px; sticks out: ${culprits.map((c) => sel(c) + ' (right ' + Math.round(c.getBoundingClientRect().right) + 'px)').join(', ') || 'unknown'}`);
   }
 
-  const els = [...document.body.querySelectorAll('*')].filter(shown);
+  const els = [...document.body.querySelectorAll('*')].filter((e) => shown(e)); // not .filter(shown): the index would land in `aria`
 
   // tap-size, phone widths only
   if (W <= 600) {

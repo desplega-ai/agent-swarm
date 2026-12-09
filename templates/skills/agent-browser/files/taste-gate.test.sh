@@ -52,6 +52,9 @@ page card-grids '' "<h1>Product</h1>$CARDS<h2>More</h2>$CARDS"
 page card-grid-one '' "<h1>Plans</h1>$CARDS"
 ROWS='<ul style="list-style:none;padding:0"><li style="border-top:1px solid #ddd;padding:12px 0"><h3>Fast</h3></li><li style="border-top:1px solid #ddd;padding:12px 0"><h3>Safe</h3></li><li style="border-top:1px solid #ddd;padding:12px 0"><h3>Open</h3></li></ul>'
 page divider-lists '' "<h1>Product</h1>$ROWS<h2>More</h2>$ROWS"
+GLYPH='<span aria-hidden="true" style="font-size:8px">•</span>'
+page glyph-first '' "$GLYPH<p>Body</p>"
+page glyph-second '' "<div hidden></div>$GLYPH<p>Body</p>"
 FILLED="${ROWS//border-top:/background:#fff;border-top:}"
 page filled-lists 'body{background:#fff}' "<h1>Product</h1>$FILLED<h2>More</h2>$FILLED"
 : >"$DIR/not-a-dir"
@@ -104,6 +107,8 @@ expect 1 card-grids-fail card-grids; saw card-grids-fail 1 '^FAIL card-grid'
 expect 0 one-card-grid-passes card-grid-one         # control: one grid of items that compare is allowed
 expect 0 divider-lists-pass divider-lists          # list rows with only a top divider are not cards
 expect 0 filled-lists-pass filled-lists            # nor are rows filled the same white as the page
+expect 0 aria-hidden-glyph-first-passes glyph-first     # an aria-hidden 8px glyph is decoration, first in <body>
+expect 0 aria-hidden-glyph-second-passes glyph-second   # and after another element
 expect 2 bad-ignore-regex tiny "" IGNORE='['       # a broken filter is "could not run", never clean
 expect 2 out-is-a-file clean "$DIR/not-a-dir"      # no evidence written is "could not run"
 expect 1 endless-loading late "" SETTLE_MS=1000   # still loading at the deadline fails
