@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, createTaskExtended, initDb } from "../be/db";
+import { closeDb, completeTask, createScheduledTask, createTaskExtended, initDb } from "../be/db";
 import { createTrackerSync, getTrackerSync, updateTrackerSync } from "../be/db-queries/tracker";
 import { upsertTaskUiSpec } from "../be/task-ui-spec";
 import {
@@ -10,6 +10,7 @@ import {
   teardownLinearOutboundSync,
 } from "../linear/outbound";
 import { taskSessionMap } from "../linear/sync";
+import { createStandaloneScheduleTask } from "../scheduler/schedule-task";
 import { workflowEventBus } from "../workflows/event-bus";
 import { waitUntil } from "./workflow-wait";
 
@@ -278,15 +279,46 @@ describe("Linear Outbound Sync", () => {
     });
   });
 
-  test("no-op when no tracker_sync mapping exists", async () => {
+  test("no-op when no tracker_sync mapping exists, or the task deferred", async () => {
     workflowEventBus.emit("task.completed", {
       taskId: "nonexistent-task-id",
       output: "done",
     });
 
+    // A deferral posts nothing; its wake-up takes the mapping and posts the answer.
+    const deferring = await createTaskExtended("check the deploy later", { source: "linear" });
+    const sync = await createTrackerSync({
+      provider: "linear",
+      entityType: "task",
+      swarmId: deferring.id,
+      externalId: "LIN-OUT-DEFERRED",
+      syncDirection: "bidirectional",
+    });
+    await completeTask(deferring.id, "Checking back today at 18:38", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
+
     const sentinel = await emitSentinelAndWait();
 
     expect(commentedIssueIds()).toEqual([sentinel]);
+
+    const wake = await createStandaloneScheduleTask(
+      await createScheduledTask({
+        name: `linear-deferred-wake-${deferring.id}`,
+        scheduleType: "one_time",
+        taskTemplate: "Deliver the result",
+        taskType: "deferred",
+        parentTaskId: deferring.id,
+        nextRunAt: new Date().toISOString(),
+      }),
+    );
+    expect((await getTrackerSync("linear", "task", wake.id))?.id).toBe(sync.id);
+    await completeTask(wake.id, "The deploy is live.");
+    await waitForSwarmSync(wake.id);
+    expect(mockCreateComment.mock.calls.at(-1)).toEqual([
+      { issueId: "LIN-OUT-DEFERRED", body: "The deploy is live." },
+    ]);
   });
 
   test("loop prevention: skips if lastSyncOrigin is external and recent", async () => {

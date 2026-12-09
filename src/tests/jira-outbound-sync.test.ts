@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, initDb } from "../be/db";
+import { closeDb, completeTask, createTaskExtended, initDb } from "../be/db";
 import { createTrackerSync, getTrackerSync, updateTrackerSync } from "../be/db-queries/tracker";
 import { initJiraOutboundSync, teardownJiraOutboundSync } from "../jira/outbound";
 import { workflowEventBus } from "../workflows/event-bus";
@@ -112,14 +112,32 @@ describe("Jira Outbound Sync", () => {
     expect(updated?.lastSyncOrigin).toBe("swarm");
   });
 
-  test("no-op when no tracker_sync row exists for the task", async () => {
+  test("no-op when no tracker_sync row exists for the task, or the task deferred", async () => {
     workflowEventBus.emit("task.completed", {
       taskId: "jira-out-no-sync-row",
       output: "phantom",
     });
+    // A deferral posts nothing; its wake-up takes the row and posts the answer.
+    const deferring = await createTaskExtended("check the deploy later", { source: "jira" });
+    await createTrackerSync({
+      provider: "jira",
+      entityType: "task",
+      swarmId: deferring.id,
+      externalId: "10042",
+      externalIdentifier: "KAN-42",
+      syncDirection: "bidirectional",
+    });
+    await completeTask(deferring.id, "Checking back today at 18:38", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
     await new Promise((resolve) => setTimeout(resolve, 10));
 
-    expect(mockJiraFetch).not.toHaveBeenCalled();
+    // Only the deferring task's own "started" comment may land.
+    const bodies = mockJiraFetch.mock.calls.map((call) =>
+      String(((call as unknown[])[1] as { body?: string } | undefined)?.body),
+    );
+    expect(bodies.filter((body) => !body.includes("Swarm task started"))).toEqual([]);
   });
 
   test("loop prevention: skips when lastSyncOrigin='external' within 5s", async () => {

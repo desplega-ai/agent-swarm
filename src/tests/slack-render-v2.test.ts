@@ -152,6 +152,12 @@ function uniqueSlackAddress(label: string): { channelId: string; threadTs: strin
  * `new Date()`, so tests inject "elapsed time" by moving the stored
  * timestamp into the past instead.
  */
+/** A ⏳ card posted before deferrals went silent: the in-place rewrite still resolves it. */
+async function postLegacyDeferralCard(taskId: string) {
+  await streamOutcomeCard((await getTaskById(taskId))!);
+  return getSlackOutcomeMessage(taskId);
+}
+
 async function backdateLastUpdated(taskIds: string[], secondsAgo: number): Promise<void> {
   const ts = new Date(Date.now() - secondsAgo * 1_000).toISOString();
   for (const id of taskIds) {
@@ -539,8 +545,11 @@ describe("Slack renderer v2", () => {
       await startTask(ask.id);
       await completeTask(ask.id, "Waiting for the result.", { addTags: ["deferred"] });
       await backdateLastUpdated([ask.id], 20);
+      calls.length = 0;
       await processSlackRenderV2();
-      expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeTruthy();
+      // The deferral posts nothing; its card row is settled so the thread can close.
+      expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
+      expect((await getSlackOutcomeMessage(ask.id))?.deliveryAbandonedAt).toBeDefined();
 
       const schedule = await createScheduledTask({
         name: "deferred-answer",
@@ -2115,9 +2124,9 @@ describe("Slack renderer v2", () => {
     expect(outcome?.finalizedAt).toBeDefined();
   });
 
-  test("a deferral card opens with ⏳ and closes in place when the wake-up settles", async () => {
+  test("a deferral posts no card; its wake-up's answer is the first message", async () => {
     const lead = await createAgent({ name: "Parking Lead", isLead: true, status: "idle" });
-    const { channelId, threadTs } = uniqueSlackAddress("C_DEFER_RESOLVE");
+    const { channelId, threadTs } = uniqueSlackAddress("C_DEFER_SILENT");
     const ask = await createTaskExtended("answer when the build is done", {
       agentId: lead.id,
       source: "slack",
@@ -2136,14 +2145,85 @@ describe("Slack renderer v2", () => {
     await backdateLastUpdated([ask.id], 20);
     calls.length = 0;
     await processSlackRenderV2();
+    await processSlackRenderV2();
 
+    // Only the task tree's ⏳ line shows the wait: no card, no wake-up time.
+    expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
+    expect(JSON.stringify(calls)).not.toContain("Checking back");
+    expect(JSON.stringify(calls)).not.toContain("03:00");
+    expect((await getSlackOutcomeMessage(ask.id))?.deliveryAbandonedAt).toBeDefined();
+    // The stored output keeps the wake-up time for Sessions and the task log.
+    expect((await getTaskById(ask.id))?.output).toBe("Checking back today at 18:38");
+
+    const schedule = await createScheduledTask({
+      name: "deferred-silent",
+      scheduleType: "one_time",
+      taskTemplate: "Deliver the result",
+      taskType: "deferred",
+      tags: ["deferred"],
+      parentTaskId: ask.id,
+      targetAgentId: lead.id,
+      createdByAgentId: lead.id,
+      nextRunAt: new Date().toISOString(),
+    });
+    const wake = await createStandaloneScheduleTask(schedule);
+    await startTask(wake.id);
+    await completeTask(wake.id, "The build passed.");
+    calls.length = 0;
+    await processSlackRenderV2();
+
+    const streams = calls.filter((call) => call.method === "chat.startStream");
+    expect(streams).toHaveLength(1);
+    expect(streams[0]?.payload.markdown_text).toBe("✅ The build passed.");
+    expect((await getSlackOutcomeMessage(wake.id))?.finalizedAt).toBeTruthy();
+  });
+
+  test("a worker's deferral posts no card either", async () => {
+    const worker = await createAgent({ name: "Parking Worker", isLead: false, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_DEFER_SILENT_WORKER");
+    const ask = await createTaskExtended("answer when the build is done", {
+      agentId: worker.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    await completeTask(ask.id, "Waiting on Researcher — or today at 18:38 at the latest", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
+    await backdateLastUpdated([ask.id], 20);
+    calls.length = 0;
+    await processSlackRenderV2();
+    expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
+    expect(JSON.stringify(calls)).not.toContain("Waiting on");
+  });
+
+  test("a ⏳ card posted before deferrals went silent still closes in place", async () => {
+    const lead = await createAgent({ name: "Legacy Parking Lead", isLead: true, status: "idle" });
+    const { channelId, threadTs } = uniqueSlackAddress("C_DEFER_RESOLVE");
+    const ask = await createTaskExtended("answer when the build is done", {
+      agentId: lead.id,
+      source: "slack",
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      contextKey: slackContextKey({ channelId, threadTs }),
+    });
+    await startTask(ask.id);
+    await completeTask(ask.id, "Checking back today at 18:38", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+      deferredUntil: "2030-01-15T03:00:00.000Z",
+    });
+    calls.length = 0;
+    const card = await postLegacyDeferralCard(ask.id);
     const opening = calls.find((call) => call.method === "chat.startStream");
-    expect(opening?.payload.markdown_text).toBe("⏳ Checking back 01-15 03:00 UTC");
-    const card = await getSlackOutcomeMessage(ask.id);
+    // Slack text never carries the wake-up time.
+    expect(opening?.payload.markdown_text).toBe("⏳ Deferred");
     expect(card?.finalizedAt).toBeTruthy();
     expect(card?.deferralResolvedAt).toBeUndefined();
 
-    // The wake-up task runs and finishes.
     const schedule = await createScheduledTask({
       name: "deferred-resolve",
       scheduleType: "one_time",
@@ -2168,7 +2248,6 @@ describe("Slack renderer v2", () => {
     expect(rewrite).toBeDefined();
     expect(rewrite?.payload.text).toBe("✅ The build passed.");
     expect(rewrite?.payload.blocks).toEqual([{ type: "markdown", text: "✅ The build passed." }]);
-    expect(rewrite?.payload.text).not.toContain("Checking back");
     expect((await getSlackOutcomeMessage(ask.id))?.deferralResolvedAt).toBeTruthy();
     // The rewrite IS the wake-up's answer: no second card repeating it.
     expect(calls.filter((call) => call.method === "chat.startStream")).toHaveLength(0);
@@ -2246,9 +2325,7 @@ describe("Slack renderer v2", () => {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
     });
-    await backdateLastUpdated([ask.id], 20);
-    await processSlackRenderV2();
-    const card = await getSlackOutcomeMessage(ask.id);
+    const card = await postLegacyDeferralCard(ask.id);
 
     const schedule = await createScheduledTask({
       name: "deferred-chain",
@@ -2275,7 +2352,7 @@ describe("Slack renderer v2", () => {
     const rewrite = calls.find(
       (call) => call.method === "chat.update" && call.payload.ts === card?.ts,
     );
-    expect(rewrite?.payload.text).toBe("⏳ Checking back later");
+    expect(rewrite?.payload.text).toBe("⏳ Deferred");
     expect((await getSlackOutcomeMessage(ask.id))?.deferralResolvedAt).toBeUndefined();
 
     const nextSchedule = await createScheduledTask({
@@ -2342,14 +2419,10 @@ describe("Slack renderer v2", () => {
       deferredAt: new Date().toISOString(),
       deferredUntil: "2030-07-15T16:38:00.000Z",
     });
-    await backdateLastUpdated([ask.id], 20);
     calls.length = 0;
-    await processSlackRenderV2();
-    const card = await getSlackOutcomeMessage(ask.id);
+    const card = await postLegacyDeferralCard(ask.id);
     const opening = calls.find((call) => call.method === "chat.startStream");
-    expect(opening?.payload.markdown_text).toBe(
-      "⏳ Waiting on Researcher · resumes by 07-15 16:38 UTC",
-    );
+    expect(opening?.payload.markdown_text).toBe("⏳ Waiting on Researcher");
     expect(JSON.stringify(calls)).not.toContain("at the latest");
 
     const schedule = await createScheduledTask({
@@ -2395,9 +2468,7 @@ describe("Slack renderer v2", () => {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
     });
-    await backdateLastUpdated([ask.id], 20);
-    await processSlackRenderV2();
-    const card = await getSlackOutcomeMessage(ask.id);
+    const card = await postLegacyDeferralCard(ask.id);
     expect(card?.ts).toBeTruthy();
 
     const schedule = await createScheduledTask({
@@ -2465,9 +2536,7 @@ describe("Slack renderer v2", () => {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
     });
-    await backdateLastUpdated([ask.id], 20);
-    await processSlackRenderV2();
-    const card = await getSlackOutcomeMessage(ask.id);
+    const card = await postLegacyDeferralCard(ask.id);
 
     const schedule = await createScheduledTask({
       name: "deferred-still-running",
@@ -2510,9 +2579,7 @@ describe("Slack renderer v2", () => {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
     });
-    await backdateLastUpdated([ask.id], 20);
-    await processSlackRenderV2();
-    const card = await getSlackOutcomeMessage(ask.id);
+    const card = await postLegacyDeferralCard(ask.id);
 
     const schedule = await createScheduledTask({
       name: `${label}-resolve`,
@@ -4250,9 +4317,7 @@ describe("Slack outcome card from a task uiSpec", () => {
       addTags: ["deferred"],
       deferredAt: new Date().toISOString(),
     });
-    await backdateLastUpdated([ask.id], 20);
-    await processSlackRenderV2();
-    const card = await getSlackOutcomeMessage(ask.id);
+    const card = await postLegacyDeferralCard(ask.id);
 
     const schedule = await createScheduledTask({
       name: "deferred-ui-spec",

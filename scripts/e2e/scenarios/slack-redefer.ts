@@ -6,12 +6,12 @@ import {
   claim,
   createChildTask,
   enableSlackRenderV2Only,
-  expectChannelWakeTime,
+  expectNoChannelWakeTime,
   findSlackTask,
   finish,
   registerLead,
   waitForEyes,
-  waitForOutcome,
+  waitForOutcomeAbsence,
 } from "./slack-helpers";
 
 // Auto-discovered by registry.ts, before delegation is enabled globally.
@@ -47,15 +47,9 @@ export const slackRedefer: Scenario = {
         note: "Check the next staging result.",
       });
       expect(!deferred.isError, `Initial defer failed: ${JSON.stringify(deferred)}`);
-      const card = await waitForOutcome(ctx, message.ts, `Waiting on ${lead!.name}`);
-      await ctx.slack.waitForApiCall("chat.stopStream", {
-        timeoutMs: 30_000,
-        where: (call) => call.args.ts === card.ts,
-      });
-      expect(
-        cards().length === 1 && cards()[0]?.ts === card.ts,
-        "Expected one initial waiting card",
-      );
+      // A deferral posts no card.
+      await waitForOutcomeAbsence(ctx, message.ts, `Waiting on ${lead!.name}`);
+      expect(cards().length === 0, "A deferral must post no waiting card");
       const firstSchedule = ctx.db.get<{ nextRunAt: string }>(
         sql`SELECT "nextRunAt" FROM scheduled_tasks WHERE "parentTaskId" = ${taskId}`,
       );
@@ -88,18 +82,13 @@ export const slackRedefer: Scenario = {
       const nextSchedule = ctx.db.get<{ nextRunAt: string }>(
         sql`SELECT "nextRunAt" FROM scheduled_tasks WHERE "parentTaskId" = ${wakeId}`,
       );
-      // The stored schedules carry the later ceiling; the Slack card shows it below.
+      // The stored schedules carry the later ceiling; Slack shows neither.
       expect(
         firstSchedule &&
           nextSchedule &&
           Date.parse(nextSchedule.nextRunAt) > Date.parse(firstSchedule.nextRunAt),
         "Re-defer must store the later wake time",
       );
-      const updated = await ctx.slack.waitForApiCall("chat.update", {
-        timeoutMs: 30_000,
-        where: (call) => call.args.ts === card.ts && String(call.args.text ?? "").startsWith("⏳"),
-      });
-      expect(updated.ok === true, "Re-defer did not edit the original waiting card");
       const refused = await mcp.callTool("defer-task", {
         taskId: watcher,
         delayMs: 172_800_000,
@@ -117,15 +106,12 @@ export const slackRedefer: Scenario = {
         asRecord(watcherState.json).status !== "completed",
         "Refused watcher must remain unfinished",
       );
-      const duplicate = await pollUntil(
-        () =>
-          cards().length !== 1 ||
-          cards()[0]?.ts !== card.ts ||
-          JSON.stringify(thread()).includes("deferred again"),
+      const posted = await pollUntil(
+        () => cards().length > 0 || JSON.stringify(thread()).includes("deferred again"),
         10_000,
       );
-      expect(!duplicate, "Re-defer or refused watcher added a card or a redundant resume line");
-      expectChannelWakeTime(ctx, message.ts, "re-defer", nextSchedule!.nextRunAt);
+      expect(!posted, "Re-defer or refused watcher posted a card or a redundant resume line");
+      expectNoChannelWakeTime(ctx, message.ts, "re-defer", nextSchedule!.nextRunAt);
     } finally {
       try {
         // Remove deadlines/watchers before cancelling dependencies, so cleanup cannot wake them.

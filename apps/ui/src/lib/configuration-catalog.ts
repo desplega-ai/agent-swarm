@@ -1289,15 +1289,6 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}integrations/slack`,
       },
       {
-        key: "SLACK_DEFAULT_TIMEZONE",
-        label: "Default Slack deferral timezone",
-        description:
-          "IANA timezone for wake-up times on Slack deferral cards when the requester has no timezone.",
-        kind: "string",
-        defaultValue: "UTC",
-        docsUrl: `${DOCS}ui/configuration#slack-deferral-timezone`,
-      },
-      {
         key: "SLACK_RENDER_V2",
         label: "Slack thread renderer v2",
         description:
@@ -1336,7 +1327,7 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         key: "SLACK_RENDER_V2_QUIET_LEAD_THREADS",
         label: "Quiet Lead threads in Slack",
         description:
-          "Post only the Lead's replies in Slack threads: no waiting card when the Lead defers, and no card for a Lead follow-up that ends without a reply. The task tree still shows both. Requires Slack thread renderer v2.",
+          "Post only the Lead's replies in Slack threads: no card for a Lead follow-up that ends without a reply. The task tree still shows it. Requires Slack thread renderer v2.",
         kind: "boolean",
         defaultValue: "false",
         docsUrl: `${DOCS}ui/configuration#quiet-lead-threads-in-slack`,

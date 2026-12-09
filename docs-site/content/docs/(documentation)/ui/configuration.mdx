@@ -863,14 +863,6 @@ A saved `http` value uses the native signed HTTP receiver. The setup wizard conf
 Socket Mode and selects `socket` whenever you save its Slack tokens.
 See [Slack integration](/docs/integrations/slack) for the request URL and app manifest setup.
 
-### Slack deferral timezone
-
-Slack deferral cards show wake-up times in the requester's saved timezone. A Slack message
-fills an empty user timezone from the sender's Slack profile. If the requester has no
-timezone, **Default Slack deferral timezone** (`SLACK_DEFAULT_TIMEZONE`) supplies an IANA
-zone such as `America/New_York`. The default is UTC. Cards label fallback times with the
-zone abbreviation or UTC offset at the wake-up instant.
-
 ### Slack task-tree visibility
 
 **Show task tree in Slack threads** (`SLACK_RENDER_V2_TASK_TREE_ENABLED`) is On by default,
@@ -890,15 +882,12 @@ the deployment value, or On when unset.
 **Quiet Lead threads in Slack** (`SLACK_RENDER_V2_QUIET_LEAD_THREADS`) is Off by default.
 Turn it on when a Lead fans work out and answers with `slack-reply` once everything is done:
 
-- A Lead deferral (`defer-task`) posts no ⏳ waiting card. The task tree shows the wait,
-  and the request keeps its 👀 reaction until a wake-up answers.
 - A Lead follow-up that completes without `slack-reply` posts no card. Its output stays
   on the task. A failed or cancelled one still posts its card, and so does a resume,
   whose output may be the only answer to the request.
 
 The thread then shows the request, the task tree and the Lead's replies. A wake-up that
-finishes without replying still posts its result card. With the task tree off, nothing
-in the thread shows the wait. Requires `SLACK_RENDER_V2=true`; applies on the next render
+finishes without replying still posts its result card. Requires `SLACK_RENDER_V2=true`; applies on the next render
 tick through the normal global config reload.
 
 ### Slack reply footer

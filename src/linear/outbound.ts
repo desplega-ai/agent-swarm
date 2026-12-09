@@ -1,3 +1,4 @@
+import { getTaskById } from "../be/db";
 import { getTrackerSync, updateTrackerSync } from "../be/db-queries/tracker";
 import { ensureToken } from "../oauth/ensure-token";
 import { withUiSpecFallback } from "../ui-spec/fallback";
@@ -136,6 +137,10 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
   if (!sync) return;
 
   if (shouldSkipForLoopPrevention(sync)) return;
+  // A deferral posts nothing: its wake-up takes over this sync and posts the answer.
+  // shortcut: the AgentSession stays keyed to the deferring task, so the answer lands
+  // as an issue comment; carry the session to the wake-up if that shows up.
+  if ((await getTaskById(taskId))?.deferredAt) return;
 
   const sessionId = taskSessionMap.get(taskId);
   // The card text joins the prose before formatLinearOutcomeBody, so the body cap still holds.

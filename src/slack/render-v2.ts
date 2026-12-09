@@ -164,7 +164,7 @@ export function isSlackDelegationEnabled(): boolean {
   return isEnvFlagEnabled("SLACK_RENDER_V2_DELEGATION", false);
 }
 
-/** Lead threads post the Lead's replies, not its waiting cards or unreplied follow-up results. */
+/** Lead threads post the Lead's replies, not its unreplied follow-up results. */
 export function isSlackQuietLeadThreadsEnabled(): boolean {
   return isEnvFlagEnabled("SLACK_RENDER_V2_QUIET_LEAD_THREADS", false);
 }
@@ -1406,10 +1406,20 @@ async function cardOnlyRepeatsSlackReply(task: AgentTask): Promise<boolean> {
   return (await outcomeCaptionBlocks(task, content)).length === 0;
 }
 
-/** A Lead deferral that, with quiet Lead threads on, posts no ⏳ card. */
-async function isQuietLeadDeferral(task: AgentTask): Promise<boolean> {
-  if (!isSlackQuietLeadThreadsEnabled() || !isDeferredTask(task) || !task.agentId) return false;
-  return !!(await getAgentById(task.agentId))?.isLead;
+/**
+ * A deferral posts no card: its wake-up time is a ceiling, not an estimate,
+ * so a "resumes by" line reads as the work being slower than it is. The ask
+ * keeps 👀 and the tree shows ⏳ until a wake-up answers with its own card.
+ * A card already bound to a Slack message (posted before this rule) is left
+ * to the in-place rewrite.
+ */
+async function skipDeferralCard(
+  task: AgentTask,
+  card: SlackMessageRecord | null | undefined,
+): Promise<boolean> {
+  if (!isDeferredTask(task) || (card && !isPendingSlackMessage(card))) return false;
+  await settleOutcomeWithoutCard(task, "deferral: card not posted");
+  return true;
 }
 
 /**
@@ -1425,6 +1435,7 @@ function isChildCardCandidate(task: AgentTask, delegationActivatedAt: string): b
     !!task.slackChannelId &&
     !!task.slackThreadTs &&
     (task.status === "completed" || task.status === "failed") &&
+    !isDeferredTask(task) &&
     task.taskType !== "follow-up" &&
     task.taskType !== "reroute-decision" &&
     task.createdAt >= delegationActivatedAt
@@ -1480,10 +1491,13 @@ async function conclusionResultsLines(closure: AgentTask[]): Promise<string[]> {
       lines.push(`↳ ${iconPrefix(glyph)}${agentName} — [result](${card.permalink})`);
       continue;
     }
-    const raw = outcomeText(
-      member.status === "failed" ? member.failureReason : await slackTaskOutput(member),
-      "",
-    );
+    // A deferral's line keeps its ⏳ but not its wake-up time.
+    const raw = isDeferredTask(member)
+      ? ""
+      : outcomeText(
+          member.status === "failed" ? member.failureReason : await slackTaskOutput(member),
+          "",
+        );
     const digest =
       raw.length > CONCLUSION_DIGEST_LENGTH
         ? `${raw.slice(0, CONCLUSION_DIGEST_LENGTH).trimEnd()}…`
@@ -2975,11 +2989,7 @@ async function processSlackThread(
         await finalizeTerminalSlackReactions([task]);
         continue;
       }
-      if ((!card || isPendingSlackMessage(card)) && (await isQuietLeadDeferral(task))) {
-        // The tree shows the wait; the ask keeps 👀 until a wake-up answers.
-        await settleOutcomeWithoutCard(task, "quiet_lead_threads: deferral card not posted");
-        continue;
-      }
+      if (await skipDeferralCard(task, card)) continue;
       if (!(await checkOutcomeDeliveryGate(task, card, statusTick.budget))) continue;
       try {
         // shortcut: only a first attempt looks for the previous card, so a retried
@@ -3014,6 +3024,7 @@ async function processSlackThread(
     const closure = closuresByAskId.get(task.id) ?? buildAskClosure(task, tasks);
     const quietSince = Math.max(...[task, ...closure].map((m) => Date.parse(m.lastUpdatedAt)));
     if (!card && quietSince < Date.parse(outcomeWindow.closureActiveAfter)) continue;
+    if (await skipDeferralCard(task, card)) continue;
     // A conclusion is immutable, so wait until every eligible terminal
     // child has its card. The per-tick cap may leave overflow children
     // uncarded even though the closure itself is otherwise settled.
