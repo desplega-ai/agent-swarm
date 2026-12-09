@@ -4724,6 +4724,9 @@
           },
           "workflowRunId": {
             "type": "string"
+          },
+          "scheduleId": {
+            "type": "string"
           }
         },
         "required": [
@@ -6825,6 +6828,9 @@
           "parentStepAttempt": {
             "type": "integer",
             "minimum": 0
+          },
+          "scheduleId": {
+            "type": "string"
           }
         },
         "required": [
@@ -6883,6 +6889,9 @@
           "parentStepAttempt": {
             "type": "integer",
             "minimum": 0
+          },
+          "scheduleId": {
+            "type": "string"
           }
         },
         "required": [
@@ -60451,6 +60460,14 @@
           },
           {
             "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "scheduleId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": [
                 "workflow",
@@ -60559,6 +60576,9 @@
                             "type": "string"
                           },
                           "workflowRunId": {
+                            "type": "string"
+                          },
+                          "scheduleId": {
                             "type": "string"
                           }
                         },
@@ -80963,6 +80983,14 @@
           },
           {
             "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "scheduleId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "maximum": 500
@@ -82777,6 +82805,14 @@
             },
             "required": false,
             "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "scheduleId",
             "in": "query"
           },
           {

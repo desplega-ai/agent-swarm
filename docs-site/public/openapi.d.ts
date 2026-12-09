@@ -32972,6 +32972,7 @@ export interface paths {
                     /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
                     keyPrefix?: string;
                     q?: string;
+                    scheduleId?: string;
                     limit?: number;
                     fields?: "full" | "slim";
                 };
@@ -33810,6 +33811,7 @@ export interface paths {
             parameters: {
                 query?: {
                     status?: "running" | "waiting" | "completed" | "failed" | "skipped" | "cancelled";
+                    scheduleId?: string;
                     limit?: number;
                     offset?: number | null;
                 };
@@ -35782,6 +35784,7 @@ export interface components {
             sourceTaskId?: string;
             sourceStepId?: string;
             workflowRunId?: string;
+            scheduleId?: string;
         };
         ScriptRunJournalEntry: {
             /** Format: uuid */
@@ -36385,6 +36388,7 @@ export interface components {
             finishedAt?: string;
             parentStepId?: string;
             parentStepAttempt?: number;
+            scheduleId?: string;
         };
         WorkflowRun: {
             /** Format: uuid */
@@ -36404,6 +36408,7 @@ export interface components {
             finishedAt?: string;
             parentStepId?: string;
             parentStepAttempt?: number;
+            scheduleId?: string;
         };
         WorkflowRunStep: {
             /** Format: uuid */
@@ -39087,6 +39092,7 @@ export interface operations {
                 scriptName?: string;
                 objectScriptId?: string;
                 objectId?: string;
+                scheduleId?: string;
                 source?: "workflow" | "direct";
                 limit?: number;
                 offset?: number | null;
@@ -39125,6 +39131,7 @@ export interface operations {
                             requestedByUserId?: string;
                             sourceStepId?: string;
                             workflowRunId?: string;
+                            scheduleId?: string;
                         }[];
                         total: number;
                     };

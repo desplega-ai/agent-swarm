@@ -4034,6 +4034,8 @@ export const WorkflowRunSchema = z
      * child with the next attempt. Unset on a top-level run.
      */
     parentStepAttempt: z.number().int().min(0).optional(),
+    /** Set when this run was triggered by a schedule. */
+    scheduleId: z.string().optional(),
   })
   .openapi("WorkflowRun");
 
@@ -4105,6 +4107,8 @@ export const ScriptRunSchema = z
     sourceStepId: z.string().optional(),
     /** Set only on the row of a workflow swarm-script step: the run that step belongs to. */
     workflowRunId: z.string().optional(),
+    /** Set when this script run was triggered by a schedule. */
+    scheduleId: z.string().optional(),
   })
   .openapi("ScriptRun");
 export type ScriptRun = z.infer<typeof ScriptRunSchema>;
