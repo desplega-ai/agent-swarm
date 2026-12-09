@@ -3714,7 +3714,10 @@ function KanbanComponent({ props }: { props: KanbanComponentProps }) {
                   name={item.name}
                 >
                   <div
-                    className={cn("flex flex-col gap-1.5", props.onCardClick && "cursor-pointer")}
+                    className={cn(
+                      "flex min-w-0 flex-col gap-1.5 [overflow-wrap:anywhere]",
+                      props.onCardClick && "cursor-pointer",
+                    )}
                     onClick={
                       props.onCardClick
                         ? () => void runChain(props.onCardClick as ActionChain, item.row)
@@ -3733,15 +3736,19 @@ function KanbanComponent({ props }: { props: KanbanComponentProps }) {
                     )}
                     {cardFields.map((field) => (
                       <div
-                        className="flex items-center justify-between gap-2 text-xs"
+                        className="flex items-baseline justify-between gap-2 text-xs"
                         key={field.key}
                       >
-                        <span className="text-muted-foreground">{field.label ?? field.key}</span>
-                        <DetailFieldValue
-                          field={field}
-                          value={item.row[field.key]}
-                          data={item.row}
-                        />
+                        <span className="shrink-0 text-muted-foreground">
+                          {field.label ?? field.key}
+                        </span>
+                        <div className="min-w-0">
+                          <DetailFieldValue
+                            field={field}
+                            value={item.row[field.key]}
+                            data={item.row}
+                          />
+                        </div>
                       </div>
                     ))}
                   </div>
