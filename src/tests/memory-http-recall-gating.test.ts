@@ -309,6 +309,27 @@ function workerWrapper(event: "completed" | "failed", task = "", output = ""): s
   );
 }
 
+// Verbatim pre-2026-12 `task.worker.completed` body: follow-ups queued
+// before that deploy still carry this header/footer pair.
+const LEGACY_COMPLETED_WRAPPER = `Worker task completed \u2014 review needed.
+
+Agent: Worker
+Original task created by agent lead-1 (you)
+Task: "Fix memory recall"
+
+Output:
+Fixed the query
+Additional instructions from the task creator:
+Dispatch the reviewer.
+
+
+IMPORTANT: Do NOT re-delegate or re-answer the original request. The worker has already handled it. Your job is ONLY to:
+1. Review the output above
+2. Do not relay the worker's raw output to Slack; the engine owns the thread tree and outcome card
+3. Complete this follow-up task
+
+Use \`get-task-details\` with taskId "task-1" for full details.`;
+
 describe("pre-task recall query", () => {
   for (const event of ["completed", "failed"] as const) {
     test(`${event} wrapper retains only task and output`, () => {
@@ -316,6 +337,18 @@ describe("pre-task recall query", () => {
         "Fix memory recall\n\nFixed the query",
       );
       expect(buildRecallQuery(workerWrapper(event))).toBe("");
+      if (event === "completed") {
+        // The old wrapper beside the generated current one recalls the same content.
+        expect(buildRecallQuery(LEGACY_COMPLETED_WRAPPER)).toBe(
+          "Fix memory recall\n\nFixed the query",
+        );
+        // A header paired with the other version's footer is not a wrapper.
+        const mixed = workerWrapper(event, "Fix memory recall", "Fixed the query").replace(
+          "Worker task completed.",
+          "Worker task completed \u2014 review needed.",
+        );
+        expect(buildRecallQuery(mixed)).toBe(mixed.trim());
+      }
     });
   }
 

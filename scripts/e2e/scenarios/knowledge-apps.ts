@@ -188,6 +188,88 @@ export const knowledgeApps: Scenario = {
       response = await ctx.api("POST", "/api/apps", { body: { definition } });
       expectStatus(response, [400], "create an app without a name");
 
+      // ── Sidebar extra roots: `sidebarFooter` and `headerActions` render outside `root`,
+      // so no element may sit in two of the three subtrees, in either nesting order ──
+      const shellDefinition = (
+        page: Record<string, unknown>,
+        extra: Record<string, unknown> = {},
+        layout: "sidebar" | "plain" = "sidebar",
+      ) => ({
+        models: {},
+        ...(layout === "sidebar" ? { layout } : {}),
+        defaultPage: "home",
+        pages: {
+          home: {
+            title: "Home",
+            root: "body",
+            elements: {
+              body: { type: "Text", props: { content: "body" } },
+              foot: { type: "Text", props: { content: "footer" } },
+              act: { type: "Button", props: { label: "Go" } },
+              ...extra,
+            },
+            ...page,
+          },
+        },
+      });
+      const wrap = (children: string[]) => ({ wrap: { type: "Stack", props: {}, children } });
+      response = await ctx.api("POST", "/api/apps", {
+        agentId: owner,
+        body: {
+          name: `E2E shell ${ctx.nonce}`,
+          definition: shellDefinition({ sidebarFooter: "foot", headerActions: "act" }),
+        },
+      });
+      expectStatus(response, [201], "a sidebarFooter outside root's tree is accepted");
+      cleanupApps.push(asString(asRecord(asRecord(response.json).app).id, "shell app id"));
+      const shellRejects: Array<[string, Record<string, unknown>, RegExp]> = [
+        [
+          "footer wraps headerActions",
+          shellDefinition({ sidebarFooter: "wrap", headerActions: "act" }, wrap(["act", "foot"])),
+          /sidebarFooter: element "wrap" overlaps headerActions/,
+        ],
+        [
+          "headerActions wraps footer",
+          shellDefinition({ sidebarFooter: "foot", headerActions: "wrap" }, wrap(["act", "foot"])),
+          /headerActions: element "wrap" overlaps sidebarFooter/,
+        ],
+        [
+          "footer wraps root",
+          shellDefinition({ sidebarFooter: "wrap", headerActions: "act" }, wrap(["body", "foot"])),
+          /sidebarFooter: element "wrap" overlaps root/,
+        ],
+        [
+          "headerActions wraps root",
+          shellDefinition({ sidebarFooter: "foot", headerActions: "wrap" }, wrap(["body", "act"])),
+          /headerActions: element "wrap" overlaps root/,
+        ],
+        [
+          "footer is root",
+          shellDefinition({ sidebarFooter: "body", headerActions: "act" }),
+          /sidebarFooter: element "body" overlaps root/,
+        ],
+        [
+          "footer element missing",
+          shellDefinition({ sidebarFooter: "nope", headerActions: "act" }),
+          /sidebarFooter: element "nope" not found/,
+        ],
+        [
+          "footer outside the sidebar layout",
+          shellDefinition({ sidebarFooter: "foot", headerActions: "act" }, {}, "plain"),
+          /sidebarFooter: .*sidebar/,
+        ],
+      ];
+      for (const [label, shellDef, message] of shellRejects) {
+        response = await ctx.api("POST", "/api/apps", {
+          body: { name: "bad shell", definition: shellDef },
+        });
+        expectStatus(response, [400], `sidebar roots: ${label}`);
+        const text = asRecords(response.json, "issues")
+          .map((entry) => `${entry.path}: ${entry.message}`)
+          .join("\n");
+        expect(message.test(text), `sidebar roots: ${label} names the clash: ${text}`);
+      }
+
       // ── Read: list and get ──────────────────────────────────────────────────────────────────
       response = await ctx.api("GET", `/api/apps?q=${encodeURIComponent(`E2E app ${ctx.nonce}`)}`);
       expectStatus(response, [200], "list apps");

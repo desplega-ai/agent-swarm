@@ -204,6 +204,8 @@ export interface AssembledPage {
    * second root for the sidebar layout's sticky header. `null` when unset.
    */
   headerRoot: string | null;
+  /** The page's `sidebarFooter` element, a third root for the sidebar's bottom. `null` when unset. */
+  footerRoot: string | null;
   instances: AssembledInstance[];
   /**
    * Foreign query slots actually referenced by the expanded page:
@@ -949,9 +951,14 @@ export function assemblePageSpec(
     issues: [],
   };
 
-  const result = (spec: AssembledSpec | null, headerRoot: string | null = null): AssembledPage => ({
+  const result = (
+    spec: AssembledSpec | null,
+    headerRoot: string | null = null,
+    footerRoot: string | null = null,
+  ): AssembledPage => ({
     spec,
     headerRoot,
+    footerRoot,
     instances: state.instances,
     boundQueries: Object.fromEntries(
       [...state.boundQueries].map(([appId, names]) => [appId, [...names]]),
@@ -979,12 +986,15 @@ export function assemblePageSpec(
   };
   const root = emitNode(page.root, { elements: page.elements, scope, visiting: new Set() }, state);
   if (!root) return result(null);
-  const headerActions = (page as { headerActions?: unknown }).headerActions;
-  const headerRoot =
-    typeof headerActions === "string" && Object.hasOwn(page.elements, headerActions)
-      ? emitNode(headerActions, { elements: page.elements, scope, visiting: new Set() }, state)
+  // Extra roots the sidebar layout renders outside the page body.
+  const extraRoot = (key: unknown) =>
+    typeof key === "string" && Object.hasOwn(page.elements, key)
+      ? emitNode(key, { elements: page.elements, scope, visiting: new Set() }, state)
       : null;
-  return result({ root, elements: state.out }, headerRoot);
+  const extras = page as { headerActions?: unknown; sidebarFooter?: unknown };
+  const headerRoot = extraRoot(extras.headerActions);
+  const footerRoot = extraRoot(extras.sidebarFooter);
+  return result({ root, elements: state.out }, headerRoot, footerRoot);
 }
 
 /**

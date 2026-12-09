@@ -3,6 +3,9 @@
  * the worker (no DB imports).
  */
 
+const SCHEMELESS_AZURE_DEVOPS_URL =
+  /^(?:(?:ssh\.)?dev\.azure\.com|[\w.-]+\.visualstudio\.com)(\/|$)/i;
+
 /**
  * True when the URL's host is Azure Repos: `dev.azure.com`,
  * `ssh.dev.azure.com`, or a legacy `*.visualstudio.com` host. Only the host
@@ -16,8 +19,7 @@ export function isAzureDevOpsUrl(url: string): boolean {
   try {
     return isAzureDevOpsHost(new URL(trimmed).hostname);
   } catch {
-    // Scheme-less `dev.azure.com/org/project`
-    return /^(?:ssh\.)?dev\.azure\.com(\/|$)|^[\w.-]+\.visualstudio\.com(\/|$)/i.test(trimmed);
+    return SCHEMELESS_AZURE_DEVOPS_URL.test(trimmed);
   }
 }
 
@@ -43,12 +45,10 @@ export function canonicalAzureDevOpsRepoUrl(url: string): string {
   );
   if (ssh) return `https://dev.azure.com/${ssh[1]}/${ssh[2]}/_git/${ssh[3]}`;
 
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return trimmed;
-  }
+  const parsed = URL.parse(
+    SCHEMELESS_AZURE_DEVOPS_URL.test(trimmed) ? `https://${trimmed}` : trimmed,
+  );
+  if (!parsed) return trimmed;
   parsed.username = "";
   parsed.password = "";
   parsed.search = "";

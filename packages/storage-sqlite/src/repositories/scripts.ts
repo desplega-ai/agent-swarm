@@ -83,7 +83,7 @@ export class SqliteScriptsRepository extends BaseScriptsRepository {
     return this.db.query<ScriptRunListRow>(sql`
       SELECT id, "agentId", "scriptName", kind, status, pid, "startedAt", "finishedAt", error,
         last_heartbeat_at, "idempotencyKey", "requestedByUserId", "objectScriptId", "objectId",
-        "objectMethod", "sourceStepId", "workflowRunId"
+        "objectMethod", "sourceStepId", "workflowRunId", "scheduleId"
       FROM script_runs${this.scriptRunWhere(f)}
       ORDER BY "startedAt" DESC, rowid DESC
       LIMIT ${limit} OFFSET ${offset}`);

@@ -10,11 +10,14 @@ import { cn } from "@/lib/utils";
 export function ShowMore({
   children,
   maxHeight = "24rem",
+  fade = true,
   className,
 }: {
   children: ReactNode;
   /** The clamped height, as a CSS length. */
   maxHeight?: string;
+  /** Fade the clamped bottom. "md": from 768px only, for text clamped to whole lines on a phone, where a fade reads as a cut line. */
+  fade?: boolean | "md";
   className?: string;
 }) {
   const [box, setBox] = useState<HTMLDivElement | null>(null);
@@ -39,7 +42,12 @@ export function ShowMore({
         style={clamped ? { maxHeight } : undefined}
         className={cn(
           "w-full min-w-0 overflow-hidden",
-          clamped && overflows && "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]",
+          fade &&
+            clamped &&
+            overflows &&
+            (fade === "md"
+              ? "md:[mask-image:linear-gradient(to_bottom,black_70%,transparent)]"
+              : "[mask-image:linear-gradient(to_bottom,black_70%,transparent)]"),
         )}
       >
         <div>{children}</div>

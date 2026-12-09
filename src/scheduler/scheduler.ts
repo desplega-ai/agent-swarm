@@ -123,6 +123,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
     source: `// Scheduled run of '${script.name}' v${script.version} (global, contentHash ${script.contentHash}) by schedule '${schedule.name}'.\n// Full source: script_versions row for this version.\n`,
     args,
     startedAt: new Date().toISOString(),
+    scheduleId: schedule.id,
   };
 
   // An unedited `app-sync-run` only forwards to the app-sync tool, so call that
@@ -233,6 +234,7 @@ async function recordScheduleScriptRun(run: {
   source: string;
   args: unknown;
   startedAt: string;
+  scheduleId: string;
   status: "completed" | "failed";
   output?: unknown;
   error?: string;
@@ -249,6 +251,7 @@ async function recordScheduleScriptRun(run: {
       error: run.error === undefined ? undefined : scrubSecrets(run.error),
       startedAt: run.startedAt,
       finishedAt: new Date().toISOString(),
+      scheduleId: run.scheduleId,
     });
   } catch (err) {
     console.warn(
@@ -334,6 +337,7 @@ export async function dispatchScheduleTarget(
         triggerType: "schedule",
         triggeredByAgentId: await scheduledWorkflowPrincipal(schedule, workflow),
         requestedByUserId: schedule.createdBy,
+        scheduleId: schedule.id,
       });
       await throwIfWorkflowNeedsSetup(schedule.id, [runId]);
       console.log(

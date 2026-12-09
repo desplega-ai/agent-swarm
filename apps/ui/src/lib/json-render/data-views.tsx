@@ -197,55 +197,81 @@ export function TimelineView({
     );
   }
 
+  // Activity-log layout: a day header with its event count, then one row per
+  // event with the time in a fixed left column, a dot on a per-day rail, the
+  // title taking the full width and the status at the right edge.
   return (
-    <div className="flex flex-col gap-4" data-testid="json-render-timeline">
+    // A container: in a narrow pane (under 384px) the status pill moves under the
+    // title, so the title keeps the row's width.
+    <div className="@container flex flex-col gap-3" data-testid="json-render-timeline">
       {days.map((day) => (
         <section key={day.key} aria-label={day.label} data-testid="json-render-timeline-day">
-          <h4 className="mb-1.5 text-xs font-medium text-muted-foreground">{day.label}</h4>
-          <ol className="relative flex flex-col border-l border-border pl-0">
+          <h4 className="mb-1 flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <span className="text-foreground">{day.label}</span>
+            <span className="h-px flex-1 bg-border" aria-hidden />
+            <span className="tabular-nums">
+              {day.entries.length} {day.entries.length === 1 ? "event" : "events"}
+            </span>
+          </h4>
+          {/* The rail runs through the dot column (px-1 + w-16 + gap-2 + half of w-4 = 21 units). */}
+          <ol className="relative flex flex-col before:absolute before:top-3 before:bottom-3 before:left-21 before:w-px before:bg-border">
             {day.entries.map(({ row, index, ms }) => {
               const status = props.statusField ? text(row[props.statusField]) : "";
               const tone = (props.tones?.[status] ?? "neutral") as BadgeTone;
+              const description = props.descriptionField ? text(row[props.descriptionField]) : "";
               const body = (
                 <>
-                  <span
-                    aria-hidden
-                    className="absolute top-3 -left-[5px] flex items-center justify-center"
+                  <time
+                    dateTime={new Date(ms).toISOString()}
+                    className="w-16 shrink-0 pt-px text-xs whitespace-nowrap text-muted-foreground tabular-nums"
                   >
+                    {new Date(ms).toLocaleTimeString(undefined, {
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </time>
+                  <span aria-hidden className="relative flex w-4 shrink-0 justify-center pt-1.5">
                     {props.icon ? (
-                      <span className="-ml-1 flex size-4 items-center justify-center rounded-full bg-background">
+                      <span className="-mt-0.5 flex size-4 items-center justify-center rounded-full bg-background">
                         <CatalogIcon name={props.icon} size="sm" className="size-3" />
                       </span>
                     ) : (
                       <span
+                        title={status || undefined}
                         className={cn("size-2 rounded-full ring-2 ring-background", toneDot[tone])}
                       />
                     )}
                   </span>
-                  <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                        {text(row[props.titleField])}
-                      </span>
-                      {status ? renderStatus(status, props.tones) : null}
-                      <time
-                        dateTime={new Date(ms).toISOString()}
-                        className="shrink-0 text-xs text-muted-foreground tabular-nums"
-                      >
-                        {new Date(ms).toLocaleTimeString(undefined, {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </time>
-                    </span>
-                    {props.descriptionField && text(row[props.descriptionField]) ? (
-                      <span className="line-clamp-2 text-xs text-muted-foreground">
-                        {text(row[props.descriptionField])}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm">{text(row[props.titleField])}</span>
+                    {status || description ? (
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {/* Narrow pane: the pill moves under the title, still visible, so a
+                            custom icon or a missing tone never leaves events indistinguishable. */}
+                        {status ? (
+                          <span className="inline-flex shrink-0 @sm:hidden">
+                            {renderStatus(status, props.tones)}
+                          </span>
+                        ) : null}
+                        {description ? (
+                          <span
+                            className="truncate text-xs text-muted-foreground"
+                            title={description}
+                          >
+                            {description}
+                          </span>
+                        ) : null}
                       </span>
                     ) : null}
                   </span>
+                  {status ? (
+                    <span className="hidden shrink-0 self-start @sm:inline-flex">
+                      {renderStatus(status, props.tones)}
+                    </span>
+                  ) : null}
                 </>
               );
+              const rowClass = "flex w-full min-w-0 items-start gap-2 rounded-md px-1 py-1.5";
               return (
                 <li
                   key={`${day.key}-${index}`}
@@ -256,12 +282,15 @@ export function TimelineView({
                     <button
                       type="button"
                       onClick={() => onSelect(row, index)}
-                      className="flex w-full min-w-0 gap-2 rounded-md py-2 pr-2 pl-4 text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
+                      className={cn(
+                        rowClass,
+                        "text-left hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none",
+                      )}
                     >
                       {body}
                     </button>
                   ) : (
-                    <div className="flex min-w-0 gap-2 py-2 pr-2 pl-4">{body}</div>
+                    <div className={rowClass}>{body}</div>
                   )}
                 </li>
               );

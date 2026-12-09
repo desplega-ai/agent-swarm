@@ -27,7 +27,7 @@ describe("Bitbucket Cloud URL helpers", () => {
     }
   });
 
-  test("parses https remotes with and without user@ and .git", () => {
+  test("parses HTTPS and scheme-less remotes", () => {
     const expected = { workspace: "my-ws", repoSlug: "my-repo" };
     for (const url of [
       "https://bitbucket.org/my-ws/my-repo",
@@ -40,6 +40,8 @@ describe("Bitbucket Cloud URL helpers", () => {
     ]) {
       expect(parseBitbucketRepoUrl(url)).toEqual(expected);
     }
+    expect(bitbucketFullName("bitbucket.org/my-ws/my-repo")).toBe("my-ws/my-repo");
+    expect(bitbucketFullName("  Bitbucket.org/my-ws/my-repo.git/  ")).toBe("my-ws/my-repo");
   });
 
   test("parses ssh remotes", () => {
@@ -76,11 +78,13 @@ describe("Bitbucket Cloud URL helpers", () => {
 
   test("detectVcsProvider checks Bitbucket before the GitHub owner/repo fallback", () => {
     expect(detectVcsProvider("https://bitbucket.org/ws/repo")).toBe("bitbucket");
+    expect(detectVcsProvider("bitbucket.org/acme/widgets")).toBe("bitbucket");
     expect(detectVcsProvider("ws/repo")).toBe("github");
   });
 
   test("a bitbucket.org path segment on another host keeps that host's provider", () => {
     expect(detectVcsProvider("https://gitlab.com/bitbucket.org/repo.git")).toBe("gitlab");
     expect(parseBitbucketRepoUrl("https://gitlab.com/bitbucket.org/repo.git")).toBeNull();
+    expect(parseBitbucketRepoUrl("gitlab.com/bitbucket.org/repo.git")).toBeNull();
   });
 });

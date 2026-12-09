@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.17.4",
+    "version": "2.18.0",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -4755,6 +4755,9 @@
           },
           "workflowRunId": {
             "type": "string"
+          },
+          "scheduleId": {
+            "type": "string"
           }
         },
         "required": [
@@ -6856,6 +6859,9 @@
           "parentStepAttempt": {
             "type": "integer",
             "minimum": 0
+          },
+          "scheduleId": {
+            "type": "string"
           }
         },
         "required": [
@@ -6914,6 +6920,9 @@
           "parentStepAttempt": {
             "type": "integer",
             "minimum": 0
+          },
+          "scheduleId": {
+            "type": "string"
           }
         },
         "required": [
@@ -44455,7 +44464,7 @@
                               "$ref": "#/components/schemas/FollowUpConfig"
                             },
                             {
-                              "description": "Control the lead follow-up created when this task finishes."
+                              "description": "Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set; a clean completion only in a conversation, on a schedule, or with `onCompleted` set. Set `onCompleted` whenever a next step depends on the result."
                             }
                           ]
                         },
@@ -60488,6 +60497,14 @@
           },
           {
             "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "scheduleId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "string",
               "enum": [
                 "workflow",
@@ -60596,6 +60613,9 @@
                             "type": "string"
                           },
                           "workflowRunId": {
+                            "type": "string"
+                          },
+                          "scheduleId": {
                             "type": "string"
                           }
                         },
@@ -81000,6 +81020,14 @@
           },
           {
             "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "scheduleId",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": "integer",
               "minimum": 1,
               "maximum": 500
@@ -82814,6 +82842,14 @@
             },
             "required": false,
             "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "scheduleId",
             "in": "query"
           },
           {

@@ -184,7 +184,7 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `slackUserId` | string | No | Slack user ID of the original requester (auto-inherited if omitted) |
 | `overrideSlackContext` | boolean | No | Set with both channel and thread fields for an intentional audited cross-channel handoff. Without it, routes conflicting with the parent or Slack context key are rejected. |
 | `requestedByUserId` | uuid | No | ID of the human user who originally requested this task chain. Auto-inherited from the caller's current task so attribution flows through multi-hop delegation (lead → worker → child tasks). Only lead agents can name a user other than the requester of their current task. |
-| `followUpConfig` | object | No | Control the lead follow-up created when this task finishes. Use `disabled: true` to suppress it, or `onCompleted` / `onFailed` to inject outcome-specific instructions for long-running flows. |
+| `followUpConfig` | object | No | Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only in a conversation (Slack, email, chat, dashboard session), on a schedule, or when `onCompleted` is set, so set `onCompleted` whenever a next step depends on the result. `onFailed` adds failure instructions; `disabled: true` suppresses every follow-up. |
 | `outputSchema` | object | No | JSON Schema the assignee's final output must satisfy. `store-progress` rejects a completion that doesn't match. Supported keywords: `type`, `required`, `properties`, `enum`, `const`, `items`; every nested schema under `properties`/`items` must itself be a plain object, or `send-task` rejects it at ingress. |
 
 Slack metadata and `requestedByUserId` are auto-inherited from the creator's current task via the `X-Source-Task-Id` header. Slack channel/thread fields inherit as one route: explicit values that conflict with the parent or Slack context key are rejected unless both fields are provided with `overrideSlackContext: true` for an intentional audited handoff.
@@ -1633,6 +1633,17 @@ Create, update, delete, or list user profiles in the user registry. Lead-only. I
 | `avatar` | object or null | No | Custom avatar, one of: `{ type: "lucide", icon: "<kebab-case-name>", color?: "#RRGGBB" }`; `{ type: "url", url: "https://…" }` (https only, no credentials); `{ type: "agent-fs", path: "/users/<id>/avatar.png", orgId?, driveId? }` (both IDs or neither for the swarm drive). Pass `null` to reset to initials. |
 
 > **Migration note (2026-05)**: the old top-level identity fields (`slackUserId`, `linearUserId`, `githubUsername`, `gitlabUsername`) were removed. Pass identities through the `identities` array instead.
+
+### user-roles
+
+Read-only view of user roles (RBAC). Lead-only. `catalog` lists every role with its sections, areas and holders, plus the default role for new people. `user` shows one person's grants. `explain` says which roles hold a permission verb and why a user lacks it.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `catalog \| user \| explain` | Yes | List roles, inspect a user, or explain a verb |
+| `userId` | string | No | User ID for `user` or `explain` (or pass `email`) |
+| `email` | string | No | User email for `user` or `explain` |
+| `verb` | string | No | Permission verb for `explain` |
 
 ## Repository Tools
 

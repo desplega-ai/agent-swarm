@@ -1,5 +1,5 @@
 import type { DbParam } from "../client";
-import { jsonText, likeAsciiCi, nowText } from "../dialect";
+import { jsonText, likeAsciiCi, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
 import { EMPTY, SqlQuery, sql, sqlJoin, sqlList, sqlWhere } from "../sql";
 
@@ -647,7 +647,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     }
     if (filter.source) conditions.push(sql`${p}source = ${filter.source}`);
     if (!filter.includeExpired) {
-      conditions.push(sql`(${p}"expiresAt" IS NULL OR ${p}"expiresAt" > ${nowText})`);
+      conditions.push(sql`(${p}"expiresAt" IS NULL OR ${p}"expiresAt" > ${nowIso})`);
     }
     return conditions;
   }
@@ -778,7 +778,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
 
   async listExpiredIds(): Promise<string[]> {
     const rows = await this.db.query<{ id: string }>(
-      sql`SELECT id FROM agent_memory WHERE "expiresAt" IS NOT NULL AND "expiresAt" <= ${nowText} ORDER BY id`,
+      sql`SELECT id FROM agent_memory WHERE "expiresAt" IS NOT NULL AND "expiresAt" <= ${nowIso} ORDER BY id`,
     );
     return rows.map((row) => row.id);
   }
@@ -787,7 +787,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     if (ids.length === 0) return [];
     const rows = await this.db.query<{ id: string }>(sql`
       SELECT id FROM agent_memory WHERE id IN (${sqlList(ids)})
-       AND "expiresAt" IS NOT NULL AND "expiresAt" <= ${nowText}`);
+       AND "expiresAt" IS NOT NULL AND "expiresAt" <= ${nowIso}`);
     return rows.map((row) => row.id);
   }
 
@@ -835,7 +835,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
       sql`SELECT COUNT(*) as count FROM agent_memory WHERE "agentId" = ${agentId} AND embedding IS NOT NULL`,
     );
     const expired = await this.db.get<{ count: number }>(
-      sql`SELECT COUNT(*) as count FROM agent_memory WHERE "agentId" = ${agentId} AND "expiresAt" IS NOT NULL AND "expiresAt" <= ${nowText}`,
+      sql`SELECT COUNT(*) as count FROM agent_memory WHERE "agentId" = ${agentId} AND "expiresAt" IS NOT NULL AND "expiresAt" <= ${nowIso}`,
     );
     return {
       total: total?.count ?? 0,
@@ -1244,7 +1244,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
         LEFT JOIN agent_memory m
           ON ml."targetKind" = 'memory'
          AND m.id = ml."targetId"
-         AND (m."expiresAt" IS NULL OR m."expiresAt" > ${nowText})
+         AND (m."expiresAt" IS NULL OR m."expiresAt" > ${nowIso})
        WHERE ml.from_memory_id = ${memoryId}
        ORDER BY ml."createdAt" ASC, ml.id ASC`);
   }
@@ -1256,7 +1256,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     const conditions = [
       sql`ml."targetKind" = 'memory'`,
       sql`ml."targetId" = ${memoryId}`,
-      sql`(m."expiresAt" IS NULL OR m."expiresAt" > ${nowText})`,
+      sql`(m."expiresAt" IS NULL OR m."expiresAt" > ${nowIso})`,
     ];
     if (!visibility.isLead) {
       conditions.push(sql`(m."agentId" = ${visibility.viewerAgentId} OR m.scope = 'swarm')`);
@@ -1278,7 +1278,7 @@ export abstract class BaseMemoryRepository implements MemoryRepository {
     const conditions = [
       sql`ml.from_memory_id IN (${sqlList(parentIds)})`,
       sql`ml."targetKind" = 'memory'`,
-      sql`(m."expiresAt" IS NULL OR m."expiresAt" > ${nowText})`,
+      sql`(m."expiresAt" IS NULL OR m."expiresAt" > ${nowIso})`,
     ];
     this.scopeConditions(conditions, filter.agentId, filter.scope, filter.isLead, "m");
     if (filter.source) conditions.push(sql`m.source = ${filter.source}`);

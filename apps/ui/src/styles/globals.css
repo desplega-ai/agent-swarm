@@ -1095,3 +1095,30 @@ button[data-slot="sidebar-rail"] {
 .dark [data-streamdown="code-block"] code span {
   color: var(--shiki-dark, var(--sdm-c, inherit));
 }
+
+/*
+ * App canvas density (desktop). Swarm apps are working tools, so from 768px up
+ * the canvas runs a step tighter than the dashboard, not two: 13.5px body, a
+ * 0.225rem spacing unit (every p-/gap-/h-/size- utility shrinks by a tenth)
+ * and 38px table rows. Tailwind v4 utilities read these variables, so
+ * re-declaring them here re-scales every catalog component at once. Phones
+ * keep the dashboard scale: touch targets stay full size.
+ */
+@media (min-width: 48rem) {
+  .app-density {
+    --spacing: 0.225rem;
+    --text-xs: 0.71875rem;
+    --text-sm: 0.84375rem;
+    --text-base: 0.90625rem;
+    --text-lg: 1.0625rem;
+    --text-xl: 1.1875rem;
+    --text-2xl: 1.375rem;
+    --text-data: 0.78125rem;
+    font-size: var(--text-sm);
+  }
+  .app-density .ag-theme-quartz {
+    --ag-font-size: 13px;
+    --ag-header-height: 36px;
+    --ag-cell-horizontal-padding: 12px;
+  }
+}

@@ -284,12 +284,22 @@ AbortTerminal(w, t) ==
 \* Since #2970 a provider-fallback resume carries the parent's generation
 \* (createResumeFollowUp, reason provider_fallback) and a drain resume takes
 \* the next one, so the resume's gen is either, per enabled source.
+\* Since #4018 a model-group task whose members on the caller's harness are
+\* used up may hop to a member on another harness (crossHarnessMember, only
+\* when the worker reports no unsaved git change since the work began on it):
+\* that resume is not pinned but created unassigned for the pool, with the
+\* parent's generation and no pin tag. Any worker may then claim it here; the
+\* harness match that keeps the caller away is abstracted, like affinity.
 \* A workflow-step task takes the route's other branch: failTask with reason
 \* superseded_workflow_task and no resume (drain only; a provider fallback
 \* changes nothing for a step). The engine's actions below take it from there.
-HandoffGens(t) ==
-    (IF DRAIN_HANDOFF THEN {gen[t] + 1} ELSE {})
-        \cup (IF PROVIDER_FALLBACK THEN {gen[t]} ELSE {})
+\* Resume rows per enabled source: generation g, owner o (None: the pool), pin tag p.
+HandoffResumes(t, w) ==
+    (IF DRAIN_HANDOFF THEN {[g |-> gen[t] + 1, o |-> w, p |-> TRUE]} ELSE {})
+        \cup (IF PROVIDER_FALLBACK
+                 THEN {[g |-> gen[t], o |-> w, p |-> TRUE],
+                       [g |-> gen[t], o |-> None, p |-> FALSE]}
+                 ELSE {})
 
 DrainHandoff(w, t) ==
     /\ (DRAIN_HANDOFF \/ PROVIDER_FALLBACK) /\ apiUp /\ alive[w] /\ t \in running[w]
@@ -299,12 +309,13 @@ DrainHandoff(w, t) ==
               /\ st'  = [st  EXCEPT ![t] = "failed"]
               /\ cut' = [cut EXCEPT ![t] = "cut"]
               /\ UNCHANGED <<own, par, gen, pin>>
-         ELSE /\ \E s \in Free, g \in HandoffGens(t) :
-                   /\ st'  = [st  EXCEPT ![t] = "superseded", ![s] = "pending"]
-                   /\ own' = [own EXCEPT ![s] = w]
+         ELSE /\ \E s \in Free, r \in HandoffResumes(t, w) :
+                   /\ st'  = [st  EXCEPT ![t] = "superseded",
+                                          ![s] = IF r.o # None THEN "pending" ELSE "unassigned"]
+                   /\ own' = [own EXCEPT ![s] = r.o]
                    /\ par' = [par EXCEPT ![s] = t]
-                   /\ gen' = [gen EXCEPT ![s] = g]
-                   /\ pin' = [pin EXCEPT ![s] = TRUE]
+                   /\ gen' = [gen EXCEPT ![s] = r.g]
+                   /\ pin' = [pin EXCEPT ![s] = r.p]
               /\ UNCHANGED cut
     /\ UNCHANGED <<offTo, ver, stale, sess, touched, running, alive, cl, acc, hb, rb,
                    apiUp, wc, ac, liveKill, badAcc, bt, ro>>
