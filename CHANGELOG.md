@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-12-09
+
+### Added
+- MCP: a lead-only, read-only `user-roles` tool (`catalog`, `user`, `explain`) and a roles skill for the lead (#4049).
+- RBAC: new people default to the requester role on fresh installs (#4039).
+- Models: a model group task hops to another harness on a provider error when no unsaved work stays behind (#4018).
+- Dashboard: pick a model group or profile on schedules and workflow agent-task nodes (#4017).
+- Dashboard: compact workflow detail header with a collapsible inspector (#4041); chrome, table, number formatting and settings header polish (#4044); unified Drive comments modal (#4043); Claude transport merged into the Harness dropdown on the agent profile (#4042).
+- Extensions: GitHub check runs are forwarded on `post.vcs.event` (#4037).
+- Scripts: `pr-review-prep` gathers a PR review's inputs in one call; dreaming itemizes rejected procmem clusters (#4034).
+- Skills: content taste rules for pages and apps, plus three taste-gate checks (#4052).
+- Examples: threads, authors, resolve and agent replies in the video review tool (#4046).
+- Providers: typed `Result` with `withRetry`/`withTimeout` at the harness adapter boundary (#4015).
+
+### Changed
+- Worker image: opencode, acp-sdk, anthropic-sdk, amp, grok, qwen, goose, kiro and agy bumped (#4024, #4035).
+- Dependencies: 33 minor and patch updates (#4051); `actions/setup-node` bumped (#4050).
+- E2E: opt-in fast polling for disposable stacks (#4013).
+- Docs: heartbeat spec synced with the test cuts (#4026); `user-roles` added to the MCP tools reference.
+
+### Fixed
+- RBAC: user role grants are evaluated inside `can()` (#4036).
+- Tasks: a cross-harness group hop can land on a worker of any role (#4038).
+- Schedules: enabled recurring schedules keep their next run (#4023).
+- `pr-review-prep`: a COMMENTED review counts as a verdict only with a verdict marker (#4040).
+- Link previews: quoted `>` in `<meta>`, common HTML entities and non-UTF-8 pages are read correctly (#4019).
+- agent-fs: a non-ASCII version message is percent-encoded (#4027).
+- GitLab: bot mentions match exactly (#4006).
+- Scripts runtime: GraphQL errors throw when `data` is null (#3980).
+- Dashboard: the session composer target stays within the session parent chain (#4029).
+- CI: shard timings and JUnit uploads no longer fail the gate (#4048).
+
 ## [2.17.4] - 2026-12-08
 
 ### Added
