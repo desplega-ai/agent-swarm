@@ -1,5 +1,5 @@
 // Health checks for the full-stack instance. Node 22+, no dependencies.
-// Env: API_KEY (required), AGENT_ENV_PUBLIC_DOMAIN + INSTANCE, or SWARM_API_URL + SWARM_FS_URL.
+// Env: API_KEY (required), AGENT_ENV_PUBLIC_DOMAIN + INSTANCE, or SWARM_API_URL.
 // Exits non-zero on the first failed check. Never prints secret values.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -10,12 +10,15 @@ assert.ok(apiKey, 'Set API_KEY (the swarm API key you stored with agent-env env 
 const instance = process.env.INSTANCE ?? 'swarm-full';
 const domain = process.env.AGENT_ENV_PUBLIC_DOMAIN;
 const api = process.env.SWARM_API_URL ?? (domain && `https://${instance}.${domain}`);
-const fs = process.env.SWARM_FS_URL ?? (domain && `https://${instance}--fs.${domain}`);
-assert.ok(api && fs, 'Set AGENT_ENV_PUBLIC_DOMAIN, or SWARM_API_URL and SWARM_FS_URL.');
+assert.ok(api, 'Set AGENT_ENV_PUBLIC_DOMAIN, or SWARM_API_URL.');
+// agent-fs is not published: it is reached only through the API's guarded /agentfs proxy.
+const fs = `${api.replace(/\/+$/, '')}/agentfs`;
 const taskTimeoutMs = Number(process.env.TASK_TIMEOUT_SECONDS ?? 600) * 1000;
 
+// String join, not new URL(path, base): a root-absolute path would drop the base's /agentfs prefix.
+const url = (base, path) => `${base.replace(/\/+$/, '')}${path}`;
 async function call(base, path, { method = 'GET', key = apiKey, body } = {}) {
-  const res = await fetch(new URL(path, base), {
+  const res = await fetch(url(base, path), {
     method, signal: AbortSignal.timeout(20000),
     headers: { authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
@@ -40,13 +43,13 @@ for (const id of WORKERS) {
   pass(`worker ${agent.name ?? id} registered, status ${agent.status}`);
 }
 
-// 3. The API provisioned its agent-fs org and shared drive, and agent-fs answers publicly.
+// 3. The API provisioned its agent-fs org and shared drive, and agent-fs answers through the API proxy.
 const config = async key => (await call(api, `/api/config/resolved?key=${key}&includeSecrets=true`)).configs.find(row => row.key === key)?.value;
 const orgId = await config('AGENT_FS_DEFAULT_ORG_ID');
 const driveId = await config('AGENT_FS_DEFAULT_DRIVE_ID');
 const fsKey = (await call(api, '/api/config?includeSecrets=true')).configs.find(row => row.key === 'AGENT_FS_API_KEY' && row.scopeId === WORKERS[1])?.value;
 assert.ok(orgId && driveId && fsKey, 'the API has not provisioned agent-fs (org, drive, or key missing)');
-assert.equal((await fetch(new URL('/health', fs), { headers: { authorization: `Bearer ${fsKey}` }, signal: AbortSignal.timeout(20000) })).status, 200);
+assert.equal((await fetch(url(fs, '/health'), { headers: { authorization: `Bearer ${fsKey}` }, signal: AbortSignal.timeout(20000) })).status, 200);
 pass(`agent-fs health at ${fs}, swarm org and shared drive provisioned`);
 
 // 4. One trivial task per worker. Worker 2 writes through agent-fs; the check reads it back.
@@ -64,7 +67,7 @@ for (const [index, agentId] of WORKERS.entries()) {
   tasks.push({ id: task.id ?? task.task?.id, agentId });
 }
 const deadline = Date.now() + taskTimeoutMs;
-for (const { id, agentId } of tasks) {
+for (const [index, { id, agentId }] of tasks.entries()) {
   let task;
   while (Date.now() < deadline) {
     task = await call(api, `/api/tasks/${id}`);
@@ -72,6 +75,11 @@ for (const { id, agentId } of tasks) {
     await sleep(5000);
   }
   assert.equal(task?.status, 'completed', `task ${id} on worker ${agentId} ended as ${task?.status ?? 'timeout'}: ${task?.failureReason ?? ''}`);
+  // Worker 1 must give the exact reply; worker 2's write is checked in step 5.
+  if (index === 0) {
+    const output = String(task.output ?? '').trim();
+    assert.equal(output, 'full-stack-ok', `task ${id} on worker ${agentId} replied ${JSON.stringify(output.slice(0, 200))}, expected full-stack-ok`);
+  }
   pass(`task ${id} completed by worker ${agentId}`);
 }
 

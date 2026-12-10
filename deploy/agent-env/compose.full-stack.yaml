@@ -7,7 +7,12 @@
 #
 # Service names decide the public hostnames: agent-env makes the first published
 # service in Compose's alphabetical order the bare <name>.<domain> host, so
-# `api` < `fs` < `ui` gives api=<name>, fs=<name>--fs, ui=<name>--ui.
+# `api` < `ui` gives api=<name>, ui=<name>--ui.
+#
+# agent-fs publishes no port and has no route. Browsers and check.mjs reach it
+# only through the API's /agentfs proxy, which requires a swarm credential for
+# POST /auth/register (agent-fs itself accepts it unauthenticated).
+# Published ports bind to loopback; agent-env routes them.
 
 x-worker: &worker
   image: agent-swarm-worker:full-stack
@@ -60,6 +65,7 @@ services:
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
 
   # agent-fs runs the published image the swarm compose files pin (amd64 only).
+  # Internal only: no `ports`, no agent-env route (see the header).
   fs:
     image: ghcr.io/desplega-ai/agent-fs:0.18.48
     platform: linux/amd64
@@ -70,7 +76,7 @@ services:
       AGENT_FS_HOME: /data
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "7433"
-      AGENT_FS_PUBLIC_URL: ${AGENT_ENV_PUBLIC_URL_FS:-}
+      AGENT_FS_PUBLIC_URL: ${AGENT_ENV_PUBLIC_URL_API:-http://localhost:4313}/agentfs
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: agentfs
       S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
@@ -79,7 +85,6 @@ services:
       S3_PROVIDER: minio
       EMBEDDING_PROVIDER: local
       ANONYMIZED_TELEMETRY: "false"
-    ports: ["7433"]
     volumes: ["fs-data:/data"]
     healthcheck:
       # The image has node but no curl/wget. First boot downloads the embedding model.
@@ -103,15 +108,18 @@ services:
       MCP_BASE_URL: http://api:3013
       PUBLIC_MCP_BASE_URL: ${AGENT_ENV_PUBLIC_URL_API:-}
       APP_URL: ${AGENT_ENV_PUBLIC_URL_UI:-http://localhost:4574}
-      CORS_ALLOWED_ORIGINS: ${AGENT_ENV_PUBLIC_URL_UI:-http://localhost:4574}
+      # Bare localhost (after `agent-env use`) always, plus the public dashboard with --public.
+      CORS_ALLOWED_ORIGINS: http://localhost:4574${AGENT_ENV_PUBLIC_URL_UI:+,${AGENT_ENV_PUBLIC_URL_UI}}
       # The API registers itself with agent-fs on boot, creates the shared org and
       # drive, and hands each worker its own agent-fs key.
       AGENT_FS_API_URL: http://fs:7433
-      AGENT_FS_PUBLIC_URL: ${AGENT_ENV_PUBLIC_URL_FS:-http://localhost:4743}
+      # Browsers reach agent-fs only through this proxy (credential + email check on register).
+      AGENT_FS_PROXY: "true"
+      AGENT_FS_PUBLIC_URL: ${AGENT_ENV_PUBLIC_URL_API:-http://localhost:4313}/agentfs
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN}
       SLACK_DISABLE: "true"
       GITHUB_DISABLE: "true"
-    ports: ["3013"]
+    ports: ["127.0.0.1::3013"]
     volumes: ["api-data:/app/data"]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3013/health || exit 1"]
@@ -126,7 +134,7 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    ports: ["8080"]
+    ports: ["127.0.0.1::8080"]
     restart: unless-stopped
 
   worker-1:

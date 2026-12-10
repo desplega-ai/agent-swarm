@@ -7,9 +7,11 @@ One [agent-env](https://www.npmjs.com/package/@desplega.ai/agent-env) Compose in
 
 The API registers itself with agent-fs on boot. It creates the shared org and drive and gives each worker its own agent-fs key. No agent-fs wiring is manual.
 
+agent-fs is internal: it publishes no port and has no route. Browsers and `check.mjs` reach it at `<API URL>/agentfs`, the API's agent-fs proxy (`AGENT_FS_PROXY=true`). That proxy forwards only agent-fs `af_` keys, and `POST /agentfs/auth/register` needs a swarm API key or user token, accepts a user token only for the user's own email, and allows 5 registrations per minute per IP.
+
 | File | Purpose |
 | --- | --- |
-| `agent-env.json` | Compose provider, 3 HTTP routes, 1200 s startup timeout, no dotenv autoload |
+| `agent-env.json` | Compose provider, 2 HTTP routes (API, dashboard), 1200 s startup timeout, no dotenv autoload |
 | `compose.full-stack.yaml` | 7 services: `minio`, `minio-init`, `fs`, `api`, `ui`, `worker-1`, `worker-2` |
 | `check.mjs` | End-to-end health checks (Node 22, no dependencies) |
 
@@ -63,41 +65,43 @@ The first `up` builds 3 images (API, dashboard, worker-slim). Builds do not coun
 
 ## Routes and public hostnames
 
-| Service | Public URL (`--public <domain>`) | Local route |
+| Service | Public URL (`--public <domain>`) | Local URL (after `agent-env use swarm-full`) |
 | --- | --- | --- |
-| API | `https://swarm-full.<domain>` | `swarm-full.localhost:4313` |
-| Dashboard | `https://swarm-full--ui.<domain>` | `swarm-full.localhost:4574` |
-| agent-fs | `https://swarm-full--fs.<domain>` | `swarm-full.localhost:4743` |
+| API | `https://swarm-full.<domain>` | `http://localhost:4313` |
+| Dashboard | `https://swarm-full--ui.<domain>` | `http://localhost:4574` |
+| agent-fs (via the API proxy) | `https://swarm-full.<domain>/agentfs` | `http://localhost:4313/agentfs` |
 
-agent-env gives the bare `<name>.<domain>` host to the first published service in Compose's alphabetical order, so the service names `api` < `fs` < `ui` matter. The compose file feeds these URLs into `PUBLIC_MCP_BASE_URL`, `APP_URL`, `CORS_ALLOWED_ORIGINS` and `AGENT_FS_PUBLIC_URL`.
+Locally, run `agent-env use swarm-full` and use the bare `localhost` URLs. The API allows only `http://localhost:4574` (plus the public dashboard URL with `--public`) as a CORS origin, so a dashboard opened on the named `swarm-full.localhost:4574` route cannot log in.
+
+agent-env gives the bare `<name>.<domain>` host to the first published service in Compose's alphabetical order, so the service names `api` < `ui` matter. The compose file feeds these URLs into `PUBLIC_MCP_BASE_URL`, `APP_URL`, `CORS_ALLOWED_ORIGINS` and `AGENT_FS_PUBLIC_URL`. Published ports bind to `127.0.0.1`.
 
 ### Preview basic auth
 
-With `--public`, all three routes sit behind the box Caddy's preview basic auth. The default snippet lets requests with `Authorization: Bearer ...` through, so the API, agent-fs and `check.mjs` work with their own keys.
+With `--public`, both routes sit behind the box Caddy's preview basic auth. The default snippet lets requests with `Authorization: Bearer ...` through, so the API, the agent-fs proxy and `check.mjs` work with their own keys.
 
 `agent-env up --public` re-adds basic auth to the route on every restart, including `agent-env up swarm-full` after a `down`. Removing it by hand from the Caddy route file does not stick. To run without it, set `"public": { "domain": "<domain>", "auth": false }` in `agent-env.json`; that turns it off for the whole instance.
 
-Caveat: the Bearer exemption is not validated by Caddy, and agent-fs `POST /auth/register` needs no auth. Anyone who sends a dummy Bearer header can create an agent-fs account on the `--fs` route (their own empty org, no access to the swarm org).
+The Bearer exemption is not validated by Caddy, so the API and agent-fs still check every key themselves. agent-fs `POST /auth/register` is reachable only through the API proxy, which rejects it without a swarm credential.
 
 ## Health checks
 
 ```sh
 cd ~/swarm-full
-agent-env list                                   # 3 routes, public hosts, state
+agent-env list                                   # 2 routes, public hosts, state
 AGENT_ENV_PUBLIC_DOMAIN=<domain> INSTANCE=swarm-full \
   node --env-file="$HOME/.config/swarm-full/secrets.env" deploy/agent-env/check.mjs
-# Local only: set SWARM_API_URL and SWARM_FS_URL instead of AGENT_ENV_PUBLIC_DOMAIN.
+# Local only: agent-env use swarm-full, then set SWARM_API_URL=http://localhost:4313 instead of AGENT_ENV_PUBLIC_DOMAIN.
 ```
 
 `check.mjs` prints one `PASS` line per check and exits non-zero on the first failure:
 
 1. API health: `GET /health` returns `status: ok`.
 2. 2 workers registered: `GET /api/agents` lists both worker IDs from the compose file, not `offline`.
-3. agent-fs wired: the swarm config holds `AGENT_FS_DEFAULT_ORG_ID`, `AGENT_FS_DEFAULT_DRIVE_ID` and worker 2's agent-scoped `AGENT_FS_API_KEY`, and agent-fs `/health` returns 200.
-4. Dummy task completes: one pinned task per worker. Worker 1 replies `full-stack-ok`. Worker 2 writes a random nonce to `/full-stack-check/<nonce>.txt` on the swarm's shared agent-fs drive. Default wait is 600 s (`TASK_TIMEOUT_SECONDS`).
-5. agent-fs read/write: the check reads that file back through the agent-fs route and compares the nonce.
+3. agent-fs wired: the swarm config holds `AGENT_FS_DEFAULT_ORG_ID`, `AGENT_FS_DEFAULT_DRIVE_ID` and worker 2's agent-scoped `AGENT_FS_API_KEY`, and agent-fs `/health` returns 200 through `<API URL>/agentfs`.
+4. Dummy task completes: one pinned task per worker. Worker 1's trimmed reply must be exactly `full-stack-ok`. Worker 2 writes a random nonce to `/full-stack-check/<nonce>.txt` on the swarm's shared agent-fs drive. Default wait is 600 s (`TASK_TIMEOUT_SECONDS`).
+5. agent-fs read/write: the check reads that file back through the API's `/agentfs` proxy and compares the nonce.
 
-Dashboard: open the dashboard URL, pass the preview password if any, then connect with the API URL and `API_KEY`.
+Dashboard: open the dashboard URL (locally `http://localhost:4574` after `agent-env use swarm-full`), pass the preview password if any, then connect with the API URL from the same column and `API_KEY`.
 
 Logs: `agent-env logs swarm-full --service api` (or `worker-1`, `fs`, ...).
 
@@ -127,6 +131,7 @@ Plan for 8 GB RAM / 4 vCPU free.
 ## Limits
 
 - One service block per worker: agent-env 0.7.0 rejects `scale` / `deploy.replicas`. Copy `worker-2` with a new `AGENT_ID` and volume to add one.
+- agent-fs has no public route of its own; use `<API URL>/agentfs` (CLI `AGENT_FS_API_URL`) from outside the stack.
 - agent-fs signed file previews point at MinIO (`S3_PUBLIC_ENDPOINT` unset), which is not published, so in-browser previews of agent-fs files do not load.
 - agent-fs runs the published image, not source.
 
