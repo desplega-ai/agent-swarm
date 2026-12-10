@@ -725,16 +725,31 @@ const LEAD_OWNS_DOWNSTREAM_IN_BRIEF = /\blead owns every downstream step/i;
  * "awaiting Eze's approval", "for Taras Yarema to approve", "needs human
  * approval", "pending approval". A review or decision needs a named or human
  * waiter, so "awaiting review" on a PR and a reviewer's APPROVE verdict still
- * skip. Names may be up to three words and carry any Unicode letter.
+ * skip. Names may be up to three words and carry any Unicode letter. A name
+ * word is never a preposition, a time word or "review", so "awaiting review of
+ * yesterday's decision" is a PR status, not a person.
  */
-const PERSON_NAME = String.raw`(?!(?:no|not)\s)[\p{L}\p{M}-]+(?:\s+[\p{L}\p{M}-]+){0,2}`;
+const NAME_STOP_WORDS =
+  "no|not|of|from|on|for|by|with|about|in|to|at|review|reviews|approval|decision|sign-?off|today|yesterday|tomorrow|tonight";
+const NAME_WORD = String.raw`(?!(?:${NAME_STOP_WORDS})(?![\p{L}\p{M}-]))[\p{L}\p{M}-]+`;
+const PERSON_NAME = String.raw`${NAME_WORD}(?:\s+${NAME_WORD}){0,2}`;
 const HUMAN_APPROVAL_IN_OUTPUT = new RegExp(
-  String.raw`\b(?:await(?:s|ing)?|wait(?:s|ing)? (?:on|for)|pending|needs?)\s+(?:(?:human|manual|your|${PERSON_NAME}['’]s?)\s+(?:approval|sign-?off|review|decision)|approval|sign-?off)\b|\bfor ${PERSON_NAME} to (?:approve|sign off|decide)\b`,
+  String.raw`\b(?:await(?:s|ing)?|wait(?:s|ing)? (?:on|for)|pending|needs?)\s+(?:(?:human|manual|your|${PERSON_NAME}['’]s?)\s+(?:approval|sign-?off|review|decision)|approval|sign-?off)\b|\b(?:(?:await(?:s|ing)?|wait(?:s|ing)?|ready)\s+)?for ${PERSON_NAME} to (?:approve|sign off|decide)\b`,
   "giu",
 );
-/** "No pending approval", "no longer needs", "does not need", "No fork workflows await". */
-const NEGATION_BEFORE_APPROVAL =
-  /(?:\bno(?:\s+longer)?|\bnot|n['’]t|\bnever|\bwithout|\bnothing)\s+(?:[\p{L}-]+\s+){0,2}$/iu;
+/** Words that may sit between a negation and the phrase it negates: "Nothing is awaiting". */
+const NEGATION_FILLER = String.raw`(?:(?:is|are|was|were|be|been|currently|still|yet|really|actually|anymore|longer)\s+)*`;
+/**
+ * A negation that scopes the approval phrase itself: right before it ("No
+ * pending approval", "does not need", "No one is waiting for Taras to
+ * approve"), or a "No <subject>" that awaits it ("No fork workflows await
+ * approval"). A negation of another verb ("Do not merge pending approval")
+ * or an exception ("No blockers except pending approval") is not one.
+ */
+const NEGATION_BEFORE_APPROVAL = new RegExp(
+  String.raw`(?:(?:\b(?:no(?:\s+one)?|nobody|nothing|none|not|never|without)|n['’]t)\s+${NEGATION_FILLER}|\bno\s+(?:(?!(?:except|but|other|besides|beyond|apart|aside|save|only|just|until)(?![\p{L}-]))[\p{L}-]+\s+){1,2}${NEGATION_FILLER})$`,
+  "iu",
+);
 
 /**
  * True when some approval phrase in the output is not negated. Each phrase is

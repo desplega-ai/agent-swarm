@@ -487,6 +487,7 @@ describe("clean completions", () => {
       "APPROVE at abc1234. No blocking findings; CI green.",
       "REQUEST_CHANGES: the regression test passes without the fix.",
       "PR opened, awaiting review.",
+      "PR opened, awaiting review of yesterday’s decision.",
     ]) {
       const task = await unscheduled();
       expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).toBeNull();
@@ -499,6 +500,7 @@ describe("clean completions", () => {
       "Merged. Nothing is awaiting approval.",
       "Done, doesn't need Eze's sign-off.",
       "Reviewed at abc1234. No fork workflows await approval.",
+      "No one is waiting for Taras to approve.",
     ]) {
       const task = await unscheduled();
       const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
@@ -577,6 +579,9 @@ describe("clean completions", () => {
       // A negated phrase does not hide a separate genuine wait.
       "No pending approval on the PR. Awaiting Eze's approval for the video.",
       "Published the post; no longer needs human approval. Draft ready for José to approve.",
+      // A negation of another verb or an exception still leaves the wait.
+      "Do not merge pending approval from Taras.",
+      "No blockers except pending approval from Taras.",
     ]) {
       const task = await unscheduled();
       const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
