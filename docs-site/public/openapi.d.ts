@@ -7797,7 +7797,7 @@ export interface paths {
                                 };
                                 durationMins?: number;
                                 /** @enum {string} */
-                                source?: "claude" | "codex";
+                                source?: "claude" | "codex" | "antigravity";
                                 limitId?: string;
                                 label?: string;
                                 normalModelSlug?: string;
@@ -8165,7 +8165,7 @@ export interface paths {
                                         };
                                         durationMins?: number;
                                         /** @enum {string} */
-                                        source?: "claude" | "codex";
+                                        source?: "claude" | "codex" | "antigravity";
                                         limitId?: string;
                                         label?: string;
                                         normalModelSlug?: string;
