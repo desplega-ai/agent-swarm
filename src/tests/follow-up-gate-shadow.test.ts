@@ -482,6 +482,15 @@ describe("clean completions", () => {
         { reason: "clean_completion", status: "completed" },
       ]);
     }
+    // Review verdicts and a PR awaiting review do not wait on a person's approval.
+    for (const output of [
+      "APPROVE at abc1234. No blocking findings; CI green.",
+      "REQUEST_CHANGES: the regression test passes without the fix.",
+      "PR opened, awaiting review.",
+    ]) {
+      const task = await unscheduled();
+      expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).toBeNull();
+    }
   });
 
   test("a failure, instructions, a blocked Slack card or a conversation keep the follow-up", async () => {
@@ -535,6 +544,18 @@ describe("clean completions", () => {
     for (const output of [
       "PR opened.\n\nFollow-ups for Lead: route a reviewer.",
       "lead should merge it",
+    ]) {
+      const task = await unscheduled();
+      expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).not.toBeNull();
+    }
+
+    // A result waiting on a person's approval keeps it, so the Lead tells them.
+    for (const output of [
+      "Promo video rendered. Awaiting Eze's approval before publishing.",
+      "Draft ready for Eze to approve.",
+      "Needs human approval before it goes live.",
+      "Upload is pending approval.",
+      "Waiting on Taras' decision about the pricing copy.",
     ]) {
       const task = await unscheduled();
       expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).not.toBeNull();

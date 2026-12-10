@@ -720,6 +720,14 @@ const CONVERSATION_KEY_FAMILIES = new Set(["slack", "agentmail", "chat-sdk", "ui
  */
 const LEAD_HANDOFF_IN_OUTPUT = /follow-ups? for (the )?lead\b|\blead should\b/i;
 const LEAD_OWNS_DOWNSTREAM_IN_BRIEF = /\blead owns every downstream step/i;
+/**
+ * A result that waits on a person keeps the follow-up, so the Lead tells them:
+ * "awaiting Eze's approval", "for Eze to approve", "needs human approval",
+ * "pending approval". A review or decision needs a named or human waiter, so
+ * "awaiting review" on a PR and a reviewer's APPROVE verdict still skip.
+ */
+const HUMAN_APPROVAL_IN_OUTPUT =
+  /\b(?:await(?:s|ing)?|wait(?:s|ing)? (?:on|for)|pending|needs?)\s+(?:(?:human|manual|your|[\w-]+['’]s?)\s+(?:approval|sign-?off|review|decision)|approval|sign-?off)\b|\bfor (?:the )?[\w-]+ to (?:approve|sign off|decide)\b/i;
 
 /**
  * Create the lead follow-up for a finished worker task.
@@ -737,8 +745,9 @@ const LEAD_OWNS_DOWNSTREAM_IN_BRIEF = /\blead owns every downstream step/i;
  *
  * A clean completion creates no follow-up: no instructions, no rejected
  * chain, no extension `modify`, no hand-off to the Lead in the output or
- * brief, no schedule on the task or the work it resumes, and no conversation
- * (Slack, email, chat, dashboard session) a person reads the result in.
+ * brief, no output that waits on a person's approval, no schedule on the task
+ * or the work it resumes, and no conversation (Slack, email, chat, dashboard
+ * session) a person reads the result in.
  * Failures always create one.
  *
  * With `FOLLOW_UP_GATE_MODE=shadow`, a gated scheduled run also records a
@@ -949,6 +958,7 @@ export async function createWorkerTaskFollowUp(args: {
     !chainRejection &&
     preFollowUp.action !== "modify" &&
     !LEAD_HANDOFF_IN_OUTPUT.test(output ?? "") &&
+    !HUMAN_APPROVAL_IN_OUTPUT.test(output ?? "") &&
     !LEAD_OWNS_DOWNSTREAM_IN_BRIEF.test(task.task) &&
     !(task.slackChannelId && task.slackThreadTs) &&
     !CONVERSATION_KEY_FAMILIES.has(task.contextKey?.split(":")[1] ?? "") &&
