@@ -37,7 +37,7 @@ const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 /** Identity kinds that get their own `users_linked_*` counter. Every other kind sums into `users_linked_other`. */
 const NAMED_LINK_KINDS = ["slack", "github", "gitlab", "linear", "jira"] as const;
 
-/** Read-only aggregates over the user, token, identity, task and agent tables. */
+/** Read-only aggregates over the user, token, identity, task, agent and primitive-object tables. */
 async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
   const users = getStorage().repos.users;
   const linked = (kind: string) => users.countActiveUsersLinked(kind);
@@ -55,6 +55,8 @@ async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
     other,
     usersActive7d,
     agentsTotal,
+    sheets,
+    boards,
   ] = await Promise.all([
     users.countUsersByStatus("active"),
     users.countUsersByStatus("suspended"),
@@ -68,6 +70,8 @@ async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
     users.countActiveUsersLinkedOutside(NAMED_LINK_KINDS),
     getStorage().repos.tasks.countDistinctRequestersSince(since),
     getStorage().repos.agents.countAllAgents(),
+    getStorage().repos.pages.countObjectsActivity("sheet", since),
+    getStorage().repos.pages.countObjectsActivity("board", since),
   ]);
   return {
     users_total: usersTotal,
@@ -82,6 +86,12 @@ async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
     users_linked_other: other,
     users_active_7d: usersActive7d,
     agents_total: agentsTotal,
+    sheets_total: sheets.total,
+    sheets_created_7d: sheets.created,
+    sheets_edited_7d: sheets.edited,
+    boards_total: boards.total,
+    boards_created_7d: boards.created,
+    boards_edited_7d: boards.edited,
   };
 }
 

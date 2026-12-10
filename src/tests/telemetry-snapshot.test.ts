@@ -41,7 +41,7 @@ function memoryConfig(initial: Record<string, string> = {}) {
   };
 }
 
-/** Fixture: 3 active users, 1 suspended, 1 invited, 2 agents. */
+/** Fixture: 3 active users, 1 suspended, 1 invited, 2 agents, 1 live sheet, 1 old board. */
 async function seedFixture() {
   const admin = await createUser({ name: "Admin Person", email: "admin.person@corp.example" });
   const tokenUser = await createUser({ name: "Token Person" });
@@ -98,6 +98,25 @@ async function seedFixture() {
     old.id,
   ]);
   expect(recentA.id).toBeTruthy();
+
+  // A recent sheet, a deleted sheet and an old board: only live ones count.
+  const now = new Date().toISOString();
+  const oldIso = new Date(Date.now() - 10 * DAY_MS).toISOString();
+  const insertObject = (
+    id: string,
+    kind: string,
+    path: string,
+    at: string,
+    deletedAt: string | null,
+  ) =>
+    getDbClient().run(
+      `INSERT INTO primitive_objects (id, kind, orgId, driveId, path, title, createdAt, updatedAt, deletedAt)
+       VALUES (?, ?, 'org', 'drive', ?, 'Secret Plan', ?, ?, ?)`,
+      [id, kind, path, at, at, deletedAt],
+    );
+  await insertObject("sheet-live", "sheet", "plans/secret-plan.sheet.json", now, null);
+  await insertObject("sheet-gone", "sheet", "plans/gone.sheet.json", now, now);
+  await insertObject("board-old", "board", "plans/old.excalidraw", oldIso, null);
   return { admin, tokenUser, revokedUser, suspended, invited };
 }
 
@@ -142,10 +161,27 @@ describe("org snapshot", () => {
     // Seeding fires task events after boot; only the snapshot is under test.
     const snapshots = sent.filter((e) => e.event === "org.snapshot");
     expect(snapshots).toHaveLength(1);
-    expect(snapshots[0]?.properties).toMatchObject({ users_total: 3, agents_total: 2 });
+    expect(snapshots[0]?.properties).toMatchObject({
+      users_total: 3,
+      agents_total: 2,
+      sheets_total: 1,
+      sheets_created_7d: 1,
+      sheets_edited_7d: 1,
+      boards_total: 1,
+      boards_created_7d: 0,
+      boards_edited_7d: 0,
+    });
     const text = JSON.stringify(snapshots[0]);
     expect(text).not.toContain("@");
-    for (const secret of [admin.id, tokenUser.id, "admin.person", "Admin Person", "corp.example"]) {
+    for (const secret of [
+      admin.id,
+      tokenUser.id,
+      "admin.person",
+      "Admin Person",
+      "corp.example",
+      "secret-plan",
+      "Secret Plan",
+    ]) {
       expect(text).not.toContain(secret);
     }
   });

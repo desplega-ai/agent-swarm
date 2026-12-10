@@ -1740,6 +1740,12 @@ export interface components {
         AgentSwarmOrgSnapshotProperties: {
             /** @description Registered agents. */
             agents_total: number;
+            /** @description Live boards created in the last 7 days. */
+            boards_created_7d?: number;
+            /** @description Live boards created or changed in the last 7 days. */
+            boards_edited_7d?: number;
+            /** @description Live boards. */
+            boards_total?: number;
             /**
              * @description Storage engine of the API server. API-server events only.
              * @enum {string}
@@ -1759,6 +1765,12 @@ export interface components {
             is_cloud?: boolean;
             /** @description Legacy key kept during the v1 window; v2 carries context.deployment. */
             is_e2b?: boolean;
+            /** @description Live sheets created in the last 7 days. */
+            sheets_created_7d?: number;
+            /** @description Live sheets created or changed in the last 7 days. */
+            sheets_edited_7d?: number;
+            /** @description Live sheets. Optional: installs older than the sheets and boards counts omit it. */
+            sheets_total?: number;
             /** @description agent-swarm version. Legacy key kept during the v1 window; v2 carries context.swarm_version. */
             swarmVersion?: string;
             /** @description Distinct requesting users on tasks created in the last 7 days. */
@@ -1784,7 +1796,7 @@ export interface components {
             /** @description Active users with an email or a live aswt_ token. */
             users_with_login: number;
         };
-        /** @description Daily per-install user and agent counts. Counts only: no names, emails or IDs. (emitter: api-server, since 2026-09-30) */
+        /** @description Daily per-install user, agent, sheet and board counts. Counts only: no names, emails, IDs, file names or content. (emitter: api-server, since 2026-09-30) */
         AgentSwarmOrgSnapshotEvent: {
             /**
              * @description discriminator enum property added by openapi-typescript
