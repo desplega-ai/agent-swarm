@@ -4190,6 +4190,14 @@ export interface LinkPreview {
   siteName: string | null;
 }
 
+/** One answer of `POST /api/vcs/link-states`. `unknown`: no token, no support, or a failed read. */
+export interface VcsLinkState {
+  kind: "pull" | "issue" | "unknown";
+  state: "open" | "draft" | "merged" | "closed" | "unknown";
+  /** Set for an open or draft PR/MR. */
+  ci: "pending" | "pass" | "fail" | "none" | "unknown";
+}
+
 export interface PageListItem {
   id: string;
   key: string;
