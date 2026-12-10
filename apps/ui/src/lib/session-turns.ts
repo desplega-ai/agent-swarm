@@ -626,6 +626,58 @@ export interface DeferralText {
 const WAITING_ON = /^Waiting on (.+?) \u2014 or (.+) at the latest$/;
 const CHECKING_BACK = /^Checking back (.+)$/;
 
+// External-event waits: `formatEventWaitLabel` (src/event-waits/types.ts) writes "CI on <repo> PR #<n>"
+// and "<repo> PR #<n> to merge"; rows from before it say "vcs.pr.<event> on github (repo=<owner/name>, number=<n>)".
+const CI_WAIT = /^CI on (\S+) PR #(\d+)$/;
+const MERGE_WAIT = /^(\S+) PR #(\d+) to merge$/;
+const RAW_PR_WAIT = /^vcs\.pr\.(checks_done|merged) on github \(repo=([^,\s]+), number=(\d+)\)$/;
+
+/** What an external-event deferral waits on. */
+export interface EventWait {
+  kind: "checks" | "merged";
+  number: number;
+  /** "owner/name", or null when the label names the repo only and the task's own repo differs. */
+  repo: string | null;
+}
+
+/** An old raw wait target in today's words: "CI on agent-swarm PR #7". */
+function humanWho(who: string): string {
+  const raw = RAW_PR_WAIT.exec(who);
+  if (!raw) return who;
+  const name = raw[2].split("/").pop();
+  return raw[1] === "merged" ? `${name} PR #${raw[3]} to merge` : `CI on ${name} PR #${raw[3]}`;
+}
+
+/**
+ * The PR wait of a deferral, or null for a task wait or a time-only one.
+ * shortcut: read from the output text because the task API carries no wait fields; switch to them
+ * once it exposes `deferred_event_waits`.
+ */
+export function eventWaitOf(task: AgentTask): EventWait | null {
+  const who = WAITING_ON.exec(task.output?.trim() ?? "")?.[1];
+  if (!who) return null;
+  const raw = RAW_PR_WAIT.exec(who);
+  if (raw)
+    return {
+      kind: raw[1] === "merged" ? "merged" : "checks",
+      number: Number(raw[3]),
+      repo: raw[2],
+    };
+  const ci = CI_WAIT.exec(who);
+  const match = ci ?? MERGE_WAIT.exec(who);
+  if (!match) return null;
+  const [, name, number] = match;
+  const own =
+    (task.vcsProvider ?? "github") === "github" && task.vcsRepo?.split("/").pop() === name
+      ? task.vcsRepo
+      : null;
+  return {
+    kind: ci ? "checks" : "merged",
+    number: Number(number),
+    repo: name.includes("/") ? name : own,
+  };
+}
+
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 /** Parse an ISO or bare SQLite UTC timestamp (`YYYY-MM-DD HH:MM:SS`). */
@@ -669,7 +721,7 @@ export function deferralText(
   const when = waiting?.[2] ?? CHECKING_BACK.exec(text)?.[1] ?? null;
   const local = when && deferredUntil ? localResumeTime(deferredUntil, now) : null;
   return {
-    who: waiting?.[1] ?? null,
+    who: waiting ? humanWho(waiting[1]) : null,
     by:
       local ??
       when

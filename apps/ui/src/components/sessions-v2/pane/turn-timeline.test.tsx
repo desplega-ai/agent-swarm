@@ -11,6 +11,7 @@ mock.module("streamdown", () => ({
 mock.module("streamdown/styles.css", () => ({}));
 mock.module("@/lib/utils", () => require("../../../lib/utils"));
 mock.module("@/lib/session-turns", () => require("../../../lib/session-turns"));
+mock.module("@/lib/swarm-links", () => require("../../../lib/swarm-links"));
 mock.module("@/lib/task-activity", () => require("../../../lib/task-activity"));
 mock.module("@/lib/format-duration-ms", () => require("../../../lib/format-duration-ms"));
 mock.module("@/lib/agent-name", () => ({
@@ -396,4 +397,61 @@ test("grouped live deferrals preserve historical waits inside a re-deferred wake
   expect(html).toContain(waitLabel);
   expect(html).toContain("Waiting on Fast Coder — or today at 16:30 at the latest");
   expect(html.indexOf(waitLabel)).toBeGreaterThan(html.indexOf("Waiting on Builder"));
+});
+
+test("a PR wait shows its event icon and links the PR number, live and resumed", () => {
+  const deferredAt = "2026-12-10T15:52:00.000Z";
+  const deferred = task("d1", {
+    source: "ui",
+    vcsRepo: "desplega-ai/agent-swarm",
+    createdAt: "2026-12-10T15:50:00.000Z",
+    finishedAt: deferredAt,
+    deferredAt,
+    deferredUntil: new Date(Date.now() + 12 * 60_000).toISOString(),
+    output: "Waiting on CI on agent-swarm PR #4104 — or today at 18:21 at the latest",
+  });
+  const render = (chain: AgentTask[]) =>
+    renderToStaticMarkup(
+      <TurnTimeline
+        rootTaskId={deferred.id}
+        chain={chain}
+        approvals={[]}
+        showHandoffs={false}
+        typing={[]}
+      />,
+    );
+  const href = 'href="https://github.com/desplega-ai/agent-swarm/pull/4104"';
+
+  const liveHtml = render([deferred]);
+  expect(liveHtml).toContain('data-slot="wait-event-icon" data-kind="checks"');
+  expect(liveHtml).not.toContain('data-slot="live-dot"');
+  expect(liveHtml).toContain(href);
+  // The link sits beside the toggle, never inside it, so its click does not open the line.
+  expect(liveHtml).toMatch(
+    /<button[^>]*aria-label="Waiting on CI on agent-swarm PR #4104 · ~1[12]m left"[^>]*><\/button>/,
+  );
+
+  const wake = task("r1", {
+    parentTaskId: deferred.id,
+    source: "schedule",
+    taskType: "deferred",
+    createdAt: "2026-12-10T16:00:00.000Z",
+    finishedAt: "2026-12-10T16:01:00.000Z",
+    output: "CI is green.",
+  });
+  const resumedHtml = render([deferred, wake]);
+  expect(resumedHtml).toContain('data-slot="resumed-wait"');
+  expect(resumedHtml).toContain('data-kind="checks"');
+  expect(resumedHtml).toContain(href);
+
+  // Negative control: a merge wait with no known owner gets the merge icon and no link.
+  const merge = render([
+    {
+      ...deferred,
+      vcsRepo: undefined,
+      output: "Waiting on agent-swarm PR #7 to merge — or today at 18:21 at the latest",
+    },
+  ]);
+  expect(merge).toContain('data-kind="merged"');
+  expect(merge).not.toContain('data-slot="wait-pr-link"');
 });

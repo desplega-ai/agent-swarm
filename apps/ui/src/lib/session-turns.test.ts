@@ -3,6 +3,8 @@ import type { AgentTask } from "../api/types";
 import {
   approvalsByPart,
   buildTurns,
+  deferralText,
+  eventWaitOf,
   foldWaits,
   hasHandoffs,
   liveDeferralLabel,
@@ -711,5 +713,43 @@ describe("deferral lifecycle: live wait, resumed, and multiple waits", () => {
         { task: root, resumedAt: "2026-12-09T15:05:00.000Z" },
       ]);
     }
+  });
+});
+
+describe("external-event waits", () => {
+  const wait = (output: string, fields: Partial<AgentTask> = {}) =>
+    task({ id: "e1", createdAt: at(5), deferredAt: at(5), output, ...fields });
+
+  test("CI and merge labels name the PR; the repo owner comes from the task's own repo", () => {
+    const ci = wait("Waiting on CI on agent-swarm PR #4102 — or today at 17:14 at the latest", {
+      vcsRepo: "desplega-ai/agent-swarm",
+    });
+    expect(eventWaitOf(ci)).toEqual({
+      kind: "checks",
+      number: 4102,
+      repo: "desplega-ai/agent-swarm",
+    });
+    const merge = wait("Waiting on agent-swarm PR #7 to merge — or today at 17:14 at the latest");
+    // Negative control: no task repo to borrow the owner from, so no link target.
+    expect(eventWaitOf(merge)).toEqual({ kind: "merged", number: 7, repo: null });
+    // A task repo with another name never lends its owner.
+    expect(eventWaitOf({ ...merge, vcsRepo: "desplega-ai/landing" })?.repo).toBeNull();
+  });
+
+  test("old raw labels read as today's and keep their owner", () => {
+    const raw = wait(
+      "Waiting on vcs.pr.checks_done on github (repo=desplega-ai/agent-swarm, number=4100) — or today at 18:13 at the latest",
+    );
+    expect(deferralText(raw.output).who).toBe("CI on agent-swarm PR #4100");
+    expect(eventWaitOf(raw)).toEqual({
+      kind: "checks",
+      number: 4100,
+      repo: "desplega-ai/agent-swarm",
+    });
+  });
+
+  test("task and time-only waits are not event waits", () => {
+    expect(eventWaitOf(wait("Waiting on Fast Coder — or today at 17:09 at the latest"))).toBeNull();
+    expect(eventWaitOf(wait("Checking back today at 17:14"))).toBeNull();
   });
 });
