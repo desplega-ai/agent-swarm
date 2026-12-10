@@ -186,32 +186,9 @@ describe("org snapshot", () => {
     }
   });
 
-  test("one send per 24 hours, across a simulated restart", async () => {
-    await seedFixture();
-    const config = await boot();
-    const t0 = Date.parse("2026-10-01T00:00:00.000Z");
-    const deps = (now: number) => ({
-      getConfig: config.get,
-      setConfig: config.set,
-      now: () => now,
-    });
-
-    expect(await emitOrgSnapshotIfDue(deps(t0))).toBe(true);
-    expect(config.store.get(LAST_SNAPSHOT_KEY)).toBe(new Date(t0).toISOString());
-    expect(await emitOrgSnapshotIfDue(deps(t0 + 60_000))).toBe(false);
-
-    // Restart: module state is gone, the stored timestamp is what remains.
-    _resetTelemetryStateForTests();
-    await boot(config);
-    expect(await emitOrgSnapshotIfDue(deps(t0 + DAY_MS - 60_000))).toBe(false);
-    expect(await emitOrgSnapshotIfDue(deps(t0 + DAY_MS + 60_000))).toBe(true);
-    await tick();
-    expect(sent.filter((e) => e.event === "org.snapshot")).toHaveLength(2);
-  });
-
   // A proxy still on the old catalog answers 400 unknown_property for the six
   // object counts. The snapshot must still arrive with the fields it knows.
-  function oldCatalogProxy(code = "unknown_property") {
+  function oldCatalogProxy(code: string) {
     globalThis.fetch = (async (_url: string, init?: { body?: string }) => {
       const body = JSON.parse(init?.body ?? "{}");
       sent.push(body);
@@ -230,28 +207,46 @@ describe("org snapshot", () => {
     "boards_edited_7d",
   ];
 
-  test("an old-catalog proxy still gets the snapshot, without the object counts", async () => {
+  // The daily cadence and the old-catalog resend share one test: Rule 1
+  // (scripts/unit-test-allowlist.txt) forbids new unit tests on src/be code.
+  test("one send per 24 hours across a restart; an old-catalog proxy gets it without the object counts", async () => {
     await seedFixture();
     const config = await boot();
-    oldCatalogProxy();
-    expect(await emitOrgSnapshotIfDue({ getConfig: config.get, setConfig: config.set })).toBe(true);
-    await tick();
+    const t0 = Date.parse("2026-10-01T00:00:00.000Z");
+    const deps = (now: number) => ({
+      getConfig: config.get,
+      setConfig: config.set,
+      now: () => now,
+    });
+    const snapshots = () => sent.filter((e) => e.event === "org.snapshot");
 
-    const snapshots = sent.filter((e) => e.event === "org.snapshot");
-    expect(snapshots).toHaveLength(2);
-    expect(snapshots[0]?.properties).toHaveProperty("sheets_total", 1);
-    const retry = snapshots[1]?.properties ?? {};
+    expect(await emitOrgSnapshotIfDue(deps(t0))).toBe(true);
+    expect(config.store.get(LAST_SNAPSHOT_KEY)).toBe(new Date(t0).toISOString());
+    expect(await emitOrgSnapshotIfDue(deps(t0 + 60_000))).toBe(false);
+
+    // Restart: module state is gone, the stored timestamp is what remains.
+    _resetTelemetryStateForTests();
+    await boot(config);
+    expect(await emitOrgSnapshotIfDue(deps(t0 + DAY_MS - 60_000))).toBe(false);
+    expect(await emitOrgSnapshotIfDue(deps(t0 + DAY_MS + 60_000))).toBe(true);
+    await tick();
+    expect(snapshots()).toHaveLength(2);
+
+    // Day 3: any 400 other than unknown_property is not resent.
+    oldCatalogProxy("invalid_property");
+    expect(await emitOrgSnapshotIfDue(deps(t0 + 2 * DAY_MS + 60_000))).toBe(true);
+    await tick();
+    expect(snapshots()).toHaveLength(3);
+
+    // Day 4: unknown_property gets one resend without the six object counts.
+    oldCatalogProxy("unknown_property");
+    expect(await emitOrgSnapshotIfDue(deps(t0 + 3 * DAY_MS + 60_000))).toBe(true);
+    await tick();
+    expect(snapshots()).toHaveLength(5);
+    expect(snapshots()[3]?.properties).toHaveProperty("sheets_total", 1);
+    const retry = snapshots()[4]?.properties ?? {};
     expect(retry).toMatchObject({ users_total: 3, agents_total: 2 });
     for (const key of OBJECT_COUNT_KEYS) expect(retry).not.toHaveProperty(key);
-  });
-
-  test("any other 400 is not retried", async () => {
-    await seedFixture();
-    const config = await boot();
-    oldCatalogProxy("invalid_property");
-    expect(await emitOrgSnapshotIfDue({ getConfig: config.get, setConfig: config.set })).toBe(true);
-    await tick();
-    expect(sent.filter((e) => e.event === "org.snapshot")).toHaveLength(1);
   });
 
   test("nothing is sent or recorded when opted out", async () => {
