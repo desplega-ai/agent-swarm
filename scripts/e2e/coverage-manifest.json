@@ -667,6 +667,10 @@
       "description": "The lead inspects roles, user grants and missing permissions over MCP. Workers are refused.",
       "scenarios": ["lead-user-roles"]
     },
+    "rbac-task-access-roles": {
+      "description": "The poll trigger carries the RBAC roles of a task's requester and of each person of a shared session, with what they all may do. The lead reads the same people with user-roles action task.",
+      "scenarios": ["rbac-task-access-roles"]
+    },
     "rbac-last-admin": {
       "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
       "scenarios": ["rbac-last-admin"]
