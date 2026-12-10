@@ -103,6 +103,7 @@ import { getPublicMcpBaseUrl } from "../utils/constants";
 import { resolveGitHubHost } from "../utils/github-host";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { canonicalAzureDevOpsRepoUrl } from "../vcs/azure-devops";
+import { invalidateVcsLinkStateFromWebhook } from "../vcs/link-state";
 import { getExecutorRegistry } from "../workflows";
 import { workflowEventBus } from "../workflows/event-bus";
 import { handleWebhookTrigger, verifyHmacSignature, WebhookError } from "../workflows/triggers";
@@ -526,6 +527,7 @@ export async function handleWebhooks(
       return true;
     }
 
+    invalidateVcsLinkStateFromWebhook("github", body);
     const deliveryId = req.headers["x-github-delivery"] as string | undefined;
     console.log(`[GitHub] Received ${eventType} event (delivery ${deliveryId ?? "unknown"})`);
 
@@ -604,6 +606,7 @@ export async function handleWebhooks(
       return true;
     }
 
+    invalidateVcsLinkStateFromWebhook("gitlab", body);
     const objectKind = (body as { object_kind?: string }).object_kind;
     console.log(`[GitLab] Received ${objectKind} event`);
 
@@ -728,6 +731,7 @@ export async function handleWebhooks(
       return true;
     }
 
+    invalidateVcsLinkStateFromWebhook("azure-devops", body);
     const eventType = (body as { eventType?: string }).eventType;
     console.log(`[AzureDevOps] Received ${eventType} event`);
 
@@ -845,6 +849,7 @@ export async function handleWebhooks(
       return true;
     }
 
+    invalidateVcsLinkStateFromWebhook("bitbucket", body);
     const eventKey = req.headers["x-event-key"] as string | undefined;
     const requestUuid = req.headers["x-request-uuid"] as string | undefined;
     if (isDuplicateBitbucketDelivery(requestUuid)) {
