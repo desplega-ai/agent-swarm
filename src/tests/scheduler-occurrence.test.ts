@@ -1,17 +1,29 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { rm } from "node:fs/promises";
 import * as db from "../be/db";
 import { upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import type { ScheduleFiredEvent } from "../extensions/contract";
 import * as scheduleTask from "../scheduler/schedule-task";
 import {
+  dispatchManualSchedule,
   executeSchedule,
   runScheduleNow,
   startScheduler,
   stopScheduler,
 } from "../scheduler/scheduler";
 import * as scripts from "../scripts-runtime/loader";
+import { workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 
 const dbPath = `./test-scheduler-occurrence-${crypto.randomUUID()}.sqlite`;
@@ -28,6 +40,8 @@ let dispatch: ReturnType<typeof spyOn<typeof scheduleTask, "createStandaloneSche
 let scriptDispatch: ReturnType<typeof spyOn<typeof scripts, "runScript">>;
 const templateGlobals = globalThis as typeof globalThis & { __testMigrationTemplate?: Uint8Array };
 let savedTemplate: Uint8Array | undefined;
+const fired: ScheduleFiredEvent[] = [];
+const onFired = (event: unknown) => fired.push(event as ScheduleFiredEvent);
 
 beforeAll(async () => {
   // A real file lets an independent connection verify the claim is committed.
@@ -60,8 +74,11 @@ beforeEach(async () => {
   await db.getDbClient().run("DELETE FROM scheduled_tasks");
   dispatch = spyOn(scheduleTask, "createStandaloneScheduleTask");
   scriptDispatch = spyOn(scripts, "runScript").mockResolvedValue(scriptSuccess);
+  fired.length = 0;
+  workflowEventBus.on("schedule.fired", onFired);
 });
 afterEach(() => {
+  workflowEventBus.off("schedule.fired", onFired);
   stopScheduler();
   dispatch.mockRestore();
   scriptDispatch.mockRestore();
@@ -427,4 +444,118 @@ test.each([
     due.mockRestore();
     timers.mockRestore();
   }
+});
+
+test("a claimed occurrence announces schedule.fired once, without args, params or template", async () => {
+  const schedule = await db.createScheduledTask({
+    name: crypto.randomUUID(),
+    taskTemplate: "Post {{secret}}",
+    params: { secret: "param-value" },
+    intervalMs: 60_000,
+    nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+    tags: ["daily"],
+  });
+  await Promise.all([executeSchedule(schedule), executeSchedule(schedule)]);
+  const [task] = await db
+    .getDbClient()
+    .query<{ id: string }>("SELECT id FROM agent_tasks WHERE scheduleId = ?", [schedule.id]);
+  expect(fired).toEqual([
+    {
+      schedule: expect.objectContaining({
+        id: schedule.id,
+        name: schedule.name,
+        scheduleType: "recurring",
+        targetType: "agent-task",
+        intervalMs: 60_000,
+        tags: ["daily"],
+      }),
+      trigger: "timer",
+      scheduledFor: schedule.nextRunAt,
+      firedAt: expect.any(String),
+      fireId: `${schedule.id}:${schedule.nextRunAt}`,
+      outcome: "dispatched",
+      taskId: task!.id,
+    },
+  ]);
+  expect(JSON.stringify(fired)).not.toMatch(/param-value|secret|taskTemplate/);
+});
+
+test("schedule.fired reports catch-up failures and manual runs, and skips defer-task wake-ups", async () => {
+  const failing = await dueSchedule("recurring", true);
+  scriptDispatch.mockRejectedValueOnce(new Error("script blew up"));
+  await executeSchedule(failing, ["recovered"]);
+  expect(fired).toEqual([
+    expect.objectContaining({
+      schedule: expect.objectContaining({
+        targetType: "script",
+        scriptName: "scheduler-occurrence-fixture",
+      }),
+      trigger: "catch-up",
+      outcome: "failed",
+      error: "The script target failed to dispatch.",
+    }),
+  ]);
+
+  fired.length = 0;
+  const manual = await dueSchedule("recurring", true);
+  await runScheduleNow(manual.id);
+  expect(fired).toEqual([expect.objectContaining({ trigger: "manual", outcome: "dispatched" })]);
+  expect(fired[0]).not.toHaveProperty("scheduledFor", expect.anything());
+  expect(fired[0]!.fireId).toMatch(new RegExp(`^${manual.id}:manual:[0-9a-f-]{36}$`));
+
+  fired.length = 0;
+  const wakeUp = await db.createScheduledTask({
+    name: crypto.randomUUID(),
+    taskTemplate: "Continue the deferred task",
+    taskType: "deferred",
+    scheduleType: "one_time",
+    nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+  });
+  await executeSchedule(wakeUp);
+  expect(await tasksFor(wakeUp.id)).toHaveLength(1);
+  expect(fired).toEqual([]);
+});
+
+test("concurrent run-now calls in one millisecond get distinct fireIds", async () => {
+  const schedule = await dueSchedule("recurring");
+  setSystemTime(new Date("2026-12-10T10:00:00.000Z"));
+  try {
+    await Promise.all([dispatchManualSchedule(schedule), dispatchManualSchedule(schedule)]);
+  } finally {
+    setSystemTime();
+  }
+  expect(await tasksFor(schedule.id)).toHaveLength(2);
+  expect(fired.map((event) => event.firedAt)).toEqual([
+    "2026-12-10T10:00:00.000Z",
+    "2026-12-10T10:00:00.000Z",
+  ]);
+  expect(new Set(fired.map((event) => event.fireId)).size).toBe(2);
+});
+
+test.each([
+  "script",
+  "agent-task",
+] as const)("%s: a failed fire publishes a fixed error and keeps the detail on the schedule", async (targetType) => {
+  const schedule = await db.createScheduledTask({
+    name: crypto.randomUUID(),
+    taskTemplate: "Post {{secret}}",
+    params: { secret: "param-value" },
+    intervalMs: 60_000,
+    nextRunAt: new Date(Date.now() - 60_000).toISOString(),
+    ...(targetType === "script"
+      ? ({ targetType: "script", scriptName: "scheduler-occurrence-fixture" } as const)
+      : {}),
+  });
+  const detail = new Error("stderr: could not post param-value");
+  if (targetType === "script") scriptDispatch.mockRejectedValueOnce(detail);
+  else dispatch.mockRejectedValueOnce(detail);
+  await executeSchedule(schedule);
+  expect(fired).toEqual([
+    expect.objectContaining({
+      outcome: "failed",
+      error: `The ${targetType} target failed to dispatch.`,
+    }),
+  ]);
+  expect(JSON.stringify(fired)).not.toContain("param-value");
+  expect((await db.getScheduledTaskById(schedule.id))?.lastErrorMessage).toBe(detail.message);
 });
