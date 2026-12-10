@@ -105,7 +105,8 @@ interface HookMessage {
   custom_instructions?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
-  tool_response?: Record<string, unknown>;
+  /** An object for native tools. For an MCP tool, Claude Code sends the structured result as a JSON string. */
+  tool_response?: Record<string, unknown> | string;
   tool_use_id?: string;
   /** Set only when the hook fires inside a subagent. */
   agent_id?: string;
@@ -232,6 +233,31 @@ interface TaskFileData {
   taskId: string;
   agentId: string;
   startedAt: string;
+}
+
+/**
+ * True when this PostToolUse event is the successful call that closed the
+ * session's own task: `store-progress` with status completed or failed, or
+ * `defer-task`. Main thread only. A rejected call (comms gate, foreign task)
+ * has `success: false` and does not match.
+ */
+function closedOwnTask(msg: HookMessage, ownTaskId: string | undefined): boolean {
+  if (!ownTaskId || msg.agent_id || msg.tool_input?.taskId !== ownTaskId) return false;
+  const tool = msg.tool_name ?? "";
+  const status = msg.tool_input?.status;
+  const closes =
+    tool.endsWith("defer-task") ||
+    (tool.endsWith("store-progress") && (status === "completed" || status === "failed"));
+  if (!closes) return false;
+  let response: unknown = msg.tool_response;
+  if (typeof response === "string") {
+    try {
+      response = JSON.parse(response);
+    } catch {
+      return false;
+    }
+  }
+  return (response as { success?: unknown } | null)?.success === true;
 }
 
 /**
@@ -930,6 +956,17 @@ export async function handleHook(): Promise<void> {
     console.log(JSON.stringify(response));
   };
 
+  /** Sync CLAUDE.md (then restore its backup), identity files, and setup script back to database. */
+  const syncProfileAtSessionEnd = async (agentId: string): Promise<void> => {
+    try {
+      await syncAndRestoreClaudeMd(agentId);
+      await syncIdentityFilesToServer(agentId);
+      await syncSetupScriptToServer(agentId);
+    } catch {
+      // Silently fail - don't block shutdown
+    }
+  };
+
   /**
    * Output context for the model on a tool event. Plain stdout on PreToolUse
    * and PostToolUse never reaches the model; additionalContext does.
@@ -1394,6 +1431,16 @@ export async function handleHook(): Promise<void> {
         });
       }
 
+      // The task is closed: the next model call would only restate the stored
+      // output. Stop the loop before it. Stop does not run after
+      // `continue: false`, so its work runs here first.
+      if (closedOwnTask(msg, process.env.AGENT_SWARM_TASK_ID)) {
+        if (agentInfo?.id) await syncProfileAtSessionEnd(agentInfo.id);
+        await close();
+        console.log(JSON.stringify({ continue: false, stopReason: "Task closed." }));
+        break;
+      }
+
       if (agentInfo) {
         // Sync workspace file edits back to DB
         const toolName = msg.tool_name;
@@ -1480,16 +1527,7 @@ export async function handleHook(): Promise<void> {
     }
 
     case "Stop":
-      // Sync CLAUDE.md (then restore its backup), identity files, and setup script back to database
-      if (agentInfo?.id) {
-        try {
-          await syncAndRestoreClaudeMd(agentInfo.id);
-          await syncIdentityFilesToServer(agentInfo.id);
-          await syncSetupScriptToServer(agentInfo.id);
-        } catch {
-          // Silently fail - don't block shutdown
-        }
-      }
+      if (agentInfo?.id) await syncProfileAtSessionEnd(agentInfo.id);
 
       // Session summarization + LLM rater piggyback via the shared internal-ai
       // wrapper (OpenRouter → Anthropic → OpenAI → codex OAuth →
