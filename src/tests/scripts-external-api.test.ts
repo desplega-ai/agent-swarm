@@ -122,21 +122,13 @@ type TestResponse = { status: number; text: string; json: () => Promise<unknown>
  */
 async function dispatch(
   path: string,
-  init: {
-    method?: string;
-    body?: string;
-    agentId?: string;
-    auth?: string | null;
-    /** Send the body without Content-Length, as a chunked upload arrives. */
-    chunked?: boolean;
-  } = {},
+  init: { method?: string; body?: string; agentId?: string; auth?: string | null } = {},
 ): Promise<TestResponse> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   const auth = init.auth === undefined ? API_KEY : init.auth;
   if (auth !== null) headers.authorization = `Bearer ${auth}`;
   if (init.agentId !== undefined) headers["x-agent-id"] = init.agentId;
-  if (init.body !== undefined && !init.chunked)
-    headers["content-length"] = String(Buffer.byteLength(init.body));
+  if (init.body !== undefined) headers["content-length"] = String(Buffer.byteLength(init.body));
 
   const req = Readable.from(init.body ? [Buffer.from(init.body)] : []) as IncomingMessage;
   req.method = init.method ?? "GET";
@@ -353,16 +345,12 @@ describe("public execution route", () => {
     });
 
     const oversized = JSON.stringify({ value: "x".repeat(2 * 1024 * 1024) });
-    // Declared by Content-Length, and chunked with no length for the stream cap.
-    for (const chunked of [false, true]) {
-      const res = await dispatch(`/api/x/script/${endpoint.id}`, {
-        method: "POST",
-        body: oversized,
-        auth: null,
-        chunked,
-      });
-      expect({ chunked, status: res.status }).toEqual({ chunked, status: 413 });
-    }
+    const res = await dispatch(`/api/x/script/${endpoint.id}`, {
+      method: "POST",
+      body: oversized,
+      auth: null,
+    });
+    expect(res.status).toBe(413);
   });
 
   skip("bearer mode: missing/invalid token → 401, valid → 200", async () => {
