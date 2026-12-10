@@ -231,6 +231,14 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       verifies: null,
     },
     {
+      // A blank ref backs no claim, even on a Slack citation that needs no link.
+      name: "blank-ref",
+      output: "Done.",
+      citations: [{ index: 1, kind: "slack", ref: " \n\t ", verifies: "check passed" }],
+      refusedWith: ["Citation 1 fails validation: ref is blank", "with no verification"],
+      citationRefusals: 1,
+    },
+    {
       name: "markerless-verification",
       output: "Merged and working.",
       citations: [{ index: 1, kind: "url", ref, verifies: "release page loads 200" }],
