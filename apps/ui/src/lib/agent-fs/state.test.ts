@@ -6,6 +6,7 @@ import {
   type AgentFsStateInput,
   deriveAgentFsState,
   driveHas,
+  type MisroutedLink,
   misroutedFileCandidates,
   misroutedLinkDecision,
   misroutedLinkQuery,
@@ -54,42 +55,53 @@ describe("misrouted file links", () => {
   const resolve = (orgId: string, driveId: string, splat: string) => {
     const candidates = misroutedFileCandidates({ orgId, driveId, splat }, drive);
     const requested = parseCombSplat({ orgId, driveId, splat });
-    return candidates ? resolveMisroutedFile(requested, candidates, exists) : Promise.resolve(null);
+    return candidates
+      ? resolveMisroutedFile(requested, candidates, exists)
+      : Promise.resolve("stay");
   };
   const IDEAS = "/file/~/org-1/drive-1/shared/claude-burn/2026-12-10-ideas.md";
 
   test("swarm/default names resolve to the file on the swarm drive", async () => {
-    expect(await resolve("swarm", "default", "shared/claude-burn/2026-12-10-ideas.md")).toBe(IDEAS);
+    expect(await resolve("swarm", "default", "shared/claude-burn/2026-12-10-ideas.md")).toEqual({
+      to: IDEAS,
+    });
   });
 
   test("a typo'd org or a drive name keeps the path", async () => {
-    expect(await resolve("org-X", "drive-1", "shared/claude-burn/2026-12-10-ideas.md")).toBe(IDEAS);
-    expect(await resolve("org-1", "default", "shared/claude-burn/2026-12-10-ideas.md")).toBe(IDEAS);
+    expect(await resolve("org-X", "drive-1", "shared/claude-burn/2026-12-10-ideas.md")).toEqual({
+      to: IDEAS,
+    });
+    expect(await resolve("org-1", "default", "shared/claude-burn/2026-12-10-ideas.md")).toEqual({
+      to: IDEAS,
+    });
   });
 
   test("a link with no org and drive reads the segments as the path", async () => {
-    expect(await resolve("shared", "claude-burn", "2026-12-10-ideas.md")).toBe(IDEAS);
-    expect(await resolve("ops", "notes", "")).toBe("/file/~/org-1/drive-1/ops/notes");
+    expect(await resolve("shared", "claude-burn", "2026-12-10-ideas.md")).toEqual({ to: IDEAS });
+    expect(await resolve("ops", "notes", "")).toEqual({ to: "/file/~/org-1/drive-1/ops/notes" });
   });
 
   test("a valid link to a second readable drive stays on it", async () => {
     readable.set("org-1/drive-2", new Set(["/a.md"]));
     readable.get("org-1/drive-1")?.add("/a.md");
-    expect(await resolve("org-1", "drive-2", "a.md")).toBeNull();
+    expect(await resolve("org-1", "drive-2", "a.md")).toBe("stay");
     // The same link without access to drive-2 falls back to the swarm drive.
     readable.delete("org-1/drive-2");
-    expect(await resolve("org-1", "drive-2", "a.md")).toBe("/file/~/org-1/drive-1/a.md");
+    expect(await resolve("org-1", "drive-2", "a.md")).toEqual({ to: "/file/~/org-1/drive-1/a.md" });
   });
 
   test("omitted ids prefer the full path, known aliases strip the segments", async () => {
     readable.get("org-1/drive-1")?.add("/a.md").add("/shared/team/a.md");
-    expect(await resolve("shared", "team", "a.md")).toBe("/file/~/org-1/drive-1/shared/team/a.md");
+    expect(await resolve("shared", "team", "a.md")).toEqual({
+      to: "/file/~/org-1/drive-1/shared/team/a.md",
+    });
     readable.get("org-1/drive-1")?.add("/swarm/default/a.md");
-    expect(await resolve("swarm", "default", "a.md")).toBe("/file/~/org-1/drive-1/a.md");
+    expect(await resolve("swarm", "default", "a.md")).toEqual({ to: "/file/~/org-1/drive-1/a.md" });
   });
 
-  test("a path that is still missing resolves to nothing", async () => {
-    expect(await resolve("swarm", "default", "shared/missing.md")).toBeNull();
+  test("a path missing on every drive resolves to not found", async () => {
+    expect(await resolve("swarm", "default", "shared/missing.md")).toBe("missing");
+    expect(await resolve("shared", "team", "missing.md")).toBe("missing");
     // `/file/~/shared/x.md`: the root is never a stand-in for the lost file.
     expect(misroutedFileCandidates({ orgId: "shared", driveId: "x.md", splat: "" }, drive)).toEqual(
       [{ ...drive, path: "/shared/x.md" }],
@@ -195,9 +207,9 @@ describe("misroutedLinkQuery", () => {
     const access = { client: fakeClient(files, []), endpoint: "https://fs", userId: "u-1" };
     const queryClient = new QueryClient();
     const options = misroutedLinkQuery(access, requested, candidates);
-    expect(await queryClient.fetchQuery(options)).toBeNull();
+    expect(await queryClient.fetchQuery(options)).toBe("missing");
     files.get("org-1/drive-1")?.add("/a.md");
-    expect(await queryClient.fetchQuery(options)).toBe("/file/~/org-1/drive-1/a.md");
+    expect(await queryClient.fetchQuery(options)).toEqual({ to: "/file/~/org-1/drive-1/a.md" });
   });
 
   test("a cached redirect waits for the recheck, which keeps a file that appeared since", async () => {
@@ -221,7 +233,7 @@ describe("misroutedLinkQuery", () => {
     );
     const queryClient = new QueryClient();
     // First visit: the file is only on the swarm drive, so the link redirects.
-    expect(await queryClient.fetchQuery(options)).toBe("/file/~/org-1/drive-1/a.md");
+    expect(await queryClient.fetchQuery(options)).toEqual({ to: "/file/~/org-1/drive-1/a.md" });
 
     // The addressed file appears; the next visit's recheck is slow.
     files.get("org-2/drive-2")?.add("/a.md");
@@ -236,7 +248,7 @@ describe("misroutedLinkQuery", () => {
       });
     });
     const atMount = observer.getCurrentResult();
-    expect(atMount.data).toBe("/file/~/org-1/drive-1/a.md");
+    expect(atMount.data).toEqual({ to: "/file/~/org-1/drive-1/a.md" });
     expect(misroutedLinkDecision(true, atMount)).toBe("wait");
 
     release();
@@ -245,9 +257,18 @@ describe("misroutedLinkQuery", () => {
     observer.destroy();
   });
 
-  test("the route opens a fresh redirect and stays on a failed or disabled check", () => {
-    const fresh = { isFetchedAfterMount: true, isSuccess: true, data: "/file/~/o/d/a.md" };
+  test("the route opens a fresh redirect or not found, and stays on a failed or disabled check", () => {
+    const fresh = {
+      isFetchedAfterMount: true,
+      isSuccess: true,
+      data: { to: "/file/~/o/d/a.md" } as MisroutedLink,
+    };
     expect(misroutedLinkDecision(true, fresh)).toEqual({ to: "/file/~/o/d/a.md" });
+    expect(misroutedLinkDecision(true, { ...fresh, data: "missing" })).toBe("missing");
+    // A 429 or 5xx probe fails the query: the link keeps its own error, never not found.
+    expect(misroutedLinkDecision(true, { ...fresh, isSuccess: false, data: undefined })).toBe(
+      "stay",
+    );
     expect(misroutedLinkDecision(true, { ...fresh, isSuccess: false })).toBe("stay");
     expect(misroutedLinkDecision(false, fresh)).toBe("stay");
   });

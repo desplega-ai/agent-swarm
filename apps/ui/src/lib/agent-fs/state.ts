@@ -85,20 +85,22 @@ export function misroutedFileCandidates(
 }
 
 /**
- * Where the link to `requested` should go: null to stay, when the viewer's key
- * reads `requested` (a valid link to another drive) or no candidate exists (the
- * link then shows its own error). Else the route of the first candidate that exists.
+ * What a link outside the swarm drive does: `stay` when the viewer's key reads
+ * `requested` (a valid link to another drive), `{ to }` the route of the first
+ * candidate that exists, `missing` when every read answered that nothing is there.
  */
+export type MisroutedLink = "stay" | "missing" | { to: string };
+
 export async function resolveMisroutedFile(
   requested: DrivePath,
   candidates: DrivePath[],
   exists: (target: DrivePath) => Promise<boolean>,
-): Promise<string | null> {
-  if (await exists(requested)) return null;
+): Promise<MisroutedLink> {
+  if (await exists(requested)) return "stay";
   for (const candidate of candidates) {
-    if (await exists(candidate)) return combPath(candidate);
+    if (await exists(candidate)) return { to: combPath(candidate) };
   }
-  return null;
+  return "missing";
 }
 
 const CONCLUSIVE_MISS = new Set([401, 403, 404]);
@@ -160,17 +162,18 @@ export function misroutedLinkQuery(
 
 /**
  * What the `/file` route does with the probe (`misroutedLinkQuery`): wait,
- * stay on the link, or open `to`. Only an answer fetched since this mount
- * counts: a redirect cached by an earlier visit is checked again first, since
- * the addressed file may exist now. A failed check stays on the link.
+ * stay on the link, open `to`, or show "File not found". Only an answer
+ * fetched since this mount counts: a cached redirect or miss is checked again
+ * first, since the addressed file may exist now. A failed check stays on the
+ * link, which shows its own error.
  */
 export function misroutedLinkDecision(
   probing: boolean,
-  result: Pick<QueryObserverResult<string | null>, "data" | "isFetchedAfterMount" | "isSuccess">,
-): "wait" | "stay" | { to: string } {
+  result: Pick<QueryObserverResult<MisroutedLink>, "data" | "isFetchedAfterMount" | "isSuccess">,
+): "wait" | MisroutedLink {
   if (!probing) return "stay";
   if (!result.isFetchedAfterMount) return "wait";
-  return result.isSuccess && result.data ? { to: result.data } : "stay";
+  return (result.isSuccess && result.data) || "stay";
 }
 
 export interface AgentFsStateInput {
