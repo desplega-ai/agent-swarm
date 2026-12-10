@@ -23330,7 +23330,8 @@
                           "type": "string",
                           "enum": [
                             "claude",
-                            "codex"
+                            "codex",
+                            "antigravity"
                           ]
                         },
                         "limitId": {
@@ -24216,7 +24217,8 @@
                                   "type": "string",
                                   "enum": [
                                     "claude",
-                                    "codex"
+                                    "codex",
+                                    "antigravity"
                                   ]
                                 },
                                 "limitId": {
