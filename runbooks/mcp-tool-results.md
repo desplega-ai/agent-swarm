@@ -42,7 +42,7 @@ structuredContent = { ...data, success: ok, message, details?, nudge? }
 isError = !ok
 ```
 
-A tool whose `details` is derived from `data` only sets `omitStructuredDetails` on its success result (script tools, db-query, memory-get, get-tasks, slack-read). Claude Code sends the model only the structured channel of a success, so the duplicate costs tokens in every later call. The text channel keeps `details` for the harnesses that read it.
+A tool whose `details` is derived from `data` only sets `omitStructuredDetails` on its success result (script tools, db-query, memory-get, get-tasks, slack-read). Claude Code sends the model only the structured channel of a success, so the duplicate costs tokens in every later call. The text channel keeps `details` for the harnesses that read it. Script (`ctx.swarm.*`) and extension callers keep `details` in both channels: the registrar ignores the flag for those origins.
 
 The payload rendering goes LAST in the text join: harnesses that truncate long text cut from the tail (or keep head+tail), so `message` and `nudge` lead and a cut lands inside the payload — a truncated JSON rendering still shows its first key values.
 

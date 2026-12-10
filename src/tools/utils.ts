@@ -214,7 +214,8 @@ export type SwarmToolResult<TData extends SwarmToolData = SwarmToolData> = {
    * carries `data` verbatim. ctx-control sets it when the duplicate rendering
    * is what pushes a result over the size budget; a tool may set it when its
    * `details` is derived from `data` only (Claude Code sends the model only the
-   * structured channel of a success). The text channel keeps `details`.
+   * structured channel of a success). The text channel keeps `details`, and
+   * script and extension callers keep it in both channels.
    */
   omitStructuredDetails?: boolean;
   /**
@@ -1037,9 +1038,18 @@ const ctxControlMiddleware: FinalizeMiddleware = async (result, ctx) => {
   return fillPreviewToBudget(json, (preview) => spilled(`JSON payload head:\n${preview}`));
 };
 
+// omitStructuredDetails saves model context only. Script and extension callers
+// read structuredContent as data, so they keep `details` there.
+const keepDetailsForCodeCallersMiddleware: FinalizeMiddleware = (result, ctx) =>
+  result.omitStructuredDetails &&
+  (ctx.callOrigin === "script-sdk" || ctx.callOrigin === "extension")
+    ? { ...result, omitStructuredDetails: false }
+    : result;
+
 // Ordered and security-sensitive: ctx-control runs only after the result and
 // any dynamic nudge have been scrubbed, and before the final wire transform.
 const FINALIZE_PIPELINE: FinalizeMiddleware[] = [
+  keepDetailsForCodeCallersMiddleware,
   scrubMiddleware,
   nudgeMiddleware,
   ctxControlMiddleware,
