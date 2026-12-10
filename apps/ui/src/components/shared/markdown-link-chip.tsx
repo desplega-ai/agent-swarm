@@ -2,18 +2,12 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   BookOpen,
   Cable,
-  CircleCheck,
-  CircleDot,
   ClipboardCheck,
   Clock,
   Contact,
   FileClock,
   FileText,
   FolderGit,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
   Globe,
   LayoutGrid,
   Link2,
@@ -26,7 +20,7 @@ import {
 import { type MouseEvent, type ReactNode, useMemo } from "react";
 import { defaultRehypePlugins, type ExtraProps, type StreamdownProps } from "streamdown";
 import { api } from "@/api/client";
-import type { AgentTask, VcsLinkState } from "@/api/types";
+import type { AgentTask, ScriptRunWithJournal, VcsLinkState } from "@/api/types";
 import { useOptionalStatusContext } from "@/app/status-context";
 import { FileKindIcon } from "@/components/comb/file-icon";
 import { useLinkPreviewClick } from "@/components/link-preview/link-preview-state";
@@ -34,7 +28,15 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useCombLinks } from "@/hooks/use-comb-links";
 import { useVcsLinkState } from "@/hooks/use-vcs-link-state";
+import {
+  approvalChipStatus,
+  type ChipStatus,
+  plain,
+  scheduleChipStatus,
+  taskChipStatus,
+} from "@/lib/chip-status";
 import { shortId } from "@/lib/short-id";
+import { VCS_CI_LOOKS, VCS_STATE_LOOKS, WaitMark } from "@/lib/status-marks";
 import {
   DASHBOARD_ROUTES,
   type DashboardRoute,
@@ -50,6 +52,7 @@ import { cn } from "@/lib/utils";
 import { BrandLogo } from "./brand-logo";
 import { InAppOrExternalLink } from "./in-app-or-external-link";
 import { LinkHoverBody } from "./link-hover-card";
+import { TaskStatusIcon } from "./task-status-icon";
 
 /** The sidebar's icon for each route. */
 const ROUTE_ICONS: Record<DashboardRoute, LucideIcon> = {
@@ -71,62 +74,126 @@ const ROUTE_ICONS: Record<DashboardRoute, LucideIcon> = {
   people: Contact,
 };
 
-interface Named {
-  /** The query key's first part, shared with the entity's own hook. */
-  key: string;
+interface Entity {
+  /** The entity's own hook's query key, so the chip shares its cache entry. */
+  key: (id: string) => readonly unknown[];
   /** Null: read the cache only. */
   fetch: ((id: string) => Promise<unknown>) | null;
   name: (data: unknown) => string | undefined;
+  status?: (data: unknown) => ChipStatus | undefined;
+  /** True while the fetched entity can still change state: the chip polls it. */
+  live?: (data: unknown) => boolean;
 }
 
-function named<T>(
-  key: string,
+function entity<T>(
+  key: (id: string) => readonly unknown[],
   fetch: ((id: string) => Promise<T>) | null,
   name: (data: T) => string | undefined,
-): Named {
-  return { key, fetch, name: (data) => name(data as T) };
+  status?: (data: T) => ChipStatus | undefined,
+  live?: (data: T) => boolean,
+): Entity {
+  return {
+    key,
+    fetch,
+    name: (data) => name(data as T),
+    status: status && ((data) => status(data as T)),
+    live: live && ((data) => live(data as T)),
+  };
 }
 
-/** Where a chip finds a name. A task can carry its whole log, so tasks and sessions (a root task) read only the cache. */
-const NAMED: Partial<Record<DashboardRoute, Named>> = {
-  pages: named(
-    "page",
+const byId = (key: string) => (id: string) => [key, id] as const;
+
+/**
+ * Where a chip finds a name and a status. A task can carry its whole log and a
+ * script run its journal, so tasks, sessions (a root task) and script runs read
+ * only the cache. Each key matches the entity's own hook (`useTask`,
+ * `useWorkflowRunSlim`, `useScriptRun`, `useScheduledTask`, `useApprovalRequest`).
+ */
+const ENTITIES: Partial<Record<DashboardRoute, Entity>> = {
+  pages: entity(
+    byId("page"),
     (id) => api.getPage(id),
     (page) => page.title,
   ),
-  apps: named(
-    "app",
+  apps: entity(
+    byId("app"),
     (id) => api.getApp(id),
     (data) => data.app.name,
   ),
-  workflows: named(
-    "workflow",
+  workflows: entity(
+    byId("workflow"),
     (id) => api.fetchWorkflow(id),
     (workflow) => workflow.name,
   ),
-  agents: named(
-    "agent",
+  agents: entity(
+    byId("agent"),
     (id) => api.fetchAgent(id, false),
     (agent) => agent.name,
   ),
-  tasks: named<AgentTask>("task", null, taskListTitle),
-  sessions: named<AgentTask>("task", null, taskListTitle),
+  tasks: entity<AgentTask>(byId("task"), null, taskListTitle, taskChipStatus),
+  sessions: entity<AgentTask>(byId("task"), null, taskListTitle, taskChipStatus),
+  "workflow-runs": entity(
+    (id) => ["workflow-run", id, "slim"],
+    (id) => api.fetchWorkflowRunSlim(id),
+    () => undefined,
+    (run) => plain(run.status),
+    // A failed run can be retried under the same id; only completed and skipped are final.
+    (run) => run.status !== "completed" && run.status !== "skipped",
+  ),
+  "script-runs": entity<ScriptRunWithJournal>(
+    byId("script-run"),
+    null,
+    (data) => data.run.scriptName,
+    (data) => plain(data.run.status),
+  ),
+  schedules: entity(
+    byId("scheduled-task"),
+    (id) => api.fetchSchedule(id),
+    (schedule) => schedule.name,
+    scheduleChipStatus,
+    // Enabled and paused each flip to the other at any time.
+    () => true,
+  ),
+  "approval-requests": entity(
+    byId("approval-request"),
+    (id) => api.fetchApprovalRequest(id),
+    (data) => data.approvalRequest.title,
+    (data) => approvalChipStatus(data.approvalRequest),
+    // Only a pending request gets resolved; a resolved one stays as it is.
+    (data) => data.approvalRequest.status === "pending",
+  ),
 };
 
-/** The resolved name of a dashboard link. Undefined until known, or when the swarm has no such thing. */
-function useLinkName(link: SwarmLink | null): string | undefined {
-  const entry = link?.type === "dashboard" ? NAMED[link.route] : undefined;
+/**
+ * Poll a fetched entity while it can still change (`Entity.live`). Cache-only
+ * entities (tasks, sessions, script runs) never poll: their own pages refresh
+ * the shared cache entry.
+ */
+export const LIVE_STATUS_POLL_MS = 30_000;
+
+/**
+ * The resolved name and live status of a dashboard link. Each is undefined
+ * until known, or when the swarm has no such thing.
+ */
+function useLinkLook(link: SwarmLink | null): { name?: string; status?: ChipStatus } {
+  const entry = link?.type === "dashboard" ? ENTITIES[link.route] : undefined;
   const id = link?.type === "dashboard" ? link.id : "";
   const fetchEntity = entry?.fetch;
   const { data } = useQuery({
-    queryKey: [entry?.key ?? "swarm-link", id],
+    queryKey: entry ? entry.key(id) : ["swarm-link", id],
     queryFn: fetchEntity ? () => fetchEntity(id) : skipToken,
-    select: (value: unknown) => (entry && value ? entry.name(value) : undefined),
+    select: (value: unknown) =>
+      entry && value
+        ? { name: entry.name(value)?.trim() || undefined, status: entry.status?.(value) }
+        : undefined,
     staleTime: 5 * 60_000,
-    refetchInterval: false,
+    refetchInterval: (query) =>
+      fetchEntity && query.state.data && entry?.live?.(query.state.data)
+        ? LIVE_STATUS_POLL_MS
+        : false,
     retry: false,
   });
-  return data?.trim() || undefined;
+  return data ?? {};
 }
 
 /** The origins this dashboard knows: its own, the swarm's configured dashboard, and agent-fs. */
@@ -207,34 +274,13 @@ const PROVIDER_LOGOS: Record<ExternalProvider | "github", string> = {
   slack: "/integration-logos/slack.svg",
 };
 
-type StateLook = { icon: LucideIcon; tone: string; label: string };
-
-/** A PR/MR or issue state as an icon and color; merged uses the deferral line's `GitMerge`. */
-const STATE_LOOKS: Record<"pull" | "issue", Partial<Record<VcsLinkState["state"], StateLook>>> = {
-  pull: {
-    open: { icon: GitPullRequest, tone: "text-status-success-strong", label: "Open" },
-    draft: { icon: GitPullRequestDraft, tone: "text-status-neutral-strong", label: "Draft" },
-    merged: { icon: GitMerge, tone: "text-status-paused-strong", label: "Merged" },
-    closed: { icon: GitPullRequestClosed, tone: "text-status-error-strong", label: "Closed" },
-  },
-  issue: {
-    open: { icon: CircleDot, tone: "text-status-success-strong", label: "Open issue" },
-    closed: { icon: CircleCheck, tone: "text-status-paused-strong", label: "Closed issue" },
-  },
-};
-
-const CI_LOOKS: Partial<Record<VcsLinkState["ci"], { tone: string; label: string }>> = {
-  pending: { tone: "bg-status-active-solid motion-safe:animate-pulse", label: "CI running" },
-  pass: { tone: "bg-status-success-solid", label: "CI passed" },
-  fail: { tone: "bg-status-error-strong", label: "CI failed" },
-};
-
 /** The state icon and CI dot of a PR/MR or issue chip, or nothing while the state is unknown. */
 function vcsStateMarks({ state, noun }: { state: VcsLinkState | undefined; noun: string }) {
-  const look = state && state.kind !== "unknown" ? STATE_LOOKS[state.kind][state.state] : undefined;
+  const look =
+    state && state.kind !== "unknown" ? VCS_STATE_LOOKS[state.kind][state.state] : undefined;
   if (!state || !look) return { icon: null, dot: null };
   const Icon = look.icon;
-  const ci = CI_LOOKS[state.ci];
+  const ci = VCS_CI_LOOKS[state.ci];
   return {
     icon: (
       <Icon
@@ -261,8 +307,10 @@ function vcsStateMarks({ state, noun }: { state: VcsLinkState | undefined; noun:
 /**
  * One parsed link as a chip: an icon and a short label, with a hover card
  * (`LinkHoverBody`). A dashboard link reads as its name when the dashboard
- * has it ("Page cfd9bc4b" otherwise), shows its route's icon and opens in
- * the same tab. A drive file reads as its name and opens in Comb while Comb
+ * has it ("Page cfd9bc4b" otherwise) and opens in the same tab. Its icon is
+ * the live status (`TaskStatusIcon`) when the entity has one (task, session,
+ * workflow or script run, paused schedule, approval request), else the
+ * route's icon. A drive file reads as its name and opens in Comb while Comb
  * is connected, else in a new tab. A share link reads "Shared file". GitHub,
  * GitLab, Bitbucket, Azure Repos, Linear, Jira and Slack links show the
  * provider's logo and read `repo#N`, `repo!N`, `repo@sha`, `ENG-42` or "Slack
@@ -285,7 +333,7 @@ export function SwarmLinkView({
   noTip?: boolean;
   onClick?: (event: MouseEvent<HTMLElement>) => void;
 }) {
-  const name = useLinkName(link);
+  const { name, status } = useLinkLook(link);
   const vcsState = useVcsLinkState(vcsRefOf(link));
   const combTo = useCombLinks()(link.type === "file" ? link.href : null);
   // On the task and session pages a file or page link opens the preview panel.
@@ -297,7 +345,17 @@ export function SwarmLinkView({
   const iconClass = "size-3.5 shrink-0 self-center text-muted-foreground";
   if (link.type === "dashboard") {
     const Icon = ROUTE_ICONS[link.route];
-    icon = <Icon aria-hidden className={iconClass} />;
+    icon = status?.wait ? (
+      <WaitMark kind={status.wait} phase="deferred" label={status.label} className="self-center" />
+    ) : status ? (
+      <TaskStatusIcon
+        status={status.status}
+        label={status.label}
+        className="size-3.5 self-center"
+      />
+    ) : (
+      <Icon aria-hidden className={iconClass} />
+    );
     label = name ?? `${DASHBOARD_ROUTES[link.route]} ${shortId(link.id)}`;
     to = link.path;
   } else if (link.type === "file") {

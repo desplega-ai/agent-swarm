@@ -656,7 +656,7 @@ function humanWho(who: string): string {
  * old raw labels, since today's labels drop the owner and a task title can
  * read exactly like one.
  */
-export function eventWaitOf(task: AgentTask): EventWait | null {
+export function eventWaitOf(task: Pick<AgentTask, "deferredWait" | "output">): EventWait | null {
   const wait = task.deferredWait;
   if (wait) {
     if (wait.kind !== "event" || wait.source !== "github") return null;
