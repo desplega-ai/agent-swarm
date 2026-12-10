@@ -46,6 +46,7 @@ import {
 } from "../linear/sync";
 import { getTemplateDefinition } from "../prompts/registry";
 import { linearContextKey } from "../tasks/context-key";
+import { kvWriteAuthError } from "../tools/kv/kv-write-auth";
 import { workflowEventBus } from "../workflows/event-bus";
 import { waitUntil } from "./workflow-wait";
 
@@ -1079,5 +1080,22 @@ describe("rate limits (item 6)", () => {
     expect(takeProgressActivitySlot(sessionId, now + 1)).toBe(false);
     expect(takeProgressActivitySlot(sessionId, now + 60_001)).toBe(true);
     expect(PROGRESS_ACTIVITIES_PER_MINUTE).toBeLessThan(200);
+  });
+});
+
+describe("Linear KV namespaces", () => {
+  test("generic KV writes cannot forge Linear session rows; sibling integration namespaces stay writable", async () => {
+    for (const ns of [
+      "integration:linear:session-members",
+      "integration:linear:elicitation",
+      "integration:linear:prompt",
+      "integration:linear:bot-app-user-id",
+    ]) {
+      expect(await kvWriteAuthError(ns, { agentId: undefined }, "k")).toContain(
+        "Linear integration",
+      );
+    }
+    expect(await kvWriteAuthError("integration:other", { agentId: undefined }, "k")).toBeNull();
+    expect(await kvWriteAuthError("integration:linearish", { agentId: undefined }, "k")).toBeNull();
   });
 });
