@@ -38,6 +38,10 @@ test("native request survives persistence and start without changing Swarm assig
   const options = { agentId: "native-worker", opencodeAgent: "team/reviewer" };
   const task = await createTaskExtended("synthetic task", options);
   expect((await getTaskById(task.id)) as unknown).toMatchObject(options);
+  expect(await getPendingTaskForAgent("native-worker")).toBeNull();
+  expect(
+    await getPendingTaskForAgent("native-worker", undefined, { nativeOpencodeAgent: true }),
+  ).toMatchObject({ id: task.id });
   expect((await startTask(task.id)) as unknown).toMatchObject(options);
   await failTask(task.id, "synthetic test finished");
 });

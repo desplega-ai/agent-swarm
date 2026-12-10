@@ -1259,6 +1259,18 @@ export function tasksContract(engine: ContractEngine): void {
         agentId: null,
         lastUpdatedAt: T1,
       });
+      await seedTask(storage, {
+        id: "native",
+        agentId: "ag",
+        opencodeAgent: "team/reviewer",
+        routing_reason: "skill",
+      });
+      expect(await repo.releasePendingPoolTask("native", "ag", T1)).toBe(0);
+      expect(await repo.findTaskById("native")).toMatchObject({
+        status: "pending",
+        agentId: "ag",
+        opencodeAgent: "team/reviewer",
+      });
     });
 
     test("deferred waits: admission reads and inserts", async () => {

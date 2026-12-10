@@ -1283,6 +1283,8 @@ async function escalateUnreclaimedResumes(findings: HeartbeatFindings): Promise<
   const hasLead = lead != null && (await isAgentReachable(lead));
 
   for (const resume of stale) {
+    // A worker-local native definition cannot be re-delegated by the Lead.
+    if (resume.opencodeAgent) continue;
     if (!resume.parentTaskId) continue; // Defensive — resumes always have a parent.
 
     // Budget guard: a resume already at the generation cap must NOT spawn another

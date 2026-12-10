@@ -26,6 +26,7 @@ import {
   initDb,
   startTask,
   supersedeTask,
+  upsertSwarmConfig,
 } from "../be/db";
 import { createTrackerSync, getTrackerSync } from "../be/db-queries/tracker";
 import {
@@ -310,6 +311,47 @@ describe("Heartbeat — reroute-decision fallback (DES-523)", () => {
   // --------------------------------------------------------------------------
   // Phase 3 — reaper (escalateUnreclaimedResumes, run via codeLevelTriage)
   // --------------------------------------------------------------------------
+
+  test("an offline native retry stays pinned past the generic reaper grace", async () => {
+    await createAgent({ name: "lead", isLead: true, status: "busy" });
+    const worker = await createAgent({
+      name: "native offline",
+      isLead: false,
+      status: "idle",
+      provider: "opencode",
+    });
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: worker.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: '["team/reviewer"]',
+    });
+    const original = await createTaskExtended("native crash", {
+      agentId: worker.id,
+      opencodeAgent: "team/reviewer",
+    });
+    await startTask(original.id);
+    await supersedeTask(original.id, { reason: "crash_recovery", resumeTaskId: null });
+    const recovery = await createResumeFollowUp({
+      parentId: original.id,
+      reason: "crash_recovery",
+      preferredAgentId: worker.id,
+    });
+    if (recovery.kind !== "created") throw new Error("expected native recovery");
+    await getDbClient().run("UPDATE agents SET status = 'offline' WHERE id = ?", [worker.id]);
+    await ageCreatedAtPastGrace(recovery.task.id);
+    for (let i = 0; i < 2; i++) {
+      expect((await codeLevelTriage()).escalatedReroutes).toEqual([]);
+      expect(await getTaskById(recovery.task.id)).toMatchObject({
+        status: "pending",
+        agentId: worker.id,
+        opencodeAgent: "team/reviewer",
+      });
+    }
+    expect(
+      (await getChildTasks(original.id)).filter((t) => t.taskType === "reroute-decision"),
+    ).toEqual([]);
+  });
 
   test("pinned resume older than grace → escalated to a Lead decision exactly once (idempotent)", async () => {
     const lead = await createAgent({ name: "lead", isLead: true, status: "busy" });

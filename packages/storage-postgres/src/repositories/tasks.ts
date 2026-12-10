@@ -559,6 +559,7 @@ export class PostgresTasksRepository extends BaseTasksRepository {
     const result = await this.db.run(sql`
       UPDATE agent_tasks SET "agentId" = NULL, status = 'unassigned', "lastUpdatedAt" = ${now}
       WHERE id = ${taskId} AND status = 'pending' AND "agentId" = ${agentId} AND pool_wake_at IS NULL
+        AND "opencodeAgent" IS NULL
         AND COALESCE(routing_reason, '') != 'human_pinned'`);
     return result.changes;
   }

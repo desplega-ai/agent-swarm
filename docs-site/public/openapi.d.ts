@@ -21253,6 +21253,8 @@ export interface paths {
                 header?: {
                     /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to poll for work when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
                     "X-Runtime-Instance-ID"?: string;
+                    /** @description This claiming runtime supports worker-local native OpenCode agent selection. */
+                    "X-OpenCode-Agent-Selection"?: "1";
                     /** @description URL-encoded JSON {provider: {tier: model}} of the worker's MODEL_TIER_* env overrides. Stored on the agent row and applied at claim time (modelSource=worker-env). */
                     "X-Model-Tier-Overrides"?: string;
                 };

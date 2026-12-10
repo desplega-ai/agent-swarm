@@ -49968,6 +49968,19 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "1"
+              ],
+              "description": "This claiming runtime supports worker-local native OpenCode agent selection."
+            },
+            "required": false,
+            "description": "This claiming runtime supports worker-local native OpenCode agent selection.",
+            "name": "X-OpenCode-Agent-Selection",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "URL-encoded JSON {provider: {tier: model}} of the worker's MODEL_TIER_* env overrides. Stored on the agent row and applied at claim time (modelSource=worker-env)."
             },
             "required": false,

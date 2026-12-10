@@ -196,6 +196,8 @@ export async function routePoolTasks(
   if (enabled && !opts.taskIds) {
     const pending = await getStorage().repos.tasks.listPoolPendingTasks();
     for (const task of pending.map(rowToAgentTask)) {
+      // Native definitions belong to the explicitly selected worker.
+      if (task.opencodeAgent) continue;
       const agent = allAgents.find((a) => a.id === task.agentId);
       const pool = pools.find((p) => p.id === agent?.runtimePoolId);
       const expired =

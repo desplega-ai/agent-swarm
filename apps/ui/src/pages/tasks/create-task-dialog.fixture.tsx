@@ -78,9 +78,14 @@ test("OpenCode create-task form forwards the optional native ID", async () => {
       'input[placeholder="Default (swarm), e.g. project-reviewer"]',
     );
     expect(input?.value).toBe("");
-    await act(async () => {
-      await userEvent.type(input!, "team/reviewer");
-    });
+    // Flush each controlled-input update before the next key. One outer act
+    // batches the whole userEvent sequence in happy-dom, unlike browser events.
+    for (const key of "team/reviewer") {
+      await act(async () => {
+        await userEvent.type(input!, key);
+      });
+    }
+    expect(input?.value).toBe("team/reviewer");
     const submit = [...document.querySelectorAll("button")].find((button) =>
       button.textContent?.includes("Create task"),
     );

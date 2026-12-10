@@ -170,6 +170,7 @@ async function logAffinityDispatchSkip(
 export async function getPendingTaskForAgent(
   agentId: string,
   probe?: PendingTaskProbe,
+  runtime: { nativeOpencodeAgent?: boolean } = {},
 ): Promise<AgentTask | null> {
   // Get all pending tasks for this agent, ordered by priority (desc) then creation time (asc)
   const rows = await tasksRepo().listPendingTasksForAgent(agentId);
@@ -180,6 +181,9 @@ export async function getPendingTaskForAgent(
   for (const row of rows) {
     const task = rowToAgentTask(row);
     if (task.opencodeAgent) {
+      // Support belongs to this claiming process, not the shared agent identity.
+      // Legacy MCP polling has no native-selector execution contract.
+      if (!runtime.nativeOpencodeAgent) continue;
       const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
       // Revoking one selection must not prevent unrelated queued work from
       // dispatching. Keep the task pending for operator correction/reopen.

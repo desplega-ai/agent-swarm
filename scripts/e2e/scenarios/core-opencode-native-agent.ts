@@ -120,7 +120,30 @@ export const coreOpencodeNativeAgent: Scenario = {
       const mcpTask = asRecord(mcp.data.task);
       tasks.push(asString(mcpTask.id, "MCP task id"));
       expect(mcpTask.opencodeAgent === "project-reviewer", "MCP selector persisted");
-      const poll = await ctx.api("GET", "/api/poll", { agentId: worker });
+      const legacyPoll = await ctx.api("GET", "/api/poll", { agentId: worker });
+      expectStatus(legacyPoll, [200], "old worker polls during rolling upgrade");
+      expect(
+        asRecord(legacyPoll.json).trigger === null,
+        "old runtime cannot claim native selection",
+      );
+      const ordinary = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `Ordinary upgrade work ${ctx.nonce}`,
+          agentId: worker,
+          routingReason: "human_pinned",
+          priority: 1,
+        },
+      });
+      expectStatus(ordinary, [201], "ordinary task still supported by old runtime");
+      const ordinaryId = asString(asRecord(ordinary.json).id, "ordinary task id");
+      tasks.push(ordinaryId);
+      const legacyOrdinary = await ctx.api("GET", "/api/poll", { agentId: worker });
+      expect(
+        asRecord(asRecord(legacyOrdinary.json).trigger).taskId === ordinaryId,
+        "unsupported native rows do not block ordinary work",
+      );
+      const nativeHeaders = { "X-OpenCode-Agent-Selection": "1" };
+      const poll = await ctx.api("GET", "/api/poll", { agentId: worker, headers: nativeHeaders });
       expectStatus(poll, [200], "claim native task");
       const trigger = asRecord(asRecord(poll.json).trigger);
       const claimed = asRecord(trigger.task);
@@ -129,6 +152,11 @@ export const coreOpencodeNativeAgent: Scenario = {
         "claim retains native selector and worker identity",
       );
       const id = asString(claimed.id, "claimed id");
+      const oldAfterNew = await ctx.api("GET", "/api/poll", { agentId: worker });
+      expect(
+        asRecord(oldAfterNew.json).trigger === null,
+        "new runtime support must not authorize an old runtime of the same agent",
+      );
       expectStatus(
         await ctx.api("POST", `/api/tasks/${id}/finish`, {
           agentId: worker,
@@ -152,7 +180,10 @@ export const coreOpencodeNativeAgent: Scenario = {
         asRecord(asRecord(reopened.json).task).opencodeAgent === "project-reviewer",
         "retry retains selector",
       );
-      const retryPoll = await ctx.api("GET", "/api/poll", { agentId: worker });
+      const retryPoll = await ctx.api("GET", "/api/poll", {
+        agentId: worker,
+        headers: nativeHeaders,
+      });
       expectStatus(retryPoll, [200], "reclaim native task before policy revocation");
       const retriedTask = asRecord(asRecord(asRecord(retryPoll.json).trigger).task);
       expectStatus(

@@ -161,6 +161,16 @@ ID but revalidate current policy and resolve a fresh definition. Ordinary child
 tasks and lead follow-ups do not automatically inherit this persona.
 If policy is revoked, recovery is explicitly skipped and dependencies settle
 without a replacement; heartbeat sweeps continue rather than retrying an exception.
+Queued steering that cannot be promoted after revocation is cancelled with an
+audit reason; a new rejected submission leaves no message behind. Offline native
+retries stay pinned beyond the generic reroute grace, including runtime-pool
+stranding, and pre-create routing hooks cannot move their worker-local selection.
+
+During rolling upgrades, native tasks wait for a supporting runtime. Updated
+OpenCode runners advertise `X-OpenCode-Agent-Selection: 1` on each `/api/poll`;
+an older process (even one sharing the same agent ID) cannot claim them. Ordinary
+tasks remain available to older workers. Legacy MCP `poll-task` does not dispatch
+native selections.
 
 Null, blank/malformed IDs, explicit `swarm`, missing/disabled/hidden/subagent-only
 definitions, non-approved selections, harness mismatch, and unavailable explicit

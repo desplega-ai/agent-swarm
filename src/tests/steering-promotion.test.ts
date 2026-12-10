@@ -15,7 +15,9 @@ import {
   getTaskById,
   initDb,
   startTask,
+  upsertSwarmConfig,
 } from "../be/db";
+import { requestSteering } from "../be/steering";
 import { buildResumeContextPreamble } from "../commands/context-preamble";
 import { codeLevelTriage } from "../heartbeat/heartbeat";
 import { handlePoll } from "../http/poll";
@@ -92,6 +94,42 @@ describe("steering promotion on terminal tasks", () => {
       parentTaskId: task.id,
       task: "preserve this instruction",
       taskType: "follow-up",
+    });
+  });
+
+  test("revoked native promotion rolls back repeated terminal submissions and settles queued steering", async () => {
+    const worker = await createAgent({
+      name: "native steering",
+      isLead: false,
+      status: "idle",
+      provider: "opencode",
+    });
+    const policy = { scope: "agent" as const, scopeId: worker.id, key: "OPENCODE_ALLOWED_AGENTS" };
+    await upsertSwarmConfig({ ...policy, value: '["team/reviewer"]' });
+    const task = await createTaskExtended("native steering parent", {
+      agentId: worker.id,
+      opencodeAgent: "team/reviewer",
+    });
+    await startTask(task.id);
+    const queued = await requestSteering({ taskId: task.id, message: "queued before revocation" });
+    await upsertSwarmConfig({ ...policy, value: "[]" });
+    await completeTask(task.id, "done");
+    expect(await getSteeringMessagesForTask(task.id)).toEqual([
+      expect.objectContaining({ id: queued.steeringMessageId, status: "cancelled" }),
+    ]);
+    for (let i = 0; i < 2; i++) {
+      await expect(
+        requestSteering({ taskId: task.id, message: "rejected terminal steering" }),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    }
+    expect(await getSteeringMessagesForTask(task.id)).toHaveLength(1);
+    expect(await getChildTasks(task.id)).toEqual([]);
+    // Restoring approval permits the same-worker follow-up, not a default persona.
+    await upsertSwarmConfig({ ...policy, value: '["team/reviewer"]' });
+    const accepted = await requestSteering({ taskId: task.id, message: "approved follow-up" });
+    expect(await getTaskById(accepted.promotedTaskId!)).toMatchObject({
+      agentId: worker.id,
+      opencodeAgent: "team/reviewer",
     });
   });
 

@@ -4606,6 +4606,9 @@ async function pollForTriggerOnce(opts: PollOptions): Promise<Trigger | null> {
   }
   injectTraceContext(headers);
   if (opts.harnessProvider) {
+    if (opts.harnessProvider === "opencode") {
+      headers["X-OpenCode-Agent-Selection"] = "1";
+    }
     headers["X-Model-Tier-Overrides"] = encodeURIComponent(
       JSON.stringify(workerModelTierOverrides(opts.harnessProvider)),
     );

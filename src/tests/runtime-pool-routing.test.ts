@@ -23,6 +23,7 @@ import {
   startTask,
   updateAgentProfile,
   upsertBudget,
+  upsertSwarmConfig,
 } from "../be/db";
 import { isInTransaction } from "../be/db-client";
 import { upsertRuntimeInstance } from "../be/multi-runtime";
@@ -138,6 +139,28 @@ async function createAfterEventDelivery(options: Parameters<typeof createTaskExt
 }
 
 describe("server pool routing", () => {
+  test("a stranded native task stays pinned without a pool wake or live runtime", async () => {
+    const worker = await sleeper("native worker");
+    await getDbClient().run("UPDATE agents SET provider = 'opencode' WHERE id = ?", [worker.id]);
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: worker.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: '["team/reviewer"]',
+    });
+    const task = await createTaskExtended("native stranded work", {
+      agentId: worker.id,
+      opencodeAgent: "team/reviewer",
+      routingReason: "skill",
+    });
+    await updateRuntimePool(pool.id, { enabled: false });
+    await routePoolTasks();
+    expect(await getTaskById(task.id)).toMatchObject({
+      status: "pending",
+      agentId: worker.id,
+      opencodeAgent: "team/reviewer",
+    });
+  });
   test.each(["RUNTIME_WAKE_GRACE_SEC"])("%s validates nonnegative integers", (key) => {
     for (const value of ["0", "5000"]) expect(validateConfigValue(key, value)).toBeNull();
     for (const value of ["-1", "0.5", "invalid"])

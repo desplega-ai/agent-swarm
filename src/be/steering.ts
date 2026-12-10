@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { TaskSteerEvent } from "../extensions/contract";
+import { NativeOpencodePolicyError } from "../tasks/errors";
 import {
   type Agent,
   type AgentTask,
@@ -17,6 +18,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import { isSteeringEnabled as readSteeringEnabled } from "../utils/steering-enabled";
 import { steeringAttachmentsSection } from "../utils/task-attachment-links";
 import {
+  cancelPendingSteeringForTask,
   createLogEntry,
   createSteeringMessage,
   createTaskExtended,
@@ -298,7 +300,22 @@ export async function markSteeringUndeliverable(
       throw new SteeringRequestError("Task not found", 404);
     }
 
-    const promotedTask = await promoteSteeringToTask(task, message);
+    let promotedTask: AgentTask;
+    try {
+      promotedTask = await promoteSteeringToTask(task, message);
+    } catch (error) {
+      if (!(error instanceof NativeOpencodePolicyError)) throw error;
+      // These previously accepted messages cannot run after policy revocation.
+      // Settle them explicitly instead of leaving terminal-task sweeps retrying.
+      await cancelPendingSteeringForTask(task.id);
+      await createLogEntry({
+        eventType: "task_steering",
+        taskId: task.id,
+        newValue: "cancelled",
+        metadata: { reason: "native_agent_policy_denied", error: error.message },
+      });
+      return { message: (await getSteeringMessageById(id))! };
+    }
     const promotedMessage = await markSteeringPromoted(message.id, promotedTask.id);
     if (!promotedMessage) {
       throw new SteeringRequestError("Failed to promote steering message", 500);
@@ -444,35 +461,45 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
       : undefined;
   const effectiveMode: SteerMode = degradedFrom ? "queue" : requestedMode;
 
-  const steeringMessage = await createSteeringMessage({
-    taskId: activeTask.id,
-    body,
-    mode: requestedMode,
-    source: args.source ?? "api",
-    createdByKind: args.createdByKind ?? "system",
-    createdByUserId: args.createdByUserId,
-    createdByAgentId: args.createdByAgentId,
-    attachments,
-  });
+  try {
+    return await getStorage().transaction(async () => {
+      const steeringMessage = await createSteeringMessage({
+        taskId: activeTask.id,
+        body,
+        mode: requestedMode,
+        source: args.source ?? "api",
+        createdByKind: args.createdByKind ?? "system",
+        createdByUserId: args.createdByUserId,
+        createdByAgentId: args.createdByAgentId,
+        attachments,
+      });
 
-  const canReachLiveSession =
-    supportedModes.length > 0 && (activeTask.status === "in_progress" || preStart);
-  if (!canReachLiveSession) {
-    const promotedTask = await promoteSteeringToTask(activeTask, steeringMessage);
-    await markSteeringPromoted(steeringMessage.id, promotedTask.id);
-    return {
-      outcome: "promoted",
-      steeringMessageId: steeringMessage.id,
-      promotedTaskId: promotedTask.id,
-      effectiveMode,
-      degradedFrom,
-    };
+      const canReachLiveSession =
+        supportedModes.length > 0 && (activeTask.status === "in_progress" || preStart);
+      if (!canReachLiveSession) {
+        const promotedTask = await promoteSteeringToTask(activeTask, steeringMessage);
+        await markSteeringPromoted(steeringMessage.id, promotedTask.id);
+        return {
+          outcome: "promoted",
+          steeringMessageId: steeringMessage.id,
+          promotedTaskId: promotedTask.id,
+          effectiveMode,
+          degradedFrom,
+        };
+      }
+
+      return {
+        outcome: effectiveMode === "steer" ? "steered" : "queued",
+        steeringMessageId: steeringMessage.id,
+        effectiveMode,
+        degradedFrom,
+      };
+    });
+  } catch (error) {
+    // The failed synchronous submission (including its message row) rolled back.
+    if (error instanceof NativeOpencodePolicyError) {
+      throw new SteeringRequestError(error.message, 403);
+    }
+    throw error;
   }
-
-  return {
-    outcome: effectiveMode === "steer" ? "steered" : "queued",
-    steeringMessageId: steeringMessage.id,
-    effectiveMode,
-    degradedFrom,
-  };
 }
