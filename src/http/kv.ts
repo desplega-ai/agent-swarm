@@ -177,6 +177,7 @@ const incrKvHeader = route({
   tags: ["KV"],
   params: z.object({ key: KvKeySchema }),
   body: kvIncrBodySchema,
+  maxBodyBytes: MAX_KV_BODY_BYTES,
   responses: RESPONSES_PUT,
   rbac: { permission: "kv.write.any" },
 });

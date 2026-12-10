@@ -562,7 +562,7 @@
       "scenarios": ["http-malformed-json", "linear-emulate-flows"]
     },
     "request-body-cap": {
-      "description": "A route's body cap holds for a chunked upload with no Content-Length: the public script endpoint refuses args over 1 MiB and POST /api/pages a body over 5 MiB with 413, and the page is not stored. Small chunked bodies still succeed.",
+      "description": "A route's body cap holds for a chunked upload with no Content-Length: the public script endpoint refuses args over 1 MiB and POST /api/pages a body over 5 MiB and both KV increments a body over 2 MiB with 413; the page is not stored and the counters do not move. Small chunked bodies still succeed.",
       "scenarios": ["http-chunked-body-cap"]
     },
     "provider-webhooks": {

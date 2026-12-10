@@ -1,7 +1,8 @@
 // A route's body cap also holds for a chunked upload, which carries no Content-Length.
-// The public script endpoint refuses an args body over 1 MiB and POST /api/pages a page
-// body over 5 MiB, both with 413, and the page is not stored. A small chunked body still
-// reaches each route, so the 413 comes from the cap, not from the transfer encoding.
+// The public script endpoint refuses an args body over 1 MiB, POST /api/pages a page body
+// over 5 MiB and both KV increments a body over 2 MiB, all with 413. The page is not stored
+// and the counters do not move. A small chunked body still reaches each route, so the 413
+// comes from the cap, not from the transfer encoding.
 import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
@@ -9,6 +10,7 @@ import { registerAgent, upsertScript } from "./script-helpers";
 
 const SCRIPT_ARGS_MAX_BYTES = 1024 * 1024;
 const PAGE_BODY_MAX_BYTES = 5 * 1024 * 1024;
+const KV_BODY_MAX_BYTES = 2 * 1024 * 1024;
 
 /** POST `body` as a stream, so the request goes out chunked with no Content-Length. */
 async function postChunked(
@@ -74,7 +76,7 @@ export const httpChunkedBodyCap: Scenario = {
     );
 
     // ── pages ──
-    const pageHeaders = { Authorization: `Bearer ${ctx.apiKey}`, "X-Agent-ID": agentId };
+    const writeHeaders = { Authorization: `Bearer ${ctx.apiKey}`, "X-Agent-ID": agentId };
     const page = (slug: string, body: string) =>
       JSON.stringify({ slug, title: `chunked ${ctx.nonce}`, contentType: "text/html", body });
     const pageId = (slug: string) =>
@@ -83,7 +85,7 @@ export const httpChunkedBodyCap: Scenario = {
       )?.id;
 
     const keptSlug = `chunked-ok-${ctx.nonce}`;
-    const kept = await postChunked(ctx, "/api/pages", pageHeaders, page(keptSlug, "<p>ok</p>"));
+    const kept = await postChunked(ctx, "/api/pages", writeHeaders, page(keptSlug, "<p>ok</p>"));
     expect(
       kept.status === 201 && pageId(keptSlug) !== undefined,
       `a small chunked page is stored: ${kept.status} ${kept.text.slice(0, 200)}`,
@@ -94,11 +96,35 @@ export const httpChunkedBodyCap: Scenario = {
       await postChunked(
         ctx,
         "/api/pages",
-        pageHeaders,
+        writeHeaders,
         page(bigSlug, "x".repeat(PAGE_BODY_MAX_BYTES)),
       ),
       "chunked page body over 5 MiB",
     );
     expect(pageId(bigSlug) === undefined, "the oversized chunked page is not stored");
+
+    // ── KV increment, path- and header-addressed ──
+    const counterKey = `chunked-${ctx.nonce}`;
+    const oversizedIncr = JSON.stringify({ by: 1, pad: "x".repeat(KV_BODY_MAX_BYTES) });
+    for (const path of [
+      `/api/kv/_/e2e-chunked-${ctx.nonce}/${counterKey}`,
+      `/api/kv/${counterKey}`,
+    ]) {
+      const first = await postChunked(ctx, `${path}/incr`, writeHeaders, JSON.stringify({ by: 1 }));
+      expect(
+        first.status === 200 && asRecord(JSON.parse(first.text)).value === 1,
+        `a small chunked incr at ${path} sets 1: ${first.status} ${first.text.slice(0, 200)}`,
+      );
+      expectTooLarge(
+        await postChunked(ctx, `${path}/incr`, writeHeaders, oversizedIncr),
+        `chunked incr over 2 MiB at ${path}`,
+      );
+      const read = await ctx.api("GET", path, { agentId });
+      expectStatus(read, [200], `read ${path}`);
+      expect(
+        asRecord(read.json).value === 1,
+        `the refused incr leaves ${path} at 1, got ${read.text.slice(0, 200)}`,
+      );
+    }
   },
 };
