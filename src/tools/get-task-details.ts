@@ -18,10 +18,11 @@ import { type AgentTask, AgentTaskStatusSchema, TaskDependencyFailurePolicySchem
 import { getUserCommsPrefs } from "@/utils/requester-comms";
 
 /**
- * Reductions the size fit may apply, each one opted out of by its `include` value:
- * `logs` returns every log row verbatim, `text` returns every text field uncut.
+ * Parts an agent-facing response leaves out or reduces, each one opted back in by its `include`
+ * value: `logs` returns every log row verbatim, `text` returns every text field uncut, and
+ * `requester` returns the full requester profile.
  */
-export const GET_TASK_DETAILS_INCLUDE = ["logs", "text"] as const;
+export const GET_TASK_DETAILS_INCLUDE = ["logs", "text", "requester"] as const;
 type GetTaskDetailsInclude = (typeof GET_TASK_DETAILS_INCLUDE)[number];
 
 export const getTaskDetailsInputSchema = z.object({
@@ -30,7 +31,7 @@ export const getTaskDetailsInputSchema = z.object({
     .array(z.enum(GET_TASK_DETAILS_INCLUDE))
     .optional()
     .describe(
-      'Opt out of the size fit. A response that fits the budget is never reduced. One that does not is reduced only as far as needed, and `fitted` lists what changed. "logs": every log row verbatim. "text": every text field (task, output, progress, failureReason, requester notes, log values) uncut. A result over the wire limit still spills to KV.',
+      'Opt out of the size fit. A response that fits the budget is never reduced. One that does not is reduced only as far as needed, and `fitted` lists what changed. "logs": every log row verbatim. "text": every text field (task, output, progress, failureReason, requester notes, log values) uncut. A result over the wire limit still spills to KV. "requester": the email, notes and comms preferences of the requester; the default is name and title.',
     ),
 });
 
@@ -227,6 +228,37 @@ export const getTaskDetailsOutputSchema = swarmToolOutputSchema({
 });
 
 type GetTaskDetailsArgs = z.infer<typeof getTaskDetailsInputSchema>;
+
+/**
+ * Harness and delivery bookkeeping that no agent acts on. Agent-facing calls omit these task
+ * keys; script and extension calls, the API and the dashboard keep them.
+ */
+const OPS_TASK_KEYS = [
+  "claudeSessionId",
+  "credentialKeySuffix",
+  "credentialKeyType",
+  "providerMeta",
+  "harnessVariant",
+  "harnessVariantMeta",
+  "peakContextPercent",
+  "peakContextTokens",
+  "contextWindowSize",
+  "compactionCount",
+  "notifiedAt",
+  "swarmVersion",
+  "routingAffinity",
+  "routingAffinityInvalid",
+  "slackProgressMessageTs",
+  "slackTreeRootMessageTs",
+  "vcsInstallationId",
+  "vcsNodeId",
+] as const satisfies ReadonlyArray<keyof AgentTask>;
+
+function withoutOpsKeys(task: AgentTask): AgentTask {
+  const view: Partial<AgentTask> = { ...task };
+  for (const key of OPS_TASK_KEYS) delete view[key];
+  return view as AgentTask;
+}
 
 /**
  * Payload budget for the agent-facing response, in UTF-8 bytes of the JSON data. The text
@@ -468,11 +500,24 @@ export async function getTaskDetailsHandler(
   };
 
   // Script and extension calls never reach a model context, so they keep the full shape.
+  // A model gets the task without bookkeeping keys, and the requester as name and title:
+  // the task prompt already carries the profile of the session's own requester.
   const origin = ctx.kind === "owner" ? ctx.requestInfo?.callOrigin : undefined;
+  const included = new Set(include ?? []);
   const data =
     origin === "script-sdk" || origin === "extension"
       ? full
-      : fitToBudget(full, new Set(include ?? []));
+      : fitToBudget(
+          {
+            ...full,
+            task: withoutOpsKeys(task),
+            requestedBy:
+              requestedBy && !included.has("requester")
+                ? { name: requestedBy.name, title: requestedBy.title ?? requestedBy.role }
+                : requestedBy,
+          },
+          included,
+        );
   const reducedParts = data.fitted?.include ?? [];
   const fitNote = reducedParts.length
     ? ` Fitted to the size budget; include ${JSON.stringify(reducedParts)} for the rest.`
@@ -480,10 +525,8 @@ export async function getTaskDetailsHandler(
 
   return toolOk(
     `Task "${taskId}" (${task.status}${task.statusKind ? `, ${task.statusKind}` : ""}) details retrieved.${fitNote}`,
-    {
-      details: JSON.stringify(data),
-      data,
-    },
+    // `details` is the same JSON as `data`: the structured channel carries it once.
+    { details: JSON.stringify(data), data, omitStructuredDetails: true },
   );
 }
 
@@ -493,7 +536,7 @@ export const registerGetTaskDetailsTool = (server: McpServer) => {
     {
       title: "Get task details",
       description:
-        'Returns detailed information about a specific task, including output, failure reason, attachments and log history. A response over the size budget is fitted with the least loss: log rows drop fields that repeat the task, then the oldest non-lifecycle rows, then the longest text is cut. `fitted` lists each reduction; include ["logs", "text"] returns the rest.',
+        'Returns detailed information about a specific task, including output, failure reason, attachments and log history. A response over the size budget is fitted with the least loss: log rows drop fields that repeat the task, then the oldest non-lifecycle rows, then the longest text is cut. `fitted` lists each reduction; include ["logs", "text"] returns the rest. The requester is name and title; include ["requester"] returns the profile.',
       annotations: { readOnlyHint: true },
       inputSchema: getTaskDetailsInputSchema,
       outputSchema: getTaskDetailsOutputSchema,

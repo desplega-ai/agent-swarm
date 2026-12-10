@@ -11,7 +11,7 @@ import {
 import { POSTGRES_CONNECT_TIMEOUT_S, POSTGRES_KEEPALIVE_PARAMS } from "./boot";
 import { decodeRows, type ResultColumn, type TimestampFormats } from "./codec";
 import { type CheckMessages, mapPostgresError, SQLSTATE } from "./errors";
-import { checkOwnerFence, mayWrite, type OwnerFence } from "./owner-fence";
+import { checkOwnerFence, mayWrite, OWNER_FENCE_KEY, type OwnerFence } from "./owner-fence";
 
 /**
  * The Postgres engine client over `Bun.SQL` (decision D14).
@@ -589,6 +589,75 @@ export class PostgresClient implements DbClient {
     }, 0);
   }
 
+  /**
+   * Statements that Postgres refuses inside a transaction (CREATE or DROP
+   * INDEX CONCURRENTLY), each autocommitted on one reserved connection. A
+   * fenced client's plain statement runs in a write transaction (`execute`),
+   * where they fail with SQLSTATE 25001. Ownership is kept: with a fence, each
+   * `run` first checks on that connection, in a short transaction, that this
+   * process still owns the database, and throws `OwnershipLostError` if not.
+   * `unfenced` skips the check: only for a statement that writes nothing, such
+   * as releasing a session lock the callback took.
+   *
+   * With a fence, the session also holds the write fence (owner-fence.ts) in
+   * shared mode from before the first statement until the callback ends: a
+   * transaction-level hold would end at each check's COMMIT, before the
+   * statement it guards. So a new owner's drain waits for a statement that
+   * is still running here (a CONCURRENTLY build takes minutes), and the next
+   * `run` after the takeover fails its check: a stale builder stops.
+   */
+  async autocommit<T>(
+    fn: (
+      run: (text: string) => Promise<Record<string, unknown>[]>,
+      unfenced: (text: string) => Promise<Record<string, unknown>[]>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    if (this.inTransaction()) {
+      throw new Error("[pg-client] autocommit() was called inside a transaction");
+    }
+    const conn = await this.pool.reserve();
+    const fence = this.options.fence;
+    const unfenced = async (text: string) => [...(await conn.unsafe(text))];
+    let fencePid: number | null = null;
+    try {
+      if (fence) {
+        const [held] = await conn.unsafe(
+          "SELECT pg_advisory_lock_shared($1), pg_backend_pid() AS pid",
+          [OWNER_FENCE_KEY],
+        );
+        fencePid = Number(held?.pid);
+      }
+      return await fn(async (text) => {
+        if (fence) {
+          await conn.unsafe("BEGIN");
+          try {
+            await checkOwnerFence(conn, fence);
+            await conn.unsafe("COMMIT");
+          } catch (err) {
+            await conn.unsafe("ROLLBACK").catch(() => {});
+            throw err;
+          }
+        }
+        return unfenced(text);
+      }, unfenced);
+    } finally {
+      if (fencePid !== null) {
+        const released = await conn
+          .unsafe("SELECT pg_advisory_unlock_shared($1) AS released", [OWNER_FENCE_KEY])
+          .then(
+            (rows) => rows[0]?.released === true,
+            () => false,
+          );
+        // A pooled session that kept the fence would block every later
+        // takeover: end that session instead of handing it back.
+        if (!released) {
+          await this.pool.unsafe("SELECT pg_terminate_backend($1)", [fencePid]).catch(() => {});
+        }
+      }
+      conn.release();
+    }
+  }
+
   async close(): Promise<void> {
     await this.pool.close({ timeout: 5 });
   }
@@ -627,6 +696,11 @@ export function openPostgresPool(options: PostgresConnectionOptions): PoolHandle
       default_transaction_isolation: "serializable",
       TimeZone: "UTC",
       jit: "off",
+      // pgvector's HNSW scan (memory search): a wider candidate list for recall,
+      // and an iterative scan that keeps going until the filtered LIMIT fills.
+      // Custom settings: harmless on a server without pgvector.
+      "hnsw.ef_search": "100",
+      "hnsw.iterative_scan": "relaxed_order",
       ...POSTGRES_KEEPALIVE_PARAMS,
     },
   }) as unknown as PoolHandle;

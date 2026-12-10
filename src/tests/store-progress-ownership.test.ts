@@ -113,7 +113,7 @@ describe("store-progress task ownership", () => {
       (await call({ taskId: own.id, progress: "halfway" }, ownerId)).structuredContent?.success,
     ).toBe(true);
     expect((await getTaskById(own.id))?.progress).toBe("halfway");
-    const result = await call({ taskId: own.id, status: "completed", output: "done" }, ownerId);
+    const result = await call({ taskId: own.id, status: "completed", output: "Answer" }, ownerId);
     expect(result.structuredContent?.success).toBe(true);
     expect((await getTaskById(own.id))?.status).toBe("completed");
   });

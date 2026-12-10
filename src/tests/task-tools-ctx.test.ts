@@ -50,8 +50,7 @@ describe("task tool ctx", () => {
     // composes structuredContent (data spread + success/message) only at the
     // registerTool boundary, not inside the handler itself.
     expect(result.ok).toBe(true);
-    const data = result.data as { task: { id: string; requestedByUserId?: string } };
-    expect(data.task.requestedByUserId).toBe(user.id);
+    const data = result.data as { task: { id: string } };
 
     const stored = await getTaskById(data.task.id);
     expect(stored?.status).toBe("pending");

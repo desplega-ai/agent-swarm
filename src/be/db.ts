@@ -370,6 +370,7 @@ export {
   getAgentById,
   getAgentDailyTaskCounts,
   getAgentHarnessProviders,
+  getAgentHeader,
   getAgentNamesByIds,
   getAgentStatusCounts,
   getAllAgents,
