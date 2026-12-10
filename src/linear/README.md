@@ -52,7 +52,8 @@ src/linear/
   oauth.ts      # OAuth route handlers (authorize, callback, status)
   webhook.ts    # Inbound webhook handler (issue events -> swarm tasks)
   outbound.ts   # Outbound sync (event bus -> Linear comments)
-  sync.ts       # Sync helpers (status mapping, etc.)
+  sync.ts       # Sync helpers (status mapping, AgentSession activities, etc.)
+  rate-limit.ts # 429 + Retry-After retry, per-session progress-activity budget
   types.ts      # TypeScript types for Linear payloads
   index.ts      # Public exports
 ```
@@ -64,3 +65,6 @@ src/linear/
 - **Inbound**: Webhook events create swarm tasks via `createTaskExtended(source: "linear")`. The webhook handler verifies HMAC signatures using `LINEAR_SIGNING_SECRET`.
 - **Outbound**: Subscribes to the workflow event bus for `task.completed` and `task.failed` events. Posts completion/failure comments back to the linked Linear issue.
 - **Loop prevention**: A 5-second window prevents outbound sync from firing immediately after an inbound webhook (checked via `lastSyncOrigin` + `lastSyncedAt` on the tracker_sync row).
+- **AgentSession (Workbench)**: progress updates become the session `plan` checklist (finished on completion, last step canceled on failure); PR and preview URLs in progress or output, and the task's linked PR, are added to `externalUrls`; `request-human-input` on a Linear task posts an `elicitation` (Approve/Deny or option buttons) and the reply in Linear answers the request; workspace and team `guidance` from the webhook goes into the task prompt, team guidance last.
+- **Follow-ups**: a prompt or a new session on an issue whose task finished creates a child task (`parentTaskId` = the finished task). The finished task's own lineage, including its linked PR, does not count as duplicate work.
+- **Rate limits**: GraphQL calls retry a 429 after `Retry-After` (up to 2 retries, waits over 60 s are not retried). Progress activities are capped at 120 per session per minute; past that, progress only updates the plan.

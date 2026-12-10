@@ -10,7 +10,7 @@ import {
   LINEAR_BODY_MAX,
   teardownLinearOutboundSync,
 } from "../linear/outbound";
-import { taskSessionMap } from "../linear/sync";
+import { sessionElicitations, taskSessionMap } from "../linear/sync";
 import {
   createStandaloneScheduleTask,
   prepareStandaloneScheduleTask,
@@ -40,6 +40,10 @@ mock.module("../linear/sync", () => ({
   postAgentSessionThought: mockPostAgentSessionThought,
   postAgentSessionAction: mockPostAgentSessionAction,
   endAgentSession: mockEndAgentSession,
+  addAgentSessionExternalUrls: () => Promise.resolve(),
+  updateAgentSessionPlan: () => Promise.resolve(),
+  postAgentSessionElicitation: () => Promise.resolve(),
+  sessionElicitations,
   taskSessionMap,
 }));
 
