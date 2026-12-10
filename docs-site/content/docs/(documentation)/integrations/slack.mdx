@@ -239,7 +239,7 @@ A quick completed follow-up edits the card in place: it finished within `SLACK_C
 
 Set `SLACK_RENDER_V2_QUIET_LEAD_THREADS=true` to keep Lead threads to the Lead's replies: a successful Lead follow-up that ends without `slack-reply` posts no card; failed or cancelled follow-ups and resumed asks still post their cards. See [Quiet Lead threads](/docs/ui/configuration#quiet-lead-threads-in-slack).
 
-Set `SLACK_REPLY_FOOTER_ENABLED=false` to hide the task details footer from outcome cards, agent replies, and replies mirrored from Sessions. The footer is enabled by default. Reply content, citations, and attachments still appear.
+Set `SLACK_REPLY_FOOTER_ENABLED=false` to hide the task details footer from outcome cards, agent replies, and replies mirrored from Sessions. The footer is enabled by default. Reply content, citations, and attachments still appear. The verified check (✓) on a source that sets `verifies` follows the footer: with the footer off, the source shows its label instead.
 
 ### Answer feedback
 

@@ -20,6 +20,11 @@ mock.module("@/components/shared/message-copy-button", () => ({
   MessageCopyButton: () => null,
   messageActionClass: () => "",
 }));
+// The verified check renders for real: it sits in the reply's action row.
+mock.module("@/components/shared/task-citation-sources", () =>
+  require("../../shared/task-citation-sources"),
+);
+mock.module("@/lib/json-render/tip", () => require("../../../lib/json-render/tip"));
 mock.module("@/components/shared/relative-time", () => ({ RelativeTime: () => null }));
 mock.module("@/components/shared/status-badge", () => ({ StatusBadge: () => null }));
 mock.module("@/components/ui/button", () => ({
@@ -87,5 +92,37 @@ describe("SwarmReply agent attachments", () => {
     expect(html).toContain('data-slot="swarm-reply"');
     expect(html).toContain('data-from="agent"');
     expect(html).toContain("report.md");
+  });
+});
+
+describe("SwarmReply verified check", () => {
+  test("a completed reply puts the check, linked to its evidence, in the action row", () => {
+    const task = {
+      id: "t2",
+      task: "Fix the release page",
+      status: "completed",
+      output: "Release fixed.",
+      createdAt: "2026-11-07T12:00:00.000Z",
+      lastUpdatedAt: "2026-11-07T12:05:00.000Z",
+      citations: [
+        {
+          index: 1,
+          kind: "url",
+          ref: "https://example.com/check",
+          label: "Release check",
+          resolvedUrl: "https://example.com/check",
+          verified: "unchecked",
+          verifies: "release page loads 200",
+        },
+      ],
+    } as AgentTask;
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <SwarmReply task={task} />
+      </MemoryRouter>,
+    );
+    expect(html).toMatch(
+      /data-slot="verified-checks"[^>]*><a [^>]*href="https:\/\/example\.com\/check"[^>]*aria-label="Verified: release page loads 200"/,
+    );
   });
 });

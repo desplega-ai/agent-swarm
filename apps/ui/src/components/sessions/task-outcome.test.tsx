@@ -32,6 +32,11 @@ mock.module("@/components/shared/show-more", () => ({
   ShowMore: ({ children }: { children?: ReactNode }) => <section>{children}</section>,
 }));
 mock.module("@/components/shared/json-tree", () => ({ JsonTree: () => null }));
+// The sources line renders for real, so the outcome test sees its check icon.
+mock.module("@/components/shared/task-citation-sources", () =>
+  require("../shared/task-citation-sources"),
+);
+mock.module("@/lib/json-render/tip", () => require("../../lib/json-render/tip"));
 mock.module("@/components/shared/task-ui-spec-view", () => ({ TaskUiSpecView: () => null }));
 mock.module("@/components/ui/button", () => ({
   Button: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,
@@ -68,5 +73,30 @@ describe("TaskOutcome", () => {
     expect(html).toContain('data-markdown-image="image"');
     expect(html).toContain('data-src="https://cdn.example.com/session.png"');
     expect(html).toContain('aria-label="Session shot"');
+  });
+
+  test("renders the sources line and the verified check under it", () => {
+    const html = renderToStaticMarkup(
+      <TaskOutcome
+        task={task({
+          output: "Release fixed.",
+          citations: [
+            {
+              index: 1,
+              kind: "url",
+              ref: "https://example.com/check",
+              label: "Release page",
+              resolvedUrl: "https://example.com/check",
+              verified: "unchecked",
+              verifies: "release page loads 200",
+            },
+          ],
+        })}
+      />,
+    );
+    expect(html).toContain("General sources:");
+    expect(html).toContain("Release page");
+    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.com\/check"[^>]*aria-label="Verified/);
+    expect(html.indexOf("General sources:")).toBeLessThan(html.indexOf("Verified"));
   });
 });

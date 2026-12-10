@@ -213,7 +213,7 @@ describe("write-time checks", () => {
     const args = {
       taskId: task.id,
       status: "completed",
-      output: "Done",
+      output: "Answer",
       uiSpec: { spec: card("Deploys"), actions: { refresh: refreshAction } },
     };
     const meta = { requestInfo: { headers: { "x-agent-id": agentId } } };
@@ -253,7 +253,7 @@ describe("write-time checks", () => {
         {
           taskId: task.id,
           status: "completed",
-          output: "Done",
+          output: "Answer",
           uiSpec: { spec: card("Deploys"), actions: { refresh: refreshAction, ...actions } },
         },
         meta,
