@@ -52,11 +52,14 @@ export function jiraWorkflowEvents(
   const items = (Array.isArray(changelog?.items) ? changelog.items : []).filter(
     (item): item is ChangelogItem => !!item && typeof item === "object",
   );
-  const assignment = items.find((item) => isField(item, "assignee") && own(item, "to"));
+  // An assignee item with `to: null` is an explicit unassignment: it changes the shared state
+  // below but publishes no `jira.issue.assigned`.
+  const assigneeChange = items.find((item) => isField(item, "assignee"));
+  const assignment = assigneeChange && own(assigneeChange, "to") ? assigneeChange : undefined;
   const transition = items.find((item) => isField(item, "status") && own(item, "toString"));
   // The issue snapshot can lag its own changelog: every event of one update reports the new
   // assignee and status, so an update that does both sends two events that agree.
-  const assigneeAccountId = assignment ? own(assignment, "to") : fields.assignee?.accountId;
+  const assigneeAccountId = assigneeChange ? own(assigneeChange, "to") : fields.assignee?.accountId;
   const base = {
     issue_key: issue.key,
     issue_id: issue.id,
@@ -66,7 +69,7 @@ export function jiraWorkflowEvents(
       ? fields.labels.filter((label): label is string => typeof label === "string")
       : [],
     assignee:
-      (assignment ? own(assignment, "toString") : fields.assignee?.displayName) ??
+      (assigneeChange ? own(assigneeChange, "toString") : fields.assignee?.displayName) ??
       assigneeAccountId ??
       null,
     assignee_account_id: assigneeAccountId ?? null,

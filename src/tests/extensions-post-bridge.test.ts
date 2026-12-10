@@ -806,6 +806,32 @@ describe("extension post bridge: new events", () => {
         },
       },
       {
+        name: "one Jira update that unassigns and transitions",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The snapshot still names Bob, but the changelog clears him: no assignee is reported.
+          const stale = {
+            ...issue,
+            fields: {
+              ...issue.fields,
+              assignee: { accountId: "acc-bob", displayName: "Bob" },
+              status: { name: "Open" },
+            },
+          };
+          const items = [
+            { field: "assignee", from: "acc-bob", fromString: "Bob", to: null, toString: null },
+            { field: "status", from: "1", fromString: "Open", to: "3", toString: "In Review" },
+          ];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue: stale, changelog: { items } },
+            "wh-clear",
+          );
+          return [
+            { ...jiraBase, action: "transitioned", previousStatus: "Open", deliveryId: "wh-clear" },
+          ];
+        },
+      },
+      {
         name: "skipTask",
         event: "post.task.skipped",
         drive: async () => {
