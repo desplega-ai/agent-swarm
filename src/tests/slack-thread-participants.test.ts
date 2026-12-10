@@ -446,6 +446,13 @@ describe("buildTaskThreadParticipants", () => {
     expect(row?.label).toStartWith("<@U0EZE|Eze>");
     expect(row?.roles).toEqual(profile?.accessRoles);
     expect(row?.roles).not.toContain("viewer");
+    // A dashboard follow-up inherits the rows with another requester: the newest row
+    // stays the Slack sender and never takes the requester's name or roles.
+    const inherited = (
+      await buildTaskThreadParticipants({ ...newestRelinked, requestedByUserId: taras })
+    )?.people[0];
+    expect(inherited?.label).toStartWith("<@U0EZE|Zed>");
+    expect(inherited?.roles).toContain("viewer");
 
     // Put the links back: later tests resolve these Slack ids.
     await unlinkIdentity(zed, "slack", "U0EZE", ACTOR);

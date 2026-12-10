@@ -219,9 +219,11 @@ async function buildSlackParticipants(task: {
       ].filter(Boolean);
       // RBAC: the roles and the name come from one person, also after a relink. The row
       // then carries roles, so the name is kept to one line.
+      // Only when the stored sender is the requester: a dashboard follow-up inherits
+      // these rows with another person as its requester.
       const requester =
-        rbac && person.newest && !untrusted && task.requestedByUserId
-          ? await getUserById(task.requestedByUserId)
+        rbac && person.newest && !untrusted && user && user.id === task.requestedByUserId
+          ? user
           : undefined;
       const row = rbac ? await slackRowUser({ identity, stored: user, requester }) : {};
       const mention =

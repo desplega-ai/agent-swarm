@@ -70,8 +70,8 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
         const stored = person.userId ? await getUserById(person.userId) : undefined;
         const identity = await resolveIdentity("slack", person.slackUserId);
         const requester =
-          person.newest && !untrusted && task.requestedByUserId
-            ? await getUserById(task.requestedByUserId)
+          person.newest && !untrusted && stored && stored.id === task.requestedByUserId
+            ? stored
             : undefined;
         // The same person as the prompt row: see `slackRowUser`.
         const row = await slackRowUser({ identity, stored, requester });
