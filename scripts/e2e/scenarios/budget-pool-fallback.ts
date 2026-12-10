@@ -1,7 +1,7 @@
 import { sql, sqlList } from "../db";
 import { asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { createUser, registerLead, retireAgent, withMcp } from "./core-helpers";
+import { createUser, readTask, registerLead, retireAgent, withMcp } from "./core-helpers";
 
 const WORKERS = 12;
 const ROUNDS = 6;
@@ -62,12 +62,14 @@ export const budgetPoolFallback: Scenario = {
         );
         const data = asRecord(result.structuredContent);
         expect(result.isError !== true, `send-task ${label} failed: ${JSON.stringify(data)}`);
-        const task = asRecord(data.task);
+        // The result carries the routing outcome only: the requester is on the stored row.
+        const id = asString(asRecord(data.task).id ?? data.taskId, `${label} task id`);
+        const stored = await readTask(ctx, id);
         expect(
-          task.requestedByUserId === requester,
-          `${label} has requester ${task.requestedByUserId}`,
+          stored.requestedByUserId === requester,
+          `${label} has requester ${stored.requestedByUserId}`,
         );
-        return asString(task.id ?? data.taskId, `${label} task id`);
+        return id;
       };
 
       for (let round = 0; round < ROUNDS; round++) {

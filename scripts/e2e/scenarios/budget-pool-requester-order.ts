@@ -42,11 +42,13 @@ async function checkRequesterOrder(ctx: ScenarioContext) {
         }),
       );
       const task = asRecord(asRecord(result.structuredContent).task);
+      const id = asString(task.id, "pool task id");
+      // The result carries the routing outcome only: the requester is on the stored row.
       expect(
-        task.status === "unassigned" && task.requestedByUserId === requester,
+        task.status === "unassigned" && (await readTask(ctx, id)).requestedByUserId === requester,
         "pool task queued for its requester",
       );
-      return asString(task.id, "pool task id");
+      return id;
     };
 
     await setBudget(capped, 0);
