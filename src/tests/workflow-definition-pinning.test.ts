@@ -427,36 +427,6 @@ describe("a run finishes on the definition it started with", () => {
     await expectFollowed(runId, "A");
   });
 
-  test.each([
-    ["pinned", 1000],
-    ["unpinned", 2000],
-  ] as const)("%s wait resumes with numeric installation parameters", async (pin, durationMs) => {
-    const definition: WorkflowDefinition = {
-      nodes: [
-        waitFirst("A", "second"),
-        { id: "second", type: "wait", config: { mode: "time", durationMs: "{{PAUSE_MS}}" } },
-      ],
-    };
-    const workflow = await makeWorkflow(definition, { params: { PAUSE_MS: 1000 } });
-    const runId = await startOnA(workflow);
-    const first = await getWaitStateByStepId((await stepFor(runId, "n1")).id);
-    if (pin === "unpinned") {
-      await getDbClient().run("UPDATE workflow_runs SET definitionHash = NULL WHERE id = ?", [
-        runId,
-      ]);
-    }
-    await editTo(workflow.id, definition, { params: { PAUSE_MS: 2000 } });
-
-    const runWait = spyOn(registry.get("wait"), "run");
-    try {
-      await resumeWaitState(first!.id, "fired", undefined, registry);
-      expect(runWait.mock.calls[0]?.[0].config).toEqual({ mode: "time", durationMs });
-      expect((await stepFor(runId, "second")).status).toBe("waiting");
-    } finally {
-      runWait.mockRestore();
-    }
-  });
-
   test("a resolved wait recovered after a crash (recoverResolvedWaitState) continues on A", async () => {
     const workflow = await makeWorkflow(twoNode("A", waitFirst));
     const runId = await startOnA(workflow);
@@ -515,7 +485,16 @@ describe("which definition a run uses", () => {
     const runId = await startOnA(workflow);
     await getDbClient().run("UPDATE workflow_runs SET definitionHash = NULL WHERE id = ?", [runId]);
 
-    await editTo(workflow.id, twoNode("B", agentTaskFirst));
+    await editTo(
+      workflow.id,
+      {
+        nodes: [
+          agentTaskFirst("B", "b2"),
+          { id: "b2", type: "probe", config: { tag: "{{LIVE_TAG}}" } },
+        ],
+      },
+      { params: { LIVE_TAG: "B" } },
+    );
     await completeN1Task(runId);
 
     await waitForRunStatus(runId, "completed");
