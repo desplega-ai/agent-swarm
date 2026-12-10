@@ -26,6 +26,7 @@ function parseText(label: string, text: string, yaml: boolean): unknown {
 /** The configured sources, or `[]` when neither variable is set (boot unchanged). */
 export async function loadImportSources(
   env: Record<string, string | undefined> = process.env,
+  deploymentEnv: (key: string) => string | undefined = (key) => env[key],
 ): Promise<ImportSource[]> {
   const inline = env.SWARM_IMPORT_SOURCES?.trim();
   const file = env.SWARM_IMPORT_SOURCES_FILE?.trim();
@@ -50,5 +51,16 @@ export async function loadImportSources(
 
   const parsed = ImportSourcesSchema.safeParse(raw);
   if (!parsed.success) throw new ImportConfigError(formatIssues(label, parsed.error.issues));
+  // A config writer must not pick which server env var is sent to a registry they chose.
+  if (deploymentEnv(label) !== env[label]) {
+    const fromRow = parsed.data.flatMap((source, index) =>
+      source.type === "npm" && source.tokenEnv
+        ? [
+            `${label}.${index}.tokenEnv: only allowed when ${label} is set in the deployment env, not a swarm_config row`,
+          ]
+        : [],
+    );
+    if (fromRow.length) throw new ImportConfigError(fromRow);
+  }
   return parsed.data;
 }

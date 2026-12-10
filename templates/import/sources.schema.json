@@ -2,41 +2,99 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "array",
   "items": {
-    "type": "object",
-    "properties": {
-      "id": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 64,
-        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-        "description": "Stable source id. Owns every resource this source imports."
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Stable source id. Owns every resource this source imports."
+          },
+          "type": {
+            "type": "string",
+            "const": "dir",
+            "description": "A package directory on the API host."
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Absolute path of the package root. Read only; mount it read-only."
+          },
+          "onConflict": {
+            "default": "noop",
+            "description": "`noop` keeps UI/API edits and skips resources this source does not own. `overwrite` makes the files win and adopts same-named resources.",
+            "type": "string",
+            "enum": [
+              "noop",
+              "overwrite"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "path"
+        ],
+        "additionalProperties": false
       },
-      "type": {
-        "type": "string",
-        "const": "dir",
-        "description": "v1 ships the `dir` source only."
-      },
-      "path": {
-        "type": "string",
-        "minLength": 1,
-        "description": "Absolute path of the package root. Read only; mount it read-only."
-      },
-      "onConflict": {
-        "default": "noop",
-        "description": "`noop` keeps UI/API edits and skips resources this source does not own. `overwrite` makes the files win and adopts same-named resources.",
-        "type": "string",
-        "enum": [
-          "noop",
-          "overwrite"
-        ]
+      {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Stable source id. Owns every resource this source imports."
+          },
+          "type": {
+            "type": "string",
+            "const": "npm",
+            "description": "One exact version of a package on an npm registry. Nothing in it runs."
+          },
+          "package": {
+            "type": "string",
+            "maxLength": 214,
+            "pattern": "^(?:@[a-z0-9~-][a-z0-9._~-]*\\/)?[a-z0-9~-][a-z0-9._~-]*$",
+            "description": "Package name, for example `@acme/team-skills`."
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+            "description": "Exact version. Change it and restart to upgrade."
+          },
+          "registry": {
+            "description": "Registry base URL. Defaults to https://registry.npmjs.org.",
+            "type": "string",
+            "format": "uri"
+          },
+          "tokenEnv": {
+            "description": "Name of the env var holding the registry token, sent as a Bearer token. Never the token itself.",
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "onConflict": {
+            "default": "noop",
+            "description": "`noop` keeps UI/API edits and skips resources this source does not own. `overwrite` makes the files win and adopts same-named resources.",
+            "type": "string",
+            "enum": [
+              "noop",
+              "overwrite"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "package",
+          "version"
+        ],
+        "additionalProperties": false
       }
-    },
-    "required": [
-      "id",
-      "type",
-      "path"
-    ],
-    "additionalProperties": false
+    ]
   },
   "$id": "https://github.com/desplega-ai/agent-swarm/blob/main/templates/import/sources.schema.json",
   "title": "Agent Swarm import sources",
