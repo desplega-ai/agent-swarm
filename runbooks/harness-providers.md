@@ -161,6 +161,8 @@ ID but revalidate current policy and resolve a fresh definition. Ordinary child
 tasks and lead follow-ups do not automatically inherit this persona.
 If policy is revoked, recovery is explicitly skipped and dependencies settle
 without a replacement; heartbeat sweeps continue rather than retrying an exception.
+The skip is persisted before dependency settlement. Restoring approval or worker
+authorization does not automatically restart that settled superseded attempt.
 The same skipped recovery applies when a pinned Lead loses its Lead role or a
 required capability: it cannot be replaced by another worker-local definition.
 Queued steering that cannot be promoted after revocation is cancelled with an
@@ -174,6 +176,9 @@ discovery and `/resume`; an older process (even one sharing the same agent ID)
 cannot claim or resume them, and refused native tasks remain paused. Ordinary
 tasks remain available to older workers. Legacy MCP `poll-task` does not dispatch
 native selections.
+Human dashboard/API Resume queues the native task on its original worker instead
+of claiming it; no runtime-support header is needed from the dashboard. Only a
+supporting runtime can take that queued task, even if an old runtime is also live.
 
 Null, blank/malformed IDs, explicit `swarm`, missing/disabled/hidden/subagent-only
 definitions, non-approved selections, harness mismatch, and unavailable explicit

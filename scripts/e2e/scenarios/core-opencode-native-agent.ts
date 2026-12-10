@@ -188,6 +188,50 @@ export const coreOpencodeNativeAgent: Scenario = {
         ),
         "supporting runtime discovers the pinned native selector",
       );
+      const humanResume = await ctx.api("POST", `/api/tasks/${id}/resume`, { apiKey });
+      expectStatus(
+        humanResume,
+        [200],
+        "dashboard admin requests native resumption without a runtime header",
+      );
+      expect(
+        asRecord(asRecord(humanResume.json).task).status === "pending",
+        "human resumption queues work instead of claiming for an unknown runtime",
+      );
+      const oldAfterHuman = await ctx.api("GET", "/api/poll", { agentId: worker });
+      expect(
+        asRecord(oldAfterHuman.json).trigger === null,
+        "human resumption cannot authorize an old runtime",
+      );
+      const humanClaim = await ctx.api("GET", "/api/poll", {
+        agentId: worker,
+        headers: nativeHeaders,
+      });
+      expect(
+        asRecord(asRecord(humanClaim.json).trigger).taskId === id,
+        "supporting runtime claims human-resumed task",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/pause`, { agentId: worker }),
+        [200],
+        "pause again for direct runtime resume",
+      );
+      const operatorResume = await ctx.api("POST", `/api/tasks/${id}/resume`);
+      expectStatus(operatorResume, [200], "dashboard operator queues native resumption");
+      expect(
+        asRecord(asRecord(operatorResume.json).task).status === "pending",
+        "operator cannot bypass runtime admission",
+      );
+      const operatorClaim = await ctx.api("GET", "/api/poll", {
+        agentId: worker,
+        headers: nativeHeaders,
+      });
+      expectStatus(operatorClaim, [200], "claim operator-resumed native task");
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/pause`, { agentId: worker }),
+        [200],
+        "pause operator-resumed task",
+      );
       expectStatus(
         await ctx.api("POST", `/api/tasks/${id}/resume`, {
           agentId: worker,
@@ -220,7 +264,7 @@ export const coreOpencodeNativeAgent: Scenario = {
           body: {
             status: "failed",
             failureReason: "synthetic retry",
-            claimEpoch: claimed.claimEpoch,
+            claimEpoch: asRecord(asRecord(asRecord(operatorClaim.json).trigger).task).claimEpoch,
           },
         }),
         [200],

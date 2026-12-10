@@ -8,6 +8,7 @@ test("types and submits the full worker-local native ID @local", async ({
   api,
   asUser,
   clean,
+  swarm,
 }, testInfo) => {
   test.skip(!seed, "remote run without seed");
   const worker = await api.post<{ id: string }>("/api/agents", {
@@ -67,5 +68,42 @@ test("types and submits the full worker-local native ID @local", async ({
   const after = testInfo.outputPath("native-agent-after-submit.png");
   await page.screenshot({ path: after });
   await testInfo.attach("native-agent-after-submit", { path: after, contentType: "image/png" });
+  // Human Resume is a dispatch request, not a runtime capability assertion.
+  // Seed the legacy paused state via the existing task lifecycle routes.
+  const runtimeHeaders = {
+    Authorization: `Bearer ${swarm.apiKey}`,
+    "X-Agent-ID": worker.id,
+    "X-OpenCode-Agent-Selection": "1",
+  };
+  const claim = await page.request.get(`${swarm.apiUrl}/api/poll`, { headers: runtimeHeaders });
+  expect((await claim.json()).trigger.taskId).toBe(task.id);
+  expect(
+    (
+      await page.request.post(`${swarm.apiUrl}/api/tasks/${task.id}/pause`, {
+        headers: runtimeHeaders,
+      })
+    ).ok(),
+  ).toBe(true);
+  await page.reload();
+  const resume = page.waitForResponse(
+    (r) => r.url().endsWith(`/api/tasks/${task.id}/resume`) && r.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Resume", exact: true }).filter({ visible: true }).click();
+  const resumed = await resume;
+  expect(resumed.status()).toBe(200);
+  expect(await resumed.json()).toMatchObject({
+    task: { status: "pending", agentId: worker.id, opencodeAgent: "team/reviewer" },
+  });
+  const legacyPoll = await page.request.get(`${swarm.apiUrl}/api/poll`, {
+    headers: { Authorization: runtimeHeaders.Authorization, "X-Agent-ID": worker.id },
+  });
+  const legacyTrigger = (await legacyPoll.json()).trigger;
+  expect(legacyTrigger?.taskId).not.toBe(task.id);
+  if (legacyTrigger?.taskId) await api.post(`/api/tasks/${legacyTrigger.taskId}/cancel`, {});
+  const newPoll = await page.request.get(`${swarm.apiUrl}/api/poll`, { headers: runtimeHeaders });
+  expect((await newPoll.json()).trigger.task).toMatchObject({
+    id: task.id,
+    opencodeAgent: "team/reviewer",
+  });
   await clean.assertClean();
 });

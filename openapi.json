@@ -46810,6 +46810,7 @@
     "/api/tasks/{id}/resume": {
       "post": {
         "summary": "Resume a paused task",
+        "description": "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly.",
         "tags": [
           "Tasks"
         ],
@@ -46836,10 +46837,10 @@
               "enum": [
                 "1"
               ],
-              "description": "Required to resume a task with a native OpenCode agent selection."
+              "description": "Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch."
             },
             "required": false,
-            "description": "Required to resume a task with a native OpenCode agent selection.",
+            "description": "Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch.",
             "name": "X-OpenCode-Agent-Selection",
             "in": "header"
           }

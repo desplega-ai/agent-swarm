@@ -172,6 +172,22 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
     expect(await getChildTasks(parent.id)).toHaveLength(0);
     expect((await getTaskById(dependent.id))?.status).toBe("failed");
     await expect(codeLevelTriage()).resolves.toBeDefined();
+    expect((await getTaskById(parent.id))?.failureReason).toBe("native_agent_policy_denied");
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: '["project-reviewer"]',
+    });
+    await codeLevelTriage();
+    expect(await getChildTasks(parent.id)).toEqual([]);
+    expect((await getTaskById(dependent.id))?.status).toBe("failed");
+    await expect(
+      createResumeFollowUp({ parentId: parent.id, reason: "crash_recovery" }),
+    ).resolves.toEqual({
+      kind: "skipped",
+      reason: "native_agent_policy_denied",
+    });
   });
 
   test.each([
@@ -230,6 +246,17 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
     expect((await getTaskById(dependent.id))?.status).toBe("failed");
     expect(await getChildTasks(parent.id)).toEqual([]);
     await expect(codeLevelTriage()).resolves.toBeDefined();
+    expect((await getTaskById(parent.id))?.failureReason).toBe("native_agent_routing_denied");
+    if (change === "demoted")
+      await getDbClient().run("UPDATE agents SET isLead = 1 WHERE id = ?", [agent.id]);
+    else
+      await getDbClient().run("UPDATE agents SET capabilities = ? WHERE id = ?", [
+        JSON.stringify(["review"]),
+        agent.id,
+      ]);
+    await codeLevelTriage();
+    expect(await getChildTasks(parent.id)).toEqual([]);
+    expect((await getTaskById(dependent.id))?.status).toBe("failed");
   });
 
   test("native recovery skips authorization lost between pin validation and creation", async () => {

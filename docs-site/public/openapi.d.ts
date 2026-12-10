@@ -19322,12 +19322,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume a paused task */
+        /**
+         * Resume a paused task
+         * @description A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly.
+         */
         post: {
             parameters: {
                 query?: never;
                 header?: {
-                    /** @description Required to resume a task with a native OpenCode agent selection. */
+                    /** @description Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch. */
                     "X-OpenCode-Agent-Selection"?: "1";
                 };
                 path: {

@@ -280,6 +280,42 @@ export function tasksContract(engine: ContractEngine): void {
       await sup("s5", "2026-11-21T09:50:00.000Z");
       await seedTask(storage, { id: "s5r", parentTaskId: "s5", taskType: "resume" });
       await sup("old", "2026-11-01T00:00:00.000Z");
+      await sup("denied", T0, {
+        opencodeAgent: "reviewer",
+        failureReason: "native_agent_policy_denied",
+      });
+      await sup("routing-denied", T0, {
+        opencodeAgent: "reviewer",
+        failureReason: "native_agent_routing_denied",
+      });
+      expect(
+        ids(await repo.listSupersededWithoutResume(T1, "2026-11-20T00:00:00.000Z", "wf")),
+      ).toEqual(["s2", "s1"]);
+      await sup("native-to-deny", T0, { opencodeAgent: "reviewer" });
+      expect(
+        await repo.denyNativeRecovery("native-to-deny", "native_agent_policy_denied"),
+      ).toMatchObject({
+        status: "superseded",
+        failureReason: "native_agent_policy_denied",
+      });
+      expect(await repo.denyNativeRecovery("s1", "native_agent_policy_denied")).toBeNull();
+      await seedTask(storage, {
+        id: "native-active",
+        opencodeAgent: "reviewer",
+        status: "in_progress",
+      });
+      expect(
+        await repo.denyNativeRecovery("native-active", "native_agent_routing_denied"),
+      ).toBeNull();
+      await sup("native-resumed", T0, { opencodeAgent: "reviewer" });
+      await seedTask(storage, {
+        id: "existing-resume",
+        parentTaskId: "native-resumed",
+        taskType: "resume",
+      });
+      expect(
+        await repo.denyNativeRecovery("native-resumed", "native_agent_routing_denied"),
+      ).toBeNull();
       expect(
         ids(await repo.listSupersededWithoutResume(T1, "2026-11-20T00:00:00.000Z", "wf")),
       ).toEqual(["s2", "s1"]);
@@ -710,6 +746,8 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.pauseTask("b")).toMatchObject({ status: "paused", was_paused: 1 });
       expect(await repo.pauseTask("b")).toBeNull();
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
+      await repo.pauseTask("b");
+      expect(await repo.resumePausedTask("b", "pending")).toMatchObject({ status: "pending" });
     });
 
     test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {

@@ -1102,8 +1102,13 @@ export interface TasksRepository {
   ): Promise<{ id: string; agentId: string | null }[]>;
   /** `in_progress` to `paused` (sets `was_paused`). */
   pauseTask(id: string): Promise<TaskRow | null>;
-  /** `paused` to `in_progress`. */
-  resumePausedTask(id: string): Promise<TaskRow | null>;
+  /** `paused` to runtime execution, or pending dispatch for a human resume. */
+  resumePausedTask(id: string, status?: "pending" | "in_progress"): Promise<TaskRow | null>;
+  /** Persist the terminal native recovery decision before settling dependencies. */
+  denyNativeRecovery(
+    id: string,
+    reason: "native_agent_policy_denied" | "native_agent_routing_denied",
+  ): Promise<TaskRow | null>;
   /** The agent's paused tasks, oldest first (ties: insertion order). */
   listPausedTasksForAgent(
     agentId: string,
@@ -1870,6 +1875,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         WHERE t.status = 'superseded'
           AND t."workflowRunStepId" IS NULL
           AND t."failureReason" IS DISTINCT FROM ${workflowReason}
+          AND (t."opencodeAgent" IS NULL OR COALESCE(t."failureReason", '') NOT IN
+            ('native_agent_policy_denied', 'native_agent_routing_denied'))
           AND t."finishedAt" < ${finishedBefore}
           AND t."finishedAt" > ${finishedAfter}
           AND NOT EXISTS (
@@ -2573,14 +2580,29 @@ export abstract class BaseTasksRepository implements TasksRepository {
         RETURNING *`);
   }
 
-  resumePausedTask(id: string): Promise<TaskRow | null> {
+  resumePausedTask(
+    id: string,
+    status: "pending" | "in_progress" = "in_progress",
+  ): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
-        SET status = 'in_progress',
+        SET status = ${status},
             was_paused = ${true},
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'paused'
         RETURNING *`);
+  }
+
+  denyNativeRecovery(
+    id: string,
+    reason: "native_agent_policy_denied" | "native_agent_routing_denied",
+  ): Promise<TaskRow | null> {
+    return this.db.get<TaskRow>(sql`
+      UPDATE agent_tasks SET "failureReason" = ${reason}
+      WHERE id = ${id} AND status = 'superseded' AND "opencodeAgent" IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM agent_tasks c
+          WHERE c."parentTaskId" = ${id} AND c."taskType" = 'resume')
+      RETURNING *`);
   }
 
   listPausedTasksForAgent(

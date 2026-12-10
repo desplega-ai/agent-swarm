@@ -1141,10 +1141,12 @@ export async function pauseTask(id: string): Promise<AgentTask | null> {
 }
 
 /**
- * Resume a paused task - transitions it back to in_progress.
- * Called when worker restarts and picks up paused work.
+ * Runtime resume starts execution; a human native resume only queues dispatch.
  */
-export async function resumeTask(taskId: string): Promise<AgentTask | null> {
+export async function resumeTask(
+  taskId: string,
+  options: { queueForDispatch?: boolean } = {},
+): Promise<AgentTask | null> {
   const oldTask = await getTaskById(taskId);
   if (!oldTask || oldTask.status !== "paused") return null;
   if (oldTask.opencodeAgent) {
@@ -1153,7 +1155,16 @@ export async function resumeTask(taskId: string): Promise<AgentTask | null> {
     if (error) throw new Error(error);
   }
 
-  const row = await tasksRepo().resumePausedTask(taskId);
+  const row = await tasksRepo().resumePausedTask(
+    taskId,
+    options.queueForDispatch ? "pending" : "in_progress",
+  );
+  if (row && options.queueForDispatch) {
+    await getStorage().repos.agents.deleteActiveSessionByTask(taskId);
+    if (row.agentId) {
+      getStorage().afterCommit(() => publishWorkerNudge(row.agentId!, { kind: "work", taskId }));
+    }
+  }
 
   if (row && oldTask) {
     try {
@@ -1162,7 +1173,7 @@ export async function resumeTask(taskId: string): Promise<AgentTask | null> {
         taskId,
         agentId: row.agentId ?? undefined,
         oldValue: "paused",
-        newValue: "in_progress",
+        newValue: row.status,
         metadata: { resumed: true },
       });
     } catch {}

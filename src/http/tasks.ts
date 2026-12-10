@@ -1022,13 +1022,17 @@ const resumeTaskRoute = route({
   session: { taskParam: "id" },
   rbac: { permission: "task.action.own" },
   summary: "Resume a paused task",
+  description:
+    "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
   headers: z.object({
     "X-OpenCode-Agent-Selection": z
       .literal("1")
       .optional()
-      .describe("Required to resume a task with a native OpenCode agent selection."),
+      .describe(
+        "Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch.",
+      ),
   }),
   responses: {
     200: { description: "Task resumed", schema: TaskActionResultSchema },
@@ -3245,7 +3249,14 @@ export async function handleTasks(
       return true;
     }
 
-    if (task.opencodeAgent && req.headers["x-opencode-agent-selection"] !== "1") {
+    const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    const humanNativeResume =
+      Boolean(task.opencodeAgent) && (principal.kind === "user" || principal.kind === "operator");
+    if (
+      task.opencodeAgent &&
+      !humanNativeResume &&
+      req.headers["x-opencode-agent-selection"] !== "1"
+    ) {
       jsonError(res, "Native OpenCode resumption requires selector support from this runtime", 403);
       return true;
     }
@@ -3254,7 +3265,9 @@ export async function handleTasks(
       jsonError(res, nativeResumeError, 403);
       return true;
     }
-    const resumedTask = await resumeTask(parsed.params.id);
+    const resumedTask = await getStorage().transaction(() =>
+      resumeTask(parsed.params.id, { queueForDispatch: humanNativeResume }),
+    );
     if (!resumedTask) {
       jsonError(res, "Failed to resume task", 500);
       return true;
