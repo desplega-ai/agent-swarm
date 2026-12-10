@@ -615,6 +615,15 @@ export function mergeMcpConfig(
     Object.assign(server.headers as Record<string, string>, traceHeaders);
   }
 
+  // Third-party servers stay behind tool search, even tools their authors mark
+  // to load upfront: each upfront schema rides in every API call. An explicit
+  // alwaysLoad in the server entry wins.
+  for (const [name, entry] of Object.entries(config.mcpServers)) {
+    if (name === serverKey || !entry || typeof entry !== "object" || "alwaysLoad" in entry)
+      continue;
+    config.mcpServers[name] = { ...entry, alwaysLoad: false };
+  }
+
   return config;
 }
 

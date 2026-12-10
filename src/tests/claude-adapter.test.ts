@@ -656,7 +656,21 @@ describe("mergeMcpConfig (issue #369)", () => {
       },
     };
     const merged = mergeMcpConfig(null, installed, TASK_ID);
-    expect(merged.mcpServers["my-mcp"]).toEqual(installed["my-mcp"]);
+    expect(merged.mcpServers["my-mcp"]).toEqual({ ...installed["my-mcp"], alwaysLoad: false });
+  });
+
+  test("defers third-party servers unless their entry sets alwaysLoad", () => {
+    const merged = mergeMcpConfig(
+      { mcpServers: { "agent-swarm": { type: "http", url: "http://api" } } },
+      {
+        pinned: { type: "http", url: "https://a", alwaysLoad: true },
+        other: { type: "http", url: "https://b" },
+      },
+      TASK_ID,
+    );
+    expect(merged.mcpServers["agent-swarm"]).not.toHaveProperty("alwaysLoad");
+    expect(merged.mcpServers.pinned).toMatchObject({ alwaysLoad: true });
+    expect(merged.mcpServers.other).toMatchObject({ alwaysLoad: false });
   });
 
   test("installed servers OVERRIDE stale .mcp.json entries (precedence fix)", () => {

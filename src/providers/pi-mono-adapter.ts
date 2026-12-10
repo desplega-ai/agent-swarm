@@ -521,8 +521,8 @@ export function isPiCodemodeModelsEnabled(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * Tools that stay declared to the model when deferral is on: the lifecycle
- * set Claude also keeps out of ToolSearch, plus any tool the server preloads
+ * Tools that stay declared to the model when deferral is on: the full core
+ * set (Claude preloads only PRELOADED_CORE_TOOLS), plus any tool the server preloads
  * for this task through `_meta["anthropic/alwaysLoad"]` (task tool manifests).
  */
 function isCoreSwarmTool(tool: McpTool): boolean {

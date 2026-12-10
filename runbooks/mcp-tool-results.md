@@ -42,6 +42,8 @@ structuredContent = { ...data, success: ok, message, details?, nudge? }
 isError = !ok
 ```
 
+A tool whose `details` is derived from `data` only sets `omitStructuredDetails` on its success result (script tools, db-query, memory-get, get-tasks, slack-read). Claude Code sends the model only the structured channel of a success, so the duplicate costs tokens in every later call. The text channel keeps `details` for the harnesses that read it.
+
 The payload rendering goes LAST in the text join: harnesses that truncate long text cut from the tail (or keep head+tail), so `message` and `nudge` lead and a cut lands inside the payload — a truncated JSON rendering still shows its first key values.
 
 **Text-channel completeness guarantee**: when a tool sets `data` but no non-blank `details`, the transform auto-renders the data as pretty-printed JSON into the text channel. A payload can therefore never be visible only to structured-content readers; an explicit `details` (curated rendering) always suppresses the fallback, and the fallback is *not* copied into `structuredContent.details` (the structured channel already carries `data` verbatim). If either resulting channel is too large, ctx-control replaces the result as described below.

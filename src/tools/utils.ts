@@ -213,7 +213,8 @@ export type SwarmToolResult<TData extends SwarmToolData = SwarmToolData> = {
    * Keeps `details` out of structuredContent when that channel already
    * carries `data` verbatim. ctx-control sets it when the duplicate rendering
    * is what pushes a result over the size budget; a tool may set it when its
-   * `details` is only the compact JSON of `data`. The text channel keeps `details`.
+   * `details` is derived from `data` only (Claude Code sends the model only the
+   * structured channel of a success). The text channel keeps `details`.
    */
   omitStructuredDetails?: boolean;
   /**
