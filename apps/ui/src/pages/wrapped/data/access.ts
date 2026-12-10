@@ -38,14 +38,18 @@ export function useWrappedAccess(enabled = true): WrappedAccess {
  * Pass `enabled: false` until access is "allowed": the probe needs db-query.
  */
 export function useSwarmOldEnough(enabled: boolean): boolean {
-  const first = useQuery({
-    queryKey: ["wrapped-first-task-at"],
+  const old = useQuery({
+    queryKey: ["wrapped-swarm-old-enough"],
     enabled,
     // Indexed on `createdAt`, the same SQL on both engines.
     queryFn: async () =>
-      (await api.dbQuery('SELECT MIN("createdAt") AS first FROM agent_tasks')).rows[0]?.[0],
-    staleTime: Number.POSITIVE_INFINITY,
+      isSwarmOldEnough(
+        (await api.dbQuery('SELECT MIN("createdAt") AS first FROM agent_tasks')).rows[0]?.[0],
+        new Date(),
+      ),
+    // A week old stays a week old. Until then a refocused dashboard asks again.
+    staleTime: (query) => (query.state.data ? Number.POSITIVE_INFINITY : 0),
     retry: false,
   });
-  return isSwarmOldEnough(first.data, new Date());
+  return old.data === true;
 }
