@@ -19167,7 +19167,10 @@ export interface paths {
         get: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description This restarting runtime supports worker-local native OpenCode agent selection. */
+                    "X-OpenCode-Agent-Selection"?: "1";
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -19323,7 +19326,10 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Required to resume a task with a native OpenCode agent selection. */
+                    "X-OpenCode-Agent-Selection"?: "1";
+                };
                 path: {
                     id: string;
                 };

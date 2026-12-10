@@ -46534,6 +46534,21 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "description": "This restarting runtime supports worker-local native OpenCode agent selection."
+            },
+            "required": false,
+            "description": "This restarting runtime supports worker-local native OpenCode agent selection.",
+            "name": "X-OpenCode-Agent-Selection",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Paused task list",
@@ -46814,6 +46829,19 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "description": "Required to resume a task with a native OpenCode agent selection."
+            },
+            "required": false,
+            "description": "Required to resume a task with a native OpenCode agent selection.",
+            "name": "X-OpenCode-Agent-Selection",
+            "in": "header"
           }
         ],
         "responses": {

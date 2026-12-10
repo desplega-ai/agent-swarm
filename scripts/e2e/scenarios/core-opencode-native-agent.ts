@@ -158,6 +158,63 @@ export const coreOpencodeNativeAgent: Scenario = {
         "new runtime support must not authorize an old runtime of the same agent",
       );
       expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/pause`, { agentId: worker }),
+        [200],
+        "pause native task for a rolling restart",
+      );
+      const oldPaused = await ctx.api("GET", "/api/paused-tasks", { agentId: worker });
+      expectStatus(oldPaused, [200], "old worker discovers paused work");
+      expect(
+        !(asRecord(oldPaused.json).tasks as unknown[]).some((t) => asRecord(t).id === id),
+        "old runtime must not discover native paused tasks",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/resume`, { agentId: worker }),
+        [403],
+        "old runtime cannot resume a known native task ID",
+      );
+      const stillPaused = await ctx.api("GET", `/api/tasks/${id}`, { agentId: worker });
+      expect(
+        asRecord(stillPaused.json).status === "paused",
+        "rejected legacy resume leaves task paused",
+      );
+      const newPaused = await ctx.api("GET", "/api/paused-tasks", {
+        agentId: worker,
+        headers: nativeHeaders,
+      });
+      expect(
+        (asRecord(newPaused.json).tasks as unknown[]).some(
+          (t) => asRecord(t).id === id && asRecord(t).opencodeAgent === "project-reviewer",
+        ),
+        "supporting runtime discovers the pinned native selector",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/resume`, {
+          agentId: worker,
+          headers: nativeHeaders,
+        }),
+        [200],
+        "supporting runtime resumes native task",
+      );
+      // The same endpoints stay compatible with ordinary pre-upgrade tasks.
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${ordinaryId}/pause`, { agentId: worker }),
+        [200],
+        "pause ordinary task",
+      );
+      const ordinaryPaused = await ctx.api("GET", "/api/paused-tasks", { agentId: worker });
+      expect(
+        (asRecord(ordinaryPaused.json).tasks as unknown[]).some(
+          (t) => asRecord(t).id === ordinaryId,
+        ),
+        "old runtime still discovers ordinary paused work",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${ordinaryId}/resume`, { agentId: worker }),
+        [200],
+        "old runtime resumes ordinary work",
+      );
+      expectStatus(
         await ctx.api("POST", `/api/tasks/${id}/finish`, {
           agentId: worker,
           body: {

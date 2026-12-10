@@ -2799,7 +2799,10 @@ async function pauseTaskViaAPI(config: ApiConfig, role: string, taskId: string):
 }
 
 /** Fetch paused tasks from API for this agent */
-export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
+export async function getPausedTasksFromAPI(
+  config: ApiConfig,
+  harnessProvider?: ProviderName,
+): Promise<
   Array<{
     id: string;
     task: string;
@@ -2809,6 +2812,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
     claudeSessionId?: string;
     provider?: ProviderName;
     providerMeta?: Record<string, unknown>;
+    opencodeAgent?: string;
     parentTaskId?: string;
     dir?: string;
     vcsRepo?: string;
@@ -2828,6 +2832,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
 > {
   const headers: Record<string, string> = {
     "X-Agent-ID": config.agentId,
+    ...(harnessProvider === "opencode" ? { "X-OpenCode-Agent-Selection": "1" } : {}),
   };
   if (config.apiKey) {
     headers.Authorization = `Bearer ${config.apiKey}`;
@@ -2854,6 +2859,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
         claudeSessionId?: string;
         provider?: ProviderName;
         providerMeta?: Record<string, unknown>;
+        opencodeAgent?: string;
         parentTaskId?: string;
         dir?: string;
         vcsRepo?: string;
@@ -2876,10 +2882,15 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
 }
 
 /** Resume a task via API (marks as in_progress) */
-async function resumeTaskViaAPI(config: ApiConfig, taskId: string): Promise<boolean> {
+async function resumeTaskViaAPI(
+  config: ApiConfig,
+  taskId: string,
+  harnessProvider?: ProviderName,
+): Promise<boolean> {
   const headers: Record<string, string> = {
     "X-Agent-ID": config.agentId,
     "Content-Type": "application/json",
+    ...(harnessProvider === "opencode" ? { "X-OpenCode-Agent-Selection": "1" } : {}),
   };
   if (config.apiKey) {
     headers.Authorization = `Bearer ${config.apiKey}`;
@@ -8264,7 +8275,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // for one full quarter.
   try {
     console.log(`[${role}] Checking for paused tasks to resume...`);
-    const pausedTasks = await getPausedTasksFromAPI(apiConfig);
+    const pausedTasks = await getPausedTasksFromAPI(apiConfig, state.harnessProvider);
 
     if (pausedTasks.length > 0) {
       console.log(`[${role}] Found ${pausedTasks.length} paused task(s) to resume`);
@@ -8289,7 +8300,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         );
 
         // Resume the task via API (marks as in_progress)
-        const resumed = await resumeTaskViaAPI(apiConfig, task.id);
+        const resumed = await resumeTaskViaAPI(apiConfig, task.id, state.harnessProvider);
         if (!resumed) {
           console.warn(`[${role}] Failed to resume task ${task.id.slice(0, 8)} via API, skipping`);
           continue;
@@ -8477,7 +8488,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               runnerSessionId: resumeRunnerSessionId,
               iteration,
               taskId: task.id,
-              opencodeAgent: (task as { opencodeAgent?: string }).opencodeAgent,
+              opencodeAgent: task.opencodeAgent,
               requestedTaskDir: task.dir,
               // Only the task's own pin carries over. `model` and the claim
               // record describe the run before the pause; without a pin the

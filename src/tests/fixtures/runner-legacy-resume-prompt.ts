@@ -11,6 +11,8 @@ const directory = process.argv[2]!;
 const pausedTaskId = "44444444-4444-4444-8444-444444444444";
 const REQUESTER_SENTINEL = "RESUME_REQUESTER_SENTINEL_7f3a";
 const MISSING_DIR = "/nonexistent/legacy-resume-dir-7f3a";
+const native = process.env.HARNESS_PROVIDER === "opencode";
+const requestHeaders: Record<string, string | null> = {};
 
 const resolver = await import("../../prompts/resolver");
 mock.module("../../prompts/resolver", () => ({
@@ -44,7 +46,7 @@ mock.module("../../utils/credentials", () => ({
 mock.module("../../providers/index", () => ({
   async createProviderAdapter() {
     return {
-      name: "pi",
+      name: native ? "opencode" : "pi",
       traits: { hasMcp: true, hasLocalEnvironment: true, nativeSkillDiscovery: false },
       formatCommand(name: string, args: string) {
         return `/${name} ${args}`;
@@ -56,6 +58,8 @@ mock.module("../../providers/index", () => ({
             taskId: config.taskId,
             prompt: config.prompt,
             systemPrompt: config.systemPrompt,
+            opencodeAgent: config.opencodeAgent,
+            requestHeaders,
           }),
         );
         // runAgent runs forever; the first spawn is the resumed task.
@@ -67,8 +71,11 @@ mock.module("../../providers/index", () => ({
 
 // All requests terminate here. The paused-tasks endpoint carries the
 // requester projection the API attaches, as on a task_assigned trigger.
-globalThis.fetch = (async (input: string | URL | Request) => {
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : input.toString());
+  if (url.pathname === "/api/paused-tasks" || url.pathname.endsWith("/resume")) {
+    requestHeaders[url.pathname] = new Headers(init?.headers).get("X-OpenCode-Agent-Selection");
+  }
   if (url.pathname === "/me") {
     return Response.json({ name: "Fixture agent", soulMd: "Fixture soul" });
   }
@@ -79,7 +86,8 @@ globalThis.fetch = (async (input: string | URL | Request) => {
           id: pausedTaskId,
           task: "Resume the paused fixture task",
           status: "paused",
-          dir: MISSING_DIR,
+          dir: native ? directory : MISSING_DIR,
+          ...(native ? { opencodeAgent: "team/reviewer" } : {}),
           attachments: [],
           requestedBy: {
             id: "user-1",

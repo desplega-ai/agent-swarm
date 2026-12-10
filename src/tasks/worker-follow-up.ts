@@ -53,7 +53,7 @@ import { isEnvFlagEnabled } from "../utils/env-flag";
 import { modelFamilyOf, windowForModelFamily } from "../utils/model-rate-limit-windows";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
 import { chatThreadOfContextKey } from "./context-key";
-import { NativeOpencodePolicyError } from "./errors";
+import { NativeOpencodePolicyError, TaskRoutingAuthorizationError } from "./errors";
 import {
   isFollowUpGateEnforced,
   readFollowUpGateConfig,
@@ -1274,9 +1274,15 @@ export async function createResumeFollowUp(args: {
   }
 
   const parentDesc = parent.task.slice(0, 200);
-  if (parent.opencodeAgent && (crossHarness || preferredAgentId !== parent.agentId)) {
+  if (parent.opencodeAgent) {
     if (crossHarness || !parent.agentId)
       return { kind: "skipped", reason: "native_agent_routing_denied" };
+    if (leadOnly) {
+      const source = await getAgentById(parent.agentId);
+      if (!source || !isAgentEligibleForTask(source, parent)) {
+        return { kind: "skipped", reason: "native_agent_routing_denied" };
+      }
+    }
     // Prepared native profiles are worker-local; recovery waits for that worker
     // instead of turning an execution-policy selection into pool work.
     preferredAgentId = parent.agentId;
@@ -1371,10 +1377,16 @@ export async function createResumeFollowUp(args: {
     routingAffinity,
     ...resumeModelSelection(parent, args.fallback),
   }).catch((error: unknown) => {
-    if (error instanceof NativeOpencodePolicyError) return null;
+    if (error instanceof NativeOpencodePolicyError) {
+      return { kind: "skipped", reason: "native_agent_policy_denied" } as const;
+    }
+    // Recheck at creation too: authorization may change after the pin read.
+    if (parent.opencodeAgent && error instanceof TaskRoutingAuthorizationError) {
+      return { kind: "skipped", reason: "native_agent_routing_denied" } as const;
+    }
     throw error;
   });
-  if (!created) return { kind: "skipped", reason: "native_agent_policy_denied" };
+  if ("kind" in created) return created;
   // The resume continues the work, so it takes over unaccepted steering.
   await carryUnhandledSteering(parent.id, created.id);
 

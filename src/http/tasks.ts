@@ -971,6 +971,12 @@ const listPausedTasks = route({
   summary: "Get paused tasks for this agent",
   tags: ["Tasks"],
   auth: { apiKey: true, agentId: true },
+  headers: z.object({
+    "X-OpenCode-Agent-Selection": z
+      .literal("1")
+      .optional()
+      .describe("This restarting runtime supports worker-local native OpenCode agent selection."),
+  }),
   responses: {
     200: {
       description: "Paused task list",
@@ -1018,6 +1024,12 @@ const resumeTaskRoute = route({
   summary: "Resume a paused task",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
+  headers: z.object({
+    "X-OpenCode-Agent-Selection": z
+      .literal("1")
+      .optional()
+      .describe("Required to resume a task with a native OpenCode agent selection."),
+  }),
   responses: {
     200: { description: "Task resumed", schema: TaskActionResultSchema },
     400: { description: "Task not paused" },
@@ -2990,6 +3002,9 @@ export async function handleTasks(
     );
     const tasks = await Promise.all(
       pausedTasks.map(async (task) => {
+        if (task.opencodeAgent && req.headers["x-opencode-agent-selection"] !== "1") {
+          return null;
+        }
         const requestedBy = await buildTaskRequestedBy(task);
         const threadParticipants = await buildTaskThreadParticipants(task);
         const profile = task.resolvedProfile
@@ -3230,6 +3245,10 @@ export async function handleTasks(
       return true;
     }
 
+    if (task.opencodeAgent && req.headers["x-opencode-agent-selection"] !== "1") {
+      jsonError(res, "Native OpenCode resumption requires selector support from this runtime", 403);
+      return true;
+    }
     const nativeResumeError = await opencodeAgentSelectionError(task);
     if (nativeResumeError) {
       jsonError(res, nativeResumeError, 403);
