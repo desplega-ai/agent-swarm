@@ -34904,6 +34904,17 @@ export interface components {
             deferredAt?: string;
             /** Format: date-time */
             deferredUntil?: string;
+            deferredWait?: {
+                /** @enum {string} */
+                kind: "event";
+                source: string;
+                event: string;
+                repo?: string;
+                number?: number;
+            } | {
+                /** @enum {string} */
+                kind: "tasks";
+            };
             compactionCount?: number;
             peakContextPercent?: number;
             peakContextTokens?: number;

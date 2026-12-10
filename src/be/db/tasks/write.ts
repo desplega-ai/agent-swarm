@@ -8,6 +8,7 @@ import type {
   AgentLogEventType,
   AgentTask,
   AgentTaskSource,
+  DeferredWait,
   ProviderName,
   ReasoningEffort,
   RuntimePool,
@@ -430,6 +431,8 @@ export async function completeTask(
     deferredAt?: string;
     /** The deferral's wake-up ceiling (ISO). Written only with `deferredAt`. */
     deferredUntil?: string;
+    /** What the deferral waits on. Written only with `deferredAt`. */
+    deferredWait?: DeferredWait;
     /** Why it completed; see TASK_STATUS_KINDS. Omitted stores NULL (unknown). */
     statusKind?: TaskStatusKindFor<"completed">;
   },
@@ -475,7 +478,12 @@ export async function completeTask(
       }
     }
     if (completed && options?.deferredAt) {
-      completed = await repo.setTaskDeferral(id, options.deferredAt, options.deferredUntil ?? null);
+      completed = await repo.setTaskDeferral(
+        id,
+        options.deferredAt,
+        options.deferredUntil ?? null,
+        options.deferredWait ? JSON.stringify(options.deferredWait) : null,
+      );
     }
     if (completed) {
       await dependencies.reconcileTaskPullRequestAttachments(id, completed.agentId, [
