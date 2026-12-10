@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { fetchAgentFsDrive } from "../commands/runner";
+import { fetchAgentFsDrive, fetchResolvedEnv } from "../commands/runner";
 import { type BasePromptArgs, getBasePrompt } from "../prompts/base-prompt";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
@@ -45,6 +45,8 @@ beforeAll(() => {
 beforeEach(() => {
   for (const key of ENV_KEYS) delete process.env[key];
   process.env.AGENT_FS_API_URL = "http://localhost:8787";
+  // An empty key list resets the runner's private copy of the deployment ids.
+  process.env.SWARM_DEPLOYMENT_KEYS = "";
   rows = [];
 });
 
@@ -156,6 +158,14 @@ async function bootWorker(deploymentEnv: Record<string, string>) {
   }
 }
 
+/** The agent-fs id names in a task's harness env, built as `{ ...process.env, ...config.env }`. */
+async function childEnvIdKeys(): Promise<string[]> {
+  const { env } = await fetchResolvedEnv(apiUrl, "key", AGENT_ID);
+  return Object.keys({ ...process.env, ...env }).filter(
+    (key) => key.includes("AGENT_FS_DEFAULT_") || key.startsWith("SWARM_DEPLOYMENT_"),
+  );
+}
+
 describe("a drive row deleted after boot", () => {
   test("falls back to the deployment ids, never to the boot copy of the row", async () => {
     rows = ids("org-row", "drive-row");
@@ -171,6 +181,10 @@ describe("a drive row deleted after boot", () => {
     const prompt = await taskPrompt();
     expect(prompt).toContain("/file/~/org-deploy/drive-deploy/<path>");
     expect(prompt).not.toContain("org-row");
+    // The fallback stays private to the runner.
+    expect((await childEnvIdKeys()).filter((key) => key.startsWith("SWARM_DEPLOYMENT_"))).toEqual(
+      [],
+    );
   });
 
   test("with no deployment ids, the prompt shows no ids", async () => {
@@ -194,5 +208,19 @@ describe("exportToEnv=false", () => {
     expect(prompt).toContain("/file/~/<org>/<drive>/<path>");
     expect(prompt).not.toContain("org-row");
     expect(prompt).not.toContain("drive-container");
+  });
+
+  test("keeps the ids out of the child env, deployment names included", async () => {
+    rows = ids("org-row", "drive-row").map((row) => ({ ...row, exportToEnv: false }));
+    await bootWorker({
+      AGENT_FS_DEFAULT_ORG_ID: "org-deploy",
+      AGENT_FS_DEFAULT_DRIVE_ID: "drive-deploy",
+    });
+    // The startup script runs on the boot env, before the runner starts.
+    expect(
+      Object.keys(process.env).filter((key) => key.startsWith("SWARM_DEPLOYMENT_AGENT")),
+    ).toEqual([]);
+    expect(await taskPrompt()).toContain("/file/~/<org>/<drive>/<path>");
+    expect(await childEnvIdKeys()).toEqual([]);
   });
 });

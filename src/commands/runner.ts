@@ -980,6 +980,26 @@ const deploymentMemoryRaters = process.env.MEMORY_RATERS;
  */
 const rowOverriddenBootEnv = new Map<string, string | undefined>();
 
+let deploymentEnv: Record<string, string | undefined> = {};
+
+/**
+ * The entrypoint's deployment values (`swarm_save_deployment_env`), moved out
+ * of process.env into this module, so no child process inherits them, not
+ * even under their SWARM_DEPLOYMENT_* names. Only fetchAgentFsDrive reads them.
+ */
+export function takeDeploymentEnv(): Record<string, string | undefined> {
+  const keys = process.env.SWARM_DEPLOYMENT_KEYS;
+  if (keys === undefined) return deploymentEnv;
+  deploymentEnv = {};
+  for (const key of keys.split(/\s+/).filter(Boolean)) {
+    deploymentEnv[key] = process.env[`SWARM_DEPLOYMENT_${key}`];
+    delete process.env[`SWARM_DEPLOYMENT_${key}`];
+  }
+  delete process.env.SWARM_DEPLOYMENT_KEYS;
+  return deploymentEnv;
+}
+takeDeploymentEnv();
+
 let lastWithheldEnvKeys = "";
 
 /** Names only, and only when the set changes, so per-spawn reloads stay quiet. */
@@ -1028,6 +1048,7 @@ export async function fetchResolvedEnv(
     resolvedProfile?: string;
   },
 ): Promise<ResolvedEnvResult> {
+  if (baseEnv === process.env) takeDeploymentEnv();
   const env: Record<string, string | undefined> = { ...baseEnv };
   // Codex OAuth rows carry refresh tokens; keep them out of every env this
   // loader builds, even when an older entrypoint exported them at boot.
@@ -1232,7 +1253,7 @@ export async function fetchAgentFsDrive(
   const values: Record<string, string | undefined> = Object.fromEntries(
     keys.map((key) => [key, process.env[key]]),
   );
-  const saved = (process.env.SWARM_DEPLOYMENT_KEYS ?? "").split(/\s+/);
+  const deployment = takeDeploymentEnv();
   try {
     const headers: Record<string, string> = { "X-Agent-ID": agentId };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
@@ -1243,7 +1264,7 @@ export async function fetchAgentFsDrive(
         configs?: { key: string; value: string; exportToEnv?: boolean }[];
       };
       for (const key of keys) {
-        if (saved.includes(key)) values[key] = process.env[`SWARM_DEPLOYMENT_${key}`];
+        if (key in deployment) values[key] = deployment[key];
       }
       for (const config of data.configs ?? []) {
         if (!keys.includes(config.key)) continue;
