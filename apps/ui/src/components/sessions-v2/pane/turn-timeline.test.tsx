@@ -11,6 +11,8 @@ mock.module("streamdown", () => ({
 mock.module("streamdown/styles.css", () => ({}));
 mock.module("@/lib/utils", () => require("../../../lib/utils"));
 mock.module("@/lib/session-turns", () => require("../../../lib/session-turns"));
+mock.module("@/lib/swarm-links", () => require("../../../lib/swarm-links"));
+mock.module("@/lib/status-marks", () => require("../../../lib/status-marks"));
 mock.module("@/lib/task-activity", () => require("../../../lib/task-activity"));
 mock.module("@/lib/format-duration-ms", () => require("../../../lib/format-duration-ms"));
 mock.module("@/lib/agent-name", () => ({
@@ -396,4 +398,64 @@ test("grouped live deferrals preserve historical waits inside a re-deferred wake
   expect(html).toContain(waitLabel);
   expect(html).toContain("Waiting on Fast Coder — or today at 16:30 at the latest");
   expect(html.indexOf(waitLabel)).toBeGreaterThan(html.indexOf("Waiting on Builder"));
+});
+
+test("a PR wait shows its event icon and links the wait's repo, live and resumed", () => {
+  const deferredAt = "2026-12-10T15:52:00.000Z";
+  const deferred = task("d1", {
+    source: "ui",
+    vcsRepo: "fork/widget",
+    createdAt: "2026-12-10T15:50:00.000Z",
+    finishedAt: deferredAt,
+    deferredAt,
+    deferredUntil: new Date(Date.now() + 12 * 60_000).toISOString(),
+    output: "Waiting on CI on widget PR #7 — or today at 18:21 at the latest",
+    deferredWait: {
+      kind: "event",
+      source: "github",
+      event: "vcs.pr.checks_done",
+      repo: "upstream/widget",
+      number: 7,
+    },
+  });
+  const render = (chain: AgentTask[]) =>
+    renderToStaticMarkup(
+      <TurnTimeline
+        rootTaskId={deferred.id}
+        chain={chain}
+        approvals={[]}
+        showHandoffs={false}
+        typing={[]}
+      />,
+    );
+  const href = 'href="https://github.com/upstream/widget/pull/7"';
+
+  const liveHtml = render([deferred]);
+  expect(liveHtml).toContain('data-slot="wait-event-icon" data-kind="checks"');
+  expect(liveHtml).not.toContain('data-slot="live-dot"');
+  expect(liveHtml).toContain(href);
+  expect(liveHtml).not.toContain("github.com/fork/widget");
+  // The link sits beside the toggle, never inside it, so its click does not open the line.
+  expect(liveHtml).toMatch(
+    /<button[^>]*aria-label="Waiting on CI on widget PR #7 · ~1[12]m left"[^>]*><\/button>/,
+  );
+
+  const wake = task("r1", {
+    parentTaskId: deferred.id,
+    source: "schedule",
+    taskType: "deferred",
+    createdAt: "2026-12-10T16:00:00.000Z",
+    finishedAt: "2026-12-10T16:01:00.000Z",
+    output: "CI is green.",
+  });
+  const resumedHtml = render([deferred, wake]);
+  expect(resumedHtml).toContain('data-slot="resumed-wait"');
+  expect(resumedHtml).toContain('data-kind="checks"');
+  expect(resumedHtml).toContain(href);
+
+  // Negative control: a task wait on a task titled "CI on widget PR #7" keeps the task styling.
+  const taskWait = render([{ ...deferred, deferredWait: { kind: "tasks" } }]);
+  expect(taskWait).toContain('data-slot="live-dot"');
+  expect(taskWait).not.toContain('data-slot="wait-event-icon"');
+  expect(taskWait).not.toContain('data-slot="wait-pr-link"');
 });

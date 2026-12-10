@@ -51,8 +51,8 @@ export function createIpRateLimiter(options: { capacity: number; refillPerMs: nu
   }
 
   return {
-    /** Take one token for `ip`. Returns false when the bucket is empty. */
-    take(ip: string, now = Date.now()): boolean {
+    /** Take `cost` tokens for `ip`, all or none. Returns false when the bucket holds fewer. */
+    take(ip: string, now = Date.now(), cost = 1): boolean {
       if (buckets.size > PRUNE_THRESHOLD && now - lastPruneAt >= PRUNE_INTERVAL_MS) {
         lastPruneAt = now;
         for (const [key, bucket] of buckets) {
@@ -70,8 +70,8 @@ export function createIpRateLimiter(options: { capacity: number; refillPerMs: nu
         buckets.set(ip, bucket);
       }
       refill(bucket, now);
-      if (bucket.tokens < 1) return false;
-      bucket.tokens -= 1;
+      if (bucket.tokens < cost) return false;
+      bucket.tokens -= cost;
       return true;
     },
     reset(): void {

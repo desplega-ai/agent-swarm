@@ -11,6 +11,7 @@ import {
   buildAntigravityMcpConfig,
   checkAntigravityCredentials,
   composeAntigravityFirstMessage,
+  readAntigravityUsage,
 } from "../providers/antigravity-adapter";
 import {
   antigravityTokenFilePath,
@@ -19,6 +20,7 @@ import {
 } from "../providers/antigravity-oauth/token-file";
 import type { AntigravityOAuthCredentials } from "../providers/antigravity-oauth/types";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
+import { normalizeAntigravityUsage } from "../utils/antigravity-rate-limits";
 import {
   getModelAwareCredentialVars,
   KeySpendCapError,
@@ -86,6 +88,13 @@ const emit = (obj) => {
 };
 
 const behavior = ${JSON.stringify(behavior)};
+
+if (process.argv[2] === "usage") {
+  // Proves the usage read runs in the session HOME that still holds the login.
+  if (!existsSync(tokenPath)) process.exit(1);
+  emit({ groups: [{ name: "Gemini Models", buckets: [{ id: "gemini-5h", window: "5h", remaining_fraction: 0.25 }] }] });
+  process.exit(0);
+}
 
 if (behavior === "hang") {
   writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify(capture));
@@ -592,6 +601,12 @@ describe("AntigravityAdapter end-to-end session execution", () => {
     expect(capture.argv).toContain("high");
     // Session temp HOME is cleaned up after exit.
     expect(existsSync(capture.home)).toBe(false);
+    expect(result.rateLimitWindows?.["antigravity:gemini-5h"]).toMatchObject({
+      source: "antigravity",
+      label: "Gemini Models",
+      utilization: 0.75,
+      durationMins: 300,
+    });
   });
 
   test("GEMINI_API_KEY mode writes settings.json with modelProvider=gemini and passes key", async () => {
@@ -1025,5 +1040,124 @@ for await (const _chunk of Bun.stdin.stream()) {
     expect(result.isError).toBe(false);
     const capture = JSON.parse(readFileSync(capturePath, "utf8"));
     expect(capture.tokenExists).toBe(true);
+  });
+});
+
+// Real `agy usage --json` output; the second group carries no reset_time.
+const AGY_USAGE_SAMPLE = {
+  groups: [
+    {
+      name: "Gemini Models",
+      buckets: [
+        {
+          id: "gemini-weekly",
+          window: "weekly",
+          remaining_fraction: 0.4925,
+          reset_time: "2026-12-13T03:31:00Z",
+        },
+        {
+          id: "gemini-5h",
+          window: "5h",
+          remaining_fraction: 0.8473,
+          reset_time: "2026-12-10T20:07:31Z",
+        },
+      ],
+    },
+    {
+      name: "Claude and GPT models",
+      buckets: [
+        { id: "3p-weekly", window: "weekly", remaining_fraction: 1 },
+        { id: "3p-5h", window: "5h", remaining_fraction: 1 },
+      ],
+    },
+  ],
+};
+
+const observedAt = "2026-12-10T18:00:00.000Z";
+
+describe("normalizeAntigravityUsage", () => {
+  test("maps every bucket to a labelled window", () => {
+    const windows = normalizeAntigravityUsage(AGY_USAGE_SAMPLE, observedAt)!;
+    expect(Object.keys(windows).sort()).toEqual([
+      "antigravity:3p-5h",
+      "antigravity:3p-weekly",
+      "antigravity:gemini-5h",
+      "antigravity:gemini-weekly",
+    ]);
+    expect(windows["antigravity:gemini-weekly"]).toEqual({
+      status: "allowed",
+      utilization: 1 - 0.4925,
+      lastSeenAt: observedAt,
+      source: "antigravity",
+      limitId: "gemini-weekly",
+      label: "Gemini Models",
+      durationMins: 10080,
+      resetsAt: Date.parse("2026-12-13T03:31:00Z") / 1000,
+    });
+    expect(windows["antigravity:gemini-5h"]?.durationMins).toBe(300);
+    expect(windows["antigravity:3p-5h"]).toEqual({
+      status: "allowed",
+      utilization: 0,
+      lastSeenAt: observedAt,
+      source: "antigravity",
+      limitId: "3p-5h",
+      label: "Claude and GPT models",
+      durationMins: 300,
+    });
+  });
+
+  test("an exhausted bucket is rejected; unknown windows keep no duration", () => {
+    const windows = normalizeAntigravityUsage(
+      { groups: [{ name: "G", buckets: [{ id: "x", window: "monthly", remaining_fraction: 0 }] }] },
+      observedAt,
+    )!;
+    expect(windows["antigravity:x"]).toMatchObject({ status: "rejected", utilization: 1 });
+    expect(windows["antigravity:x"]?.durationMins).toBeUndefined();
+  });
+
+  test("skips invalid buckets and returns undefined when nothing is usable", () => {
+    for (const bad of [
+      null,
+      "nope",
+      { groups: "x" },
+      { groups: [{ name: "G", buckets: [{ id: "", remaining_fraction: 0.5 }] }] },
+      { groups: [{ name: "G", buckets: [{ id: "a", remaining_fraction: 1.5 }] }] },
+      { groups: [{ name: "G", buckets: [{ id: "a", remaining_fraction: "0.5" }] }] },
+      { groups: [{ name: "G", buckets: [{ id: "a", remaining_fraction: Number.NaN }] }] },
+    ]) {
+      expect(normalizeAntigravityUsage(bad, observedAt)).toBeUndefined();
+    }
+    expect(normalizeAntigravityUsage(AGY_USAGE_SAMPLE, "not-a-date")).toBeUndefined();
+  });
+});
+
+describe("readAntigravityUsage", () => {
+  const fake = async (name: string, body: string) => {
+    const path = join(makeTempDir("agy-usage-"), name);
+    await Bun.write(path, `#!/bin/sh\n${body}\n`);
+    chmodSync(path, 0o755);
+    return path;
+  };
+  const env = { PATH: process.env.PATH ?? "" };
+
+  test("reads windows from `agy usage --json`", async () => {
+    const bin = await fake(
+      "ok",
+      `[ "$1 $2" = "usage --json" ] || exit 2\ncat <<'JSON'\n${JSON.stringify(AGY_USAGE_SAMPLE)}\nJSON`,
+    );
+    const windows = await readAntigravityUsage(bin, env);
+    expect(Object.keys(windows ?? {})).toHaveLength(4);
+  });
+
+  test("a failing, garbled or hanging CLI yields undefined within the timeout", async () => {
+    const failing = await fake("fail", "echo '{}' ; exit 1");
+    const garbled = await fake("garbled", "echo 'not json'");
+    const hanging = await fake("hang", "exec sleep 30");
+    expect(await readAntigravityUsage(failing, env)).toBeUndefined();
+    expect(await readAntigravityUsage(garbled, env)).toBeUndefined();
+    expect(await readAntigravityUsage("/nonexistent/agy", env)).toBeUndefined();
+    const started = Date.now();
+    expect(await readAntigravityUsage(hanging, env, undefined, 200)).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(5000);
   });
 });

@@ -26,6 +26,7 @@ import {
 } from "@desplega/model-catalog";
 import "../prompts/session-templates";
 import { resolveTemplateAsync, resolveTemplateFromCode } from "../prompts/resolver";
+import { normalizeAntigravityUsage } from "../utils/antigravity-rate-limits";
 import {
   CONTEXT_FORMULA,
   clampContextPercent,
@@ -33,6 +34,7 @@ import {
   getKnownContextWindowSize,
 } from "../utils/context-window";
 import { parseEnvFlag } from "../utils/env-flag";
+import type { RateLimitWindowTelemetry } from "../utils/error-tracker";
 import { fetchInstalledMcpServers } from "../utils/mcp-server-fetcher";
 import {
   detachedProcessGroup,
@@ -75,7 +77,7 @@ import type {
  * Pinned `agy` CLI version installed in `Dockerfile.worker` (`ARG AGY_VERSION`).
  * Bump both together.
  */
-export const AGY_PINNED_VERSION = "1.5.27";
+export const AGY_PINNED_VERSION = "1.5.28";
 
 const ANTIGRAVITY_MCP_SERVER_NAME = "agent-swarm";
 const FIRST_MESSAGE_TEMPLATE = "system.agent.antigravity.first_message";
@@ -674,6 +676,22 @@ class AntigravitySession implements ProviderSession {
   }
 
   private async run(): Promise<ProviderResult> {
+    try {
+      const result = await this.runAgy();
+      // The stream carries no quota, so ask `agy usage` while the session HOME still holds the login.
+      if (this.aborted || result.errorOrigin === "harness") return result;
+      const rateLimitWindows = await readAntigravityUsage(
+        this.binary,
+        this.spawnEnv,
+        this.config.cwd,
+      );
+      return rateLimitWindows ? { ...result, rateLimitWindows } : result;
+    } finally {
+      await rm(this.sessionHome, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  private async runAgy(): Promise<ProviderResult> {
     let stdinCloseTimer: ReturnType<typeof setTimeout> | undefined;
 
     try {
@@ -932,8 +950,48 @@ class AntigravitySession implements ProviderSession {
       if (this.proc) {
         await terminateProcessGroup(this.proc.pid).catch(() => {});
       }
-      await rm(this.sessionHome, { recursive: true, force: true }).catch(() => {});
     }
+  }
+}
+
+const AGY_USAGE_TIMEOUT_MS = 5000;
+
+/**
+ * Best-effort `agy usage --json` read. Any failure (spawn, exit code, bad JSON,
+ * timeout) returns undefined and never fails the session.
+ */
+export async function readAntigravityUsage(
+  binary: string,
+  env: Record<string, string>,
+  cwd?: string,
+  timeoutMs = AGY_USAGE_TIMEOUT_MS,
+): Promise<RateLimitWindowTelemetry | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const proc = Bun.spawn([binary, "usage", "--json"], {
+      cwd,
+      env,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "ignore",
+    });
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        proc.kill("SIGKILL");
+        resolve(undefined);
+      }, timeoutMs);
+    });
+    const read = (async () => {
+      const [text, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      return code === 0
+        ? normalizeAntigravityUsage(JSON.parse(text), new Date().toISOString())
+        : undefined;
+    })();
+    return await Promise.race([read.catch(() => undefined), timeout]);
+  } catch {
+    return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

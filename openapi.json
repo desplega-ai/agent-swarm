@@ -590,6 +590,52 @@
             "type": "string",
             "format": "date-time"
           },
+          "deferredWait": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "event"
+                    ]
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "event": {
+                    "type": "string"
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "source",
+                  "event"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "tasks"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            ]
+          },
           "compactionCount": {
             "type": "integer",
             "minimum": 0
@@ -23284,7 +23330,8 @@
                           "type": "string",
                           "enum": [
                             "claude",
-                            "codex"
+                            "codex",
+                            "antigravity"
                           ]
                         },
                         "limitId": {
@@ -24170,7 +24217,8 @@
                                   "type": "string",
                                   "enum": [
                                     "claude",
-                                    "codex"
+                                    "codex",
+                                    "antigravity"
                                   ]
                                 },
                                 "limitId": {
@@ -29697,6 +29745,16 @@
           },
           "413": {
             "description": "Upload exceeds 50 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "agent-fs is configured but not provisioned yet",
             "content": {
               "application/json": {
                 "schema": {
@@ -80289,6 +80347,167 @@
           },
           "404": {
             "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/vcs/link-states": {
+      "post": {
+        "summary": "Get the live state of VCS links",
+        "description": "For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed. ACP task tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. Uncached refs spend a per-caller lookup budget; past it, or when the shared lookup queue is full, the call gets 429.",
+        "tags": [
+          "Tasks"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "refs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string",
+                          "enum": [
+                            "github",
+                            "gitlab",
+                            "azure-devops",
+                            "bitbucket"
+                          ]
+                        },
+                        "repo": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "pull",
+                            "issue",
+                            "ref"
+                          ]
+                        },
+                        "number": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 999999999
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "repo",
+                        "kind",
+                        "number"
+                      ]
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "refs"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One state per ref",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "states": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "pull",
+                              "issue",
+                              "unknown"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "open",
+                              "draft",
+                              "merged",
+                              "closed",
+                              "unknown"
+                            ]
+                          },
+                          "ci": {
+                            "type": "string",
+                            "enum": [
+                              "pending",
+                              "pass",
+                              "fail",
+                              "none",
+                              "unknown"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "state",
+                          "ci"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "states"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed refs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller authenticated with an ACP task token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The caller's provider-lookup budget, or the shared lookup queue, is full",
             "content": {
               "application/json": {
                 "schema": {
