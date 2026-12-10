@@ -184,7 +184,10 @@ the existing repository checkout to its default branch.
 
 Null, blank/malformed IDs, explicit `swarm`, missing/disabled/hidden/subagent-only
 definitions, non-approved selections, harness mismatch, and unavailable explicit
-working directories fail without fallback. Pool/offer/batch selection, human
+working directories or unavailable repository checkouts fail without fallback.
+When no explicit `dir` is set, native discovery requires the prepared repository
+checkout; a failed clone cannot fall back to the worker's cwd or a partial directory.
+Pool/offer/batch selection, human
 MCP ingress that routes through the lead, unassignment, worker reassignment and
 cross-harness fallback and scheduled `defer-task` continuation are unsupported
 in this slice. Errors remain authoritative

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
@@ -154,6 +154,64 @@ describe("runner legacy paused-task resume prompt", () => {
           expect(result.prompt).toContain("SAVED_PROGRESS_SENTINEL_7f3a");
         } else {
           expect(result.prompt).not.toContain("SAVED_PROGRESS_SENTINEL_7f3a");
+        }
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test.each(
+    ["dispatch", "paused"].flatMap((path) =>
+      ["native", "partial", "ordinary", "explicit"].map((selection) => ({ path, selection })),
+    ),
+  )(
+    "$path with unavailable repo ($selection) never falls back for native discovery",
+    async ({ path, selection }) => {
+      const directory = mkdtempSync(join(tmpdir(), "runner-native-missing-repo-"));
+      try {
+        // A failed clone may leave a directory behind, but no usable checkout.
+        if (selection === "partial") mkdirSync(join(directory, "clone"));
+        expectChildOk(
+          await runChild(
+            [
+              process.execPath,
+              join(import.meta.dir, "fixtures/runner-legacy-resume-prompt.ts"),
+              directory,
+              "missing-repo",
+              path,
+              selection,
+            ],
+            {
+              cwd: directory,
+              env: {
+                PATH: process.env.PATH,
+                HOME: directory,
+                SWARM_WORKSPACE_DIR: directory,
+                AGENT_ID: "11111111-1111-4111-8111-111111111111",
+                API_KEY: "example-fixture-key",
+                MCP_BASE_URL: "http://runner.invalid",
+                HARNESS_PROVIDER: "opencode",
+                CRED_CHECK_DISABLE: "1",
+                DATABASE_PATH: ":memory:",
+                ANONYMIZED_TELEMETRY: "false",
+                STEERING_ENABLED: "false",
+              },
+            },
+          ),
+          `Runner unavailable repository (${path}/${selection})`,
+        );
+        const result = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"));
+        if (selection === "native" || selection === "partial") {
+          expect(result.sessionsCreated).toBe(0);
+          expect(result.lifecycle).toEqual(["registered", "failed", "removed"]);
+          expect(result.failure.status).toBe("failed");
+          expect(result.failure.failureReason).toContain("refusing fallback discovery");
+        } else {
+          expect(result.sessionsCreated).toBe(1);
+          expect(result.opencodeAgent).toBe(selection === "explicit" ? "team/reviewer" : undefined);
+          expect(realpathSync(result.cwd)).toBe(realpathSync(directory));
         }
       } finally {
         rmSync(directory, { recursive: true, force: true });

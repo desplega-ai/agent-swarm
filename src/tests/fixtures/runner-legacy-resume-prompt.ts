@@ -11,18 +11,33 @@ const directory = process.argv[2]!;
 const pausedTaskId = "44444444-4444-4444-8444-444444444444";
 const REQUESTER_SENTINEL = "RESUME_REQUESTER_SENTINEL_7f3a";
 const MISSING_DIR = "/nonexistent/legacy-resume-dir-7f3a";
-const native = process.env.HARNESS_PROVIDER === "opencode";
-const queued = process.argv[3] === "queued" || process.argv[3] === "fresh";
+const provider = process.env.HARNESS_PROVIDER === "opencode" ? "opencode" : "pi";
+const repoFailure = process.argv[3] === "missing-repo";
+const native = provider === "opencode" && process.argv[5] !== "ordinary";
+const queued =
+  process.argv[3] === "queued" ||
+  process.argv[3] === "fresh" ||
+  (repoFailure && process.argv[4] === "dispatch");
 const wasPaused = process.argv[3] !== "fresh";
 const requestHeaders: Record<string, string | null> = {};
+const lifecycle: string[] = [];
+let failure: Record<string, unknown> | undefined;
 const task = {
   id: pausedTaskId,
   task: "Resume the paused fixture task",
   status: queued ? "in_progress" : "paused",
   wasPaused,
   progress: "SAVED_PROGRESS_SENTINEL_7f3a",
-  dir: queued ? undefined : native ? directory : MISSING_DIR,
-  ...(queued ? { vcsRepo: join(directory, "remote.git") } : {}),
+  dir: repoFailure
+    ? process.argv[5] === "explicit"
+      ? directory
+      : undefined
+    : queued
+      ? undefined
+      : native
+        ? directory
+        : MISSING_DIR,
+  ...(queued || repoFailure ? { vcsRepo: join(directory, "remote.git") } : {}),
   ...(native ? { opencodeAgent: "team/reviewer" } : {}),
   attachments: [],
   requestedBy: {
@@ -66,7 +81,7 @@ mock.module("../../utils/credentials", () => ({
 mock.module("../../providers/index", () => ({
   async createProviderAdapter() {
     return {
-      name: native ? "opencode" : "pi",
+      name: provider,
       traits: { hasMcp: true, hasLocalEnvironment: true, nativeSkillDiscovery: false },
       formatCommand(name: string, args: string) {
         return `/${name} ${args}`;
@@ -80,6 +95,7 @@ mock.module("../../providers/index", () => ({
             systemPrompt: config.systemPrompt,
             opencodeAgent: config.opencodeAgent,
             cwd: config.cwd,
+            sessionsCreated: 1,
             requestHeaders,
           }),
         );
@@ -124,6 +140,24 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (url.pathname === "/api/config/resolved") return Response.json({ configs: [] });
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
+  if (repoFailure) {
+    if (url.pathname === "/api/active-sessions" && init?.method === "POST") {
+      lifecycle.push("registered");
+    }
+    if (url.pathname === `/api/tasks/${task.id}/finish`) {
+      lifecycle.push("failed");
+      failure = JSON.parse(String(init?.body));
+      return Response.json({ task: { status: "failed" } });
+    }
+    if (url.pathname === `/api/active-sessions/by-task/${task.id}` && init?.method === "DELETE") {
+      lifecycle.push("removed");
+      writeFileSync(
+        join(directory, "result.json"),
+        JSON.stringify({ sessionsCreated: 0, lifecycle, failure }),
+      );
+      process.exit(0);
+    }
+  }
   if (url.pathname.startsWith("/api/tasks/")) {
     return Response.json({ success: true, task: { id: pausedTaskId, status: "in_progress" } });
   }

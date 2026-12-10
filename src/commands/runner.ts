@@ -5346,6 +5346,8 @@ export async function spawnProviderProcess(
     systemPrompt?: string;
     opencodeAgent?: string;
     requestedTaskDir?: string;
+    /** Checkout returned by repository preparation, not the worker's fallback cwd. */
+    preparedRepoDir?: string;
     additionalArgs?: string[];
     role: string;
     apiUrl: string;
@@ -5673,11 +5675,17 @@ export async function spawnProviderProcess(
   if (opts.opencodeAgent) {
     if (adapter.name !== "opencode")
       throw new Error("Native OpenCode selection cannot run on another harness");
+    // Explicit task directories take priority. Otherwise a repository task must
+    // discover its native definition in a usable prepared checkout, never cwd.
+    const needsRepo = Boolean(opts.vcsRepo && !opts.requestedTaskDir);
+    const expectedDir = opts.requestedTaskDir || opts.preparedRepoDir;
     if (
-      opts.requestedTaskDir &&
-      (!existsSync(opts.requestedTaskDir) ||
-        !statSync(opts.requestedTaskDir).isDirectory() ||
-        config.cwd !== opts.requestedTaskDir)
+      (opts.requestedTaskDir || needsRepo) &&
+      (!expectedDir ||
+        !existsSync(expectedDir) ||
+        !statSync(expectedDir).isDirectory() ||
+        config.cwd !== expectedDir ||
+        (needsRepo && !existsSync(`${expectedDir}/.git/HEAD`)))
     ) {
       throw new Error("Native OpenCode task directory is unavailable; refusing fallback discovery");
     }
@@ -8638,6 +8646,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               taskId: task.id,
               opencodeAgent: task.opencodeAgent,
               requestedTaskDir: task.dir,
+              preparedRepoDir: resumeRepoContext?.clonePath,
               // Only the task's own pin carries over. `model` and the claim
               // record describe the run before the pause; without a pin the
               // resumed run resolves from the agent's current config.
@@ -9413,6 +9422,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                     taskId: trigger.taskId,
                     opencodeAgent: (trigger.task as AgentTask | undefined)?.opencodeAgent,
                     requestedTaskDir: (trigger.task as AgentTask | undefined)?.dir,
+                    preparedRepoDir: currentRepoContext?.clonePath,
                     triggerSurface: trigger.triggerSurface,
                     requestedByUserId: trigger.requestedBy?.id,
                     model: taskModel,
