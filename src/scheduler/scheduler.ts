@@ -408,7 +408,11 @@ function announceScheduleFire(
       tags: row.tags,
     },
     ...fire,
-    fireId: `${row.id}:${fire.scheduledFor ?? fire.firedAt}`,
+    // A claimed occurrence is unique per scheduledFor across processes. An
+    // unclaimed run-now has no occurrence, so each click gets its own id.
+    fireId: fire.scheduledFor
+      ? `${row.id}:${fire.scheduledFor}`
+      : `${row.id}:manual:${crypto.randomUUID()}`,
     ...result,
   };
   try {
@@ -419,6 +423,21 @@ function announceScheduleFire(
       scrubSecrets(error instanceof Error ? error.message : String(error)),
     );
   }
+}
+
+/**
+ * A fixed, value-free diagnostic for the public event. The raw error can quote
+ * rendered params, script stderr or workflow output; it stays on the schedule
+ * row and the script/workflow run records.
+ */
+function publicFireFailure(
+  row: ScheduledTask,
+  error: unknown,
+): Pick<ScheduleFiredEvent, "outcome" | "error"> {
+  if (error instanceof AutomationNeedsSetupError) {
+    return { outcome: "needs_setup", error: "The schedule needs setup before it can run." };
+  }
+  return { outcome: "failed", error: `The ${row.targetType} target failed to dispatch.` };
 }
 
 /** Dispatch an occurrence this caller owns and announce its outcome exactly once. */
@@ -433,14 +452,7 @@ async function dispatchAndAnnounce(
   try {
     result = await dispatchScheduleTarget(schedule, extraTags);
   } catch (error) {
-    announceScheduleFire(
-      row,
-      { ...fire, firedAt },
-      {
-        outcome: error instanceof AutomationNeedsSetupError ? "needs_setup" : "failed",
-        error: scrubSecrets(error instanceof Error ? error.message : String(error)).slice(0, 500),
-      },
-    );
+    announceScheduleFire(row, { ...fire, firedAt }, publicFireFailure(row, error));
     throw error;
   }
   announceScheduleFire(

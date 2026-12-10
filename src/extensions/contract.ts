@@ -421,14 +421,22 @@ export interface ScheduleFiredEvent {
   /** The occurrence that was claimed. Absent for a manual run of a recurring schedule. */
   scheduledFor?: string;
   firedAt: string;
-  /** `${schedule.id}:${scheduledFor ?? firedAt}`: key on it to deduplicate. */
+  /**
+   * Key on it to deduplicate. `${schedule.id}:${scheduledFor}` for a claimed occurrence;
+   * `${schedule.id}:manual:<uuid>` for a run-now of a recurring schedule, unique per run.
+   */
   fireId: string;
   outcome: "dispatched" | "failed" | "needs_setup";
   taskId?: string;
   workflowRunIds?: string[];
-  /** Scrubbed, at most 500 characters. Set when `outcome` is not `dispatched`. */
-  error?: string;
+  /** A fixed message, never the raw error. Set when `outcome` is not `dispatched`. */
+  error?: ScheduleFireError;
 }
+
+/** The raw error stays on the schedule's `lastErrorMessage` and its script or workflow run records. */
+export type ScheduleFireError =
+  | "The schedule needs setup before it can run."
+  | `The ${ScheduleRef["targetType"]} target failed to dispatch.`;
 
 export interface SlackMessageEvent {
   channelId: string;
