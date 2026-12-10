@@ -464,6 +464,46 @@ describe("citation persistence and completion warnings", () => {
     expect(logs[0]?.newValue).toContain("Citation 1 is not referenced");
   });
 
+  test.each([
+    "",
+    " \n\t ",
+  ])("a blank-ref verification (%j) is refused on the first completion", async (ref) => {
+    const server = new McpServer({ name: "citation-blank-ref", version: "1" });
+    registerStoreProgressTool(server);
+    const handler = (
+      server as unknown as {
+        _registeredTools: Record<
+          string,
+          {
+            handler: (
+              args: unknown,
+              meta: unknown,
+            ) => Promise<{ structuredContent: { success: boolean; message: string } }>;
+          }
+        >;
+      }
+    )._registeredTools["store-progress"]!.handler;
+    const task = await createTaskExtended("Blank ref verification", { agentId, source: "system" });
+    await startTask(task.id);
+    const refused = await handler(
+      {
+        taskId: task.id,
+        status: "completed",
+        output: "Done.",
+        citations: [{ index: 1, kind: "slack", ref, verifies: "check passed" }],
+      },
+      { requestInfo: { headers: { "x-agent-id": agentId } } },
+    );
+    expect(refused.structuredContent.success).toBe(false);
+    expect(refused.structuredContent.message).toContain(
+      "Citation 1 fails validation: ref is blank",
+    );
+    expect(refused.structuredContent.message).toContain(
+      'The output claims "Done." with no verification.',
+    );
+    expect((await getTaskById(task.id))?.status).toBe("in_progress");
+  });
+
   test("completion check does not apply to a non-assignee completing the task", async () => {
     const other = await createAgent({
       name: "Citation non-assignee",

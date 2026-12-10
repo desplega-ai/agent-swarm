@@ -81,4 +81,9 @@ describe("TaskVerifiedChecks", () => {
       "",
     );
   });
+
+  test.each(["", " \n\t "])("a blank ref (%j) draws no check", (ref) => {
+    const blank = { ...base, kind: "slack" as const, ref, resolvedUrl: null };
+    expect(renderChecks("Done.", [{ ...blank, verifies: "check passed" }])).toBe("");
+  });
 });

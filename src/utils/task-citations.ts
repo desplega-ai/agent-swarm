@@ -53,6 +53,8 @@ const EXPECTED_REF: Record<TaskCitation["kind"], string> = {
  * The dashboard shows this reason next to dropped citations.
  */
 export function citationDropReason(citation: TaskCitation): string | null {
+  // A blank ref points at nothing, so it can back no claim, Slack's included.
+  if (!citation.ref.trim()) return `ref is blank; expected ${EXPECTED_REF[citation.kind]}`;
   if (citation.verified === "false") {
     return citation.kind === "memory" && citation.quote
       ? "memory not found, or the quote does not appear in it"
