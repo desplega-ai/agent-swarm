@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +12,8 @@ import {
   resetFileStorageProviderForTests,
   selectProvider,
 } from "../fs";
+import { ensureFileStorageProvider, getFileStorageProvider } from "../fs/registry";
+import * as agentFsProvision from "../be/seed/agent-fs-provision";
 
 const originalEnv = { ...process.env };
 
@@ -422,5 +424,76 @@ describe("selectProvider", () => {
     process.env.AGENT_FS_DEFAULT_ORG_ID = "org-1";
     process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive-1";
     expect(selectProvider().id).toBe("agent-fs");
+  });
+
+
+  test("falls back to local-fs when agent-fs env is only half-hydrated", () => {
+    process.env.AGENT_FS_API_URL = "http://agent-fs.test";
+    process.env.API_AGENT_FS_API_KEY = "af_test";
+    delete process.env.AGENT_FS_DEFAULT_ORG_ID;
+    delete process.env.AGENT_FS_SHARED_ORG_ID;
+    delete process.env.AGENT_FS_DEFAULT_DRIVE_ID;
+    expect(selectProvider().id).toBe("local-fs");
+  });
+});
+
+describe("ensureFileStorageProvider", () => {
+  test("re-provisions on demand when memoized provider is local-fs and AGENT_FS_API_URL is set", async () => {
+    resetFileStorageProviderForTests();
+    process.env.AGENT_FS_API_URL = "http://agent-fs.test";
+    delete process.env.API_AGENT_FS_API_KEY;
+    delete process.env.AGENT_FS_API_KEY;
+    delete process.env.AGENT_FS_DEFAULT_ORG_ID;
+    delete process.env.AGENT_FS_SHARED_ORG_ID;
+    delete process.env.AGENT_FS_DEFAULT_DRIVE_ID;
+
+    // Initial boot memoizes local-fs before agent-fs becomes reachable.
+    expect(getFileStorageProvider().id).toBe("local-fs");
+
+    const spy = spyOn(agentFsProvision, "resolveAgentFsSharedContext").mockImplementation(async () => {
+      process.env.API_AGENT_FS_API_KEY = "af_recovered";
+      process.env.AGENT_FS_DEFAULT_ORG_ID = "org-1";
+      process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive-1";
+      resetFileStorageProviderForTests();
+      return {
+        apiUrl: "http://agent-fs.test",
+        orgId: "org-1",
+        driveId: "drive-1",
+        authHeaders: { authorization: "Bearer af_recovered" },
+      };
+    });
+
+    try {
+      const provider = await ensureFileStorageProvider();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(provider.id).toBe("agent-fs");
+    } finally {
+      spy.mockRestore();
+      resetFileStorageProviderForTests();
+    }
+  });
+
+  test("keeps local-fs without throwing when on-demand provisioning fails", async () => {
+    resetFileStorageProviderForTests();
+    process.env.AGENT_FS_API_URL = "http://agent-fs.test";
+    delete process.env.API_AGENT_FS_API_KEY;
+    delete process.env.AGENT_FS_API_KEY;
+    delete process.env.AGENT_FS_DEFAULT_ORG_ID;
+    delete process.env.AGENT_FS_DEFAULT_DRIVE_ID;
+
+    expect(getFileStorageProvider().id).toBe("local-fs");
+
+    const spy = spyOn(agentFsProvision, "resolveAgentFsSharedContext").mockRejectedValue(
+      new Error("ECONNREFUSED"),
+    );
+
+    try {
+      const provider = await ensureFileStorageProvider();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(provider.id).toBe("local-fs");
+    } finally {
+      spy.mockRestore();
+      resetFileStorageProviderForTests();
+    }
   });
 });

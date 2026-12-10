@@ -22,7 +22,7 @@ import {
 import { findUserById } from "../be/users";
 import { getCombConfig } from "../comb/config";
 import { type FileObject, FilesError, normalizeFilesError } from "../fs/provider";
-import { getFileStorageProvider } from "../fs/registry";
+import { ensureFileStorageProvider, getFileStorageProvider } from "../fs/registry";
 import { can, isRbacEnabled, type RbacResource } from "../rbac";
 import { type TaskAttachment, TaskAttachmentSchema } from "../types";
 import { getAgentFsLiveUrl } from "../utils/constants";
@@ -772,7 +772,7 @@ export async function handleFs(
   }
 
   if (capabilitiesRoute.match(req.method, pathSegments)) {
-    const provider = getFileStorageProvider();
+    const provider = await ensureFileStorageProvider();
     capabilitiesRoute.respond(res, 200, {
       providerId: provider.id,
       capabilities: provider.capabilities,
@@ -797,7 +797,11 @@ async function sendUpload(
     return true;
   }
 
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
+  if (process.env.AGENT_FS_API_URL?.trim() && provider.id === "local-fs") {
+    jsonError(res, "agent-fs is configured but not yet provisioned; retry shortly", 503);
+    return true;
+  }
   const contentType = singleHeader(req, "content-type") ?? "application/octet-stream";
   const scope = { taskId, name: query.name };
   let uploaded: FileObject;
@@ -880,7 +884,7 @@ async function appendAudioTranscript(
 }
 
 async function sendDownload(res: ServerResponse, attachment: TaskAttachment): Promise<boolean> {
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
   if (backingProviderId(attachment) !== provider.id) {
     jsonError(res, "Attachment is not available for download via the active file provider", 404);
     return true;
@@ -909,7 +913,7 @@ async function sendSignedUrl(
   attachment: TaskAttachment,
   expiresIn?: number,
 ): Promise<boolean> {
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
   if (backingProviderId(attachment) !== provider.id) {
     jsonError(res, "Attachment is not available via the active file provider", 404);
     return true;
@@ -928,7 +932,7 @@ async function sendSignedUrl(
 }
 
 async function sendDelete(res: ServerResponse, attachment: TaskAttachment): Promise<boolean> {
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
   // Only touch the provider for rows it actually backs. For pointer-only rows
   // (shared-fs worker volume, url, page) we just drop the DB pointer — the target
   // lives outside any provider and isn't ours to delete. This is also what stops
