@@ -179,6 +179,8 @@ native selections.
 Human dashboard/API Resume queues the native task on its original worker instead
 of claiming it; no runtime-support header is needed from the dashboard. Only a
 supporting runtime can take that queued task, even if an old runtime is also live.
+Queued resumes use the paused-task prompt with saved progress and do not reset
+the existing repository checkout to its default branch.
 
 Null, blank/malformed IDs, explicit `swarm`, missing/disabled/hidden/subagent-only
 definitions, non-approved selections, harness mismatch, and unavailable explicit

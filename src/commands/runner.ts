@@ -434,9 +434,11 @@ const ACTIVE_PARENT_STATUSES = new Set<string>(["pending", "in_progress", "offer
  * fetchProviderSessionInfo below).
  */
 export async function isFirstKickoffTask(
-  task?: { taskType?: string; parentTaskId?: string } | null,
+  task?: { taskType?: string; parentTaskId?: string; wasPaused?: boolean } | null,
   fetchParentTaskStatus?: (parentTaskId: string) => Promise<string | null | undefined>,
 ): Promise<boolean> {
+  // Human resumes re-enter dispatch as task_assigned, without a resume taskType.
+  if (task?.wasPaused) return false;
   if (task?.taskType && CONTINUATION_TASK_TYPES.has(task.taskType)) return false;
   if (task?.parentTaskId && fetchParentTaskStatus) {
     const parentStatus = await fetchParentTaskStatus(task.parentTaskId);
@@ -4699,6 +4701,9 @@ export async function buildPromptForTrigger(
   const hasMcp = options?.hasMcp !== false;
   switch (trigger.type) {
     case "task_assigned": {
+      const taskObj = trigger.task as (AgentTask & { attachments?: unknown[] }) | undefined;
+      if (taskObj?.wasPaused) return buildResumePrompt(taskObj, fmt, options);
+
       // Use the work-on-task command with task ID and description
       const taskDesc =
         trigger.task && typeof trigger.task === "object" && "task" in trigger.task
@@ -4708,7 +4713,6 @@ export async function buildPromptForTrigger(
 
       // Build output instructions — use outputSchema if present, otherwise generic.
       // Skip store-progress references for providers without MCP (e.g. Devin).
-      const taskObj = trigger.task as Record<string, unknown> | undefined;
       const outputInstructions = await buildTaskOutputInstructions(taskObj?.outputSchema, hasMcp);
 
       // Include requesting user info if available from the poll trigger
@@ -8939,7 +8943,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               ? (trigger.task as { task: string; id?: string; contextKey?: string })
               : null;
           const taskObj = trigger.task as
-            | { parentTaskId?: string; taskType?: string; source?: string }
+            | { parentTaskId?: string; taskType?: string; source?: string; wasPaused?: boolean }
             | undefined;
           const isResumeTask = taskObj?.taskType === "resume";
           // A Sessions message to the Lead reads against the session's last Lead
@@ -8987,8 +8991,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             // First kickoff = a genuinely new root task: not a continuation
             // task-type, and not parent-linked to a still-active task (Slack
             // follow-ups / sibling-awareness wire parentTaskId with no
-            // reserved taskType). See isFirstKickoffTask() for the full
-            // reasoning and CONTINUATION_TASK_TYPES for the denylist.
+            // reserved taskType), and never a previously paused task. See
+            // isFirstKickoffTask() and CONTINUATION_TASK_TYPES for the denylist.
             taskVcsRepo && apiUrl
               ? isFirstKickoffTask(taskObj, (parentTaskId) =>
                   fetchTaskStatus(apiUrl, apiKey, parentTaskId),

@@ -157,6 +157,15 @@ export const coreOpencodeNativeAgent: Scenario = {
         asRecord(oldAfterNew.json).trigger === null,
         "new runtime support must not authorize an old runtime of the same agent",
       );
+      const savedProgress = `Continue the native review from checkpoint ${ctx.nonce}`;
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/progress`, {
+          agentId: worker,
+          body: { progress: savedProgress },
+        }),
+        [200],
+        "save native task progress before pausing",
+      );
       expectStatus(
         await ctx.api("POST", `/api/tasks/${id}/pause`, { agentId: worker }),
         [200],
@@ -210,6 +219,11 @@ export const coreOpencodeNativeAgent: Scenario = {
       expect(
         asRecord(asRecord(humanClaim.json).trigger).taskId === id,
         "supporting runtime claims human-resumed task",
+      );
+      const resumedClaim = asRecord(asRecord(asRecord(humanClaim.json).trigger).task);
+      expect(
+        resumedClaim.wasPaused === true && resumedClaim.progress === savedProgress,
+        "queued resume preserves continuation marker and progress at the runner boundary",
       );
       expectStatus(
         await ctx.api("POST", `/api/tasks/${id}/pause`, { agentId: worker }),

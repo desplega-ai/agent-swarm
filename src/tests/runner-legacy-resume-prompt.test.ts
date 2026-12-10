@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
@@ -66,6 +66,95 @@ describe("runner legacy paused-task resume prompt", () => {
         // Per-task context stays out of the cacheable system prompt.
         expect(result.systemPrompt).not.toContain(REQUESTER_SENTINEL);
         expect(result.systemPrompt).not.toContain(MISSING_DIR);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test.each([
+    { branch: "in-progress-feature", mode: "queued" },
+    { branch: "main", mode: "queued" },
+    { branch: "leftover-feature", mode: "fresh" },
+  ])(
+    "$mode dispatch on $branch uses the intended Git and prompt preparation",
+    async ({ branch, mode }) => {
+      const directory = mkdtempSync(join(tmpdir(), "runner-queued-resume-"));
+      // Real local Git, no hosted repository or inference.
+      const env = { ...process.env };
+      for (const key of Object.keys(env)) {
+        if (key.startsWith("GIT_") && key !== "GIT_CONFIG_NOSYSTEM") delete env[key];
+      }
+      const git = async (...args: string[]) =>
+        expectChildOk(
+          await runChild(["git", ...args], { cwd: directory, env }),
+          "fixture git",
+        ).stdout.trim();
+      const clone = join(directory, "clone");
+      try {
+        await git("init", "--bare", "remote.git");
+        await git("init", "-b", "main", "clone");
+        await git("-C", clone, "config", "user.email", "fixture@example.com");
+        await git("-C", clone, "config", "user.name", "Fixture");
+        writeFileSync(join(clone, "base.txt"), "base\n");
+        await git("-C", clone, "add", ".");
+        await git("-C", clone, "commit", "-m", "base");
+        await git("-C", clone, "remote", "add", "origin", join(directory, "remote.git"));
+        await git("-C", clone, "push", "-u", "origin", "main");
+        const baseHead = await git("-C", clone, "rev-parse", "HEAD");
+        if (branch !== "main") await git("-C", clone, "checkout", "-b", branch);
+        writeFileSync(join(clone, "checkpoint.txt"), "unpushed checkpoint\n");
+        await git("-C", clone, "add", ".");
+        await git("-C", clone, "commit", "-m", "unpushed checkpoint");
+        const checkpoint = await git("-C", clone, "rev-parse", "HEAD");
+        expectChildOk(
+          await runChild(
+            [
+              process.execPath,
+              join(import.meta.dir, "fixtures/runner-legacy-resume-prompt.ts"),
+              directory,
+              mode,
+            ],
+            {
+              cwd: directory,
+              env: {
+                PATH: process.env.PATH,
+                HOME: directory,
+                SWARM_WORKSPACE_DIR: directory,
+                AGENT_ID: "11111111-1111-4111-8111-111111111111",
+                API_KEY: "example-fixture-key",
+                MCP_BASE_URL: "http://runner.invalid",
+                HARNESS_PROVIDER: "opencode",
+                CRED_CHECK_DISABLE: "1",
+                DATABASE_PATH: ":memory:",
+                ANONYMIZED_TELEMETRY: "false",
+                STEERING_ENABLED: "false",
+              },
+            },
+          ),
+          "Runner queued resume fixture",
+        );
+        const result = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"));
+        expect(result.opencodeAgent).toBe("team/reviewer");
+        expect(result.cwd).toBe(clone);
+        expect(result.prompt).toContain(REQUESTER_SENTINEL);
+        // Check prompt and Git outcomes independently across the two regressions.
+        if (mode === "queued" && branch === "main") {
+          expect(result.prompt).toContain("SAVED_PROGRESS_SENTINEL_7f3a");
+        }
+        expect(await git("-C", clone, "branch", "--show-current")).toBe(
+          mode === "queued" ? branch : "main",
+        );
+        expect(await git("-C", clone, "rev-parse", "HEAD")).toBe(
+          mode === "queued" ? checkpoint : baseHead,
+        );
+        if (mode === "queued") {
+          expect(readFileSync(join(clone, "checkpoint.txt"), "utf8")).toBe("unpushed checkpoint\n");
+          expect(result.prompt).toContain("SAVED_PROGRESS_SENTINEL_7f3a");
+        } else {
+          expect(result.prompt).not.toContain("SAVED_PROGRESS_SENTINEL_7f3a");
+        }
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }

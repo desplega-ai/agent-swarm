@@ -1,6 +1,6 @@
 /**
- * Runs the real runner boot in a child process up to the legacy paused-task
- * resume, and records the prompts the provider receives for that session.
+ * Runs the real runner through boot or queued dispatch, and records the
+ * prompts the provider receives for the paused-task resume (or fresh control).
  */
 import { mock } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -12,7 +12,27 @@ const pausedTaskId = "44444444-4444-4444-8444-444444444444";
 const REQUESTER_SENTINEL = "RESUME_REQUESTER_SENTINEL_7f3a";
 const MISSING_DIR = "/nonexistent/legacy-resume-dir-7f3a";
 const native = process.env.HARNESS_PROVIDER === "opencode";
+const queued = process.argv[3] === "queued" || process.argv[3] === "fresh";
+const wasPaused = process.argv[3] !== "fresh";
 const requestHeaders: Record<string, string | null> = {};
+const task = {
+  id: pausedTaskId,
+  task: "Resume the paused fixture task",
+  status: queued ? "in_progress" : "paused",
+  wasPaused,
+  progress: "SAVED_PROGRESS_SENTINEL_7f3a",
+  dir: queued ? undefined : native ? directory : MISSING_DIR,
+  ...(queued ? { vcsRepo: join(directory, "remote.git") } : {}),
+  ...(native ? { opencodeAgent: "team/reviewer" } : {}),
+  attachments: [],
+  requestedBy: {
+    id: "user-1",
+    name: "Fixture Requester",
+    email: "requester@example.com",
+    role: "CTO",
+    notes: REQUESTER_SENTINEL,
+  },
+};
 
 const resolver = await import("../../prompts/resolver");
 mock.module("../../prompts/resolver", () => ({
@@ -59,6 +79,7 @@ mock.module("../../providers/index", () => ({
             prompt: config.prompt,
             systemPrompt: config.systemPrompt,
             opencodeAgent: config.opencodeAgent,
+            cwd: config.cwd,
             requestHeaders,
           }),
         );
@@ -80,24 +101,23 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json({ name: "Fixture agent", soulMd: "Fixture soul" });
   }
   if (url.pathname === "/api/paused-tasks") {
+    return Response.json({ tasks: queued ? [] : [task] });
+  }
+  if (url.pathname === "/api/repos") {
     return Response.json({
-      tasks: [
+      repos: [
         {
-          id: pausedTaskId,
-          task: "Resume the paused fixture task",
-          status: "paused",
-          dir: native ? directory : MISSING_DIR,
-          ...(native ? { opencodeAgent: "team/reviewer" } : {}),
-          attachments: [],
-          requestedBy: {
-            id: "user-1",
-            name: "Fixture Requester",
-            email: "requester@example.com",
-            role: "CTO",
-            notes: REQUESTER_SENTINEL,
-          },
+          url: task.vcsRepo,
+          name: "fixture",
+          clonePath: join(directory, "clone"),
+          defaultBranch: "main",
         },
       ],
+    });
+  }
+  if (url.pathname === "/api/poll" && queued) {
+    return Response.json({
+      trigger: { type: "task_assigned", taskId: task.id, task, requestedBy: task.requestedBy },
     });
   }
   if (url.pathname === "/api/poll") return new Promise(() => {});
