@@ -7,6 +7,7 @@ import type {
   ChatMessageEvent,
   JiraIssueEvent,
   KapsoMessageEvent,
+  MemoryChangedEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
   TaskReopenedEvent,
@@ -394,6 +395,15 @@ const onJiraIssue = observed("jira.issue", async (data) => {
   );
 });
 
+// The memory store builds the payload; an extension's own ctx.swarm writes do not loop back to it.
+const onMemoryChanged = observed("memory.changed", async (data) => {
+  const event = data as MemoryChangedEvent;
+  if (!event?.memory?.id || !event.changeId) return;
+  await dispatchPost("post.memory.changed", event, {
+    skipExtensionId: extensionIdForAgent(event.actorAgentId),
+  });
+});
+
 // The code-host events are named `<provider>.<kind>.<action>` and the last
 // segment is open-ended (`github.pull_request.<action>`, `gitlab.pipeline.<status>`),
 // so one prefix subscription per provider covers them all.
@@ -491,6 +501,10 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["jira.issue.assigned", onJiraIssue],
   ["jira.issue.commented", onJiraIssue],
   ["jira.issue.transitioned", onJiraIssue],
+  ["memory.stored", onMemoryChanged],
+  ["memory.edited", onMemoryChanged],
+  ["memory.moved", onMemoryChanged],
+  ["memory.deleted", onMemoryChanged],
 ];
 const BRIDGED_EVENT_NAMES: ReadonlySet<string> = new Set(BRIDGED_EVENTS.map(([name]) => name));
 
