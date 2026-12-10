@@ -1,10 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import type { DrivePath } from "../comb/paths";
-import { AgentFsError } from "./client";
+import { beforeEach, describe, expect, test } from "bun:test";
+import { QueryClient } from "@tanstack/react-query";
+import { type DrivePath, parseCombSplat } from "../comb/paths";
+import { type AgentFsClient, AgentFsError } from "./client";
 import {
   type AgentFsStateInput,
   deriveAgentFsState,
+  driveHas,
   misroutedFileCandidates,
+  misroutedLinkQuery,
   resolveMisroutedFile,
 } from "./state";
 import type { MeResponse } from "./types";
@@ -38,12 +41,19 @@ describe("deriveAgentFsState", () => {
 
 describe("misrouted file links", () => {
   const drive = { orgId: "org-1", driveId: "drive-1" };
-  const files = new Set(["/shared/claude-burn/2026-12-10-ideas.md", "/ops/notes"]);
+  // Paths per drive the viewer's key reads.
+  let readable: Map<string, Set<string>>;
+  beforeEach(() => {
+    readable = new Map([
+      ["org-1/drive-1", new Set(["/shared/claude-burn/2026-12-10-ideas.md", "/ops/notes"])],
+    ]);
+  });
   const exists = async (target: DrivePath) =>
-    target.orgId === drive.orgId && target.driveId === drive.driveId && files.has(target.path);
+    readable.get(`${target.orgId}/${target.driveId}`)?.has(target.path) ?? false;
   const resolve = (orgId: string, driveId: string, splat: string) => {
     const candidates = misroutedFileCandidates({ orgId, driveId, splat }, drive);
-    return candidates ? resolveMisroutedFile(candidates, exists) : Promise.resolve(null);
+    const requested = parseCombSplat({ orgId, driveId, splat });
+    return candidates ? resolveMisroutedFile(requested, candidates, exists) : Promise.resolve(null);
   };
   const IDEAS = "/file/~/org-1/drive-1/shared/claude-burn/2026-12-10-ideas.md";
 
@@ -59,6 +69,22 @@ describe("misrouted file links", () => {
   test("a link with no org and drive reads the segments as the path", async () => {
     expect(await resolve("shared", "claude-burn", "2026-12-10-ideas.md")).toBe(IDEAS);
     expect(await resolve("ops", "notes", "")).toBe("/file/~/org-1/drive-1/ops/notes");
+  });
+
+  test("a valid link to a second readable drive stays on it", async () => {
+    readable.set("org-1/drive-2", new Set(["/a.md"]));
+    readable.get("org-1/drive-1")?.add("/a.md");
+    expect(await resolve("org-1", "drive-2", "a.md")).toBeNull();
+    // The same link without access to drive-2 falls back to the swarm drive.
+    readable.delete("org-1/drive-2");
+    expect(await resolve("org-1", "drive-2", "a.md")).toBe("/file/~/org-1/drive-1/a.md");
+  });
+
+  test("omitted ids prefer the full path, known aliases strip the segments", async () => {
+    readable.get("org-1/drive-1")?.add("/a.md").add("/shared/team/a.md");
+    expect(await resolve("shared", "team", "a.md")).toBe("/file/~/org-1/drive-1/shared/team/a.md");
+    readable.get("org-1/drive-1")?.add("/swarm/default/a.md");
+    expect(await resolve("swarm", "default", "a.md")).toBe("/file/~/org-1/drive-1/a.md");
   });
 
   test("a path that is still missing resolves to nothing", async () => {
@@ -82,5 +108,88 @@ describe("misrouted file links", () => {
         },
       ),
     ).toBeNull();
+  });
+});
+
+/** A client whose key reads `files` per `org/drive`; other drives answer 403. */
+function fakeClient(files: Map<string, Set<string>>, calls: string[], fail?: AgentFsError) {
+  return {
+    callOp: async (orgId: string, op: string, params: { path: string }, driveId?: string) => {
+      calls.push(`${op} ${orgId}/${driveId}${params.path}`);
+      if (fail) throw fail;
+      const drivePaths = files.get(`${orgId}/${driveId}`);
+      if (!drivePaths)
+        throw new AgentFsError(403, "forbidden", "This API key is limited to one org");
+      if (op === "stat") {
+        if (drivePaths.has(params.path)) return {};
+        throw new AgentFsError(404, "not_found", "not found");
+      }
+      const entries = [...drivePaths].filter((p) => p.startsWith(params.path));
+      return { entries };
+    },
+  } as unknown as AgentFsClient;
+}
+
+describe("driveHas", () => {
+  const files = new Map([["org-1/drive-1", new Set(["/a.md", "/docs/b.md"])]]);
+
+  test("reads with the viewer's key on the requested drive; no access is missing", async () => {
+    const calls: string[] = [];
+    const client = fakeClient(files, calls);
+    expect(await driveHas(client, { orgId: "org-1", driveId: "drive-1", path: "/a.md" })).toBe(
+      true,
+    );
+    expect(await driveHas(client, { orgId: "org-1", driveId: "drive-1", path: "/docs" })).toBe(
+      true,
+    );
+    expect(await driveHas(client, { orgId: "org-2", driveId: "drive-9", path: "/a.md" })).toBe(
+      false,
+    );
+    expect(calls).toEqual([
+      "stat org-1/drive-1/a.md",
+      "stat org-1/drive-1/docs",
+      "ls org-1/drive-1/docs/",
+      "stat org-2/drive-9/a.md",
+      "ls org-2/drive-9/a.md/",
+    ]);
+  });
+
+  test("a server error throws instead of reading as missing", async () => {
+    const client = fakeClient(files, [], new AgentFsError(503, "unavailable", "unavailable"));
+    await expect(
+      driveHas(client, { orgId: "org-1", driveId: "drive-1", path: "/a.md" }),
+    ).rejects.toThrow("unavailable");
+  });
+});
+
+describe("misroutedLinkQuery", () => {
+  const route = { orgId: "swarm", driveId: "default", splat: "a.md" };
+  const requested = parseCombSplat(route);
+  const candidates = misroutedFileCandidates(route, { orgId: "org-1", driveId: "drive-1" });
+
+  test("a miss is checked again on the next visit", async () => {
+    const files = new Map([["org-1/drive-1", new Set<string>()]]);
+    const access = { client: fakeClient(files, []), endpoint: "https://fs", userId: "u-1" };
+    const queryClient = new QueryClient();
+    const options = misroutedLinkQuery(access, requested, candidates);
+    expect(await queryClient.fetchQuery(options)).toBeNull();
+    files.get("org-1/drive-1")?.add("/a.md");
+    expect(await queryClient.fetchQuery(options)).toBe("/file/~/org-1/drive-1/a.md");
+  });
+
+  test("keys are per viewer and dropped with the other agent-fs queries", () => {
+    const client = fakeClient(new Map(), []);
+    const keyFor = (userId: string) =>
+      misroutedLinkQuery({ client, endpoint: "https://fs", userId }, requested, candidates)
+        .queryKey;
+    expect(keyFor("u-1")).not.toEqual(keyFor("u-2"));
+    expect(keyFor("u-1").slice(0, 3)).toEqual(["agent-fs", "https://fs", "u-1"]);
+  });
+
+  test("no probe without a key or candidates", () => {
+    const access = { client: null, endpoint: "https://fs", userId: null };
+    expect(misroutedLinkQuery(access, requested, candidates).enabled).toBe(false);
+    const ready = { ...access, client: fakeClient(new Map(), []) };
+    expect(misroutedLinkQuery(ready, requested, null).enabled).toBe(false);
   });
 });

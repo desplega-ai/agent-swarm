@@ -158,6 +158,11 @@ export type BasePromptArgs = {
   skillsSummary?: { name: string; description: string }[];
   /** Names of the MCP servers connected for this agent */
   mcpServers?: string[];
+  /**
+   * The task's resolved AGENT_FS_DEFAULT_ORG_ID / _DRIVE_ID for the file-link
+   * line (runner: `fetchAgentFsDrive`). Unset: read from process.env.
+   */
+  agentFsDrive?: { orgId?: string; driveId?: string };
 };
 
 export type RepoContext = {
@@ -309,12 +314,16 @@ export const getBasePromptWithParts = async (
       ? "system.agent.outputs"
       : "system.agent.outputs.no_agent_fs";
     const fileLinkBase = resolveAgentFsLinkBase("prompt");
+    const agentFsDrive = args.agentFsDrive ?? {
+      orgId: getAgentFsDefaultOrgId(),
+      driveId: getAgentFsDefaultDriveId(),
+    };
     const outputsResult = await resolveTemplateAsync(outputsEvent, {
       fileLinkBase,
       fileLinkQuery: agentFsFileLinkQuery(fileLinkBase),
       // Real ids, so agents stop guessing names like swarm/default for the placeholders.
-      fileLinkOrg: getAgentFsDefaultOrgId() ?? "<org>",
-      fileLinkDrive: getAgentFsDefaultDriveId() ?? "<drive>",
+      fileLinkOrg: agentFsDrive.orgId ?? "<org>",
+      fileLinkDrive: agentFsDrive.driveId ?? "<drive>",
     });
     prompt += outputsResult.text;
     section(outputsEvent, grown());

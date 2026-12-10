@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FolderOpen, HardDrive, Unplug } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
+import { useAgentFsAccess } from "@/api/hooks/use-agent-fs";
 import { CombAccountMenu } from "@/components/comb/account-menu";
 import { CombBreadcrumbs } from "@/components/comb/breadcrumbs";
 import { CombLayoutProvider, useCombLayout } from "@/components/comb/comb-layout";
@@ -21,14 +22,12 @@ import { Button } from "@/components/ui/button";
 import { useAgentFs } from "@/contexts/agent-fs-context";
 import { useConfig } from "@/hooks/use-config";
 import { useMediaQuery } from "@/hooks/use-media-query";
-import type { AgentFsClient } from "@/lib/agent-fs/client";
 import {
   fileRedirectPath,
   misroutedFileCandidates,
-  resolveMisroutedFile,
+  misroutedLinkQuery,
 } from "@/lib/agent-fs/state";
-import type { LsResult } from "@/lib/agent-fs/types";
-import { type CombLocation, type DrivePath, parseCombSplat } from "@/lib/comb/paths";
+import { type CombLocation, parseCombSplat } from "@/lib/comb/paths";
 import { useCanSee } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 
@@ -111,23 +110,6 @@ function RouteOpenInAgentFs() {
   return <OpenInAgentFsButton target={parseCombSplat({ orgId, driveId, splat })} labeled />;
 }
 
-/** A file, or a folder with entries, at `target`. Errors count as missing. */
-async function driveHas(client: AgentFsClient, target: DrivePath): Promise<boolean> {
-  const { orgId, driveId, path } = target;
-  if (!path.endsWith("/")) {
-    const stat = await client.callOp(orgId, "stat", { path }, driveId).then(
-      () => true,
-      () => false,
-    );
-    if (stat) return true;
-  }
-  const folder = path.endsWith("/") ? path : `${path}/`;
-  return client.callOp<LsResult>(orgId, "ls", { path: folder }, driveId).then(
-    (listing) => listing.entries.length > 0,
-    () => false,
-  );
-}
-
 function ConnectedView() {
   const { orgId, driveId, "*": splat } = useParams();
   const { search } = useLocation();
@@ -148,16 +130,10 @@ function ConnectedView() {
         : null,
     [orgId, driveId, splat, agentFs.orgId, agentFs.driveId],
   );
-  const { client } = agentFs;
-  const probing = Boolean(candidates?.length && client);
-  const misrouted = useQuery({
-    queryKey: ["comb-misrouted-link", agentFs.endpoint, candidates],
-    queryFn: () =>
-      resolveMisroutedFile(candidates ?? [], (target) => driveHas(client as AgentFsClient, target)),
-    enabled: probing,
-    staleTime: Number.POSITIVE_INFINITY,
-    retry: false,
-  });
+  const access = useAgentFsAccess();
+  const probe = misroutedLinkQuery(access, location, candidates);
+  const misrouted = useQuery(probe);
+  const probing = probe.enabled;
 
   if (misrouted.data) return <Navigate to={`${misrouted.data}${search}`} replace />;
   // Nothing found: the original link shows its own error.

@@ -1212,6 +1212,45 @@ export async function fetchResolvedEnv(
 }
 
 /**
+ * The agent-fs org and drive ids a task's prompt renders into its file-link
+ * line: the resolved config rows (agent > repo > global) over the container
+ * env, as `spawnProviderProcess` resolves them. Read per task before the
+ * system prompt is built, which happens before that spawn-time resolution. A
+ * cleared row falls back to the container env, never to an earlier task's id.
+ */
+export async function fetchAgentFsDrive(
+  apiUrl: string,
+  apiKey: string,
+  agentId: string,
+  repoId?: string,
+): Promise<{ orgId?: string; driveId?: string }> {
+  const values: Record<string, string | undefined> = {
+    AGENT_FS_DEFAULT_ORG_ID: process.env.AGENT_FS_DEFAULT_ORG_ID,
+    AGENT_FS_DEFAULT_DRIVE_ID: process.env.AGENT_FS_DEFAULT_DRIVE_ID,
+  };
+  try {
+    const headers: Record<string, string> = { "X-Agent-ID": agentId };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const url = `${apiUrl}/api/config/resolved?agentId=${encodeURIComponent(agentId)}${repoId ? `&repoId=${encodeURIComponent(repoId)}` : ""}`;
+    const response = apiUrl ? await fetch(url, { headers }) : null;
+    if (response?.ok) {
+      const data = (await response.json()) as { configs?: { key: string; value: string }[] };
+      for (const config of data.configs ?? []) {
+        if (config.key in values && config.value !== MASKED_SECRET_VALUE) {
+          values[config.key] = config.value;
+        }
+      }
+    }
+  } catch (error) {
+    console.warn(`[agent-fs] Could not fetch the drive ids, using the container env: ${error}`);
+  }
+  return {
+    orgId: values.AGENT_FS_DEFAULT_ORG_ID?.trim() || undefined,
+    driveId: values.AGENT_FS_DEFAULT_DRIVE_ID?.trim() || undefined,
+  };
+}
+
+/**
  * Ask the API to provision this agent's agent-fs credentials.
  *
  * Returns true when the API reached a verdict: the agent-scoped
@@ -5307,12 +5346,8 @@ export async function spawnProviderProcess(
 
   // Propagate agent-fs config to process.env so getBasePrompt() can read them
   // (fetchResolvedEnv returns a new object, doesn't update process.env)
-  for (const key of [
-    "AGENT_FS_SHARED_ORG_ID",
-    "AGENT_FS_DEFAULT_ORG_ID",
-    "AGENT_FS_DEFAULT_DRIVE_ID",
-  ] as const) {
-    if (freshEnv[key]) process.env[key] = freshEnv[key] as string;
+  if (freshEnv.AGENT_FS_SHARED_ORG_ID) {
+    process.env.AGENT_FS_SHARED_ORG_ID = freshEnv.AGENT_FS_SHARED_ORG_ID as string;
   }
 
   const configModel = (freshEnv.MODEL_OVERRIDE as string | undefined) || "";
@@ -8373,8 +8408,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         }
 
         let resumeRepoContext: RepoContext | undefined;
+        let resumeRepoId: string | undefined;
         if (task.vcsRepo && apiUrl) {
           const repoConfig = await fetchRepoConfig(apiUrl, apiKey, task.vcsRepo);
+          resumeRepoId = repoConfig?.id;
           const effectiveConfig = repoConfig ?? {
             url: task.vcsRepo,
             name: task.vcsRepo.split("/").pop() || task.vcsRepo,
@@ -8395,7 +8432,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         // cwd warning) in the task prompt.
         const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
         const resumeSession = await buildTaskSessionPrompts({
-          basePromptArgs: basePromptArgs(),
+          basePromptArgs: {
+            ...basePromptArgs(),
+            agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, resumeRepoId),
+          },
           additionalSystemPrompt,
           taskPrompt: resumePrompt,
           memoryChars: resumeMemoryChars,
@@ -9127,7 +9167,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           // Rebuild the system prompt (profile or skills may have changed) and
           // append the per-task context to the task prompt.
           const taskSession = await buildTaskSessionPrompts({
-            basePromptArgs: basePromptArgs(adapter),
+            basePromptArgs: {
+              ...basePromptArgs(adapter),
+              agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, repoConfig?.id),
+            },
             additionalSystemPrompt,
             taskPrompt: triggerPrompt,
             memoryChars: taskMemoryChars,

@@ -1,10 +1,12 @@
-// Pure rules behind Comb: the connection state (`AgentFsProvider`), the `/file`
-// redirect (`pages/comb/page.tsx`), and the sidebar item (`app-sidebar.tsx`).
+// Rules behind Comb: the connection state (`AgentFsProvider`), the `/file`
+// redirects (`pages/comb/page.tsx`), and the sidebar item (`app-sidebar.tsx`).
 
+import { queryOptions } from "@tanstack/react-query";
 import type { StatusComb } from "../../api/types";
 import { combPath, type DrivePath, parseCombSplat } from "../comb/paths";
-import { AgentFsError, isAgentFsAuthError } from "./client";
-import type { MeResponse } from "./types";
+import { type AgentFsClient, AgentFsError, isAgentFsAuthError } from "./client";
+import { agentFsKey, agentFsRetry } from "./query";
+import type { LsResult, MeResponse } from "./types";
 
 /**
  * - `disabled`: Comb is off, agent-fs is not configured, or the API predates Comb.
@@ -47,15 +49,17 @@ export function fileRedirectPath(
   return `/file/~/${drive.orgId}/${drive.driveId}/`;
 }
 
+/** Names agents guess for the swarm org and drive ids (`/file/~/swarm/default/...`). */
+const ORG_ALIASES = new Set(["swarm"]);
+const DRIVE_ALIASES = new Set(["default"]);
+
 /**
  * Paths on the swarm drive that a `/file/~/:orgId/:driveId/*` link outside it
  * may mean, most likely first. Agents guess the ids: names (`swarm/default`),
- * a typo'd org, or no org and drive at all (`/file/~/shared/a.md`). The
- * dashboard key reaches only the swarm org, so every other drive is retried on
- * the swarm drive. Null when the link is already on the swarm drive or no
- * swarm drive is known.
- * shortcut: no lookup of org or drive names, the key cannot list other orgs;
- * add one if humans connect keys that reach several orgs.
+ * a typo'd org, or no org and drive at all (`/file/~/shared/a.md`). Null when
+ * the link is already on the swarm drive or no swarm drive is known.
+ * shortcut: aliases are a fixed list, not a lookup of org or drive names;
+ * add one if agents guess other names.
  */
 export function misroutedFileCandidates(
   route: { orgId: string; driveId: string; splat: string | undefined },
@@ -68,30 +72,87 @@ export function misroutedFileCandidates(
     const location = parseCombSplat({ orgId, driveId, splat });
     return { orgId, driveId, path: location.path };
   };
-  // The org and drive segments were wrong ids: the rest is the path.
-  const candidates = [onDrive(route.splat ?? "")];
-  // Neither segment is ours: they may be the first folders of the path.
-  if (route.orgId !== orgId && route.driveId !== driveId) {
-    // No splat: `/file/~/shared/a.md` names a file, not the folder `/shared/a.md/`.
-    const splat = route.splat ? `/${route.splat}` : "";
-    candidates.push(onDrive(`${route.orgId}/${route.driveId}${splat}`));
-  }
+  // An org or drive segment that is ours or a known alias: the rest is the path.
+  const stripped = onDrive(route.splat ?? "");
+  const orgKnown = route.orgId === orgId || ORG_ALIASES.has(route.orgId);
+  const driveKnown = route.driveId === driveId || DRIVE_ALIASES.has(route.driveId);
+  // Neither: the link most likely left both ids out, so they are the first folders.
+  // No splat: `/file/~/shared/a.md` names a file, not the folder `/shared/a.md/`.
+  const full = onDrive(`${route.orgId}/${route.driveId}${route.splat ? `/${route.splat}` : ""}`);
+  const candidates = orgKnown || driveKnown ? [stripped] : [full, stripped];
   // The drive root always exists, so it never stands in for a lost file.
   return candidates.filter((c) => c.path !== "/");
 }
 
 /**
- * The dashboard route of the first candidate that `exists`, or null (the
- * original link then shows its error).
+ * Where the link to `requested` should go: null to stay, when the viewer's key
+ * reads `requested` (a valid link to another drive) or no candidate exists (the
+ * link then shows its own error). Else the route of the first candidate that exists.
  */
 export async function resolveMisroutedFile(
+  requested: DrivePath,
   candidates: DrivePath[],
   exists: (target: DrivePath) => Promise<boolean>,
 ): Promise<string | null> {
+  if (await exists(requested)) return null;
   for (const candidate of candidates) {
     if (await exists(candidate)) return combPath(candidate);
   }
   return null;
+}
+
+/**
+ * A file, or a folder with entries, at `target`, read with the viewer's key.
+ * The root of a drive the key reads always exists. A 4xx (no access, no such
+ * file) is missing; any other failure throws, so the query retries instead of
+ * caching a miss.
+ */
+export async function driveHas(client: AgentFsClient, target: DrivePath): Promise<boolean> {
+  const { orgId, driveId, path } = target;
+  const missing = (error: unknown): false => {
+    if (error instanceof AgentFsError && error.status >= 400 && error.status < 500) return false;
+    throw error;
+  };
+  if (!path.endsWith("/")) {
+    const stat = await client.callOp(orgId, "stat", { path }, driveId).then(() => true, missing);
+    if (stat) return true;
+  }
+  const folder = path.endsWith("/") ? path : `${path}/`;
+  return client
+    .callOp<LsResult>(orgId, "ls", { path: folder }, driveId)
+    .then((listing) => folder === "/" || listing.entries.length > 0, missing);
+}
+
+/**
+ * The redirect probe for a link outside the swarm drive (`resolveMisroutedFile`).
+ * Keyed per viewer like every agent-fs query, and stale at once, so a revisit
+ * or reconnect checks again instead of keeping an old miss.
+ */
+export function misroutedLinkQuery(
+  access: { client: AgentFsClient | null; endpoint: string; userId: string | null },
+  requested: DrivePath | null,
+  candidates: DrivePath[] | null,
+) {
+  const { client } = access;
+  const enabled = client !== null && requested !== null && Boolean(candidates?.length);
+  return queryOptions({
+    queryKey: agentFsKey(
+      access.endpoint,
+      access.userId,
+      requested?.orgId ?? null,
+      requested?.driveId ?? null,
+      "misrouted-link",
+      requested?.path,
+      candidates,
+    ),
+    queryFn: () =>
+      resolveMisroutedFile(requested as DrivePath, candidates ?? [], (target) =>
+        driveHas(client as AgentFsClient, target),
+      ),
+    enabled,
+    staleTime: 0,
+    retry: agentFsRetry,
+  });
 }
 
 export interface AgentFsStateInput {
