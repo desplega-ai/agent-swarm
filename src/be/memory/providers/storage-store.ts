@@ -22,6 +22,7 @@ import {
   PROTECTED_SOURCES,
   TTL_DEFAULTS,
 } from "../constants";
+import { emitMemoryChanged } from "../events";
 import { isLearningKey, isLongtermKey, LONGTERM_ROOT, tierSource } from "../key-paths";
 import { recencyDecay } from "../reranker";
 import { REVIEW_TASK_RULE } from "../review-recall-filter";
@@ -112,6 +113,22 @@ function searchFilter(agentId: string, options: SearchArmOptions): MemorySearchF
       ? REVIEW_TASK_RULE
       : undefined,
   };
+}
+
+/** One `stored` event per batch: a batch is one document's chunks, first chunk first. */
+function announceStored(
+  results: AgentMemory[],
+  actorAgentId?: string | null,
+  replaced = false,
+): void {
+  if (results[0]) {
+    emitMemoryChanged(
+      "stored",
+      results[0],
+      results.map((memory) => memory.id),
+      { actorAgentId, replaced },
+    );
+  }
 }
 
 function rowToAgentMemory(row: AgentMemoryRow): AgentMemory {
@@ -463,6 +480,7 @@ export class StorageMemoryStore implements MemoryStore {
       for (const input of inputs) {
         results.push(await this.store(input));
       }
+      announceStored(results, inputs[0]?.agentId);
       return results;
     });
   }
@@ -487,6 +505,7 @@ export class StorageMemoryStore implements MemoryStore {
       for (const input of inputs) {
         results.push(await this.store(input));
       }
+      announceStored(results, inputs[0]?.agentId, ids.length > 0);
       return results;
     });
   }
@@ -1078,16 +1097,28 @@ export class StorageMemoryStore implements MemoryStore {
       // content with the old full-text row, or the reverse.
       if (contentChanged) await this.syncFtsRow(row.id, row.name, nextContent);
 
+      const memory = rowToAgentMemory({
+        ...row,
+        content: nextContent,
+        contentHash: nextHash,
+        version: nextVersion,
+        updatedAt: now,
+        key: moving ? input.newKey! : row.key,
+        expiresAt,
+      });
+      // A move announces the document by its first chunk; targets are in chunk order.
+      const first = targets[0]!;
+      emitMemoryChanged(
+        moving ? "moved" : "edited",
+        first.id === row.id
+          ? memory
+          : rowToAgentMemory({ ...first, version: (first.version ?? 1) + 1, key: input.newKey! }),
+        targets.map((target) => target.id),
+        { actorAgentId: input.changedByAgentId, previousKey: row.key },
+      );
+
       return {
-        memory: rowToAgentMemory({
-          ...row,
-          content: nextContent,
-          contentHash: nextHash,
-          version: nextVersion,
-          updatedAt: now,
-          key: moving ? input.newKey! : row.key,
-          expiresAt,
-        }),
+        memory,
         changed: true,
         previousVersion,
         version: nextVersion,
@@ -1122,18 +1153,20 @@ export class StorageMemoryStore implements MemoryStore {
     await this.deleteFtsRows(ids);
   }
 
-  async delete(id: string): Promise<boolean> {
+  async delete(id: string, actorAgentId?: string | null): Promise<boolean> {
     const storage = getStorage();
     const repo = storage.repos.memory;
     return storage.transaction(async () => {
       const row = await repo.findMemoryById(id);
       if (!row) return false;
       // Explicit keys identify a document. Legacy generated keys identify only a row.
-      const ids = row.key
-        ? await repo.listDocumentIds({ key: row.key, scope: row.scope, agentId: row.agentId })
-        : [id];
+      const owner = row.key ? { key: row.key, scope: row.scope, agentId: row.agentId } : null;
+      const ids = owner ? await repo.listDocumentIds(owner) : [id];
+      // The event names the document by its first chunk.
+      const first = owner && (row.chunkIndex ?? 0) !== 0 ? await repo.findFirstChunk(owner) : row;
       await this.purgeByIds(ids);
       await repo.deleteMemoriesByIds(ids);
+      emitMemoryChanged("deleted", rowToAgentMemory(first ?? row), ids, { actorAgentId });
       return true;
     });
   }

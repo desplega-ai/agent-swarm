@@ -68,7 +68,8 @@ export interface MemoryStore {
     agentId?: string,
   ): Promise<{ id: string; source: string; name: string; createdAt: string }[]>;
   listForReembedding(options?: { agentId?: string }): Promise<{ id: string; content: string }[]>;
-  delete(id: string): Promise<boolean>;
+  /** `actorAgentId` is the agent deleting it, announced on `memory.deleted`. */
+  delete(id: string, actorAgentId?: string | null): Promise<boolean>;
   deleteBySourcePath(sourcePath: string, agentId: string): Promise<number>;
   purgeExpired(): Promise<number>;
   updateEmbedding(id: string, embedding: Float32Array, model: string): Promise<void>;

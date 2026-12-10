@@ -1422,7 +1422,7 @@ export async function handleMemory(
       jsonError(res, `Forbidden: ${decision.reason}`, 403);
       return true;
     }
-    const deleted = await store.delete(parsed.params.id);
+    const deleted = await store.delete(parsed.params.id, myAgentId);
     if (!deleted) {
       jsonError(res, "Memory not found", 404);
       return true;

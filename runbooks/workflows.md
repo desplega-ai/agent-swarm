@@ -1099,7 +1099,7 @@ curl -X POST http://localhost:3013/api/workflow-events \
   -d '{ "name": "release.cut", "payload": { "version": "1.2.3" } }'
 ```
 
-Both routes answer 403 for names only the server emits: provider webhook names (`isReservedProviderEvent`) and every name the extension post-bridge forwards (`isExtensionBridgedEvent` in `src/extensions/post-bridge.ts`: `approval.resolved`, the bridged `task.*` names, `workflow.run.finished`, `slack.message`, `chat.message.*`, `agentmail.message.received`, `kapso.message.received`, `jira.issue.assigned`, `jira.issue.commented`, `jira.issue.transitioned`, and any `github.` / `gitlab.` / `azure-devops.` / `bitbucket.` name). Wait on those names; do not fire them.
+Both routes answer 403 for names only the server emits: provider webhook names (`isReservedProviderEvent`) and every name the extension post-bridge forwards (`isExtensionBridgedEvent` in `src/extensions/post-bridge.ts`: `approval.resolved`, the bridged `task.*` names, `workflow.run.finished`, `slack.message`, `chat.message.*`, `agentmail.message.received`, `kapso.message.received`, `jira.issue.assigned`, `jira.issue.commented`, `jira.issue.transitioned`, `memory.stored`, `memory.edited`, `memory.moved`, `memory.deleted`, and any `github.` / `gitlab.` / `azure-devops.` / `bitbucket.` name). Wait on those names; do not fire them.
 
 ### Built-in event names (no extra wiring required)
 

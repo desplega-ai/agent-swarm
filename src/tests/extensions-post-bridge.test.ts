@@ -18,6 +18,7 @@ import {
 } from "../be/db";
 import { reopenTask } from "../be/db/tasks/reopen";
 import { installExtension, setExtensionState } from "../be/extensions/db";
+import { StorageMemoryStore } from "../be/memory/providers/storage-store";
 import type { SwarmEventMap } from "../extensions/contract";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
 import { ensureExtensionAgent } from "../extensions/identity";
@@ -50,6 +51,7 @@ const NEW_EVENTS = [
   "post.task.unassigned",
   "post.workflow.run.finished",
   "post.jira.issue",
+  "post.memory.changed",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -886,6 +888,129 @@ describe("extension post bridge: new events", () => {
           await updateWorkflowRun(runId, { status: "waiting" });
           await updateWorkflowRun(runId, { status: "completed" });
           return { runId, workflowId: workflow.id, status: "completed" };
+        },
+      },
+      {
+        name: "memory store, edit, move and delete",
+        event: "post.memory.changed",
+        drive: async () => {
+          const store = new StorageMemoryStore();
+          const owner = await createAgent({ name: "memory-owner", isLead: false, status: "idle" });
+          const base = { agentId: owner.id, source: "manual" as const, tags: ["t"] };
+          const meta = {
+            automatic: false,
+            actorAgentId: owner.id,
+            changeId: expect.any(String),
+            at: expect.any(String),
+          };
+          // Agent scope, two chunks: one event, and no name, key or tags.
+          const chunks = await store.storeBatch(
+            [0, 1].map((chunkIndex) => ({
+              ...base,
+              scope: "agent" as const,
+              name: "private name",
+              content: `secret chunk ${chunkIndex}`,
+              key: "/private/doc",
+              chunkIndex,
+              totalChunks: 2,
+            })),
+          );
+          // A rolled-back batch and an unchanged edit announce nothing.
+          await expect(
+            store.storeBatch([
+              { ...base, scope: "agent", name: "n", content: "c", key: "/private/doc" },
+            ]),
+          ).rejects.toThrow();
+          const note = (
+            await store.storeBatch([
+              { ...base, scope: "swarm", name: "note", content: "v1", key: "/shared/note" },
+            ])
+          )[0]!;
+          await store.edit({ id: note.id, mode: "replace", content: "v1", intent: "same" });
+          const edited = await store.edit({
+            id: note.id,
+            mode: "replace",
+            content: "v2",
+            intent: "fix",
+            changedByAgentId: owner.id,
+          });
+          await store.edit({
+            id: note.id,
+            newKey: "/shared/moved",
+            mode: "replace",
+            intent: "move",
+            changedByAgentId: owner.id,
+          });
+          // The capture extension's own write does not reach it.
+          const self = listRegistered()[0]!.record.agentId!;
+          await store.storeBatch([
+            { ...base, agentId: self, scope: "swarm", name: "own", content: "own" },
+          ]);
+          await store.delete(chunks[1]!.id, owner.id);
+          const swarmRef = {
+            id: note.id,
+            scope: "swarm",
+            source: "manual",
+            ownerAgentId: owner.id,
+            chunks: 1,
+            name: "note",
+            tags: ["t"],
+          };
+          const privateRef = {
+            id: chunks[0]!.id,
+            scope: "agent",
+            source: "manual",
+            ownerAgentId: owner.id,
+            chunks: 2,
+          };
+          const ids = chunks.map((chunk) => chunk.id);
+          return [
+            { action: "stored", memoryIds: ids, memory: privateRef, ...meta },
+            {
+              action: "stored",
+              memoryIds: [note.id],
+              memory: {
+                ...swarmRef,
+                version: 1,
+                contentHash: note.contentHash,
+                key: "/shared/note",
+              },
+              ...meta,
+              changeId: `${note.id}:stored`,
+            },
+            {
+              action: "edited",
+              memoryIds: [note.id],
+              memory: {
+                ...swarmRef,
+                version: 2,
+                contentHash: edited.contentHash,
+                key: "/shared/note",
+              },
+              ...meta,
+              changeId: `${note.id}:v2`,
+            },
+            {
+              action: "moved",
+              memoryIds: [note.id],
+              memory: {
+                ...swarmRef,
+                version: 3,
+                contentHash: edited.contentHash,
+                key: "/shared/moved",
+              },
+              previousKey: "/shared/note",
+              ...meta,
+              changeId: `${note.id}:v3`,
+            },
+            {
+              action: "deleted",
+              memoryIds: expect.arrayContaining(ids),
+              memory: privateRef,
+              ...meta,
+              changeId: `${chunks[0]!.id}:deleted`,
+            },
+          ];
         },
       },
     );
