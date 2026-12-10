@@ -37,6 +37,7 @@ for (const alias of [
   "@/lib/link-preview",
   "@/lib/scrub-secrets",
   "@/lib/short-id",
+  "@/lib/status-marks",
   "@/lib/swarm-links",
   "@/lib/task-title",
   "@/lib/utils",

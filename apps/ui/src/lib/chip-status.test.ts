@@ -35,6 +35,67 @@ describe("link chip status", () => {
     expect(variantOf(taskChipStatus({ status: "completed", statusKind: "agent" }))).toBe("done");
   });
 
+  test("a legacy deferred row (deferredAt, no statusKind) reads as deferred", () => {
+    const at = "2026-12-10T17:20:04.791Z";
+    expect(taskChipStatus({ status: "completed", deferredAt: at })).toEqual({
+      status: "waiting",
+      label: "Deferred",
+    });
+    // A kind recorded since migration 345 wins over the timestamp.
+    expect(
+      variantOf(taskChipStatus({ status: "completed", statusKind: "agent", deferredAt: at })),
+    ).toBe("done");
+    expect(variantOf(taskChipStatus({ status: "failed", deferredAt: at }))).toBe("failed");
+    expect(variantOf(taskChipStatus({ status: "completed" }))).toBe("done");
+  });
+
+  test("a deferral on a PR's CI or merge carries the wait for its mark; other waits fall back", () => {
+    const pr = { kind: "event", source: "github", repo: "acme/widget", number: 7 } as const;
+    const checks = taskChipStatus({
+      status: "completed",
+      statusKind: "deferred",
+      deferredWait: { ...pr, event: "vcs.pr.checks_done" },
+    });
+    expect(checks).toEqual({ status: "waiting", label: "Waiting on CI · PR #7", wait: "checks" });
+    const merged = taskChipStatus({
+      status: "completed",
+      deferredAt: "2026-12-10T17:20:04.791Z",
+      deferredWait: { ...pr, event: "vcs.pr.merged" },
+    });
+    expect(merged).toEqual({
+      status: "waiting",
+      label: "Waiting for merge · PR #7",
+      wait: "merged",
+    });
+    // Older rows without deferredWait: the raw label carries the PR.
+    expect(
+      taskChipStatus({
+        status: "completed",
+        statusKind: "deferred",
+        output:
+          "Waiting on vcs.pr.merged on github (repo=acme/widget, number=9) \u2014 or tomorrow at 00:20 at the latest",
+      }).wait,
+    ).toBe("merged");
+    // A task wait and a non-PR event keep the generic waiting ring.
+    for (const deferredWait of [
+      { kind: "tasks" },
+      { kind: "event", source: "linear", event: "issue.done" },
+    ] as const) {
+      expect(taskChipStatus({ status: "completed", statusKind: "deferred", deferredWait })).toEqual(
+        {
+          status: "waiting",
+          label: "Deferred",
+        },
+      );
+    }
+  });
+
+  test("PR waits and VCS states share one merge mark", async () => {
+    const { VCS_STATE_LOOKS, WAIT_LOOKS } = await import("./status-marks");
+    expect(WAIT_LOOKS.merged.icon).toBe(VCS_STATE_LOOKS.pull.merged?.icon as never);
+    expect(WAIT_LOOKS.checks.icon).not.toBe(WAIT_LOOKS.merged.icon);
+  });
+
   test("workflow and script run statuses map to lifecycle icons", () => {
     expect(variantOf(plain("running"))).toBe("active");
     expect(variantOf(plain("waiting"))).toBe("waiting");

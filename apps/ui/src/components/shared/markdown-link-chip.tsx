@@ -2,18 +2,12 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   BookOpen,
   Cable,
-  CircleCheck,
-  CircleDot,
   ClipboardCheck,
   Clock,
   Contact,
   FileClock,
   FileText,
   FolderGit,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
   Globe,
   LayoutGrid,
   Link2,
@@ -42,6 +36,7 @@ import {
   taskChipStatus,
 } from "@/lib/chip-status";
 import { shortId } from "@/lib/short-id";
+import { VCS_CI_LOOKS, VCS_STATE_LOOKS, WaitMark } from "@/lib/status-marks";
 import {
   DASHBOARD_ROUTES,
   type DashboardRoute,
@@ -57,7 +52,7 @@ import { cn } from "@/lib/utils";
 import { BrandLogo } from "./brand-logo";
 import { InAppOrExternalLink } from "./in-app-or-external-link";
 import { LinkHoverBody } from "./link-hover-card";
-import { TaskStatusIcon, taskStatusVariant } from "./task-status-icon";
+import { TaskStatusIcon } from "./task-status-icon";
 
 /** The sidebar's icon for each route. */
 const ROUTE_ICONS: Record<DashboardRoute, LucideIcon> = {
@@ -86,6 +81,8 @@ interface Entity {
   fetch: ((id: string) => Promise<unknown>) | null;
   name: (data: unknown) => string | undefined;
   status?: (data: unknown) => ChipStatus | undefined;
+  /** True while the fetched entity can still change state: the chip polls it. */
+  live?: (data: unknown) => boolean;
 }
 
 function entity<T>(
@@ -93,12 +90,14 @@ function entity<T>(
   fetch: ((id: string) => Promise<T>) | null,
   name: (data: T) => string | undefined,
   status?: (data: T) => ChipStatus | undefined,
+  live?: (data: T) => boolean,
 ): Entity {
   return {
     key,
     fetch,
     name: (data) => name(data as T),
     status: status && ((data) => status(data as T)),
+    live: live && ((data) => live(data as T)),
   };
 }
 
@@ -138,6 +137,8 @@ const ENTITIES: Partial<Record<DashboardRoute, Entity>> = {
     (id) => api.fetchWorkflowRunSlim(id),
     () => undefined,
     (run) => plain(run.status),
+    // A failed run can be retried under the same id; only completed and skipped are final.
+    (run) => run.status !== "completed" && run.status !== "skipped",
   ),
   "script-runs": entity<ScriptRunWithJournal>(
     byId("script-run"),
@@ -150,18 +151,25 @@ const ENTITIES: Partial<Record<DashboardRoute, Entity>> = {
     (id) => api.fetchSchedule(id),
     (schedule) => schedule.name,
     scheduleChipStatus,
+    // Enabled and paused each flip to the other at any time.
+    () => true,
   ),
   "approval-requests": entity(
     byId("approval-request"),
     (id) => api.fetchApprovalRequest(id),
     (data) => data.approvalRequest.title,
     (data) => approvalChipStatus(data.approvalRequest),
+    // Only a pending request gets resolved; a resolved one stays as it is.
+    (data) => data.approvalRequest.status === "pending",
   ),
 };
 
-/** Poll a fetched entity while its status can still change. */
-const LIVE_STATUS_POLL_MS = 30_000;
-const SETTLED = new Set(["done", "failed", "cancelled", "skipped", "warning"]);
+/**
+ * Poll a fetched entity while it can still change (`Entity.live`). Cache-only
+ * entities (tasks, sessions, script runs) never poll: their own pages refresh
+ * the shared cache entry.
+ */
+export const LIVE_STATUS_POLL_MS = 30_000;
 
 /**
  * The resolved name and live status of a dashboard link. Each is undefined
@@ -179,11 +187,10 @@ function useLinkLook(link: SwarmLink | null): { name?: string; status?: ChipStat
         ? { name: entry.name(value)?.trim() || undefined, status: entry.status?.(value) }
         : undefined,
     staleTime: 5 * 60_000,
-    refetchInterval: (query) => {
-      const status = entry?.status && query.state.data ? entry.status(query.state.data) : undefined;
-      const variant = status ? taskStatusVariant(status.status) : null;
-      return fetchEntity && variant && !SETTLED.has(variant) ? LIVE_STATUS_POLL_MS : false;
-    },
+    refetchInterval: (query) =>
+      fetchEntity && query.state.data && entry?.live?.(query.state.data)
+        ? LIVE_STATUS_POLL_MS
+        : false,
     retry: false,
   });
   return data ?? {};
@@ -267,34 +274,13 @@ const PROVIDER_LOGOS: Record<ExternalProvider | "github", string> = {
   slack: "/integration-logos/slack.svg",
 };
 
-type StateLook = { icon: LucideIcon; tone: string; label: string };
-
-/** A PR/MR or issue state as an icon and color; merged uses the deferral line's `GitMerge`. */
-const STATE_LOOKS: Record<"pull" | "issue", Partial<Record<VcsLinkState["state"], StateLook>>> = {
-  pull: {
-    open: { icon: GitPullRequest, tone: "text-status-success-strong", label: "Open" },
-    draft: { icon: GitPullRequestDraft, tone: "text-status-neutral-strong", label: "Draft" },
-    merged: { icon: GitMerge, tone: "text-status-paused-strong", label: "Merged" },
-    closed: { icon: GitPullRequestClosed, tone: "text-status-error-strong", label: "Closed" },
-  },
-  issue: {
-    open: { icon: CircleDot, tone: "text-status-success-strong", label: "Open issue" },
-    closed: { icon: CircleCheck, tone: "text-status-paused-strong", label: "Closed issue" },
-  },
-};
-
-const CI_LOOKS: Partial<Record<VcsLinkState["ci"], { tone: string; label: string }>> = {
-  pending: { tone: "bg-status-active-solid motion-safe:animate-pulse", label: "CI running" },
-  pass: { tone: "bg-status-success-solid", label: "CI passed" },
-  fail: { tone: "bg-status-error-strong", label: "CI failed" },
-};
-
 /** The state icon and CI dot of a PR/MR or issue chip, or nothing while the state is unknown. */
 function vcsStateMarks({ state, noun }: { state: VcsLinkState | undefined; noun: string }) {
-  const look = state && state.kind !== "unknown" ? STATE_LOOKS[state.kind][state.state] : undefined;
+  const look =
+    state && state.kind !== "unknown" ? VCS_STATE_LOOKS[state.kind][state.state] : undefined;
   if (!state || !look) return { icon: null, dot: null };
   const Icon = look.icon;
-  const ci = CI_LOOKS[state.ci];
+  const ci = VCS_CI_LOOKS[state.ci];
   return {
     icon: (
       <Icon
@@ -359,7 +345,9 @@ export function SwarmLinkView({
   const iconClass = "size-3.5 shrink-0 self-center text-muted-foreground";
   if (link.type === "dashboard") {
     const Icon = ROUTE_ICONS[link.route];
-    icon = status ? (
+    icon = status?.wait ? (
+      <WaitMark kind={status.wait} phase="deferred" label={status.label} className="self-center" />
+    ) : status ? (
       <TaskStatusIcon
         status={status.status}
         label={status.label}
