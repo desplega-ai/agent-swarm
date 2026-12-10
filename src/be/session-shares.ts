@@ -1,4 +1,5 @@
 import type { SessionShareRow, TaskAncestorRow } from "@desplega/storage";
+import { userHoldsExplicitVerb } from "./rbac-roles";
 import { getStorage } from "./storage";
 
 const sessionsRepo = () => getStorage().repos.sessions;
@@ -159,6 +160,72 @@ export function toSessionSharesState(rows: SessionShareRow[]): SessionSharesStat
     users: rows
       .filter((row) => row.userId !== null)
       .map((row) => ({ userId: row.userId!, access: row.access, createdAt: row.createdAt })),
+  };
+}
+
+/** Named people listed for one session; the rest are counted in `more`. */
+export const SESSION_PEOPLE_CAP = 10;
+
+export type SessionPeople = {
+  /**
+   * The sender of this task first, then the owner, then write, then read.
+   * `none` is a sender with no access to the session now (a share revoked
+   * after they asked): listed for attribution, not part of the audience.
+   */
+  people: { userId: string; access: "owner" | SessionShareAccess | "none"; newest?: boolean }[];
+  more: number;
+  /** Access every user has, when the session is open past the named people. */
+  everyone?: SessionShareAccess;
+};
+
+/**
+ * The people of the session a task belongs to: its owner, the users it is
+ * shared with, and the task's requester. Each person carries the strongest
+ * access that applies to them, the same as `sessionAccessForRoot`. Null when
+ * the session names one person and is open to nobody else.
+ */
+export async function listSessionPeople(task: {
+  id: string;
+  requestedByUserId?: string | null;
+}): Promise<SessionPeople | null> {
+  const root = await getSessionRoot(task.id);
+  if (!root) return null;
+  const newest = task.requestedByUserId ?? undefined;
+  if (!root.requestedByUserId) {
+    // No owner: every user is an owner of the session, so it is open to all of them.
+    return newest
+      ? { people: [{ userId: newest, access: "owner", newest: true }], more: 0, everyone: "write" }
+      : null;
+  }
+  const shares = toSessionSharesState(await listActiveSessionShares(root.id));
+  const everyone =
+    shares.everyone !== "none" ? shares.everyone : root.scheduleId ? "read" : undefined;
+  const access = new Map<string, "owner" | SessionShareAccess | "none">();
+  for (const share of shares.users) {
+    const best = share.access === "write" || everyone === "write" ? "write" : "read";
+    if (access.get(share.userId) !== "write") access.set(share.userId, best);
+  }
+  access.set(root.requestedByUserId, "owner");
+  // A share can end before the claim. The sender then holds what every user holds, or
+  // read through a role that reads every session (the auditor), else nothing.
+  if (newest && !access.has(newest)) {
+    const readsAll = !everyone && (await userHoldsExplicitVerb(newest, "session.read.all"));
+    access.set(newest, everyone ?? (readsAll ? "read" : "none"));
+  }
+  const rank = { owner: 0, write: 1, read: 2, none: 3 } as const;
+  const ids = [...access.keys()]
+    .filter((userId) => userId !== newest)
+    .sort((a, b) => rank[access.get(a) ?? "none"] - rank[access.get(b) ?? "none"]);
+  if (newest) ids.unshift(newest);
+  if (ids.length < 2 && !everyone) return null;
+  return {
+    people: ids.slice(0, SESSION_PEOPLE_CAP).map((userId) => ({
+      userId,
+      access: access.get(userId) ?? "none",
+      ...(userId === newest && { newest: true }),
+    })),
+    more: Math.max(0, ids.length - SESSION_PEOPLE_CAP),
+    ...(everyone && { everyone }),
   };
 }
 
