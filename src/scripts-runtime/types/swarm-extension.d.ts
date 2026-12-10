@@ -792,6 +792,12 @@ declare module "swarm-extension" {
     /** The reason given for the reopen. */
     reason?: string;
   }
+  /** A workflow run, top-level or child, turned terminal. Sent once per live-to-terminal change, never for `running` or `waiting`; a retried run reuses its `runId` and can finish again. */
+  export interface WorkflowRunFinishedEvent {
+    runId: string;
+    workflowId: string;
+    status: "completed" | "failed" | "cancelled" | "skipped";
+  }
   export interface SlackMessageEvent {
     channelId: string;
     userId: string;
@@ -1010,6 +1016,11 @@ declare module "swarm-extension" {
     };
     "post.task.unassigned": {
       event: TaskEvent;
+      modify: never;
+      result: void;
+    };
+    "post.workflow.run.finished": {
+      event: WorkflowRunFinishedEvent;
       modify: never;
       result: void;
     };
