@@ -55,7 +55,7 @@ curl -s "$MCP_BASE_URL/api/extensions/type-defs" \
 | `pre.heartbeat.remediate` | after the heartbeat sweep finds a stalled task | `modify({ proposedAction: "record" | "fail" | "supersede-resume" })` |
 | `pre.credential.select` | when a worker asks which pooled keys it may use, on every spawn (1 s budget) | `modify({ candidates })`: a subset of `event.candidates`, in pick order. Fails open |
 | `pre.tool.call` | before an agent MCP tool call runs | `block(reason)` or `modify({ args })` |
-| `post.task.created`, `post.task.completed`, `post.task.failed`, `post.task.cancelled`, `post.task.superseded`, `post.task.progress` | after the change is committed | none |
+| `post.task.created`, `post.task.completed`, `post.task.failed`, `post.task.cancelled`, `post.task.superseded`, `post.task.progress`, `post.task.skipped`, `post.task.reopened`, `post.task.unassigned` | after the change is committed | none |
 | `post.slack.message`, `post.tool.call` | after the message or tool call finished | none |
 | `post.chat.message` | after a Chat SDK message is received (before buffering) or sent; `direction` is `inbound` or `outbound` | none |
 | `post.approval.resolved` | after a person answers an approval request, workflow or standalone (not on timeout or cancel) | none |

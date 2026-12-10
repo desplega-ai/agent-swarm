@@ -2,16 +2,21 @@ import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "
 import { createServer as createHttpServer, type Server } from "node:http";
 import {
   closeDb,
+  createAgent,
   createApprovalRequest,
   createTaskExtended,
   createWorkflow,
   createWorkflowRun,
   createWorkflowRunStep,
+  failTask,
   getDbClient,
   initDb,
+  releaseTask,
+  skipTask,
   updateWorkflowRun,
   updateWorkflowRunStep,
 } from "../be/db";
+import { reopenTask } from "../be/db/tasks/reopen";
 import { installExtension, setExtensionState } from "../be/extensions/db";
 import type { SwarmEventMap } from "../extensions/contract";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
@@ -35,6 +40,9 @@ const NEW_EVENTS = [
   "post.kapso.message",
   "post.chat.message",
   "post.vcs.event",
+  "post.task.skipped",
+  "post.task.reopened",
+  "post.task.unassigned",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -385,12 +393,17 @@ describe("extension post bridge: new events", () => {
     });
   });
 
-  describe("post.vcs.event", () => {
+  describe("post.vcs.event and task lifecycle", () => {
     // Payloads copied from the emit sites in src/http/webhooks.ts.
+    type Payload = Record<string, unknown>;
+    // A case with `drive` runs a real task write path instead of a bus emit, and returns the
+    // expected payload; its event name is `event`.
     const cases: {
       name: string;
-      data: Record<string, unknown>;
-      expected: Record<string, unknown>;
+      event?: (typeof NEW_EVENTS)[number];
+      drive?: () => Promise<Payload>;
+      data?: Payload;
+      expected?: Payload;
     }[] = [
       {
         name: "github.pull_request.opened",
@@ -645,15 +658,59 @@ describe("extension post bridge: new events", () => {
       },
     ];
 
-    for (const { name, data, expected } of cases) {
-      test(`${name} dispatches one typed VcsEvent`, async () => {
+    cases.push(
+      {
+        name: "skipTask",
+        event: "post.task.skipped",
+        drive: async () => {
+          const task = await createTaskExtended("skip me", { source: "api" });
+          expect(await skipTask(task.id, "not for me")).not.toBeNull();
+          return { task: expect.objectContaining({ id: task.id }), reason: "not for me" };
+        },
+      },
+      {
+        name: "reopenTask",
+        event: "post.task.reopened",
+        drive: async () => {
+          const task = await createTaskExtended("reopen me", { source: "api" });
+          await failTask(task.id, "crashed");
+          expect((await reopenTask(task.id, { reason: "retry" })).ok).toBe(true);
+          return {
+            task: expect.objectContaining({ id: task.id, status: "unassigned" }),
+            previousStatus: "failed",
+            previousFailureReason: "crashed",
+            reason: "retry",
+          };
+        },
+      },
+      {
+        name: "releaseTask with runtime pools on",
+        event: "post.task.unassigned",
+        drive: async () => {
+          const agent = await createAgent({ name: "releaser", isLead: false, status: "idle" });
+          const task = await createTaskExtended("release me", { source: "api", agentId: agent.id });
+          const previous = process.env.RUNTIME_POOLS_ENABLED;
+          process.env.RUNTIME_POOLS_ENABLED = "true";
+          try {
+            expect(await releaseTask(task.id)).not.toBeNull();
+          } finally {
+            if (previous === undefined) delete process.env.RUNTIME_POOLS_ENABLED;
+            else process.env.RUNTIME_POOLS_ENABLED = previous;
+          }
+          return { task: expect.objectContaining({ id: task.id, status: "unassigned" }) };
+        },
+      },
+    );
+
+    for (const { name, event = "post.vcs.event", drive, data, expected } of cases) {
+      test(`${name} dispatches one typed ${event}`, async () => {
         await registerCapture("capture");
-        workflowEventBus.emit(name, data);
+        let payload = expected;
+        if (drive) payload = await drive();
+        else workflowEventBus.emit(name, data);
         await waitForEvents(1);
         await settle();
-        expect(received).toEqual([
-          { extension: "capture", event: "post.vcs.event", payload: expected },
-        ]);
+        expect(received).toEqual([{ extension: "capture", event, payload }]);
       });
     }
 
@@ -666,6 +723,9 @@ describe("extension post bridge: new events", () => {
       workflowEventBus.emit("githubx.pull_request.opened", { repo: "acme/api" });
       workflowEventBus.emit("github.pull_request.opened", { number: 7 });
       workflowEventBus.emit("task.created", { repo: "acme/api" });
+      // A reopen without its previous status is dropped.
+      const task = await createTaskExtended("malformed reopen", { source: "api" });
+      workflowEventBus.emit("task.reopened", { taskId: task.id, status: "pending" });
       // A valid event after them proves they were skipped, not still in flight.
       workflowEventBus.emit("gitlab.note.created", { repo: "acme/api", number: 4 });
       await waitForEvents(1);

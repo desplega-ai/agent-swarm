@@ -375,6 +375,20 @@ export interface TaskProgressEvent extends TaskEvent {
   progress: string;
 }
 
+export interface TaskSkippedEvent extends TaskEvent {
+  /** Why the task was skipped. */
+  reason: string;
+}
+
+/** A finished task was reopened in place. `task` is the reopened row. */
+export interface TaskReopenedEvent extends TaskEvent {
+  previousStatus: AgentTask["status"];
+  previousAgentId?: string;
+  previousFailureReason?: string;
+  /** The reason given for the reopen. */
+  reason?: string;
+}
+
 export interface SlackMessageEvent {
   channelId: string;
   userId: string;
@@ -563,6 +577,9 @@ export interface SwarmEventMap {
   "post.task.cancelled": { event: TaskEvent; modify: never; result: void };
   "post.task.superseded": { event: TaskSupersededEvent; modify: never; result: void };
   "post.task.progress": { event: TaskProgressEvent; modify: never; result: void };
+  "post.task.skipped": { event: TaskSkippedEvent; modify: never; result: void };
+  "post.task.reopened": { event: TaskReopenedEvent; modify: never; result: void };
+  "post.task.unassigned": { event: TaskEvent; modify: never; result: void };
   "post.slack.message": { event: SlackMessageEvent; modify: never; result: void };
   "post.chat.message": { event: ChatMessageEvent; modify: never; result: void };
   "post.approval.resolved": { event: ApprovalResolvedEvent; modify: never; result: void };
