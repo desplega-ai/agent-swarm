@@ -121,3 +121,6 @@ __pycache__/
 
 # bun run ui:dev --api local state (database, log, api-key)
 .ui-dev/
+
+# tear failure corpus (local replays)
+.tear-failures/
