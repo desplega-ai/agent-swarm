@@ -187,7 +187,21 @@ export async function acquireProcessLock(
           }
           await Bun.sleep(FENCE_DRAIN_POLL_MS);
         }
-        await conn.unsafe("SELECT pg_advisory_unlock($1)", [OWNER_FENCE_KEY]);
+        // The pool reconnects by itself: a poll can run on a new session that
+        // never held the process lock. Release the fence and check, in one
+        // statement, that this is still the session that took the lock.
+        const [owner] = (await conn.unsafe(
+          `SELECT pg_advisory_unlock($1) AS unlocked, pg_backend_pid() AS pid, EXISTS (
+             SELECT 1 FROM pg_locks
+              WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+                AND ((classid::bigint << 32) | objid::bigint) = $2) AS held`,
+          [OWNER_FENCE_KEY, PROCESS_LOCK_KEY],
+        )) as { pid: number; held: boolean }[];
+        if (Number(owner?.pid) !== lockPid || owner?.held !== true) {
+          throw new Error(
+            `[storage] the lock session ended while waiting for the write fence (backend ${lockPid}, now ${owner?.pid}): not starting without the one-process lock`,
+          );
+        }
         break;
       }
       const waited = Date.now() - started;
