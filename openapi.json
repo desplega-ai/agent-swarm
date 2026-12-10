@@ -46600,6 +46600,15 @@
                                   },
                                   "comms": {
                                     "$ref": "#/components/schemas/UserCommsPrefs"
+                                  },
+                                  "accessRoles": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "accessInactive": {
+                                    "type": "boolean"
                                   }
                                 },
                                 "required": [
@@ -46609,6 +46618,13 @@
                               "threadParticipants": {
                                 "type": "object",
                                 "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "slack",
+                                      "session"
+                                    ]
+                                  },
                                   "total": {
                                     "type": "integer"
                                   },
@@ -46645,6 +46661,24 @@
                                         },
                                         "verbosity": {
                                           "type": "string"
+                                        },
+                                        "roles": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "inactive": {
+                                          "type": "boolean"
+                                        },
+                                        "access": {
+                                          "type": "string",
+                                          "enum": [
+                                            "owner",
+                                            "write",
+                                            "read",
+                                            "none"
+                                          ]
                                         }
                                       },
                                       "required": [
@@ -46652,6 +46686,16 @@
                                         "trust"
                                       ]
                                     }
+                                  },
+                                  "everyone": {
+                                    "type": "string",
+                                    "enum": [
+                                      "read",
+                                      "write"
+                                    ]
+                                  },
+                                  "commonAccess": {
+                                    "type": "string"
                                   },
                                   "starterProfile": {
                                     "type": "object",
@@ -46680,6 +46724,15 @@
                                       },
                                       "comms": {
                                         "$ref": "#/components/schemas/UserCommsPrefs"
+                                      },
+                                      "accessRoles": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "accessInactive": {
+                                        "type": "boolean"
                                       }
                                     },
                                     "required": [
@@ -50070,6 +50123,15 @@
                                 },
                                 "comms": {
                                   "$ref": "#/components/schemas/UserCommsPrefs"
+                                },
+                                "accessRoles": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "accessInactive": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -50079,6 +50141,13 @@
                             "threadParticipants": {
                               "type": "object",
                               "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "slack",
+                                    "session"
+                                  ]
+                                },
                                 "total": {
                                   "type": "integer"
                                 },
@@ -50115,6 +50184,24 @@
                                       },
                                       "verbosity": {
                                         "type": "string"
+                                      },
+                                      "roles": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "inactive": {
+                                        "type": "boolean"
+                                      },
+                                      "access": {
+                                        "type": "string",
+                                        "enum": [
+                                          "owner",
+                                          "write",
+                                          "read",
+                                          "none"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -50122,6 +50209,16 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "everyone": {
+                                  "type": "string",
+                                  "enum": [
+                                    "read",
+                                    "write"
+                                  ]
+                                },
+                                "commonAccess": {
+                                  "type": "string"
                                 },
                                 "starterProfile": {
                                   "type": "object",
@@ -50150,6 +50247,15 @@
                                     },
                                     "comms": {
                                       "$ref": "#/components/schemas/UserCommsPrefs"
+                                    },
+                                    "accessRoles": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "accessInactive": {
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -50265,6 +50371,15 @@
                                 },
                                 "comms": {
                                   "$ref": "#/components/schemas/UserCommsPrefs"
+                                },
+                                "accessRoles": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "accessInactive": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -50296,6 +50411,13 @@
                             "threadParticipants": {
                               "type": "object",
                               "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "slack",
+                                    "session"
+                                  ]
+                                },
                                 "total": {
                                   "type": "integer"
                                 },
@@ -50332,6 +50454,24 @@
                                       },
                                       "verbosity": {
                                         "type": "string"
+                                      },
+                                      "roles": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "inactive": {
+                                        "type": "boolean"
+                                      },
+                                      "access": {
+                                        "type": "string",
+                                        "enum": [
+                                          "owner",
+                                          "write",
+                                          "read",
+                                          "none"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -50339,6 +50479,16 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "everyone": {
+                                  "type": "string",
+                                  "enum": [
+                                    "read",
+                                    "write"
+                                  ]
+                                },
+                                "commonAccess": {
+                                  "type": "string"
                                 },
                                 "starterProfile": {
                                   "type": "object",
@@ -50367,6 +50517,15 @@
                                     },
                                     "comms": {
                                       "$ref": "#/components/schemas/UserCommsPrefs"
+                                    },
+                                    "accessRoles": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "accessInactive": {
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [

@@ -18,6 +18,7 @@ import {
   EXTERNAL_EVENT_NAMES,
   EXTERNAL_EVENTS_DOC,
   type ExternalEventAdapter,
+  formatEventWaitLabel,
   getExternalEventAdapter,
   matchKeyOf,
   toConfirmResult,
@@ -467,7 +468,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
                 requesterTz,
                 isFallbackTz,
                 admitted && eventWait
-                  ? describeEventWait(admitted.adapter.source, eventWait.event, admitted.match)
+                  ? formatEventWaitLabel(admitted.adapter.source, eventWait.event, admitted.match)
                   : wakeOn
                     ? renderWaitingOn(watchedAgentNames, watchedTaskIds.length, watchedTitles)
                     : undefined,

@@ -656,7 +656,46 @@ describe("mergeMcpConfig (issue #369)", () => {
       },
     };
     const merged = mergeMcpConfig(null, installed, TASK_ID);
-    expect(merged.mcpServers["my-mcp"]).toEqual(installed["my-mcp"]);
+    expect(merged.mcpServers["my-mcp"]).toEqual({ ...installed["my-mcp"], alwaysLoad: false });
+  });
+
+  test("defers third-party servers unless their entry sets alwaysLoad", () => {
+    const merged = mergeMcpConfig(
+      { mcpServers: { "agent-swarm": { type: "http", url: "http://api" } } },
+      {
+        pinned: { type: "http", url: "https://a", alwaysLoad: true },
+        other: { type: "http", url: "https://b" },
+      },
+      TASK_ID,
+    );
+    expect(merged.mcpServers["agent-swarm"]).not.toHaveProperty("alwaysLoad");
+    expect(merged.mcpServers.pinned).toMatchObject({ alwaysLoad: true });
+    expect(merged.mcpServers.other).toMatchObject({ alwaysLoad: false });
+
+    // A swarm server listed after another X-Agent-ID server keeps its preloads.
+    const ordered = mergeMcpConfig(
+      {
+        mcpServers: {
+          "user-swarm": { type: "http", url: "http://u", headers: { "X-Agent-ID": "a" } },
+          "agent-swarm": { type: "http", url: "http://api" },
+        },
+      },
+      null,
+      TASK_ID,
+    );
+    expect(ordered.mcpServers["agent-swarm"]).not.toHaveProperty("alwaysLoad");
+    expect(ordered.mcpServers["user-swarm"]).not.toHaveProperty("alwaysLoad");
+
+    // A refreshed server keeps the .mcp.json pin and takes the fresh credentials.
+    const refreshed = mergeMcpConfig(
+      { mcpServers: { docs: { type: "http", url: "https://d", alwaysLoad: true } } },
+      { docs: { type: "http", url: "https://d", headers: { Authorization: "Bearer fresh" } } },
+      TASK_ID,
+    );
+    expect(refreshed.mcpServers.docs).toMatchObject({
+      alwaysLoad: true,
+      headers: { Authorization: "Bearer fresh" },
+    });
   });
 
   test("installed servers OVERRIDE stale .mcp.json entries (precedence fix)", () => {

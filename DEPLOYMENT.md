@@ -6,6 +6,7 @@ This guide covers all deployment options for Agent Swarm.
 
 - [Kubernetes and Helm](https://docs.agent-swarm.dev/docs/guides/kubernetes) — API ingress, dashboard access, and CORS diagnostics
 - [Docker Compose (Recommended)](#docker-compose-recommended)
+- [agent-env full stack](./deploy/agent-env/README.md) — API, dashboard, 2 Claude workers and agent-fs in one `agent-env up`, optionally behind a public preview
 - [Postgres storage engine (optional)](#postgres-storage-engine-optional)
 - [Docker Worker](#docker-worker)
 - [Server Deployment (systemd)](#server-deployment-systemd)

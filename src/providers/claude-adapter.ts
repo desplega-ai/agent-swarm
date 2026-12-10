@@ -615,6 +615,22 @@ export function mergeMcpConfig(
     Object.assign(server.headers as Record<string, string>, traceHeaders);
   }
 
+  // Third-party servers stay behind tool search, even tools their authors mark
+  // to load upfront: each upfront schema rides in every API call. An explicit
+  // alwaysLoad wins, also from the .mcp.json entry that a refreshed server
+  // replaces. Every swarm server keeps its own per-tool preloads.
+  const baseServers = (baseConfig?.mcpServers ?? {}) as Record<string, unknown>;
+  for (const [name, entry] of Object.entries(config.mcpServers)) {
+    if (!entry || typeof entry !== "object" || "alwaysLoad" in entry) continue;
+    const headers = (entry as { headers?: Record<string, unknown> }).headers;
+    if (name === serverKey || name === "agent-swarm" || headers?.["X-Agent-ID"]) continue;
+    const basePin = (baseServers[name] as { alwaysLoad?: unknown } | undefined)?.alwaysLoad;
+    config.mcpServers[name] = {
+      ...entry,
+      alwaysLoad: typeof basePin === "boolean" ? basePin : false,
+    };
+  }
+
   return config;
 }
 

@@ -26,7 +26,14 @@ import type { RunScriptOutput } from "../scripts-runtime/loader";
 import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
 import { validateJsonSchema } from "../workflows/json-schema-validator";
 import { route } from "./route-def";
-import { BODY_TOO_LARGE, enforceContentLengthCap, json, jsonError, parseBody } from "./utils";
+import {
+  BODY_TOO_LARGE,
+  enforceContentLengthCap,
+  json,
+  jsonError,
+  parseBody,
+  RequestBodyTooLargeError,
+} from "./utils";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // `/api/x/*` — externally-exposed swarm-created assets. v1 ships exactly one:
@@ -195,8 +202,13 @@ export async function handleX(
   // The whole JSON body is the script's `args`.
   let args: unknown;
   try {
-    args = await parseBody(req);
-  } catch {
+    // The header check above misses a chunked body; this bounds the stream too.
+    args = await parseBody(req, MAX_BODY_BYTES);
+  } catch (err) {
+    if (err instanceof RequestBodyTooLargeError) {
+      jsonError(res, `Payload too large (max ${MAX_BODY_BYTES} bytes)`, 413);
+      return true;
+    }
     scriptApiRoute.respond(res, 200, {
       ok: false,
       result: null,

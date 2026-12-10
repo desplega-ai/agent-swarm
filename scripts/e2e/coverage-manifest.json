@@ -565,6 +565,10 @@
       "description": "A request body that is not valid JSON gets 400 with the shared error envelope on the route factory's routes, the JSON-RPC parse error on MCP, and 400 on a signed Linear webhook.",
       "scenarios": ["http-malformed-json", "linear-emulate-flows"]
     },
+    "request-body-cap": {
+      "description": "A route's body cap holds for a chunked upload with no Content-Length: the public script endpoint refuses args over 1 MiB and POST /api/pages a body over 5 MiB and both KV increments a body over 2 MiB with 413; the page is not stored and the counters do not move. Small chunked bodies still succeed.",
+      "scenarios": ["http-chunked-body-cap"]
+    },
     "provider-webhooks": {
       "description": "GitHub, GitLab, Azure DevOps, Bitbucket, AgentMail and Kapso webhooks: disabled contract, signature verification, restore. Linear, Jira, workflow, GitHub, AgentMail and Kapso receivers refuse a body over 5 MiB.",
       "scenarios": ["platform-webhooks", "webhook-body-limit"]
@@ -666,6 +670,10 @@
     "lead-user-roles": {
       "description": "The lead inspects roles, user grants and missing permissions over MCP. Workers are refused.",
       "scenarios": ["lead-user-roles"]
+    },
+    "rbac-task-access-roles": {
+      "description": "The poll trigger carries the RBAC roles of a task's requester and of each person of a shared session, with what they all may do. The lead reads the same people with user-roles action task.",
+      "scenarios": ["rbac-task-access-roles"]
     },
     "rbac-last-admin": {
       "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
