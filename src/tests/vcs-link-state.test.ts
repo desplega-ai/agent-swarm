@@ -7,6 +7,7 @@ import { initGitLab, resetGitLab } from "../gitlab/auth";
 import { handleVcsLinkStates } from "../http/vcs-link-states";
 import { setRequestAuth } from "../utils/request-auth-context";
 import {
+  admitVcsLinkLookups,
   azurePullState,
   bitbucketPullState,
   clearVcsLinkStateCache,
@@ -17,6 +18,7 @@ import {
   gitlabMergeRequestState,
   invalidateVcsLinkStateFromWebhook,
   MAX_LOOKUPS_IN_FLIGHT,
+  MAX_QUEUED_LOOKUPS,
   summarizeCi,
   UNKNOWN_LINK_STATE,
   type VcsLinkRef,
@@ -188,6 +190,43 @@ describe("lookup concurrency", () => {
     expect(second).toHaveLength(50);
     expect(peak).toBe(MAX_LOOKUPS_IN_FLIGHT);
     expect(running).toBe(0);
+  });
+
+  test("repeated full batches of distinct refs are throttled per caller; cache hits stay free", async () => {
+    const batch = (from: number): VcsLinkRef[] =>
+      Array.from({ length: 100 }, (_, i) => ({
+        provider: "github",
+        repo: "acme/app",
+        kind: "pull",
+        number: from + i,
+      }));
+    const lookup = async (): Promise<VcsLinkState> => ({ kind: "pull", state: "open", ci: "pass" });
+    expect(admitVcsLinkLookups("user:a", batch(1))).toBe(true);
+    await getVcsLinkStates(batch(1), lookup);
+    expect(admitVcsLinkLookups("user:a", batch(101))).toBe(true);
+    expect(admitVcsLinkLookups("user:a", batch(201))).toBe(false);
+    // Cached refs spend nothing, and another caller has its own budget.
+    expect(admitVcsLinkLookups("user:a", batch(1))).toBe(true);
+    expect(admitVcsLinkLookups("user:b", batch(201))).toBe(true);
+  });
+
+  test("refs past the shared queue cap are refused for every caller", async () => {
+    let open = () => {};
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const stuck = () => gate.then(() => UNKNOWN_LINK_STATE);
+    const refs = Array.from({ length: MAX_QUEUED_LOOKUPS + MAX_LOOKUPS_IN_FLIGHT }, (_, i) => ({
+      provider: "github" as const,
+      repo: "acme/app",
+      kind: "pull" as const,
+      number: i + 1,
+    }));
+    const pending = getVcsLinkStates(refs, stuck);
+    expect(admitVcsLinkLookups("user:fresh", [{ ...refs[0]!, number: 999_999 }])).toBe(false);
+    open();
+    await pending;
+    expect(admitVcsLinkLookups("user:fresh", [{ ...refs[0]!, number: 999_999 }])).toBe(true);
   });
 
   test("a throwing lookup frees its slot", async () => {

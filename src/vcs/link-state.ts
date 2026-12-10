@@ -13,6 +13,7 @@ import { getBitbucketToken } from "../bitbucket/auth";
 import { getWorkerInstallationToken } from "../github/app";
 import { fetchPullRequestState, githubGet } from "../github/pull-request-state";
 import { getGitLabToken, getGitLabUrl } from "../gitlab/auth";
+import { createIpRateLimiter } from "../http/ip-rate-limit";
 import { canonicalAzureDevOpsRepoUrl, parseAzureDevOpsRepoUrl } from "./azure-devops";
 import type { VcsProvider } from "./types";
 
@@ -278,6 +279,7 @@ const inFlight = new Map<string, Promise<VcsLinkState>>();
 export function clearVcsLinkStateCache(): void {
   cache.clear();
   inFlight.clear();
+  lookupBudget.reset();
 }
 
 /**
@@ -302,13 +304,40 @@ async function withLookupSlot<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+const cacheKey = (ref: VcsLinkRef) =>
+  `${repoKey(ref.provider, ref.repo)}|${ref.number}|${ref.kind}`;
+
+function freshHit(key: string) {
+  const hit = cache.get(key);
+  return hit && Date.now() - hit.at < hit.ttl ? hit : undefined;
+}
+
+/**
+ * Provider lookups each caller may start: cache hits and joins on a running
+ * lookup are free, so only refs no one asked for lately spend it. With up to
+ * 3 GitHub reads per lookup, one caller spends at most ~2,400 of the
+ * installation's 5,000 reads an hour.
+ */
+const lookupBudget = createIpRateLimiter({ capacity: 200, refillPerMs: 200 / (15 * MINUTE) });
+/** Lookups waiting for a slot, across all callers, before new ones are refused. */
+export const MAX_QUEUED_LOOKUPS = 300;
+
+/** Whether `caller` may start the lookups `refs` need now. Spends the caller's budget when it may. */
+export function admitVcsLinkLookups(caller: string, refs: VcsLinkRef[]): boolean {
+  const misses = new Set(refs.map(cacheKey).filter((key) => !freshHit(key) && !inFlight.has(key)))
+    .size;
+  if (misses === 0) return true;
+  if (lookupQueue.length + misses > MAX_QUEUED_LOOKUPS) return false;
+  return lookupBudget.take(caller, Date.now(), misses);
+}
+
 async function cachedState(
   ref: VcsLinkRef,
   lookup: typeof lookupVcsLinkState,
 ): Promise<VcsLinkState> {
-  const key = `${repoKey(ref.provider, ref.repo)}|${ref.number}|${ref.kind}`;
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
+  const key = cacheKey(ref);
+  const hit = freshHit(key);
+  if (hit) return hit.value;
   const running = inFlight.get(key);
   if (running) return running;
   const promise = withLookupSlot(() => lookup(ref))
