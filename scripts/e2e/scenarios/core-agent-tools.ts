@@ -12,6 +12,7 @@ import {
   type ToolOutcome,
   withMcp,
 } from "./core-helpers";
+import { createUser } from "./platform-helpers";
 
 const GHOST = "00000000-0000-4000-8000-00000000dead";
 
@@ -423,6 +424,9 @@ export const coreAgentTools: Scenario = {
   name: "core-agent-tools",
   order: 210,
   async run(ctx) {
+    // On an empty database the first person is the only admin, and the swarm refuses to
+    // delete the last one. Create a person first, so userTools can delete the person it creates.
+    await createUser(ctx, "Role Keeper", { email: `core-keeper-${ctx.nonce}@example.com` });
     const workerId = await registerWorker(ctx, "tools");
     const leadId = await registerLead(ctx, "tools");
     try {
