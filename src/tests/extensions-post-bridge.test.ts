@@ -404,11 +404,11 @@ describe("extension post bridge: new events", () => {
     // Payloads copied from the emit sites in src/http/webhooks.ts.
     type Payload = Record<string, unknown>;
     // A case with `drive` runs a real task write path instead of a bus emit, and returns the
-    // expected payload; its event name is `event`.
+    // expected payload, or the payloads in order when it sends several; its event name is `event`.
     const cases: {
       name: string;
       event?: (typeof NEW_EVENTS)[number];
-      drive?: () => Promise<Payload>;
+      drive?: () => Promise<Payload | Payload[]>;
       data?: Payload;
       expected?: Payload;
     }[] = [
@@ -672,7 +672,8 @@ describe("extension post bridge: new events", () => {
         summary: "Fix login",
         project: { key: "ACME" },
         labels: ["swarm"],
-        assignee: { accountId: "acc-ada", displayName: "Ada" },
+        // No displayName, as when the assignee's profile hides it: the account ID names them.
+        assignee: { accountId: "acc-ada" },
         status: { name: "In Review" },
       },
     };
@@ -738,7 +739,7 @@ describe("extension post bridge: new events", () => {
             ...jiraBase,
             action: "transitioned",
             previousStatus: "In Progress",
-            assignee: "Ada",
+            assignee: "acc-ada",
             assigneeAccountId: "acc-ada",
             deliveryId: "wh-2",
           };
@@ -757,12 +758,51 @@ describe("extension post bridge: new events", () => {
           return {
             ...jiraBase,
             action: "commented",
-            assignee: "Ada",
+            assignee: "acc-ada",
             assigneeAccountId: "acc-ada",
             comment: "Ship it",
             commentId: "c-9",
             deliveryId: "wh-3",
           };
+        },
+      },
+      {
+        name: "one Jira update that reassigns and transitions",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The issue snapshot still says Bob/Open: both events must report the changelog's result.
+          const stale = {
+            ...issue,
+            fields: {
+              ...issue.fields,
+              assignee: { accountId: "acc-bob", displayName: "Bob" },
+              status: { name: "Open" },
+            },
+          };
+          const items = [
+            {
+              field: "assignee",
+              from: "acc-bob",
+              fromString: "Bob",
+              to: "acc-ada",
+              toString: "Ada",
+            },
+            { field: "status", from: "1", fromString: "Open", to: "3", toString: "In Review" },
+          ];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue: stale, changelog: { items } },
+            "wh-both",
+          );
+          const after = {
+            ...jiraBase,
+            assignee: "Ada",
+            assigneeAccountId: "acc-ada",
+            deliveryId: "wh-both",
+          };
+          return [
+            { ...after, action: "assigned", previousAssignee: "Bob" },
+            { ...after, action: "transitioned", previousStatus: "Open" },
+          ];
         },
       },
       {
@@ -825,14 +865,17 @@ describe("extension post bridge: new events", () => {
     );
 
     for (const { name, event = "post.vcs.event", drive, data, expected } of cases) {
-      test(`${name} dispatches one typed ${event}`, async () => {
+      test(`${name} dispatches typed ${event}`, async () => {
         await registerCapture("capture");
-        let payload = expected;
+        let payload: Payload | Payload[] | undefined = expected;
         if (drive) payload = await drive();
         else workflowEventBus.emit(name, data);
-        await waitForEvents(1);
+        const payloads = Array.isArray(payload) ? payload : [payload];
+        await waitForEvents(payloads.length);
         await settle();
-        expect(received).toEqual([{ extension: "capture", event, payload }]);
+        expect(received).toEqual(
+          payloads.map((p) => ({ extension: "capture", event, payload: p })),
+        );
       });
     }
 
