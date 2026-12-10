@@ -18,7 +18,6 @@ import {
   countSessions,
   createAgent,
   getAgentById,
-  getDeferredWaitsForTasks,
   getPendingApprovalsForTasks,
   getRootTaskChain,
   getTaskById,
@@ -1335,7 +1334,7 @@ export async function handleSessions(
     );
     // Load steering, citations, UI specs and pending approvals for the already loaded chain.
     const tasks = [root, ...chain];
-    const [steering, citations, uiSpecs, approvals, read, groupKey, waits] = await Promise.all([
+    const [steering, citations, uiSpecs, approvals, read, groupKey] = await Promise.all([
       getTaskSteeringFieldsForTasks(tasks),
       getTaskCitationsForTasks(tasks.map((task) => task.id)),
       getTaskUiSpecsForTasks(tasks.map((task) => task.id)),
@@ -1346,14 +1345,12 @@ export async function handleSessions(
         ? getSessionReadState(sessionRoot.id, actor.userId, undefined, actor.readAll)
         : Promise.resolve(null),
       getSessionGroupKey(root),
-      getDeferredWaitsForTasks(tasks.filter((task) => task.deferredAt).map((task) => task.id)),
     ]);
     const decorate = (task: AgentTask) => ({
       ...task,
       ...steering.get(task.id)!,
       citations: citations.get(task.id)!,
       uiSpec: uiSpecs.get(task.id) ?? null,
-      deferredWait: waits.get(task.id),
     });
     getSession.respond(res, 200, {
       root: decorate(root),

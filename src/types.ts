@@ -974,8 +974,8 @@ export type TaskDependencyFailurePolicy = z.infer<typeof TaskDependencyFailurePo
 
 /**
  * A deferred task's wait: an external event (with the PR target when the match
- * names one), or other tasks. Built from `deferred_event_waits` /
- * `deferred_task_waits`, never from the human-facing output text.
+ * names one), or other tasks. Written by `defer-task` from the wait it books,
+ * never from the human-facing output text.
  */
 export const DeferredWaitSchema = z.discriminatedUnion("kind", [
   z.object({
@@ -1162,8 +1162,8 @@ export const AgentTaskSchema = z
     deferredAt: z.iso.datetime().optional(),
     // The wake-up ceiling `defer-task` booked; the wake event can come sooner.
     deferredUntil: z.iso.datetime().optional(),
-    // What the deferral waits on, read from the wait it booked. Filled on
-    // `GET /api/sessions/{rootTaskId}`; absent for time-only deferrals.
+    // What the deferral waits on, stored on the task when it defers so it
+    // outlives the reaped schedule. Absent for time-only deferrals.
     deferredWait: DeferredWaitSchema.optional(),
 
     // Context usage aggregates

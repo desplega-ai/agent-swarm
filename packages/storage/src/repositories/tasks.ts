@@ -174,6 +174,8 @@ export type TaskRow = {
   was_paused: number;
   deferredAt: string | null;
   deferredUntil: string | null;
+  /** The deferral's `DeferredWait` as JSON; NULL for a time-only deferral. */
+  deferredWait: string | null;
   credentialKeySuffix: string | null;
   credentialKeyType: string | null;
   requestedByUserId: string | null;
@@ -615,14 +617,6 @@ export type DeferredEventWaitRow = {
 };
 
 export type DeferredWaitTable = "deferred_task_waits" | "deferred_event_waits";
-
-/** A deferred task's wait: `source`, `event` and `matchJson` are null for a task wait. */
-export type TaskDeferredWaitRow = {
-  taskId: string;
-  source: string | null;
-  event: string | null;
-  matchJson: string | null;
-};
 
 /** One `task_attachments` row. */
 export type TaskAttachmentRow = {
@@ -1086,6 +1080,7 @@ export interface TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    deferredWait: string | null,
   ): Promise<TaskRow | null>;
   /** Rewrites output and failure reason of a terminal task; no timestamp moves. */
   overwriteTerminalResultText(
@@ -1305,8 +1300,6 @@ export interface TasksRepository {
   findDeferredEventWait(scheduleId: string): Promise<DeferredEventWaitRow | null>;
   /** True when the schedule has a task or an event wait. */
   hasDeferredWait(scheduleId: string): Promise<boolean>;
-  /** The waits deferrals of the given tasks booked (at most a few hundred ids), oldest first. */
-  listDeferredWaitsForTasks(taskIds: readonly string[]): Promise<TaskDeferredWaitRow[]>;
   /**
    * The wait's members with the status waits see (a workflow step superseded
    * with `workflowReason` reads `failed`) and whether an enabled deferral of
@@ -2516,6 +2509,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
           was_paused = ${false},
           "deferredAt" = NULL,
           "deferredUntil" = NULL,
+          "deferredWait" = NULL,
           "claimEpoch" = "claimEpoch" + 1,
           "reopenCount" = "reopenCount" + 1,
           "lastUpdatedAt" = ${args.now}
@@ -2535,9 +2529,11 @@ export abstract class BaseTasksRepository implements TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    deferredWait: string | null,
   ): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "deferredAt" = ${deferredAt}, "deferredUntil" = ${deferredUntil},
+        "deferredWait" = ${jsonText(deferredWait)},
         "lastUpdatedAt" = ${nowIso}
       WHERE id = ${id} RETURNING *`);
   }
@@ -3072,18 +3068,6 @@ export abstract class BaseTasksRepository implements TasksRepository {
       SELECT 1 AS found FROM deferred_task_waits WHERE "scheduleId" = ${scheduleId}
       UNION ALL SELECT 1 FROM deferred_event_waits WHERE "scheduleId" = ${scheduleId}`);
     return !!row;
-  }
-
-  listDeferredWaitsForTasks(taskIds: readonly string[]): Promise<TaskDeferredWaitRow[]> {
-    if (taskIds.length === 0) return Promise.resolve([]);
-    return this.db.query<TaskDeferredWaitRow>(sql`
-      SELECT s."parentTaskId" AS "taskId", e.source, e.event, e."matchJson"
-      FROM scheduled_tasks s
-      LEFT JOIN deferred_event_waits e ON e."scheduleId" = s.id
-      LEFT JOIN deferred_task_waits w ON w."scheduleId" = s.id
-      WHERE s."parentTaskId" IN (${sqlList(taskIds)})
-        AND (e."scheduleId" IS NOT NULL OR w."scheduleId" IS NOT NULL)
-      ORDER BY s."createdAt"`);
   }
 
   listDeferredWaitMembers(

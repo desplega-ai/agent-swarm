@@ -476,7 +476,6 @@ export {
   getAllTasks,
   getChildTasks,
   getCompletedSlackTasks,
-  getDeferredWaitsForTasks,
   getFirstTaskInThread,
   getInProgressSlackTasks,
   getInProgressTasksByContextKey,

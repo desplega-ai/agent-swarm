@@ -712,6 +712,21 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
     });
 
+    test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {
+      await seedTask(storage, { id: "deferring", status: "completed" });
+      const wait = {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.merged",
+        repo: "upstream/widget",
+        number: 7,
+      };
+      const row = await repo.setTaskDeferral("deferring", T1, T1, JSON.stringify(wait));
+      expect(JSON.parse(row!.deferredWait!)).toEqual(wait);
+      expect((await repo.findTaskById("deferring"))?.deferredWait).toBe(row!.deferredWait);
+      expect((await repo.setTaskDeferral("deferring", T1, null, null))?.deferredWait).toBeNull();
+    });
+
     test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {
       const inserted = await repo.insertTask({
         ...newTaskRow("hold-row", "depends with hold"),
@@ -1396,27 +1411,6 @@ export function tasksContract(engine: ContractEngine): void {
         await repo.claimDeferredWait("deferred_event_waits", "e1", "external:github:pr.merged", T1),
       ).toBe(1);
       expect(await repo.hasPendingEventWait("github", "pr.merged")).toBe(false);
-
-      // Each deferred task's booked wait, for task payloads: fired waits still count.
-      await seedTask(storage, { id: "pr-waiter" });
-      await schedule("e2", "pr-waiter");
-      await repo.insertDeferredEventWait({
-        scheduleId: "e2",
-        source: "github",
-        event: "vcs.pr.merged",
-        matchKey: "k2",
-        matchJson: '{"repo":"upstream/widget","number":7}',
-        userId: null,
-      });
-      // m1's deferral (d1) booked no wait, so it has no row.
-      const waits = await repo.listDeferredWaitsForTasks(["pr-waiter", "m1", "nobody"]);
-      expect(waits.map((w) => [w.taskId, w.source, w.event, JSON.parse(w.matchJson!)])).toEqual([
-        ["pr-waiter", "github", "vcs.pr.merged", { repo: "upstream/widget", number: 7 }],
-      ]);
-      expect(
-        (await repo.listDeferredWaitsForTasks(["waiter"])).map((w) => w.source ?? "tasks").sort(),
-      ).toEqual(["github", "tasks"]);
-      expect(await repo.listDeferredWaitsForTasks([])).toEqual([]);
     });
 
     test("appendDraftTaskText changes only a draft", async () => {

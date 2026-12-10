@@ -201,6 +201,22 @@ function parseFallbackHops(value: string | null | undefined): FallbackHop[] | un
 }
 
 /** The stored participants; a value that does not parse reads as unset. */
+/** Stored JSON to `DeferredWait`; a migration backfill may hold a null repo or number. */
+function parseDeferredWait(value: string | null | undefined): DeferredWait | undefined {
+  if (!value) return undefined;
+  const wait = JSON.parse(value) as Record<string, unknown>;
+  if (wait.kind === "tasks") return { kind: "tasks" };
+  if (wait.kind !== "event" || typeof wait.source !== "string" || typeof wait.event !== "string")
+    return undefined;
+  return {
+    kind: "event",
+    source: wait.source,
+    event: wait.event,
+    ...(typeof wait.repo === "string" ? { repo: wait.repo } : {}),
+    ...(Number.isInteger(wait.number) ? { number: wait.number as number } : {}),
+  };
+}
+
 function parseSlackParticipants(
   value: string | null | undefined,
 ): TaskSlackParticipants | undefined {
@@ -349,6 +365,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     wasPaused: !!row.was_paused,
     deferredAt: row.deferredAt ?? undefined,
     deferredUntil: row.deferredUntil ?? undefined,
+    deferredWait: parseDeferredWait(row.deferredWait),
     credentialKeySuffix: row.credentialKeySuffix ?? undefined,
     credentialKeyType: row.credentialKeyType ?? undefined,
     requestedByUserId: row.requestedByUserId ?? undefined,
@@ -436,35 +453,6 @@ export async function getTaskById(id: string): Promise<AgentTask | null> {
     const row = await tasksRepo().findTaskById(id);
     return row ? toTask(row) : null;
   });
-}
-
-/**
- * What each deferred task in `taskIds` waits on, one query per 500 ids. A task
- * with no booked wait (time-only, or never deferred) has no entry; a task
- * deferred more than once keeps its newest wait.
- */
-export async function getDeferredWaitsForTasks(
-  taskIds: string[],
-): Promise<Map<string, DeferredWait>> {
-  const ids = [...new Set(taskIds)];
-  const byTask = new Map<string, DeferredWait>();
-  for (let i = 0; i < ids.length; i += 500) {
-    for (const row of await tasksRepo().listDeferredWaitsForTasks(ids.slice(i, i + 500))) {
-      if (row.source === null || row.event === null) {
-        byTask.set(row.taskId, { kind: "tasks" });
-        continue;
-      }
-      const match = JSON.parse(row.matchJson ?? "{}") as Record<string, unknown>;
-      byTask.set(row.taskId, {
-        kind: "event",
-        source: row.source,
-        event: row.event,
-        ...(typeof match.repo === "string" ? { repo: match.repo } : {}),
-        ...(Number.isInteger(match.number) ? { number: match.number as number } : {}),
-      });
-    }
-  }
-  return byTask;
 }
 
 export async function getChildTasks(parentTaskId: string): Promise<AgentTask[]> {
