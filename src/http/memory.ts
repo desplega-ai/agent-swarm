@@ -917,6 +917,8 @@ export async function handleMemory(
         sourcePath,
         tags,
         contextKey: resolvedContextKey,
+        // The calling agent, which `agentId` in the body may not name.
+        actorAgentId: myAgentId ?? null,
         // The caller, not the memory's owner (`agentId` in the body can name another agent).
         writer: {
           principal: restrictedWriter ?? (await ingestPrincipal(req, myAgentId)),
@@ -1422,7 +1424,7 @@ export async function handleMemory(
       jsonError(res, `Forbidden: ${decision.reason}`, 403);
       return true;
     }
-    const deleted = await store.delete(parsed.params.id);
+    const deleted = await store.delete(parsed.params.id, myAgentId);
     if (!deleted) {
       jsonError(res, "Memory not found", 404);
       return true;

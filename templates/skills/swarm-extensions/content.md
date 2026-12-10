@@ -64,6 +64,7 @@ curl -s "$MCP_BASE_URL/api/extensions/type-defs" \
 | `post.email.received`, `post.kapso.message` | after an inbound AgentMail or Kapso message is received | none |
 | `post.vcs.event` | after a GitHub, GitLab, or Azure DevOps webhook event; `{ provider, kind, action, repo, number?, ... }` | none |
 | `post.jira.issue` | after a Jira issue is assigned, commented on, or transitioned; `{ action, issueKey, project?, status?, assignee?, comment?, author?, deliveryId, ... }`; dedupe on `deliveryId` plus `action` | none |
+| `post.memory.changed` | after a memory is stored, edited, moved or deleted; `{ action, memoryIds, memory, actorAgentId?, automatic, changeId, ... }`; ids and `contentHash`, never content, and no `name`, `key` or `tags` for agent scope; dedupe on `changeId` | none |
 
 `event.origin` on `pre.task.create` tells where the task comes from: `rest`, `app`, `mcp`, `slack`, `schedule`, `workflow`, `webhook`, `followUp`, or `extension:<name>`.
 
