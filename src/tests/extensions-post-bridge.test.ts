@@ -22,8 +22,13 @@ import type { SwarmEventMap } from "../extensions/contract";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
 import { ensureExtensionAgent } from "../extensions/identity";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
-import { initExtensionPostBridge, teardownExtensionPostBridge } from "../extensions/post-bridge";
+import {
+  initExtensionPostBridge,
+  isExtensionBridgedEvent,
+  teardownExtensionPostBridge,
+} from "../extensions/post-bridge";
 import { handleApprovalRequests } from "../http/approval-requests";
+import { jiraWorkflowEvents } from "../jira/workflow-events";
 import { InProcessBus } from "../realtime/bus";
 import { InProcessEventBus, workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
@@ -44,6 +49,7 @@ const NEW_EVENTS = [
   "post.task.reopened",
   "post.task.unassigned",
   "post.workflow.run.finished",
+  "post.jira.issue",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -398,11 +404,11 @@ describe("extension post bridge: new events", () => {
     // Payloads copied from the emit sites in src/http/webhooks.ts.
     type Payload = Record<string, unknown>;
     // A case with `drive` runs a real task write path instead of a bus emit, and returns the
-    // expected payload; its event name is `event`.
+    // expected payload, or the payloads in order when it sends several; its event name is `event`.
     const cases: {
       name: string;
       event?: (typeof NEW_EVENTS)[number];
-      drive?: () => Promise<Payload>;
+      drive?: () => Promise<Payload | Payload[]>;
       data?: Payload;
       expected?: Payload;
     }[] = [
@@ -659,7 +665,172 @@ describe("extension post bridge: new events", () => {
       },
     ];
 
+    const issue = {
+      id: "10001",
+      key: "ACME-7",
+      fields: {
+        summary: "Fix login",
+        project: { key: "ACME" },
+        labels: ["swarm"],
+        // No displayName, as when the assignee's profile hides it: the account ID names them.
+        assignee: { accountId: "acc-ada" },
+        status: { name: "In Review" },
+      },
+    };
+    const grace = { accountId: "acc-grace", displayName: "Grace" };
+    /** What handleJiraWebhook does with an authenticated delivery. */
+    const deliverJira = (body: Payload, deliveryId: string) => {
+      for (const event of jiraWorkflowEvents(body, deliveryId)) {
+        workflowEventBus.emit(event.name, event.payload);
+      }
+    };
+    const jiraBase = {
+      issueKey: "ACME-7",
+      issueId: "10001",
+      project: "ACME",
+      title: "Fix login",
+      labels: ["swarm"],
+      status: "In Review",
+      author: "Grace",
+      authorAccountId: "acc-grace",
+    };
+
     cases.push(
+      {
+        name: "a Jira assignment",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The issue fields still name Bob: the changelog's new assignee must win.
+          const lagging = {
+            ...issue,
+            fields: { ...issue.fields, assignee: { accountId: "acc-bob", displayName: "Bob" } },
+          };
+          const assignee = { field: "assignee", from: "acc-bob", fromString: "Bob" };
+          const items = [{ ...assignee, to: "acc-ada", toString: "Ada" }];
+          deliverJira(
+            {
+              webhookEvent: "jira:issue_updated",
+              user: grace,
+              issue: lagging,
+              changelog: { items },
+            },
+            "wh-1",
+          );
+          return {
+            ...jiraBase,
+            action: "assigned",
+            assignee: "Ada",
+            assigneeAccountId: "acc-ada",
+            previousAssignee: "Bob",
+            deliveryId: "wh-1",
+          };
+        },
+      },
+      {
+        name: "a Jira transition",
+        event: "post.jira.issue",
+        drive: async () => {
+          const items = [{ field: "status", fromString: "In Progress", toString: "In Review" }];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue, changelog: { items } },
+            "wh-2",
+          );
+          return {
+            ...jiraBase,
+            action: "transitioned",
+            previousStatus: "In Progress",
+            assignee: "acc-ada",
+            assigneeAccountId: "acc-ada",
+            deliveryId: "wh-2",
+          };
+        },
+      },
+      {
+        name: "a new Jira comment",
+        event: "post.jira.issue",
+        drive: async () => {
+          const paragraph = { type: "paragraph", content: [{ type: "text", text: "Ship it" }] };
+          const body = { type: "doc", version: 1, content: [paragraph] };
+          deliverJira(
+            { webhookEvent: "comment_created", issue, comment: { id: "c-9", author: grace, body } },
+            "wh-3",
+          );
+          return {
+            ...jiraBase,
+            action: "commented",
+            assignee: "acc-ada",
+            assigneeAccountId: "acc-ada",
+            comment: "Ship it",
+            commentId: "c-9",
+            deliveryId: "wh-3",
+          };
+        },
+      },
+      {
+        name: "one Jira update that reassigns and transitions",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The issue snapshot still says Bob/Open: both events must report the changelog's result.
+          const stale = {
+            ...issue,
+            fields: {
+              ...issue.fields,
+              assignee: { accountId: "acc-bob", displayName: "Bob" },
+              status: { name: "Open" },
+            },
+          };
+          const items = [
+            {
+              field: "assignee",
+              from: "acc-bob",
+              fromString: "Bob",
+              to: "acc-ada",
+              toString: "Ada",
+            },
+            { field: "status", from: "1", fromString: "Open", to: "3", toString: "In Review" },
+          ];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue: stale, changelog: { items } },
+            "wh-both",
+          );
+          const after = {
+            ...jiraBase,
+            assignee: "Ada",
+            assigneeAccountId: "acc-ada",
+            deliveryId: "wh-both",
+          };
+          return [
+            { ...after, action: "assigned", previousAssignee: "Bob" },
+            { ...after, action: "transitioned", previousStatus: "Open" },
+          ];
+        },
+      },
+      {
+        name: "one Jira update that unassigns and transitions",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The snapshot still names Bob, but the changelog clears him: no assignee is reported.
+          const stale = {
+            ...issue,
+            fields: {
+              ...issue.fields,
+              assignee: { accountId: "acc-bob", displayName: "Bob" },
+              status: { name: "Open" },
+            },
+          };
+          const items = [
+            { field: "assignee", from: "acc-bob", fromString: "Bob", to: null, toString: null },
+            { field: "status", from: "1", fromString: "Open", to: "3", toString: "In Review" },
+          ];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue: stale, changelog: { items } },
+            "wh-clear",
+          );
+          return [
+            { ...jiraBase, action: "transitioned", previousStatus: "Open", deliveryId: "wh-clear" },
+          ];
+        },
+      },
       {
         name: "skipTask",
         event: "post.task.skipped",
@@ -720,14 +891,17 @@ describe("extension post bridge: new events", () => {
     );
 
     for (const { name, event = "post.vcs.event", drive, data, expected } of cases) {
-      test(`${name} dispatches one typed ${event}`, async () => {
+      test(`${name} dispatches typed ${event}`, async () => {
         await registerCapture("capture");
-        let payload = expected;
+        let payload: Payload | Payload[] | undefined = expected;
         if (drive) payload = await drive();
         else workflowEventBus.emit(name, data);
-        await waitForEvents(1);
+        const payloads = Array.isArray(payload) ? payload : [payload];
+        await waitForEvents(payloads.length);
         await settle();
-        expect(received).toEqual([{ extension: "capture", event, payload }]);
+        expect(received).toEqual(
+          payloads.map((p) => ({ extension: "capture", event, payload: p })),
+        );
       });
     }
 
@@ -749,6 +923,16 @@ describe("extension post bridge: new events", () => {
         workflowId: "w",
         status: "running",
       });
+      // Jira: the follow-up task template, an emit without a delivery id or issue key, and an
+      // edited comment (which publishes nothing) never reach extensions.
+      expect(isExtensionBridgedEvent("jira.issue.followup")).toBe(false);
+      workflowEventBus.emit("jira.issue.followup", { issue_key: "ACME-7", delivery_id: "d" });
+      workflowEventBus.emit("jira.issue.assigned", { issue_key: "ACME-7", action: "assigned" });
+      workflowEventBus.emit("jira.issue.assigned", { delivery_id: "d", action: "assigned" });
+      deliverJira(
+        { webhookEvent: "comment_updated", issue, comment: { id: "c-9", body: "x" } },
+        "wh-4",
+      );
       // A valid event after them proves they were skipped, not still in flight.
       workflowEventBus.emit("gitlab.note.created", { repo: "acme/api", number: 4 });
       await waitForEvents(1);
