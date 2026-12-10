@@ -197,6 +197,7 @@ import {
   wireHttpSpanLifecycle,
   writeUnhandledError,
 } from "./utils";
+import { handleVcsLinkStates } from "./vcs-link-states";
 import { handleWebhooks } from "./webhooks";
 import { handleWorkflowEvents } from "./workflow-events";
 import { handleWorkflows } from "./workflows";
@@ -473,6 +474,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handlePages(req, res, pathSegments, queryParams, myAgentId),
         () => handleDesignSystem(req, res, pathSegments, queryParams, myAgentId),
         () => handleLinkPreview(req, res, pathSegments, queryParams),
+        () => handleVcsLinkStates(req, res, pathSegments, queryParams),
         () => handleApiKeys(req, res, pathSegments, queryParams),
         () => handleHeartbeat(req, res, pathSegments),
         () => handleEvents(req, res, pathSegments, queryParams, myAgentId),
