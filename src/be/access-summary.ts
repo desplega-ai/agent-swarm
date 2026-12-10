@@ -59,6 +59,30 @@ export async function identityUser(
   return (await getUserById(identity.userId)) ?? undefined;
 }
 
+/**
+ * The user a Slack person's row describes, and the name to show for them.
+ * `requester` is set for the trusted newest sender: that person is the task's
+ * requester of record, the user the Requester Profile describes, so the row,
+ * the profile and the tool agree also after a relink. Every other person is
+ * the identity's current user.
+ */
+export async function slackRowUser(args: {
+  identity: IdentityResolution;
+  stored: User | null | undefined;
+  requester?: User | null;
+}): Promise<{ user?: User; name?: string }> {
+  const { identity, stored, requester } = args;
+  if (identity.status !== "resolved") return {};
+  if (requester) {
+    return {
+      user: requester,
+      name: identity.userId === requester.id ? identity.name : requester.name,
+    };
+  }
+  const user = await identityUser(identity, stored);
+  return { ...(user && { user }), name: identity.name };
+}
+
 /** A person's access for the summaries. No user or an untrusted person: no access. */
 export async function describeAccess(
   user: User | null | undefined,

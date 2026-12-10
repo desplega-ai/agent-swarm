@@ -58,15 +58,15 @@ export const rbacTaskAccessRoles: Scenario = {
     // On an empty database the first person is the only admin. Create a keeper first,
     // so the people below can take any role.
     await createUser(ctx, "Access Keeper", { email: `access-keeper-${ctx.nonce}@example.com` });
-    const person = async (label: string, role: string, name?: string) => {
+    const person = async (label: string, role: string | string[], name?: string) => {
       const user = await createUser(ctx, label, {
         email: `access-${label.replaceAll(" ", "-").toLowerCase()}-${ctx.nonce}@example.com`,
         ...(name && { name }),
       });
       expectStatus(
-        await ctx.api("PUT", `/api/users/${user.id}/roles`, { body: { roles: [role] } }),
+        await ctx.api("PUT", `/api/users/${user.id}/roles`, { body: { roles: [role].flat() } }),
         [200],
-        `give ${label} the ${role} role`,
+        `give ${label} the ${String(role)} role`,
       );
       return user;
     };
@@ -250,6 +250,52 @@ export const rbacTaskAccessRoles: Scenario = {
       });
       await cancelQuietly(ctx, turn.task);
 
+      // The same, for a sender whose role reads every session (the auditor): they still read
+      // this session, so they stay in the audience with read access.
+      const auditor = await person("Access Auditor", ["requester", "auditor"]);
+      await share(
+        root,
+        { everyone: "none", users: [{ userId: auditor.id, access: "write" }] },
+        "share with the auditor",
+      );
+      turn = await followUp(root, auditor.id, () =>
+        share(root, { everyone: "none", users: [] }, "end the auditor's share"),
+      );
+      expect(
+        Bun.deepEquals(peopleOf(turn.thread), [
+          [auditor.name, true, "read", ["auditor", "requester"]],
+          [owner.name, false, "owner", ["admin"]],
+        ]) && turn.thread.commonAccess === "mixed, no person's access is inside all the others",
+        `a sender who reads every session stays in the audience, got ${JSON.stringify(turn.thread)}`,
+      );
+      await cancelQuietly(ctx, turn.task);
+
+      // A session with no owner is open to every user: a follow-up by an admin does not
+      // make the admin's access the common access.
+      const ownerless = await createAssignedTask(ctx, worker, `Access ownerless ${ctx.nonce}`);
+      tasks.push(ownerless);
+      await claimTrigger(ctx, worker, ownerless);
+      await cancelQuietly(ctx, ownerless);
+      turn = await followUp(ownerless, owner.id);
+      expect(
+        Bun.deepEquals(peopleOf(turn.thread), [[owner.name, true, "owner", ["admin"]]]) &&
+          turn.thread.everyone === "write" &&
+          turn.thread.commonAccess === UNKNOWN,
+        `an ownerless session is open to every user, got ${JSON.stringify(turn.thread)}`,
+      );
+      await withMcp(ctx, lead, async (conn) => {
+        const outcome = await expectToolOk(conn, "user-roles", {
+          action: "task",
+          taskId: turn.task,
+        });
+        const common = asRecord(outcome.data.common);
+        expect(
+          common.kind === "unknown" && common.areas === null,
+          `the tool reports unknown for an ownerless session, got ${JSON.stringify(common)}`,
+        );
+      });
+      await cancelQuietly(ctx, turn.task);
+
       // Open to every user and no named person: the audience still shows, as unknown.
       await share(root, { everyone: "read", users: [] }, "open the session to every user");
       turn = await followUp(root, owner.id);
@@ -355,6 +401,22 @@ export const rbacTaskAccessRoles: Scenario = {
         `a name stays one bounded line, got ${JSON.stringify(turn.thread)}`,
       );
       await cancelQuietly(ctx, turn.task);
+      // The same for a requester with a name and nothing else: roles alone render the
+      // Requester Profile, so its name is one line too.
+      const forgedSolo = await createAssignedTask(ctx, worker, `Access forged ${ctx.nonce}`, {
+        requestedByUserId: forged.id,
+      });
+      tasks.push(forgedSolo);
+      trigger = await claimTrigger(ctx, worker, forgedSolo);
+      const forgedName = String(asRecord(trigger.requestedBy).name);
+      expect(
+        forgedName.startsWith(`Forger ${ctx.nonce} Common access:`) &&
+          forgedName.length <= 60 &&
+          !/[\r\n]/.test(forgedName) &&
+          Bun.deepEquals(asRecord(trigger.requestedBy).accessRoles, ["viewer"]),
+        `a requester name stays one bounded line, got ${JSON.stringify(trigger.requestedBy)}`,
+      );
+      await cancelQuietly(ctx, forgedSolo);
     } finally {
       for (const task of tasks) await cancelQuietly(ctx, task);
       await retireAgent(ctx, worker);

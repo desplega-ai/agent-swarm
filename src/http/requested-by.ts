@@ -4,8 +4,8 @@ import {
   commonAccess,
   commonAccessText,
   describeAccess,
-  identityUser,
   oneLine,
+  slackRowUser,
 } from "../be/access-summary";
 import { getUserById } from "../be/db";
 import { renderIdentity, resolveIdentity } from "../be/identity";
@@ -68,12 +68,14 @@ export async function buildTaskRequestedBy(task: {
     }
     // RBAC off: the prompt says nothing about roles.
     const described = isRbacEnabled() ? await describeAccess(user) : undefined;
+    // With roles the block renders for every requester: keep what people set to one line.
+    const line = (text: string | undefined) => (described && text ? oneLine(text) : text);
     return {
       id: user.id,
-      name: user.name,
+      name: line(user.name) ?? user.name,
       email: user.email,
-      title: user.title,
-      role: user.role,
+      title: line(user.title),
+      role: line(user.role),
       notes: getRequesterNotes(user.notes),
       comms: getUserCommsPrefs(user),
       ...(described?.access && { accessRoles: described.access.roles }),
@@ -193,6 +195,7 @@ async function buildSessionParticipants(task: {
 }
 
 async function buildSlackParticipants(task: {
+  requestedByUserId?: string | null;
   slackParticipants?: TaskSlackParticipants;
 }): Promise<TaskThreadParticipants | undefined> {
   const stored = task.slackParticipants;
@@ -214,32 +217,36 @@ async function buildSlackParticipants(task: {
         !untrusted ? user?.title : undefined,
         untrusted ? "untrusted" : undefined,
       ].filter(Boolean);
+      // RBAC: the roles and the name come from one person, also after a relink. The row
+      // then carries roles, so the name is kept to one line.
+      const requester =
+        rbac && person.newest && !untrusted && task.requestedByUserId
+          ? await getUserById(task.requestedByUserId)
+          : undefined;
+      const row = rbac ? await slackRowUser({ identity, stored: user, requester }) : {};
       const mention =
         identity.status === "resolved"
-          ? `<@${person.slackUserId}|${identity.name}>`
+          ? `<@${person.slackUserId}|${row.name ? oneLine(row.name) : identity.name}>`
           : `<@${person.slackUserId}>`;
       const comms = user && !untrusted ? getUserCommsPrefs(user) : undefined;
-      // Roles follow the person the name comes from: the identity's current link, which
-      // differs from the stored user after a relink.
-      const named = rbac ? await identityUser(identity, user) : undefined;
+      const named = row.user;
       const { access, inactive } = await describeAccess(named, untrusted);
       // By index: the lookups above finish in any order.
-      accessPeople[index] = {
-        name: identity.status === "resolved" ? identity.name : "a person",
-        untrusted,
-        inactive,
-        access,
-      };
+      accessPeople[index] = { name: row.name ?? "a person", untrusted, inactive, access };
       if (person.starter && !person.newest && !untrusted && user) {
+        // With roles: the same one-line rule as the Requester Profile.
+        const sameUser = named?.id === user.id;
+        const line = (text: string | undefined) =>
+          access && sameUser && text ? oneLine(text) : text;
         starterProfile = {
           id: user.id,
-          name: user.name,
-          title: user.title,
-          role: user.role,
+          name: line(user.name) ?? user.name,
+          title: line(user.title),
+          role: line(user.role),
           notes: getRequesterNotes(user.notes),
           comms,
-          ...(access && named?.id === user.id && { accessRoles: access.roles }),
-          ...(inactive && named?.id === user.id && { accessInactive: true }),
+          ...(access && sameUser && { accessRoles: access.roles }),
+          ...(inactive && sameUser && { accessInactive: true }),
         };
       }
       const primary = person.starter || person.newest;

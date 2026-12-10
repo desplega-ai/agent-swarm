@@ -6,10 +6,10 @@ import {
   commonAccess,
   commonAccessText,
   describeAccess,
-  identityUser,
   isActiveUser,
   lowestAreas,
   oneLine,
+  slackRowUser,
 } from "@/be/access-summary";
 import { getAgentById, getTaskById, getUserById } from "@/be/db";
 import { resolveIdentity } from "@/be/identity";
@@ -66,14 +66,19 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
   if (slack && slack.people.length > 0) {
     const people = await Promise.all(
       slack.people.map(async (person): Promise<TaskPerson> => {
+        const untrusted = person.trust !== "internal";
         const stored = person.userId ? await getUserById(person.userId) : undefined;
         const identity = await resolveIdentity("slack", person.slackUserId);
-        // The same person for the name and the roles, also after a relink.
-        const user = await identityUser(identity, stored);
+        const requester =
+          person.newest && !untrusted && task.requestedByUserId
+            ? await getUserById(task.requestedByUserId)
+            : undefined;
+        // The same person as the prompt row: see `slackRowUser`.
+        const row = await slackRowUser({ identity, stored, requester });
         return {
-          ...(user && { user }),
-          name: identity.status === "resolved" ? identity.name : `Slack user ${person.slackUserId}`,
-          untrusted: person.trust !== "internal",
+          ...(row.user && { user: row.user }),
+          name: row.name ?? `Slack user ${person.slackUserId}`,
+          untrusted,
           requester: person.newest === true,
           ...(person.starter && { starter: true }),
         };

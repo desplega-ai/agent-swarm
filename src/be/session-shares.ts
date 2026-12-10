@@ -1,4 +1,5 @@
 import type { SessionShareRow, TaskAncestorRow } from "@desplega/storage";
+import { userHoldsExplicitVerb } from "./rbac-roles";
 import { getStorage } from "./storage";
 
 const sessionsRepo = () => getStorage().repos.sessions;
@@ -181,14 +182,21 @@ export type SessionPeople = {
  * The people of the session a task belongs to: its owner, the users it is
  * shared with, and the task's requester. Each person carries the strongest
  * access that applies to them, the same as `sessionAccessForRoot`. Null when
- * the session has no owner, or names one person and is open to nobody else.
+ * the session names one person and is open to nobody else.
  */
 export async function listSessionPeople(task: {
   id: string;
   requestedByUserId?: string | null;
 }): Promise<SessionPeople | null> {
   const root = await getSessionRoot(task.id);
-  if (!root?.requestedByUserId) return null;
+  if (!root) return null;
+  const newest = task.requestedByUserId ?? undefined;
+  if (!root.requestedByUserId) {
+    // No owner: every user is an owner of the session, so it is open to all of them.
+    return newest
+      ? { people: [{ userId: newest, access: "owner", newest: true }], more: 0, everyone: "write" }
+      : null;
+  }
   const shares = toSessionSharesState(await listActiveSessionShares(root.id));
   const everyone =
     shares.everyone !== "none" ? shares.everyone : root.scheduleId ? "read" : undefined;
@@ -198,9 +206,12 @@ export async function listSessionPeople(task: {
     if (access.get(share.userId) !== "write") access.set(share.userId, best);
   }
   access.set(root.requestedByUserId, "owner");
-  const newest = task.requestedByUserId ?? undefined;
-  // The sender holds what every user holds, else nothing: a share can end before the claim.
-  if (newest && !access.has(newest)) access.set(newest, everyone ?? "none");
+  // A share can end before the claim. The sender then holds what every user holds, or
+  // read through a role that reads every session (the auditor), else nothing.
+  if (newest && !access.has(newest)) {
+    const readsAll = !everyone && (await userHoldsExplicitVerb(newest, "session.read.all"));
+    access.set(newest, everyone ?? (readsAll ? "read" : "none"));
+  }
   const rank = { owner: 0, write: 1, read: 2, none: 3 } as const;
   const ids = [...access.keys()]
     .filter((userId) => userId !== newest)

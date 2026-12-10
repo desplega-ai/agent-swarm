@@ -56,7 +56,7 @@ const { resolveSlackParticipant, resolveSlackUserId, resetSlackTeamIdCacheForTes
   await import("../slack/enrich");
 const { buildSlackThreadSnapshot } = await import("../slack/thread-participants");
 const { instantFlush, bufferThreadMessage } = await import("../slack/thread-buffer");
-const { buildTaskThreadParticipants } = await import("../http/requested-by");
+const { buildTaskRequestedBy, buildTaskThreadParticipants } = await import("../http/requested-by");
 
 const ctx = { sampleEventType: "test", sampleContext: "" };
 
@@ -423,6 +423,35 @@ describe("buildTaskThreadParticipants", () => {
     expect(relinked?.people[1]?.label).toStartWith("<@U0ANA|Zed>");
     expect(relinked?.people[1]?.roles).toContain("viewer");
     expect(relinked?.people[1]?.roles).not.toContain("auditor");
+
+    // The newest sender is the task's requester of record. After a relink of that
+    // identity, the Requester Profile and the row still describe the same user.
+    await attachRole(eze, "auditor");
+    await unlinkIdentity(eze, "slack", "U0EZE", ACTOR);
+    await linkIdentity(zed, "slack", "U0EZE", ACTOR);
+    const newestRelinked = {
+      requestedByUserId: eze,
+      slackParticipants: {
+        people: [
+          { slackUserId: "U0EZE", userId: eze, trust: "internal" as const, newest: true },
+          { slackUserId: "U0TARAS2", userId: taras, trust: "internal" as const },
+        ],
+        more: 0,
+      },
+    };
+    const profile = await buildTaskRequestedBy(newestRelinked);
+    const row = (await buildTaskThreadParticipants(newestRelinked))?.people[0];
+    expect(profile?.name).toBe("Eze");
+    expect(profile?.accessRoles).toContain("auditor");
+    expect(row?.label).toStartWith("<@U0EZE|Eze>");
+    expect(row?.roles).toEqual(profile?.accessRoles);
+    expect(row?.roles).not.toContain("viewer");
+
+    // Put the links back: later tests resolve these Slack ids.
+    await unlinkIdentity(zed, "slack", "U0EZE", ACTOR);
+    await unlinkIdentity(zed, "slack", "U0ANA", ACTOR);
+    await linkIdentity(eze, "slack", "U0EZE", ACTOR);
+    await linkIdentity(ana, "slack", "U0ANA", ACTOR);
   });
 });
 
