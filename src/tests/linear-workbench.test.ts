@@ -12,6 +12,7 @@ import {
   completeTask,
   createApprovalRequest,
   createTaskExtended,
+  failTask,
   getApprovalRequestById,
   getInProgressTasksByContextKey,
   getTaskById,
@@ -724,6 +725,60 @@ describe("elicitation (item 2)", () => {
     const body = (ofType(sessionId, "response")[0]!.content as { body: string }).body;
     expect(body).toContain("Asked whether to ship; waiting.");
     expect(body).toContain("Shipped.");
+  });
+
+  test("a continuation's question after a restart still reaches Linear", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("restart-ask");
+    await ask(task.id, "Ship it?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "first elicitation",
+    );
+    await completeTask(task.id, "Asked whether to ship; waiting.");
+    const approver = await linkedLinearUser("restart-ask");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const followUpId = await sessionMovedFrom(sessionId, task.id);
+    await Bun.sleep(20);
+    // A restart drops every in-memory map; only the database knows the follow-up joined.
+    teardownLinearOutboundSync();
+    taskSessionMap.delete(task.id);
+    taskSessionMap.delete(followUpId);
+    shownElicitations.delete(sessionId);
+    await Bun.sleep(5);
+    initLinearOutboundSync();
+    await ask(followUpId, "Deploy too?");
+    // Before the fix the approval handler read only memory and the question never went out.
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 2,
+      () => "the continuation's question",
+    );
+  });
+
+  test("the closing update links the PR of a result held for an answer, on any outcome", async () => {
+    for (const outcome of ["completed", "failed"] as const) {
+      const { task, issueId, sessionId } = await trackedSessionTask(`held-link-${outcome}`);
+      await ask(task.id, "Merge it?");
+      await waitUntil(
+        () => ofType(sessionId, "elicitation").length === 1,
+        () => "elicitation activity",
+      );
+      const pr = `https://github.com/acme/app/pull/${outcome === "completed" ? 77 : 78}`;
+      await completeTask(task.id, `Opened ${pr}; asking before merge.`);
+      const approver = await linkedLinearUser(`held-link-${outcome}`);
+      await reply(sessionId, issueId, "Approve", approver.linearUserId);
+      const followUpId = await sessionMovedFrom(sessionId, task.id);
+      if (outcome === "completed") await completeTask(followUpId, "Merged.");
+      else await failTask(followUpId, "CI broke.");
+      await waitUntil(
+        () => ofType(sessionId, outcome === "completed" ? "response" : "error").length === 1,
+        () => "the closing activity",
+      );
+      // Before the fix only the closing task's own text was scanned for links.
+      const linked = sessionUpdates(sessionId).flatMap(
+        (u) => (u.addedExternalUrls as { url: string }[] | undefined) ?? [],
+      );
+      expect(linked.map((l) => l.url)).toContain(pr);
+    }
   });
 
   test("a closed session keeps no settled close decision (or its output) in memory", async () => {

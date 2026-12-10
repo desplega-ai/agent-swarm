@@ -111,7 +111,7 @@ async function handleTaskCreated(data: unknown): Promise<void> {
   // and closes it (see closeOrHoldSession).
   if (source === "system" && tags?.includes("hitl")) {
     const parentId = (await getTaskById(taskId))?.parentTaskId;
-    const sessionId = parentId && taskSessionMap.get(parentId);
+    const sessionId = parentId && (await sessionForTask(parentId));
     if (!sessionId) return;
     const members = sessionTasks(sessionId);
     await joinSession(taskId, sessionId);
@@ -123,7 +123,7 @@ async function handleTaskCreated(data: unknown): Promise<void> {
   // A deferral's wake-up continues its AgentSession, so the final answer closes it.
   if (source === "schedule") {
     const wake = await getTaskById(taskId);
-    const sessionId = wake?.parentTaskId && taskSessionMap.get(wake.parentTaskId);
+    const sessionId = wake?.parentTaskId && (await sessionForTask(wake.parentTaskId));
     if (wake?.taskType === "deferred" && wake.parentTaskId && sessionId) {
       taskSessionMap.set(taskId, sessionId);
       taskSessionMap.delete(wake.parentTaskId);
@@ -188,12 +188,12 @@ const sessionLinks = new Map<string, { sent: Set<string>; pending: Map<string, s
 // sessionId → bumped when the session ends, so a progress retry from before that drops.
 const sessionEpochs = new Map<string, number>();
 // sessionId → results of the session's tasks that finished while it stayed open, posted
-// ahead of the last one in the response that closes it.
-const heldResults = new Map<string, string[]>();
+// ahead of the last one in the response that closes it, and the text their links come from.
+const heldResults = new Map<string, { texts: string[]; links: string[] }>();
 // sessionId → its tasks whose finish was handled, and the tail of those decisions (dropped
 // once settled).
 const reportedTasks = new Map<string, Set<string>>();
-const sessionDecisions = new Map<string, Promise<string | null>>();
+const sessionDecisions = new Map<string, Promise<{ text: string; links: string } | null>>();
 // When this process subscribed: a member that finished before it never reports here.
 let subscribedAt = 0;
 // sessionId → the tail of its plan/link writes, so a late progress write never lands
@@ -296,7 +296,7 @@ async function finishSession(
  */
 async function handleApprovalCreated(data: unknown): Promise<void> {
   const { requestId, sourceTaskId } = data as { requestId?: string; sourceTaskId?: string };
-  const sessionId = sourceTaskId && taskSessionMap.get(sourceTaskId);
+  const sessionId = sourceTaskId && (await sessionForTask(sourceTaskId));
   if (!requestId || !sessionId) return;
   await postNextElicitation(sessionId);
 }
@@ -304,7 +304,7 @@ async function handleApprovalCreated(data: unknown): Promise<void> {
 /** An answered question (in Linear or on the dashboard) lets the next one go out. */
 async function handleApprovalResolved(data: unknown): Promise<void> {
   const { sourceTaskId } = data as { sourceTaskId?: string };
-  const sessionId = sourceTaskId && taskSessionMap.get(sourceTaskId);
+  const sessionId = sourceTaskId && (await sessionForTask(sourceTaskId));
   if (!sessionId) return;
   await postNextElicitation(sessionId);
 }
@@ -312,6 +312,10 @@ async function handleApprovalResolved(data: unknown): Promise<void> {
 const failedText = (reason?: string | null) =>
   reason?.trim() ? `Task failed.\n\n${reason}` : "Task failed.";
 const CANCELLED_TEXT = "Task cancelled.";
+
+/** The text a finished task's PR / preview links come from: its output and its linked PR. */
+const linkText = (output?: string | null, vcsUrl?: string | null) =>
+  `${output ?? ""}\n${vcsUrl ?? ""}`;
 
 /** A finished session task's result, read from storage so it survives a restart. */
 async function storedResult(task: AgentTask): Promise<string | null> {
@@ -327,23 +331,24 @@ async function storedResult(task: AgentTask): Promise<string | null> {
  * finish (it still runs, is deferred, or its handler has not run yet), or, for a completion,
  * a question the session's tasks asked is open, the session stays open and this result waits.
  * A member that finished before this process subscribed (a restart) never reports: its result
- * comes from storage. Otherwise returns the text that closes the session: every held result,
- * then this one. Null = held. One decision at a time per session, so two tasks finishing
- * together close it once.
+ * comes from storage. Otherwise returns the text that closes the session (every held result,
+ * then this one) and the link text of every member, held ones included. Null = held. One
+ * decision at a time per session, so two tasks finishing together close it once.
  */
 function closeOrHoldSession(
   sessionId: string,
   taskId: string,
   text: string | null,
+  links: string,
   holdForQuestions: boolean,
-): Promise<string | null> {
+): Promise<{ text: string; links: string } | null> {
   const run = (sessionDecisions.get(sessionId) ?? Promise.resolve(null))
     .catch(() => null)
     .then(async () => {
       if (taskSessionMap.get(taskId) !== sessionId) return null;
       const reported = reportedTasks.get(sessionId) ?? new Set<string>();
       reportedTasks.set(sessionId, reported.add(taskId));
-      const held = heldResults.get(sessionId) ?? [];
+      const held = heldResults.get(sessionId) ?? { texts: [], links: [] };
       let open = false;
       for (const other of sessionTasks(sessionId)) {
         if (reported.has(other)) continue;
@@ -353,12 +358,14 @@ function closeOrHoldSession(
         if (isTerminalTaskStatus(task.status) && !task.deferredAt && finished < subscribedAt) {
           reported.add(other);
           const result = await storedResult(task);
-          if (result) held.push(result);
+          if (result) held.texts.push(result);
+          held.links.push(linkText(task.output, task.vcsUrl));
         } else open = true;
       }
       if (!open && holdForQuestions) open = (await pendingSessionRequests(sessionId)).length > 0;
       if (open) {
-        if (text) held.push(text);
+        if (text) held.texts.push(text);
+        held.links.push(links);
         heldResults.set(sessionId, held);
         return null;
       }
@@ -367,7 +374,10 @@ function closeOrHoldSession(
       forgetSessionTasks(sessionId).catch((err) => {
         console.error(`[Linear Outbound] Failed to forget session ${sessionId}'s tasks:`, err);
       });
-      return [...held, text].filter(Boolean).join("\n\n---\n\n");
+      return {
+        text: [...held.texts, text].filter(Boolean).join("\n\n---\n\n"),
+        links: [...held.links, links].join("\n"),
+      };
     });
   sessionDecisions.set(sessionId, run);
   const forget = () => {
@@ -423,25 +433,28 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
 
   // The card text joins the prose before formatLinearOutcomeBody, so the body cap still holds.
   const own = output?.trim() ? await withUiSpecFallback(taskId, output) : null;
+  // The PR linked to the task itself (PATCH /api/tasks/{id}/vcs) counts as well as any in the text.
+  const links = linkText(output, task?.vcsUrl);
   // A question the session's tasks asked is still open, or another of its tasks still runs:
   // the session stays open, and the last task to finish posts this result with its own.
-  const text = sessionId ? await closeOrHoldSession(sessionId, taskId, own, true) : own;
-  if (sessionId && text === null) {
+  const closed = sessionId
+    ? await closeOrHoldSession(sessionId, taskId, own, links, true)
+    : { text: own, links };
+  if (closed === null) {
     console.log(
       `[Linear Outbound] Session ${sessionId} stays open; holding task ${taskId}'s result`,
     );
     return;
   }
-  const body = text
-    ? formatLinearOutcomeBody(text, taskId)
+  const body = closed.text
+    ? formatLinearOutcomeBody(closed.text, taskId)
     : await withUiSpecFallback(taskId, "Task completed.");
 
   // One comment only. A `response` activity ends the AgentSession and Linear renders it as a
   // comment on the issue, so it carries the output itself. The plain comment below runs only
   // when there is no session to end.
   if (sessionId) {
-    // The PR linked to the task itself (PATCH /api/tasks/{id}/vcs) counts as well as any in the text.
-    await finishSession(sessionId, `${output ?? ""}\n${task?.vcsUrl ?? ""}`, "completed");
+    await finishSession(sessionId, closed.links, "completed");
     endAgentSession(sessionId, body, "response").catch((err) => {
       console.error(`[Linear Outbound] Failed to end AgentSession for task ${taskId}:`, err);
     });
@@ -487,14 +500,16 @@ async function handleTaskFailed(data: unknown): Promise<void> {
   // Keep the one-line "Task failed." lead: without it a plain fallback comment reads like
   // a normal answer.
   const own = failedText(failureReason);
-  const text = sessionId ? await closeOrHoldSession(sessionId, taskId, own, false) : own;
-  if (text === null) return;
-  const body = formatLinearOutcomeBody(text, taskId);
+  const closed = sessionId
+    ? await closeOrHoldSession(sessionId, taskId, own, failureReason ?? "", false)
+    : { text: own, links: "" };
+  if (closed === null) return;
+  const body = formatLinearOutcomeBody(closed.text, taskId);
 
   // One comment only: the `error` activity ends the AgentSession and carries the reason.
   // The plain comment below runs only when there is no session to end.
   if (sessionId) {
-    await finishSession(sessionId, failureReason ?? "", "canceled");
+    await finishSession(sessionId, closed.links, "canceled");
     endAgentSession(sessionId, body, "error").catch((err) => {
       console.error(`[Linear Outbound] Failed to end AgentSession for task ${taskId}:`, err);
     });
@@ -537,14 +552,14 @@ async function handleTaskCancelled(data: unknown): Promise<void> {
 
   if (sync && shouldSkipForLoopPrevention(sync)) return;
 
-  const text = sessionId
-    ? await closeOrHoldSession(sessionId, taskId, CANCELLED_TEXT, false)
-    : CANCELLED_TEXT;
-  if (text === null) return;
-  const body = formatLinearOutcomeBody(text, taskId);
+  const closed = sessionId
+    ? await closeOrHoldSession(sessionId, taskId, CANCELLED_TEXT, "", false)
+    : { text: CANCELLED_TEXT, links: "" };
+  if (closed === null) return;
+  const body = formatLinearOutcomeBody(closed.text, taskId);
 
   if (sessionId) {
-    await finishSession(sessionId, "", "canceled");
+    await finishSession(sessionId, closed.links, "canceled");
     endAgentSession(sessionId, body, "error").catch((err) => {
       console.error(
         `[Linear Outbound] Failed to end AgentSession for cancelled task ${taskId}:`,
