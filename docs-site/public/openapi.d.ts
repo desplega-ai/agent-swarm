@@ -32348,6 +32348,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vcs/link-states": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get the live state of VCS links
+         * @description For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        refs: {
+                            /** @enum {string} */
+                            provider: "github" | "gitlab" | "azure-devops" | "bitbucket";
+                            repo: string;
+                            /** @enum {string} */
+                            kind: "pull" | "issue" | "ref";
+                            number: number;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description One state per ref */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            states: {
+                                /** @enum {string} */
+                                kind: "pull" | "issue" | "unknown";
+                                /** @enum {string} */
+                                state: "open" | "draft" | "merged" | "closed" | "unknown";
+                                /** @enum {string} */
+                                ci: "pending" | "pass" | "fail" | "none" | "unknown";
+                            }[];
+                        };
+                    };
+                };
+                /** @description Malformed refs */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/webhook": {
         parameters: {
             query?: never;
