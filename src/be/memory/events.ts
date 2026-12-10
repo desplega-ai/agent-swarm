@@ -2,7 +2,6 @@ import type { MemoryChangedEvent, MemoryRef } from "@/extensions/contract";
 import type { AgentMemory } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { workflowEventBus } from "@/workflows/event-bus";
-import { getStorage } from "../storage";
 
 const AUTOMATIC_SOURCES: ReadonlySet<string> = new Set(["task_completion", "session_summary"]);
 
@@ -31,19 +30,26 @@ function memoryRef(memory: AgentMemory, chunks: number): MemoryRef {
   };
 }
 
+export interface MemoryChangedExtra {
+  /** The agent making the write, not the owner. Null or left out: unknown, or the server itself. */
+  actorAgentId?: string | null;
+  previousKey?: string | null;
+  replaced?: boolean;
+}
+
 /**
- * Announce one logical memory write on `memory.<action>` once the caller's
- * transaction commits; a rollback announces nothing. Call it inside the write's
- * transaction. `memory` is the document's first chunk, `memoryIds` every chunk
- * the write touched.
+ * The `memory.<action>` payload for one logical memory write. `memory` is the
+ * document's first chunk, `memoryIds` every chunk the write touched. Build it
+ * inside the write's transaction and hand it to `emitMemoryChanged` from
+ * `afterCommit`, so a rollback (also of an outer transaction) announces nothing.
  */
-export function emitMemoryChanged(
+export function memoryChangedEvent(
   action: MemoryChangedEvent["action"],
   memory: AgentMemory,
   memoryIds: string[],
-  extra: { actorAgentId?: string | null; previousKey?: string | null; replaced?: boolean } = {},
-): void {
-  const event: MemoryChangedEvent = {
+  extra: MemoryChangedExtra = {},
+): MemoryChangedEvent {
+  return {
     action,
     memoryIds,
     memory: memoryRef(memory, memoryIds.length),
@@ -59,14 +65,16 @@ export function emitMemoryChanged(
         : `${memory.id}:${action}`,
     at: new Date().toISOString(),
   };
-  getStorage().afterCommit(() => {
-    try {
-      workflowEventBus.emit(`memory.${action}`, event);
-    } catch (error) {
-      console.error(
-        `[memory] memory.${action} event not emitted:`,
-        scrubSecrets(error instanceof Error ? error.message : String(error)),
-      );
-    }
-  });
+}
+
+/** Publish a built event. Call it only from `afterCommit`. */
+export function emitMemoryChanged(event: MemoryChangedEvent): void {
+  try {
+    workflowEventBus.emit(`memory.${event.action}`, event);
+  } catch (error) {
+    console.error(
+      `[memory] memory.${event.action} event not emitted:`,
+      scrubSecrets(error instanceof Error ? error.message : String(error)),
+    );
+  }
 }

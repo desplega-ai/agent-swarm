@@ -306,6 +306,7 @@ async function insertLearning(params: {
         tags: ["learning", ...tags],
         intent: "store-progress learning",
         key,
+        actorAgentId: agentId,
         writer: { principal: { kind: "agent", agentId, isLead }, source: "mcp" },
       });
       return { status: "stored", memoryId: result.memoryIds[0]!, key, workstream };

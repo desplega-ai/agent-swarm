@@ -63,16 +63,20 @@ export const registerInjectLearningTool = (server: McpServer) => {
       const store = getMemoryStore();
       // storeBatch, not store: only the batch announces memory.stored.
       const memory = (
-        await store.storeBatch([
-          {
-            agentId: targetAgentId,
-            scope: "swarm",
-            name: `Lead feedback: ${category} — ${learning.slice(0, 60)}`,
-            content,
-            source: "manual",
-            tags: [category],
-          },
-        ])
+        await store.storeBatch(
+          [
+            {
+              agentId: targetAgentId,
+              scope: "swarm",
+              name: `Lead feedback: ${category} — ${learning.slice(0, 60)}`,
+              content,
+              source: "manual",
+              tags: [category],
+            },
+          ],
+          // The lead writes, the worker owns: the event names the lead.
+          { actorAgentId: requestInfo.agentId },
+        )
       )[0]!;
 
       // Generate and store embedding (async, best-effort)

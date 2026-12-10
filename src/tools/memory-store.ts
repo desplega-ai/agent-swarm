@@ -120,6 +120,7 @@ export const registerMemoryStoreTool = (server: McpServer) => {
           tags: normalizedTags,
           intent,
           key: storeKey,
+          actorAgentId: requestInfo.agentId,
           writer: {
             principal: {
               kind: "agent",

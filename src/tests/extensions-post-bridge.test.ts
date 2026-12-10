@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { createServer as createHttpServer, type Server } from "node:http";
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { Readable } from "node:stream";
+import { chunkContent } from "../be/chunking";
 import {
   closeDb,
   createAgent,
@@ -18,7 +25,9 @@ import {
 } from "../be/db";
 import { reopenTask } from "../be/db/tasks/reopen";
 import { installExtension, setExtensionState } from "../be/extensions/db";
+import { indexMemoryContent } from "../be/memory/index-content";
 import { StorageMemoryStore } from "../be/memory/providers/storage-store";
+import { getStorage } from "../be/storage";
 import type { SwarmEventMap } from "../extensions/contract";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
 import { ensureExtensionAgent } from "../extensions/identity";
@@ -29,6 +38,7 @@ import {
   teardownExtensionPostBridge,
 } from "../extensions/post-bridge";
 import { handleApprovalRequests } from "../http/approval-requests";
+import { handleMemory } from "../http/memory";
 import { jiraWorkflowEvents } from "../jira/workflow-events";
 import { InProcessBus } from "../realtime/bus";
 import { InProcessEventBus, workflowEventBus } from "../workflows/event-bus";
@@ -914,17 +924,20 @@ describe("extension post bridge: new events", () => {
               chunkIndex,
               totalChunks: 2,
             })),
+            { actorAgentId: owner.id },
           );
           // A rolled-back batch and an unchanged edit announce nothing.
           await expect(
-            store.storeBatch([
-              { ...base, scope: "agent", name: "n", content: "c", key: "/private/doc" },
-            ]),
+            store.storeBatch(
+              [{ ...base, scope: "agent", name: "n", content: "c", key: "/private/doc" }],
+              { actorAgentId: owner.id },
+            ),
           ).rejects.toThrow();
           const note = (
-            await store.storeBatch([
-              { ...base, scope: "swarm", name: "note", content: "v1", key: "/shared/note" },
-            ])
+            await store.storeBatch(
+              [{ ...base, scope: "swarm", name: "note", content: "v1", key: "/shared/note" }],
+              { actorAgentId: owner.id },
+            )
           )[0]!;
           await store.edit({ id: note.id, mode: "replace", content: "v1", intent: "same" });
           const edited = await store.edit({
@@ -943,9 +956,10 @@ describe("extension post bridge: new events", () => {
           });
           // The capture extension's own write does not reach it.
           const self = listRegistered()[0]!.record.agentId!;
-          await store.storeBatch([
-            { ...base, agentId: self, scope: "swarm", name: "own", content: "own" },
-          ]);
+          await store.storeBatch(
+            [{ ...base, agentId: self, scope: "swarm", name: "own", content: "own" }],
+            { actorAgentId: self },
+          );
           await store.delete(chunks[1]!.id, owner.id);
           const swarmRef = {
             id: note.id,
@@ -1010,6 +1024,143 @@ describe("extension post bridge: new events", () => {
               ...meta,
               changeId: `${chunks[0]!.id}:deleted`,
             },
+          ];
+        },
+      },
+      {
+        // The writer is not the owner: a lead indexing a worker's file over HTTP, then
+        // re-indexing it in place, as nine chunks, and back to one. A server write names no actor.
+        name: "memory writer, source-path rewrites and outer rollback",
+        event: "post.memory.changed",
+        drive: async () => {
+          const store = new StorageMemoryStore();
+          const worker = await createAgent({ name: "mem-worker", isLead: false, status: "idle" });
+          const lead = await createAgent({ name: "mem-lead", isLead: true, status: "idle" });
+          const sourcePath = "/workspace/notes/plan.md";
+          const index = async (content: string) => {
+            const body = {
+              agentId: worker.id,
+              content,
+              name: "plan",
+              scope: "agent",
+              source: "file_index",
+              sourcePath,
+            };
+            const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
+            req.method = "POST";
+            req.url = "/api/memory/index";
+            req.headers = { "x-agent-id": lead.id };
+            let reply: { memoryIds: string[] } = { memoryIds: [] };
+            const res = {
+              writeHead: () => res,
+              end: (chunk: string) => {
+                reply = JSON.parse(chunk);
+                return res;
+              },
+            } as unknown as ServerResponse;
+            await handleMemory(req, res, ["api", "memory", "index"], lead.id);
+            return reply.memoryIds;
+          };
+          const one = (n: number) => `plan version ${n}, long enough to be one chunk of a file.`;
+          const nine = Array.from(
+            { length: 9 },
+            (_, i) => `## Section ${i}\n\n${`line ${i} `.repeat(230)}`,
+          ).join("\n\n");
+          expect(chunkContent(nine)).toHaveLength(9);
+
+          const first = await index(one(1));
+          const reindexed = await index(one(2));
+          const ninefold = await index(nine);
+          const back = await index(one(3));
+          // A server-generated batch, twice under one key: the second replaces the first.
+          const server = () =>
+            indexMemoryContent({
+              agentId: worker.id,
+              content: "Task: t\n\nOutput:\nserver-written completion memory",
+              name: "Task: t",
+              scope: "agent",
+              source: "task_completion",
+              key: "/task-completions/t",
+              replaceExisting: true,
+            });
+          const completion = await server();
+          const completionAgain = await server();
+          // An outer transaction that aborts after a committed-looking batch, edit and delete
+          // inside it announces none of them.
+          await expect(
+            getStorage().transaction(async () => {
+              await store.storeBatch(
+                [{ agentId: worker.id, scope: "agent", source: "manual", name: "x", content: "x" }],
+                { actorAgentId: lead.id },
+              );
+              await store.edit({
+                id: back[0]!,
+                mode: "replace",
+                content: "rolled back",
+                intent: "abort",
+                changedByAgentId: lead.id,
+              });
+              await store.delete(completionAgain.memoryIds[0]!, lead.id);
+              throw new Error("outer abort");
+            }),
+          ).rejects.toThrow("outer abort");
+
+          const ref = (id: string, chunks: number, source = "file_index") => ({
+            id,
+            scope: "agent",
+            source,
+            ownerAgentId: worker.id,
+            chunks,
+            ...(chunks === 1
+              ? { version: expect.any(Number), contentHash: expect.any(String) }
+              : {}),
+          });
+          const byLead = {
+            actorAgentId: lead.id,
+            automatic: false,
+            at: expect.any(String),
+          };
+          expect(reindexed).toEqual(first);
+          return [
+            {
+              action: "stored",
+              memoryIds: first,
+              memory: ref(first[0]!, 1),
+              ...byLead,
+              changeId: `${first[0]}:stored`,
+            },
+            {
+              action: "edited",
+              memoryIds: first,
+              memory: ref(first[0]!, 1),
+              ...byLead,
+              changeId: `${first[0]}:v2`,
+            },
+            {
+              action: "stored",
+              memoryIds: ninefold,
+              memory: ref(ninefold[0]!, 9),
+              replaced: true,
+              ...byLead,
+              changeId: `${ninefold[0]}:stored`,
+            },
+            {
+              action: "stored",
+              memoryIds: back,
+              memory: ref(back[0]!, 1),
+              replaced: true,
+              ...byLead,
+              changeId: `${back[0]}:stored`,
+            },
+            ...[completion, completionAgain].map((written, i) => ({
+              action: "stored",
+              memoryIds: written.memoryIds,
+              memory: ref(written.memoryIds[0]!, 1, "task_completion"),
+              ...(i === 1 ? { replaced: true } : {}),
+              automatic: true,
+              at: expect.any(String),
+              changeId: `${written.memoryIds[0]}:stored`,
+            })),
           ];
         },
       },

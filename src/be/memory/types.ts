@@ -45,13 +45,17 @@ export interface EmbeddingProvider {
 
 export interface MemoryStore {
   store(input: MemoryInput): Promise<AgentMemory>;
-  storeBatch(inputs: MemoryInput[]): Promise<AgentMemory[]>;
+  storeBatch(inputs: MemoryInput[], options?: MemoryWriteOptions): Promise<AgentMemory[]>;
   /**
    * In one transaction, delete every row of `document` (same key, scope,
    * owner and source) and insert `inputs`. Rows of other owners, scopes or
    * sources are never touched.
    */
-  replaceDocument(document: MemoryDocumentRef, inputs: MemoryInput[]): Promise<AgentMemory[]>;
+  replaceDocument(
+    document: MemoryDocumentRef,
+    inputs: MemoryInput[],
+    options?: Pick<MemoryWriteOptions, "actorAgentId">,
+  ): Promise<AgentMemory[]>;
   get(id: string): Promise<AgentMemory | null>;
   peek(id: string): Promise<AgentMemory | null>;
   search(
@@ -208,6 +212,14 @@ export interface MemorySearchOptions {
  */
 export type MemoryEditMode = "replace" | "exact";
 
+/** How a batch write is announced on `memory.stored`. Never stored on the rows. */
+export interface MemoryWriteOptions {
+  /** The agent making the write, which can differ from the rows' owner. Left out: none named. */
+  actorAgentId?: string | null;
+  /** The write replaced an existing document (same key or source path). */
+  replaced?: boolean;
+}
+
 export interface MemoryEditInput {
   id?: string;
   key?: string;
@@ -220,6 +232,12 @@ export interface MemoryEditInput {
   intent: string;
   expectedVersion?: number;
   changedByAgentId?: string | null;
+  /**
+   * The agent making the edit, announced on `memory.edited`/`memory.moved`.
+   * Defaults to `changedByAgentId`; set it when the audit row names the owner
+   * but another agent wrote (a lead re-indexing a worker's file).
+   */
+  actorAgentId?: string | null;
   /**
    * Move the document to this key, on every chunk, in the same transaction.
    * Without content fields it is a pure move. Id, posteriors, access counters

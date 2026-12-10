@@ -917,6 +917,8 @@ export async function handleMemory(
         sourcePath,
         tags,
         contextKey: resolvedContextKey,
+        // The calling agent, which `agentId` in the body may not name.
+        actorAgentId: myAgentId ?? null,
         // The caller, not the memory's owner (`agentId` in the body can name another agent).
         writer: {
           principal: restrictedWriter ?? (await ingestPrincipal(req, myAgentId)),

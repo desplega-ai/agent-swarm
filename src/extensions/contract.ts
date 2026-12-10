@@ -530,7 +530,7 @@ export interface MemoryChangedEvent {
   memory: MemoryRef;
   /** Moved, swarm scope only: the key before the move. */
   previousKey?: string;
-  /** Stored over an existing document with the same key, which it replaced. */
+  /** Stored over an existing document with the same key or source path, which it replaced. */
   replaced?: boolean;
   /** The agent that made the write, when known. */
   actorAgentId?: string;
