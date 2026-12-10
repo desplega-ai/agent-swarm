@@ -19,10 +19,13 @@ import {
   type AgentSessionPlanStep,
   addAgentSessionExternalUrls,
   endAgentSession,
+  forgetSessionTasks,
   forgetShownElicitation,
+  joinSession,
   pendingSessionRequests,
   postAgentSessionAction,
   postNextElicitation,
+  sessionForTask,
   sessionTasks,
   taskSessionMap,
   updateAgentSessionPlan,
@@ -111,7 +114,7 @@ async function handleTaskCreated(data: unknown): Promise<void> {
     const sessionId = parentId && taskSessionMap.get(parentId);
     if (!sessionId) return;
     const members = sessionTasks(sessionId);
-    taskSessionMap.set(taskId, sessionId);
+    await joinSession(taskId, sessionId);
     // The issue's tracker row follows the newest task; it sits on one of the members.
     for (const member of members) await repointTrackerSyncBySwarmId(member, taskId);
     return;
@@ -361,7 +364,9 @@ function closeOrHoldSession(
       }
       heldResults.delete(sessionId);
       reportedTasks.delete(sessionId);
-      for (const member of sessionTasks(sessionId)) taskSessionMap.delete(member);
+      forgetSessionTasks(sessionId).catch((err) => {
+        console.error(`[Linear Outbound] Failed to forget session ${sessionId}'s tasks:`, err);
+      });
       return [...held, text].filter(Boolean).join("\n\n---\n\n");
     });
   sessionDecisions.set(sessionId, run);
@@ -408,7 +413,7 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
 
   // A continuation that joined a session has no tracker row of its own (one row per issue).
   const sync = await getTrackerSync("linear", "task", taskId);
-  const sessionId = taskSessionMap.get(taskId);
+  const sessionId = await sessionForTask(taskId);
   if (!sync && !sessionId) return;
 
   if (sync && shouldSkipForLoopPrevention(sync)) return;
@@ -474,7 +479,7 @@ async function handleTaskFailed(data: unknown): Promise<void> {
   if (!taskId) return;
 
   const sync = await getTrackerSync("linear", "task", taskId);
-  const sessionId = taskSessionMap.get(taskId);
+  const sessionId = await sessionForTask(taskId);
   if (!sync && !sessionId) return;
 
   if (sync && shouldSkipForLoopPrevention(sync)) return;
@@ -527,7 +532,7 @@ async function handleTaskCancelled(data: unknown): Promise<void> {
   if (!taskId) return;
 
   const sync = await getTrackerSync("linear", "task", taskId);
-  const sessionId = taskSessionMap.get(taskId);
+  const sessionId = await sessionForTask(taskId);
   if (!sync && !sessionId) return;
 
   if (sync && shouldSkipForLoopPrevention(sync)) return;

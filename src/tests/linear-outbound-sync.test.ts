@@ -47,6 +47,15 @@ mock.module("../linear/sync", () => ({
   postNextElicitation: () => Promise.resolve(),
   sessionTasks: (sessionId: string) =>
     [...taskSessionMap].filter(([, mapped]) => mapped === sessionId).map(([id]) => id),
+  joinSession: async (taskId: string, sessionId: string) => {
+    taskSessionMap.set(taskId, sessionId);
+  },
+  sessionForTask: async (taskId: string) => taskSessionMap.get(taskId),
+  forgetSessionTasks: async (sessionId: string) => {
+    for (const [taskId, mapped] of taskSessionMap) {
+      if (mapped === sessionId) taskSessionMap.delete(taskId);
+    }
+  },
   shownElicitations,
   taskSessionMap,
 }));

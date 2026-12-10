@@ -13,6 +13,7 @@ import {
   incrKv,
   upsertKv,
 } from "../be/db";
+import { deleteKvMany, upsertKvMany } from "../be/db/kv";
 import { getOAuthTokens } from "../be/db-queries/oauth";
 import {
   createTrackerSync,
@@ -344,6 +345,46 @@ export async function forgetShownElicitation(sessionId: string): Promise<void> {
 /** Every task the session map ties to a session: the one it ran for and its continuations. */
 export function sessionTasks(sessionId: string): string[] {
   return [...taskSessionMap].filter(([, mapped]) => mapped === sessionId).map(([id]) => id);
+}
+
+// taskId → its session and every task in it once a continuation joined, so the session's
+// tasks still close it together after a restart empties taskSessionMap.
+const SESSION_MEMBERS_NAMESPACE = "integration:linear:session-members";
+
+/** A continuation joins its session. Every member's record lists the whole session. */
+export async function joinSession(taskId: string, sessionId: string): Promise<void> {
+  taskSessionMap.set(taskId, sessionId);
+  const taskIds = sessionTasks(sessionId);
+  await upsertKvMany(
+    taskIds.map((key) => ({
+      namespace: SESSION_MEMBERS_NAMESPACE,
+      key,
+      value: { sessionId, taskIds },
+      valueType: "json" as const,
+      expiresAt: Date.now() + ELICITATION_TTL_MS,
+    })),
+  );
+}
+
+/** The task's session; after a restart, read from storage with every other task in it. */
+export async function sessionForTask(taskId: string): Promise<string | undefined> {
+  const mapped = taskSessionMap.get(taskId);
+  if (mapped) return mapped;
+  const value = (await getKv(SESSION_MEMBERS_NAMESPACE, taskId))?.value as
+    | { sessionId?: unknown; taskIds?: unknown }
+    | undefined;
+  if (typeof value?.sessionId !== "string" || !Array.isArray(value.taskIds)) return undefined;
+  for (const id of value.taskIds) {
+    if (typeof id === "string" && !taskSessionMap.has(id)) taskSessionMap.set(id, value.sessionId);
+  }
+  return value.sessionId;
+}
+
+/** The session closed: its tasks leave the map and storage. */
+export async function forgetSessionTasks(sessionId: string): Promise<void> {
+  const members = sessionTasks(sessionId);
+  for (const member of members) taskSessionMap.delete(member);
+  await deleteKvMany(SESSION_MEMBERS_NAMESPACE, members);
 }
 
 /**

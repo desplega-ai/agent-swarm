@@ -695,6 +695,36 @@ describe("elicitation (item 2)", () => {
     expect(body).toContain("Shipped.");
   });
 
+  test("a continuation that finishes after a restart still closes its session with both results", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("restart-join");
+    await ask(task.id, "Ship it?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "elicitation activity",
+    );
+    await completeTask(task.id, "Asked whether to ship; waiting.");
+    const approver = await linkedLinearUser("restart-join");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const followUpId = await sessionMovedFrom(sessionId, task.id);
+    await Bun.sleep(20);
+    // A restart drops every in-memory map; only the database knows the follow-up joined.
+    teardownLinearOutboundSync();
+    taskSessionMap.delete(task.id);
+    taskSessionMap.delete(followUpId);
+    shownElicitations.delete(sessionId);
+    await Bun.sleep(5);
+    initLinearOutboundSync();
+    await completeTask(followUpId, "Shipped.");
+    // Before the fix the follow-up had no session here and no response ever reached Linear.
+    await waitUntil(
+      () => ofType(sessionId, "response").length === 1,
+      () => "the closing response",
+    );
+    const body = (ofType(sessionId, "response")[0]!.content as { body: string }).body;
+    expect(body).toContain("Asked whether to ship; waiting.");
+    expect(body).toContain("Shipped.");
+  });
+
   test("a closed session keeps no settled close decision (or its output) in memory", async () => {
     const { task, sessionId } = await trackedSessionTask("forget");
     await completeTask(task.id, "Done.");
