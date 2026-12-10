@@ -4,6 +4,7 @@ import { getWorkerInstallationToken } from "./app";
 export type PullRequestState = {
   merged: boolean;
   state: "open" | "closed";
+  draft: boolean;
   headSha: string;
   baseRef: string;
 };
@@ -15,7 +16,7 @@ export type PullRequestState = {
  * check_run candidates spends before its last required check finishes.
  * Throws on any non-2xx so a failed read never counts as an answer.
  */
-async function githubGet<T>(path: string, what: string): Promise<T> {
+export async function githubGet<T>(path: string, what: string): Promise<T> {
   const auth = await getWorkerInstallationToken();
   const token = auth.status === "ok" ? auth.token : process.env.GITHUB_TOKEN?.trim();
   const response = await fetch(githubApiUrl(path), {
@@ -38,12 +39,14 @@ export async function fetchPullRequestState(
   const pr = await githubGet<{
     merged?: boolean;
     state?: string;
+    draft?: boolean;
     head?: { sha?: string };
     base?: { ref?: string };
   }>(`/repos/${repo}/pulls/${number}`, `${repo}#${number}`);
   return {
     merged: pr.merged === true,
     state: pr.state === "open" ? "open" : "closed",
+    draft: pr.draft === true,
     headSha: pr.head?.sha ?? "",
     baseRef: pr.base?.ref ?? "",
   };

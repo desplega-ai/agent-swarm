@@ -13,6 +13,7 @@ import "streamdown/styles.css";
 import type { AgentTask } from "@/api/types";
 import { InlineIdentifierCode } from "@/components/shared/inline-identifier-code";
 import { JsonTree } from "@/components/shared/json-tree";
+import { MarkdownImage } from "@/components/shared/markdown-image";
 import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { ShowMore } from "@/components/shared/show-more";
 import { TaskCitationSources } from "@/components/shared/task-citation-sources";
@@ -90,8 +91,13 @@ export function TaskOutcome({
 }
 
 // Env-var names in inline code get a copy button; other inline code is unchanged.
-// Links to this swarm render as chips (`useSwarmLinkPlugins`).
-const STREAMDOWN_COMPONENTS = { inlineCode: InlineIdentifierCode, "swarm-link": SwarmLinkChip };
+// Links to this swarm render as chips (`useSwarmLinkPlugins`), and embedded
+// images open in an in-app preview dialog (`MarkdownImage`).
+const STREAMDOWN_COMPONENTS = {
+  inlineCode: InlineIdentifierCode,
+  "swarm-link": SwarmLinkChip,
+  img: MarkdownImage,
+};
 
 /**
  * Successful output — renders inline as plain prose, no border. Hover surfaces

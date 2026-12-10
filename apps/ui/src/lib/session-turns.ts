@@ -626,6 +626,50 @@ export interface DeferralText {
 const WAITING_ON = /^Waiting on (.+?) \u2014 or (.+) at the latest$/;
 const CHECKING_BACK = /^Checking back (.+)$/;
 
+// Rows deferred before `deferredWait` existed: the oldest wrote the raw target,
+// "vcs.pr.<event> on github (repo=<owner/name>, number=<n>)", which carries the full repo.
+const RAW_PR_WAIT = /^vcs\.pr\.(checks_done|merged) on github \(repo=([^,\s]+), number=(\d+)\)$/;
+const PR_EVENTS: Record<string, EventWait["kind"]> = {
+  "vcs.pr.checks_done": "checks",
+  "vcs.pr.merged": "merged",
+};
+
+/** What an external-event deferral waits on: a GitHub PR's CI or merge. */
+export interface EventWait {
+  kind: "checks" | "merged";
+  number: number;
+  /** "owner/name" of the PR, never the task's own repo. */
+  repo: string;
+}
+
+/** An old raw wait target in today's words: "CI on agent-swarm PR #7". */
+function humanWho(who: string): string {
+  const raw = RAW_PR_WAIT.exec(who);
+  if (!raw) return who;
+  const name = raw[2].split("/").pop();
+  return raw[1] === "merged" ? `${name} PR #${raw[3]} to merge` : `CI on ${name} PR #${raw[3]}`;
+}
+
+/**
+ * The PR wait of a deferral, or null for a task wait, a time-only one, or any
+ * other event. Built from the stored wait; the output text is trusted only for
+ * old raw labels, since today's labels drop the owner and a task title can
+ * read exactly like one.
+ */
+export function eventWaitOf(task: AgentTask): EventWait | null {
+  const wait = task.deferredWait;
+  if (wait) {
+    if (wait.kind !== "event" || wait.source !== "github") return null;
+    const kind = PR_EVENTS[wait.event];
+    return kind && wait.repo && wait.number ? { kind, number: wait.number, repo: wait.repo } : null;
+  }
+  const who = WAITING_ON.exec(task.output?.trim() ?? "")?.[1];
+  const raw = who ? RAW_PR_WAIT.exec(who) : null;
+  return raw
+    ? { kind: raw[1] === "merged" ? "merged" : "checks", number: Number(raw[3]), repo: raw[2] }
+    : null;
+}
+
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
 /** Parse an ISO or bare SQLite UTC timestamp (`YYYY-MM-DD HH:MM:SS`). */
@@ -669,7 +713,7 @@ export function deferralText(
   const when = waiting?.[2] ?? CHECKING_BACK.exec(text)?.[1] ?? null;
   const local = when && deferredUntil ? localResumeTime(deferredUntil, now) : null;
   return {
-    who: waiting?.[1] ?? null,
+    who: waiting ? humanWho(waiting[1]) : null,
     by:
       local ??
       when

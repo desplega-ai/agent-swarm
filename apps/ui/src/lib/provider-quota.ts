@@ -177,7 +177,10 @@ function formatPeriod(durationMins: number): string {
   return `${Number.isInteger(hours) ? hours : hours.toFixed(1)} h`;
 }
 
-function windowSource(status: ApiKeyStatus, window: RateLimitWindow): "claude" | "codex" | null {
+function windowSource(
+  status: ApiKeyStatus,
+  window: RateLimitWindow,
+): NonNullable<RateLimitWindow["source"]> | null {
   if (window.source) return window.source;
   if (status.provider === "claude") return "claude";
   return status.provider === "codex" ? "codex" : null;

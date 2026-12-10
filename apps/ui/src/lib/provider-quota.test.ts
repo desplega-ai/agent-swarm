@@ -3,6 +3,7 @@ import type { ApiKeyStatus, ProviderAccountTelemetry, SubscriptionPlan } from ".
 import {
   currentQuotaWindows,
   planDisplay,
+  quotaLabel,
   quotaPace,
   quotaRemaining,
   quotaWarning,
@@ -129,6 +130,40 @@ describe("current quota windows", () => {
     expect(currentQuotaWindows([global, older], NOW)).toEqual([]);
     const newer = row(secondary(NOW - 60_000), { ...codex, id: "a", scope: "agent" });
     expect(currentQuotaWindows([global, newer], NOW).map((w) => w.name)).toEqual(["5 h"]);
+  });
+});
+
+describe("antigravity quota windows", () => {
+  test("each model group reads as its own bar", () => {
+    const w = (limitId: string, label: string, durationMins: number, utilization: number) => ({
+      status: "allowed",
+      utilization,
+      lastSeenAt: iso(NOW),
+      source: "antigravity" as const,
+      limitId,
+      label,
+      durationMins,
+    });
+    const windows = currentQuotaWindows(
+      [
+        row(
+          {
+            "antigravity:gemini-5h": w("gemini-5h", "Gemini Models", 300, 0.15),
+            "antigravity:gemini-weekly": w("gemini-weekly", "Gemini Models", 10080, 0.51),
+            "antigravity:3p-5h": w("3p-5h", "Claude and GPT models", 300, 0),
+            "antigravity:3p-weekly": w("3p-weekly", "Claude and GPT models", 10080, 0),
+          },
+          { keyType: "ANTIGRAVITY_OAUTH", provider: "antigravity" },
+        ),
+      ],
+      NOW,
+    );
+    expect(windows.map((x) => [quotaLabel(x), x.percent])).toEqual([
+      ["Claude and GPT models 5 h", 0],
+      ["Gemini Models 5 h", 15],
+      ["Weekly · Claude and GPT models", 0],
+      ["Weekly · Gemini Models", 51],
+    ]);
   });
 });
 

@@ -498,6 +498,9 @@
     },
     "sourceScriptRunId": {
       "exempt": "identifier"
+    },
+    "deferredWait": {
+      "exempt": "JSON wait descriptor written by the API: a kind enum, a provider id, an event enum, a GitHub owner/name repo and a PR number"
     }
   },
   "agentmail_inbox_mappings": {

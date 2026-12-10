@@ -92,6 +92,7 @@ import "./improvements";
 import "./fleet-benchmark";
 import "./user-roles";
 import "./users";
+import "./vcs-link-states";
 import "./webhooks";
 import "./workflow-events";
 import "./workflows";
