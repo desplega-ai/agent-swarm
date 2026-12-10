@@ -391,7 +391,13 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
     const processing = this.inboundRoom.run({ roomId, isDM: isDM ?? false }, () =>
       chat.processMessage(this, message.threadId, message, options),
     );
-    return { response: new Response("ok", { status: 200 }), processing };
+    // Keep the intentional promise carrier explicit for the promise-sink gate;
+    // handleWebhook joins processing into the admission waitUntil chain.
+    const admitted: { response: Response; processing: Promise<void> } = {
+      response: new Response("ok", { status: 200 }),
+      processing,
+    };
+    return admitted;
   }
 
   /**
