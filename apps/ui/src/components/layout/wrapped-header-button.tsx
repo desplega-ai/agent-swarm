@@ -2,14 +2,19 @@ import { X } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useDismissibleCard } from "@/hooks/use-dismissible-card";
-import { isWrappedSeason, useWrappedAccess, wrappedYear } from "@/pages/wrapped/data/access";
+import {
+  isWrappedSeason,
+  useSwarmOldEnough,
+  useWrappedAccess,
+  wrappedYear,
+} from "@/pages/wrapped/data/access";
 import { GiftIcon } from "@/pages/wrapped/gift-icon";
 
 const preloadWrapped = () => void import("@/pages/wrapped/overlay");
 
 /**
  * The header entry to Swarm Wrapped, shown in its season to a caller who may
- * run the SQL it reads with. It is the one entry in the main UI: hiding it
+ * run the SQL it reads with, once the swarm is a week old. It is the one entry in the main UI: hiding it
  * leaves Settings > Fun stuff, and a toast says so.
  */
 export function WrappedHeaderButton() {
@@ -17,11 +22,12 @@ export function WrappedHeaderButton() {
   const year = wrappedYear(now);
   const inSeason = isWrappedSeason(now);
   const access = useWrappedAccess(inSeason);
+  const oldEnough = useSwarmOldEnough(access === "allowed");
   const card = useDismissibleCard(`header-wrapped:${year}`);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  if (!inSeason || access !== "allowed" || card.dismissed) return null;
+  if (!inSeason || access !== "allowed" || !oldEnough || card.dismissed) return null;
 
   const hide = () => {
     card.dismiss();

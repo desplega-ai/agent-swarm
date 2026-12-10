@@ -1,28 +1,112 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentById } from "@/be/db";
+import {
+  type AccessPerson,
+  accessAreas,
+  commonAccess,
+  commonAccessText,
+  describeAccess,
+  isActiveUser,
+  lowestAreas,
+  oneLine,
+  slackRowUser,
+} from "@/be/access-summary";
+import { getAgentById, getTaskById, getUserById } from "@/be/db";
+import { resolveIdentity } from "@/be/identity";
 import {
   describeDefaultRole,
+  getUserAccess,
   getUserGrant,
   getUserSections,
   listRbacRoles,
   listUserRoles,
   OPERATOR_GRANTED_VERBS,
 } from "@/be/rbac-roles";
+import { listSessionPeople, type SessionPeople } from "@/be/session-shares";
 import { findUserByEmail, findUserById } from "@/be/users";
 import { can, LEGACY_POLICY, PermissionVerbSchema } from "@/rbac";
 import { AREAS, PERMISSION_AREA_MAP } from "@/rbac/permission-areas";
 import { DASHBOARD_SECTION_IDS } from "@/rbac/sections";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import type { AgentTask, User } from "@/types";
 
 const InputSchema = z.object({
   action: z
-    .enum(["catalog", "user", "explain"])
-    .describe("List roles, inspect a user, or explain a verb"),
+    .enum(["catalog", "user", "explain", "task"])
+    .describe("List roles, inspect a user, explain a verb, or inspect the people of a task"),
   userId: z.string().trim().min(1).optional().describe("User ID for user or explain"),
   email: z.string().trim().min(1).optional().describe("User email for user or explain"),
   verb: z.string().trim().min(1).optional().describe("Permission verb for explain"),
+  taskId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("Task ID for task. Defaults to the task you are working on"),
 });
+
+type TaskPerson = {
+  /** The person the name comes from. Absent: no user. */
+  user?: User;
+  name: string;
+  untrusted: boolean;
+  requester: boolean;
+  starter?: boolean;
+  /** In a shared session. `none`: the requester has no access to the session now. */
+  sessionAccess?: SessionPeople["people"][number]["access"];
+};
+
+/**
+ * The people of a task, from the same sources as the task prompt: its Slack
+ * thread, else its shared session, else its requester. `open` means people
+ * exist past the list.
+ */
+async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; open: boolean }> {
+  const slack = task.slackParticipants;
+  if (slack && slack.people.length > 0) {
+    const people = await Promise.all(
+      slack.people.map(async (person): Promise<TaskPerson> => {
+        const untrusted = person.trust !== "internal";
+        const stored = person.userId ? await getUserById(person.userId) : undefined;
+        const identity = await resolveIdentity("slack", person.slackUserId);
+        const requester =
+          person.newest && !untrusted && stored && stored.id === task.requestedByUserId
+            ? stored
+            : undefined;
+        // The same person as the prompt row: see `slackRowUser`.
+        const row = await slackRowUser({ identity, stored, requester });
+        return {
+          ...(row.user && { user: row.user }),
+          name: row.name ?? `Slack user ${person.slackUserId}`,
+          untrusted,
+          requester: person.newest === true,
+          ...(person.starter && { starter: true }),
+        };
+      }),
+    );
+    return { people, open: slack.more > 0 };
+  }
+  const session = await listSessionPeople({
+    id: task.id,
+    requestedByUserId: task.requestedByUserId,
+  });
+  const listed: { userId: string; newest?: boolean; access?: TaskPerson["sessionAccess"] }[] =
+    session?.people ??
+    (task.requestedByUserId ? [{ userId: task.requestedByUserId, newest: true }] : []);
+  const people: TaskPerson[] = [];
+  for (const person of listed) {
+    const user = await getUserById(person.userId);
+    if (!user) continue;
+    people.push({
+      user,
+      name: user.name,
+      untrusted: false,
+      requester: person.newest === true,
+      ...(person.access && { sessionAccess: person.access }),
+    });
+  }
+  return { people, open: !!session && (session.more > 0 || !!session.everyone) };
+}
 
 export const registerUserRolesTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -30,7 +114,7 @@ export const registerUserRolesTool = (server: McpServer) => {
     {
       title: "Inspect user roles",
       description:
-        "Read the user role catalog and default, inspect a person's grants, or explain a missing permission verb. Lead-only.",
+        "Read the user role catalog and default, inspect a person's grants, explain a missing permission verb, or list what the people of a task may do. Lead-only.",
       annotations: { readOnlyHint: true },
       inputSchema: InputSchema,
       outputSchema: swarmToolOutputSchema({
@@ -42,6 +126,9 @@ export const registerUserRolesTool = (server: McpServer) => {
         holdingRoles: z.array(z.string()).optional(),
         area: z.looseObject({}).optional(),
         excluded: z.string().optional(),
+        taskId: z.string().optional(),
+        people: z.array(z.looseObject({})).optional(),
+        common: z.looseObject({}).optional(),
       }),
     },
     async (input, requestInfo) => {
@@ -76,6 +163,66 @@ export const registerUserRolesTool = (server: McpServer) => {
         return toolOk(`Found ${roles.length} user role(s).`, { data: { defaultRole, roles } });
       }
 
+      if (input.action === "task") {
+        const taskId = input.taskId ?? requestInfo.sourceTaskId;
+        if (!taskId) return toolErr("taskId is required for task action.");
+        const task = await getTaskById(taskId);
+        if (!task) return toolErr("Task not found.");
+        const { people, open } = await listTaskPeople(task);
+        if (people.length === 0) return toolErr("This task has no known person.");
+        const described = await Promise.all(
+          people.map(async (person) => ({
+            person,
+            ...(await describeAccess(person.user, person.untrusted)),
+          })),
+        );
+        // The audience: a requester with no access to the session now reads nothing in it.
+        const audience = described.filter(({ person }) => person.sessionAccess !== "none");
+        const common = commonAccess(
+          audience.map(
+            ({ person, access, inactive }): AccessPerson => ({
+              name: person.name,
+              untrusted: person.untrusted,
+              inactive,
+              access,
+            }),
+          ),
+          { open },
+        );
+        const none = lowestAreas([]);
+        // A person who cannot sign in has roles and no usable access.
+        const areasOf = ({ access, inactive }: (typeof described)[number]) =>
+          access && !inactive ? accessAreas(access) : none;
+        return toolOk(`Resolved access for ${people.length} person(s) of task ${task.id}.`, {
+          data: {
+            taskId: task.id,
+            people: described.map((entry) => ({
+              ...(entry.person.user && { id: entry.person.user.id }),
+              name: oneLine(entry.person.name),
+              requester: entry.person.requester,
+              ...(entry.person.starter && { starter: true }),
+              ...(entry.person.sessionAccess && { sessionAccess: entry.person.sessionAccess }),
+              untrusted: entry.person.untrusted,
+              active: !!entry.access && !entry.inactive,
+              roles: entry.access?.roles ?? [],
+              grantsAll: entry.access?.grantsAll ?? false,
+              areas: areasOf(entry),
+            })),
+            common: {
+              kind: common.kind,
+              summary: commonAccessText(common),
+              // Unknown: people past the list can hold any level.
+              areas:
+                common.kind === "unknown"
+                  ? null
+                  : common.kind === "none"
+                    ? none
+                    : lowestAreas(audience.map(areasOf)),
+            },
+          },
+        });
+      }
+
       const { userId, email } = input;
       if (userId && email) return toolErr("Provide either userId or email.");
       if (input.action === "user" && !userId && !email) {
@@ -89,10 +236,11 @@ export const registerUserRolesTool = (server: McpServer) => {
       if ((userId || email) && !user) return toolErr("User not found.");
 
       if (input.action === "user" && user) {
-        const [roles, grant, sections] = await Promise.all([
+        const [roles, grant, sections, access] = await Promise.all([
           listUserRoles(user.id),
           getUserGrant(user.id),
           getUserSections(user.id),
+          getUserAccess(user.id),
         ]);
         return toolOk(`Resolved roles for ${user.name}.`, {
           data: {
@@ -102,6 +250,8 @@ export const registerUserRolesTool = (server: McpServer) => {
               status: user.status,
               roles: roles.map((role) => role.name),
               grant: { grantsAll: grant.grantsAll, verbs: [...grant.verbs].sort(), sections },
+              // A person who cannot sign in has roles and no usable access.
+              areas: isActiveUser(user) ? accessAreas(access) : lowestAreas([]),
             },
           },
         });

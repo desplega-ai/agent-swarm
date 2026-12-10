@@ -8,6 +8,7 @@ import type {
   JiraIssueEvent,
   KapsoMessageEvent,
   MemoryChangedEvent,
+  ScheduleFiredEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
   TaskReopenedEvent,
@@ -153,6 +154,15 @@ const onWorkflowRunFinished = observed("workflow.run.finished", async (data) => 
   // emitRunFinished already drops live statuses; this keeps a stray running/waiting emit out too.
   if (!runId || !workflowId || !isTerminalWorkflowRunStatus(status)) return;
   await dispatchPost("post.workflow.run.finished", { runId, workflowId, status });
+});
+
+// The scheduler builds the payload; the extension that owns the schedule does not hear its own fire.
+const onScheduleFired = observed("schedule.fired", async (data) => {
+  const event = data as ScheduleFiredEvent;
+  if (!event?.schedule?.id || !event.fireId) return;
+  await dispatchPost("post.schedule.fired", event, {
+    skipExtensionId: extensionIdForAgent(event.schedule.createdByAgentId),
+  });
 });
 
 const onSlackMessage = observed("slack.message", async (data) => {
@@ -490,6 +500,7 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["task.reopened", onTaskReopened],
   ["task.unassigned", onTaskUnassigned],
   ["workflow.run.finished", onWorkflowRunFinished],
+  ["schedule.fired", onScheduleFired],
   ["slack.message", onSlackMessage],
   ["approval.resolved", onApprovalResolved],
   ["task.budget_refused", onTaskBudgetRefused],

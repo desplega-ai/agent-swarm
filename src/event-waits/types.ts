@@ -53,6 +53,32 @@ export function describeEventWait(source: string, event: string, match: EventMat
   return `${event} on ${source} (${target})`;
 }
 
+/** Human-facing wait label for UI and Slack deferral lines (single-line, no key=value dump). */
+export function formatEventWaitLabel(source: string, event: string, match: EventMatch): string {
+  const repo =
+    typeof match.repo === "string"
+      ? match.repo
+          .split("/")
+          .map((part) => part.replace(/\s+/g, " ").trim())
+          .filter(Boolean)
+          .pop()
+      : undefined;
+  const prNumber =
+    typeof match.number === "number" && Number.isInteger(match.number) && match.number > 0
+      ? match.number
+      : undefined;
+
+  if (repo && prNumber !== undefined) {
+    if (event === "vcs.pr.checks_done") return `CI on ${repo} PR #${prNumber}`;
+    if (event === "vcs.pr.merged") return `${repo} PR #${prNumber} to merge`;
+  }
+
+  const readableEvent = event.replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
+  const readableSource = source.replace(/\s+/g, " ").trim();
+  if (readableEvent && readableSource) return `${readableEvent} on ${readableSource}`;
+  return readableEvent || readableSource || "external event";
+}
+
 export function toConfirmResult(result: boolean | ConfirmResult): ConfirmResult {
   return typeof result === "boolean" ? { happened: result } : result;
 }

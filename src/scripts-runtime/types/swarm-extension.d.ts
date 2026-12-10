@@ -798,6 +798,45 @@ declare module "swarm-extension" {
     workflowId: string;
     status: "completed" | "failed" | "cancelled" | "skipped";
   }
+  /** The schedule behind a fire. Script args, params and the task template are never included. */
+  export interface ScheduleRef {
+    id: string;
+    name: string;
+    key: string;
+    scheduleType: "recurring" | "one_time";
+    targetType: "agent-task" | "workflow" | "script";
+    cronExpression?: string;
+    intervalMs?: number;
+    timezone: string;
+    workflowId?: string;
+    scriptName?: string;
+    targetAgentId?: string;
+    createdByAgentId?: string;
+    createdByUserId?: string;
+    tags: string[];
+  }
+  /** A schedule fired: one event per claimed occurrence (timer, catch-up) or manual run. Defer-task wake-ups never fire it. */
+  export interface ScheduleFiredEvent {
+    schedule: ScheduleRef;
+    trigger: "timer" | "catch-up" | "manual";
+    /** The occurrence that was claimed. Absent for a manual run of a recurring schedule. */
+    scheduledFor?: string;
+    firedAt: string;
+    /**
+     * Key on it to deduplicate. `${schedule.id}:${scheduledFor}` for a claimed occurrence;
+     * `${schedule.id}:manual:<uuid>` for a run-now of a recurring schedule, unique per run.
+     */
+    fireId: string;
+    outcome: "dispatched" | "failed" | "needs_setup";
+    taskId?: string;
+    workflowRunIds?: string[];
+    /** A fixed message, never the raw error. Set when `outcome` is not `dispatched`. */
+    error?: ScheduleFireError;
+  }
+  /** The raw error stays on the schedule's `lastErrorMessage` and its script or workflow run records. */
+  export type ScheduleFireError =
+    | "The schedule needs setup before it can run."
+    | `The ${ScheduleRef["targetType"]} target failed to dispatch.`;
   export interface SlackMessageEvent {
     channelId: string;
     userId: string;
@@ -1087,6 +1126,11 @@ declare module "swarm-extension" {
     };
     "post.workflow.run.finished": {
       event: WorkflowRunFinishedEvent;
+      modify: never;
+      result: void;
+    };
+    "post.schedule.fired": {
+      event: ScheduleFiredEvent;
       modify: never;
       result: void;
     };

@@ -207,6 +207,11 @@ export interface PagesRepository {
     offset: number,
   ): Promise<PrimitiveObjectRow[]>;
   countObjects(filter: PrimitiveObjectFilter): Promise<number>;
+  /** Live objects of `kind` on every drive: all, created since `since`, and created or changed since `since`. */
+  countObjectsActivity(
+    kind: string,
+    since: string,
+  ): Promise<{ total: number; created: number; edited: number }>;
   /** Every path of the kind on the drive (tombstones included), ordered by path. */
   listObjectPaths(orgId: string, driveId: string, kind: string): Promise<string[]>;
   /** Distinct drives that hold objects, ordered by orgId, then driveId. */
@@ -473,6 +478,23 @@ export abstract class BasePagesRepository implements PagesRepository {
       sql`SELECT COUNT(*) AS n FROM primitive_objects${sqlWhere(objectConditions(filter))}`,
     );
     return Number(row?.n ?? 0);
+  }
+
+  async countObjectsActivity(
+    kind: string,
+    since: string,
+  ): Promise<{ total: number; created: number; edited: number }> {
+    const row = await this.db.get<{ total: number; created: number; edited: number }>(sql`
+      SELECT COUNT(*) AS total,
+        SUM(CASE WHEN "createdAt" >= ${since} THEN 1 ELSE 0 END) AS created,
+        SUM(CASE WHEN "updatedAt" >= ${since} THEN 1 ELSE 0 END) AS edited
+      FROM primitive_objects WHERE kind = ${kind} AND "deletedAt" IS NULL`);
+    // Postgres returns COUNT/SUM as strings, and SUM over no rows as null.
+    return {
+      total: Number(row?.total ?? 0),
+      created: Number(row?.created ?? 0),
+      edited: Number(row?.edited ?? 0),
+    };
   }
 
   async listObjectPaths(orgId: string, driveId: string, kind: string): Promise<string[]> {

@@ -152,6 +152,12 @@ export const deferWakePrChecksDone: Scenario = {
         });
         const scheduleId = String(deferred.data.scheduleId);
         expect(waitRow(ctx, scheduleId)?.status === "pending", "Checks wait was not stored");
+        expect(
+          String((await readTask(ctx, waiter)).output).includes(
+            `Waiting on CI on ${repo.split("/").pop()!.toLowerCase()} PR #2 — or `,
+          ),
+          "The deferral card does not show the humanized CI label",
+        );
 
         // Negative control: a finished check_run while a required check still runs wakes nobody,
         // though the server did read the checks (the candidate was considered, not trusted).

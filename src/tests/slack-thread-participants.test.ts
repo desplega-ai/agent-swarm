@@ -9,7 +9,13 @@ import {
   getLatestActiveTaskInThread,
   initDb,
 } from "../be/db";
-import { findOrCreateUserByEmail, findUserByExternalId, linkIdentity } from "../be/users";
+import { attachRole, ensureRbacSeedsSynced } from "../be/rbac-roles";
+import {
+  findOrCreateUserByEmail,
+  findUserByExternalId,
+  linkIdentity,
+  unlinkIdentity,
+} from "../be/users";
 
 process.env.SLACK_RENDER_V2 = "false";
 process.env.STEERING_ENABLED = "false";
@@ -50,7 +56,7 @@ const { resolveSlackParticipant, resolveSlackUserId, resetSlackTeamIdCacheForTes
   await import("../slack/enrich");
 const { buildSlackThreadSnapshot } = await import("../slack/thread-participants");
 const { instantFlush, bufferThreadMessage } = await import("../slack/thread-buffer");
-const { buildTaskThreadParticipants } = await import("../http/requested-by");
+const { buildTaskRequestedBy, buildTaskThreadParticipants } = await import("../http/requested-by");
 
 const ctx = { sampleEventType: "test", sampleContext: "" };
 
@@ -387,10 +393,72 @@ describe("buildTaskThreadParticipants", () => {
     });
     expect(JSON.stringify(thread?.people)).not.toContain("private note");
     expect(JSON.stringify(thread?.people)).not.toContain("warm");
+    // RBAC is on by default: an untrusted person lists no roles, whatever their user holds.
     expect(thread?.people[3]).toEqual({
       label: "<@U0BOB|Bob> (external, untrusted)",
       trust: "external",
+      roles: [],
     });
+    expect(thread?.people[0]?.roles).toBeArray();
+    expect(thread?.commonAccess).toBe("none, an untrusted person is present");
+
+    // A relink before the claim: the name and the roles come from the same person, the
+    // identity's current user, not from the user the task stored.
+    await ensureRbacSeedsSynced({ quiet: true });
+    const zed = await makeUser("U0ZED", "zed@desplega.test", { name: "Zed" });
+    await attachRole(zed, "viewer");
+    await attachRole(ana, "auditor");
+    await unlinkIdentity(ana, "slack", "U0ANA", ACTOR);
+    await unlinkIdentity(zed, "slack", "U0ZED", ACTOR);
+    await linkIdentity(zed, "slack", "U0ANA", ACTOR);
+    const relinked = await buildTaskThreadParticipants({
+      slackParticipants: {
+        people: [
+          { slackUserId: "U0EZE", userId: eze, trust: "internal", newest: true },
+          { slackUserId: "U0ANA", userId: ana, trust: "internal" },
+        ],
+        more: 0,
+      },
+    });
+    expect(relinked?.people[1]?.label).toStartWith("<@U0ANA|Zed>");
+    expect(relinked?.people[1]?.roles).toContain("viewer");
+    expect(relinked?.people[1]?.roles).not.toContain("auditor");
+
+    // The newest sender is the task's requester of record. After a relink of that
+    // identity, the Requester Profile and the row still describe the same user.
+    await attachRole(eze, "auditor");
+    await unlinkIdentity(eze, "slack", "U0EZE", ACTOR);
+    await linkIdentity(zed, "slack", "U0EZE", ACTOR);
+    const newestRelinked = {
+      requestedByUserId: eze,
+      slackParticipants: {
+        people: [
+          { slackUserId: "U0EZE", userId: eze, trust: "internal" as const, newest: true },
+          { slackUserId: "U0TARAS2", userId: taras, trust: "internal" as const },
+        ],
+        more: 0,
+      },
+    };
+    const profile = await buildTaskRequestedBy(newestRelinked);
+    const row = (await buildTaskThreadParticipants(newestRelinked))?.people[0];
+    expect(profile?.name).toBe("Eze");
+    expect(profile?.accessRoles).toContain("auditor");
+    expect(row?.label).toStartWith("<@U0EZE|Eze>");
+    expect(row?.roles).toEqual(profile?.accessRoles);
+    expect(row?.roles).not.toContain("viewer");
+    // A dashboard follow-up inherits the rows with another requester: the newest row
+    // stays the Slack sender and never takes the requester's name or roles.
+    const inherited = (
+      await buildTaskThreadParticipants({ ...newestRelinked, requestedByUserId: taras })
+    )?.people[0];
+    expect(inherited?.label).toStartWith("<@U0EZE|Zed>");
+    expect(inherited?.roles).toContain("viewer");
+
+    // Put the links back: later tests resolve these Slack ids.
+    await unlinkIdentity(zed, "slack", "U0EZE", ACTOR);
+    await unlinkIdentity(zed, "slack", "U0ANA", ACTOR);
+    await linkIdentity(eze, "slack", "U0EZE", ACTOR);
+    await linkIdentity(ana, "slack", "U0ANA", ACTOR);
   });
 });
 
