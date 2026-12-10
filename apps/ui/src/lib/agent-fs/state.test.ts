@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
-import { type DrivePath, parseCombSplat } from "../comb/paths";
+import { combPath, type DrivePath, parentFolder, parseCombSplat } from "../comb/paths";
 import { type AgentFsClient, AgentFsError } from "./client";
+import { agentFsKey, recheckMeOnAuthError } from "./query";
 import {
   type AgentFsStateInput,
   deriveAgentFsState,
@@ -99,6 +100,14 @@ describe("misrouted file links", () => {
     expect(await resolve("swarm", "default", "a.md")).toEqual({ to: "/file/~/org-1/drive-1/a.md" });
   });
 
+  test("a known alias that is a real folder still finds the full path", async () => {
+    // `/file/~/shared/default/report.md`: `default` is a folder, not the drive alias.
+    readable.get("org-1/drive-1")?.add("/shared/default/report.md");
+    expect(await resolve("shared", "default", "report.md")).toEqual({
+      to: "/file/~/org-1/drive-1/shared/default/report.md",
+    });
+  });
+
   test("a path missing on every drive resolves to not found", async () => {
     expect(await resolve("swarm", "default", "shared/missing.md")).toBe("missing");
     expect(await resolve("shared", "team", "missing.md")).toBe("missing");
@@ -146,7 +155,7 @@ function fakeClient(files: Map<string, Set<string>>, calls: string[], fail?: Age
 describe("driveHas", () => {
   const files = new Map([["org-1/drive-1", new Set(["/a.md", "/docs/b.md"])]]);
 
-  test("reads with the viewer's key on the requested drive; no access is missing", async () => {
+  test("reads with the viewer's key on the requested drive; a 403 is the caller's call", async () => {
     const calls: string[] = [];
     const client = fakeClient(files, calls);
     expect(await driveHas(client, { orgId: "org-1", driveId: "drive-1", path: "/a.md" })).toBe(
@@ -155,15 +164,19 @@ describe("driveHas", () => {
     expect(await driveHas(client, { orgId: "org-1", driveId: "drive-1", path: "/docs" })).toBe(
       true,
     );
-    expect(await driveHas(client, { orgId: "org-2", driveId: "drive-9", path: "/a.md" })).toBe(
+    expect(await driveHas(client, { orgId: "org-1", driveId: "drive-1", path: "/c.md" })).toBe(
       false,
     );
+    await expect(
+      driveHas(client, { orgId: "org-2", driveId: "drive-9", path: "/a.md" }),
+    ).rejects.toThrow("limited to one org");
     expect(calls).toEqual([
       "stat org-1/drive-1/a.md",
       "stat org-1/drive-1/docs",
       "ls org-1/drive-1/docs/",
+      "stat org-1/drive-1/c.md",
+      "ls org-1/drive-1/c.md/",
       "stat org-2/drive-9/a.md",
-      "ls org-2/drive-9/a.md/",
     ]);
   });
 
@@ -280,6 +293,77 @@ describe("misroutedLinkQuery", () => {
         .queryKey;
     expect(keyFor("u-1")).not.toEqual(keyFor("u-2"));
     expect(keyFor("u-1").slice(0, 3)).toEqual(["agent-fs", "https://fs", "u-1"]);
+  });
+
+  test("a revoked key fails the probe and rechecks the identity, never not found", async () => {
+    const client = fakeClient(new Map(), [], new AgentFsError(401, "UNAUTHORIZED", "bad key"));
+    const queryClient = new QueryClient();
+    const meKey = agentFsKey("https://fs", "u-1", null, null, "me");
+    queryClient.setQueryData(meKey, me);
+    const stop = recheckMeOnAuthError(queryClient, meKey);
+    const options = misroutedLinkQuery(
+      { client, endpoint: "https://fs", userId: "u-1" },
+      requested,
+      candidates,
+    );
+    await expect(queryClient.fetchQuery(options)).rejects.toThrow("bad key");
+    expect(queryClient.getQueryState(meKey)?.isInvalidated).toBe(true);
+    stop();
+  });
+
+  test("a 403 on the guessed drive falls back; a 403 on the swarm drive fails the probe", async () => {
+    const access = (files: Map<string, Set<string>>) => ({
+      client: fakeClient(files, []),
+      endpoint: "https://fs",
+      userId: "u-1",
+    });
+    // swarm/default answers 403 (an org-scoped key): the swarm drive holds the file.
+    const swarmDrive = new Map([["org-1/drive-1", new Set(["/a.md"])]]);
+    expect(
+      await new QueryClient().fetchQuery(
+        misroutedLinkQuery(access(swarmDrive), requested, candidates),
+      ),
+    ).toEqual({ to: "/file/~/org-1/drive-1/a.md" });
+    // The swarm drive itself answers 403: no access is not "File not found".
+    await expect(
+      new QueryClient().fetchQuery(misroutedLinkQuery(access(new Map()), requested, candidates)),
+    ).rejects.toThrow("limited to one org");
+  });
+
+  test("a miss on a readable second drive keeps that drive's own not-found view", async () => {
+    const route = { orgId: "org-2", driveId: "drive-2", splat: "docs/missing.md" };
+    const target = parseCombSplat(route);
+    const files = new Map([
+      ["org-1/drive-1", new Set<string>()],
+      ["org-2/drive-2", new Set(["/docs/other.md"])],
+    ]);
+    const probe = (client: AgentFsClient) =>
+      new QueryClient().fetchQuery(
+        misroutedLinkQuery(
+          { client, endpoint: "https://fs", userId: "u-1" },
+          target,
+          misroutedFileCandidates(route, { orgId: "org-1", driveId: "drive-1" }),
+        ),
+      );
+    const data = await probe(fakeClient(files, []));
+    expect(misroutedLinkDecision(true, { isFetchedAfterMount: true, isSuccess: true, data })).toBe(
+      "stay",
+    );
+    // So the route opens the link itself: its file view names this path and
+    // links to its folder on drive-2, not the swarm drive.
+    expect(target.path).toBe("/docs/missing.md");
+    expect(combPath({ ...target, path: parentFolder(target.path) })).toBe(
+      "/file/~/org-2/drive-2/docs/",
+    );
+    // A drive the key has no role on answers 404 like a missing file: not found.
+    files.delete("org-2/drive-2");
+    const noRole = {
+      callOp: async (...args: Parameters<AgentFsClient["callOp"]>) => {
+        if (args[0] === "org-2") throw new AgentFsError(404, "NOT_FOUND", "Drive not found");
+        return fakeClient(files, []).callOp(...args);
+      },
+    } as unknown as AgentFsClient;
+    expect(await probe(noRole)).toBe("missing");
   });
 
   test("no probe without a key or candidates", () => {

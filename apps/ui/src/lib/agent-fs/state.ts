@@ -79,15 +79,17 @@ export function misroutedFileCandidates(
   // Neither: the link most likely left both ids out, so they are the first folders.
   // No splat: `/file/~/shared/a.md` names a file, not the folder `/shared/a.md/`.
   const full = onDrive(`${route.orgId}/${route.driveId}${route.splat ? `/${route.splat}` : ""}`);
-  const candidates = orgKnown || driveKnown ? [stripped] : [full, stripped];
+  // A known alias may still be a real folder (`/shared/default/a.md`), so the full path follows.
+  const candidates = orgKnown || driveKnown ? [stripped, full] : [full, stripped];
   // The drive root always exists, so it never stands in for a lost file.
   return candidates.filter((c) => c.path !== "/");
 }
 
 /**
  * What a link outside the swarm drive does: `stay` when the viewer's key reads
- * `requested` (a valid link to another drive), `{ to }` the route of the first
- * candidate that exists, `missing` when every read answered that nothing is there.
+ * `requested` (a valid link to another drive) or its drive (that drive shows
+ * its own "File not found"), `{ to }` the route of the first candidate that
+ * exists, `missing` when nothing is there and the requested drive is not readable.
  */
 export type MisroutedLink = "stay" | "missing" | { to: string };
 
@@ -96,26 +98,32 @@ export async function resolveMisroutedFile(
   candidates: DrivePath[],
   exists: (target: DrivePath) => Promise<boolean>,
 ): Promise<MisroutedLink> {
-  if (await exists(requested)) return "stay";
+  // A guessed drive the key may not read (403): a miss there, so the swarm drive is tried.
+  const onRequested = (target: DrivePath) => exists(target).catch(deniedIsMissing);
+  if (await onRequested(requested)) return "stay";
   for (const candidate of candidates) {
     if (await exists(candidate)) return { to: combPath(candidate) };
   }
-  return "missing";
+  return (await onRequested({ ...requested, path: "/" })) ? "stay" : "missing";
 }
 
-const CONCLUSIVE_MISS = new Set([401, 403, 404]);
+function deniedIsMissing(error: unknown): false {
+  if (error instanceof AgentFsError && error.status === 403) return false;
+  throw error;
+}
 
 /**
  * A file, or a folder with entries, at `target`, read with the viewer's key.
- * The root of a drive the key reads always exists. Only a conclusive answer
- * (401/403 no access, 404 no such file) is missing; anything else (a 429, a
- * 5xx, the network) throws, so an inconclusive read never sends the link to
- * another drive.
+ * The root of a drive the key reads always exists. Only a 404 (no such file,
+ * or a drive the key has no role on) is missing. Anything else throws: a 401
+ * (revoked key) so the identity is checked again, a 403 so the caller decides,
+ * and a 429, 5xx or network error so an inconclusive read never sends the
+ * link to another drive.
  */
 export async function driveHas(client: AgentFsClient, target: DrivePath): Promise<boolean> {
   const { orgId, driveId, path } = target;
   const missing = (error: unknown): false => {
-    if (error instanceof AgentFsError && CONCLUSIVE_MISS.has(error.status)) return false;
+    if (error instanceof AgentFsError && error.status === 404) return false;
     throw error;
   };
   if (!path.endsWith("/")) {
