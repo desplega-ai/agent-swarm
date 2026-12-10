@@ -12,42 +12,36 @@
 Your company's AI team, running on your infrastructure. One lead agent routes requests from Slack, GitHub, Linear, email, or the API to specialized workers in isolated containers, with one shared memory, durable workflows, and human approvals.
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph IN["Work comes in"]
-        direction TB
-        S["Slack / Chat SDK"]
-        G["GitHub / GitLab"]
-        T["Linear / Jira"]
-        E["Email / API / MCP"]
+        direction LR
+        S["Slack &amp; Chat"] ~~~ G["GitHub, GitLab<br/>Linear &amp; Jira"] ~~~ E["Email, API<br/>&amp; MCP"] ~~~ T["Schedules &amp;<br/>Webhooks"]
     end
 
-    LEAD(["Lead Agent<br/>plans &amp; delegates"])
-
-    subgraph WORKERS["Workers in Docker"]
-        direction TB
-        W1["Coder"]
-        W2["Reviewer"]
-        W3["Any role"]
+    subgraph ORCH["Orchestrate"]
+        direction LR
+        LEAD["Lead Agent<br/>plans &amp; delegates"] ~~~ WF["Workflows &amp; Scripts<br/>DAGs &amp; sandboxed code"] ~~~ GATE["Approval Gates<br/>RBAC &amp; human review"]
     end
 
-    subgraph BRAIN["Shared context"]
-        direction TB
-        MEM["Memory &amp; Skills"]
-        ID["Identity (SOUL, CLAUDE.md)"]
-        FILES["Comb Files, Sheets &amp; Boards"]
+    subgraph EXEC["Execute &amp; learn"]
+        direction LR
+        subgraph WORKERS["Workers in Docker"]
+            direction TB
+            W1["Specialized Workers<br/>13+ harnesses"] ~~~ EXT["Extensions &amp; Tool Hooks"]
+        end
+        subgraph OS["Shared OS"]
+            direction TB
+            MEM["Memory, Identity &amp; Skills"] ~~~ COMB["Comb: Files, Sheets &amp; Boards"]
+        end
+        WORKERS <-->|reads &amp; compounds| OS
     end
 
     subgraph OUT["Work ships"]
-        direction TB
-        PR["Pull Requests"]
-        APP["Apps &amp; Reports"]
-        REPLY["Replies &amp; Approvals"]
+        direction LR
+        PR["Pull Requests"] ~~~ ART["Artifacts, Pages &amp; Apps"] ~~~ REPLY["Replies &amp; Reports"]
     end
 
-    IN --> LEAD --> WORKERS
-    WORKERS -->|reads context| BRAIN
-    WORKERS -->|compounds learnings| BRAIN
-    WORKERS --> OUT
+    IN --> ORCH --> EXEC --> OUT
 ```
 
 ## What you get
