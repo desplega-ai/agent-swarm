@@ -1,7 +1,9 @@
 import { Download, ExternalLink, ImageOff } from "lucide-react";
 import { type ComponentProps, useState } from "react";
+import { toast } from "sonner";
 import { type Components, defaultRehypePlugins } from "streamdown";
 import { useAgentFsMediaUrl } from "@/api/hooks/use-agent-fs";
+import { downloadDriveFile } from "@/components/comb/file-actions";
 import { useSwarmLinkOrigins } from "@/components/shared/markdown-link-chip";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { MiddleTruncation } from "@/components/ui/middle-truncation";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
+import type { AgentFsClient } from "@/lib/agent-fs/client";
 import type { DrivePath } from "@/lib/comb/paths";
 import { linkPreviewTarget } from "@/lib/link-preview";
 import { type MarkdownMediaKind, markdownMediaKind, rehypeMediaLinks } from "@/lib/markdown-images";
@@ -29,11 +32,38 @@ interface MediaProps {
 
 function urlFileName(href: string): string | null {
   try {
-    const name = new URL(href, "http://localhost").pathname.split("/").filter(Boolean).at(-1);
+    const parsed = new URL(href, "http://localhost");
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    const name = parsed.pathname.split("/").filter(Boolean).at(-1);
     return name ? decodeURIComponent(name) : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether `<a href={url} download>` will save the file instead of navigating or
+ * opening a tab. Browsers honor `download` on same-origin http(s) URLs,
+ * same-origin `blob:` URLs, and `data:` URLs, and ignore it cross-origin.
+ */
+function canDirectDownload(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (typeof window === "undefined") return /^data:/i.test(trimmed);
+  const pageOrigin = window.location.origin;
+  const hasRealOrigin = Boolean(pageOrigin && pageOrigin !== "null");
+  let parsed: URL;
+  try {
+    parsed = hasRealOrigin ? new URL(trimmed, window.location.href) : new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol === "data:") return true;
+  if (parsed.protocol === "blob:") return parsed.origin === pageOrigin;
+  if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+    return hasRealOrigin && parsed.origin === pageOrigin;
+  }
+  return false;
 }
 
 /**
@@ -55,14 +85,28 @@ export function MarkdownImage({ src, alt }: ComponentProps<"img"> & { node?: unk
   if (target?.kind === "file") {
     // Without a connected drive the bytes cannot load: keep the plain link.
     if (agentFs?.state !== "ready") return <MediaLink href={href} alt={label} />;
-    return <DriveMedia file={target.file} kind={kind} href={href} alt={label} />;
+    return (
+      <DriveMedia file={target.file} client={agentFs.client} kind={kind} href={href} alt={label} />
+    );
   }
   return <MediaView url={href} kind={kind} href={href} alt={label} />;
 }
 
-function DriveMedia({ file, ...props }: MediaProps & { file: DrivePath }) {
+function DriveMedia({
+  file,
+  client,
+  ...props
+}: MediaProps & { file: DrivePath; client: AgentFsClient | null }) {
   const media = useAgentFsMediaUrl(file, props.kind);
-  if (media.url) return <MediaView url={media.url} {...props} />;
+  if (media.url) {
+    return (
+      <MediaView
+        url={media.url}
+        onDownload={client ? () => downloadDriveFile(client, file) : undefined}
+        {...props}
+      />
+    );
+  }
   if (media.error || media.tooLarge) return <MediaLink href={props.href} alt={props.alt} />;
   return (
     <span
@@ -80,10 +124,17 @@ function MediaLink({ href, alt }: { href: string; alt: string }) {
   );
 }
 
-function MediaView({ url, kind, href, alt }: MediaProps & { url: string }) {
+function MediaView({
+  url,
+  kind,
+  href,
+  alt,
+  onDownload,
+}: MediaProps & { url: string; onDownload?: () => Promise<void> }) {
   // Keyed by URL, so a new src gets a fresh load attempt and resets open state.
   const [failedSrc, setFailedSrc] = useState<string>();
   const [openUrl, setOpenUrl] = useState<string | null>(null);
+  const [downloadingUrl, setDownloadingUrl] = useState<string | null>(null);
 
   if (failedSrc === url) {
     return (
@@ -133,6 +184,20 @@ function MediaView({ url, kind, href, alt }: MediaProps & { url: string }) {
   const title = alt.trim() || fileName || "Image";
   const downloadName = fileName && /\.[a-z0-9]+$/i.test(fileName) ? fileName : title;
   const previewOpen = openUrl === url;
+  const directDownload = canDirectDownload(url);
+  const downloading = downloadingUrl === url;
+
+  const handleDownload = async () => {
+    if (!onDownload || downloading) return;
+    setDownloadingUrl(url);
+    try {
+      await onDownload();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Download failed");
+    } finally {
+      setDownloadingUrl((current) => (current === url ? null : current));
+    }
+  };
 
   return (
     <Dialog open={previewOpen} onOpenChange={(open) => setOpenUrl(open ? url : null)}>
@@ -171,12 +236,25 @@ function MediaView({ url, kind, href, alt }: MediaProps & { url: string }) {
           />
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-          <Button asChild size="sm" variant="outline">
-            <a href={url} download={downloadName} target="_blank" rel="noopener noreferrer">
+          {directDownload ? (
+            <Button asChild size="sm" variant="outline">
+              <a href={url} download={downloadName}>
+                <Download className="size-3.5" />
+                Download
+              </a>
+            </Button>
+          ) : onDownload ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void handleDownload()}
+              disabled={downloading}
+            >
               <Download className="size-3.5" />
               Download
-            </a>
-          </Button>
+            </Button>
+          ) : null}
           <Button asChild size="sm" variant="outline">
             <a href={href} target="_blank" rel="noopener noreferrer">
               <ExternalLink className="size-3.5" />
