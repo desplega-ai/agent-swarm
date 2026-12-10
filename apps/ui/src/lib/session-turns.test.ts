@@ -3,6 +3,8 @@ import type { AgentTask } from "../api/types";
 import {
   approvalsByPart,
   buildTurns,
+  deferralText,
+  eventWaitOf,
   foldWaits,
   hasHandoffs,
   liveDeferralLabel,
@@ -711,5 +713,63 @@ describe("deferral lifecycle: live wait, resumed, and multiple waits", () => {
         { task: root, resumedAt: "2026-12-09T15:05:00.000Z" },
       ]);
     }
+  });
+});
+
+describe("external-event waits", () => {
+  const wait = (output: string, fields: Partial<AgentTask> = {}) =>
+    task({ id: "e1", createdAt: at(5), deferredAt: at(5), output, ...fields });
+
+  const ci = "Waiting on CI on widget PR #7 — or today at 17:14 at the latest";
+
+  test("a PR wait links the wait's own repo, never the task's", () => {
+    const fork = wait(ci, {
+      vcsRepo: "fork/widget",
+      deferredWait: {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.checks_done",
+        repo: "upstream/widget",
+        number: 7,
+      },
+    });
+    expect(eventWaitOf(fork)).toEqual({ kind: "checks", number: 7, repo: "upstream/widget" });
+    const merge = wait("Waiting on widget PR #7 to merge — or today at 17:14 at the latest", {
+      deferredWait: {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.merged",
+        repo: "upstream/widget",
+        number: 7,
+      },
+    });
+    expect(eventWaitOf(merge)?.kind).toBe("merged");
+    // Another provider's event has no PR to show.
+    expect(
+      eventWaitOf(wait(ci, { deferredWait: { kind: "event", source: "linear", event: "x" } })),
+    ).toBeNull();
+  });
+
+  test("a task wait whose title reads like a CI label stays a task wait", () => {
+    expect(eventWaitOf(wait(ci, { deferredWait: { kind: "tasks" } }))).toBeNull();
+    // Deferred before the field existed: today's label alone is plain text.
+    expect(eventWaitOf(wait(ci, { vcsRepo: "upstream/widget" }))).toBeNull();
+  });
+
+  test("old raw labels read as today's and keep their owner", () => {
+    const raw = wait(
+      "Waiting on vcs.pr.checks_done on github (repo=desplega-ai/agent-swarm, number=4100) — or today at 18:13 at the latest",
+    );
+    expect(deferralText(raw.output).who).toBe("CI on agent-swarm PR #4100");
+    expect(eventWaitOf(raw)).toEqual({
+      kind: "checks",
+      number: 4100,
+      repo: "desplega-ai/agent-swarm",
+    });
+  });
+
+  test("task and time-only waits are not event waits", () => {
+    expect(eventWaitOf(wait("Waiting on Fast Coder — or today at 17:09 at the latest"))).toBeNull();
+    expect(eventWaitOf(wait("Checking back today at 17:14"))).toBeNull();
   });
 });

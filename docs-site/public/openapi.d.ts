@@ -10714,6 +10714,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description agent-fs is configured but not provisioned yet */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
             };
         };
         delete?: never;
@@ -34904,6 +34913,17 @@ export interface components {
             deferredAt?: string;
             /** Format: date-time */
             deferredUntil?: string;
+            deferredWait?: {
+                /** @enum {string} */
+                kind: "event";
+                source: string;
+                event: string;
+                repo?: string;
+                number?: number;
+            } | {
+                /** @enum {string} */
+                kind: "tasks";
+            };
             compactionCount?: number;
             peakContextPercent?: number;
             peakContextTokens?: number;
