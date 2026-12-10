@@ -868,6 +868,37 @@ declare module "swarm-extension" {
     /** The text, or a placeholder naming the type for a non-text message. */
     text: string;
   }
+  /**
+   * A Jira issue was assigned, commented on, or moved to a new status. One Jira update that both
+   * reassigns and transitions an issue sends two events with the same `deliveryId`.
+   */
+  export interface JiraIssueEvent {
+    action: "assigned" | "commented" | "transitioned";
+    /** The issue key, such as `PROJ-123`. */
+    issueKey: string;
+    issueId?: string;
+    /** The project key. */
+    project?: string;
+    title?: string;
+    labels: string[];
+    /** The status after the event. */
+    status?: string;
+    /** Transitioned only: the status before. */
+    previousStatus?: string;
+    /** The assignee after the event: the display name, or the account id when the name is absent. */
+    assignee?: string;
+    assigneeAccountId?: string;
+    /** Assigned only: the assignee before. */
+    previousAssignee?: string;
+    /** Commented only: the comment as plain text. */
+    comment?: string;
+    commentId?: string;
+    /** The user behind the event, the comment author on a comment: display name, else account id. */
+    author?: string;
+    authorAccountId?: string;
+    /** The same on every retry of one Atlassian delivery: key on it with `action` to deduplicate. */
+    deliveryId: string;
+  }
   export type VcsProvider = "github" | "gitlab" | "azure-devops" | "bitbucket";
   /**
    * The provider object the event is about, as the provider names it. GitLab
@@ -1056,6 +1087,11 @@ declare module "swarm-extension" {
     };
     "post.vcs.event": {
       event: VcsEvent;
+      modify: never;
+      result: void;
+    };
+    "post.jira.issue": {
+      event: JiraIssueEvent;
       modify: never;
       result: void;
     };

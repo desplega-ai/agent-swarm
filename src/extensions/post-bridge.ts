@@ -5,6 +5,7 @@ import { workflowEventBus } from "../workflows/event-bus";
 import type {
   ApprovalResolvedEvent,
   ChatMessageEvent,
+  JiraIssueEvent,
   KapsoMessageEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
@@ -353,6 +354,46 @@ function chatMessageBridge(eventName: string, direction: ChatMessageEvent["direc
 const onChatMessageReceived = chatMessageBridge("chat.message.received", "inbound");
 const onChatMessageSent = chatMessageBridge("chat.message.sent", "outbound");
 
+const JIRA_ACTIONS: ReadonlySet<unknown> = new Set<JiraIssueEvent["action"]>([
+  "assigned",
+  "commented",
+  "transitioned",
+]);
+
+// Payload fields from jiraWorkflowEvents (src/jira/workflow-events.ts). Jira is an issue tracker,
+// not a code host: its string issue key and status change have no place in post.vcs.event.
+const onJiraIssue = observed("jira.issue", async (data) => {
+  const source = (data ?? {}) as Record<string, unknown>;
+  const issueKey = text(source.issue_key);
+  const deliveryId = text(source.delivery_id);
+  if (!issueKey || !deliveryId || !JIRA_ACTIONS.has(source.action)) return;
+  const labels = source.labels;
+  await dispatchPost(
+    "post.jira.issue",
+    compact<JiraIssueEvent>({
+      action: source.action as JiraIssueEvent["action"],
+      issueKey,
+      issueId: text(source.issue_id),
+      project: text(source.project),
+      title: text(source.title),
+      labels: Array.isArray(labels)
+        ? labels.filter((label): label is string => typeof label === "string")
+        : [],
+      status: text(source.status),
+      previousStatus: text(source.previous_status),
+      // An assignment names the new assignee from the changelog; the issue fields may lag it.
+      assignee: text(source.assigned_to) ?? text(source.assignee),
+      assigneeAccountId: text(source.assigned_to_account_id) ?? text(source.assignee_account_id),
+      previousAssignee: text(source.previous_assignee),
+      comment: text(source.comment),
+      commentId: text(source.comment_id),
+      author: text(source.user_login),
+      authorAccountId: text(source.user_account_id),
+      deliveryId,
+    }),
+  );
+});
+
 // The code-host events are named `<provider>.<kind>.<action>` and the last
 // segment is open-ended (`github.pull_request.<action>`, `gitlab.pipeline.<status>`),
 // so one prefix subscription per provider covers them all.
@@ -446,6 +487,10 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["kapso.message.received", onKapsoMessage],
   ["chat.message.received", onChatMessageReceived],
   ["chat.message.sent", onChatMessageSent],
+  // Only the three names jiraWorkflowEvents emits; jira.issue.followup is a task template.
+  ["jira.issue.assigned", onJiraIssue],
+  ["jira.issue.commented", onJiraIssue],
+  ["jira.issue.transitioned", onJiraIssue],
 ];
 const BRIDGED_EVENT_NAMES: ReadonlySet<string> = new Set(BRIDGED_EVENTS.map(([name]) => name));
 
