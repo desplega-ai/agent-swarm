@@ -76,6 +76,13 @@ export const telegramApprovalButtons: Scenario = {
     });
     expectStatus(created, [200, 201], "create the linked approver");
     const approverUserId = asString(asRecord(asRecord(created.json).user).id, "approver id");
+    // Only the first user a fresh API sees is made admin. In a shard another scenario got there first,
+    // the click was refused ("not allowed to answer approval requests") and the run stayed waiting.
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${approverUserId}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "make the approver an admin",
+    );
 
     let configId: string | undefined;
     try {
