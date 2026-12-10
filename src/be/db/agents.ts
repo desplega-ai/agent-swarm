@@ -229,6 +229,27 @@ export async function getAgentNamesByIds(ids: readonly string[]): Promise<Map<st
   return new Map(rows.map((row) => [row.id, row.name]));
 }
 
+/**
+ * Whether an agent exists and is a lead, without its profile markdown: the
+ * per-request auth checks read only this, and the full row is ~32 KB.
+ */
+export async function getAgentHeader(
+  id: string,
+): Promise<Pick<Agent, "id" | "name" | "isLead" | "status" | "role"> | null> {
+  return memoizedRead("agent", `header:${id}`, async () => {
+    const row = await agentsRepo().findAgentHeaderById(id);
+    return row
+      ? {
+          id: row.id,
+          name: row.name,
+          isLead: row.isLead === 1,
+          status: row.status,
+          role: row.role ?? undefined,
+        }
+      : null;
+  });
+}
+
 export async function getAgentById(id: string): Promise<Agent | null> {
   return memoizedRead("agent", id, async () => {
     const row = await agentsRepo().findAgentById(id);

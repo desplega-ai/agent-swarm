@@ -32,6 +32,7 @@ import {
   type SessionLogRow,
   type SessionShareRow,
   type SessionSummaryDriftRow,
+  type SessionTokenLookupRow,
   SqlQuery,
   sql,
   sqlList,
@@ -69,8 +70,8 @@ const CREDENTIAL_SUFFIX = sql`CASE WHEN ${LEGACY_CREDENTIAL} THEN t."credentialK
  */
 const HUMAN_FREE = sql`(COALESCE(t."isHumanFree", false))`;
 const COST_FROM = sql`FROM session_costs sc LEFT JOIN agent_tasks t ON t.id = sc."taskId"`;
-/** SQLite's `DATE(createdAt)` of the stored ISO text: the UTC day. */
-const UTC_DAY = (column: SqlQuery) => sql`to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+/** SQLite's `DATE(createdAt)` of the stored ISO text: the UTC day, as a date to group by. */
+const UTC_DAY = sql`(sc."createdAt" AT TIME ZONE 'UTC')::date`;
 
 /**
  * The UTC day `YYYY-MM-DD` as the range [start, next start). A range on
@@ -125,6 +126,18 @@ type DriftRowParts = {
 const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_tasks.", "r.")], []);
 
 export class PostgresSessionsRepository extends BaseSessionsRepository {
+  /**
+   * Unrevoked tokens first, from the small partial index of migration 431 (most
+   * rows are revoked); a revoked or unknown hash falls back to the full lookup.
+   */
+  override async findSessionTokenByHash(tokenHash: string): Promise<SessionTokenLookupRow | null> {
+    const active = await this.db.get<SessionTokenLookupRow>(sql`
+      SELECT s.id, s."agentId", s."taskId", s."runtimeId", s."controllerId", s."expiresAt", s."revokedAt",
+      s."sourceStepId", s."sourceScriptRunId", s."objectChain", s.depth, c.placement FROM session_tokens s LEFT JOIN runtime_controllers c ON c.id = s."controllerId"
+      WHERE s."tokenHash" = ${tokenHash} AND s."revokedAt" IS NULL`);
+    return active ?? super.findSessionTokenByHash(tokenHash);
+  }
+
   protected slimRootColumns(): SqlQuery {
     return SLIM_ROOT_COLUMNS;
   }
@@ -235,22 +248,33 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
       ${COST_FROM}${costWhere(filter)}`);
   }
 
-  costSummaryDaily(filter: SessionCostSummaryFilter): Promise<SessionCostDailySummaryRow[]> {
+  async costSummaryDaily(filter: SessionCostSummaryFilter): Promise<SessionCostDailySummaryRow[]> {
+    // A window with no legacy row (see LEGACY_CREDENTIAL) and no user filter
+    // reads no task column: skip the join. The date type groups into a hash of
+    // one bucket per day, where the text of to_char hid the day count.
+    const legacy = await this.db.get<{ at: string }>(
+      sql`SELECT applied_at AS at FROM _migrations WHERE version = 307`,
+    );
+    const joinTasks =
+      filter.user !== undefined ||
+      (legacy !== null &&
+        (!filter.startDate || Date.parse(filter.startDate) < Date.parse(legacy.at)));
+    const credentialType = joinTasks ? CREDENTIAL_TYPE : sql`sc."credentialKeyType"`;
     return this.db.query<SessionCostDailySummaryRow>(sql`
       SELECT
-        ${UTC_DAY(sql`sc."createdAt"`)} AS date,
+        to_char(${UTC_DAY}, 'YYYY-MM-DD') AS date,
         COALESCE(SUM(sc."totalCostUsd"), 0) AS "costUsd",
         COALESCE(SUM(sc."inputTokens"), 0) AS "inputTokens",
         COALESCE(SUM(sc."outputTokens"), 0) AS "outputTokens",
         COUNT(*) AS sessions,
-        COALESCE(SUM(CASE WHEN ${subscription(filter)} THEN sc."totalCostUsd" ELSE 0 END), 0)
-          AS "subscriptionCostUsd",
-        COALESCE(SUM(CASE WHEN ${CREDENTIAL_TYPE} IS NULL
+        COALESCE(SUM(CASE WHEN ${credentialType} IN (${sqlList(filter.subscriptionKeyTypes)})
+          THEN sc."totalCostUsd" ELSE 0 END), 0) AS "subscriptionCostUsd",
+        COALESCE(SUM(CASE WHEN ${credentialType} IS NULL
           THEN sc."totalCostUsd" ELSE 0 END), 0) AS "credentialUnattributedCostUsd",
-        COUNT(CASE WHEN ${CREDENTIAL_TYPE} IS NULL THEN 1 END) AS "credentialUnattributedSessions"
-      ${COST_FROM}${costWhere(filter)}
-      GROUP BY 1
-      ORDER BY date ASC`);
+        COUNT(CASE WHEN ${credentialType} IS NULL THEN 1 END) AS "credentialUnattributedSessions"
+      ${joinTasks ? COST_FROM : sql`FROM session_costs sc`}${costWhere(filter)}
+      GROUP BY ${UTC_DAY}
+      ORDER BY ${UTC_DAY} ASC`);
   }
 
   costSummaryByAgent(filter: SessionCostSummaryFilter): Promise<SessionCostAgentSummaryRow[]> {
