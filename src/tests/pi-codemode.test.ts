@@ -168,6 +168,8 @@ describe("bounded codemode", () => {
       getSettings: () => ({}),
       getAllTools: () => [],
       appendEntry: () => {},
+      // pi 1.9 codemode adds its prompt section from a before_agent_start hook.
+      on: () => {},
     } as unknown as ExtensionAPI;
     createBoundedCodemodeExtension(limits, options)(pi);
     if (!registered) throw new Error("codemode tool was not registered");

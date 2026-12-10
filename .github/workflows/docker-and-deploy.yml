@@ -883,17 +883,31 @@ jobs:
             # curl exits non-zero on transport failures (DNS, refused, timeout). Capture
             # that instead of letting `set -e` abort the step, so the best-effort target
             # can never take the job down.
-            curl_rc=0
-            http_status="$(
-              curl --silent --show-error --location \
-                --max-time 60 \
-                --output "$response_file" \
-                --write-out "%{http_code}" \
-                --header "content-type: application/json" \
-                --header "x-signature: sha256=${signature}" \
-                --data-binary @payload.json \
-                "${base_url%/}/image-releases"
-            )" || curl_rc=$?
+            # Transport errors and HTTP 5xx/429 are retried (the intake sits behind a
+            # hosted backend that has short outages); other 4xx fail at once. The same
+            # payload.json bytes are re-sent, so the signature stays valid.
+            local attempt max_attempts=4 delay=10
+            for attempt in $(seq 1 "$max_attempts"); do
+              curl_rc=0
+              http_status="$(
+                curl --silent --show-error --location \
+                  --max-time 60 \
+                  --output "$response_file" \
+                  --write-out "%{http_code}" \
+                  --header "content-type: application/json" \
+                  --header "x-signature: sha256=${signature}" \
+                  --data-binary @payload.json \
+                  "${base_url%/}/image-releases"
+              )" || curl_rc=$?
+              if [ "$curl_rc" -eq 0 ] && ! [[ "$http_status" =~ ^(5[0-9][0-9]|429)$ ]]; then
+                break
+              fi
+              if [ "$attempt" -lt "$max_attempts" ]; then
+                echo "::warning::${label}: image-release attempt ${attempt}/${max_attempts} failed (curl rc=${curl_rc}, HTTP ${http_status:-none}); retrying in ${delay}s"
+                sleep "$delay"
+                delay=$((delay * 3))
+              fi
+            done
 
             echo "${label} image-release response (curl rc=${curl_rc}, HTTP ${http_status:-none}):"
             if [ -f "$response_file" ]; then

@@ -1,6 +1,5 @@
 import {
   getRetryableSteps,
-  getRunWorkflow,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
   updateWorkflowRun,
@@ -27,6 +26,7 @@ import type { ExecutorRegistry } from "./executors/registry";
 import { FOREACH_ITEMS_WAIT_FOR, parkAndDriveForeach, runForeachDrive } from "./foreach-driver";
 import { resolveForeachParent } from "./foreach-join";
 import { runWithNodeDeadline } from "./node-timeout";
+import { getRenderedRunWorkflow } from "./run-definition";
 import { recordSettledScriptStep, type ScriptStepAttempt } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
 import { hasOwedSuccessors } from "./successor-routing";
@@ -57,7 +57,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           const run = await getWorkflowRun(step.runId);
           if (!run) continue;
 
-          const workflow = await getRunWorkflow(run);
+          const workflow = await getRenderedRunWorkflow(run);
           if (!workflow) continue;
 
           // A foreach child goes back to its fan-out's queue: the driver

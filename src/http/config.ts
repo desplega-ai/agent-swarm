@@ -29,7 +29,7 @@ import {
   validateConfigEntry,
 } from "../be/swarm-config-guard";
 import { isScriptRunToken } from "../be/users";
-import { can, isRbacEnabled, type PermissionVerb } from "../rbac";
+import { can, decide, isRbacEnabled, type PermissionVerb, type RbacCheck } from "../rbac";
 import { isSlackIconConfigKey } from "../slack/reaction-shortcode";
 import { type SwarmConfig, SwarmConfigSchema } from "../types";
 import { authUserId, getRequestAuth, type HttpRequestAuth } from "../utils/request-auth-context";
@@ -80,24 +80,22 @@ export async function requestSecretReadScope(
   if (!principal || principal.kind === "operator") return "all";
   if (principal.kind === "guest") return "none";
   if (principal.kind === "agent") {
-    if (
-      can({
-        principal,
-        verb: "config.read.secrets",
-        resource: { kind: "none" },
-        source: "http",
-      }).allow
-    )
-      return "all";
+    const check: RbacCheck = {
+      principal,
+      verb: "config.read.secrets",
+      resource: { kind: "none" },
+      source: "http",
+    };
     const auth = getRequestAuth(req);
     // Runtime and agent tokens stand in for a worker and read their own agent's
     // scope. Task tokens are ACP harness credentials and read no secrets.
-    if (
-      (auth?.kind === "agent" && auth.tokenKind === "task") ||
-      resolvedScope?.agentId !== principal.agentId
-    )
-      return "none";
-    return "self";
+    const ownScope =
+      !(auth?.kind === "agent" && auth.tokenKind === "task") &&
+      resolvedScope?.agentId === principal.agentId;
+    // A worker's own-scope read is never refused, so its non-lead deny is not
+    // audited: every pooled runtime's config reload would log one.
+    if (ownScope && !decide(check).allow) return "self";
+    return can(check).allow ? "all" : "none";
   }
   if (!isRbacEnabled()) return "all";
 

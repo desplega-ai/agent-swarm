@@ -518,7 +518,7 @@ export {
   TASK_LINEAGE_LIMITS,
   type TaskFilters,
 } from "./db/tasks/read";
-
+export { createTrackerContextFollowUpTask } from "./db/tasks/tracker-follow-up";
 export {
   assignUnassignedTaskPending,
   backfillSupersedeTaskResumeTaskId,

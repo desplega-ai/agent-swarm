@@ -18,6 +18,7 @@ import type {
   AgentTaskStatus,
   AgentTaskSummary,
   AgentTaskTimelineItem,
+  DeferredWait,
   FallbackHop,
   FollowUpConfig,
   ProviderName,
@@ -200,6 +201,22 @@ function parseFallbackHops(value: string | null | undefined): FallbackHop[] | un
 }
 
 /** The stored participants; a value that does not parse reads as unset. */
+/** Stored JSON to `DeferredWait`; a migration backfill may hold a null repo or number. */
+function parseDeferredWait(value: string | null | undefined): DeferredWait | undefined {
+  if (!value) return undefined;
+  const wait = JSON.parse(value) as Record<string, unknown>;
+  if (wait.kind === "tasks") return { kind: "tasks" };
+  if (wait.kind !== "event" || typeof wait.source !== "string" || typeof wait.event !== "string")
+    return undefined;
+  return {
+    kind: "event",
+    source: wait.source,
+    event: wait.event,
+    ...(typeof wait.repo === "string" ? { repo: wait.repo } : {}),
+    ...(Number.isInteger(wait.number) ? { number: wait.number as number } : {}),
+  };
+}
+
 function parseSlackParticipants(
   value: string | null | undefined,
 ): TaskSlackParticipants | undefined {
@@ -348,6 +365,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     wasPaused: !!row.was_paused,
     deferredAt: row.deferredAt ?? undefined,
     deferredUntil: row.deferredUntil ?? undefined,
+    deferredWait: parseDeferredWait(row.deferredWait),
     credentialKeySuffix: row.credentialKeySuffix ?? undefined,
     credentialKeyType: row.credentialKeyType ?? undefined,
     requestedByUserId: row.requestedByUserId ?? undefined,
@@ -1083,11 +1101,14 @@ export function isLinearTrackerContextKey(
  * Active means any non-terminal task. A completed task with persisted VCS PR/MR
  * metadata is also treated as existing work because the task can be complete
  * while the PR is still awaiting review/merge. Delegation excludes the tracker
- * root and all its descendants from both lookups.
+ * root and all its descendants from both lookups. `followUpOfTaskId` (a new
+ * task continuing that finished task) excludes its lineage from the linked-PR
+ * lookup only: any live task, a descendant of it included, still counts.
  */
 export async function findExistingLinearTrackerContextWork(
   contextKey: string | null | undefined,
   delegatingParentTaskId?: string,
+  followUpOfTaskId?: string,
 ): Promise<ExistingTrackerContextWork | null> {
   if (!isLinearTrackerContextKey(contextKey)) return null;
   const parent = delegatingParentTaskId ?? null;
@@ -1097,7 +1118,11 @@ export async function findExistingLinearTrackerContextWork(
     return { task: toTask(activeRow), reason: "active_task" };
   }
 
-  const linkedPrRow = await tasksRepo().findTrackerContextTask(contextKey, parent, "linkedPr");
+  const linkedPrRow = await tasksRepo().findTrackerContextTask(
+    contextKey,
+    delegatingParentTaskId ?? followUpOfTaskId ?? null,
+    "linkedPr",
+  );
   if (linkedPrRow) {
     return { task: toTask(linkedPrRow), reason: "linked_open_pr" };
   }

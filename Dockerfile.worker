@@ -81,7 +81,7 @@ RUN bun build ./src/cli.tsx ./src/providers/pi-binary-root/src/extensions/codemo
 FROM ubuntu:24.04 AS worker-base
 
 # Bump on each Node security release.
-ARG NODE_VERSION=22.23.5-1nodesource1
+ARG NODE_VERSION=22.24.0-1nodesource1
 # NodeSource apt signing key (NSolid <nsolid-gpg@nodesource.com>). The build fails
 # when the served key file holds any other primary key.
 ARG NODESOURCE_GPG_FPR=6F71F525282841EEDAF851B42F59B5F99B1BE0B4
@@ -126,7 +126,7 @@ RUN apt-get update && apt-get install -y curl ca-certificates gnupg \
     postgresql-client-18 \
     nodejs=${NODE_VERSION} \
     gh \
-    && test "$(node -v)" = "v22.23.5" \
+    && test "$(node -v)" = "v22.24.0" \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Bun once, system-wide at /usr/local/bin (shared by root and worker —
@@ -176,7 +176,7 @@ RUN if ! gh extension install github/gh-stack; then \
 # install.cjs copies its platform binary over the bin/claude.exe placeholder.
 # The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
 # root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
-ARG CLAUDE_CODE_VERSION=2.1.337
+ARG CLAUDE_CODE_VERSION=2.1.341
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -191,7 +191,7 @@ ENV PATH="/home/worker/.local/bin:$PATH"
 # Install pi-mono CLI (alternative harness, selected via HARNESS_PROVIDER=pi)
 # PI_PACKAGE_DIR tells pi-mono where to find its package.json at runtime
 # (needed because bun --compile makes process.execPath resolve to the binary location)
-ARG PI_CODING_AGENT_VERSION=1.8.0
+ARG PI_CODING_AGENT_VERSION=1.9.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
@@ -242,7 +242,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.5.0
+ARG OPENCODE_VERSION=2.5.1
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -722,9 +722,9 @@ USER root
 # auto-upgrade per process (FX_AUTO_UPGRADE=0). The tarball's files are owned
 # by uid 1001, hence --no-same-owner. Bump FX_VERSION, both pins and
 # FX_PINNED_VERSION in src/providers/fx-adapter.ts together.
-ARG FX_VERSION=0.0.19
-ARG FX_SHA512_AMD64=63a8997d98eb0952851adbdc4195740040b167c24ec10b61d8eaa837715b36d5812e78e139652e980ec5bbdcca8922bbdf2c8ae9eab178f0c9fbb910e3031998
-ARG FX_SHA512_ARM64=af950f1e42a6d49e1e4152057b3cc024b1fed4c670e15d5456897f2738f61b5bcde7af9a8ac6b24b45ba82109cafd50c148c64c747b6af286f70f1dd1a1462df
+ARG FX_VERSION=0.0.20
+ARG FX_SHA512_AMD64=c449b1a8efee21b3d96b283140e1654f3cfe0053e0acf5c4f78ec269fe98c601dbcfb9b026587bc22575621f2f37b316300b4ff187f132b345f90f6f4da7944d
+ARG FX_SHA512_ARM64=1afcd8b0efb5b3e1b050d6f369c4de02b3acd3ec89e17c86549cf78fdd317671aebac2e9162bc0901551a27b878ec31e09687397427b2c8241bf71e170b3f84a
 RUN case "$TARGETARCH" in \
       amd64) fx_arch=x86_64; fx_sha512="$FX_SHA512_AMD64" ;; \
       arm64) fx_arch=aarch64; fx_sha512="$FX_SHA512_ARM64" ;; \
@@ -741,10 +741,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.5.27
-ARG AGY_BUILD=6126849739325440
-ARG AGY_SHA512_AMD64=10e4b681c388e020d56f25e07c1838d5dee2a23a57b2cd36bc354c02a58d212b6cbc3b0b7e713c8acd697ac1e74317abbd60aeebb6351ae21c3a158c7ecef8be
-ARG AGY_SHA512_ARM64=a3fd0c0844122e9c49471dca97064a34767291243466465be87ade0a258c2f3f36b206b3d0b3c4d281464a8541f56f8675c179952bb258b75d018b95e4d2bf23
+ARG AGY_VERSION=1.5.28
+ARG AGY_BUILD=5974023193100288
+ARG AGY_SHA512_AMD64=011437903a2f6ecd91e7ad84730a8601429ae143efdbd3ffe1878147674bd5d083a692d6af5324dd85bb81806d7e78deacf0b97b2cb24e5a75711699597ebc11
+ARG AGY_SHA512_ARM64=1e38c0ebd06af60180a5966bbae154679b96dd1532cb90e2ca812ca4b8f0ade8cee7d2fc81a8038424beadd3f557bfdc9b7f69db9ba9fe62806b169326f98d16
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -849,9 +849,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.10.0
-ARG KIRO_CLI_SHA256_AMD64=ab6a9c4deeff63c4f1c6a22ae57adc14fdceb6de0b36d5f868c7a31279354116
-ARG KIRO_CLI_SHA256_ARM64=79881854417bf62a4641f0f30ac963beff3fe3b385a40105e81f15766c4fd9c9
+ARG KIRO_CLI_VERSION=3.10.1
+ARG KIRO_CLI_SHA256_AMD64=697d949ddb516efdcfe16113f5b6d02a706d8ebb1141d4274c7b5676b979fc9b
+ARG KIRO_CLI_SHA256_ARM64=f936caa683160a894a7761297583a472bb905afacfd64796e7689d403d08ffee
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -869,7 +869,7 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.123
+ARG COPILOT_CLI_VERSION=1.0.124
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
@@ -880,8 +880,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.7), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.7
+# scripts are not needed for ACP (verified on 0.29.8), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.8
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796788838-g1aacbc
-ARG AMP_SHA512_AMD64=58d62fbbd943b6e233de71ff7e1432067d8537ecea26d00be9987f09a1d0929f8ac5810f1aba2b8f2fd6933f90e1f735d8ff0f2a7d3e764810c3f28539758172
-ARG AMP_SHA512_ARM64=28e4501c0c7853881242b6f0e42de18c58a37a8011a3db7470405986edee7dfa393b15fe3cad6df321bf6728e23b5d3f9fe092ffdc4a80c1f3047576ca5f349a
+ARG AMP_VERSION=0.0.1796918443-g16645f
+ARG AMP_SHA512_AMD64=02bb516127c207798d9277e2c42d55273f5b83a5a16e37e3b170deeec67adfb49acdc182311f7c83e5742f2e5427d4b02f0822b403a0f18afb083bbde0dfc639
+ARG AMP_SHA512_ARM64=017f2999e63d3a131f11a98e412250e5a812661faa13fae3cda789d1ee4c9a1433d0293053bb2fb230ddc73184c81c7aa540238fdb17b1772c1a7d8d47fa55f8
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \

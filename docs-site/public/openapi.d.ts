@@ -7937,7 +7937,7 @@ export interface paths {
                                 };
                                 durationMins?: number;
                                 /** @enum {string} */
-                                source?: "claude" | "codex";
+                                source?: "claude" | "codex" | "antigravity";
                                 limitId?: string;
                                 label?: string;
                                 normalModelSlug?: string;
@@ -8305,7 +8305,7 @@ export interface paths {
                                         };
                                         durationMins?: number;
                                         /** @enum {string} */
-                                        source?: "claude" | "codex";
+                                        source?: "claude" | "codex" | "antigravity";
                                         limitId?: string;
                                         label?: string;
                                         normalModelSlug?: string;
@@ -10847,6 +10847,15 @@ export interface paths {
                 };
                 /** @description Upload exceeds 50 MiB */
                 413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description agent-fs is configured but not provisioned yet */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -19330,8 +19339,12 @@ export interface paths {
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
+                                    accessRoles?: string[];
+                                    accessInactive?: boolean;
                                 };
                                 threadParticipants?: {
+                                    /** @enum {string} */
+                                    source?: "slack" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -19343,7 +19356,14 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        roles?: string[];
+                                        inactive?: boolean;
+                                        /** @enum {string} */
+                                        access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    /** @enum {string} */
+                                    everyone?: "read" | "write";
+                                    commonAccess?: string;
                                     starterProfile?: {
                                         id?: string;
                                         name: string;
@@ -19357,6 +19377,8 @@ export interface paths {
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
+                                        accessRoles?: string[];
+                                        accessInactive?: boolean;
                                     };
                                 };
                                 credentialAllowlist?: {
@@ -21421,8 +21443,12 @@ export interface paths {
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
+                                    accessRoles?: string[];
+                                    accessInactive?: boolean;
                                 };
                                 threadParticipants?: {
+                                    /** @enum {string} */
+                                    source?: "slack" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21434,7 +21460,14 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        roles?: string[];
+                                        inactive?: boolean;
+                                        /** @enum {string} */
+                                        access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    /** @enum {string} */
+                                    everyone?: "read" | "write";
+                                    commonAccess?: string;
                                     starterProfile?: {
                                         id?: string;
                                         name: string;
@@ -21448,6 +21481,8 @@ export interface paths {
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
+                                        accessRoles?: string[];
+                                        accessInactive?: boolean;
                                     };
                                 };
                             } | {
@@ -21480,6 +21515,8 @@ export interface paths {
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
+                                    accessRoles?: string[];
+                                    accessInactive?: boolean;
                                 };
                                 checklistNudge?: {
                                     itemId: string;
@@ -21488,6 +21525,8 @@ export interface paths {
                                     href?: string;
                                 };
                                 threadParticipants?: {
+                                    /** @enum {string} */
+                                    source?: "slack" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21499,7 +21538,14 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        roles?: string[];
+                                        inactive?: boolean;
+                                        /** @enum {string} */
+                                        access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    /** @enum {string} */
+                                    everyone?: "read" | "write";
+                                    commonAccess?: string;
                                     starterProfile?: {
                                         id?: string;
                                         name: string;
@@ -21513,6 +21559,8 @@ export interface paths {
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
+                                        accessRoles?: string[];
+                                        accessInactive?: boolean;
                                     };
                                 };
                                 /** @enum {boolean} */
@@ -32449,6 +32497,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/vcs/link-states": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get the live state of VCS links
+         * @description For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed. ACP task tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos. Uncached refs spend a per-caller lookup budget; past it, or when the shared lookup queue is full, the call gets 429.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        refs: {
+                            /** @enum {string} */
+                            provider: "github" | "gitlab" | "azure-devops" | "bitbucket";
+                            repo: string;
+                            /** @enum {string} */
+                            kind: "pull" | "issue" | "ref";
+                            number: number;
+                        }[];
+                    };
+                };
+            };
+            responses: {
+                /** @description One state per ref */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            states: {
+                                /** @enum {string} */
+                                kind: "pull" | "issue" | "unknown";
+                                /** @enum {string} */
+                                state: "open" | "draft" | "merged" | "closed" | "unknown";
+                                /** @enum {string} */
+                                ci: "pending" | "pass" | "fail" | "none" | "unknown";
+                            }[];
+                        };
+                    };
+                };
+                /** @description Malformed refs */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The caller authenticated with an ACP task token */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The caller's provider-lookup budget, or the shared lookup queue, is full */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/github/webhook": {
         parameters: {
             query?: never;
@@ -34933,6 +35069,17 @@ export interface components {
             deferredAt?: string;
             /** Format: date-time */
             deferredUntil?: string;
+            deferredWait?: {
+                /** @enum {string} */
+                kind: "event";
+                source: string;
+                event: string;
+                repo?: string;
+                number?: number;
+            } | {
+                /** @enum {string} */
+                kind: "tasks";
+            };
             compactionCount?: number;
             peakContextPercent?: number;
             peakContextTokens?: number;

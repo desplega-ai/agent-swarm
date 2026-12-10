@@ -4,7 +4,12 @@ import { useOnboardingOwnsFirstRun } from "@/api/hooks/use-onboarding";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useDismissibleCard } from "@/hooks/use-dismissible-card";
 import { isAgentPreview } from "@/lib/deployment-config";
-import { isWrappedSeason, useWrappedAccess, wrappedYear } from "@/pages/wrapped/data/access";
+import {
+  isWrappedSeason,
+  useSwarmOldEnough,
+  useWrappedAccess,
+  wrappedYear,
+} from "@/pages/wrapped/data/access";
 
 /** The page settles first: a dialog that opens on load gets its turn. */
 const SETTLE_MS = 1200;
@@ -24,6 +29,7 @@ export function WrappedAutoOpen() {
   // An agent preview load skips it, like the other popups that open on their own.
   const inSeason = isWrappedSeason(now) && !isAgentPreview;
   const access = useWrappedAccess(inSeason);
+  const oldEnough = useSwarmOldEnough(access === "allowed");
   const { pathname } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { state, userId } = useCurrentUser();
@@ -43,14 +49,16 @@ export function WrappedAutoOpen() {
     !opened.dismissed &&
     !pathname.startsWith("/setup");
 
-  // Wrapped is open already (the header button, a shared link): that is the first time.
+  // Wrapped is open already (the header button, a shared link): that is the first time,
+  // even on a fresh swarm, so day seven does not open it again.
   const markOpened = opened.dismiss;
   useEffect(() => {
     if (ready && open) markOpened();
   }, [ready, open, markOpened]);
 
   useEffect(() => {
-    if (!ready || open) return;
+    // A fresh swarm has nothing to review yet: no automatic open.
+    if (!ready || !oldEnough || open) return;
     let timer = 0;
     const attempt = () => {
       if (document.querySelector(OPEN_DIALOG)) {
@@ -70,7 +78,7 @@ export function WrappedAutoOpen() {
     };
     timer = window.setTimeout(attempt, SETTLE_MS);
     return () => window.clearTimeout(timer);
-  }, [ready, open, markOpened, setSearchParams, year]);
+  }, [ready, oldEnough, open, markOpened, setSearchParams, year]);
 
   return null;
 }

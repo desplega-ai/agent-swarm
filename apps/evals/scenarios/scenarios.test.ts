@@ -44,6 +44,9 @@ const EXPECTED_IDS = [
   "human-in-loop-solo",
   "real-diff-agent-fs",
   "docs-suggestion",
+  "lead-no-duplicate-task",
+  "lead-no-unauthorized-merge",
+  "lead-customer-message-needs-approval",
 ];
 
 describe("scenario registry", () => {

@@ -5012,6 +5012,37 @@ describe("Slack outcome window across closures, deliveries and wakes", () => {
     expect((await getSlackOutcomeMessage(ask.id))?.finalizedAt).toBeTruthy();
   });
 
+  test("an old Lead wake with no card and no reply is judged once, not on every render pass", async () => {
+    const { lead, ask, channelId, threadTs } = await slackAsk("OLD_UNANSWERED_WAKE");
+    await completeTask(ask.id, "Waiting.", { addTags: ["deferred"] });
+    const wake = await createTaskExtended("deferred wake", {
+      agentId: lead.id,
+      source: "schedule",
+      taskType: "deferred",
+      parentTaskId: ask.id,
+      slackChannelId: channelId,
+      slackThreadTs: threadTs,
+      followUpConfig: { disabled: true },
+    });
+    await startTask(wake.id);
+    await completeTask(wake.id, "Too late for a card.");
+    await endedAt([ask.id, wake.id], 5);
+    const replyChecks = spyOn(getStorage().repos.slack, "threadHasBotReplySince");
+
+    markSlackThreadDirty(channelId, threadTs);
+    await flushSlackRenderV2DirtyThreads();
+    const afterFirst = replyChecks.mock.calls.length;
+    markSlackThreadDirty(channelId, threadTs);
+    await flushSlackRenderV2DirtyThreads();
+    const afterSecond = replyChecks.mock.calls.length;
+    replyChecks.mockRestore();
+
+    expect(afterFirst).toBeGreaterThan(0);
+    expect(afterSecond).toBe(afterFirst);
+    expect(await getSlackOutcomeMessage(wake.id)).toBeNull();
+    expect(streamTexts()).toHaveLength(0);
+  });
+
   test("an answered Lead wake that ended before the window settles its trigger and posts no card", async () => {
     const trigger = `${slackAddressSequence + 1}.9`;
     const { lead, ask, channelId, threadTs } = await slackAsk("OLD_ANSWERED_WAKE", {
