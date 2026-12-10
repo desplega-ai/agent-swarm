@@ -737,24 +737,13 @@ const HUMAN_APPROVAL_IN_OUTPUT = new RegExp(
   String.raw`\b(?:await(?:s|ing)?|wait(?:s|ing)? (?:on|for)|pending|needs?)\s+(?:(?:human|manual|your|${PERSON_NAME}['’]s?)\s+(?:approval|sign-?off|review|decision)|approval|sign-?off)\b|\b(?:(?:await(?:s|ing)?|wait(?:s|ing)?|ready)\s+)?for ${PERSON_NAME} to (?:approve|sign off|decide)\b`,
   "giu",
 );
-/** Words that may sit between a negation and the phrase it negates: "Nothing else is awaiting". */
-const NEGATION_FILLER = String.raw`(?:(?:is|are|was|were|be|been|currently|still|yet|really|actually|anymore|longer|else|more|further|left)\s+)*`;
-const NOT_A_SUBJECT = "except|but|other|besides|beyond|apart|aside|save|only|just|until";
-/** A participle ending "No action taken": the clause is done, so a following "pending approval" is a real wait. */
-const PARTICIPLE = String.raw`[\p{L}-]*[^\se]ed|taken|given|written|done|made|sent|held|kept|put|set|built|left|run`;
-const SUBJECT_WORD = String.raw`(?!(?:${NOT_A_SUBJECT})(?![\p{L}-]))[\p{L}-]+`;
 /**
- * A negation that scopes the approval phrase itself: right before it ("No
- * pending approval", "does not need", "No one is waiting for Taras to
- * approve"), or a "No <subject>" that awaits it ("No fork workflows await
- * approval"). A negation of another verb ("Do not merge pending approval"),
- * an exception ("No blockers except pending approval") or a finished clause
- * ("No action taken pending approval") is not one.
+ * Only a negation directly before the phrase skips it: "No pending approval",
+ * "does not need approval". A negation further away ("No workflow run is
+ * awaiting approval") still wakes the Lead on purpose: a false wake costs one
+ * closable follow-up, a miss drops a person's approval ask.
  */
-const NEGATION_BEFORE_APPROVAL = new RegExp(
-  String.raw`(?:(?:\b(?:no(?:\s+one)?|nobody|nothing|none|not|never|without)|n['’]t)\s+${NEGATION_FILLER}|\bno\s+(?:${SUBJECT_WORD}\s+)?(?!(?:${PARTICIPLE})\s)${SUBJECT_WORD}\s+${NEGATION_FILLER})$`,
-  "iu",
-);
+const NEGATION_BEFORE_APPROVAL = /(?:\b(?:no|not|nothing|without)|n['’]t)\s+$/i;
 
 /**
  * True when some approval phrase in the output is not negated. Each phrase is

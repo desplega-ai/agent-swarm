@@ -492,21 +492,26 @@ describe("clean completions", () => {
       const task = await unscheduled();
       expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).toBeNull();
     }
-    // A negated approval phrase says nothing waits on a person.
+    // A negation directly before the approval phrase says nothing waits on a person.
     for (const output of [
       "APPROVE. No pending approval remains.",
-      "Published. No longer needs human approval.",
       "Shipped; it does not need human approval.",
-      "Merged. Nothing is awaiting approval.",
       "Done, doesn't need Eze's sign-off.",
-      "Reviewed at abc1234. No fork workflows await approval.",
-      "No one is waiting for Taras to approve.",
-      "Nothing else needs human approval.",
-      "No PRs pending approval.",
     ]) {
       const task = await unscheduled();
       const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
       expect({ output, followUp: followUp !== null }).toEqual({ output, followUp: false });
+    }
+  });
+
+  test("accepted false wakes: a negation not directly before the phrase keeps the follow-up", async () => {
+    for (const output of [
+      "Published. No longer needs human approval.",
+      "No workflow run is awaiting approval.",
+    ]) {
+      const task = await unscheduled();
+      const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
+      expect({ output, followUp: followUp !== null }).toEqual({ output, followUp: true });
     }
   });
 
