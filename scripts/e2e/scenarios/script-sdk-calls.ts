@@ -255,8 +255,38 @@ export const scriptSdkCalls: Scenario = {
       "KV value written by the script is wrong",
     );
 
+    // A batch with one invalid attachment (url kind, no url) is refused as a
+    // whole: a clear error, no row, and the task keeps running.
+    const badBatch = await runScript(ctx, agentId, {
+      source: `export default async function (args: { taskId: string }, ctx: any) {
+  return await ctx.swarm.task_storeProgress({
+    taskId: args.taskId,
+    progress: "bad batch",
+    attachments: [
+      { kind: "url", url: "https://example.com/ok", name: "ok.md" },
+      { kind: "url", name: "no-url.md" },
+    ],
+  });
+}`,
+      args: { taskId },
+      intent: `e2e sdk invalid attachment batch ${ctx.nonce}`,
+    });
+    expectRunOk(badBatch, "sdk invalid attachment batch script");
+    const badResult = asRecord(badBatch.result);
+    expect(
+      badResult.success === false && String(badResult.message).includes("Invalid attachments"),
+      `an invalid attachment batch was not refused: ${JSON.stringify(badResult).slice(0, 300)}`,
+    );
+    const afterBad = asRecord((await ctx.api("GET", `/api/tasks/${taskId}`)).json);
+    expect(
+      afterBad.status === "in_progress" &&
+        (!Array.isArray(afterBad.attachments) || afterBad.attachments.length === 0),
+      `the refused batch changed the task: ${JSON.stringify(afterBad).slice(0, 300)}`,
+    );
+
     // A script completes the task with an artifact and a source: the bridge must
-    // reach the store-progress tool, which owns both fields (#3211).
+    // reach the store-progress tool, which owns both fields (#3211). The null
+    // path belongs to another kind and is stripped, as before the flat schema.
     const artifactUrl = `https://example.com/${ctx.nonce}/report.md`;
     const completion = await runScript(ctx, agentId, {
       source: `export default async function (args: { taskId: string; url: string }, ctx: any) {
@@ -264,7 +294,7 @@ export const scriptSdkCalls: Scenario = {
     taskId: args.taskId,
     status: "completed",
     output: "Delivered the report [citation:1]",
-    attachments: [{ kind: "url", url: args.url, name: "report.md", isPrimary: true }],
+    attachments: [{ kind: "url", url: args.url, name: "report.md", isPrimary: true, path: null }],
     citations: [{ index: 1, kind: "url", ref: args.url, label: "Report" }],
   });
 }`,

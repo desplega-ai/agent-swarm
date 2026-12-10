@@ -173,6 +173,7 @@ export const registerMemoryGetTool = (server: McpServer) => {
           backlinks: linkBlocks.backlinks,
           rateHint,
         },
+        omitStructuredDetails: true,
       });
     },
   );

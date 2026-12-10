@@ -160,36 +160,30 @@ export const sendTaskInputSchema = z
       .trim()
       .min(1)
       .optional()
-      .describe(
-        "Concrete model override for this task, interpreted by the assignee's harness/provider. This does not switch providers. Prefer `profile` for a named harness + model + effort. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected.",
-      ),
+      .describe("Concrete model id for the assignee's harness. Prefer profile."),
     modelTier: ModelTierSchema.optional().describe(
       "Deprecated: pass modelGroup \"<tier>\" (the tier's group) or profile \"<harness>-<tier>\" (same model) instead. Portable model tier for this task: 'smol', 'regular', 'smart', or 'ultra'. Resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile of the assignee's harness. Legacy model shortnames map as haiku→smol, sonnet→regular, opus→smart, fable→ultra.",
     ),
     allowCustomModel: z
       .boolean()
       .optional()
-      .describe(
-        "Accept a `model` the model catalog does not list. Without it an unknown model id is rejected. Only for ids the catalog cannot know yet (a fresh launch, a private deployment).",
-      ),
+      .describe("Accept a model id the catalog does not list."),
     effort: ReasoningEffortSchema.optional().describe(
-      "Reasoning effort for this task: 'off', 'low', 'medium', 'high', 'xhigh', or 'max'. If omitted, the assignee's REASONING_EFFORT_OVERRIDE/default applies.",
+      "Reasoning effort; default is the assignee's.",
     ),
     profile: z
       .string()
       .trim()
       .min(1)
       .optional()
-      .describe(
-        "Model profile name (see list-model-profiles): a named harness + model + effort, applied when the task is claimed. Must run on the assignee's harness. Exclusive with model and modelTier. A set `effort` still wins over the profile's.",
-      ),
+      .describe("Model profile (list-model-profiles). Exclusive with model; effort wins."),
     modelGroup: z
       .string()
       .trim()
       .min(1)
       .optional()
       .describe(
-        "Model group name (GET /api/model-groups): an ordered list of profiles that may span harnesses. The claiming agent runs the first member on its harness that passes the profile check, and a provider error hops to the next one. With agentId, one member must run on that agent. A pool task waits for an agent where a member runs. Exclusive with model, modelTier and profile.",
+        "Model group name: ordered profiles, first runnable member wins. Exclusive with model and profile.",
       ),
     allowDuplicate: z
       .boolean()
@@ -203,22 +197,14 @@ export const sendTaskInputSchema = z
       .describe(
         "Only matters when you call send-task from a follow-up task in a Slack thread. Such a dispatch is blocked when it repeats a task already completed in that thread (same-work rule, unless a task there was cancelled or failed after that completion), or when you already dispatched 10 tasks into the thread in the last 6 hours (loop-cap rule). Set true to dispatch anyway; the override is logged. Use it only for deliberate re-runs or long chains, never to retry a block you have not read.",
       ),
-    slackChannelId: z
-      .string()
-      .optional()
-      .describe(
-        "Slack channel ID to post progress updates to. Use this to propagate Slack context when delegating from a Slack thread.",
-      ),
-    slackThreadTs: z
-      .string()
-      .optional()
-      .describe("Slack thread timestamp. Required with slackChannelId for thread-level updates."),
-    slackUserId: z.string().optional().describe("Slack user ID of the original requester."),
+    slackChannelId: z.string().optional().describe("Slack channel for progress updates."),
+    slackThreadTs: z.string().optional().describe("Slack thread ts; with slackChannelId."),
+    slackUserId: z.string().optional().describe("Slack requester id."),
     overrideSlackContext: z
       .boolean()
       .default(false)
       .describe(
-        "Explicitly route this task's Slack updates to a different channel/thread than its parent/contextKey. Requires slackChannelId AND slackThreadTs. Use only for deliberate cross-channel dispatch (e.g. escalation to another human's DM); logged for audit. Without this flag, a slackChannelId/slackThreadTs that disagrees with the parent task or inherited contextKey is rejected — omit the three Slack fields to inherit them from the parent as a unit instead.",
+        "Route Slack updates to slackChannelId+slackThreadTs that differ from the parent. Audited.",
       ),
     requestedByUserId: z
       .string()
