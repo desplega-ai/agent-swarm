@@ -5,14 +5,9 @@ import {
   updateTrackerSync,
 } from "../be/db-queries/tracker";
 import { ensureToken } from "../oauth/ensure-token";
+import { isTerminalTaskStatus } from "../types";
 import { withUiSpecFallback } from "../ui-spec/fallback";
-import { getAppUrl } from "../utils/constants";
 import { scrubSecrets } from "../utils/secret-scrubber";
-import {
-  type ApprovalQuestionLike,
-  inlineApprovalChoices,
-  inlineApprovalQuestion,
-} from "../workflows/approval-inline";
 import { workflowEventBus } from "../workflows/event-bus";
 import { getLinearClient, resetLinearClient } from "./client";
 import {
@@ -24,9 +19,11 @@ import {
   type AgentSessionPlanStep,
   addAgentSessionExternalUrls,
   endAgentSession,
+  pendingSessionRequests,
   postAgentSessionAction,
-  postAgentSessionElicitation,
-  sessionElicitations,
+  postNextElicitation,
+  sessionOwnerTask,
+  shownElicitations,
   taskSessionMap,
   updateAgentSessionPlan,
 } from "./sync";
@@ -67,6 +64,7 @@ const onTaskFailed = observed("task.failed", handleTaskFailed);
 const onTaskCancelled = observed("task.cancelled", handleTaskCancelled);
 const onTaskProgress = observed("task.progress", handleTaskProgress);
 const onApprovalCreated = observed("approval.created", handleApprovalCreated);
+const onApprovalResolved = observed("approval.resolved", handleApprovalResolved);
 
 export function initLinearOutboundSync(): void {
   if (subscribed) return;
@@ -78,6 +76,7 @@ export function initLinearOutboundSync(): void {
   workflowEventBus.on("task.cancelled", onTaskCancelled);
   workflowEventBus.on("task.progress", onTaskProgress);
   workflowEventBus.on("approval.created", onApprovalCreated);
+  workflowEventBus.on("approval.resolved", onApprovalResolved);
   console.log("[Linear] Outbound sync subscribed to event bus");
 }
 
@@ -91,6 +90,7 @@ export function teardownLinearOutboundSync(): void {
   workflowEventBus.off("task.cancelled", onTaskCancelled);
   workflowEventBus.off("task.progress", onTaskProgress);
   workflowEventBus.off("approval.created", onApprovalCreated);
+  workflowEventBus.off("approval.resolved", onApprovalResolved);
   console.log("[Linear] Outbound sync unsubscribed from event bus");
 }
 
@@ -99,18 +99,21 @@ async function handleTaskCreated(data: unknown): Promise<void> {
   if (!taskId) return;
 
   // The follow-up task an answered elicitation creates continues its AgentSession, as a
-  // deferral's wake-up does, so its result is what closes the session.
+  // deferral's wake-up does, so its result is what closes the session. It takes the session
+  // from the task that asked, or from that task's earlier follow-up once that one finished
+  // (a session held open for a second question).
   if (source === "system" && tags?.includes("hitl")) {
-    const followUp = await getTaskById(taskId);
-    const elicited = [...sessionElicitations].find(
-      ([, e]) => followUp?.parentTaskId && e.taskId === followUp.parentTaskId,
-    );
-    if (!followUp?.parentTaskId || !elicited) return;
-    const [sessionId] = elicited;
-    sessionElicitations.delete(sessionId);
-    taskSessionMap.delete(followUp.parentTaskId);
+    const parentId = (await getTaskById(taskId))?.parentTaskId;
+    const sessionId =
+      parentId && (taskSessionMap.get(parentId) ?? handedOverSessions.get(parentId));
+    const ownerId = sessionId && sessionOwnerTask(sessionId);
+    if (!parentId || !sessionId || !ownerId) return;
+    const owner = ownerId === parentId ? null : await getTaskById(ownerId);
+    if (owner && !isTerminalTaskStatus(owner.status)) return;
+    taskSessionMap.delete(ownerId);
+    handedOverSessions.set(ownerId, sessionId);
     taskSessionMap.set(taskId, sessionId);
-    await repointTrackerSyncBySwarmId(followUp.parentTaskId, taskId);
+    await repointTrackerSyncBySwarmId(ownerId, taskId);
     return;
   }
 
@@ -161,17 +164,28 @@ async function handleTaskProgress(data: unknown): Promise<void> {
   // Post as `action` activity (renders as a structured card in Linear's AgentSession panel).
   // Per Linear's agentActivityCreate spec, `action` requires BOTH `action` AND `parameter`;
   // the original bug here was passing `progress` as `action` with `parameter` undefined.
+  // A 429 retry that wakes after the session ended is dropped, so it never lands after the
+  // final response.
   const parameter = progress.slice(0, PROGRESS_PARAMETER_MAX);
-  postAgentSessionAction(sessionId, "Progress update", parameter).catch((err) => {
-    console.error(`[Linear Outbound] Failed to post progress action for task ${taskId}:`, err);
-  });
+  const epoch = sessionEpochs.get(sessionId) ?? 0;
+  const isStale = () => (sessionEpochs.get(sessionId) ?? 0) !== epoch;
+  postAgentSessionAction(sessionId, "Progress update", parameter, undefined, isStale).catch(
+    (err) => {
+      console.error(`[Linear Outbound] Failed to post progress action for task ${taskId}:`, err);
+    },
+  );
 }
 
 // sessionId → the plan checklist we last sent. Keyed by session, not task, so a deferral's
 // wake-up or an elicitation's follow-up keeps extending the same plan.
 const sessionPlans = new Map<string, AgentSessionPlanStep[]>();
-// sessionId → URLs already added to the session's externalUrls.
-const sessionLinks = new Map<string, Set<string>>();
+// sessionId → links Linear confirmed on the session's externalUrls (`sent`), and links found
+// but not confirmed yet (`pending`, url → label), retried on the next write.
+const sessionLinks = new Map<string, { sent: Set<string>; pending: Map<string, string> }>();
+// sessionId → bumped when the session ends, so a progress retry from before that drops.
+const sessionEpochs = new Map<string, number>();
+// taskId → the session it handed to an elicitation's follow-up task.
+const handedOverSessions = new Map<string, string>();
 // sessionId → the tail of its plan/link writes, so a late progress write never lands
 // after the final plan.
 const sessionWrites = new Map<string, Promise<void>>();
@@ -199,13 +213,20 @@ function inSessionOrder(sessionId: string, work: () => Promise<void>): Promise<v
   return next;
 }
 
+/** Add new links, plus any an earlier write failed to add; a link counts once Linear confirms. */
 async function addNewSessionLinks(sessionId: string, text: string): Promise<void> {
-  const seen = sessionLinks.get(sessionId) ?? new Set<string>();
-  sessionLinks.set(sessionId, seen);
-  const fresh = extractSessionLinks(text).filter((link) => !seen.has(link.url));
-  if (fresh.length === 0) return;
-  for (const link of fresh) seen.add(link.url);
-  await addAgentSessionExternalUrls(sessionId, fresh);
+  const links = sessionLinks.get(sessionId) ?? { sent: new Set<string>(), pending: new Map() };
+  sessionLinks.set(sessionId, links);
+  for (const link of extractSessionLinks(text)) {
+    if (!links.sent.has(link.url)) links.pending.set(link.url, link.label);
+  }
+  if (links.pending.size === 0) return;
+  const batch = [...links.pending].map(([url, label]) => ({ label, url }));
+  if (!(await addAgentSessionExternalUrls(sessionId, batch))) return;
+  for (const { url } of batch) {
+    links.sent.add(url);
+    links.pending.delete(url);
+  }
 }
 
 /** A progress update becomes the plan's in-progress step; earlier steps are done. */
@@ -233,6 +254,8 @@ async function finishSession(
   outcome: "completed" | "canceled",
 ): Promise<void> {
   releaseProgressActivitySlots(sessionId);
+  sessionEpochs.set(sessionId, (sessionEpochs.get(sessionId) ?? 0) + 1);
+  shownElicitations.delete(sessionId);
   const done = inSessionOrder(sessionId, async () => {
     const steps = sessionPlans.get(sessionId);
     sessionPlans.delete(sessionId);
@@ -256,35 +279,24 @@ async function finishSession(
  * A Linear-backed task asked a person a question (request-human-input): ask it in the
  * AgentSession as an `elicitation`, so Linear shows the session as waiting on input. The
  * reply comes back as a `prompted` webhook and answers the request (linear/sync.ts).
+ * Questions go out one at a time, oldest first: a second one waits until the first is
+ * answered, so a reply never has to say which question it answers.
  */
 async function handleApprovalCreated(data: unknown): Promise<void> {
-  const { requestId, sourceTaskId, title, questions } = data as {
-    requestId?: string;
-    sourceTaskId?: string;
-    title?: string;
-    questions?: ApprovalQuestionLike[];
-  };
+  const { requestId, sourceTaskId } = data as { requestId?: string; sourceTaskId?: string };
   const sessionId = sourceTaskId && taskSessionMap.get(sourceTaskId);
   if (!requestId || !sourceTaskId || !sessionId) return;
+  await postNextElicitation(sessionId, sourceTaskId);
+}
 
-  const question = inlineApprovalQuestion(questions);
-  const url = `${getAppUrl()}/approval-requests/${requestId}`;
-  const asked = (questions ?? []).map((q) => q.label).filter(Boolean);
-  const body = [
-    title ?? "Input needed",
-    ...(asked.length > 1 || asked[0] !== title ? asked.map((label) => `- ${label}`) : []),
-    "",
-    question ? `Reply here, or answer on the dashboard: ${url}` : `Answer on the dashboard: ${url}`,
-  ].join("\n");
-  // Buttons only for choices that need no typed text; text answers come as a reply.
-  const options = question
-    ? inlineApprovalChoices(question)
-        .filter((c) => c.needsText !== "required")
-        .map((c) => ({ label: c.label, value: c.label }))
-    : [];
-
-  sessionElicitations.set(sessionId, { requestId, taskId: sourceTaskId });
-  await postAgentSessionElicitation(sessionId, body, options);
+/** An answered question (in Linear or on the dashboard) lets the next one go out. */
+async function handleApprovalResolved(data: unknown): Promise<void> {
+  const { sourceTaskId } = data as { sourceTaskId?: string };
+  if (!sourceTaskId) return;
+  const sessionId = taskSessionMap.get(sourceTaskId) ?? handedOverSessions.get(sourceTaskId);
+  const ownerId = sessionId && sessionOwnerTask(sessionId);
+  if (!sessionId || !ownerId) return;
+  await postNextElicitation(sessionId, ownerId);
 }
 
 // Linear documents no size limit for a comment or an AgentActivity body. 30k chars stays under
@@ -325,6 +337,14 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
   if (task?.deferredAt) return;
 
   const sessionId = taskSessionMap.get(taskId);
+  // A question this task (or the task it continues) asked is still open: the session stays
+  // awaiting input, and the follow-up task the answer creates owns the final response.
+  if (sessionId && (await pendingSessionRequests(taskId)).length > 0) {
+    console.log(
+      `[Linear Outbound] Session ${sessionId} awaits input; holding task ${taskId}'s result`,
+    );
+    return;
+  }
   // The card text joins the prose before formatLinearOutcomeBody, so the body cap still holds.
   const body = output?.trim()
     ? formatLinearOutcomeBody(await withUiSpecFallback(taskId, output), taskId)

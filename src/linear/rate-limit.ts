@@ -33,9 +33,24 @@ async function waitBeforeRetry(attempt: number, retryAfter: number | null): Prom
   return true;
 }
 
-/** `fetch` against Linear's GraphQL API that honours 429 + `Retry-After`. */
-export async function fetchLinear(url: string, init: RequestInit): Promise<Response> {
+/**
+ * `fetch` against Linear's GraphQL API that honours 429 + `Retry-After`. With `isStale`, the
+ * request is dropped (null) when it turns true before an attempt: a progress activity whose
+ * retry wait outlived its session must not land after the session's final response.
+ */
+export async function fetchLinear(url: string, init: RequestInit): Promise<Response>;
+export async function fetchLinear(
+  url: string,
+  init: RequestInit,
+  isStale: (() => boolean) | undefined,
+): Promise<Response | null>;
+export async function fetchLinear(
+  url: string,
+  init: RequestInit,
+  isStale?: () => boolean,
+): Promise<Response | null> {
   for (let attempt = 0; ; attempt++) {
+    if (isStale?.()) return null;
     const res = await fetch(url, init);
     if (res.status !== 429) return res;
     if (!(await waitBeforeRetry(attempt, retryAfterMs(res.headers.get("retry-after"))))) {

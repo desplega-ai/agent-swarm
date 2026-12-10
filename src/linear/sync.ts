@@ -1,9 +1,13 @@
 import {
+  type ApprovalRequest,
   cancelTask,
+  createTrackerContextFollowUpTask,
+  type ExistingTrackerContextWork,
   findExistingLinearTrackerContextWork,
   getAllAgents,
   getApprovalRequestById,
   getKv,
+  getPendingApprovalsForTasks,
   getTaskById,
   incrKv,
   upsertKv,
@@ -21,8 +25,11 @@ import { answerApprovalFromChat } from "../http/approval-chat-answer";
 import { ensureToken } from "../oauth/ensure-token";
 import { resolveTemplate } from "../prompts/resolver";
 import { linearContextKey } from "../tasks/context-key";
-import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
-import { isTerminalTaskStatus } from "../types";
+import {
+  createTaskWithSiblingAwareness,
+  prepareTaskWithSiblingAwareness,
+} from "../tasks/sibling-awareness";
+import { type AgentTask, type CreateTaskOptions, isTerminalTaskStatus } from "../types";
 import { getAppUrl } from "../utils/constants";
 import {
   type ApprovalQuestionLike,
@@ -79,6 +86,7 @@ async function postAgentActivity(
     | { type: "thought" | "response" | "error" | "elicitation"; body: string }
     | { type: "action"; action: string; parameter?: string; result?: string },
   signal?: { signal: "select"; signalMetadata: { options: { label: string; value: string }[] } },
+  isStale?: () => boolean,
 ): Promise<boolean> {
   await ensureToken("linear");
   const tokens = await getOAuthTokens("linear");
@@ -93,17 +101,22 @@ async function postAgentActivity(
     ...signal,
   };
 
-  const res = await fetchLinear(linearApiUrl("/graphql"), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${tokens.accessToken}`,
+  const res = await fetchLinear(
+    linearApiUrl("/graphql"),
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokens.accessToken}`,
+      },
+      body: JSON.stringify({
+        query: AGENT_ACTIVITY_MUTATION,
+        variables: { input },
+      }),
     },
-    body: JSON.stringify({
-      query: AGENT_ACTIVITY_MUTATION,
-      variables: { input },
-    }),
-  });
+    isStale,
+  );
+  if (res === null) return false;
 
   if (!res.ok) {
     console.error(
@@ -166,6 +179,10 @@ async function updateAgentSession(
     console.error("[Linear Sync] GraphQL errors updating AgentSession:", result.errors);
     return false;
   }
+  if (result.data?.agentSessionUpdate?.success !== true) {
+    console.error(`[Linear Sync] Linear did not confirm the update of AgentSession ${sessionId}`);
+    return false;
+  }
 
   return true;
 }
@@ -223,6 +240,8 @@ export async function postAgentSessionAction(
   action: string,
   parameter?: string,
   result?: string,
+  /** Checked before each attempt: true drops the activity (the session already ended). */
+  isStale?: () => boolean,
 ): Promise<void> {
   const content: { type: "action"; action: string; parameter?: string; result?: string } = {
     type: "action",
@@ -230,7 +249,7 @@ export async function postAgentSessionAction(
   };
   if (parameter) content.parameter = parameter;
   if (result) content.result = result;
-  await postAgentActivity(sessionId, content);
+  await postAgentActivity(sessionId, content, undefined, isStale);
 }
 
 /**
@@ -246,12 +265,15 @@ export async function updateAgentSessionExternalUrls(
   }
 }
 
-/** Append links (PRs, previews) to an AgentSession, keeping the ones already there. */
+/**
+ * Append links (PRs, previews) to an AgentSession, keeping the ones already there. True only
+ * when Linear confirmed the update, so a caller can retry links that did not land.
+ */
 export async function addAgentSessionExternalUrls(
   sessionId: string,
   urls: { label: string; url: string }[],
-): Promise<void> {
-  await updateAgentSession(sessionId, { addedExternalUrls: urls });
+): Promise<boolean> {
+  return updateAgentSession(sessionId, { addedExternalUrls: urls });
 }
 
 export type AgentSessionPlanStep = {
@@ -285,11 +307,90 @@ export async function postAgentSessionElicitation(
 }
 
 /**
- * AgentSessionId → the approval request its open elicitation asks about. Set by the
- * outbound sync when a Linear-backed task calls request-human-input; read by the
- * `prompted` handler so the human's reply answers that request.
+ * AgentSessionId → the approval request its open elicitation shows, so a request is asked
+ * once. Only a cache: which request a reply answers comes from the database (the oldest
+ * pending request of the session's task chain), so it survives a restart.
  */
-export const sessionElicitations = new Map<string, { requestId: string; taskId: string }>();
+export const shownElicitations = new Map<string, string>();
+
+/** The task that owns a session now, from the in-memory session map. */
+export function sessionOwnerTask(sessionId: string): string | undefined {
+  for (const [taskId, mapped] of taskSessionMap) if (mapped === sessionId) return taskId;
+  return undefined;
+}
+
+/**
+ * A task and its ancestors: the tasks whose open questions a session can still be waiting on
+ * (an elicitation's follow-up task continues the task that asked).
+ */
+async function sessionTaskChain(taskId: string): Promise<string[]> {
+  const chain: string[] = [];
+  let id: string | null | undefined = taskId;
+  while (id && chain.length < 20 && !chain.includes(id)) {
+    chain.push(id);
+    id = (await getTaskById(id))?.parentTaskId;
+  }
+  return chain;
+}
+
+/** Pending approval requests a session's task chain asked, oldest first. */
+export async function pendingSessionRequests(ownerTaskId: string) {
+  return getPendingApprovalsForTasks(await sessionTaskChain(ownerTaskId));
+}
+
+/** The elicitation body and option buttons for an approval request. */
+function elicitationFor(request: ApprovalRequest): {
+  body: string;
+  options: { label: string; value: string }[];
+} {
+  const questions = request.questions as ApprovalQuestionLike[];
+  const question = inlineApprovalQuestion(questions);
+  const url = `${getAppUrl()}/approval-requests/${request.id}`;
+  const asked = questions.map((q) => q.label).filter(Boolean);
+  const body = [
+    request.title || "Input needed",
+    ...(asked.length > 1 || asked[0] !== request.title ? asked.map((label) => `- ${label}`) : []),
+    "",
+    question ? `Reply here, or answer on the dashboard: ${url}` : `Answer on the dashboard: ${url}`,
+  ].join("\n");
+  // Buttons only for choices that need no typed text; text answers come as a reply.
+  const options = question
+    ? inlineApprovalChoices(question)
+        .filter((c) => c.needsText !== "required")
+        .map((c) => ({ label: c.label, value: c.label }))
+    : [];
+  return { body, options };
+}
+
+// sessionId → the tail of its elicitation posts, so two callers never ask one question twice.
+const elicitationPosts = new Map<string, Promise<void>>();
+
+/**
+ * Ask the session's oldest pending question, one at a time: a reply always answers the
+ * question on screen. No-op when nothing is pending or that question is already shown.
+ */
+export function postNextElicitation(sessionId: string, ownerTaskId: string): Promise<void> {
+  const run = (elicitationPosts.get(sessionId) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => postNextElicitationNow(sessionId, ownerTaskId));
+  elicitationPosts.set(sessionId, run);
+  run
+    .finally(() => {
+      if (elicitationPosts.get(sessionId) === run) elicitationPosts.delete(sessionId);
+    })
+    .catch(() => {});
+  return run;
+}
+
+async function postNextElicitationNow(sessionId: string, ownerTaskId: string): Promise<void> {
+  const [next] = await pendingSessionRequests(ownerTaskId);
+  if (!next || shownElicitations.get(sessionId) === next.id) return;
+  shownElicitations.set(sessionId, next.id);
+  const request = await getApprovalRequestById(next.id);
+  if (!request) return;
+  const { body, options } = elicitationFor(request);
+  await postAgentSessionElicitation(sessionId, body, options);
+}
 
 // Status mapping: Linear state names → swarm task statuses
 const LINEAR_STATUS_MAP: Record<string, string> = {
@@ -545,6 +646,31 @@ export function buildSessionRequestSection(
 }
 
 /**
+ * Create the task for a Linear ingress. With a finished `parentTaskId` it is a follow-up:
+ * the dedup check and the INSERT share one transaction, so parallel prompts or sessions on
+ * one issue create one task and the others get the existing work back.
+ */
+async function createLinearIngressTask(
+  text: string,
+  options: CreateTaskOptions & { contextKey: string },
+  parentTaskId: string | undefined,
+): Promise<{ task: AgentTask } | { existing: ExistingTrackerContextWork }> {
+  if (!parentTaskId) {
+    return { task: await createTaskWithSiblingAwareness(text, options, { origin: "webhook" }) };
+  }
+  const prepared = await prepareTaskWithSiblingAwareness(
+    text,
+    { ...options, parentTaskId },
+    { origin: "webhook" },
+  );
+  return createTrackerContextFollowUpTask(prepared.description, {
+    ...prepared.options,
+    contextKey: options.contextKey,
+    parentTaskId,
+  });
+}
+
+/**
  * The workspace and team agent guidance Linear sends on AgentSessionEvent webhooks
  * (`guidance: [{ body, origin: { type, team? } }]`), as a task-prompt section. Linear's
  * rule is that team guidance wins over workspace guidance, so workspace rules come first
@@ -719,11 +845,11 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
     ensureRequestSection(templateResult.text, requestSection) + buildGuidanceSection(event);
 
   // A session opened on an issue whose task is done continues that task: the earlier task
-  // is the parent, and its own lineage (its PR included) does not count as duplicate work.
+  // is the parent, and its own PR does not count as duplicate work. Live work still does,
+  // the parent's descendants included.
   const parentTaskId = existing ? (await getTaskById(existing.swarmId))?.id : undefined;
   const contextKey = linearContextKey({ issueIdentifier });
-  const existingContextWork = await findExistingLinearTrackerContextWork(contextKey, parentTaskId);
-  if (existingContextWork) {
+  const refuseDuplicate = async (existingContextWork: ExistingTrackerContextWork) => {
     console.log(
       `[Linear Sync] Issue ${issueIdentifier} skipped — contextKey ${contextKey} already has ${existingContextWork.reason} task ${existingContextWork.task.id}`,
     );
@@ -751,10 +877,18 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
         console.error("[Linear Sync] Failed to post contextKey dedup response:", err);
       });
     }
+  };
+  const existingContextWork = await findExistingLinearTrackerContextWork(
+    contextKey,
+    undefined,
+    parentTaskId,
+  );
+  if (existingContextWork) {
+    await refuseDuplicate(existingContextWork);
     return;
   }
 
-  const task = await createTaskWithSiblingAwareness(
+  const created = await createLinearIngressTask(
     taskText,
     {
       agentId: lead?.id ?? "",
@@ -764,12 +898,15 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
       taskType: "linear-issue",
       requestedByUserId,
       contextKey,
-      parentTaskId,
-      // Checked above with the parent's lineage excluded, which the insert-time check cannot do.
-      bypassTrackerContextDedup: parentTaskId !== undefined,
     },
-    { origin: "webhook" },
+    parentTaskId,
   );
+  if ("existing" in created) {
+    // A parallel delivery for this issue won the insert.
+    await refuseDuplicate(created.existing);
+    return;
+  }
+  const { task } = created;
 
   // Delete old tracker_sync before creating new one (UNIQUE constraint)
   if (existing) {
@@ -949,21 +1086,25 @@ async function answerElicitation(
   requestId: string,
   linearUserId: string,
   reply: string,
-): Promise<string | null> {
+): Promise<{ note: string; resolved: boolean } | null> {
   const request = await getApprovalRequestById(requestId);
   if (!request || request.status !== "pending") return null;
   const dashboard = `Answer it on the dashboard: ${getAppUrl()}/approval-requests/${requestId}`;
   const question = inlineApprovalQuestion(request.questions as ApprovalQuestionLike[]);
   const pick = question && linearReplyChoice(question, reply);
-  if (!pick) return `I could not read that as an answer to "${request.title}". ${dashboard}`;
-  if (!linearUserId) return `I could not tell who sent that answer. ${dashboard}`;
+  const refused = (note: string) => ({ note, resolved: false });
+  if (!pick)
+    return refused(`I could not read that as an answer to "${request.title}". ${dashboard}`);
+  if (!linearUserId) return refused(`I could not tell who sent that answer. ${dashboard}`);
   const outcome = await answerApprovalFromChat({
     requestId,
     ...pick,
     identity: { kind: "linear", externalId: linearUserId },
   });
-  if (outcome.kind === "resolved") return "Answer recorded. The agent continues with it.";
-  return outcome.message;
+  if (outcome.kind === "resolved") {
+    return { note: "Answer recorded. The agent continues with it.", resolved: true };
+  }
+  return refused(outcome.message);
 }
 
 /**
@@ -1041,27 +1182,35 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
     promptedSampleContext,
   );
 
-  // A reply to our open elicitation answers the approval request it asked about. The
-  // approval's follow-up task then continues this session (see linear/outbound.ts).
-  const elicitation = sessionElicitations.get(sessionId);
-  if (elicitation) {
-    const reply = await answerElicitation(
-      elicitation.requestId,
-      promptedActorLinearId,
-      userMessage,
-    );
+  // Look up existing tracker_sync for this issue
+  const existing = await getTrackerSyncByExternalId("linear", "task", issueId);
+
+  // A reply while the session's task chain has a pending question answers the oldest one,
+  // which is the one on screen (postNextElicitation asks one at a time). Read from the
+  // database, so it holds after a restart. The approval's follow-up task then continues
+  // this session (see linear/outbound.ts).
+  const ownerTaskId = (sessionId && sessionOwnerTask(sessionId)) || existing?.swarmId;
+  const [asked] = ownerTaskId ? await pendingSessionRequests(ownerTaskId) : [];
+  if (asked && ownerTaskId) {
+    // After a restart the session map is empty: the session that answers is the one waiting.
+    if (sessionId && !taskSessionMap.has(ownerTaskId)) taskSessionMap.set(ownerTaskId, sessionId);
+    const reply = await answerElicitation(asked.id, promptedActorLinearId, userMessage);
     if (reply !== null) {
-      postAgentSessionThought(sessionId, reply).catch((err) => {
-        console.error("[Linear Sync] Failed to post elicitation answer thought:", err);
+      if (!sessionId) return;
+      const [next] = await pendingSessionRequests(ownerTaskId);
+      // A next question replaces the note: its elicitation keeps the session awaiting input.
+      if (!reply.resolved || !next) {
+        await postAgentSessionThought(sessionId, reply.note).catch((err) => {
+          console.error("[Linear Sync] Failed to post elicitation answer thought:", err);
+        });
+      }
+      await postNextElicitation(sessionId, ownerTaskId).catch((err) => {
+        console.error("[Linear Sync] Failed to post the next elicitation:", err);
       });
       return;
     }
-    // The request was answered or closed elsewhere: treat the message as a normal prompt.
-    sessionElicitations.delete(sessionId);
+    // Answered or closed elsewhere meanwhile: treat the message as a normal prompt.
   }
-
-  // Look up existing tracker_sync for this issue
-  const existing = await getTrackerSyncByExternalId("linear", "task", issueId);
 
   if (existing) {
     const existingTask = await getTaskById(existing.swarmId);
@@ -1097,12 +1246,11 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
     return;
   }
 
-  // The finished task is the parent, and its own lineage (its PR included) is not
-  // duplicate work: only other live or PR-linked work on the issue refuses the message.
+  // The finished task is the parent, and its own PR is not duplicate work. Any live task on
+  // the issue (the parent's descendants included) or another lineage's PR refuses the message.
   const parentTaskId = existing ? (await getTaskById(existing.swarmId))?.id : undefined;
   const contextKey = linearContextKey({ issueIdentifier });
-  const existingContextWork = await findExistingLinearTrackerContextWork(contextKey, parentTaskId);
-  if (existingContextWork) {
+  const refuseDuplicate = async (existingContextWork: ExistingTrackerContextWork) => {
     console.log(
       `[Linear Sync] Prompted event for ${issueIdentifier} skipped — contextKey ${contextKey} already has ${existingContextWork.reason} task ${existingContextWork.task.id}`,
     );
@@ -1128,10 +1276,18 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
         console.error("[Linear Sync] Failed to post contextKey dedup thought:", err);
       });
     }
+  };
+  const existingContextWork = await findExistingLinearTrackerContextWork(
+    contextKey,
+    undefined,
+    parentTaskId,
+  );
+  if (existingContextWork) {
+    await refuseDuplicate(existingContextWork);
     return;
   }
 
-  const task = await createTaskWithSiblingAwareness(
+  const created = await createLinearIngressTask(
     followupResult.text + buildGuidanceSection(event),
     {
       agentId: lead?.id ?? "",
@@ -1141,12 +1297,15 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
       taskType: "linear-issue",
       requestedByUserId: promptedRequestedByUserId,
       contextKey,
-      parentTaskId,
-      // Checked above with the parent's lineage excluded, which the insert-time check cannot do.
-      bypassTrackerContextDedup: parentTaskId !== undefined,
     },
-    { origin: "webhook" },
+    parentTaskId,
   );
+  if ("existing" in created) {
+    // A parallel prompt on this issue won the insert.
+    await refuseDuplicate(created.existing);
+    return;
+  }
+  const { task } = created;
 
   // Repoint the existing tracker_sync to the new follow-up task (can't create a
   // duplicate due to UNIQUE(provider, entityType, externalId) constraint)

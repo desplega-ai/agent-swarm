@@ -13,12 +13,15 @@ import {
   createApprovalRequest,
   createTaskExtended,
   getApprovalRequestById,
+  getInProgressTasksByContextKey,
   getTaskById,
   initDb,
 } from "../be/db";
 import { storeOAuthTokens, upsertOAuthApp } from "../be/db-queries/oauth";
 import { createTrackerSync, getTrackerSyncByExternalId } from "../be/db-queries/tracker";
+import { setUserRoles } from "../be/rbac-roles";
 import { findOrCreateUserByEmail, linkIdentity } from "../be/users";
+import { answerApprovalFromChat } from "../http/approval-chat-answer";
 import {
   extractSessionLinks,
   initLinearOutboundSync,
@@ -37,7 +40,7 @@ import {
   handleAgentSessionEvent,
   handleAgentSessionPrompted,
   linearReplyChoice,
-  sessionElicitations,
+  shownElicitations,
   taskSessionMap,
 } from "../linear/sync";
 import { getTemplateDefinition } from "../prompts/registry";
@@ -51,6 +54,24 @@ const realFetch = globalThis.fetch;
 
 type GraphqlCall = { query: string; variables: Record<string, unknown> };
 let calls: GraphqlCall[] = [];
+/** A test's override of Linear's answer to one call; undefined falls through to success. */
+let respond: (call: GraphqlCall) => Response | Promise<Response> | undefined = () => undefined;
+
+function installFakeLinear() {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) !== LINEAR_GRAPHQL) return realFetch(input, init);
+    const call = JSON.parse(String(init?.body)) as GraphqlCall;
+    calls.push(call);
+    return (
+      (await respond(call)) ??
+      Response.json({
+        data: { agentActivityCreate: { success: true }, agentSessionUpdate: { success: true } },
+      })
+    );
+  }) as typeof fetch;
+}
+
+const typeOf = (input: Record<string, unknown>) => (input.content as { type: string }).type;
 
 function activities(sessionId: string) {
   return calls
@@ -79,11 +100,7 @@ beforeAll(async () => {
     accessToken: "example-linear-access",
     expiresAt: new Date(Date.now() + 24 * 3600_000).toISOString(),
   });
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    if (String(input) !== LINEAR_GRAPHQL) return realFetch(input, init);
-    calls.push(JSON.parse(String(init?.body)) as GraphqlCall);
-    return Response.json({ data: { ok: { success: true } } });
-  }) as typeof fetch;
+  installFakeLinear();
   _setLinearRetrySleep(async () => {});
   initLinearOutboundSync();
 });
@@ -100,13 +117,19 @@ afterAll(async () => {
 
 beforeEach(async () => {
   calls = [];
+  respond = () => undefined;
   if (!getTemplateDefinition("linear.issue.assigned")) {
     await import(`../linear/templates?t=${Date.now()}`);
   }
 });
 
+// The production shape: a Linear task on its issue's tracker context key.
 async function trackedSessionTask(name: string) {
-  const task = await createTaskExtended(`linear task ${name}`, { source: "linear" });
+  const issueIdentifier = `${name.toUpperCase()}-${crypto.randomUUID().slice(0, 8)}`;
+  const task = await createTaskExtended(`linear task ${name}`, {
+    source: "linear",
+    contextKey: linearContextKey({ issueIdentifier }),
+  });
   const issueId = `issue-${name}-${crypto.randomUUID()}`;
   await createTrackerSync({
     provider: "linear",
@@ -118,7 +141,63 @@ async function trackedSessionTask(name: string) {
   });
   const sessionId = `session-${name}-${crypto.randomUUID()}`;
   taskSessionMap.set(task.id, sessionId);
-  return { task, issueId, sessionId };
+  return { task, issueId, issueIdentifier, sessionId };
+}
+
+const LIVE = ["pending", "unassigned", "offered", "in_progress", "paused"] as const;
+const liveTasks = (contextKey: string) => getInProgressTasksByContextKey(contextKey, [...LIVE]);
+const ofType = (sessionId: string, type: string) =>
+  activities(sessionId).filter((a) => typeOf(a) === type);
+
+async function linkedLinearUser(name: string) {
+  const { user } = await findOrCreateUserByEmail(
+    `linear-${name}-${crypto.randomUUID()}@example.com`,
+    { name },
+    { kind: "system", id: "test" },
+  );
+  // A role that may answer approvals (RBAC_DEFAULT_ROLE is unset in CI).
+  await setUserRoles(user.id, ["admin"], null);
+  const linearUserId = `lin-${name}-${crypto.randomUUID()}`;
+  await linkIdentity(user.id, "linear", linearUserId, { kind: "system", id: "test" });
+  return { user, linearUserId };
+}
+
+async function ask(taskId: string, title: string, approvers: unknown = { policy: "any" }) {
+  const request = await createApprovalRequest({
+    id: crypto.randomUUID(),
+    title,
+    questions: [{ id: "q1", type: "approval", label: title }],
+    approvers,
+    sourceTaskId: taskId,
+  });
+  workflowEventBus.emit("approval.created", {
+    requestId: request.id,
+    sourceTaskId: taskId,
+    title: request.title,
+    questions: request.questions,
+  });
+  return request;
+}
+
+function reply(sessionId: string, issueId: string, body: string, linearUserId: string) {
+  return handleAgentSessionPrompted({
+    type: "AgentSessionEvent",
+    action: "prompted",
+    agentSession: { id: sessionId, issue: { id: issueId, identifier: "ENG-1", title: "t" } },
+    agentActivity: { content: { type: "prompt", body }, user: { id: linearUserId } },
+  });
+}
+
+async function sessionMovedFrom(sessionId: string, taskId: string): Promise<string> {
+  let moved: string | undefined;
+  await waitUntil(
+    () => {
+      moved = [...taskSessionMap].find(([, s]) => s === sessionId)?.[0];
+      return moved !== undefined && moved !== taskId;
+    },
+    () => "session never moved to the follow-up task",
+  );
+  return moved!;
 }
 
 describe("session plan and externalUrls (items 1 and 4)", () => {
@@ -194,6 +273,33 @@ describe("session plan and externalUrls (items 1 and 4)", () => {
     expect(sessionUpdates(sessionId)).toContainEqual({
       plan: [{ content: "Running tests", status: "canceled" }],
     });
+  });
+
+  test("a link whose write Linear did not confirm is sent again with the final update", async () => {
+    const { task, sessionId } = await trackedSessionTask("link-retry");
+    const prUrl = "https://github.com/acme/app/pull/77";
+    let refused = false;
+    respond = (call) => {
+      const input = call.variables.input as Record<string, unknown>;
+      if (refused || !call.query.includes("agentSessionUpdate") || !input.addedExternalUrls) return;
+      refused = true;
+      return Response.json({ data: { agentSessionUpdate: { success: false } } });
+    };
+    workflowEventBus.emit("task.progress", { taskId: task.id, progress: `Opened ${prUrl}` });
+    await waitUntil(
+      () => refused,
+      () => "the link write",
+    );
+    await completeTask(task.id, "Done.");
+    await waitUntil(
+      () => ofType(sessionId, "response").length === 1,
+      () => "response activity",
+    );
+    const linkWrites = sessionUpdates(sessionId).filter((u) => u.addedExternalUrls);
+    expect(linkWrites).toEqual([
+      { addedExternalUrls: [{ label: "acme/app#77", url: prUrl }] },
+      { addedExternalUrls: [{ label: "acme/app#77", url: prUrl }] },
+    ]);
   });
 
   test("extractSessionLinks finds GitHub PRs, GitLab MRs and preview URLs, once each", () => {
@@ -274,7 +380,103 @@ describe("elicitation (item 2)", () => {
     );
     expect((await getTaskById(followUpId!))?.parentTaskId).toBe(task.id);
     expect((await getTrackerSyncByExternalId("linear", "task", issueId))?.swarmId).toBe(followUpId);
-    expect(sessionElicitations.has(sessionId)).toBe(false);
+  });
+
+  test("a replayed answer creates no second follow-up for the request", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("replay");
+    const request = await ask(task.id, "Merge?");
+    const approver = await linkedLinearUser("replay");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const followUpId = await sessionMovedFrom(sessionId, task.id);
+    const again = await answerApprovalFromChat({
+      requestId: request.id,
+      choice: "y",
+      identity: { kind: "linear", externalId: approver.linearUserId },
+    });
+    expect(again.kind).toBe("refused");
+    const continuations = (await liveTasks(task.contextKey!)).filter(
+      (t) => t.parentTaskId === task.id && t.taskType === "hitl-follow-up",
+    );
+    expect(continuations.map((t) => t.id)).toEqual([followUpId]);
+  });
+
+  test("an unmapped Linear user, or a mapped one the request does not allow, cannot answer", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("perm");
+    const allowed = await linkedLinearUser("allowed");
+    const request = await ask(task.id, "Deploy?", { policy: "any", users: [allowed.user.id] });
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "elicitation activity",
+    );
+
+    await reply(sessionId, issueId, "Approve", `lin-unmapped-${crypto.randomUUID()}`);
+    expect((await getApprovalRequestById(request.id))?.status).toBe("pending");
+    expect((ofType(sessionId, "thought")[0]?.content as { body: string }).body).toContain(
+      "not linked to a swarm user",
+    );
+
+    const outsider = await linkedLinearUser("outsider");
+    await reply(sessionId, issueId, "Approve", outsider.linearUserId);
+    expect((await getApprovalRequestById(request.id))?.status).toBe("pending");
+    expect(ofType(sessionId, "thought")).toHaveLength(2);
+
+    await reply(sessionId, issueId, "Approve", allowed.linearUserId);
+    expect((await getApprovalRequestById(request.id))?.status).toBe("approved");
+  });
+
+  test("a task that finishes while its question is open leaves the session to the answer's follow-up", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("hold");
+    await ask(task.id, "Ship it?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "elicitation activity",
+    );
+    await completeTask(task.id, "Asked whether to ship; waiting.");
+    const approver = await linkedLinearUser("hold");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const followUpId = await sessionMovedFrom(sessionId, task.id);
+    // Before the fix the source task's completion ended the session right after the question.
+    expect(ofType(sessionId, "response")).toHaveLength(0);
+
+    await completeTask(followUpId, "Shipped.");
+    await waitUntil(
+      () => ofType(sessionId, "response").length === 1,
+      () => "the follow-up's response",
+    );
+    expect((ofType(sessionId, "response")[0]!.content as { body: string }).body).toContain(
+      "Shipped.",
+    );
+  });
+
+  test("overlapping questions go out one at a time and replies answer them in order, across a restart", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("overlap");
+    const first = await ask(task.id, "First?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "first elicitation",
+    );
+    const second = await ask(task.id, "Second?");
+    // The second question waits for the first: give its handler time to (not) post.
+    await Bun.sleep(50);
+    expect(ofType(sessionId, "elicitation")).toHaveLength(1);
+    // A restart drops every in-memory map; the database still knows what was asked.
+    taskSessionMap.delete(task.id);
+    shownElicitations.delete(sessionId);
+
+    const approver = await linkedLinearUser("overlap");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    expect((await getApprovalRequestById(first.id))?.status).toBe("approved");
+    expect((await getApprovalRequestById(second.id))?.status).toBe("pending");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 2,
+      () => "second elicitation",
+    );
+    expect((ofType(sessionId, "elicitation")[1]!.content as { body: string }).body).toContain(
+      second.id,
+    );
+
+    await reply(sessionId, issueId, "Deny", approver.linearUserId);
+    expect((await getApprovalRequestById(second.id))?.status).toBe("rejected");
   });
 
   test("linearReplyChoice maps picks and free text to inline choices", () => {
@@ -396,6 +598,76 @@ describe("follow-up on a completed session (item 5)", () => {
     expect(taskSessionMap.get(followUp!.id)).toBe(sessionId);
   });
 
+  async function finishedIssue(name: string) {
+    const identifier = `${name}-${crypto.randomUUID().slice(0, 8)}`;
+    const contextKey = linearContextKey({ issueIdentifier: identifier });
+    const issueId = `issue-${name}-${crypto.randomUUID()}`;
+    const first = await createTaskExtended("first pass", { source: "linear", contextKey });
+    await completeTask(first.id, "done");
+    await createTrackerSync({
+      provider: "linear",
+      entityType: "task",
+      providerEntityType: "Issue",
+      swarmId: first.id,
+      externalId: issueId,
+      syncDirection: "inbound",
+    });
+    return { identifier, contextKey, issueId, first };
+  }
+
+  test("two prompts at once on a finished task create one follow-up", async () => {
+    const { identifier, contextKey, issueId } = await finishedIssue("PAR");
+    const prompt = (body: string) =>
+      handleAgentSessionPrompted({
+        type: "AgentSessionEvent",
+        action: "prompted",
+        agentSession: { id: "session-par", issue: { id: issueId, identifier, title: "Par" } },
+        agentActivity: { content: { body } },
+      });
+    await Promise.all([prompt("Also do A."), prompt("Also do B.")]);
+    expect(await liveTasks(contextKey)).toHaveLength(1);
+  });
+
+  test("two new sessions at once on a finished task create one follow-up", async () => {
+    const { identifier, contextKey, issueId } = await finishedIssue("SES");
+    const open = (sessionId: string) =>
+      handleAgentSessionEvent({
+        type: "AgentSessionEvent",
+        action: "created",
+        agentSession: {
+          id: sessionId,
+          issue: {
+            id: issueId,
+            identifier,
+            title: "Sessions",
+            url: "https://linear.app/acme/issue/SES",
+            state: { type: "unstarted" },
+            labels: [],
+          },
+        },
+      });
+    await Promise.all([open("session-ses-1"), open("session-ses-2")]);
+    expect(await liveTasks(contextKey)).toHaveLength(1);
+  });
+
+  test("a live descendant of the finished task refuses the prompt", async () => {
+    const { identifier, contextKey, issueId, first } = await finishedIssue("DESC");
+    const child = await createTaskExtended("delegated step, still running", {
+      contextKey,
+      parentTaskId: first.id,
+      bypassTrackerContextDedup: true,
+    });
+    await handleAgentSessionPrompted({
+      type: "AgentSessionEvent",
+      action: "prompted",
+      agentSession: { id: "session-desc", issue: { id: issueId, identifier, title: "Desc" } },
+      agentActivity: { content: { body: "One more thing" } },
+    });
+    expect((await getTrackerSyncByExternalId("linear", "task", issueId))?.swarmId).toBe(first.id);
+    expect((await liveTasks(contextKey)).map((t) => t.id)).toEqual([child.id]);
+    expect(taskSessionMap.get(child.id)).toBe("session-desc");
+  });
+
   test("live work elsewhere on the issue still refuses the duplicate", async () => {
     const identifier = `FUP-LIVE-${Date.now()}`;
     const contextKey = linearContextKey({ issueIdentifier: identifier });
@@ -456,11 +728,58 @@ describe("rate limits (item 6)", () => {
       expect(attempts).toBe(1);
     } finally {
       _setLinearRetrySleep(async () => {});
-      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        if (String(input) !== LINEAR_GRAPHQL) return realFetch(input, init);
-        calls.push(JSON.parse(String(init?.body)) as GraphqlCall);
-        return Response.json({ data: { ok: { success: true } } });
-      }) as typeof fetch;
+      installFakeLinear();
+    }
+  });
+
+  test("a progress retry still waiting on Retry-After when the session ends is dropped", async () => {
+    const { task, sessionId } = await trackedSessionTask("retry-order");
+    let release: () => void = () => {};
+    let waiting = false;
+    _setLinearRetrySleep(() => {
+      waiting = true;
+      return new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    });
+    let limited = false;
+    respond = (call) => {
+      const input = call.variables.input as Record<string, unknown>;
+      if (limited || !call.query.includes("agentActivityCreate") || typeOf(input) !== "action") {
+        return;
+      }
+      limited = true;
+      return new Response("{}", { status: 429, headers: { "Retry-After": "1" } });
+    };
+    try {
+      workflowEventBus.emit("task.progress", { taskId: task.id, progress: "Halfway there" });
+      await waitUntil(
+        () => waiting,
+        () => "the 429 retry wait",
+      );
+      await completeTask(task.id, "Done.");
+      await waitUntil(
+        () => ofType(sessionId, "response").length === 1,
+        () => "response activity",
+      );
+      release();
+      await Bun.sleep(50);
+      const actions = ofType(sessionId, "action").filter((a) =>
+        String((a.content as { parameter?: string }).parameter).includes("Halfway"),
+      );
+      // Only the rate-limited first attempt: the retry never lands after the response.
+      expect(actions).toHaveLength(1);
+      const lastActionAt = calls.lastIndexOf(
+        calls.find((c) => (c.variables.input as Record<string, unknown>) === actions[0])!,
+      );
+      const responseAt = calls.findIndex(
+        (c) =>
+          c.query.includes("agentActivityCreate") &&
+          typeOf(c.variables.input as Record<string, unknown>) === "response",
+      );
+      expect(lastActionAt).toBeLessThan(responseAt);
+    } finally {
+      _setLinearRetrySleep(async () => {});
     }
   });
 
