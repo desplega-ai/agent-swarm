@@ -41,7 +41,17 @@ async function summarize(ctx: ScenarioContext, label: string) {
         taskId: automatic.taskId,
         status: "completed",
         output: `${summary} [citation:1]`,
-        citations: [{ index: 1, kind: "url", ref: "https://example.com/checks", label: "Checks" }],
+        citations: [
+          { index: 1, kind: "url", ref: "https://example.com/checks", label: "Checks" },
+          // A verification: its check (✓) follows the footer on Slack.
+          {
+            index: 2,
+            kind: "url",
+            ref: "https://example.com/checks",
+            label: "Checks page",
+            verifies: "checks page loads 200",
+          },
+        ],
       }),
       "Complete the Slack task with a citation",
     );
@@ -73,7 +83,9 @@ export const slackReplyFooterToggle: Scenario = {
   groups: ["visuals-v2"],
   async run(ctx) {
     await enableSlackRenderV2Only(ctx);
-    await ctx.restartSut({ env: { SLACK_REPLY_FOOTER_ENABLED: "false" } });
+    // Verifications are off by default; both legs turn them on to show the check follows the footer.
+    const verifications = { CITATION_VERIFIES_ENABLED: "true" };
+    await ctx.restartSut({ env: { ...verifications, SLACK_REPLY_FOOTER_ENABLED: "false" } });
     try {
       await registerLead(ctx, `e2e-lead-footer-${ctx.nonce}`);
       const { threadTs, taskId, leadId } = await askAndClaim(ctx, "list the release checks");
@@ -116,11 +128,20 @@ export const slackReplyFooterToggle: Scenario = {
 
       const off = await summarize(ctx, "footer-off");
       expect(!off.blocks.includes(off.shortId), "The outcome still has a footer");
+      expect(
+        !off.blocks.includes("✓") && off.blocks.includes("Checks page"),
+        "The outcome shows the verified check with the footer off",
+      );
+      // The default footer: the same card, with its footer and check. The pair is the visual proof.
+      await ctx.restartSut({ env: verifications });
+      const on = await summarize(ctx, "footer-on");
+      expect(on.blocks.includes(on.shortId), "The outcome has no footer with the default setting");
+      expect(
+        on.blocks.includes("✓ checks page loads 200"),
+        "The outcome lost the verified check with the footer on",
+      );
     } finally {
       await ctx.restartSut();
     }
-    // The default setting again: the same card, with its footer. The pair is the visual proof.
-    const on = await summarize(ctx, "footer-on");
-    expect(on.blocks.includes(on.shortId), "The outcome has no footer with the default setting");
   },
 };

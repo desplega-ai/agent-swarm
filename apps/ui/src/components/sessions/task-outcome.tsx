@@ -15,6 +15,7 @@ import { InlineIdentifierCode } from "@/components/shared/inline-identifier-code
 import { JsonTree } from "@/components/shared/json-tree";
 import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { ShowMore } from "@/components/shared/show-more";
+import { TaskCitationSources } from "@/components/shared/task-citation-sources";
 import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -63,7 +64,9 @@ export function TaskOutcome({
     return (
       <>
         <OutcomeProse
-          text={renderTaskCitations(task.output, task.citations ?? [], "markdown")}
+          text={renderTaskCitations(task.output, task.citations ?? [], "markdown", false)}
+          copyText={outcomeCopyText(task) ?? ""}
+          sources={<TaskCitationSources text={task.output} citations={task.citations ?? []} />}
           hideCopy={hideCopy}
           clamp={clamp}
         />
@@ -96,10 +99,15 @@ const STREAMDOWN_COMPONENTS = { inlineCode: InlineIdentifierCode, "swarm-link": 
  */
 function OutcomeProse({
   text,
+  copyText,
+  sources,
   hideCopy,
   clamp,
 }: {
   text: string;
+  copyText: string;
+  /** Drawn under the text: a verification's check icon is not markdown. */
+  sources: ReactNode;
   hideCopy: boolean;
   clamp: boolean;
 }) {
@@ -114,12 +122,13 @@ function OutcomeProse({
       <Streamdown components={STREAMDOWN_COMPONENTS} rehypePlugins={rehypePlugins}>
         {normalizeNewlines(trimmed)}
       </Streamdown>
+      {sources}
     </div>
   );
   // The clamp wraps only the text: the absolutely positioned Copy button is
   // taller than one line, and inside `ShowMore` it would count as overflow.
   return (
-    <OutcomeCopyShell copyText={trimmed} hideCopy={hideCopy}>
+    <OutcomeCopyShell copyText={copyText} hideCopy={hideCopy}>
       {clamp ? <ShowMore>{prose}</ShowMore> : prose}
     </OutcomeCopyShell>
   );

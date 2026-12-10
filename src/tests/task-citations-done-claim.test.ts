@@ -26,6 +26,10 @@ describe("done claims and verification claims", () => {
     "Deployed to prod.",
     "CI is green.",
     "The page is live.",
+    "CI passed.",
+    "Deploy succeeded.",
+    "Shipped v2.",
+    "Merged #123 at abc123.",
   ])("%s is a done claim", (text) => {
     expect(doneClaim(text)).toBe(text);
   });
@@ -38,6 +42,12 @@ describe("done claims and verification claims", () => {
     "It isn’t deployed yet.",
     "The fix cannot be deployed today.",
     "Opened the PR; CI still running.",
+    "Passed it to Reviewer.",
+    "Replied with the merged PR.",
+    "I merge once CI is green.",
+    "It will be deployed.",
+    "They won't merge.",
+    "Added a PR-merged wake.",
   ])("%s is not a done claim", (text) => {
     expect(doneClaim(text)).toBeNull();
   });

@@ -23,6 +23,7 @@ import { JsonTree } from "@/components/shared/json-tree";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { TaskAttachmentsSection } from "@/components/shared/task-attachments-section";
+import { TaskCitationSources } from "@/components/shared/task-citation-sources";
 import { TaskTranscript } from "@/components/shared/transcript/task-transcript";
 import { buildTranscriptRows } from "@/components/shared/transcript/transcript-rows";
 import { Button } from "@/components/ui/button";
@@ -89,8 +90,14 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
         <ShowMore>
           <div className="text-sm leading-relaxed text-foreground/90 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
             <Streamdown>
-              {renderTaskCitations(normalizeNewlines(output), task?.citations ?? [], "markdown")}
+              {renderTaskCitations(
+                normalizeNewlines(output),
+                task?.citations ?? [],
+                "markdown",
+                false,
+              )}
             </Streamdown>
+            <TaskCitationSources text={output} citations={task?.citations ?? []} />
           </div>
         </ShowMore>
       )}

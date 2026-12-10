@@ -106,6 +106,8 @@ describe("citation persistence and completion warnings", () => {
   const dbPath = `/tmp/test-task-citations-${crypto.randomUUID()}.sqlite`;
   let agentId: string;
   beforeAll(async () => {
+    // Verifications are off by default; the refusal tests below need them on.
+    process.env.CITATION_VERIFIES_ENABLED = "true";
     initDb(dbPath);
     agentId = (
       await createAgent({
@@ -118,6 +120,7 @@ describe("citation persistence and completion warnings", () => {
     ).id;
   });
   afterAll(async () => {
+    delete process.env.CITATION_VERIFIES_ENABLED;
     closeDb();
     await Promise.all(["", "-wal", "-shm"].map((suffix) => rm(dbPath + suffix, { force: true })));
   });

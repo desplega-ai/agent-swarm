@@ -27,6 +27,7 @@ import {
   getTaskCitations,
   hasTaskCitationCheckRefusal,
   hasTaskVerificationCheckRefusal,
+  isCitationVerifiesEnabled,
   MAX_TASK_CITATIONS,
   upsertTaskCitations,
 } from "@/be/task-citations";
@@ -693,7 +694,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         // Progress, attachments, and citations from this call still commit.
         if (status === "completed" && existingTask.agentId === agent.id) {
           const text = output ?? existingTask.output ?? "";
-          const taskCitations = await getTaskCitations(taskId);
+          const taskCitations = await getTaskCitations(taskId, { withVerifies: true });
           const issues = taskCitations.length ? taskCitationIssues(text, taskCitations) : undefined;
           const problems = issues
             ? [
@@ -711,7 +712,8 @@ export const registerStoreProgressTool = (server: McpServer) => {
             : [];
           // A done/fixed/live claim needs a verification: a renderable citation
           // with a non-blank `verifies`. Schema output is not prose.
-          const claim = existingTask.outputSchema ? null : doneClaim(text);
+          const claim =
+            existingTask.outputSchema || !isCitationVerifiesEnabled() ? null : doneClaim(text);
           const unverifiedClaim =
             claim &&
             !taskCitations.some((entry) => citationVerifies(entry) && !citationDropReason(entry))
@@ -964,7 +966,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         success && status === "completed"
           ? taskCitationWarnings(
               result.task?.output ?? output ?? "",
-              await getTaskCitations(taskId),
+              await getTaskCitations(taskId, { withVerifies: true }),
             )
           : [];
       return success
