@@ -1,15 +1,16 @@
 /**
- * The `npm` import source (#4101): one exact version of a public package.
+ * The `npm` import source (#4101): one exact version of a package on the
+ * public registry or a private one (`registry` + `tokenEnv`).
  *
- * Reads the version's registry metadata, downloads the tarball, checks it
+ * Reads the package's registry metadata, downloads the tarball, checks it
  * against `dist.integrity` (sha512), and extracts its regular files into a
  * cache keyed by that integrity. The `dir` pipeline then reads the tree.
  * Nothing from the package runs: no install, no lifecycle scripts. Symlinks,
  * hard links and devices are never extracted, and an entry path that leaves
  * the package rejects the whole tarball.
  *
- * A cached version needs no network. Every failure throws before anything is
- * written to the database.
+ * A cached version needs no network and no token. Every failure throws before
+ * anything is written to the database. Error text never carries the token.
  */
 
 import { mkdir, rename, rm, stat } from "node:fs/promises";
@@ -19,19 +20,28 @@ import { isSafeBundlePath } from "../../extensions/bundle-path";
 import { swarmDataDir } from "../../utils/data-dir";
 import type { NpmImportSource } from "./schema";
 
-export type NpmSourceOptions = { registry?: string; cacheDir?: string };
+export type NpmSourceOptions = { cacheDir?: string };
 
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const FETCH_TIMEOUT_MS = 30_000;
 /** Caps the unpacked tar, so a gzip bomb fails instead of filling memory. */
 const MAX_UNPACKED_BYTES = 200 * 1024 * 1024;
 
-async function get(url: string, what: string): Promise<Response> {
+async function get(
+  url: string,
+  what: string,
+  headers: Record<string, string>,
+  tokenEnv: string | undefined,
+): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    response = await fetch(url, { headers, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   } catch {
     throw new Error(`${what}: registry unreachable`);
+  }
+  if (response.status === 401 || response.status === 403) {
+    const hint = tokenEnv ? `check the token in ${tokenEnv}` : "a private package needs tokenEnv";
+    throw new Error(`${what}: registry denied access (HTTP ${response.status}), ${hint}`);
   }
   if (!response.ok) throw new Error(`${what}: registry answered HTTP ${response.status}`);
   return response;
@@ -71,7 +81,7 @@ export async function fetchNpmPackage(
   source: NpmImportSource,
   options: NpmSourceOptions = {},
 ): Promise<string> {
-  const registry = (options.registry ?? DEFAULT_REGISTRY).replace(/\/+$/, "");
+  const registry = (source.registry ?? DEFAULT_REGISTRY).replace(/\/+$/, "");
   const cacheDir = options.cacheDir ?? join(swarmDataDir(), "import-cache", "npm");
   const spec = `${source.package}@${source.version}`;
   const pointer = join(cacheDir, encodeURIComponent(spec));
@@ -86,18 +96,40 @@ export async function fetchNpmPackage(
     if ((await stat(dir).catch(() => null))?.isDirectory()) return dir;
   }
 
-  const metadata = (await (
-    await get(`${registry}/${source.package.replace("/", "%2f")}/${source.version}`, spec)
+  const token = source.tokenEnv ? process.env[source.tokenEnv]?.trim() : undefined;
+  if (source.tokenEnv && !token) throw new Error(`${spec}: env var ${source.tokenEnv} is not set`);
+  const auth: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+
+  // The whole packument (abbreviated form where supported): every registry serves it,
+  // unlike the `<name>/<version>` route.
+  const packument = (await (
+    await get(
+      `${registry}/${source.package.replace("/", "%2f")}`,
+      spec,
+      { ...auth, Accept: "application/vnd.npm.install-v1+json, application/json" },
+      source.tokenEnv,
+    )
   )
     .json()
-    .catch(() => null)) as { dist?: { tarball?: unknown; integrity?: unknown } } | null;
-  const expected = sha512Of(metadata?.dist?.integrity);
-  const tarballUrl = metadata?.dist?.tarball;
+    .catch(() => null)) as {
+    versions?: Record<string, { dist?: { tarball?: unknown; integrity?: unknown } }>;
+  } | null;
+  const dist = packument?.versions?.[source.version]?.dist;
+  const expected = sha512Of(dist?.integrity);
+  const tarballUrl = dist?.tarball;
   if (!expected || typeof tarballUrl !== "string") {
-    throw new Error(`${spec}: registry metadata has no tarball or sha512 integrity`);
+    throw new Error(
+      `${spec}: version missing from registry metadata, or it has no tarball or sha512 integrity`,
+    );
   }
 
-  const gzipped = new Uint8Array(await (await get(tarballUrl, `${spec} tarball`)).arrayBuffer());
+  // The token goes only to the registry's own origin. fetch drops it on a cross-origin redirect.
+  const sameOrigin = URL.parse(tarballUrl)?.origin === new URL(registry).origin;
+  const gzipped = new Uint8Array(
+    await (
+      await get(tarballUrl, `${spec} tarball`, sameOrigin ? auth : {}, source.tokenEnv)
+    ).arrayBuffer(),
+  );
   const actual = new Bun.CryptoHasher("sha512").update(gzipped).digest("base64");
   if (actual !== expected) throw new Error(`${spec}: tarball does not match dist.integrity`);
 

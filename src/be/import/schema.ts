@@ -69,7 +69,7 @@ const NpmSourceSchema = z
     id: SourceIdSchema,
     type: z
       .literal("npm")
-      .describe("One exact version of a package on the public npm registry. Nothing in it runs."),
+      .describe("One exact version of a package on an npm registry. Nothing in it runs."),
     package: z
       .string()
       .max(214)
@@ -82,6 +82,21 @@ const NpmSourceSchema = z
       .string()
       .regex(EXACT_SEMVER, "must be an exact version such as 1.2.3, not a range or dist-tag")
       .describe("Exact version. Change it and restart to upgrade."),
+    registry: z
+      .url({ protocol: /^https?$/, error: "must be an http(s) URL" })
+      .refine((url) => {
+        const { username, password } = new URL(url);
+        return !username && !password;
+      }, "must not carry credentials; use tokenEnv")
+      .optional()
+      .describe("Registry base URL. Defaults to https://registry.npmjs.org."),
+    tokenEnv: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name")
+      .optional()
+      .describe(
+        "Name of the env var holding the registry token, sent as a Bearer token. Never the token itself.",
+      ),
     onConflict: OnConflictSchema,
   })
   .strict();

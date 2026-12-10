@@ -53,7 +53,7 @@
           "type": {
             "type": "string",
             "const": "npm",
-            "description": "One exact version of a package on the public npm registry. Nothing in it runs."
+            "description": "One exact version of a package on an npm registry. Nothing in it runs."
           },
           "package": {
             "type": "string",
@@ -65,6 +65,16 @@
             "type": "string",
             "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
             "description": "Exact version. Change it and restart to upgrade."
+          },
+          "registry": {
+            "description": "Registry base URL. Defaults to https://registry.npmjs.org.",
+            "type": "string",
+            "format": "uri"
+          },
+          "tokenEnv": {
+            "description": "Name of the env var holding the registry token, sent as a Bearer token. Never the token itself.",
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
           "onConflict": {
             "default": "noop",
