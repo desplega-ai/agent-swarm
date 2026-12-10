@@ -23,6 +23,7 @@ import { setUserRoles } from "../be/rbac-roles";
 import { findOrCreateUserByEmail, linkIdentity } from "../be/users";
 import { answerApprovalFromChat } from "../http/approval-chat-answer";
 import {
+  _hasSessionDecision,
   extractSessionLinks,
   initLinearOutboundSync,
   teardownLinearOutboundSync,
@@ -628,6 +629,83 @@ describe("elicitation (item 2)", () => {
     await Bun.sleep(20);
     await reply(sessionId, issueId, "Approve", approver.linearUserId);
     expect((await getApprovalRequestById(request.id))?.status).toBe("approved");
+  });
+
+  test("a message that lands while the question's post is in flight is a prompt, even when Linear then refuses the post", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("in-flight");
+    let release!: () => void;
+    const settled = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let inFlight = false;
+    respond = async (call) => {
+      const input = call.variables.input as Record<string, unknown>;
+      if (!call.query.includes("agentActivityCreate") || typeOf(input) !== "elicitation") return;
+      inFlight = true;
+      await settled;
+      return Response.json({ data: { agentActivityCreate: { success: false } } });
+    };
+    const request = await createApprovalRequest({
+      id: crypto.randomUUID(),
+      title: "Which environment?",
+      questions: [{ id: "q1", type: "text", label: "Which environment?" }],
+      approvers: { policy: "any" },
+      sourceTaskId: task.id,
+    });
+    workflowEventBus.emit("approval.created", { requestId: request.id, sourceTaskId: task.id });
+    await waitUntil(
+      () => inFlight,
+      () => "the elicitation post",
+    );
+    const user = await linkedLinearUser("in-flight");
+    // Before the fix the record written ahead of the post let this message answer it.
+    const message = reply(sessionId, issueId, "staging", user.linearUserId);
+    await Bun.sleep(20);
+    release();
+    await message;
+    expect((await getApprovalRequestById(request.id))?.status).toBe("pending");
+  });
+
+  test("a result held across a restart reaches the closing response", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("restart-hold");
+    await ask(task.id, "Ship it?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "elicitation activity",
+    );
+    await completeTask(task.id, "Asked whether to ship; waiting.");
+    await Bun.sleep(20);
+    // A restart drops every in-memory map; the source task's result is in the database.
+    teardownLinearOutboundSync();
+    taskSessionMap.delete(task.id);
+    shownElicitations.delete(sessionId);
+    await Bun.sleep(5);
+    initLinearOutboundSync();
+    const approver = await linkedLinearUser("restart-hold");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const followUpId = await sessionMovedFrom(sessionId, task.id);
+    await completeTask(followUpId, "Shipped.");
+    // Before the fix the restored source task looked unfinished and held the session forever.
+    await waitUntil(
+      () => ofType(sessionId, "response").length === 1,
+      () => "the closing response",
+    );
+    const body = (ofType(sessionId, "response")[0]!.content as { body: string }).body;
+    expect(body).toContain("Asked whether to ship; waiting.");
+    expect(body).toContain("Shipped.");
+  });
+
+  test("a closed session keeps no settled close decision (or its output) in memory", async () => {
+    const { task, sessionId } = await trackedSessionTask("forget");
+    await completeTask(task.id, "Done.");
+    await waitUntil(
+      () => ofType(sessionId, "response").length === 1,
+      () => "the closing response",
+    );
+    await waitUntil(
+      () => !_hasSessionDecision(sessionId),
+      () => "the session's close decision stayed in memory",
+    );
   });
 
   test("linearReplyChoice maps picks and free text to inline choices", () => {

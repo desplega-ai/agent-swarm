@@ -13,7 +13,6 @@ import {
   incrKv,
   upsertKv,
 } from "../be/db";
-import { deleteKvIfValue } from "../be/db/kv";
 import { getOAuthTokens } from "../be/db-queries/oauth";
 import {
   createTrackerSync,
@@ -421,8 +420,10 @@ async function postNextElicitationNow(sessionId: string): Promise<void> {
   const request = await getApprovalRequestById(next.id);
   if (!request) return;
   const { body, options } = elicitationFor(request);
-  // Recorded before the post, so a fast reply finds it, and dropped unless Linear confirms
-  // the post: a reply answers only a question the session really shows.
+  // Recorded only once Linear confirms the post: a reply to a refused post is a prompt, and a
+  // crash mid-post leaves no record.
+  const posted = await postAgentSessionElicitation(sessionId, body, options).catch(() => false);
+  if (!posted) return;
   const shown: ShownElicitation = { requestId: next.id, taskIds: sessionTasks(sessionId) };
   await upsertKv({
     namespace: ELICITATION_NAMESPACE,
@@ -431,11 +432,6 @@ async function postNextElicitationNow(sessionId: string): Promise<void> {
     valueType: "json",
     expiresAt: Date.now() + ELICITATION_TTL_MS,
   });
-  const posted = await postAgentSessionElicitation(sessionId, body, options).catch(() => false);
-  if (!posted) {
-    await deleteKvIfValue(ELICITATION_NAMESPACE, sessionId, shown, "json");
-    return;
-  }
   shownElicitations.set(sessionId, next.id);
 }
 
@@ -1260,6 +1256,8 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
   // A reply answers the question this session shows, read from the database so it holds after
   // a restart. A prompt in another session on the issue is a prompt. The approval's
   // follow-up task then continues this session (see linear/outbound.ts).
+  // A question post still in flight settles first: the reply answers it only if Linear shows it.
+  await elicitationPosts.get(sessionId)?.catch(() => {});
   const shown = sessionId ? await readShownElicitation(sessionId) : null;
   if (shown) {
     // After a restart the session map is empty: put back the tasks the session had.

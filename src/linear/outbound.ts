@@ -5,6 +5,7 @@ import {
   updateTrackerSync,
 } from "../be/db-queries/tracker";
 import { ensureToken } from "../oauth/ensure-token";
+import { type AgentTask, isTerminalTaskStatus } from "../types";
 import { withUiSpecFallback } from "../ui-spec/fallback";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { workflowEventBus } from "../workflows/event-bus";
@@ -68,6 +69,7 @@ const onApprovalResolved = observed("approval.resolved", handleApprovalResolved)
 export function initLinearOutboundSync(): void {
   if (subscribed) return;
   subscribed = true;
+  subscribedAt = Date.now();
 
   workflowEventBus.on("task.created", onTaskCreated);
   workflowEventBus.on("task.completed", onTaskCompleted);
@@ -82,6 +84,10 @@ export function initLinearOutboundSync(): void {
 export function teardownLinearOutboundSync(): void {
   if (!subscribed) return;
   subscribed = false;
+  // In-memory session state does not outlive the subscription, as after a restart.
+  heldResults.clear();
+  reportedTasks.clear();
+  sessionDecisions.clear();
 
   workflowEventBus.off("task.created", onTaskCreated);
   workflowEventBus.off("task.completed", onTaskCompleted);
@@ -181,9 +187,12 @@ const sessionEpochs = new Map<string, number>();
 // sessionId → results of the session's tasks that finished while it stayed open, posted
 // ahead of the last one in the response that closes it.
 const heldResults = new Map<string, string[]>();
-// sessionId → its tasks whose finish was handled, and the tail of those decisions.
+// sessionId → its tasks whose finish was handled, and the tail of those decisions (dropped
+// once settled).
 const reportedTasks = new Map<string, Set<string>>();
 const sessionDecisions = new Map<string, Promise<string | null>>();
+// When this process subscribed: a member that finished before it never reports here.
+let subscribedAt = 0;
 // sessionId → the tail of its plan/link writes, so a late progress write never lands
 // after the final plan.
 const sessionWrites = new Map<string, Promise<void>>();
@@ -297,13 +306,27 @@ async function handleApprovalResolved(data: unknown): Promise<void> {
   await postNextElicitation(sessionId);
 }
 
+const failedText = (reason?: string | null) =>
+  reason?.trim() ? `Task failed.\n\n${reason}` : "Task failed.";
+const CANCELLED_TEXT = "Task cancelled.";
+
+/** A finished session task's result, read from storage so it survives a restart. */
+async function storedResult(task: AgentTask): Promise<string | null> {
+  if (task.status === "completed")
+    return task.output?.trim() ? withUiSpecFallback(task.id, task.output) : null;
+  if (task.status === "failed") return failedText(task.failureReason);
+  if (task.status === "cancelled") return CANCELLED_TEXT;
+  return null;
+}
+
 /**
  * A session task finished. While another of the session's tasks has not reported its own
  * finish (it still runs, is deferred, or its handler has not run yet), or, for a completion,
  * a question the session's tasks asked is open, the session stays open and this result waits.
- * Otherwise returns the text that closes the session: every held result, then this one.
- * Null = held. One decision at a time per session, so two tasks finishing together close it
- * once.
+ * A member that finished before this process subscribed (a restart) never reports: its result
+ * comes from storage. Otherwise returns the text that closes the session: every held result,
+ * then this one. Null = held. One decision at a time per session, so two tasks finishing
+ * together close it once.
  */
 function closeOrHoldSession(
   sessionId: string,
@@ -317,16 +340,23 @@ function closeOrHoldSession(
       if (taskSessionMap.get(taskId) !== sessionId) return null;
       const reported = reportedTasks.get(sessionId) ?? new Set<string>();
       reportedTasks.set(sessionId, reported.add(taskId));
+      const held = heldResults.get(sessionId) ?? [];
       let open = false;
       for (const other of sessionTasks(sessionId)) {
         if (reported.has(other)) continue;
         const task = await getTaskById(other);
-        if (task) open = true;
+        if (!task) continue;
+        const finished = task.finishedAt ? Date.parse(task.finishedAt) : Number.NaN;
+        if (isTerminalTaskStatus(task.status) && !task.deferredAt && finished < subscribedAt) {
+          reported.add(other);
+          const result = await storedResult(task);
+          if (result) held.push(result);
+        } else open = true;
       }
       if (!open && holdForQuestions) open = (await pendingSessionRequests(sessionId)).length > 0;
-      const held = heldResults.get(sessionId) ?? [];
       if (open) {
-        if (text) heldResults.set(sessionId, [...held, text]);
+        if (text) held.push(text);
+        heldResults.set(sessionId, held);
         return null;
       }
       heldResults.delete(sessionId);
@@ -335,7 +365,16 @@ function closeOrHoldSession(
       return [...held, text].filter(Boolean).join("\n\n---\n\n");
     });
   sessionDecisions.set(sessionId, run);
+  const forget = () => {
+    if (sessionDecisions.get(sessionId) === run) sessionDecisions.delete(sessionId);
+  };
+  run.then(forget, forget);
   return run;
+}
+
+/** Test hook: whether a close-or-hold decision is still kept for the session. */
+export function _hasSessionDecision(sessionId: string): boolean {
+  return sessionDecisions.has(sessionId);
 }
 
 // Linear documents no size limit for a comment or an AgentActivity body. 30k chars stays under
@@ -382,7 +421,7 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
   // A question the session's tasks asked is still open, or another of its tasks still runs:
   // the session stays open, and the last task to finish posts this result with its own.
   const text = sessionId ? await closeOrHoldSession(sessionId, taskId, own, true) : own;
-  if (text === null) {
+  if (sessionId && text === null) {
     console.log(
       `[Linear Outbound] Session ${sessionId} stays open; holding task ${taskId}'s result`,
     );
@@ -442,7 +481,7 @@ async function handleTaskFailed(data: unknown): Promise<void> {
 
   // Keep the one-line "Task failed." lead: without it a plain fallback comment reads like
   // a normal answer.
-  const own = failureReason?.trim() ? `Task failed.\n\n${failureReason}` : "Task failed.";
+  const own = failedText(failureReason);
   const text = sessionId ? await closeOrHoldSession(sessionId, taskId, own, false) : own;
   if (text === null) return;
   const body = formatLinearOutcomeBody(text, taskId);
@@ -494,8 +533,8 @@ async function handleTaskCancelled(data: unknown): Promise<void> {
   if (sync && shouldSkipForLoopPrevention(sync)) return;
 
   const text = sessionId
-    ? await closeOrHoldSession(sessionId, taskId, "Task cancelled.", false)
-    : "Task cancelled.";
+    ? await closeOrHoldSession(sessionId, taskId, CANCELLED_TEXT, false)
+    : CANCELLED_TEXT;
   if (text === null) return;
   const body = formatLinearOutcomeBody(text, taskId);
 

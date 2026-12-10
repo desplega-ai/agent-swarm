@@ -265,6 +265,27 @@ describe("Linear Outbound Sync", () => {
     ]);
   });
 
+  test("task.completed with no output and no AgentSession still posts a short comment", async () => {
+    const taskId = "outbound-no-session-empty";
+    await createTrackerSync({
+      provider: "linear",
+      entityType: "task",
+      swarmId: taskId,
+      externalId: "LIN-OUT-NO-SESSION-EMPTY",
+      syncDirection: "bidirectional",
+    });
+
+    workflowEventBus.emit("task.completed", { taskId });
+    await waitForSwarmSync(taskId);
+
+    expect(mockCreateComment).toHaveBeenCalledTimes(1);
+    expect((mockCreateComment.mock.calls[0] as unknown[])[0]).toEqual({
+      issueId: "LIN-OUT-NO-SESSION-EMPTY",
+      body: "Task completed.",
+    });
+    expect((await getTrackerSync("linear", "task", taskId))!.lastSyncOrigin).toBe("swarm");
+  });
+
   describe("formatLinearOutcomeBody", () => {
     const savedDashboard = process.env.SWARM_DASHBOARD_URL;
     const savedApp = process.env.APP_URL;
