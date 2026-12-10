@@ -388,6 +388,9 @@
                     "label": {
                       "type": "string"
                     },
+                    "userId": {
+                      "type": "string"
+                    },
                     "starter": {
                       "type": "boolean"
                     },
@@ -46727,6 +46730,9 @@
                                         "verbosity": {
                                           "type": "string"
                                         },
+                                        "noProfile": {
+                                          "type": "boolean"
+                                        },
                                         "roles": {
                                           "type": "array",
                                           "items": {
@@ -46751,6 +46757,9 @@
                                         "trust"
                                       ]
                                     }
+                                  },
+                                  "untrustedMore": {
+                                    "type": "boolean"
                                   },
                                   "everyone": {
                                     "type": "string",
@@ -50224,6 +50233,9 @@
                                       "verbosity": {
                                         "type": "string"
                                       },
+                                      "noProfile": {
+                                        "type": "boolean"
+                                      },
                                       "roles": {
                                         "type": "array",
                                         "items": {
@@ -50248,6 +50260,9 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "untrustedMore": {
+                                  "type": "boolean"
                                 },
                                 "everyone": {
                                   "type": "string",
@@ -50495,6 +50510,9 @@
                                       "verbosity": {
                                         "type": "string"
                                       },
+                                      "noProfile": {
+                                        "type": "boolean"
+                                      },
                                       "roles": {
                                         "type": "array",
                                         "items": {
@@ -50519,6 +50537,9 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "untrustedMore": {
+                                  "type": "boolean"
                                 },
                                 "everyone": {
                                   "type": "string",

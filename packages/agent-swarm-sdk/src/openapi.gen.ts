@@ -696,6 +696,7 @@ export interface components {
                     adapter: string;
                     externalId: string;
                     label: string;
+                    userId?: string;
                     starter?: boolean;
                     newest?: boolean;
                     asked?: boolean;

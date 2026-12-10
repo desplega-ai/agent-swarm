@@ -68,7 +68,7 @@ export async function identityUser(
 }
 
 /**
- * The user a Slack person's row describes, and the name to show for them.
+ * The user a Slack or chat person's row describes, and the name to show for them.
  * `requester` is set for the trusted newest sender whose stored user is the
  * task's requester: that person is the requester of record, the user the
  * Requester Profile describes, so the row, the profile and the tool agree also
@@ -76,7 +76,7 @@ export async function identityUser(
  * task inherits its parent's rows and can have another requester (a dashboard
  * follow-up on a Slack task): the newest row then stays the Slack sender.
  */
-export async function slackRowUser(args: {
+export async function identityRowUser(args: {
   identity: IdentityResolution;
   stored: User | null | undefined;
   requester?: User | null;

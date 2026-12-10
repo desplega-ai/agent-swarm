@@ -19216,11 +19216,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        noProfile?: boolean;
                                         roles?: string[];
                                         inactive?: boolean;
                                         /** @enum {string} */
                                         access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    untrustedMore?: boolean;
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
                                     commonAccess?: string;
@@ -21320,11 +21322,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        noProfile?: boolean;
                                         roles?: string[];
                                         inactive?: boolean;
                                         /** @enum {string} */
                                         access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    untrustedMore?: boolean;
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
                                     commonAccess?: string;
@@ -21398,11 +21402,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        noProfile?: boolean;
                                         roles?: string[];
                                         inactive?: boolean;
                                         /** @enum {string} */
                                         access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    untrustedMore?: boolean;
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
                                     commonAccess?: string;
@@ -34854,6 +34860,7 @@ export interface components {
                     adapter: string;
                     externalId: string;
                     label: string;
+                    userId?: string;
                     starter?: boolean;
                     newest?: boolean;
                     asked?: boolean;

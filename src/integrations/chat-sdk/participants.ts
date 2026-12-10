@@ -3,8 +3,14 @@ import type { TaskChatParticipant, TaskChatParticipants } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import type { ChatBufferedMessage } from "./thread-buffer";
 
-/** People listed in the prompt; the rest render as `<N more...>`. */
-export const CHAT_PARTICIPANT_CAP = 10;
+/**
+ * People stored on a task. Every sender of a batch wrote part of the task text,
+ * so the list keeps them all up to this bound. The prompt lists the first ten
+ * (`CHAT_PARTICIPANT_DISPLAY_CAP` in `src/http/requested-by.ts`).
+ */
+export const CHAT_PARTICIPANT_STORED_CAP = 50;
+/** Longest label, id included: every reader keeps a label of this length whole. */
+const LABEL_MAX = 60;
 
 type ParticipantInput = Pick<ChatBufferedMessage, "userId" | "userName" | "facts">;
 type BatchMessageInput = Pick<ChatBufferedMessage, "userId" | "userName" | "text" | "facts">;
@@ -37,9 +43,15 @@ export function formatChatAuthoredMessage(label: string, text: string): string {
   return `${oneLine(label)}: ${text.split(/\r\n|[\n\r\u2028\u2029]/).join("\n  ")}`;
 }
 
-/** A label that names the sender's id: for two people who show the same name. */
+/**
+ * A label that names the sender's id: for two people who show the same name.
+ * The name gives room to the id, so the whole label stays inside `LABEL_MAX`
+ * and no reader cuts the id off. A long id keeps its tail, the part that
+ * differs between two ids of one platform.
+ */
 function labelWithId(label: string, externalId: string): string {
-  return `${label} [id ${oneLine(externalId)}]`;
+  const suffix = ` [id ${oneLine(externalId).slice(-24)}]`;
+  return `${label.slice(0, LABEL_MAX - suffix.length).trimEnd()}${suffix}`;
 }
 
 /**
@@ -80,6 +92,8 @@ export function buildChatParticipants(opts: {
   botUserId?: string;
   /** A one-to-one chat: nobody else reads the replies. */
   direct?: boolean;
+  /** The sender who became the task's requester, with the swarm user they resolved to. */
+  requester?: { externalId: string; userId: string };
 }): TaskChatParticipants | undefined {
   const { adapter, items, parent, botUserId } = opts;
   const valid = items.filter((item) => !isSkippedSender(item.userId, botUserId));
@@ -120,10 +134,13 @@ export function buildChatParticipants(opts: {
     const rawLabel =
       (sameAdapter ? labels.get(externalId) : undefined) ?? fallbackLabel ?? externalId;
     const label = oneLine(rawLabel) || oneLine(externalId);
+    const requesterUserId =
+      sameAdapter && opts.requester?.externalId === externalId ? opts.requester.userId : undefined;
     ordered.push({
       adapter: personAdapter,
       externalId,
       label,
+      ...(requesterUserId && { userId: requesterUserId }),
       ...(isStarter && { starter: true }),
       ...(isNewest && { newest: true }),
       ...(isAsked && { asked: true }),
@@ -137,7 +154,7 @@ export function buildChatParticipants(opts: {
   }
 
   if (ordered.length === 0) return undefined;
-  const listed = ordered.slice(0, CHAT_PARTICIPANT_CAP);
+  const listed = ordered.slice(0, CHAT_PARTICIPANT_STORED_CAP);
   // A display name is the sender's own text. Two people with the same name carry their
   // id, so a copied name cannot pass as another person's messages or roles.
   const count = new Map<string, number>();

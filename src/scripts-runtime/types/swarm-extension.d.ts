@@ -62,6 +62,7 @@ declare module "swarm-extension" {
             adapter: string;
             externalId: string;
             label: string;
+            userId?: string | undefined;
             starter?: boolean | undefined;
             newest?: boolean | undefined;
             asked?: boolean | undefined;
@@ -264,6 +265,7 @@ declare module "swarm-extension" {
             adapter: string;
             externalId: string;
             label: string;
+            userId?: string | undefined;
             starter?: boolean | undefined;
             newest?: boolean | undefined;
             asked?: boolean | undefined;

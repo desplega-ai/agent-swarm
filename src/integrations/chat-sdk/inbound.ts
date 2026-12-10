@@ -526,6 +526,8 @@ export async function flushChatThread(
     return;
   }
 
+  const requestedByUserId =
+    otherSenders > 0 ? undefined : await resolveChatRequester(adapter, requester);
   // Built before the text: the text labels each sender with the label stored in the list.
   const chatParticipants = buildChatParticipants({
     adapter,
@@ -533,6 +535,9 @@ export async function flushChatThread(
     parent: mostRecentTask?.chatParticipants,
     botUserId: thread?.adapter.botUserId,
     direct: isDirectMessage,
+    ...(requestedByUserId && {
+      requester: { externalId: requester.userId, userId: requestedByUserId },
+    }),
   });
   const body =
     otherSenders > 0
@@ -583,8 +588,6 @@ export async function flushChatThread(
   ]
     .filter(Boolean)
     .join("\n\n");
-  const requestedByUserId =
-    otherSenders > 0 ? undefined : await resolveChatRequester(adapter, requester);
 
   const latestActive = await getLatestActiveTaskByContextKey(contextKey, "chat");
   const dependsOn = !immediate && latestActive ? [latestActive.id] : undefined;

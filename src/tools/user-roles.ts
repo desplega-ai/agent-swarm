@@ -6,11 +6,11 @@ import {
   commonAccess,
   commonAccessText,
   describeAccess,
+  identityRowUser,
   isActiveUser,
   isExternalAudience,
   lowestAreas,
   oneLine,
-  slackRowUser,
 } from "@/be/access-summary";
 import { getAgentById, getTaskById, getUserById } from "@/be/db";
 import { resolveIdentity } from "@/be/identity";
@@ -74,8 +74,8 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
           person.newest && !untrusted && stored && stored.id === task.requestedByUserId
             ? stored
             : undefined;
-        // The same person as the prompt row: see `slackRowUser`.
-        const row = await slackRowUser({ identity, stored, requester });
+        // The same person as the prompt row: see `identityRowUser`.
+        const row = await identityRowUser({ identity, stored, requester });
         return {
           ...(row.user && { user: row.user }),
           name: row.name ?? `Slack user ${person.slackUserId}`,
@@ -98,8 +98,13 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
       const people = await Promise.all(
         chat.people.map(async (person): Promise<TaskPerson> => {
           const identity = await resolveIdentity(person.adapter, person.externalId);
-          const user =
-            identity.status === "resolved" ? await getUserById(identity.userId) : undefined;
+          // The same person as the prompt row: the requester of record, else the
+          // identity's current user. See `identityRowUser`.
+          const requester =
+            person.userId && person.userId === task.requestedByUserId
+              ? await getUserById(person.userId)
+              : undefined;
+          const { user } = await identityRowUser({ identity, stored: undefined, requester });
           return {
             ...(user && { user }),
             name: person.label || person.externalId,

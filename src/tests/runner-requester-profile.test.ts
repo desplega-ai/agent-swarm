@@ -383,4 +383,44 @@ describe("access roles in the task prompt", () => {
     expect(prompt).not.toContain("## Untrusted requester");
     expect(prompt).not.toContain("Untrusted participants are present.");
   });
+
+  test("a newest sender who is not the requester gets no pointer to the Requester Profile", async () => {
+    const prompt = await taskPrompt(
+      { name: "Ana", accessRoles: ["admin"] },
+      {
+        source: "chat",
+        total: 2,
+        more: 0,
+        commonAccess: "unknown, not every person is listed here",
+        people: [
+          {
+            label: "Zed (@zed) (Zed, CTO)",
+            trust: "internal",
+            newest: true,
+            noProfile: true,
+            roles: ["viewer"],
+          },
+          { label: "Ana (@ana) (Ana)", trust: "internal", starter: true, roles: ["admin"] },
+        ],
+      },
+    );
+    expect(prompt).toContain("## Requester Profile\nThis task was requested by Ana");
+    expect(prompt).toContain(
+      "- Zed (@zed) (Zed, CTO): newest sender. Roles: viewer. No saved preferences.",
+    );
+  });
+
+  test("an untrusted sender past the listed people still brings the untrusted rule", async () => {
+    const thread = {
+      source: "chat" as const,
+      total: 11,
+      more: 1,
+      people: [{ label: "Ana (@ana) (Ana)", trust: "internal" as const, newest: true }],
+    };
+    const withHidden = await taskPrompt({ name: "Ana" }, { ...thread, untrustedMore: true });
+    const without = await taskPrompt({ name: "Ana" }, thread);
+    expect(withHidden).toContain("- <1 more...>");
+    expect(withHidden).toContain("Untrusted participants are present.");
+    expect(without).not.toContain("Untrusted participants are present.");
+  });
 });

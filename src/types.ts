@@ -977,6 +977,12 @@ export const TaskChatParticipantSchema = z.object({
    * messages with the same string. Two people with the same name carry their id.
    */
   label: z.string(),
+  /**
+   * Set on the sender who became the task's requester: the swarm user they
+   * resolved to at ingestion. The reader uses it to tell the requester of
+   * record from a sender whose identity link changed later.
+   */
+  userId: z.string().optional(),
   /** Sent the first task in this conversation. */
   starter: z.boolean().optional(),
   /** Sent the last message of the batch that triggered this task. */
@@ -992,9 +998,13 @@ export const TaskChatParticipantsSchema = z.object({
    * wrote, and other members of the group read the replies too.
    */
   direct: z.boolean().optional(),
-  /** At most the cap, primary senders first. */
+  /**
+   * Primary senders first. Every sender of the batch is stored (up to the
+   * storage cap), because each one wrote text of the task. The prompt lists
+   * the first ten and still reads trust and roles from all of them.
+   */
   people: z.array(TaskChatParticipantSchema),
-  /** Humans past the cap, rendered as `<N more...>`. */
+  /** Humans past the storage cap. */
   more: z.number().int().min(0),
 });
 export type TaskChatParticipants = z.infer<typeof TaskChatParticipantsSchema>;

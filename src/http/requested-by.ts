@@ -4,9 +4,9 @@ import {
   commonAccess,
   commonAccessText,
   describeAccess,
+  identityRowUser,
   isExternalAudience,
   oneLine,
-  slackRowUser,
 } from "../be/access-summary";
 import { getUserById } from "../be/db";
 import { renderIdentity, resolveIdentity } from "../be/identity";
@@ -90,6 +90,8 @@ export async function buildTaskRequestedBy(task: {
   return undefined;
 }
 
+/** People listed in the participants block of a group chat. */
+const CHAT_PARTICIPANT_DISPLAY_CAP = 10;
 const MAX_NOTE_CHARS = 60;
 const cut = (value: string | undefined) =>
   value?.trim() ? value.trim().slice(0, MAX_NOTE_CHARS) : undefined;
@@ -115,6 +117,11 @@ export const TaskThreadParticipantsSchema = z.object({
       /** Notes for a non-primary internal person; never tone or notes. */
       language: z.string().optional(),
       verbosity: z.string().optional(),
+      /**
+       * The newest sender is not the task's requester (an inherited list, a changed
+       * identity link): the Requester Profile does not describe this row.
+       */
+      noProfile: z.boolean().optional(),
       /** RBAC role names. Absent when RBAC is off; empty for an untrusted person. */
       roles: z.array(z.string()).optional(),
       /** The roles are assigned, but the person cannot sign in. */
@@ -126,6 +133,8 @@ export const TaskThreadParticipantsSchema = z.object({
       access: z.enum(["owner", "write", "read", "none"]).optional(),
     }),
   ),
+  /** An untrusted person wrote in this conversation and is past the listed people. */
+  untrustedMore: z.boolean().optional(),
   /** A shared session open to every user, past the listed people. */
   everyone: z.enum(["read", "write"]).optional(),
   /** What every listed person may do, as the text after `Common access: `. RBAC only. */
@@ -173,14 +182,20 @@ async function buildChatThreadParticipants(task: {
 
   const rbac = isRbacEnabled();
   const accessPeople: AccessPerson[] = [];
-  const people = await Promise.all(
+  const rows = await Promise.all(
     stored.people.map(async (person, index) => {
       const identity = await resolveIdentity(person.adapter, person.externalId);
-      const user = identity.status === "resolved" ? await getUserById(identity.userId) : undefined;
+      // The sender who became the requester stays the requester of record, the user the
+      // Requester Profile describes, also when the identity link changed before the claim.
+      const requester =
+        person.userId && person.userId === task.requestedByUserId
+          ? await getUserById(person.userId)
+          : undefined;
+      const { user } = await identityRowUser({ identity, stored: undefined, requester });
       const untrusted = isExternalAudience(user);
       // The row starts with the label that the task text uses for this person's messages,
       // then names the linked user, so the agent can tie a message to its roles.
-      const name = oneLine(person.label, 100) || oneLine(person.externalId);
+      const name = oneLine(person.label) || oneLine(person.externalId);
       const title = user?.title ? oneLine(user.title) : "";
       const linked = untrusted
         ? "external, untrusted"
@@ -193,29 +208,31 @@ async function buildChatThreadParticipants(task: {
         : { access: undefined, inactive: false };
       // By index: the lookups above finish in any order.
       accessPeople[index] = { name, untrusted, inactive, access };
-      const hasProfile =
-        !untrusted &&
-        person.newest &&
-        !!task.requestedByUserId &&
-        user?.id === task.requestedByUserId;
+      // The Requester Profile describes this row only when the row is the requester.
+      const isRequester = !untrusted && !!user && user.id === task.requestedByUserId;
       return {
         label: `${name} (${linked})`,
         trust: untrusted ? ("external" as const) : ("internal" as const),
         ...(person.starter && { starter: true }),
         ...(person.newest && { newest: true }),
+        ...(person.newest && !isRequester && { noProfile: true }),
         ...(person.asked && { asked: true }),
-        ...(!hasProfile && cut(comms?.language) && { language: cut(comms?.language) }),
-        ...(!hasProfile && cut(comms?.verbosity) && { verbosity: cut(comms?.verbosity) }),
+        ...(!isRequester && cut(comms?.language) && { language: cut(comms?.language) }),
+        ...(!isRequester && cut(comms?.verbosity) && { verbosity: cut(comms?.verbosity) }),
         ...(rbac && { roles: access?.roles ?? [] }),
         ...(rbac && inactive && { inactive: true }),
       };
     }),
   );
+  // Every stored sender counts for trust and for the common access. The prompt lists ten.
+  const people = rows.slice(0, CHAT_PARTICIPANT_DISPLAY_CAP);
+  const hidden = rows.slice(CHAT_PARTICIPANT_DISPLAY_CAP);
   return {
     source: "chat",
     total,
-    more: stored.more,
+    more: stored.more + hidden.length,
     people,
+    ...(hidden.some((row) => row.trust !== "internal") && { untrustedMore: true }),
     // The list holds the people who wrote. Other members of the group read the replies
     // too, so what all of them may do is not known.
     ...(rbac && { commonAccess: commonAccessText(commonAccess(accessPeople, { open: true })) }),
@@ -300,7 +317,7 @@ async function buildSlackParticipants(task: {
         rbac && person.newest && !untrusted && user && user.id === task.requestedByUserId
           ? user
           : undefined;
-      const row = rbac ? await slackRowUser({ identity, stored: user, requester }) : {};
+      const row = rbac ? await identityRowUser({ identity, stored: user, requester }) : {};
       const mention =
         identity.status === "resolved"
           ? `<@${person.slackUserId}|${row.name ? oneLine(row.name) : identity.name}>`

@@ -215,6 +215,7 @@ export const platformChatSdkParticipants: Scenario = {
     const cappedGroupId = groupBase - 4;
     const sameNameGroupId = groupBase - 6;
     const externalGroupId = groupBase - 7;
+    const relinkGroupId = groupBase - 8;
     const rbacOffGroupId = groupBase - 5;
 
     try {
@@ -278,6 +279,8 @@ export const platformChatSdkParticipants: Scenario = {
                 adapter: "telegram",
                 externalId: noraTgId,
                 label: "Nora (@nora)",
+                // The sender who became the requester carries the user they resolved to.
+                userId: nora.id,
                 newest: true,
                 asked: true,
               },
@@ -320,6 +323,7 @@ export const platformChatSdkParticipants: Scenario = {
                 adapter: "telegram",
                 externalId: liamTgId,
                 label: "Liam (@liam)",
+                userId: liam.id,
                 newest: true,
                 asked: true,
               },
@@ -553,21 +557,27 @@ export const platformChatSdkParticipants: Scenario = {
         });
         await cancelQuietly(ctx, unlinkedRow!.id);
 
-        // Two senders who show the same name: each label carries the sender id, in the
-        // stored list and in the task text, so a copied name cannot pass as another person.
+        // Two senders who show the same long name: each label carries the sender id and
+        // stays inside 60 characters, so no reader cuts the id off. The stored list, the
+        // task text and the tool use the same two labels.
         const samA = baseId + 301;
         const samB = baseId + 302;
+        const longName = "Samantha Alexandria Montgomery Fitzgerald the Third of Nowhere";
+        const labelOf = (id: number) => {
+          const suffix = ` [id ${id}]`;
+          return `${longName.slice(0, 60 - suffix.length).trimEnd()}${suffix}`;
+        };
         const sameMsg = await sendTelegram(ctx.api, {
           chatId: sameNameGroupId,
           title: "Same Names",
-          from: { id: samA, first_name: "Sam" },
+          from: { id: samA, first_name: longName },
           text: `@${BOT.username} first ask ${ctx.nonce}`,
         });
         await waitForReaction(sameNameGroupId, sameMsg);
         await sendTelegram(ctx.api, {
           chatId: sameNameGroupId,
           title: "Same Names",
-          from: { id: samB, first_name: "Sam" },
+          from: { id: samB, first_name: longName },
           text: `@${BOT.username} !now second ask`,
         });
         expect(
@@ -577,14 +587,29 @@ export const platformChatSdkParticipants: Scenario = {
         const [sameRow] = findChatTasks(sameNameGroupId);
         tasksToCancel.push(sameRow!.id);
         const sameLabels = asRecords(JSON.parse(sameRow!.chatParticipants ?? "{}"), "people").map(
-          (person) => person.label,
+          (entry) => String(entry.label),
         );
         expect(
-          Bun.deepEquals(sameLabels, [`Sam [id ${samB}]`, `Sam [id ${samA}]`]) &&
-            sameRow!.task.includes(`Sam [id ${samA}]: first ask ${ctx.nonce}\n---\n`) &&
-            sameRow!.task.includes(`Sam [id ${samB}]: second ask`),
-          `two senders with one name carry their ids, got ${sameRow!.chatParticipants} and ${sameRow!.task}`,
+          longName.length > 60 &&
+            Bun.deepEquals(sameLabels, [labelOf(samB), labelOf(samA)]) &&
+            sameLabels.every((label) => label.length <= 60) &&
+            sameRow!.task.includes(`${labelOf(samA)}: first ask ${ctx.nonce}\n---\n`) &&
+            sameRow!.task.includes(`${labelOf(samB)}: second ask`),
+          `two senders with one long name carry their ids, got ${sameRow!.chatParticipants} and ${sameRow!.task}`,
         );
+        await withMcp(ctx, lead, async (conn) => {
+          const outcome = await expectToolOk(conn, "user-roles", {
+            action: "task",
+            taskId: sameRow!.id,
+          });
+          expect(
+            Bun.deepEquals(
+              asRecords(outcome.data, "people").map((entry) => entry.name),
+              [labelOf(samB), labelOf(samA)],
+            ),
+            `the tool names both people with their ids, got ${JSON.stringify(outcome.data.people)}`,
+          );
+        });
         await cancelQuietly(ctx, sameRow!.id);
 
         // A one-to-one chat is closed: the list says so, and the tool reports the person's
@@ -677,6 +702,72 @@ export const platformChatSdkParticipants: Scenario = {
           );
         });
         await cancelQuietly(ctx, externalRow!.id);
+        // The sender who became the requester stays the requester of record. When their
+        // identity link moves to another user before the claim, the Requester Profile, the
+        // participant row and the tool still describe the same person.
+        const zed = await makeLinkedUser("Zed", "admin", String(baseId + 5));
+        const relinkFirst = await sendTelegram(ctx.api, {
+          chatId: relinkGroupId,
+          title: "Relink Ops",
+          from: noraSender,
+          text: `@${BOT.username} !now relink first ${ctx.nonce}`,
+        });
+        await waitForReaction(relinkGroupId, relinkFirst);
+        expect(
+          await pollUntil(() => findChatTasks(relinkGroupId).length === 1, 15_000),
+          "the first relink task exists",
+        );
+        await cancelQuietly(ctx, findChatTasks(relinkGroupId)[0]!.id);
+        await sendTelegram(ctx.api, {
+          chatId: relinkGroupId,
+          title: "Relink Ops",
+          from: liamSender,
+          text: `@${BOT.username} !now relink follow-up ${ctx.nonce}`,
+        });
+        expect(
+          await pollUntil(() => findChatTasks(relinkGroupId).length === 2, 15_000),
+          "the relink follow-up task exists",
+        );
+        const relinkRow = findChatTasks(relinkGroupId)[1]!;
+        tasksToCancel.push(relinkRow.id);
+        expect(relinkRow.requestedByUserId === liam.id, "the follow-up is requested by Liam");
+        await withMcp(ctx, lead, async (conn) => {
+          await expectToolOk(conn, "manage-user", {
+            action: "update",
+            userId: liam.id,
+            identities: [],
+          });
+          await expectToolOk(conn, "manage-user", {
+            action: "update",
+            userId: zed.id,
+            identities: [
+              { kind: "telegram", externalId: String(baseId + 5) },
+              { kind: "telegram", externalId: liamTgId },
+            ],
+          });
+        });
+        const relinkTrigger = await claimTrigger(ctx, lead, relinkRow.id);
+        const relinkPeople = asRecords(asRecord(relinkTrigger.threadParticipants), "people");
+        expect(
+          asRecord(relinkTrigger.requestedBy).id === liam.id &&
+            relinkPeople[0]?.label === `Liam (@liam) (${liam.name})` &&
+            relinkPeople[0]?.newest === true &&
+            relinkPeople[0]?.noProfile === undefined &&
+            Bun.deepEquals(relinkPeople[0]?.roles, ["viewer"]),
+          `a relinked requester keeps one identity in the profile and the row, got ${JSON.stringify(relinkTrigger)}`,
+        );
+        await withMcp(ctx, lead, async (conn) => {
+          const outcome = await expectToolOk(conn, "user-roles", {
+            action: "task",
+            taskId: relinkRow.id,
+          });
+          const listed = asRecords(outcome.data, "people")[0];
+          expect(
+            listed?.id === liam.id && Bun.deepEquals(listed.roles, ["viewer"]),
+            `the tool describes the same requester, got ${JSON.stringify(outcome.data.people)}`,
+          );
+        });
+        await cancelQuietly(ctx, relinkRow.id);
       } finally {
         for (const id of tasksToCancel) await cancelQuietly(ctx, id);
         if (configId) {
@@ -758,8 +849,27 @@ export const platformChatSdkParticipants: Scenario = {
           `RBAC off sends no role data for chat participants, got ${JSON.stringify(offThread)}`,
         );
 
-        // 5. Cap at 10 people and count the rest in `more`. Each message is buffered (the
-        // bot reacts to it) before the next one is sent, and `!now` ends the batch.
+        // 5. Every sender of a batch is stored. The prompt lists ten and counts the rest,
+        // and an untrusted sender past the list still brings the untrusted rule. Each message
+        // is buffered (the bot reacts to it) before the next one, and `!now` ends the batch.
+        expectStatus(
+          await off.api("POST", `/api/tasks/${offTaskId!}/cancel`, { body: {} }),
+          [200],
+          "cancel the RBAC-off task",
+        );
+        // The oldest sender is listed last, so it is the one past the ten listed people.
+        expectStatus(
+          await off.api("POST", "/api/users", {
+            body: {
+              name: `Cap External ${ctx.nonce}`,
+              email: `chat-cap-external-${ctx.nonce}@example.com`,
+              identities: [{ kind: "telegram", externalId: String(baseId + 100) }],
+              metadata: { audience: "external" },
+            },
+          }),
+          [200, 201],
+          "create the external person on the second API",
+        );
         for (let i = 0; i <= 9; i++) {
           const buffered = await sendTelegram(off.api, {
             chatId: cappedGroupId,
@@ -797,11 +907,23 @@ export const platformChatSdkParticipants: Scenario = {
         );
         const cappedPeople = asRecords(cappedStored, "people");
         expect(
-          cappedPeople.length === 10 &&
-            cappedStored.more === 1 &&
+          cappedPeople.length === 11 &&
+            cappedStored.more === 0 &&
             cappedPeople[0]?.label === "Cap10 (@cap10)" &&
-            cappedPeople[0]?.newest === true,
-          `11 senders cap at 10 with more=1, newest first, got ${JSON.stringify(cappedStored)}`,
+            cappedPeople[0]?.newest === true &&
+            cappedPeople[10]?.label === "Cap0 (@cap0)",
+          `all 11 senders are stored, newest first, got ${JSON.stringify(cappedStored)}`,
+        );
+        const cappedThread = asRecord(
+          (await claimTrigger(off, offLead, cappedId!)).threadParticipants,
+        );
+        expect(
+          cappedThread.total === 11 &&
+            cappedThread.more === 1 &&
+            asRecords(cappedThread, "people").length === 10 &&
+            asRecords(cappedThread, "people").every((entry) => entry.trust === "internal") &&
+            cappedThread.untrustedMore === true,
+          `the prompt lists ten and keeps the trust of the hidden sender, got ${JSON.stringify(cappedThread)}`,
         );
       } finally {
         await disabled.stop();

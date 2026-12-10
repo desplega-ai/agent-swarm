@@ -4104,6 +4104,8 @@ interface Trigger {
       asked?: boolean;
       language?: string;
       verbosity?: string;
+      /** The newest sender is not the task's requester: the Requester Profile is another person's. */
+      noProfile?: boolean;
       /** RBAC role names. Absent when RBAC is off; empty for an untrusted person. */
       roles?: string[];
       /** The roles are assigned, but the person cannot sign in. */
@@ -4111,6 +4113,8 @@ interface Trigger {
       /** What the person may do in a shared session. `none`: a sender with no access now. */
       access?: "owner" | "write" | "read" | "none";
     }>;
+    /** An untrusted person wrote in this conversation and is past the listed people. */
+    untrustedMore?: boolean;
     /** A shared session open to every user, past the listed people. */
     everyone?: "read" | "write";
     /** The text after `Common access: `. Absent when RBAC is off. */
@@ -4286,7 +4290,7 @@ export async function buildThreadParticipantsPrompt(
       person.verbosity ? `verbosity: ${person.verbosity}` : undefined,
     ].filter(Boolean);
     const profile =
-      !untrusted && person.newest && rendered.requesterProfile
+      !untrusted && person.newest && !person.noProfile && rendered.requesterProfile
         ? "Profile: Requester Profile above."
         : !untrusted && person.starter && rendered.starterProfile
           ? "Profile: Thread starter profile above."
@@ -4325,7 +4329,9 @@ export async function buildThreadParticipantsPrompt(
     common_access_line: thread.commonAccess ? `\nCommon access: ${thread.commonAccess}.` : "",
   });
   if (result.skipped) return "";
-  if (!thread.people.some((person) => person.trust !== "internal")) return result.text.trim();
+  const anyUntrusted =
+    thread.untrustedMore || thread.people.some((person) => person.trust !== "internal");
+  if (!anyUntrusted) return result.text.trim();
   const untrusted = await resolveTemplateAsync("task.thread.untrusted_participants", {});
   return untrusted.skipped ? result.text.trim() : `${result.text.trim()}\n${untrusted.text.trim()}`;
 }
