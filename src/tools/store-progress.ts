@@ -167,11 +167,13 @@ function learningSentence(result: TaskLearningResult): string {
 const AttachmentWireSchema = z.object({
   kind: z.enum(["agent-fs", "url", "shared-fs", "page"]),
   name: z.string().describe("Display name"),
-  path: z.string().optional().describe("agent-fs or shared-fs path"),
-  url: z.string().optional().describe("url kind"),
-  pageId: z.string().optional().describe("page kind"),
-  orgId: z.string().optional().describe("agent-fs org; with driveId"),
-  driveId: z.string().optional(),
+  // Pointer fields belong to one kind each. AttachmentInputSchema validates them
+  // per kind in the handler and strips the ones of other kinds, as on main.
+  path: z.unknown().optional().describe("agent-fs or shared-fs path"),
+  url: z.unknown().optional().describe("url kind"),
+  pageId: z.unknown().optional().describe("page kind"),
+  orgId: z.unknown().optional().describe("agent-fs org; with driveId"),
+  driveId: z.unknown().optional(),
   intent: z.string().optional().describe("Why it exists"),
   description: z.string().optional(),
   isPrimary: z.boolean().optional(),
