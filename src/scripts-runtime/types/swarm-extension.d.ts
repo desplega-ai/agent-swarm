@@ -308,6 +308,16 @@ declare module "swarm-extension" {
       | undefined;
     deferredAt?: string | undefined;
     deferredUntil?: string | undefined;
+    deferredWait?:
+      | {
+          kind: "event";
+          source: string;
+          event: string;
+          repo?: string | undefined;
+          number?: number | undefined;
+        }
+      | { kind: "tasks" }
+      | undefined;
     compactionCount?: number | undefined;
     peakContextPercent?: number | undefined;
     peakContextTokens?: number | undefined;

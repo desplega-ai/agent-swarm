@@ -723,6 +723,44 @@ const CONVERSATION_KEY_FAMILIES = new Set(["slack", "agentmail", "chat-sdk", "ui
  */
 const LEAD_HANDOFF_IN_OUTPUT = /follow-ups? for (the )?lead\b|\blead should\b/i;
 const LEAD_OWNS_DOWNSTREAM_IN_BRIEF = /\blead owns every downstream step/i;
+/**
+ * A result that waits on a person keeps the follow-up, so the Lead tells them:
+ * "awaiting Eze's approval", "for Taras Yarema to approve", "needs human
+ * approval", "pending approval". A review or decision needs a named or human
+ * waiter, so "awaiting review" on a PR and a reviewer's APPROVE verdict still
+ * skip. Names may be up to three words and carry any Unicode letter. A name
+ * word is never a preposition, a time word or "review", so "awaiting review of
+ * yesterday's decision" is a PR status, not a person.
+ */
+const NAME_STOP_WORDS =
+  "no|not|of|from|on|for|by|with|about|in|to|at|review|reviews|approval|decision|sign-?off|today|yesterday|tomorrow|tonight";
+const NAME_WORD = String.raw`(?!(?:${NAME_STOP_WORDS})(?![\p{L}\p{M}-]))[\p{L}\p{M}-]+`;
+const PERSON_NAME = String.raw`${NAME_WORD}(?:\s+${NAME_WORD}){0,2}`;
+const HUMAN_APPROVAL_IN_OUTPUT = new RegExp(
+  String.raw`\b(?:await(?:s|ing)?|wait(?:s|ing)? (?:on|for)|pending|needs?)\s+(?:(?:human|manual|your|${PERSON_NAME}['’]s?)\s+(?:approval|sign-?off|review|decision)|approval|sign-?off)\b|\b(?:(?:await(?:s|ing)?|wait(?:s|ing)?|ready)\s+)?for ${PERSON_NAME} to (?:approve|sign off|decide)\b`,
+  "giu",
+);
+/**
+ * Only a negation directly before the phrase skips it: "No pending approval",
+ * "does not need approval". A negation further away ("No workflow run is
+ * awaiting approval") still wakes the Lead on purpose: a false wake costs one
+ * closable follow-up, a miss drops a person's approval ask.
+ */
+const NEGATION_BEFORE_APPROVAL = /(?:\b(?:no|not|nothing|without)|n['’]t)\s+$/i;
+
+/**
+ * True when some approval phrase in the output is not negated. Each phrase is
+ * judged alone, so "No pending approval on the PR. Awaiting Eze's approval."
+ * still waits on a person.
+ */
+function waitsOnHumanApproval(output: string): boolean {
+  for (const match of output.matchAll(HUMAN_APPROVAL_IN_OUTPUT)) {
+    if (!NEGATION_BEFORE_APPROVAL.test(output.slice(Math.max(0, match.index - 40), match.index))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Create the lead follow-up for a finished worker task.
@@ -740,8 +778,9 @@ const LEAD_OWNS_DOWNSTREAM_IN_BRIEF = /\blead owns every downstream step/i;
  *
  * A clean completion creates no follow-up: no instructions, no rejected
  * chain, no extension `modify`, no hand-off to the Lead in the output or
- * brief, no schedule on the task or the work it resumes, and no conversation
- * (Slack, email, chat, dashboard session) a person reads the result in.
+ * brief, no output that waits on a person's approval, no schedule on the task
+ * or the work it resumes, and no conversation (Slack, email, chat, dashboard
+ * session) a person reads the result in.
  * Failures always create one.
  *
  * With `FOLLOW_UP_GATE_MODE=shadow`, a gated scheduled run also records a
@@ -952,6 +991,7 @@ export async function createWorkerTaskFollowUp(args: {
     !chainRejection &&
     preFollowUp.action !== "modify" &&
     !LEAD_HANDOFF_IN_OUTPUT.test(output ?? "") &&
+    !waitsOnHumanApproval(output ?? "") &&
     !LEAD_OWNS_DOWNSTREAM_IN_BRIEF.test(task.task) &&
     !(task.slackChannelId && task.slackThreadTs) &&
     !CONVERSATION_KEY_FAMILIES.has(task.contextKey?.split(":")[1] ?? "") &&

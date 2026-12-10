@@ -984,6 +984,26 @@ const deploymentMemoryRaters = process.env.MEMORY_RATERS;
  */
 const rowOverriddenBootEnv = new Map<string, string | undefined>();
 
+let deploymentEnv: Record<string, string | undefined> = {};
+
+/**
+ * The entrypoint's deployment values (`swarm_save_deployment_env`), moved out
+ * of process.env into this module, so no child process inherits them, not
+ * even under their SWARM_DEPLOYMENT_* names. Only fetchAgentFsDrive reads them.
+ */
+export function takeDeploymentEnv(): Record<string, string | undefined> {
+  const keys = process.env.SWARM_DEPLOYMENT_KEYS;
+  if (keys === undefined) return deploymentEnv;
+  deploymentEnv = {};
+  for (const key of keys.split(/\s+/).filter(Boolean)) {
+    deploymentEnv[key] = process.env[`SWARM_DEPLOYMENT_${key}`];
+    delete process.env[`SWARM_DEPLOYMENT_${key}`];
+  }
+  delete process.env.SWARM_DEPLOYMENT_KEYS;
+  return deploymentEnv;
+}
+takeDeploymentEnv();
+
 let lastWithheldEnvKeys = "";
 
 /** Names only, and only when the set changes, so per-spawn reloads stay quiet. */
@@ -1032,6 +1052,7 @@ export async function fetchResolvedEnv(
     resolvedProfile?: string;
   },
 ): Promise<ResolvedEnvResult> {
+  if (baseEnv === process.env) takeDeploymentEnv();
   const env: Record<string, string | undefined> = { ...baseEnv };
   // Codex OAuth rows carry refresh tokens; keep them out of every env this
   // loader builds, even when an older entrypoint exported them at boot.
@@ -1213,6 +1234,58 @@ export async function fetchResolvedEnv(
   });
 
   return { env, credentialEnv, credentialSelections, resolvedProvider, scriptsOnlyConfigValue };
+}
+
+/**
+ * The agent-fs org and drive ids a task's prompt renders into its file-link
+ * line: the resolved config rows (agent > repo > global) over the container
+ * env, as `spawnProviderProcess` resolves them. Read per task before the
+ * system prompt is built, which happens before that spawn-time resolution. A
+ * cleared row falls back to the deployment env, never to an earlier task's id
+ * or to the entrypoint's boot copy of a row (`swarm_save_deployment_env`). A
+ * row with exportToEnv=false keeps the id out, deployment value included, as
+ * the spawn keeps it out of the harness env.
+ */
+export async function fetchAgentFsDrive(
+  apiUrl: string,
+  apiKey: string,
+  agentId: string,
+  repoId?: string,
+): Promise<{ orgId?: string; driveId?: string }> {
+  const keys = ["AGENT_FS_DEFAULT_ORG_ID", "AGENT_FS_DEFAULT_DRIVE_ID"];
+  // No answer from the API keeps the current env, boot copy included.
+  const values: Record<string, string | undefined> = Object.fromEntries(
+    keys.map((key) => [key, process.env[key]]),
+  );
+  const deployment = takeDeploymentEnv();
+  try {
+    const headers: Record<string, string> = { "X-Agent-ID": agentId };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const url = `${apiUrl}/api/config/resolved?agentId=${encodeURIComponent(agentId)}${repoId ? `&repoId=${encodeURIComponent(repoId)}` : ""}`;
+    const response = apiUrl ? await fetch(url, { headers }) : null;
+    if (response?.ok) {
+      const data = (await response.json()) as {
+        configs?: { key: string; value: string; exportToEnv?: boolean }[];
+      };
+      for (const key of keys) {
+        if (key in deployment) values[key] = deployment[key];
+      }
+      for (const config of data.configs ?? []) {
+        if (!keys.includes(config.key)) continue;
+        if (config.exportToEnv === false) values[config.key] = undefined;
+        // A secret row reads masked here; its boot copy is the best value left.
+        else
+          values[config.key] =
+            config.value === MASKED_SECRET_VALUE ? process.env[config.key] : config.value;
+      }
+    }
+  } catch (error) {
+    console.warn(`[agent-fs] Could not fetch the drive ids, using the current env: ${error}`);
+  }
+  return {
+    orgId: values.AGENT_FS_DEFAULT_ORG_ID?.trim() || undefined,
+    driveId: values.AGENT_FS_DEFAULT_DRIVE_ID?.trim() || undefined,
+  };
 }
 
 /**
@@ -8483,8 +8556,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         }
 
         let resumeRepoContext: RepoContext | undefined;
+        let resumeRepoId: string | undefined;
         if (task.vcsRepo && apiUrl) {
           const repoConfig = await fetchRepoConfig(apiUrl, apiKey, task.vcsRepo);
+          resumeRepoId = repoConfig?.id;
           const effectiveConfig = repoConfig ?? {
             url: task.vcsRepo,
             name: task.vcsRepo.split("/").pop() || task.vcsRepo,
@@ -8505,7 +8580,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         // cwd warning) in the task prompt.
         const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
         const resumeSession = await buildTaskSessionPrompts({
-          basePromptArgs: basePromptArgs(),
+          basePromptArgs: {
+            ...basePromptArgs(),
+            agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, resumeRepoId),
+          },
           additionalSystemPrompt,
           taskPrompt: resumePrompt,
           memoryChars: resumeMemoryChars,
@@ -9239,7 +9317,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           // Rebuild the system prompt (profile or skills may have changed) and
           // append the per-task context to the task prompt.
           const taskSession = await buildTaskSessionPrompts({
-            basePromptArgs: basePromptArgs(adapter),
+            basePromptArgs: {
+              ...basePromptArgs(adapter),
+              agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, repoConfig?.id),
+            },
             additionalSystemPrompt,
             taskPrompt: triggerPrompt,
             memoryChars: taskMemoryChars,

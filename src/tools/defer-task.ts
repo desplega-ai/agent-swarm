@@ -477,6 +477,22 @@ export const registerDeferTaskTool = (server: McpServer) => {
             addTags: ["deferred"],
             deferredAt: new Date().toISOString(),
             deferredUntil: nextRunAt,
+            deferredWait:
+              admitted && eventWait
+                ? {
+                    kind: "event",
+                    source: admitted.adapter.source,
+                    event: eventWait.event,
+                    ...(typeof admitted.match.repo === "string"
+                      ? { repo: admitted.match.repo }
+                      : {}),
+                    ...(typeof admitted.match.number === "number"
+                      ? { number: admitted.match.number }
+                      : {}),
+                  }
+                : wakeOn
+                  ? { kind: "tasks" }
+                  : undefined,
             statusKind: "deferred",
           });
           if (!completed) {

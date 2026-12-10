@@ -6,6 +6,7 @@ import type { TaskUiSpec } from "../../../../src/utils/task-ui-spec";
 import { allUsersScopeEnabled, SESSION_SCOPE_HEADER } from "../lib/all-users-scope";
 import { DASHBOARD_USER_HEADER, dashboardUserIdFor } from "../lib/dashboard-user";
 import { withAddressSpace } from "../lib/local-network";
+import type { VcsRef } from "../lib/swarm-links";
 import { type AccessConnection, noteForbidden, noteUnauthorized } from "./access-rejection";
 import type {
   AcpRuntimeConfig,
@@ -215,6 +216,7 @@ import type {
   UserRbacRoles,
   UserResponse,
   UsersResponse,
+  VcsLinkState,
   WhoamiResponse,
   Workflow,
   WorkflowRun,
@@ -4782,6 +4784,16 @@ class ApiClient {
     );
     if (!res.ok) throw new Error(`getLinkPreview: ${res.status}`);
     return res.json();
+  }
+
+  /** `POST /api/vcs/link-states`: one state per ref, in order. */
+  async getVcsLinkStates(refs: VcsRef[]): Promise<VcsLinkState[]> {
+    const res = await this.fetchApi("/api/vcs/link-states", {
+      method: "POST",
+      body: JSON.stringify({ refs }),
+    });
+    if (!res.ok) throw new Error(`getVcsLinkStates: ${res.status}`);
+    return ((await res.json()) as { states: VcsLinkState[] }).states;
   }
 
   async resolvePage(slug: string): Promise<PageListItem & { body: string }> {

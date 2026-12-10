@@ -15,6 +15,7 @@ import { cn, normalizeNewlines } from "@/lib/utils";
 import { defineGithubThemes, MONACO_GITHUB_THEME } from "../../lib/monaco-themes";
 import { CopyButton } from "./copy-button";
 import { InAppOrExternalLink } from "./in-app-or-external-link";
+import { MarkdownImage } from "./markdown-image";
 import { SwarmLinkChip, useSwarmLinkPlugins } from "./markdown-link-chip";
 
 // Returns prettified JSON text if `text` parses to an object/array, else null.
@@ -184,6 +185,7 @@ const STREAMDOWN_COMPONENTS = {
     return <>{children}</>;
   },
   a: MarkdownLink,
+  img: MarkdownImage,
   // Links to this swarm render as chips (`useSwarmLinkPlugins`).
   "swarm-link": SwarmLinkChip,
 };
