@@ -116,17 +116,24 @@ describe("memory full text [postgres]", () => {
   test("a search reads the GIN index of memory_fts and never builds a document of stored text", async () => {
     const plan = await storage.transaction(async () => {
       await storage.executor.run(sql`SET LOCAL enable_seqscan = off`);
-      const reader = {
-        query: <T>(text: string, params: never[]) => db.query<T>(`EXPLAIN ${text}`, params),
-        get: <T>(text: string, params: never[]) => db.get<T>(`EXPLAIN ${text}`, params),
+      // The search runs two statements (parse, then rank): explain each, run each.
+      const plans: string[] = [];
+      const explain = async (text: string, params: never[]) => {
+        const rows = await db.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, params);
+        plans.push(...rows.map((row) => row["QUERY PLAN"]));
       };
-      const rows = (await storage.repos.memory.searchFtsRows(
-        ["heron", "blue-heron"],
-        ALL,
-        10,
-        reader,
-      )) as unknown as { "QUERY PLAN": string }[];
-      return rows.map((row) => row["QUERY PLAN"]).join("\n");
+      const reader = {
+        query: async <T>(text: string, params: never[]) => {
+          await explain(text, params);
+          return db.query<T>(text, params);
+        },
+        get: async <T>(text: string, params: never[]) => {
+          await explain(text, params);
+          return db.get<T>(text, params);
+        },
+      };
+      await storage.repos.memory.searchFtsRows(["heron", "blue-heron"], ALL, 10, reader);
+      return plans.join("\n");
     });
     expect(plan).toContain("idx_memory_fts_doc");
     // to_tsvector runs only on the query terms (bound values), never on a column.

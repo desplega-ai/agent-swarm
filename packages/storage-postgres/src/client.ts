@@ -627,6 +627,11 @@ export function openPostgresPool(options: PostgresConnectionOptions): PoolHandle
       default_transaction_isolation: "serializable",
       TimeZone: "UTC",
       jit: "off",
+      // pgvector's HNSW scan (memory search): a wider candidate list for recall,
+      // and an iterative scan that keeps going until the filtered LIMIT fills.
+      // Custom settings: harmless on a server without pgvector.
+      "hnsw.ef_search": "100",
+      "hnsw.iterative_scan": "relaxed_order",
       ...POSTGRES_KEEPALIVE_PARAMS,
     },
   }) as unknown as PoolHandle;

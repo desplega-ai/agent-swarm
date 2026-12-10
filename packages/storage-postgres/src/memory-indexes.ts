@@ -30,7 +30,7 @@ export class PostgresMemoryIndexes implements MemorySearchIndexes {
   constructor(
     private readonly memory: MemoryRepository,
     private readonly vectorSearch: boolean,
-    client: DbClient,
+    private readonly client: DbClient,
   ) {
     const read = <T>(run: (executor: DbClient) => Promise<T>): Promise<T> =>
       client.inTransaction()
@@ -57,7 +57,39 @@ export class PostgresMemoryIndexes implements MemorySearchIndexes {
     console.log(
       `[memory-vec] pgvector extension_loaded=true vector_dimensions=${dimensions} (memory_vec from migration 369)`,
     );
+    this.buildVectorIndex(dimensions).catch((error) =>
+      console.warn(
+        `[memory-vec] HNSW index for ${dimensions} dimensions not built (search stays exact): ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    );
     return { initialized: true, lastPopulate: null };
+  }
+
+  /**
+   * The HNSW index of the configured dimension, built once in the background:
+   * a migration cannot read EMBEDDING_DIMENSIONS. CONCURRENTLY keeps memory
+   * writes flowing during the build. An expression index on the cast, partial
+   * on the dimension, so memory_vec keeps no fixed dimension; searchVecRows
+   * repeats both expressions.
+   */
+  async buildVectorIndex(dimensions: number): Promise<void> {
+    if (!Number.isInteger(dimensions) || dimensions <= 0) return;
+    const name = `idx_memory_vec_hnsw_${dimensions}`;
+    const state = await this.client.get<{ valid: unknown; building: unknown }>(
+      `SELECT i.indisvalid AS valid,
+              EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid) AS building
+         FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = $1`,
+      [name],
+    );
+    if (state?.valid || state?.building) return;
+    // A failed concurrent build leaves an INVALID index behind: drop it first.
+    if (state) await this.client.run(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+    await this.client.run(
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON memory_vec
+         USING hnsw ((CAST(embedding AS vector(${dimensions}))) vector_cosine_ops)
+         WHERE vector_dims(embedding) = ${dimensions}`,
+    );
+    console.log(`[memory-vec] HNSW index ${name} ready`);
   }
 
   async healthCounts(vectorBytes: number): Promise<MemoryHealthCountsRow> {
