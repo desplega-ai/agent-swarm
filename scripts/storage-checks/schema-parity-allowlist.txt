@@ -48,3 +48,17 @@ rowid-surrogate -- Postgres has no rowid: session_logs exposes rowid AS seq in t
 rows:metrics -- the seeded starter dashboard holds engine-native SQL: Postgres migration 370 rewrites its widget and options queries in Postgres SQL, the SQLite chain keeps the SQLite queries of migration 092 (review of PR #141)
 # Task search documents (migration 391). SQLite stores them in the FTS5 table agent_tasks_fts (257).
 table:agent_tasks_search -- stored tsvector documents of agent_tasks.task and title, the Postgres counterpart of the FTS5 table agent_tasks_fts; the tasks repository writes them with each task text or title write (migration 391)
+# Postgres 18 query audit (migrations 434, 435): partial and covering indexes Postgres plans need;
+# SQLite plans these queries differently (no INCLUDE, no ILIKE predicates, no jsonb containment).
+index:idx_agent_tasks_cancelled_agent_finished -- one agent's recent cancellations, read from the index alone (GET /cancelled-tasks)
+index:idx_agent_tasks_in_progress_agent -- countActiveTasks, in_progress arm of its OR
+index:idx_agent_tasks_reviewing_offered -- countActiveTasks, reviewing arm of its OR
+index:idx_agent_tasks_attribution_roots -- listAttributionRoots roots, covering partial index
+index:idx_agent_tasks_output_pr_link_gh -- listAttributionRoots: tasks whose output links a GitHub PR or a merge request (ILIKE predicate)
+index:idx_task_attachments_shipped_gh -- listAttributionRoots: shipped attachments (ILIKE predicate)
+index:idx_session_costs_utc_day_cover -- costSummaryDaily: UTC day expression, covering
+index:idx_session_summaries_user_cover -- GET /api/sessions scoped to one user, covering partial index
+index:idx_inbox_item_state_user_type_item -- GET /api/sessions inbox read state, covering
+index:idx_session_tokens_active_hash -- findSessionTokenByHash: unrevoked tokens only, partial index
+index:idx_agent_memory_search_cover -- memory search filter columns, covering (index-only probes)
+index:idx_agent_tasks_review_ids -- memory search review-task exclusion, jsonb containment partial index

@@ -7,14 +7,22 @@ import type { PostgresClient } from "./client";
  * The Postgres migration runner (decision D12).
  *
  * - Holds a session advisory lock on one reserved connection for the whole
- *   run, so a second runner on the same database waits, then finds nothing to
- *   do.
+ *   run, so a second runner on the same database waits (polling), then finds
+ *   nothing to do.
  * - Creates `_migrations` (the columns of the SQLite runner: version, name,
  *   applied_at, checksum).
  * - Applies each pending `.sql` file of the Postgres chain in its own
  *   transaction, and records it in the same transaction.
  * - Verifies the checksum of each applied file and warns on a mismatch, like
  *   the SQLite runner.
+ *
+ * A file whose first line is `-- migrate:no-transaction` runs outside a
+ * transaction, one statement at a time (split on a `;` that ends a line), so it
+ * can `CREATE INDEX CONCURRENTLY` on a live database. Write each statement so
+ * a rerun after a failure part way is safe (`DROP INDEX CONCURRENTLY IF EXISTS`
+ * before each build: a failed concurrent build leaves an INVALID index behind).
+ * Inside a caller's transaction (the data copy into an empty database) the
+ * file runs in it with `CONCURRENTLY` removed.
  *
  * Files: `<ordinal>_<name>.sql` directly in `migrationsDir` (subdirectories
  * such as `parts/` and non-SQL files are ignored). The chain starts with the
@@ -23,6 +31,7 @@ import type { PostgresClient } from "./client";
 
 /** Key of the session advisory lock the runner holds (`pg_advisory_lock(bigint)`). */
 export const MIGRATION_LOCK_KEY = 7_365_420_301n;
+const LOCK_POLL_MS = 200;
 
 type ReservedConnection = {
   unsafe(text: string, params?: unknown[]): Promise<Record<string, unknown>[]>;
@@ -53,6 +62,16 @@ export type PostgresMigrationResult = {
 };
 
 type MigrationFile = { version: number; name: string; sql: string; checksum: string };
+
+const NO_TRANSACTION = /^-- migrate:no-transaction\s*\n/;
+
+/** The statements of a no-transaction file: split on a `;` that ends a line. */
+function splitStatements(text: string): string[] {
+  return text
+    .split(/;[ \t]*(?:\r?\n|$)/)
+    .map((part) => part.replace(/^(\s*--[^\n]*\n)+/, "").trim())
+    .filter((part) => part.length > 0);
+}
 
 export function loadPostgresMigrations(migrationsDir: string): MigrationFile[] {
   const files = readdirSync(migrationsDir)
@@ -91,8 +110,16 @@ export async function runPostgresMigrations(
   const conn = await poolOf(target).reserve();
   let locked = false;
   try {
-    await conn.unsafe("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
-    locked = true;
+    // Poll, not a blocking pg_advisory_lock: a statement blocked on the lock
+    // holds a snapshot, and CREATE INDEX CONCURRENTLY in the holder waits for
+    // every older snapshot to end, a deadlock.
+    while (!locked) {
+      const [row] = await conn.unsafe("SELECT pg_try_advisory_lock($1) AS locked", [
+        MIGRATION_LOCK_KEY,
+      ]);
+      locked = row?.locked === true;
+      if (!locked) await Bun.sleep(LOCK_POLL_MS);
+    }
     await conn.unsafe(`
       CREATE TABLE IF NOT EXISTS _migrations (
         version bigint PRIMARY KEY,
@@ -124,16 +151,30 @@ export async function runPostgresMigrations(
       log(`[pg-migrations] Applying: ${migration.name}`);
       const started = performance.now();
       try {
-        if (!options.inCallerTransaction) await conn.unsafe("BEGIN");
-        // No parameters: the simple query protocol runs every statement of the file.
-        await conn.unsafe(migration.sql);
+        if (NO_TRANSACTION.test(migration.sql) && !options.inCallerTransaction) {
+          // Each statement autocommits; the record is written after the last.
+          for (const statement of splitStatements(migration.sql)) await conn.unsafe(statement);
+        } else if (NO_TRANSACTION.test(migration.sql)) {
+          // An empty database inside the copy's transaction: a plain build blocks no one.
+          for (const statement of splitStatements(migration.sql)) {
+            await conn.unsafe(statement.replace(/\bCONCURRENTLY\s+/g, ""));
+          }
+        } else {
+          if (!options.inCallerTransaction) await conn.unsafe("BEGIN");
+          // No parameters: the simple query protocol runs every statement of the file.
+          await conn.unsafe(migration.sql);
+        }
         await conn.unsafe(
           "INSERT INTO _migrations (version, name, applied_at, checksum) VALUES ($1, $2, statement_timestamp(), $3)",
           [migration.version, migration.name, migration.checksum],
         );
-        if (!options.inCallerTransaction) await conn.unsafe("COMMIT");
+        if (!options.inCallerTransaction && !NO_TRANSACTION.test(migration.sql)) {
+          await conn.unsafe("COMMIT");
+        }
       } catch (error) {
-        if (!options.inCallerTransaction) await conn.unsafe("ROLLBACK").catch(() => {});
+        if (!options.inCallerTransaction && !NO_TRANSACTION.test(migration.sql)) {
+          await conn.unsafe("ROLLBACK").catch(() => {});
+        }
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(
           `[pg-migrations] Migration ${migration.version} (${migration.name}) failed: ${detail}`,
