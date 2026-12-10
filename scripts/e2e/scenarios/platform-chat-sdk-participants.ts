@@ -677,42 +677,6 @@ export const platformChatSdkParticipants: Scenario = {
           );
         });
         await cancelQuietly(ctx, externalRow!.id);
-
-        // 5. Cap at 10 people and count overflow in `more`.
-        const capFirst = await sendTelegram(ctx.api, {
-          chatId: cappedGroupId,
-          title: "Large Ops",
-          from: { id: baseId + 100, first_name: "Cap0", username: "cap0" },
-          text: `@${BOT.username} cap msg 0 ${ctx.nonce}`,
-        });
-        await waitForReaction(cappedGroupId, capFirst);
-        for (let i = 1; i <= 9; i++) {
-          await sendTelegram(ctx.api, {
-            chatId: cappedGroupId,
-            title: "Large Ops",
-            from: { id: baseId + 100 + i, first_name: `Cap${i}`, username: `cap${i}` },
-            text: `@${BOT.username} cap msg ${i}`,
-          });
-        }
-        await sendTelegram(ctx.api, {
-          chatId: cappedGroupId,
-          title: "Large Ops",
-          from: { id: baseId + 110, first_name: "Cap10", username: "cap10" },
-          text: `@${BOT.username} !now cap msg 10`,
-        });
-        expect(
-          await pollUntil(() => findChatTasks(cappedGroupId).length === 1, 15_000),
-          "11-sender batch becomes one task",
-        );
-        const [cappedRow] = findChatTasks(cappedGroupId);
-        expect(Boolean(cappedRow), "capped batch row exists");
-        tasksToCancel.push(cappedRow!.id);
-        const cappedStored = asRecord(JSON.parse(cappedRow!.chatParticipants ?? "{}"));
-        expect(
-          asRecords(cappedStored, "people").length === 10 && cappedStored.more === 1,
-          `11 senders cap at 10 with more=1, got ${cappedRow!.chatParticipants}`,
-        );
-        await cancelQuietly(ctx, cappedRow!.id);
       } finally {
         for (const id of tasksToCancel) await cancelQuietly(ctx, id);
         if (configId) {
@@ -723,10 +687,14 @@ export const platformChatSdkParticipants: Scenario = {
         await retireAgent(ctx, lead);
       }
 
+      // 5 and 6 run on a second API with a long buffer window, so a batch ends only on
+      // `!now` and never on the timer: 11 messages do not fit the 500 ms window of the
+      // main API on a slow engine.
       // 6. RBAC_ENABLED=false: chat participants trigger carries no role data or commonAccess.
       const disabled = await ctx.startFixtureSut("base-db", {
         RBAC_ENABLED: "false",
         CHAT_SDK_ENABLED: "true",
+        CHAT_SDK_BUFFER_MS: "60000",
         CHAT_SDK_API_URL_OVERRIDES: ctx.sutEnv.CHAT_SDK_API_URL_OVERRIDES ?? "{}",
       });
       try {
@@ -788,6 +756,52 @@ export const platformChatSdkParticipants: Scenario = {
             offPeople.length === 2 &&
             offPeople.every((p) => !("roles" in p) && !("inactive" in p)),
           `RBAC off sends no role data for chat participants, got ${JSON.stringify(offThread)}`,
+        );
+
+        // 5. Cap at 10 people and count the rest in `more`. Each message is buffered (the
+        // bot reacts to it) before the next one is sent, and `!now` ends the batch.
+        for (let i = 0; i <= 9; i++) {
+          const buffered = await sendTelegram(off.api, {
+            chatId: cappedGroupId,
+            title: "Large Ops",
+            from: { id: baseId + 100 + i, first_name: `Cap${i}`, username: `cap${i}` },
+            text: `@${BOT.username} cap msg ${i} ${ctx.nonce}`,
+          });
+          await waitForReaction(cappedGroupId, buffered);
+        }
+        await sendTelegram(off.api, {
+          chatId: cappedGroupId,
+          title: "Large Ops",
+          from: { id: baseId + 110, first_name: "Cap10", username: "cap10" },
+          text: `@${BOT.username} !now cap msg 10`,
+        });
+        let cappedId: string | undefined;
+        expect(
+          await pollUntil(async () => {
+            const list = await off.api("GET", "/api/tasks?source=chat&limit=20");
+            const match = asRecords(list.json, "tasks").find((t) =>
+              String(t.task).includes(`cap msg 0 ${ctx.nonce}`),
+            );
+            if (!match) return false;
+            cappedId = asString(match.id, "capped task id");
+            return true;
+          }, 15_000),
+          "the 11-sender batch becomes one task",
+        );
+        const cappedStored = asRecord(
+          JSON.parse(
+            disabled.db.get<{ chatParticipants: string | null }>(
+              sql`SELECT "chatParticipants" FROM agent_tasks WHERE id = ${cappedId!}`,
+            )?.chatParticipants ?? "{}",
+          ),
+        );
+        const cappedPeople = asRecords(cappedStored, "people");
+        expect(
+          cappedPeople.length === 10 &&
+            cappedStored.more === 1 &&
+            cappedPeople[0]?.label === "Cap10 (@cap10)" &&
+            cappedPeople[0]?.newest === true,
+          `11 senders cap at 10 with more=1, newest first, got ${JSON.stringify(cappedStored)}`,
         );
       } finally {
         await disabled.stop();
