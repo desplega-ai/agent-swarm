@@ -39,6 +39,8 @@ const ENV_KEYS = [
   "AGENT_FS_LINK_TARGET",
   "AGENT_FS_LIVE_URL",
   "AGENT_FS_PUBLIC_URL",
+  "AGENT_FS_DEFAULT_ORG_ID",
+  "AGENT_FS_DEFAULT_DRIVE_ID",
   "APP_URL",
   "DASHBOARD_URL",
   "SCRIPTS_ONLY_MCP",
@@ -259,6 +261,15 @@ describe("getBasePrompt: outputs section", () => {
     // No APP_URL: the default live host.
     expect(result).toContain(linkLine("https://live.agent-fs.dev"));
     expect(result).not.toContain(NO_AGENT_FS_LINE);
+  });
+
+  test("renders the default org and drive ids into the file link line", async () => {
+    process.env.AGENT_FS_API_URL = "http://localhost:8787";
+    process.env.AGENT_FS_DEFAULT_ORG_ID = "org-1";
+    process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive-1";
+    const result = await getBasePrompt({ ...minimalArgs, traits: localTraits });
+    expect(result).toContain("`https://live.agent-fs.dev/file/~/org-1/drive-1/<path>`");
+    expect(result).not.toContain("<org>/<drive>");
   });
 
   test("uses the no_agent_fs variant when AGENT_FS_API_URL is unset", async () => {
