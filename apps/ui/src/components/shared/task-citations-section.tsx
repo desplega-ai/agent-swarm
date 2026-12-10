@@ -62,7 +62,8 @@ export function TaskCitationsSection({
       <ul className="space-y-2 text-sm">
         {rows.map((citation) => {
           const state = citationState(citation, used);
-          const verifies = citationVerifies(citation);
+          // Only an accepted verification shows its claim; a dropped one proves nothing.
+          const verifies = state.tone === "verification" ? citationVerifies(citation) : undefined;
           const href = citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
           const combTo = toComb(href);
           return (

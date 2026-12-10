@@ -54,5 +54,6 @@ describe("TaskCitationsSection verifications", () => {
     const html = render("Answer.", [{ ...base, verified: "false", verifies: "page loads" }]);
     expect(html).toContain(">dropped<");
     expect(html).not.toContain(">verification<");
+    expect(html).not.toContain("Verifies:");
   });
 });
