@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   acquireProcessLock,
   createPostgresClient,
+  OWNER_FENCE_KEY,
   OwnershipLostError,
   ProcessLockHeldError,
 } from "../src";
@@ -130,6 +131,43 @@ describe("acquireProcessLock", () => {
       await owner.close();
       await first.release();
       await admin.unsafe("DROP TABLE reused");
+      await admin.close();
+    }
+  });
+
+  test("a reconnect while waiting for the fence fails the start", async () => {
+    // A previous owner's write transaction holds the fence in shared mode.
+    const writer = new Bun.SQL({ url: scratch.url, max: 1 });
+    const admin = new Bun.SQL({ url: scratch.url, max: 1 });
+    await writer.unsafe("SELECT pg_advisory_lock_shared($1)", [OWNER_FENCE_KEY]);
+    let lock: Awaited<ReturnType<typeof acquireProcessLock>> | undefined;
+    const takeover = acquireProcessLock(scratch.url, { waitMs: 5000, pollMs: 50 }).then((l) => {
+      lock = l;
+    });
+    try {
+      // The new owner holds the process lock and polls the fence.
+      let holder = 0;
+      for (let i = 0; i < 100 && holder === 0; i++) {
+        const rows = await admin.unsafe(
+          `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND granted AND mode = 'ExclusiveLock'
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`,
+        );
+        holder = Number(rows[0]?.pid ?? 0);
+        if (holder === 0) await Bun.sleep(20);
+      }
+      expect(holder).toBeGreaterThan(0);
+      // Its session ends between two polls: the next poll runs on a new session
+      // that holds no process lock, so a second process could take it.
+      await admin.unsafe("SELECT pg_terminate_backend($1)", [holder]);
+      await Bun.sleep(200);
+      await writer.unsafe("SELECT pg_advisory_unlock_shared($1)", [OWNER_FENCE_KEY]);
+      await expect(takeover).rejects.toThrow(
+        /lock session ended while waiting for the write fence/,
+      );
+    } finally {
+      await takeover.catch(() => {});
+      await lock?.release();
+      await writer.close();
       await admin.close();
     }
   });

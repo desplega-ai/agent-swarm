@@ -14,6 +14,9 @@ import { readableSessionSql } from "./tasks";
 export const AGENT_STATUSES = ["idle", "busy", "offline", "waiting_for_credentials"] as const;
 export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
+/** The columns a per-request auth check reads. */
+export type AgentHeaderRow = Pick<AgentRow, "id" | "name" | "isLead" | "status" | "role">;
+
 export type AgentRow = {
   id: string;
   name: string;
@@ -210,6 +213,8 @@ const notExtension = sql`COALESCE(role, '') != ${EXTENSION_ROLE}`;
 export interface AgentsRepository {
   // ---- agents ----
   findAgentById(id: string): Promise<AgentRow | null>;
+  /** The identity columns only: no profile markdown, for per-request auth checks. */
+  findAgentHeaderById(id: string): Promise<AgentHeaderRow | null>;
   /** The full row as a plain record (an agent_history snapshot). */
   findAgentSnapshot(id: string): Promise<Record<string, unknown> | null>;
   /** An agent named `name` other than `exceptId` (any agent when omitted). */
@@ -469,6 +474,12 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
 
   findAgentById(id: string): Promise<AgentRow | null> {
     return this.db.get<AgentRow>(sql`SELECT * FROM agents WHERE id = ${id}`);
+  }
+
+  findAgentHeaderById(id: string): Promise<AgentHeaderRow | null> {
+    return this.db.get<AgentHeaderRow>(
+      sql`SELECT id, name, "isLead", status, role FROM agents WHERE id = ${id}`,
+    );
   }
 
   findAgentSnapshot(id: string): Promise<Record<string, unknown> | null> {
