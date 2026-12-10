@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1
+# SPIKE (auth-server): the per-swarm auth server (apps/auth). Its own image and
+# container, apart from the swarm API.
+
+FROM oven/bun:1.4.4-slim
+
+WORKDIR /app
+COPY apps/auth/package.json apps/auth/bun.lock ./
+RUN bun install --frozen-lockfile --production
+COPY apps/auth/src ./src
+
+ENV AUTH_PORT=3033
+ENV AUTH_DB_PATH=/data/auth.sqlite
+VOLUME /data
+EXPOSE 3033
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=5 \
+  CMD bun -e "fetch('http://127.0.0.1:3033/healthz').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["bun", "src/server.ts"]

@@ -10,6 +10,7 @@ import type { User } from "../types";
 import { verifyPageSession } from "../utils/page-session";
 import type { HttpRequestAuth } from "../utils/request-auth-context";
 import { verifyTokenEquality } from "../workflows/triggers";
+import { resolveOidcBearer } from "./oidc-auth";
 
 function extractBearer(req: IncomingMessage): string | null {
   const raw = req.headers.authorization;
@@ -64,6 +65,12 @@ export async function resolveHttpRequestAuth(
 
   if (bearer.startsWith("aseph_")) {
     return await resolveSessionToken(bearer, { touch: options.touchSessionToken });
+  }
+
+  // SPIKE (auth-server): a human signed in through the auth server.
+  const oidcUser = await resolveOidcBearer(bearer);
+  if (isActiveUser(oidcUser)) {
+    return { kind: "user", userId: oidcUser.id, user: oidcUser };
   }
 
   return null;

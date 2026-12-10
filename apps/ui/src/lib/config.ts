@@ -334,5 +334,11 @@ export function getDefaultConfig(): Config {
  * identity from the token and never offer identity picking (DES-771).
  */
 export function isUserTokenApiKey(apiKey: string): boolean {
-  return apiKey.startsWith("aswt_");
+  // SPIKE (auth-server): an access token from the auth server (a JWS) is
+  // user-bound in the same way: identity comes from /api/whoami, no picker.
+  return apiKey.startsWith("aswt_") || isOidcAccessToken(apiKey);
+}
+
+export function isOidcAccessToken(apiKey: string): boolean {
+  return !apiKey.startsWith("as") && apiKey.split(".").length === 3;
 }

@@ -169,6 +169,7 @@ const SetupPage = lazyRoute(withModelsSnapshot(() => import("@/pages/setup/page"
 const ConnectPage = lazyRoute(() => import("@/pages/connect/page"));
 const FsContinuePage = lazyRoute(() => import("@/pages/fs-continue/page"));
 const JoinPage = lazyRoute(() => import("@/pages/join/page"));
+const AuthCallbackPage = lazyRoute(() => import("@/pages/auth-callback/page"));
 const WrappedPage = lazyRoute(() => import("@/pages/wrapped/page"));
 const FunStuffPage = lazyRoute(() => import("@/pages/settings/fun-stuff-page"));
 const ActivityTvPage = lazyRoute(() => import("@/pages/activity-tv/page"));
@@ -296,6 +297,16 @@ export const appRoutes: RouteObject[] = [
       </Suspense>
     ),
     handle: unlisted("connector handoff outside the app shell"),
+  },
+  // SPIKE (auth-server): where the auth server sends the browser back.
+  {
+    path: "/auth/callback",
+    element: (
+      <Suspense fallback={<HiveLoadingScreen fullPage />}>
+        <AuthCallbackPage />
+      </Suspense>
+    ),
+    handle: unlisted("sign-in redirect outside the app shell"),
   },
   // A teammate's invite link. Outside the app shell: it saves the connection
   // the shell then uses, so it must work with no connection yet.

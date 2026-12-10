@@ -1,0 +1,120 @@
+# SPIKE (auth-server): auth server + swarm API + dashboard + agent-fs + agent-fs live app.
+#
+# NOT EXECUTED by its author: the container it was written in has no Docker
+# daemon. The same five processes were run natively (spike/run-native.sh) and
+# every proof in SPIKE.md was recorded against them. Treat this file as the
+# intended packaging and expect to fix small things on first `up`.
+#
+#   cp spike/.env.example .env && docker compose -f docker-compose.auth-spike.yml up --build
+#
+# The browser reaches every service on localhost. Containers reach each other
+# by service name. The issuer (`iss` claim) is the browser-facing URL, so the
+# two APIs fetch its key set through the internal URL instead.
+
+services:
+  auth:
+    build:
+      context: .
+      dockerfile: Dockerfile.auth
+    environment:
+      - AUTH_URL=http://localhost:3033
+      - AUTH_SECRET=${AUTH_SECRET:?set AUTH_SECRET in .env}
+      - AUTH_SERVICE_SECRET=${AUTH_SERVICE_SECRET:?set AUTH_SERVICE_SECRET in .env}
+      - AUTH_BOOTSTRAP_EMAIL=${SWARM_OPERATOR_EMAIL:?set SWARM_OPERATOR_EMAIL in .env}
+      - SWARM_API_URL=http://localhost:3013
+      - SWARM_UI_URL=http://localhost:5274
+      - AGENT_FS_API_URL=http://localhost:7433
+      - AGENT_FS_LIVE_URL=http://localhost:5173
+    ports:
+      - "3033:3033"
+    volumes:
+      - auth_data:/data
+    restart: unless-stopped
+
+  agent-fs:
+    build:
+      context: https://github.com/desplega-ai/agent-fs.git#spike/auth-server
+    environment:
+      - AGENT_FS_HOME=/data
+      - SERVER_HOST=0.0.0.0
+      - SERVER_PORT=7433
+      # Local disk storage keeps the spike to five containers (no MinIO).
+      - AGENT_FS_STORAGE_PROVIDER=local
+      - AGENT_FS_APP_URL=http://localhost:5173
+      - AGENT_FS_PUBLIC_URL=http://localhost:7433
+      # No embedding model download on first boot; semantic search is off.
+      - EMBEDDING_PROVIDER=openai
+      - EMBEDDING_API_KEY=
+      - AGENT_FS_OIDC_ISSUER=http://localhost:3033
+      - AGENT_FS_OIDC_AUDIENCE=http://localhost:7433
+      - AGENT_FS_OIDC_CLIENT_ID=agent-fs-live
+      - AGENT_FS_OIDC_JWKS_URL=http://auth:3033/api/auth/jwks
+    depends_on:
+      auth:
+        condition: service_healthy
+    ports:
+      - "7433:7433"
+    volumes:
+      - agent_fs_data:/data
+    restart: unless-stopped
+
+  agent-fs-live:
+    build:
+      context: https://github.com/desplega-ai/agent-fs.git#spike/auth-server
+      dockerfile: Dockerfile.live
+      args:
+        - VITE_DEFAULT_API_URL=http://localhost:7433
+    ports:
+      - "5173:8080"
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      - ANONYMIZED_TELEMETRY=false
+      # Agents and automation keep this key. No human types it and no dashboard build holds it.
+      - API_KEY=${API_KEY:?set API_KEY in .env}
+      - APP_URL=http://localhost:5274
+      - MCP_BASE_URL=http://localhost:3013
+      - CORS_ALLOWED_ORIGINS=http://localhost:5274,http://localhost:5173
+      - AGENT_FS_API_URL=http://agent-fs:7433
+      - AGENT_FS_PUBLIC_URL=http://localhost:7433
+      - AGENT_FS_LIVE_URL=http://localhost:5173
+      - SLACK_DISABLE=true
+      - GITHUB_DISABLE=true
+      - LINEAR_DISABLE=true
+      - JIRA_DISABLE=true
+      - AGENTMAIL_DISABLE=true
+      - SWARM_OIDC_ISSUER=http://localhost:3033
+      - SWARM_OIDC_AUDIENCE=http://localhost:3013
+      - SWARM_OIDC_CLIENT_ID=swarm-ui
+      - SWARM_AUTH_INTERNAL_URL=http://auth:3033
+      - SWARM_AUTH_SERVICE_SECRET=${AUTH_SERVICE_SECRET}
+      - SWARM_OPERATOR_EMAIL=${SWARM_OPERATOR_EMAIL}
+    depends_on:
+      auth:
+        condition: service_healthy
+      agent-fs:
+        condition: service_started
+    ports:
+      - "3013:3013"
+    volumes:
+      - api_data:/app/data
+    restart: unless-stopped
+
+  ui:
+    build:
+      context: .
+      dockerfile: Dockerfile.ui
+      args:
+        - VITE_SWARM_API_URL=http://localhost:3013
+    ports:
+      - "5274:8080"
+    restart: unless-stopped
+
+volumes:
+  auth_data:
+  agent_fs_data:
+  api_data:

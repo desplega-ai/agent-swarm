@@ -1,0 +1,13 @@
+{
+  "name": "@agent-swarm/auth",
+  "private": true,
+  "version": "0.0.0-spike",
+  "type": "module",
+  "scripts": {
+    "start": "bun src/server.ts"
+  },
+  "dependencies": {
+    "@better-auth/oauth-provider": "1.7.30",
+    "better-auth": "1.7.30"
+  }
+}

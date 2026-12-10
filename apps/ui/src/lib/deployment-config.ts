@@ -1,6 +1,7 @@
 interface UiEnvironment {
   VITE_API_URL?: string;
   VITE_API_KEY?: string;
+  VITE_SWARM_API_URL?: string;
   VITE_USER_ID?: string;
   VITE_DEMO_MODE?: string | boolean;
   VITE_AGENT_PREVIEW?: string | boolean;
@@ -9,6 +10,11 @@ interface UiEnvironment {
 export interface UiDeploymentConfig {
   apiUrl: string | null;
   apiKey: string | null;
+  /**
+   * SPIKE (auth-server): the swarm API this dashboard signs in to through the
+   * swarm's auth server. A URL only, never a key (`VITE_SWARM_API_URL`).
+   */
+  signInApiUrl: string | null;
   userId: string | null;
   demoMode: boolean;
   /**
@@ -45,6 +51,7 @@ export function parseUiDeploymentConfig(env: UiEnvironment): UiDeploymentConfig 
   return {
     apiUrl,
     apiKey,
+    signInApiUrl: optionalString(env.VITE_SWARM_API_URL)?.replace(/\/+$/, "") ?? null,
     userId,
     demoMode: enabled(env.VITE_DEMO_MODE),
     agentPreview: enabled(env.VITE_AGENT_PREVIEW),

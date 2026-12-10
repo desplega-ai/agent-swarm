@@ -22,6 +22,9 @@ RUN --mount=type=cache,id=bun-install-cache,target=/bun-install-cache,sharing=lo
 COPY packages/model-catalog/ ./packages/model-catalog/
 COPY src/ ./src/
 COPY apps/ui/ ./apps/ui/
+# SPIKE (auth-server): the swarm API this dashboard signs in to. A URL, never a key.
+ARG VITE_SWARM_API_URL=
+ENV VITE_SWARM_API_URL=$VITE_SWARM_API_URL
 RUN cd apps/ui && bun run build
 
 FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c6852377c52e4b05834a47647e955dd91cb8f1e

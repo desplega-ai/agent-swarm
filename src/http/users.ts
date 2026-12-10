@@ -116,6 +116,7 @@ import { authUser, getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { resolveAppUrl, resolveMcpBaseUrl } from "./config-values";
 import { clientIp, createIpRateLimiter } from "./ip-rate-limit";
+import { createAuthServerInvite, getSwarmOidcConfig } from "./oidc-auth";
 import { getOperatorActor } from "./operator-actor";
 import { route } from "./route-def";
 import { resolveSessionActor } from "./session-access";
@@ -669,6 +670,28 @@ const openInviteRoute = route({
   responses: {
     302: { description: "Redirect to the dashboard", unstructured: "Dashboard redirect" },
     404: { description: "Malformed code (code_invalid)" },
+  },
+  auth: { apiKey: false },
+});
+
+// SPIKE (auth-server): tells the dashboard where a human signs in.
+const authConfigRoute = route({
+  method: "get",
+  path: "/api/auth/config",
+  pattern: ["api", "auth", "config"],
+  summary: "Sign-in configuration for the dashboard",
+  description:
+    "Public. Returns the OIDC issuer, client id and audience the dashboard uses to sign a person in, or null when this swarm only takes keys.",
+  tags: ["Users"],
+  responses: {
+    200: {
+      description: "Sign-in configuration",
+      schema: z.object({
+        oidc: z
+          .object({ issuer: z.string(), clientId: z.string(), audience: z.string() })
+          .nullable(),
+      }),
+    },
   },
   auth: { apiKey: false },
 });
@@ -1480,12 +1503,26 @@ export async function handleUsers(
 
     const apiUrl = await resolveMcpBaseUrl();
     const appUrl = (await resolveAppUrl()) ?? DEFAULT_APP_URL;
-    const inviteUrl = `${apiUrl}/invite/${invited.code}`;
+    let inviteUrl = `${apiUrl}/invite/${invited.code}`;
+    let expiresAt = invited.expiresAt;
+    // SPIKE (auth-server): with an auth server the link goes there, where the
+    // account is created for exactly this email. The invited row above is
+    // activated by the first token that proves the same email.
+    try {
+      const authInvite = await createAuthServerInvite({ email, name, returnTo: appUrl });
+      if (authInvite) {
+        inviteUrl = authInvite.url;
+        expiresAt = authInvite.expiresAt;
+      }
+    } catch {
+      jsonError(res, "Failed to create invite", 502);
+      return true;
+    }
     createInviteRoute.respond(res, 201, {
       user: await composeUser(invited.userId),
       inviteUrl,
       appUrl,
-      expiresAt: invited.expiresAt,
+      expiresAt,
       apiReachable: apiReachability(apiUrl),
     });
     return true;
@@ -1508,6 +1545,15 @@ export async function handleUsers(
       "Referrer-Policy": "no-referrer",
     });
     res.end();
+    return true;
+  }
+
+  // ─── GET /api/auth/config (spike) ──────────────────────────────────────────
+  if (authConfigRoute.match(req.method, pathSegments)) {
+    const oidc = getSwarmOidcConfig();
+    authConfigRoute.respond(res, 200, {
+      oidc: oidc ? { issuer: oidc.issuer, clientId: oidc.clientId, audience: oidc.audience } : null,
+    });
     return true;
   }
 

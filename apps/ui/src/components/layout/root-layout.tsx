@@ -3,6 +3,7 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useOnboardingOwnsFirstRun } from "@/api/hooks/use-onboarding";
 import { StatusProvider } from "@/app/status-context";
+import { OidcSignIn, OidcTokenRefresher } from "@/components/auth/oidc-sign-in";
 import { ContextPanelProvider } from "@/components/context-panel/context-panel-state";
 import { ContextSessionPanel } from "@/components/context-panel/context-session-panel";
 import { FeedbackDialog } from "@/components/feedback/feedback-dialog";
@@ -20,6 +21,7 @@ import { AgentFsProvider } from "@/contexts/agent-fs-context";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useConfig } from "@/hooks/use-config";
 import { useLaterNotifier } from "@/hooks/use-later-notifier";
+import { isOidcAccessToken } from "@/lib/config";
 import { CREDENTIAL_URL_PARAMS, withoutConnectionParams } from "@/lib/connection-url-params";
 import { isAgentPreview } from "@/lib/deployment-config";
 import { GitHubStarNudge } from "@/lib/github-star-nudge-toast";
@@ -98,16 +100,34 @@ export function RootLayout() {
   // No connection yet: the full-page `/setup` flow starts at step 1 (connect)
   // and returns here after connecting.
   if (!isConfigured) {
-    return <Navigate to="/setup" replace state={{ from: `${pathname}${search}${hash}` }} />;
+    // SPIKE (auth-server): sign in through the auth server when this build
+    // names an API that trusts one. The key-based setup flow is the fallback.
+    return (
+      <OidcSignIn
+        next={`${pathname}${search}${hash}`}
+        fallback={<Navigate to="/setup" replace state={{ from: `${pathname}${search}${hash}` }} />}
+      />
+    );
   }
 
   // The API rejects the saved key: no cached pages, no polling, only the way out.
   if (access.ended) {
+    // SPIKE (auth-server): an expired sign-in goes back through the auth server
+    // (silent while its session cookie lives) instead of the dead-end screen.
+    if (isOidcAccessToken(config.apiKey)) {
+      return (
+        <OidcSignIn
+          next={`${pathname}${search}${hash}`}
+          fallback={<AccessEndedScreen checking={access.checking} onRetry={access.retry} />}
+        />
+      );
+    }
     return <AccessEndedScreen checking={access.checking} onRetry={access.retry} />;
   }
 
   return (
     <StatusProvider pollIntervalMs={30_000}>
+      <OidcTokenRefresher />
       <AgentFsProvider>
         {/* Pages add their own palette commands through it, so it wraps the
             routes and the palette. */}

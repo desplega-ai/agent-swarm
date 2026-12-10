@@ -79426,6 +79426,54 @@
         }
       }
     },
+    "/api/auth/config": {
+      "get": {
+        "summary": "Sign-in configuration for the dashboard",
+        "description": "Public. Returns the OIDC issuer, client id and audience the dashboard uses to sign a person in, or null when this swarm only takes keys.",
+        "tags": [
+          "Users"
+        ],
+        "responses": {
+          "200": {
+            "description": "Sign-in configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "oidc": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "issuer": {
+                          "type": "string"
+                        },
+                        "clientId": {
+                          "type": "string"
+                        },
+                        "audience": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "issuer",
+                        "clientId",
+                        "audience"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "oidc"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/invites/exchange": {
       "post": {
         "summary": "Exchange an invite code for the invited user's MCP token",

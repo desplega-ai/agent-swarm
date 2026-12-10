@@ -13,10 +13,17 @@ describe("parseUiDeploymentConfig", () => {
     ).toEqual({
       apiUrl: "https://demo-api.example.com",
       apiKey: "demo-key",
+      signInApiUrl: null,
       userId: "user-123",
       demoMode: true,
       agentPreview: false,
     });
+  });
+
+  test("reads the sign-in API URL without a key", () => {
+    expect(
+      parseUiDeploymentConfig({ VITE_SWARM_API_URL: " https://api.example.com/ " }),
+    ).toMatchObject({ apiUrl: null, apiKey: null, signInApiUrl: "https://api.example.com" });
   });
 
   test("turns on agent preview only for the ui:dev flag", () => {
