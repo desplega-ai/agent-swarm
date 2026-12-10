@@ -501,6 +501,8 @@ describe("clean completions", () => {
       "Done, doesn't need Eze's sign-off.",
       "Reviewed at abc1234. No fork workflows await approval.",
       "No one is waiting for Taras to approve.",
+      "Nothing else needs human approval.",
+      "No PRs pending approval.",
     ]) {
       const task = await unscheduled();
       const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
@@ -582,6 +584,7 @@ describe("clean completions", () => {
       // A negation of another verb or an exception still leaves the wait.
       "Do not merge pending approval from Taras.",
       "No blockers except pending approval from Taras.",
+      "No action taken pending approval from Taras.",
     ]) {
       const task = await unscheduled();
       const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
