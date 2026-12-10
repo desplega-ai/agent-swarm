@@ -2,13 +2,13 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { runMigrations } from "../be/migrations/runner";
 
-test("migration 425 backfills each deferred task's newest booked wait", () => {
+test("migration 430 backfills each deferred task's newest booked wait", () => {
   using db = new Database(":memory:");
   runMigrations(db);
 
-  // Roll back migration 425 so pre-425 rows can be seeded before re-applying it.
+  // Roll back migration 430 so pre-430 rows can be seeded before re-applying it.
   db.run('ALTER TABLE agent_tasks DROP COLUMN "deferredWait"');
-  db.run("DELETE FROM _migrations WHERE name = '425_task_deferred_wait'");
+  db.run("DELETE FROM _migrations WHERE name = '430_task_deferred_wait'");
 
   const at = (minute: number) => `2026-12-01T10:0${minute}:00.000Z`;
   for (const [id, deferredAt] of [
