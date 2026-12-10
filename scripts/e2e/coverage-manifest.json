@@ -565,6 +565,10 @@
       "description": "A request body that is not valid JSON gets 400 with the shared error envelope on the route factory's routes, the JSON-RPC parse error on MCP, and 400 on a signed Linear webhook.",
       "scenarios": ["http-malformed-json", "linear-emulate-flows"]
     },
+    "request-body-cap": {
+      "description": "A route's body cap holds for a chunked upload with no Content-Length: the public script endpoint refuses args over 1 MiB and POST /api/pages a body over 5 MiB and both KV increments a body over 2 MiB with 413; the page is not stored and the counters do not move. Small chunked bodies still succeed.",
+      "scenarios": ["http-chunked-body-cap"]
+    },
     "provider-webhooks": {
       "description": "GitHub, GitLab, Azure DevOps, Bitbucket, AgentMail and Kapso webhooks: disabled contract, signature verification, restore. Linear, Jira, workflow, GitHub, AgentMail and Kapso receivers refuse a body over 5 MiB.",
       "scenarios": ["platform-webhooks", "webhook-body-limit"]

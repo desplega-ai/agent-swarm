@@ -219,7 +219,7 @@ import { registerSwarmXTool } from "./tools/swarm-x";
 // Task pool capability
 import { registerSystemOneDecideTool } from "./tools/system-one-decide";
 import { registerTaskActionTool } from "./tools/task-action";
-import { CORE_TOOLS } from "./tools/tool-config";
+import { CORE_TOOLS, PRELOADED_CORE_TOOLS } from "./tools/tool-config";
 // Tracker capability
 import {
   registerTrackerLinkTaskTool,
@@ -500,13 +500,16 @@ export async function createServer(
     },
   );
 
+  const scriptsOnly = toolAllowlist === undefined && (opts.scriptsOnly ?? isScriptsOnlyMcp());
   const taskTools = opts.preloadedTools ?? [];
-  setPreloadedTools(server, opts.preloadCoreTools ? [...CORE_TOOLS, ...taskTools] : taskTools);
+  // The scripts-only surface is a handful of tools, so it keeps the full core preload.
+  const coreTools = scriptsOnly ? CORE_TOOLS : PRELOADED_CORE_TOOLS;
+  setPreloadedTools(server, opts.preloadCoreTools ? [...coreTools, ...taskTools] : taskTools);
 
   // Scripts-only surface (experimental code-mode): register just the script
   // catalog tools and stop. script-connections / script-apis stay out — they
   // are lead-only security admin and excluded from the scripts SDK too.
-  if (toolAllowlist === undefined && (opts.scriptsOnly ?? isScriptsOnlyMcp())) {
+  if (scriptsOnly) {
     registerScriptSearchTool(server);
     registerScriptRunTool(server);
     registerScriptUpsertTool(server);

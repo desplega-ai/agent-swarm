@@ -312,6 +312,7 @@ const putUserConfigRoute = route({
   tags: ["Apps"],
   params: appParamsSchema,
   body: userConfigBodySchema,
+  maxBodyBytes: MAX_USER_CONFIG_BODY_BYTES,
   responses: {
     200: {
       description: "Stored user configuration",
@@ -382,6 +383,7 @@ const createAppRoute = route({
     definition: z.unknown(),
     forceElementBreak: ForceElementBreakSchema.optional(),
   }),
+  maxBodyBytes: MAX_APP_BODY_BYTES,
   responses: {
     201: {
       description: "Created app",
@@ -438,6 +440,7 @@ const rollbackAppRoute = route({
     migration: AppMigrationSchema.optional(),
     forceElementBreak: ForceElementBreakSchema.optional(),
   }),
+  maxBodyBytes: MAX_APP_BODY_BYTES,
   responses: {
     200: { description: "Rolled back app", schema: appWriteResponseSchema },
     400: { description: "Invalid rollback definition or schema migration" },
@@ -545,6 +548,7 @@ const updateAppRoute = route({
     migration: AppMigrationSchema.optional(),
     forceElementBreak: ForceElementBreakSchema.optional(),
   }),
+  maxBodyBytes: MAX_APP_BODY_BYTES,
   responses: {
     200: { description: "Updated app", schema: appWriteResponseSchema },
     400: { description: "Invalid app definition" },
@@ -571,6 +575,7 @@ const patchAppRoute = route({
     migration: AppMigrationSchema.optional(),
     forceElementBreak: ForceElementBreakSchema.optional(),
   }),
+  maxBodyBytes: MAX_APP_BODY_BYTES,
   responses: {
     200: { description: "Patched app", schema: appWriteResponseSchema },
     400: { description: "Invalid app definition" },
@@ -603,6 +608,7 @@ const createRowRoute = route({
   tags: ["Apps"],
   params: modelParamsSchema,
   body: z.object({ values: valuesSchema }),
+  maxBodyBytes: MAX_APP_ROW_BODY_BYTES,
   responses: {
     201: { description: "Created row", schema: z.object({ row: AppRowSchema }) },
     400: { description: "Invalid row values" },
@@ -620,6 +626,7 @@ const bulkCreateRowsRoute = route({
   tags: ["Apps"],
   params: modelParamsSchema,
   body: z.object({ rows: z.array(z.object({ values: valuesSchema })).max(500) }),
+  maxBodyBytes: MAX_APP_BULK_ROWS_BODY_BYTES,
   responses: {
     200: { description: "Created rows", schema: z.object({ rows: z.array(AppRowSchema) }) },
     400: { description: "Invalid row values" },
@@ -675,6 +682,7 @@ const patchRowRoute = route({
   tags: ["Apps"],
   params: rowParamsSchema,
   body: z.object({ values: valuesSchema }),
+  maxBodyBytes: MAX_APP_ROW_BODY_BYTES,
   responses: {
     200: { description: "Updated row", schema: z.object({ row: AppRowSchema }) },
     400: { description: "Invalid row values" },
@@ -801,6 +809,7 @@ const runActionRoute = route({
       })
       .optional(),
   }),
+  maxBodyBytes: MAX_APP_ROW_BODY_BYTES,
   responses: {
     200: { description: "Action invoked", schema: runActionResultSchema },
     400: {
@@ -844,6 +853,7 @@ const syncAppRoute = route({
   tags: ["Apps"],
   params: appParamsSchema,
   body: z.object({ model: AppNameSchema.optional(), source: AppNameSchema.optional() }),
+  maxBodyBytes: MAX_APP_ROW_BODY_BYTES,
   responses: {
     200: {
       description: "Sync passes",

@@ -42,6 +42,35 @@ export const CORE_TOOLS = new Set([
   "get-config", // inspect configuration
 ]);
 
+/**
+ * Core tools that Claude Code sessions do not preload. Each schema rides in
+ * every API call when preloaded, and production sessions call these rarely
+ * (2.4% of sessions or less, 2026-11-29 to 2026-12-10). Agents load them
+ * through Tool Search when needed. Pi still exposes all of CORE_TOOLS.
+ */
+const PRELOAD_EXCLUDED_CORE_TOOLS = new Set([
+  "join-swarm",
+  "my-agent-info",
+  "poll-task",
+  "task-action",
+  "memory-store",
+  "memory-delete",
+  "memory-edit",
+  "get-swarm",
+  "data-query",
+  "script-query-types",
+  "get-repos",
+  "accept-steer",
+  "script-search",
+  "kv-list",
+  "get-config",
+]);
+
+/** Core tools that Claude Code preloads when TASK_TOOL_PRELOAD_ENABLED is on. */
+export const PRELOADED_CORE_TOOLS = new Set(
+  [...CORE_TOOLS].filter((name) => !PRELOAD_EXCLUDED_CORE_TOOLS.has(name)),
+);
+
 /** Tools that can be discovered via Tool Search on demand */
 export const DEFERRED_TOOLS = new Set([
   // Scheduling (6)
