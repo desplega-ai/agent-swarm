@@ -493,6 +493,7 @@ describe("getTaskContextPrompt: repository section", () => {
   test("full guidelines render PR checks, merge policy, and review guidance", async () => {
     const result = await getTaskContextPrompt({
       ...minimalArgs,
+      taskType: "review",
       repoContext: {
         clonePath: CLONE_PATH,
         guidelines: {
@@ -511,6 +512,25 @@ describe("getTaskContextPrompt: repository section", () => {
     expect(result).toContain("CI green");
     expect(result).toContain("Flag any new env var without docs");
     expect(result).toContain("Never push code with failing checks.");
+
+    // A task that is not a review gets a pointer, not the list.
+    const coder = await getTaskContextPrompt({
+      ...minimalArgs,
+      taskType: "feature",
+      repoContext: {
+        clonePath: CLONE_PATH,
+        guidelines: {
+          prChecks: ["bun run lint"],
+          mergeChecks: [],
+          review: ["Flag any new env var without docs"],
+        },
+      },
+    });
+    expect(coder).not.toContain("Flag any new env var without docs");
+    expect(coder).toContain(
+      "**Review Guidance:** read this repo's `guidelines.review` with `get-repos`",
+    );
+    expect(coder).toContain("`bun run lint`");
   });
 
   test("allowMerge true renders the merge policy even with empty arrays", async () => {
@@ -604,9 +624,10 @@ describe("getBasePrompt: size budget", () => {
   // +200 for the chat-card outputs line (~190 chars).
   // +300 for the rich-card line in the communication block (~220 chars).
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
-  test("a fresh claude worker stays under 7,400 characters", async () => {
+  // +350 for the three rules that left the work-on-task skill (~330 chars); the task message lost ~2,870.
+  test("a fresh claude worker stays under 7,750 characters", async () => {
     const result = await getBasePrompt({ ...minimalArgs, name: "Ada", traits: localTraits });
-    expect(result.length).toBeLessThan(7_400);
+    expect(result.length).toBeLessThan(7_750);
   });
 
   // The lead ceiling includes the swarm-docs pointer (~190 chars), which renders
@@ -615,14 +636,15 @@ describe("getBasePrompt: size budget", () => {
   // communication block (~220 chars).
   // +250 for the chat-card outputs line (~190 chars).
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
-  test("a fresh claude lead stays under 8,750 characters", async () => {
+  // +350 for the three rules that left the work-on-task skill (~330 chars).
+  test("a fresh claude lead stays under 9,100 characters", async () => {
     const result = await getBasePrompt({
       ...minimalArgs,
       role: "lead",
       name: "Cora",
       traits: localTraits,
     });
-    expect(result.length).toBeLessThan(8_750);
+    expect(result.length).toBeLessThan(9_100);
   });
 
   test("Picateclas spawn-OOM hardening: the kitchen sink stays below MAX_ARG_STRLEN", async () => {
