@@ -1,0 +1,13 @@
+{
+  "provider": "compose",
+  "startupTimeoutSeconds": 1200,
+  "envFiles": [],
+  "compose": {
+    "files": ["deploy/agent-env/compose.full-stack.yaml"],
+    "routes": {
+      "api": { "service": "api", "target": 3013, "port": 4313, "protocol": "http" },
+      "fs": { "service": "fs", "target": 7433, "port": 4743, "protocol": "http" },
+      "ui": { "service": "ui", "target": 8080, "port": 4574, "protocol": "http" }
+    }
+  }
+}
