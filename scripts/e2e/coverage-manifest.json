@@ -304,6 +304,10 @@
       "description": "Task uploads through the agent-fs provider: the version message header for plain names, names beyond Latin-1 and names with a percent sign",
       "scenarios": ["platformb-fs-agentfs-upload"]
     },
+    "agentfs-boot-race": {
+      "description": "agent-fs down at API boot: uploads refuse with 503 instead of recording local-fs rows, the next fs request after agent-fs answers provisions it without a restart, and a half-hydrated env falls back to local-fs",
+      "scenarios": ["platformb-fs-agentfs-boot-race"]
+    },
     "agentfs-continue": {
       "description": "Continue with your swarm: origin allowlist, org match, a named key in the redirect fragment only, pending membership and unsupported agent-fs servers",
       "scenarios": ["platformb-fs-continue"]

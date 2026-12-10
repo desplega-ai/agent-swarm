@@ -10,6 +10,7 @@ import { appendDraftTaskText } from "../be/db/tasks/draft-text";
 import { getUserGrant } from "../be/rbac-roles";
 import {
   ensureAgentFsCredentialsForAgent,
+  ensureAgentFsSharedProvisioning,
   inviteEmailToSharedOrg,
   resolveAgentFsSharedContext,
 } from "../be/seed/agent-fs-provision";
@@ -21,7 +22,12 @@ import {
 } from "../be/task-attachment-store";
 import { findUserById } from "../be/users";
 import { getCombConfig } from "../comb/config";
-import { type FileObject, FilesError, normalizeFilesError } from "../fs/provider";
+import {
+  type FileObject,
+  type FileStorageProvider,
+  FilesError,
+  normalizeFilesError,
+} from "../fs/provider";
 import { getFileStorageProvider } from "../fs/registry";
 import { can, isRbacEnabled, type RbacResource } from "../rbac";
 import { type TaskAttachment, TaskAttachmentSchema } from "../types";
@@ -58,6 +64,39 @@ export function _resetFsKeyRateLimitForTests(): void {
   fsKeyRateLimit.reset();
   fsContinueRateLimit.reset();
   fsMeRateLimit.reset();
+  agentFsEnsureStartedAt = Number.NEGATIVE_INFINITY;
+}
+
+// The boot seeder provisions agent-fs once. When agent-fs was not listening yet, the
+// provider stays on local-fs until restart, so fs routes retry provisioning themselves:
+// one attempt in flight at a time, at most one start per AGENT_FS_ENSURE_RETRY_MS, and a
+// request waits for it only until AGENT_FS_ENSURE_WAIT_MS after the attempt started.
+const AGENT_FS_ENSURE_RETRY_MS = 5_000;
+const AGENT_FS_ENSURE_WAIT_MS = 3_000;
+let agentFsEnsure: Promise<void> | null = null;
+let agentFsEnsureStartedAt = Number.NEGATIVE_INFINITY;
+
+async function ensureFileStorageProvider(): Promise<FileStorageProvider> {
+  const apiUrl = process.env.AGENT_FS_API_URL;
+  if (!apiUrl || getFileStorageProvider().id !== "local-fs") return getFileStorageProvider();
+  if (!agentFsEnsure && Date.now() - agentFsEnsureStartedAt >= AGENT_FS_ENSURE_RETRY_MS) {
+    agentFsEnsureStartedAt = Date.now();
+    agentFsEnsure = ensureAgentFsSharedProvisioning({ apiUrl })
+      .then(() => undefined)
+      .catch((error) => {
+        console.warn(
+          scrubSecrets(
+            `[fs] agent-fs provisioning retry failed: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      })
+      .finally(() => {
+        agentFsEnsure = null;
+      });
+  }
+  const waitMs = agentFsEnsureStartedAt + AGENT_FS_ENSURE_WAIT_MS - Date.now();
+  if (agentFsEnsure && waitMs > 0) await Promise.race([agentFsEnsure, Bun.sleep(waitMs)]);
+  return getFileStorageProvider();
 }
 
 const userAgentFsStateSchema = z.object({
@@ -363,6 +402,7 @@ const uploadTaskFileRoute = route({
     403: { description: "Caller cannot mutate this task" },
     404: { description: "Task not found" },
     413: { description: "Upload exceeds 50 MiB" },
+    503: { description: "agent-fs is configured but not provisioned yet" },
   },
   auth: { apiKey: true, agentId: true },
   rbac: { permission: "task.fs.mutate" },
@@ -772,7 +812,7 @@ export async function handleFs(
   }
 
   if (capabilitiesRoute.match(req.method, pathSegments)) {
-    const provider = getFileStorageProvider();
+    const provider = await ensureFileStorageProvider();
     capabilitiesRoute.respond(res, 200, {
       providerId: provider.id,
       capabilities: provider.capabilities,
@@ -797,7 +837,12 @@ async function sendUpload(
     return true;
   }
 
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
+  if (provider.id === "local-fs" && process.env.AGENT_FS_API_URL) {
+    // A local-fs row on an agent-fs deployment 404s forever once agent-fs comes up.
+    jsonError(res, "agent-fs is configured but not provisioned yet; retry the upload shortly", 503);
+    return true;
+  }
   const contentType = singleHeader(req, "content-type") ?? "application/octet-stream";
   const scope = { taskId, name: query.name };
   let uploaded: FileObject;
@@ -880,7 +925,7 @@ async function appendAudioTranscript(
 }
 
 async function sendDownload(res: ServerResponse, attachment: TaskAttachment): Promise<boolean> {
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
   if (backingProviderId(attachment) !== provider.id) {
     jsonError(res, "Attachment is not available for download via the active file provider", 404);
     return true;
@@ -909,7 +954,7 @@ async function sendSignedUrl(
   attachment: TaskAttachment,
   expiresIn?: number,
 ): Promise<boolean> {
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
   if (backingProviderId(attachment) !== provider.id) {
     jsonError(res, "Attachment is not available via the active file provider", 404);
     return true;
@@ -928,7 +973,7 @@ async function sendSignedUrl(
 }
 
 async function sendDelete(res: ServerResponse, attachment: TaskAttachment): Promise<boolean> {
-  const provider = getFileStorageProvider();
+  const provider = await ensureFileStorageProvider();
   // Only touch the provider for rows it actually backs. For pointer-only rows
   // (shared-fs worker volume, url, page) we just drop the DB pointer — the target
   // lives outside any provider and isn't ours to delete. This is also what stops
