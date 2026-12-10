@@ -19,6 +19,7 @@ import {
   runNativePre,
 } from "../hooks/native-tool-hooks";
 import { renderGoalReminder } from "../prompts/goal-reminder";
+import { resolveTemplateFromCode } from "../prompts/resolver";
 import {
   apiHeaders,
   checkShouldBlockPolling,
@@ -29,6 +30,7 @@ import {
   nativeHookTarget,
   type SwarmHooksConfig,
 } from "./pi-mono-extension";
+import type { SessionInstructionFiles } from "./types";
 
 /** The host's registered tools (MCP tools included), keyed by effective name. */
 export type OpencodeToolLister = () => Promise<ReadonlyArray<{ readonly id: string }>>;
@@ -51,6 +53,8 @@ export interface OpencodeSwarmPluginOptions {
   mcpServers?: readonly string[];
   /** Shared profile mirrors superseded by the runner's private copies. */
   ignoredInstructionPaths?: readonly string[];
+  /** Read paths for every session on this task's host, including native children. */
+  instructionFiles?: SessionInstructionFiles;
 }
 
 type SessionHook = Parameters<Plugin.Context["session"]["hook"]>[1];
@@ -155,6 +159,17 @@ export function createOpencodeSwarmPlugin(
 ): Plugin.Plugin {
   const mcpServers = options.mcpServers ?? [];
   const ignoredInstructions = new Set(options.ignoredInstructionPaths);
+  const sessionInstructions = options.instructionFiles
+    ? resolveTemplateFromCode("system.agent.session_instruction_files", {
+        ...options.instructionFiles,
+      }).text
+    : undefined;
+  const applyInstructionSnapshot = (event: SessionRequest) => {
+    // Native children do not inherit the primary swarm agent's prompt.
+    // Give them the pinned read paths before removing discovered shared mirrors.
+    if (sessionInstructions) event.system.push({ type: "text", text: sessionInstructions });
+    if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
+  };
   /** Built-in calls in flight, so the post report carries a real duration. */
   const nativeStartedAt = new Map<string, number>();
   const nativeCall = (event: { tool: string; id: string; input: unknown }) => ({
@@ -232,7 +247,7 @@ export function createOpencodeSwarmPlugin(
       // Lead only: tell the model what other sessions are already handling.
       // Then hand the final request to the composition measurement.
       await ctx.session.hook("context", async (event) => {
-        if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
+        applyInstructionSnapshot(event);
         if (config.isLead) {
           const concurrent = await fetchConcurrentContext(config);
           if (concurrent) event.system.push({ type: "text", text: concurrent });
@@ -260,7 +275,7 @@ export function createOpencodeSwarmPlugin(
 
       // PreCompact parity: keep the task goal in the checkpoint summary.
       await ctx.session.hook("compaction", async (event) => {
-        if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
+        applyInstructionSnapshot(event);
         if (!config.taskId) return;
         const task = await fetchTaskDetails(config);
         if (!task) return;

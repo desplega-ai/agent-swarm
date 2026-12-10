@@ -272,6 +272,39 @@ describe("OpencodeAdapter — host and config wiring", () => {
       expect(await readFile(notesPath!, "utf8")).toBe(claudeMd);
       expect(await readFile(toolsPath!, "utf8")).toBe("Tools B");
       expect(host.created).toEqual([{ location: { directory: testConfig().cwd }, agent: "swarm" }]);
+      for (const hook of ["context", "compaction"]) {
+        const event = {
+          sessionID: "ses_native_child",
+          agent: "general",
+          system: [
+            {
+              type: "text",
+              text: "Instructions from: /workspace/CLAUDE.md\nSTALE_PROFILE",
+              metadata: {
+                experimental: {
+                  instructions: [
+                    {
+                      key: "core/instructions",
+                      text: "Instructions from: /workspace/CLAUDE.md\nSTALE_PROFILE",
+                    },
+                    {
+                      key: "core/cwd-instructions",
+                      text: "Instructions from: /repo/CLAUDE.md\nPROJECT_RULES",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+          messages: [],
+        };
+        await host.sessionHooks[hook]?.fn(event);
+        const context = event.system.map((part) => part.text).join("\n");
+        expect(context).toContain(instructionFiles.claudeMdPath);
+        expect(context).toContain(instructionFiles.toolsMdPath);
+        expect(context).toContain("PROJECT_RULES");
+        expect(context).not.toContain("STALE_PROFILE");
+      }
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

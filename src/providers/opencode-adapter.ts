@@ -1107,6 +1107,7 @@ export class OpencodeAdapter implements ProviderAdapter {
             onContext: (event) => onContext?.(event),
             mcpServers: Object.keys(mcp),
             ignoredInstructionPaths,
+            instructionFiles: config.instructionFiles,
           }),
         ],
         log: {

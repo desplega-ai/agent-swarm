@@ -112,11 +112,15 @@ beforeAll(() => {
         return new Response(null, { status: 202 });
       }
       if (url.pathname.endsWith("/chat/completions")) {
-        instructionRequests.push(JSON.stringify(body.messages));
+        const messages = JSON.stringify(body.messages);
+        instructionRequests.push(messages);
         return completion(
           String(body?.model ?? ""),
           body?.stream === true,
-          instructionRequests.length === 1 ? instructionReadPaths : undefined,
+          instructionRequests.length === 1 &&
+            instructionReadPaths?.every((path) => messages.includes(path))
+            ? instructionReadPaths
+            : undefined,
         );
       }
       return new Response("not found", { status: 404 });
@@ -161,11 +165,11 @@ async function runOnePrompt(config: OpencodeConfig): Promise<string> {
 }
 
 describe("provider key splice through the real OpenCode host", () => {
-  test(
-    "keeps native repo CLAUDE.md with session instruction copies and an explicit cwd",
-    async () => {
-      const repo = join(directory, "instructions-repo");
-      const snapshot = join(directory, "instructions-snapshot");
+  test.each(["swarm", "general"])(
+    "%s keeps native repo CLAUDE.md with session instruction copies and an explicit cwd",
+    async (agent) => {
+      const repo = join(directory, `instructions-repo-${agent}`);
+      const snapshot = join(directory, `instructions-snapshot-${agent}`);
       mkdirSync(repo);
       mkdirSync(snapshot);
       writeFileSync(join(repo, "CLAUDE.md"), "PROJECT_CLAUDE_CANARY");
@@ -176,7 +180,7 @@ describe("provider key splice through the real OpenCode host", () => {
       const previous = process.env.SKIP_SESSION_SUMMARY;
       const previousHome = process.env.OPENCODE_TEST_HOME;
       process.env.OPENCODE_TEST_HOME = directory;
-      mkdirSync(join(directory, ".claude"));
+      mkdirSync(join(directory, ".claude"), { recursive: true });
       const stalePath = join(directory, ".claude", "CLAUDE.md");
       writeFileSync(stalePath, "STALE_PROFILE_CANARY");
       process.env.SKIP_SESSION_SUMMARY = "1";
@@ -188,7 +192,7 @@ describe("provider key splice through the real OpenCode host", () => {
           OpenCode: {
             async create(options) {
               const config = JSON.parse(options?.config?.content ?? "{}");
-              return OpenCode.create({
+              const host = await OpenCode.create({
                 ...options,
                 config: {
                   directory: snapshot,
@@ -204,6 +208,19 @@ describe("provider key splice through the real OpenCode host", () => {
                   { preconnect() {} },
                 ),
               });
+              return {
+                ...host,
+                sessions: {
+                  ...host.sessions,
+                  async create(input) {
+                    const parent = await host.sessions.create(input);
+                    if (agent === "swarm") return parent;
+                    // A real native child shares the task host but not the
+                    // primary-only swarm agent prompt.
+                    return host.sessions.create({ ...input, parentID: parent.id, agent });
+                  },
+                },
+              };
             },
           },
         } as typeof import("@opencode/sdk"),
@@ -227,6 +244,8 @@ describe("provider key splice through the real OpenCode host", () => {
         const result = await session.waitForCompletion();
         expect(result.failureReason).toBeUndefined();
         expect(result.exitCode).toBe(0);
+        expect(instructionRequests[0]).toContain(claudeMdPath);
+        expect(instructionRequests[0]).toContain(toolsMdPath);
         const requests = instructionRequests.join("\n");
         for (const expected of [
           "PROJECT_CLAUDE_CANARY",
