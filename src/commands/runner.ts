@@ -1216,7 +1216,10 @@ export async function fetchResolvedEnv(
  * line: the resolved config rows (agent > repo > global) over the container
  * env, as `spawnProviderProcess` resolves them. Read per task before the
  * system prompt is built, which happens before that spawn-time resolution. A
- * cleared row falls back to the container env, never to an earlier task's id.
+ * cleared row falls back to the deployment env, never to an earlier task's id
+ * or to the entrypoint's boot copy of a row (`swarm_save_deployment_env`). A
+ * row with exportToEnv=false keeps the id out, deployment value included, as
+ * the spawn keeps it out of the harness env.
  */
 export async function fetchAgentFsDrive(
   apiUrl: string,
@@ -1224,25 +1227,35 @@ export async function fetchAgentFsDrive(
   agentId: string,
   repoId?: string,
 ): Promise<{ orgId?: string; driveId?: string }> {
-  const values: Record<string, string | undefined> = {
-    AGENT_FS_DEFAULT_ORG_ID: process.env.AGENT_FS_DEFAULT_ORG_ID,
-    AGENT_FS_DEFAULT_DRIVE_ID: process.env.AGENT_FS_DEFAULT_DRIVE_ID,
-  };
+  const keys = ["AGENT_FS_DEFAULT_ORG_ID", "AGENT_FS_DEFAULT_DRIVE_ID"];
+  // No answer from the API keeps the current env, boot copy included.
+  const values: Record<string, string | undefined> = Object.fromEntries(
+    keys.map((key) => [key, process.env[key]]),
+  );
+  const saved = (process.env.SWARM_DEPLOYMENT_KEYS ?? "").split(/\s+/);
   try {
     const headers: Record<string, string> = { "X-Agent-ID": agentId };
     if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
     const url = `${apiUrl}/api/config/resolved?agentId=${encodeURIComponent(agentId)}${repoId ? `&repoId=${encodeURIComponent(repoId)}` : ""}`;
     const response = apiUrl ? await fetch(url, { headers }) : null;
     if (response?.ok) {
-      const data = (await response.json()) as { configs?: { key: string; value: string }[] };
+      const data = (await response.json()) as {
+        configs?: { key: string; value: string; exportToEnv?: boolean }[];
+      };
+      for (const key of keys) {
+        if (saved.includes(key)) values[key] = process.env[`SWARM_DEPLOYMENT_${key}`];
+      }
       for (const config of data.configs ?? []) {
-        if (config.key in values && config.value !== MASKED_SECRET_VALUE) {
-          values[config.key] = config.value;
-        }
+        if (!keys.includes(config.key)) continue;
+        if (config.exportToEnv === false) values[config.key] = undefined;
+        // A secret row reads masked here; its boot copy is the best value left.
+        else
+          values[config.key] =
+            config.value === MASKED_SECRET_VALUE ? process.env[config.key] : config.value;
       }
     }
   } catch (error) {
-    console.warn(`[agent-fs] Could not fetch the drive ids, using the container env: ${error}`);
+    console.warn(`[agent-fs] Could not fetch the drive ids, using the current env: ${error}`);
   }
   return {
     orgId: values.AGENT_FS_DEFAULT_ORG_ID?.trim() || undefined,

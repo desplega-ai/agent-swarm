@@ -1,7 +1,7 @@
 // Rules behind Comb: the connection state (`AgentFsProvider`), the `/file`
 // redirects (`pages/comb/page.tsx`), and the sidebar item (`app-sidebar.tsx`).
 
-import { queryOptions } from "@tanstack/react-query";
+import { type QueryObserverResult, queryOptions } from "@tanstack/react-query";
 import type { StatusComb } from "../../api/types";
 import { combPath, type DrivePath, parseCombSplat } from "../comb/paths";
 import { type AgentFsClient, AgentFsError, isAgentFsAuthError } from "./client";
@@ -101,16 +101,19 @@ export async function resolveMisroutedFile(
   return null;
 }
 
+const CONCLUSIVE_MISS = new Set([401, 403, 404]);
+
 /**
  * A file, or a folder with entries, at `target`, read with the viewer's key.
- * The root of a drive the key reads always exists. A 4xx (no access, no such
- * file) is missing; any other failure throws, so the query retries instead of
- * caching a miss.
+ * The root of a drive the key reads always exists. Only a conclusive answer
+ * (401/403 no access, 404 no such file) is missing; anything else (a 429, a
+ * 5xx, the network) throws, so an inconclusive read never sends the link to
+ * another drive.
  */
 export async function driveHas(client: AgentFsClient, target: DrivePath): Promise<boolean> {
   const { orgId, driveId, path } = target;
   const missing = (error: unknown): false => {
-    if (error instanceof AgentFsError && error.status >= 400 && error.status < 500) return false;
+    if (error instanceof AgentFsError && CONCLUSIVE_MISS.has(error.status)) return false;
     throw error;
   };
   if (!path.endsWith("/")) {
@@ -153,6 +156,21 @@ export function misroutedLinkQuery(
     staleTime: 0,
     retry: agentFsRetry,
   });
+}
+
+/**
+ * What the `/file` route does with the probe (`misroutedLinkQuery`): wait,
+ * stay on the link, or open `to`. Only an answer fetched since this mount
+ * counts: a redirect cached by an earlier visit is checked again first, since
+ * the addressed file may exist now. A failed check stays on the link.
+ */
+export function misroutedLinkDecision(
+  probing: boolean,
+  result: Pick<QueryObserverResult<string | null>, "data" | "isFetchedAfterMount" | "isSuccess">,
+): "wait" | "stay" | { to: string } {
+  if (!probing) return "stay";
+  if (!result.isFetchedAfterMount) return "wait";
+  return result.isSuccess && result.data ? { to: result.data } : "stay";
 }
 
 export interface AgentFsStateInput {

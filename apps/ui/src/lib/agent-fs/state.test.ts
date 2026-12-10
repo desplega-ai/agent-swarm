@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { type DrivePath, parseCombSplat } from "../comb/paths";
 import { type AgentFsClient, AgentFsError } from "./client";
 import {
@@ -7,6 +7,7 @@ import {
   deriveAgentFsState,
   driveHas,
   misroutedFileCandidates,
+  misroutedLinkDecision,
   misroutedLinkQuery,
   resolveMisroutedFile,
 } from "./state";
@@ -154,6 +155,28 @@ describe("driveHas", () => {
     ]);
   });
 
+  test("a throttled stat is inconclusive, so a readable second-drive file never redirects", async () => {
+    // Both drives hold /a.md. The stat is throttled, then ls answers empty.
+    const both = new Map([
+      ["org-1/drive-1", new Set(["/a.md"])],
+      ["org-2/drive-2", new Set(["/a.md"])],
+    ]);
+    const inner = fakeClient(both, []);
+    const client = {
+      callOp: async (orgId: string, op: string, params: { path: string }, driveId?: string) => {
+        if (op === "stat" && orgId === "org-2")
+          throw new AgentFsError(429, "rate_limited", "slow down");
+        if (op === "ls" && orgId === "org-2") return { entries: [] };
+        return inner.callOp(orgId, op, params, driveId);
+      },
+    } as unknown as AgentFsClient;
+    const route = { orgId: "org-2", driveId: "drive-2", splat: "a.md" };
+    const candidates = misroutedFileCandidates(route, { orgId: "org-1", driveId: "drive-1" }) ?? [];
+    await expect(
+      resolveMisroutedFile(parseCombSplat(route), candidates, (target) => driveHas(client, target)),
+    ).rejects.toThrow("slow down");
+  });
+
   test("a server error throws instead of reading as missing", async () => {
     const client = fakeClient(files, [], new AgentFsError(503, "unavailable", "unavailable"));
     await expect(
@@ -175,6 +198,58 @@ describe("misroutedLinkQuery", () => {
     expect(await queryClient.fetchQuery(options)).toBeNull();
     files.get("org-1/drive-1")?.add("/a.md");
     expect(await queryClient.fetchQuery(options)).toBe("/file/~/org-1/drive-1/a.md");
+  });
+
+  test("a cached redirect waits for the recheck, which keeps a file that appeared since", async () => {
+    const route = { orgId: "org-2", driveId: "drive-2", splat: "a.md" };
+    const files = new Map([
+      ["org-1/drive-1", new Set(["/a.md"])],
+      ["org-2/drive-2", new Set<string>()],
+    ]);
+    const inner = fakeClient(files, []);
+    let gate = Promise.resolve();
+    const client = {
+      callOp: async (...args: Parameters<AgentFsClient["callOp"]>) => {
+        await gate;
+        return inner.callOp(...args);
+      },
+    } as unknown as AgentFsClient;
+    const options = misroutedLinkQuery(
+      { client, endpoint: "https://fs", userId: "u-1" },
+      parseCombSplat(route),
+      misroutedFileCandidates(route, { orgId: "org-1", driveId: "drive-1" }),
+    );
+    const queryClient = new QueryClient();
+    // First visit: the file is only on the swarm drive, so the link redirects.
+    expect(await queryClient.fetchQuery(options)).toBe("/file/~/org-1/drive-1/a.md");
+
+    // The addressed file appears; the next visit's recheck is slow.
+    files.get("org-2/drive-2")?.add("/a.md");
+    let release = () => {};
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const observer = new QueryObserver(queryClient, options);
+    const settled = new Promise<void>((resolve) => {
+      observer.subscribe((result) => {
+        if (result.isFetchedAfterMount && !result.isFetching) resolve();
+      });
+    });
+    const atMount = observer.getCurrentResult();
+    expect(atMount.data).toBe("/file/~/org-1/drive-1/a.md");
+    expect(misroutedLinkDecision(true, atMount)).toBe("wait");
+
+    release();
+    await settled;
+    expect(misroutedLinkDecision(true, observer.getCurrentResult())).toBe("stay");
+    observer.destroy();
+  });
+
+  test("the route opens a fresh redirect and stays on a failed or disabled check", () => {
+    const fresh = { isFetchedAfterMount: true, isSuccess: true, data: "/file/~/o/d/a.md" };
+    expect(misroutedLinkDecision(true, fresh)).toEqual({ to: "/file/~/o/d/a.md" });
+    expect(misroutedLinkDecision(true, { ...fresh, isSuccess: false })).toBe("stay");
+    expect(misroutedLinkDecision(false, fresh)).toBe("stay");
   });
 
   test("keys are per viewer and dropped with the other agent-fs queries", () => {

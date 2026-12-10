@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { fetchAgentFsDrive } from "../commands/runner";
 import { type BasePromptArgs, getBasePrompt } from "../prompts/base-prompt";
+import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 // The file-link line renders the task's own agent-fs ids. The system prompt is
 // built before the spawn resolves the env, so the runner reads them per task.
@@ -15,13 +17,16 @@ const ENV_KEYS = [
   "AGENT_FS_DEFAULT_DRIVE_ID",
   "APP_URL",
   "DASHBOARD_URL",
+  "SWARM_DEPLOYMENT_KEYS",
+  "SWARM_DEPLOYMENT_AGENT_FS_DEFAULT_ORG_ID",
+  "SWARM_DEPLOYMENT_AGENT_FS_DEFAULT_DRIVE_ID",
 ] as const;
 const originalEnv = new Map(ENV_KEYS.map((key) => [key, process.env[key]]));
 
 let server: ReturnType<typeof Bun.serve>;
 let apiUrl: string;
 /** The config rows the next `/api/config/resolved` answers with. */
-let rows: { key: string; value: string }[] = [];
+let rows: { key: string; value: string; exportToEnv?: boolean }[] = [];
 let requestedRepoId: string | null = null;
 
 beforeAll(() => {
@@ -118,5 +123,76 @@ describe("file-link ids across consecutive tasks", () => {
       orgId: "org-boot",
       driveId: undefined,
     });
+  });
+});
+
+// The entrypoint's real config fetch and export, from `# BEGIN swarm_config_env`
+// to the end of the fetch, run against this test's /api/config/resolved.
+const entrypoint = readFileSync("docker-entrypoint.sh", "utf8");
+const bootBlock = entrypoint.slice(
+  entrypoint.indexOf("# BEGIN swarm_config_env"),
+  entrypoint.indexOf("# ---- End swarm config fetch ----"),
+);
+
+/** Boot the entrypoint's export with `deploymentEnv`, then load its env as the runner's. */
+async function bootWorker(deploymentEnv: Record<string, string>) {
+  const result = await runChild(["bash", "-c", `${bootBlock}\necho __ENV__\nenv`], {
+    env: {
+      PATH: process.env.PATH ?? "/usr/bin:/bin",
+      AGENT_ID,
+      API_KEY: "key",
+      MCP_URL: apiUrl,
+      ...deploymentEnv,
+    },
+    timeoutMs: CHILD_PROCESS_TEST_BUDGET_MS,
+  });
+  expectChildOk(result, "entrypoint config export");
+  const env = result.stdout.slice(result.stdout.indexOf("__ENV__"));
+  for (const line of env.split("\n")) {
+    const key = line.slice(0, line.indexOf("="));
+    if ((ENV_KEYS as readonly string[]).includes(key)) {
+      process.env[key] = line.slice(line.indexOf("=") + 1);
+    }
+  }
+}
+
+describe("a drive row deleted after boot", () => {
+  test("falls back to the deployment ids, never to the boot copy of the row", async () => {
+    rows = ids("org-row", "drive-row");
+    await bootWorker({
+      AGENT_FS_DEFAULT_ORG_ID: "org-deploy",
+      AGENT_FS_DEFAULT_DRIVE_ID: "drive-deploy",
+    });
+    // The boot export overwrote the deployment value in the runner's env.
+    expect(process.env.AGENT_FS_DEFAULT_ORG_ID).toBe("org-row");
+    expect(await taskPrompt()).toContain("/file/~/org-row/drive-row/<path>");
+
+    rows = [];
+    const prompt = await taskPrompt();
+    expect(prompt).toContain("/file/~/org-deploy/drive-deploy/<path>");
+    expect(prompt).not.toContain("org-row");
+  });
+
+  test("with no deployment ids, the prompt shows no ids", async () => {
+    rows = ids("org-row", "drive-row");
+    await bootWorker({});
+    expect(process.env.AGENT_FS_DEFAULT_DRIVE_ID).toBe("drive-row");
+
+    rows = [];
+    const prompt = await taskPrompt();
+    expect(prompt).toContain("/file/~/<org>/<drive>/<path>");
+    expect(prompt).not.toContain("drive-row");
+  });
+});
+
+describe("exportToEnv=false", () => {
+  test("keeps the ids out of the prompt, container value included", async () => {
+    process.env.AGENT_FS_DEFAULT_ORG_ID = "org-container";
+    process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive-container";
+    rows = ids("org-row", "drive-row").map((row) => ({ ...row, exportToEnv: false }));
+    const prompt = await taskPrompt();
+    expect(prompt).toContain("/file/~/<org>/<drive>/<path>");
+    expect(prompt).not.toContain("org-row");
+    expect(prompt).not.toContain("drive-container");
   });
 });

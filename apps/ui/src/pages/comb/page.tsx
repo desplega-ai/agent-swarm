@@ -25,6 +25,7 @@ import { useMediaQuery } from "@/hooks/use-media-query";
 import {
   fileRedirectPath,
   misroutedFileCandidates,
+  misroutedLinkDecision,
   misroutedLinkQuery,
 } from "@/lib/agent-fs/state";
 import { type CombLocation, parseCombSplat } from "@/lib/comb/paths";
@@ -133,11 +134,11 @@ function ConnectedView() {
   const access = useAgentFsAccess();
   const probe = misroutedLinkQuery(access, location, candidates);
   const misrouted = useQuery(probe);
-  const probing = probe.enabled;
+  const decision = misroutedLinkDecision(probe.enabled === true, misrouted);
 
-  if (misrouted.data) return <Navigate to={`${misrouted.data}${search}`} replace />;
-  // Nothing found: the original link shows its own error.
-  if (probing && misrouted.isPending) return <PageSkeleton />;
+  if (decision === "wait") return <PageSkeleton />;
+  // "stay": the original link opens, or shows its own error.
+  if (decision !== "stay") return <Navigate to={`${decision.to}${search}`} replace />;
 
   if (!location) {
     return (
