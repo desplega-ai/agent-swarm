@@ -626,18 +626,20 @@ export interface DeferralText {
 const WAITING_ON = /^Waiting on (.+?) \u2014 or (.+) at the latest$/;
 const CHECKING_BACK = /^Checking back (.+)$/;
 
-// External-event waits: `formatEventWaitLabel` (src/event-waits/types.ts) writes "CI on <repo> PR #<n>"
-// and "<repo> PR #<n> to merge"; rows from before it say "vcs.pr.<event> on github (repo=<owner/name>, number=<n>)".
-const CI_WAIT = /^CI on (\S+) PR #(\d+)$/;
-const MERGE_WAIT = /^(\S+) PR #(\d+) to merge$/;
+// Rows deferred before `deferredWait` existed: the oldest wrote the raw target,
+// "vcs.pr.<event> on github (repo=<owner/name>, number=<n>)", which carries the full repo.
 const RAW_PR_WAIT = /^vcs\.pr\.(checks_done|merged) on github \(repo=([^,\s]+), number=(\d+)\)$/;
+const PR_EVENTS: Record<string, EventWait["kind"]> = {
+  "vcs.pr.checks_done": "checks",
+  "vcs.pr.merged": "merged",
+};
 
-/** What an external-event deferral waits on. */
+/** What an external-event deferral waits on: a GitHub PR's CI or merge. */
 export interface EventWait {
   kind: "checks" | "merged";
   number: number;
-  /** "owner/name", or null when the label names the repo only and the task's own repo differs. */
-  repo: string | null;
+  /** "owner/name" of the PR, never the task's own repo. */
+  repo: string;
 }
 
 /** An old raw wait target in today's words: "CI on agent-swarm PR #7". */
@@ -649,33 +651,23 @@ function humanWho(who: string): string {
 }
 
 /**
- * The PR wait of a deferral, or null for a task wait or a time-only one.
- * shortcut: read from the output text because the task API carries no wait fields; switch to them
- * once it exposes `deferred_event_waits`.
+ * The PR wait of a deferral, or null for a task wait, a time-only one, or any
+ * other event. Built from the stored wait; the output text is trusted only for
+ * old raw labels, since today's labels drop the owner and a task title can
+ * read exactly like one.
  */
 export function eventWaitOf(task: AgentTask): EventWait | null {
+  const wait = task.deferredWait;
+  if (wait) {
+    if (wait.kind !== "event" || wait.source !== "github") return null;
+    const kind = PR_EVENTS[wait.event];
+    return kind && wait.repo && wait.number ? { kind, number: wait.number, repo: wait.repo } : null;
+  }
   const who = WAITING_ON.exec(task.output?.trim() ?? "")?.[1];
-  if (!who) return null;
-  const raw = RAW_PR_WAIT.exec(who);
-  if (raw)
-    return {
-      kind: raw[1] === "merged" ? "merged" : "checks",
-      number: Number(raw[3]),
-      repo: raw[2],
-    };
-  const ci = CI_WAIT.exec(who);
-  const match = ci ?? MERGE_WAIT.exec(who);
-  if (!match) return null;
-  const [, name, number] = match;
-  const own =
-    (task.vcsProvider ?? "github") === "github" && task.vcsRepo?.split("/").pop() === name
-      ? task.vcsRepo
-      : null;
-  return {
-    kind: ci ? "checks" : "merged",
-    number: Number(number),
-    repo: name.includes("/") ? name : own,
-  };
+  const raw = who ? RAW_PR_WAIT.exec(who) : null;
+  return raw
+    ? { kind: raw[1] === "merged" ? "merged" : "checks", number: Number(raw[3]), repo: raw[2] }
+    : null;
 }
 
 const pad2 = (n: number) => String(n).padStart(2, "0");

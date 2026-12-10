@@ -18,6 +18,7 @@ import type {
   AgentTaskStatus,
   AgentTaskSummary,
   AgentTaskTimelineItem,
+  DeferredWait,
   FallbackHop,
   FollowUpConfig,
   ProviderName,
@@ -435,6 +436,35 @@ export async function getTaskById(id: string): Promise<AgentTask | null> {
     const row = await tasksRepo().findTaskById(id);
     return row ? toTask(row) : null;
   });
+}
+
+/**
+ * What each deferred task in `taskIds` waits on, one query per 500 ids. A task
+ * with no booked wait (time-only, or never deferred) has no entry; a task
+ * deferred more than once keeps its newest wait.
+ */
+export async function getDeferredWaitsForTasks(
+  taskIds: string[],
+): Promise<Map<string, DeferredWait>> {
+  const ids = [...new Set(taskIds)];
+  const byTask = new Map<string, DeferredWait>();
+  for (let i = 0; i < ids.length; i += 500) {
+    for (const row of await tasksRepo().listDeferredWaitsForTasks(ids.slice(i, i + 500))) {
+      if (row.source === null || row.event === null) {
+        byTask.set(row.taskId, { kind: "tasks" });
+        continue;
+      }
+      const match = JSON.parse(row.matchJson ?? "{}") as Record<string, unknown>;
+      byTask.set(row.taskId, {
+        kind: "event",
+        source: row.source,
+        event: row.event,
+        ...(typeof match.repo === "string" ? { repo: match.repo } : {}),
+        ...(Number.isInteger(match.number) ? { number: match.number as number } : {}),
+      });
+    }
+  }
+  return byTask;
 }
 
 export async function getChildTasks(parentTaskId: string): Promise<AgentTask[]> {

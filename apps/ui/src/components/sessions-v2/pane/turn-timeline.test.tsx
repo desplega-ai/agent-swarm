@@ -399,16 +399,23 @@ test("grouped live deferrals preserve historical waits inside a re-deferred wake
   expect(html.indexOf(waitLabel)).toBeGreaterThan(html.indexOf("Waiting on Builder"));
 });
 
-test("a PR wait shows its event icon and links the PR number, live and resumed", () => {
+test("a PR wait shows its event icon and links the wait's repo, live and resumed", () => {
   const deferredAt = "2026-12-10T15:52:00.000Z";
   const deferred = task("d1", {
     source: "ui",
-    vcsRepo: "desplega-ai/agent-swarm",
+    vcsRepo: "fork/widget",
     createdAt: "2026-12-10T15:50:00.000Z",
     finishedAt: deferredAt,
     deferredAt,
     deferredUntil: new Date(Date.now() + 12 * 60_000).toISOString(),
-    output: "Waiting on CI on agent-swarm PR #4104 — or today at 18:21 at the latest",
+    output: "Waiting on CI on widget PR #7 — or today at 18:21 at the latest",
+    deferredWait: {
+      kind: "event",
+      source: "github",
+      event: "vcs.pr.checks_done",
+      repo: "upstream/widget",
+      number: 7,
+    },
   });
   const render = (chain: AgentTask[]) =>
     renderToStaticMarkup(
@@ -420,15 +427,16 @@ test("a PR wait shows its event icon and links the PR number, live and resumed",
         typing={[]}
       />,
     );
-  const href = 'href="https://github.com/desplega-ai/agent-swarm/pull/4104"';
+  const href = 'href="https://github.com/upstream/widget/pull/7"';
 
   const liveHtml = render([deferred]);
   expect(liveHtml).toContain('data-slot="wait-event-icon" data-kind="checks"');
   expect(liveHtml).not.toContain('data-slot="live-dot"');
   expect(liveHtml).toContain(href);
+  expect(liveHtml).not.toContain("github.com/fork/widget");
   // The link sits beside the toggle, never inside it, so its click does not open the line.
   expect(liveHtml).toMatch(
-    /<button[^>]*aria-label="Waiting on CI on agent-swarm PR #4104 · ~1[12]m left"[^>]*><\/button>/,
+    /<button[^>]*aria-label="Waiting on CI on widget PR #7 · ~1[12]m left"[^>]*><\/button>/,
   );
 
   const wake = task("r1", {
@@ -444,14 +452,9 @@ test("a PR wait shows its event icon and links the PR number, live and resumed",
   expect(resumedHtml).toContain('data-kind="checks"');
   expect(resumedHtml).toContain(href);
 
-  // Negative control: a merge wait with no known owner gets the merge icon and no link.
-  const merge = render([
-    {
-      ...deferred,
-      vcsRepo: undefined,
-      output: "Waiting on agent-swarm PR #7 to merge — or today at 18:21 at the latest",
-    },
-  ]);
-  expect(merge).toContain('data-kind="merged"');
-  expect(merge).not.toContain('data-slot="wait-pr-link"');
+  // Negative control: a task wait on a task titled "CI on widget PR #7" keeps the task styling.
+  const taskWait = render([{ ...deferred, deferredWait: { kind: "tasks" } }]);
+  expect(taskWait).toContain('data-slot="live-dot"');
+  expect(taskWait).not.toContain('data-slot="wait-event-icon"');
+  expect(taskWait).not.toContain('data-slot="wait-pr-link"');
 });

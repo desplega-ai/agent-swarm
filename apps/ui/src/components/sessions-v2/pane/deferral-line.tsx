@@ -39,10 +39,10 @@ function EventWaitIcon({ wait, live }: { wait: EventWait; live?: boolean }) {
   );
 }
 
-/** The PR a wait names, as a link inside its label, or undefined when its repo is unknown. */
+/** The PR a wait names, as a link inside its label. */
 function usePrLink(wait: EventWait | null): { text: string; href: string } | undefined {
   const web = useGitHubWebUrl();
-  if (!wait?.repo) return undefined;
+  if (!wait) return undefined;
   return {
     text: `PR #${wait.number}`,
     href: `${githubOrigin(web)}/${wait.repo}/pull/${wait.number}`,

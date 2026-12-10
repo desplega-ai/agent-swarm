@@ -1396,6 +1396,27 @@ export function tasksContract(engine: ContractEngine): void {
         await repo.claimDeferredWait("deferred_event_waits", "e1", "external:github:pr.merged", T1),
       ).toBe(1);
       expect(await repo.hasPendingEventWait("github", "pr.merged")).toBe(false);
+
+      // Each deferred task's booked wait, for task payloads: fired waits still count.
+      await seedTask(storage, { id: "pr-waiter" });
+      await schedule("e2", "pr-waiter");
+      await repo.insertDeferredEventWait({
+        scheduleId: "e2",
+        source: "github",
+        event: "vcs.pr.merged",
+        matchKey: "k2",
+        matchJson: '{"repo":"upstream/widget","number":7}',
+        userId: null,
+      });
+      // m1's deferral (d1) booked no wait, so it has no row.
+      const waits = await repo.listDeferredWaitsForTasks(["pr-waiter", "m1", "nobody"]);
+      expect(waits.map((w) => [w.taskId, w.source, w.event, JSON.parse(w.matchJson!)])).toEqual([
+        ["pr-waiter", "github", "vcs.pr.merged", { repo: "upstream/widget", number: 7 }],
+      ]);
+      expect(
+        (await repo.listDeferredWaitsForTasks(["waiter"])).map((w) => w.source ?? "tasks").sort(),
+      ).toEqual(["github", "tasks"]);
+      expect(await repo.listDeferredWaitsForTasks([])).toEqual([]);
     });
 
     test("appendDraftTaskText changes only a draft", async () => {

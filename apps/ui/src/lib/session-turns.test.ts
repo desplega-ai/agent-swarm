@@ -720,20 +720,40 @@ describe("external-event waits", () => {
   const wait = (output: string, fields: Partial<AgentTask> = {}) =>
     task({ id: "e1", createdAt: at(5), deferredAt: at(5), output, ...fields });
 
-  test("CI and merge labels name the PR; the repo owner comes from the task's own repo", () => {
-    const ci = wait("Waiting on CI on agent-swarm PR #4102 — or today at 17:14 at the latest", {
-      vcsRepo: "desplega-ai/agent-swarm",
+  const ci = "Waiting on CI on widget PR #7 — or today at 17:14 at the latest";
+
+  test("a PR wait links the wait's own repo, never the task's", () => {
+    const fork = wait(ci, {
+      vcsRepo: "fork/widget",
+      deferredWait: {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.checks_done",
+        repo: "upstream/widget",
+        number: 7,
+      },
     });
-    expect(eventWaitOf(ci)).toEqual({
-      kind: "checks",
-      number: 4102,
-      repo: "desplega-ai/agent-swarm",
+    expect(eventWaitOf(fork)).toEqual({ kind: "checks", number: 7, repo: "upstream/widget" });
+    const merge = wait("Waiting on widget PR #7 to merge — or today at 17:14 at the latest", {
+      deferredWait: {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.merged",
+        repo: "upstream/widget",
+        number: 7,
+      },
     });
-    const merge = wait("Waiting on agent-swarm PR #7 to merge — or today at 17:14 at the latest");
-    // Negative control: no task repo to borrow the owner from, so no link target.
-    expect(eventWaitOf(merge)).toEqual({ kind: "merged", number: 7, repo: null });
-    // A task repo with another name never lends its owner.
-    expect(eventWaitOf({ ...merge, vcsRepo: "desplega-ai/landing" })?.repo).toBeNull();
+    expect(eventWaitOf(merge)?.kind).toBe("merged");
+    // Another provider's event has no PR to show.
+    expect(
+      eventWaitOf(wait(ci, { deferredWait: { kind: "event", source: "linear", event: "x" } })),
+    ).toBeNull();
+  });
+
+  test("a task wait whose title reads like a CI label stays a task wait", () => {
+    expect(eventWaitOf(wait(ci, { deferredWait: { kind: "tasks" } }))).toBeNull();
+    // Deferred before the field existed: today's label alone is plain text.
+    expect(eventWaitOf(wait(ci, { vcsRepo: "upstream/widget" }))).toBeNull();
   });
 
   test("old raw labels read as today's and keep their owner", () => {

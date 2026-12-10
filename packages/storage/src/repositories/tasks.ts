@@ -616,6 +616,14 @@ export type DeferredEventWaitRow = {
 
 export type DeferredWaitTable = "deferred_task_waits" | "deferred_event_waits";
 
+/** A deferred task's wait: `source`, `event` and `matchJson` are null for a task wait. */
+export type TaskDeferredWaitRow = {
+  taskId: string;
+  source: string | null;
+  event: string | null;
+  matchJson: string | null;
+};
+
 /** One `task_attachments` row. */
 export type TaskAttachmentRow = {
   id: string;
@@ -1297,6 +1305,8 @@ export interface TasksRepository {
   findDeferredEventWait(scheduleId: string): Promise<DeferredEventWaitRow | null>;
   /** True when the schedule has a task or an event wait. */
   hasDeferredWait(scheduleId: string): Promise<boolean>;
+  /** The waits deferrals of the given tasks booked (at most a few hundred ids), oldest first. */
+  listDeferredWaitsForTasks(taskIds: readonly string[]): Promise<TaskDeferredWaitRow[]>;
   /**
    * The wait's members with the status waits see (a workflow step superseded
    * with `workflowReason` reads `failed`) and whether an enabled deferral of
@@ -3062,6 +3072,18 @@ export abstract class BaseTasksRepository implements TasksRepository {
       SELECT 1 AS found FROM deferred_task_waits WHERE "scheduleId" = ${scheduleId}
       UNION ALL SELECT 1 FROM deferred_event_waits WHERE "scheduleId" = ${scheduleId}`);
     return !!row;
+  }
+
+  listDeferredWaitsForTasks(taskIds: readonly string[]): Promise<TaskDeferredWaitRow[]> {
+    if (taskIds.length === 0) return Promise.resolve([]);
+    return this.db.query<TaskDeferredWaitRow>(sql`
+      SELECT s."parentTaskId" AS "taskId", e.source, e.event, e."matchJson"
+      FROM scheduled_tasks s
+      LEFT JOIN deferred_event_waits e ON e."scheduleId" = s.id
+      LEFT JOIN deferred_task_waits w ON w."scheduleId" = s.id
+      WHERE s."parentTaskId" IN (${sqlList(taskIds)})
+        AND (e."scheduleId" IS NOT NULL OR w."scheduleId" IS NOT NULL)
+      ORDER BY s."createdAt"`);
   }
 
   listDeferredWaitMembers(
