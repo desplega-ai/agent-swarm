@@ -4,7 +4,12 @@ import { useOnboardingOwnsFirstRun } from "@/api/hooks/use-onboarding";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useDismissibleCard } from "@/hooks/use-dismissible-card";
 import { isAgentPreview } from "@/lib/deployment-config";
-import { isWrappedSeason, useWrappedAccess, wrappedYear } from "@/pages/wrapped/data/access";
+import {
+  isWrappedSeason,
+  useSwarmOldEnough,
+  useWrappedAccess,
+  wrappedYear,
+} from "@/pages/wrapped/data/access";
 
 /** The page settles first: a dialog that opens on load gets its turn. */
 const SETTLE_MS = 1200;
@@ -24,6 +29,8 @@ export function WrappedAutoOpen() {
   // An agent preview load skips it, like the other popups that open on their own.
   const inSeason = isWrappedSeason(now) && !isAgentPreview;
   const access = useWrappedAccess(inSeason);
+  // A fresh swarm has nothing to review yet.
+  const oldEnough = useSwarmOldEnough(access === "allowed");
   const { pathname } = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { state, userId } = useCurrentUser();
@@ -36,6 +43,7 @@ export function WrappedAutoOpen() {
   const ready =
     inSeason &&
     access === "allowed" &&
+    oldEnough &&
     state === "ready" &&
     !!userId &&
     !onboarding &&
