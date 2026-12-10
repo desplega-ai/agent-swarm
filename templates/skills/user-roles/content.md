@@ -33,6 +33,20 @@ For people, these permissions require grant-all access regardless of custom role
 
 People, Roles, Secrets, and Debug are admin-only dashboard pages. Custom roles cannot show them.
 
+## Roles in the task prompt
+
+When RBAC is enabled, the task prompt lists the access roles of the people of the task.
+- `Access roles:` in the Requester Profile lists the roles of the person who asked.
+- In a Slack thread or a shared session, each person's line lists `Roles:`. `Common access:` says what every listed person may do.
+- An untrusted person has no roles. Common access is then none.
+
+The roles are information. They do not change what you may do.
+When a person asks for something above their access, say so in your reply. Follow your other rules for the work itself.
+
+Call `user-roles` with `action: "task"` for the detail. It uses the task you are working on, or the `taskId` you give.
+It returns each person's roles and their level in each permission area, and the lowest level they all share.
+Use the common access before you put data in a reply that every person in the conversation can read.
+
 ## Explain a refusal
 
 1. Copy the verb from the HTTP 403 `Forbidden: admission: missing permission '<verb>'`.

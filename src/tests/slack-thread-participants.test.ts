@@ -387,10 +387,14 @@ describe("buildTaskThreadParticipants", () => {
     });
     expect(JSON.stringify(thread?.people)).not.toContain("private note");
     expect(JSON.stringify(thread?.people)).not.toContain("warm");
+    // RBAC is on by default: an untrusted person lists no roles, whatever their user holds.
     expect(thread?.people[3]).toEqual({
       label: "<@U0BOB|Bob> (external, untrusted)",
       trust: "external",
+      roles: [],
     });
+    expect(thread?.people[0]?.roles).toBeArray();
+    expect(thread?.commonAccess).toBe("none, an untrusted person is present");
   });
 });
 

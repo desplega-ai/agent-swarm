@@ -162,6 +162,54 @@ export function toSessionSharesState(rows: SessionShareRow[]): SessionSharesStat
   };
 }
 
+/** Named people listed for one session; the rest are counted in `more`. */
+export const SESSION_PEOPLE_CAP = 10;
+
+export type SessionPeople = {
+  /** The sender of this task first, then the owner, then write shares, then read shares. */
+  people: { userId: string; access?: "owner" | SessionShareAccess; newest?: boolean }[];
+  more: number;
+  /** Access every user has, when the session is open past the named people. */
+  everyone?: SessionShareAccess;
+};
+
+/**
+ * The people of the session a task belongs to: its owner, the users it is
+ * shared with, and the task's requester. Null when the session has no owner
+ * or names one person only.
+ */
+export async function listSessionPeople(task: {
+  id: string;
+  requestedByUserId?: string | null;
+}): Promise<SessionPeople | null> {
+  const root = await getSessionRoot(task.id);
+  if (!root?.requestedByUserId) return null;
+  const shares = toSessionSharesState(await listActiveSessionShares(root.id));
+  const access = new Map<string, "owner" | SessionShareAccess>();
+  for (const share of shares.users) {
+    if (access.get(share.userId) !== "write") access.set(share.userId, share.access);
+  }
+  access.set(root.requestedByUserId, "owner");
+  const newest = task.requestedByUserId ?? undefined;
+  const rank = { owner: 0, write: 1, read: 2 } as const;
+  const ids = [...access.keys()]
+    .filter((userId) => userId !== newest)
+    .sort((a, b) => rank[access.get(a) ?? "read"] - rank[access.get(b) ?? "read"]);
+  if (newest) ids.unshift(newest);
+  if (ids.length < 2) return null;
+  const everyone =
+    shares.everyone !== "none" ? shares.everyone : root.scheduleId ? "read" : undefined;
+  return {
+    people: ids.slice(0, SESSION_PEOPLE_CAP).map((userId) => ({
+      userId,
+      ...(access.has(userId) && { access: access.get(userId) }),
+      ...(userId === newest && { newest: true }),
+    })),
+    more: Math.max(0, ids.length - SESSION_PEOPLE_CAP),
+    ...(everyone && { everyone }),
+  };
+}
+
 /**
  * Make the active shares of `root` equal `desired`, in one write transaction.
  * A target whose access changes has its active row revoked and a new row

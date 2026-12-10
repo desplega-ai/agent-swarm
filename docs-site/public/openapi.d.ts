@@ -19190,8 +19190,11 @@ export interface paths {
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
+                                    accessRoles?: string[];
                                 };
                                 threadParticipants?: {
+                                    /** @enum {string} */
+                                    source?: "slack" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -19203,7 +19206,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        roles?: string[];
+                                        /** @enum {string} */
+                                        access?: "owner" | "write" | "read";
                                     }[];
+                                    /** @enum {string} */
+                                    everyone?: "read" | "write";
+                                    commonAccess?: string;
                                     starterProfile?: {
                                         id?: string;
                                         name: string;
@@ -19217,6 +19226,7 @@ export interface paths {
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
+                                        accessRoles?: string[];
                                     };
                                 };
                                 credentialAllowlist?: {
@@ -21281,8 +21291,11 @@ export interface paths {
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
+                                    accessRoles?: string[];
                                 };
                                 threadParticipants?: {
+                                    /** @enum {string} */
+                                    source?: "slack" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21294,7 +21307,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        roles?: string[];
+                                        /** @enum {string} */
+                                        access?: "owner" | "write" | "read";
                                     }[];
+                                    /** @enum {string} */
+                                    everyone?: "read" | "write";
+                                    commonAccess?: string;
                                     starterProfile?: {
                                         id?: string;
                                         name: string;
@@ -21308,6 +21327,7 @@ export interface paths {
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
+                                        accessRoles?: string[];
                                     };
                                 };
                             } | {
@@ -21340,6 +21360,7 @@ export interface paths {
                                     role?: string;
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
+                                    accessRoles?: string[];
                                 };
                                 checklistNudge?: {
                                     itemId: string;
@@ -21348,6 +21369,8 @@ export interface paths {
                                     href?: string;
                                 };
                                 threadParticipants?: {
+                                    /** @enum {string} */
+                                    source?: "slack" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21359,7 +21382,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        roles?: string[];
+                                        /** @enum {string} */
+                                        access?: "owner" | "write" | "read";
                                     }[];
+                                    /** @enum {string} */
+                                    everyone?: "read" | "write";
+                                    commonAccess?: string;
                                     starterProfile?: {
                                         id?: string;
                                         name: string;
@@ -21373,6 +21402,7 @@ export interface paths {
                                         role?: string;
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
+                                        accessRoles?: string[];
                                     };
                                 };
                                 /** @enum {boolean} */

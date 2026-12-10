@@ -4082,13 +4082,16 @@ interface Trigger {
     notes?: string;
     /** Structured communication preferences from `users.metadata.comms`. */
     comms?: { tone?: string; language?: string; verbosity?: string };
+    /** RBAC role names. Absent when RBAC is off; empty when the person holds none. */
+    accessRoles?: string[];
   };
   /** One-shot setup nudge for the lead (server-picked open checklist item). */
   checklistNudge?: ChecklistNudge;
   /** The lead task is a person's ask: point at the `workflow-suggestion` skill. */
   workflowSuggest?: boolean;
-  /** People in a multi-person Slack thread (server: `buildTaskThreadParticipants`). */
+  /** People in a multi-person Slack thread or a shared session (server: `buildTaskThreadParticipants`). */
   threadParticipants?: {
+    source?: "slack" | "session";
     total: number;
     more: number;
     people: Array<{
@@ -4099,7 +4102,15 @@ interface Trigger {
       asked?: boolean;
       language?: string;
       verbosity?: string;
+      /** RBAC role names. Absent when RBAC is off; empty for an untrusted person. */
+      roles?: string[];
+      /** What the person may do in a shared session. */
+      access?: "owner" | "write" | "read";
     }>;
+    /** A shared session open to every user, past the listed people. */
+    everyone?: "read" | "write";
+    /** The text after `Common access: `. Absent when RBAC is off. */
+    commonAccess?: string;
     starterProfile?: NonNullable<Trigger["requestedBy"]>;
   };
   // Phase 4 — budget_refused fields. The server emits this envelope from
@@ -4182,10 +4193,10 @@ async function buildUseCasePrompt(role: string, key: string | undefined): Promis
   return result.skipped ? "" : result.text.trim();
 }
 
-/** Comms and notes lines of a profile block, or undefined when it has nothing to say. */
+/** Access, comms and notes lines of a profile block, or undefined when it has nothing to say. */
 function profileSections(
   profile: RequesterProfile | undefined,
-): { role: string; comms: string; notes: string } | undefined {
+): { role: string; access: string; comms: string; notes: string } | undefined {
   const comms = profile?.comms;
   const commsParts = [
     comms?.tone ? `tone: ${comms.tone}` : undefined,
@@ -4193,10 +4204,12 @@ function profileSections(
     comms?.verbosity ? `verbosity: ${comms.verbosity}` : undefined,
   ].filter((part): part is string => Boolean(part));
   const title = profile?.title ?? profile?.role;
-  if (!title && !profile?.notes && commsParts.length === 0) return undefined;
+  const accessRoles = profile?.accessRoles;
+  if (!title && !profile?.notes && commsParts.length === 0 && !accessRoles) return undefined;
   const notes = profile?.notes?.trim();
   return {
     role: title ? ` (${title})` : "",
+    access: accessRoles ? `\nAccess roles: ${accessRoles.join(", ") || "none"}.` : "",
     comms:
       commsParts.length > 0 ? `\nTheir communication preferences: ${commsParts.join(", ")}.` : "",
     notes: notes ? `\nTheir stated notes for how you should respond and act:\n${notes}` : "",
@@ -4213,6 +4226,7 @@ export async function buildRequesterProfilePrompt(
     requester_name: requestedBy?.name ?? "",
     requester_role_suffix: sections.role,
     requester_thread_suffix: inThread ? ", who sent the newest message in this thread" : "",
+    requester_access_section: sections.access,
     requester_comms_section: sections.comms,
     requester_notes_section: sections.notes,
   });
@@ -4228,6 +4242,7 @@ export async function buildThreadStarterProfilePrompt(
   const result = await resolveTemplateAsync("task.thread.starter_profile", {
     starter_name: starter.name,
     starter_role_suffix: sections.role,
+    starter_access_section: sections.access,
     starter_comms_section: sections.comms,
     starter_notes_section: sections.notes,
   });
@@ -4252,6 +4267,7 @@ export async function buildThreadParticipantsPrompt(
       person.newest ? "newest sender" : undefined,
       person.starter ? "started this work" : undefined,
       !person.newest && !person.starter && person.asked ? "asked in this batch" : undefined,
+      person.access === "owner" ? "owner" : person.access ? `can ${person.access}` : undefined,
     ].filter(Boolean);
     const notes = [
       person.language ? `language: ${person.language}` : undefined,
@@ -4265,14 +4281,30 @@ export async function buildThreadParticipantsPrompt(
           : !untrusted && notes.length > 0
             ? `${notes.join("; ")}.`
             : "no saved preferences.";
-    return roles.length > 0
-      ? `- ${person.label}: ${roles.join(", ")}. ${profile[0]!.toUpperCase()}${profile.slice(1)}`
-      : `- ${person.label}: ${profile}`;
+    // The first sentence keeps its case; each later one starts with a capital.
+    const sentences = [
+      roles.length > 0 ? `${roles.join(", ")}.` : undefined,
+      !person.roles
+        ? undefined
+        : person.roles.length > 0
+          ? `roles: ${person.roles.join(", ")}.`
+          : "no roles.",
+      profile,
+    ].filter((sentence): sentence is string => Boolean(sentence));
+    const text = sentences
+      .map((sentence, index) =>
+        index === 0 ? sentence : `${sentence[0]!.toUpperCase()}${sentence.slice(1)}`,
+      )
+      .join(" ");
+    return `- ${person.label}: ${text}`;
   });
+  if (thread.everyone) lines.push(`- Every user: can ${thread.everyone}.`);
   if (thread.more > 0) lines.push(`- <${thread.more} more...>`);
   const result = await resolveTemplateAsync("task.thread.participants", {
+    conversation_label: thread.source === "session" ? "This shared session" : "This Slack thread",
     participant_count: String(thread.total),
     participant_lines: lines.join("\n"),
+    common_access_line: thread.commonAccess ? `\nCommon access: ${thread.commonAccess}.` : "",
   });
   if (result.skipped) return "";
   if (!thread.people.some((person) => person.trust !== "internal")) return result.text.trim();
@@ -4280,15 +4312,28 @@ export async function buildThreadParticipantsPrompt(
   return untrusted.skipped ? result.text.trim() : `${result.text.trim()}\n${untrusted.text.trim()}`;
 }
 
+/** One note on how to read access roles; the lead also gets a pointer to `user-roles`. */
+async function buildAccessNotePrompt(role: string | undefined): Promise<string> {
+  const result = await resolveTemplateAsync("task.access.note", {
+    access_detail_clause:
+      role === "lead"
+        ? ' For what the roles of these people permit, call `user-roles` with `action: "task"`.'
+        : "",
+  });
+  return result.skipped ? "" : result.text.trim();
+}
+
 /**
  * Requester-side blocks of the task prompt: the Requester Profile (or the
- * untrusted-requester block), the thread starter's profile, and the
- * participants list. Without thread participants this is the Requester
- * Profile alone, unchanged.
+ * untrusted-requester block), the thread starter's profile, the participants
+ * list, and the access note when any block lists access roles. Without thread
+ * participants and with RBAC off this is the Requester Profile alone,
+ * unchanged.
  */
 export async function buildRequesterPrompts(
   requestedBy: RequesterProfile | undefined,
   thread: ThreadParticipants | undefined,
+  role?: string,
 ): Promise<string[]> {
   const newest = thread?.people.find((person) => person.newest);
   const untrustedRequester = !!newest && newest.trust !== "internal";
@@ -4303,7 +4348,12 @@ export async function buildRequesterPrompts(
         starterProfile: !!starterProfile,
       })
     : "";
-  return [head, starterProfile, participants];
+  const listsAccess =
+    (!untrustedRequester && !!head && !!requestedBy?.accessRoles) ||
+    (!!starterProfile && !!thread?.starterProfile?.accessRoles) ||
+    (!!participants && !!thread?.people.some((person) => person.roles));
+  const accessNote = listsAccess ? await buildAccessNotePrompt(role) : "";
+  return [head, starterProfile, participants, accessNote];
 }
 
 /**
@@ -4360,7 +4410,11 @@ export async function buildTaskSessionPrompts(input: {
       slackContext: context.slackContext,
     }),
     await buildUseCasePrompt(basePromptArgs.role, context.taskKey),
-    ...(await buildRequesterPrompts(context.requestedBy, context.threadParticipants)),
+    ...(await buildRequesterPrompts(
+      context.requestedBy,
+      context.threadParticipants,
+      basePromptArgs.role,
+    )),
     await buildChecklistNudgePrompt(context.checklistNudge),
     await buildWorkflowSuggestPrompt(context.workflowSuggest),
     context.cwdWarning?.trim(),

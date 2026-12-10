@@ -1,28 +1,100 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentById } from "@/be/db";
+import {
+  type AccessPerson,
+  accessAreas,
+  commonAccess,
+  commonAccessText,
+  lowestAreas,
+} from "@/be/access-summary";
+import { getAgentById, getTaskById, getUserById } from "@/be/db";
 import {
   describeDefaultRole,
+  getUserAccess,
   getUserGrant,
   getUserSections,
   listRbacRoles,
   listUserRoles,
   OPERATOR_GRANTED_VERBS,
 } from "@/be/rbac-roles";
+import { listSessionPeople, type SessionPeople } from "@/be/session-shares";
 import { findUserByEmail, findUserById } from "@/be/users";
 import { can, LEGACY_POLICY, PermissionVerbSchema } from "@/rbac";
 import { AREAS, PERMISSION_AREA_MAP } from "@/rbac/permission-areas";
 import { DASHBOARD_SECTION_IDS } from "@/rbac/sections";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import type { AgentTask } from "@/types";
 
 const InputSchema = z.object({
   action: z
-    .enum(["catalog", "user", "explain"])
-    .describe("List roles, inspect a user, or explain a verb"),
+    .enum(["catalog", "user", "explain", "task"])
+    .describe("List roles, inspect a user, explain a verb, or inspect the people of a task"),
   userId: z.string().trim().min(1).optional().describe("User ID for user or explain"),
   email: z.string().trim().min(1).optional().describe("User email for user or explain"),
   verb: z.string().trim().min(1).optional().describe("Permission verb for explain"),
+  taskId: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("Task ID for task. Defaults to the task you are working on"),
 });
+
+type TaskPerson = {
+  userId?: string;
+  name: string;
+  untrusted: boolean;
+  /** How the person relates to the task: requester, owner, can write, can read, participant. */
+  relation: string;
+};
+
+/**
+ * The people of a task, from the same sources as the task prompt: its Slack
+ * thread, else its shared session, else its requester. `open` means people
+ * exist past the list.
+ */
+async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; open: boolean }> {
+  const slack = task.slackParticipants;
+  if (slack && slack.people.length > 0) {
+    const people = await Promise.all(
+      slack.people.map(async (person) => {
+        const user = person.userId ? await getUserById(person.userId) : undefined;
+        return {
+          ...(user && { userId: user.id }),
+          name: user?.name ?? `Slack user ${person.slackUserId}`,
+          untrusted: person.trust !== "internal",
+          relation: person.newest ? "requester" : person.starter ? "starter" : "participant",
+        };
+      }),
+    );
+    return { people, open: slack.more > 0 };
+  }
+  const session = await listSessionPeople({
+    id: task.id,
+    requestedByUserId: task.requestedByUserId,
+  });
+  const listed: SessionPeople["people"] =
+    session?.people ??
+    (task.requestedByUserId ? [{ userId: task.requestedByUserId, newest: true }] : []);
+  const people: TaskPerson[] = [];
+  for (const person of listed) {
+    const user = await getUserById(person.userId);
+    if (!user) continue;
+    people.push({
+      userId: user.id,
+      name: user.name,
+      untrusted: false,
+      relation: person.newest
+        ? "requester"
+        : person.access === "owner"
+          ? "owner"
+          : person.access
+            ? `can ${person.access}`
+            : "participant",
+    });
+  }
+  return { people, open: !!session && (session.more > 0 || !!session.everyone) };
+}
 
 export const registerUserRolesTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -30,7 +102,7 @@ export const registerUserRolesTool = (server: McpServer) => {
     {
       title: "Inspect user roles",
       description:
-        "Read the user role catalog and default, inspect a person's grants, or explain a missing permission verb. Lead-only.",
+        "Read the user role catalog and default, inspect a person's grants, explain a missing permission verb, or list what the people of a task may do. Lead-only.",
       annotations: { readOnlyHint: true },
       inputSchema: InputSchema,
       outputSchema: swarmToolOutputSchema({
@@ -42,6 +114,9 @@ export const registerUserRolesTool = (server: McpServer) => {
         holdingRoles: z.array(z.string()).optional(),
         area: z.looseObject({}).optional(),
         excluded: z.string().optional(),
+        taskId: z.string().optional(),
+        people: z.array(z.looseObject({})).optional(),
+        common: z.looseObject({}).optional(),
       }),
     },
     async (input, requestInfo) => {
@@ -76,6 +151,55 @@ export const registerUserRolesTool = (server: McpServer) => {
         return toolOk(`Found ${roles.length} user role(s).`, { data: { defaultRole, roles } });
       }
 
+      if (input.action === "task") {
+        const taskId = input.taskId ?? requestInfo.sourceTaskId;
+        if (!taskId) return toolErr("taskId is required for task action.");
+        const task = await getTaskById(taskId);
+        if (!task) return toolErr("Task not found.");
+        const { people, open } = await listTaskPeople(task);
+        if (people.length === 0) return toolErr("This task has no known person.");
+        const described = await Promise.all(
+          people.map(async (person) => {
+            const access =
+              person.userId && !person.untrusted ? await getUserAccess(person.userId) : undefined;
+            return { person, access };
+          }),
+        );
+        const accessPeople: AccessPerson[] = described.map(({ person, access }) => ({
+          name: person.name,
+          untrusted: person.untrusted,
+          access,
+        }));
+        const common = commonAccess(accessPeople, { open });
+        // The lowest level per area is known only when every person is listed and holds a role.
+        const areasKnown = !open && described.every(({ access }) => access);
+        return toolOk(`Resolved access for ${people.length} person(s) of task ${task.id}.`, {
+          data: {
+            taskId: task.id,
+            people: described.map(({ person, access }) => ({
+              ...(person.userId && { id: person.userId }),
+              name: person.name,
+              relation: person.relation,
+              untrusted: person.untrusted,
+              roles: access?.roles ?? [],
+              grantsAll: access?.grantsAll ?? false,
+              areas: access ? accessAreas(access) : lowestAreas([]),
+            })),
+            common: {
+              kind: common.kind,
+              summary: commonAccessText(common),
+              areas: areasKnown
+                ? lowestAreas(
+                    described.flatMap(({ access }) => (access ? [accessAreas(access)] : [])),
+                  )
+                : common.kind === "none"
+                  ? lowestAreas([])
+                  : null,
+            },
+          },
+        });
+      }
+
       const { userId, email } = input;
       if (userId && email) return toolErr("Provide either userId or email.");
       if (input.action === "user" && !userId && !email) {
@@ -89,10 +213,11 @@ export const registerUserRolesTool = (server: McpServer) => {
       if ((userId || email) && !user) return toolErr("User not found.");
 
       if (input.action === "user" && user) {
-        const [roles, grant, sections] = await Promise.all([
+        const [roles, grant, sections, access] = await Promise.all([
           listUserRoles(user.id),
           getUserGrant(user.id),
           getUserSections(user.id),
+          getUserAccess(user.id),
         ]);
         return toolOk(`Resolved roles for ${user.name}.`, {
           data: {
@@ -102,6 +227,7 @@ export const registerUserRolesTool = (server: McpServer) => {
               status: user.status,
               roles: roles.map((role) => role.name),
               grant: { grantsAll: grant.grantsAll, verbs: [...grant.verbs].sort(), sections },
+              areas: accessAreas(access),
             },
           },
         });

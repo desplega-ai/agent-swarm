@@ -46561,6 +46561,12 @@
                                   },
                                   "comms": {
                                     "$ref": "#/components/schemas/UserCommsPrefs"
+                                  },
+                                  "accessRoles": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": [
@@ -46570,6 +46576,13 @@
                               "threadParticipants": {
                                 "type": "object",
                                 "properties": {
+                                  "source": {
+                                    "type": "string",
+                                    "enum": [
+                                      "slack",
+                                      "session"
+                                    ]
+                                  },
                                   "total": {
                                     "type": "integer"
                                   },
@@ -46606,6 +46619,20 @@
                                         },
                                         "verbosity": {
                                           "type": "string"
+                                        },
+                                        "roles": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "access": {
+                                          "type": "string",
+                                          "enum": [
+                                            "owner",
+                                            "write",
+                                            "read"
+                                          ]
                                         }
                                       },
                                       "required": [
@@ -46613,6 +46640,16 @@
                                         "trust"
                                       ]
                                     }
+                                  },
+                                  "everyone": {
+                                    "type": "string",
+                                    "enum": [
+                                      "read",
+                                      "write"
+                                    ]
+                                  },
+                                  "commonAccess": {
+                                    "type": "string"
                                   },
                                   "starterProfile": {
                                     "type": "object",
@@ -46641,6 +46678,12 @@
                                       },
                                       "comms": {
                                         "$ref": "#/components/schemas/UserCommsPrefs"
+                                      },
+                                      "accessRoles": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
                                       }
                                     },
                                     "required": [
@@ -50004,6 +50047,12 @@
                                 },
                                 "comms": {
                                   "$ref": "#/components/schemas/UserCommsPrefs"
+                                },
+                                "accessRoles": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
                                 }
                               },
                               "required": [
@@ -50013,6 +50062,13 @@
                             "threadParticipants": {
                               "type": "object",
                               "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "slack",
+                                    "session"
+                                  ]
+                                },
                                 "total": {
                                   "type": "integer"
                                 },
@@ -50049,6 +50105,20 @@
                                       },
                                       "verbosity": {
                                         "type": "string"
+                                      },
+                                      "roles": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "access": {
+                                        "type": "string",
+                                        "enum": [
+                                          "owner",
+                                          "write",
+                                          "read"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -50056,6 +50126,16 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "everyone": {
+                                  "type": "string",
+                                  "enum": [
+                                    "read",
+                                    "write"
+                                  ]
+                                },
+                                "commonAccess": {
+                                  "type": "string"
                                 },
                                 "starterProfile": {
                                   "type": "object",
@@ -50084,6 +50164,12 @@
                                     },
                                     "comms": {
                                       "$ref": "#/components/schemas/UserCommsPrefs"
+                                    },
+                                    "accessRoles": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
                                     }
                                   },
                                   "required": [
@@ -50199,6 +50285,12 @@
                                 },
                                 "comms": {
                                   "$ref": "#/components/schemas/UserCommsPrefs"
+                                },
+                                "accessRoles": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
                                 }
                               },
                               "required": [
@@ -50230,6 +50322,13 @@
                             "threadParticipants": {
                               "type": "object",
                               "properties": {
+                                "source": {
+                                  "type": "string",
+                                  "enum": [
+                                    "slack",
+                                    "session"
+                                  ]
+                                },
                                 "total": {
                                   "type": "integer"
                                 },
@@ -50266,6 +50365,20 @@
                                       },
                                       "verbosity": {
                                         "type": "string"
+                                      },
+                                      "roles": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "access": {
+                                        "type": "string",
+                                        "enum": [
+                                          "owner",
+                                          "write",
+                                          "read"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -50273,6 +50386,16 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "everyone": {
+                                  "type": "string",
+                                  "enum": [
+                                    "read",
+                                    "write"
+                                  ]
+                                },
+                                "commonAccess": {
+                                  "type": "string"
                                 },
                                 "starterProfile": {
                                   "type": "object",
@@ -50301,6 +50424,12 @@
                                     },
                                     "comms": {
                                       "$ref": "#/components/schemas/UserCommsPrefs"
+                                    },
+                                    "accessRoles": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
                                     }
                                   },
                                   "required": [

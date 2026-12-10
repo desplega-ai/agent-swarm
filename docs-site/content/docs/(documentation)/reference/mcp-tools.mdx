@@ -1637,10 +1637,13 @@ Read-only view of user roles (RBAC). Lead-only. `catalog` lists every role with 
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `action` | `catalog \| user \| explain` | Yes | List roles, inspect a user, or explain a verb |
+| `action` | `catalog \| user \| explain \| task` | Yes | List roles, inspect a user, explain a verb, or inspect the people of a task |
 | `userId` | string | No | User ID for `user` or `explain` (or pass `email`) |
 | `email` | string | No | User email for `user` or `explain` |
 | `verb` | string | No | Permission verb for `explain` |
+| `taskId` | string | No | Task ID for `task`. Defaults to the task the lead is working on |
+
+`task` lists the people of a task: the people of its Slack thread, else the people of its shared session, else its requester. Each person carries their roles and a level per permission area. `common` gives what every listed person may do. The task prompt shows the same roles in the Requester Profile and the participants block.
 
 ## Repository Tools
 
