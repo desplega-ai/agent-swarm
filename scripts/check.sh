@@ -102,10 +102,18 @@ drift() {
   fi
 }
 
+# Every step judges the diff since this merge-base. Falling back to HEAD would
+# leave committed changes out of the diff, so the checks would pass unjudged.
+if ! base=$(git merge-base origin/main HEAD 2>/dev/null); then
+  echo "[check] no merge-base with origin/main, so committed changes cannot be judged." >&2
+  echo "[check] Fetch it, then rerun: git fetch origin +refs/heads/main:refs/remotes/origin/main" >&2
+  echo "[check] (a shallow clone also needs: git fetch --unshallow origin)" >&2
+  exit 1
+fi
+
 step "bun install --frozen-lockfile"
 bun install --frozen-lockfile
 
-base=$(git merge-base origin/main HEAD 2>/dev/null || git rev-parse HEAD)
 changed=$(
   {
     git diff --name-only --diff-filter=d "$base"
