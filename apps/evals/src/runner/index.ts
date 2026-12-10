@@ -53,6 +53,11 @@ import {
   SwarmClient,
 } from "../swarm/client.ts";
 import {
+  fetchLiveLeadProfile,
+  type LeadIdentity,
+  leadIdentitySha,
+} from "../swarm/live-lead-profile.ts";
+import {
   type BootMember,
   bootStack,
   collectHarnessSessionFiles,
@@ -1238,6 +1243,11 @@ async function runAttemptOnce(opts: {
           seedMembers,
           (agentId, profile) => client.updateAgentProfile(agentId, profile),
           log,
+          {
+            fetch: () => fetchLiveLeadProfile(),
+            readSha: async (agentId) =>
+              leadIdentitySha(await client.get<Partial<LeadIdentity>>(`/api/agents/${agentId}`)),
+          },
         );
 
         // 1. Memories FIRST (v6 §2.2): index all entries, then gate on

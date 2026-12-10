@@ -110,12 +110,15 @@ export const CONFIG_PRESETS: ConfigPreset[] = [
     id: "nightly-canary",
     label: "Nightly canary",
     description:
-      "Opus 5.5 + Codex 6 luna on the 9 public single-run scenarios, 3 repeats, $4.50 metered cap.",
-    // 54 attempts. Measured on run-202610101239-cf30b8 (2026-10-10, codex metered on
-    // the deploy): $0.0685 metered per attempt (E2B + judge + luna tokens), so a full
-    // run is ~$3.70; the cap is that plus 20%. The old $2 cap stopped that run at 31/54.
+      "Opus 5.5 + Codex 6 luna on the 9 public single-run scenarios and the 3 lead-rule scenarios, 3 repeats, $5.50 metered cap.",
+    // 72 attempts. Measured on run-202610101239-cf30b8 (2026-10-10, codex metered on
+    // the deploy): $0.0685 metered per attempt (E2B + judge + luna tokens), so the 54
+    // public attempts are ~$3.70. The 18 lead-rule attempts (no judge, subscription
+    // tokens) are E2B only: ~$0.41 per config measured on Opus 5.5 (2026-12-09 pilot;
+    // the busy-worker scenario holds 3 sandboxes ~8 min), ~$0.82 a night. Cap = that
+    // total plus ~20%. The old $2 cap stopped the 2026-10-10 run at 31/54.
     configIds: ["claude-opus-5.5", "codex-6-luna"],
-    runDefaults: { attemptsPerCell: 3, maxMeteredUsd: 4.5 },
+    runDefaults: { attemptsPerCell: 3, maxMeteredUsd: 5.5 },
     scenarioSet: "canary",
   },
   {

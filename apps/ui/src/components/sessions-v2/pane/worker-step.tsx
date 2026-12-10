@@ -19,6 +19,7 @@ import { formatSpan } from "@/lib/format-duration-ms";
 import type { WorkerStep as Step } from "@/lib/session-turns";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 import { cn, normalizeNewlines } from "@/lib/utils";
+import { ResumedWaits } from "./deferral-line";
 import { outcomePreview } from "./outcome-preview";
 import { MessageTime } from "./swarm-reply";
 
@@ -180,7 +181,16 @@ export function WorkerStep({
                 ))}
               </ol>
             ) : null}
-            <ChainOfThought taskId={last.id} status={last.status} task={last} />
+            <ChainOfThought
+              taskId={last.id}
+              status={last.status}
+              task={last}
+              before={
+                step.waits?.length ? (
+                  <ResumedWaits waits={step.waits} onToggle={onToggle} />
+                ) : undefined
+              }
+            />
             <TaskOutcome task={last} clamp />
             <div className="flex min-h-4 items-center gap-1.5 text-muted-foreground">
               <MessageTime at={first.createdAt} />

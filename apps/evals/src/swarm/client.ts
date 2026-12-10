@@ -140,10 +140,17 @@ export class SwarmClient {
     return normalizeTask(task);
   }
 
-  /** Write a member's declared profile (role, description, capabilities). */
+  /** Write a member's declared profile (role, description, capabilities, identity files). */
   async updateAgentProfile(
     agentId: string,
-    profile: { role?: string; description?: string; capabilities?: string[] },
+    profile: {
+      role?: string;
+      description?: string;
+      capabilities?: string[];
+      claudeMd?: string;
+      soulMd?: string;
+      identityMd?: string;
+    },
   ): Promise<void> {
     await this.request("PUT", `/api/agents/${agentId}/profile`, {
       ...profile,

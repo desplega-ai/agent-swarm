@@ -191,7 +191,7 @@ ENV PATH="/home/worker/.local/bin:$PATH"
 # Install pi-mono CLI (alternative harness, selected via HARNESS_PROVIDER=pi)
 # PI_PACKAGE_DIR tells pi-mono where to find its package.json at runtime
 # (needed because bun --compile makes process.execPath resolve to the binary location)
-ARG PI_CODING_AGENT_VERSION=1.8.0
+ARG PI_CODING_AGENT_VERSION=1.9.0
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION} \
@@ -242,7 +242,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.5.0
+ARG OPENCODE_VERSION=2.5.1
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -722,9 +722,9 @@ USER root
 # auto-upgrade per process (FX_AUTO_UPGRADE=0). The tarball's files are owned
 # by uid 1001, hence --no-same-owner. Bump FX_VERSION, both pins and
 # FX_PINNED_VERSION in src/providers/fx-adapter.ts together.
-ARG FX_VERSION=0.0.19
-ARG FX_SHA512_AMD64=63a8997d98eb0952851adbdc4195740040b167c24ec10b61d8eaa837715b36d5812e78e139652e980ec5bbdcca8922bbdf2c8ae9eab178f0c9fbb910e3031998
-ARG FX_SHA512_ARM64=af950f1e42a6d49e1e4152057b3cc024b1fed4c670e15d5456897f2738f61b5bcde7af9a8ac6b24b45ba82109cafd50c148c64c747b6af286f70f1dd1a1462df
+ARG FX_VERSION=0.0.20
+ARG FX_SHA512_AMD64=c449b1a8efee21b3d96b283140e1654f3cfe0053e0acf5c4f78ec269fe98c601dbcfb9b026587bc22575621f2f37b316300b4ff187f132b345f90f6f4da7944d
+ARG FX_SHA512_ARM64=1afcd8b0efb5b3e1b050d6f369c4de02b3acd3ec89e17c86549cf78fdd317671aebac2e9162bc0901551a27b878ec31e09687397427b2c8241bf71e170b3f84a
 RUN case "$TARGETARCH" in \
       amd64) fx_arch=x86_64; fx_sha512="$FX_SHA512_AMD64" ;; \
       arm64) fx_arch=aarch64; fx_sha512="$FX_SHA512_ARM64" ;; \
@@ -849,9 +849,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.10.0
-ARG KIRO_CLI_SHA256_AMD64=ab6a9c4deeff63c4f1c6a22ae57adc14fdceb6de0b36d5f868c7a31279354116
-ARG KIRO_CLI_SHA256_ARM64=79881854417bf62a4641f0f30ac963beff3fe3b385a40105e81f15766c4fd9c9
+ARG KIRO_CLI_VERSION=3.10.1
+ARG KIRO_CLI_SHA256_AMD64=697d949ddb516efdcfe16113f5b6d02a706d8ebb1141d4274c7b5676b979fc9b
+ARG KIRO_CLI_SHA256_ARM64=f936caa683160a894a7761297583a472bb905afacfd64796e7689d403d08ffee
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -880,8 +880,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.7), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.7
+# scripts are not needed for ACP (verified on 0.29.8), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.8
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796817645-g356eb0
-ARG AMP_SHA512_AMD64=ee41b1f229458435fe84061f4f008f7327f7256a96b075f52e5359aa77767b6495a624672030bfddac3b99d6e46097bfba6ba2328348077bd3cf7c6ca08fc9aa
-ARG AMP_SHA512_ARM64=31d3e855582b34f6cb4888744496f0724ef85b17ed685550ae831e9cb68b73e7188db3e8aa7809b5761cfff54ff954a79d645ccb64180682fe85da60e30ec2a9
+ARG AMP_VERSION=0.0.1796875240-gbd3d43
+ARG AMP_SHA512_AMD64=6fdb673cb9b864b637c3ad3541aa22f5c3f00cdba0a8820bccc0c86bb5d1c5a334e5c8658d0dabf741d64b8094977a946858c12aaa33fd40e7e17acb15d28bce
+ARG AMP_SHA512_ARM64=e05635606e12c7d405d837af0cbb07ad20268747c808c22699a27fe9da6929ae1bf1480dd88493b00b3138ac474260e9d787837f124032385f10c268fc11a035
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
