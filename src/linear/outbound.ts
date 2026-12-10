@@ -5,7 +5,6 @@ import {
   updateTrackerSync,
 } from "../be/db-queries/tracker";
 import { ensureToken } from "../oauth/ensure-token";
-import { isTerminalTaskStatus } from "../types";
 import { withUiSpecFallback } from "../ui-spec/fallback";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { workflowEventBus } from "../workflows/event-bus";
@@ -19,11 +18,11 @@ import {
   type AgentSessionPlanStep,
   addAgentSessionExternalUrls,
   endAgentSession,
+  forgetShownElicitation,
   pendingSessionRequests,
   postAgentSessionAction,
   postNextElicitation,
-  sessionOwnerTask,
-  shownElicitations,
+  sessionTasks,
   taskSessionMap,
   updateAgentSessionPlan,
 } from "./sync";
@@ -98,22 +97,17 @@ async function handleTaskCreated(data: unknown): Promise<void> {
   const { taskId, source, tags } = data as { taskId: string; source?: string; tags?: string[] };
   if (!taskId) return;
 
-  // The follow-up task an answered elicitation creates continues its AgentSession, as a
-  // deferral's wake-up does, so its result is what closes the session. It takes the session
-  // from the task that asked, or from that task's earlier follow-up once that one finished
-  // (a session held open for a second question).
+  // The follow-up task an answered elicitation creates joins its AgentSession, next to any
+  // earlier one still running: the session's tasks stay mapped until the last one finishes
+  // and closes it (see closeOrHoldSession).
   if (source === "system" && tags?.includes("hitl")) {
     const parentId = (await getTaskById(taskId))?.parentTaskId;
-    const sessionId =
-      parentId && (taskSessionMap.get(parentId) ?? handedOverSessions.get(parentId));
-    const ownerId = sessionId && sessionOwnerTask(sessionId);
-    if (!parentId || !sessionId || !ownerId) return;
-    const owner = ownerId === parentId ? null : await getTaskById(ownerId);
-    if (owner && !isTerminalTaskStatus(owner.status)) return;
-    taskSessionMap.delete(ownerId);
-    handedOverSessions.set(ownerId, sessionId);
+    const sessionId = parentId && taskSessionMap.get(parentId);
+    if (!sessionId) return;
+    const members = sessionTasks(sessionId);
     taskSessionMap.set(taskId, sessionId);
-    await repointTrackerSyncBySwarmId(ownerId, taskId);
+    // The issue's tracker row follows the newest task; it sits on one of the members.
+    for (const member of members) await repointTrackerSyncBySwarmId(member, taskId);
     return;
   }
 
@@ -184,8 +178,12 @@ const sessionPlans = new Map<string, AgentSessionPlanStep[]>();
 const sessionLinks = new Map<string, { sent: Set<string>; pending: Map<string, string> }>();
 // sessionId → bumped when the session ends, so a progress retry from before that drops.
 const sessionEpochs = new Map<string, number>();
-// taskId → the session it handed to an elicitation's follow-up task.
-const handedOverSessions = new Map<string, string>();
+// sessionId → results of the session's tasks that finished while it stayed open, posted
+// ahead of the last one in the response that closes it.
+const heldResults = new Map<string, string[]>();
+// sessionId → its tasks whose finish was handled, and the tail of those decisions.
+const reportedTasks = new Map<string, Set<string>>();
+const sessionDecisions = new Map<string, Promise<string | null>>();
 // sessionId → the tail of its plan/link writes, so a late progress write never lands
 // after the final plan.
 const sessionWrites = new Map<string, Promise<void>>();
@@ -255,7 +253,9 @@ async function finishSession(
 ): Promise<void> {
   releaseProgressActivitySlots(sessionId);
   sessionEpochs.set(sessionId, (sessionEpochs.get(sessionId) ?? 0) + 1);
-  shownElicitations.delete(sessionId);
+  await forgetShownElicitation(sessionId).catch((err) => {
+    console.error(`[Linear Outbound] Failed to forget the question on session ${sessionId}:`, err);
+  });
   const done = inSessionOrder(sessionId, async () => {
     const steps = sessionPlans.get(sessionId);
     sessionPlans.delete(sessionId);
@@ -285,18 +285,57 @@ async function finishSession(
 async function handleApprovalCreated(data: unknown): Promise<void> {
   const { requestId, sourceTaskId } = data as { requestId?: string; sourceTaskId?: string };
   const sessionId = sourceTaskId && taskSessionMap.get(sourceTaskId);
-  if (!requestId || !sourceTaskId || !sessionId) return;
-  await postNextElicitation(sessionId, sourceTaskId);
+  if (!requestId || !sessionId) return;
+  await postNextElicitation(sessionId);
 }
 
 /** An answered question (in Linear or on the dashboard) lets the next one go out. */
 async function handleApprovalResolved(data: unknown): Promise<void> {
   const { sourceTaskId } = data as { sourceTaskId?: string };
-  if (!sourceTaskId) return;
-  const sessionId = taskSessionMap.get(sourceTaskId) ?? handedOverSessions.get(sourceTaskId);
-  const ownerId = sessionId && sessionOwnerTask(sessionId);
-  if (!sessionId || !ownerId) return;
-  await postNextElicitation(sessionId, ownerId);
+  const sessionId = sourceTaskId && taskSessionMap.get(sourceTaskId);
+  if (!sessionId) return;
+  await postNextElicitation(sessionId);
+}
+
+/**
+ * A session task finished. While another of the session's tasks has not reported its own
+ * finish (it still runs, is deferred, or its handler has not run yet), or, for a completion,
+ * a question the session's tasks asked is open, the session stays open and this result waits.
+ * Otherwise returns the text that closes the session: every held result, then this one.
+ * Null = held. One decision at a time per session, so two tasks finishing together close it
+ * once.
+ */
+function closeOrHoldSession(
+  sessionId: string,
+  taskId: string,
+  text: string | null,
+  holdForQuestions: boolean,
+): Promise<string | null> {
+  const run = (sessionDecisions.get(sessionId) ?? Promise.resolve(null))
+    .catch(() => null)
+    .then(async () => {
+      if (taskSessionMap.get(taskId) !== sessionId) return null;
+      const reported = reportedTasks.get(sessionId) ?? new Set<string>();
+      reportedTasks.set(sessionId, reported.add(taskId));
+      let open = false;
+      for (const other of sessionTasks(sessionId)) {
+        if (reported.has(other)) continue;
+        const task = await getTaskById(other);
+        if (task) open = true;
+      }
+      if (!open && holdForQuestions) open = (await pendingSessionRequests(sessionId)).length > 0;
+      const held = heldResults.get(sessionId) ?? [];
+      if (open) {
+        if (text) heldResults.set(sessionId, [...held, text]);
+        return null;
+      }
+      heldResults.delete(sessionId);
+      reportedTasks.delete(sessionId);
+      for (const member of sessionTasks(sessionId)) taskSessionMap.delete(member);
+      return [...held, text].filter(Boolean).join("\n\n---\n\n");
+    });
+  sessionDecisions.set(sessionId, run);
+  return run;
 }
 
 // Linear documents no size limit for a comment or an AgentActivity body. 30k chars stays under
@@ -328,26 +367,29 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
   const { taskId, output } = data as { taskId: string; output?: string };
   if (!taskId) return;
 
+  // A continuation that joined a session has no tracker row of its own (one row per issue).
   const sync = await getTrackerSync("linear", "task", taskId);
-  if (!sync) return;
+  const sessionId = taskSessionMap.get(taskId);
+  if (!sync && !sessionId) return;
 
-  if (shouldSkipForLoopPrevention(sync)) return;
+  if (sync && shouldSkipForLoopPrevention(sync)) return;
   const task = await getTaskById(taskId);
   // A deferral posts nothing: its wake-up takes over this sync and its AgentSession.
   if (task?.deferredAt) return;
 
-  const sessionId = taskSessionMap.get(taskId);
-  // A question this task (or the task it continues) asked is still open: the session stays
-  // awaiting input, and the follow-up task the answer creates owns the final response.
-  if (sessionId && (await pendingSessionRequests(taskId)).length > 0) {
+  // The card text joins the prose before formatLinearOutcomeBody, so the body cap still holds.
+  const own = output?.trim() ? await withUiSpecFallback(taskId, output) : null;
+  // A question the session's tasks asked is still open, or another of its tasks still runs:
+  // the session stays open, and the last task to finish posts this result with its own.
+  const text = sessionId ? await closeOrHoldSession(sessionId, taskId, own, true) : own;
+  if (text === null) {
     console.log(
-      `[Linear Outbound] Session ${sessionId} awaits input; holding task ${taskId}'s result`,
+      `[Linear Outbound] Session ${sessionId} stays open; holding task ${taskId}'s result`,
     );
     return;
   }
-  // The card text joins the prose before formatLinearOutcomeBody, so the body cap still holds.
-  const body = output?.trim()
-    ? formatLinearOutcomeBody(await withUiSpecFallback(taskId, output), taskId)
+  const body = text
+    ? formatLinearOutcomeBody(text, taskId)
     : await withUiSpecFallback(taskId, "Task completed.");
 
   // One comment only. A `response` activity ends the AgentSession and Linear renders it as a
@@ -359,9 +401,8 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
     endAgentSession(sessionId, body, "response").catch((err) => {
       console.error(`[Linear Outbound] Failed to end AgentSession for task ${taskId}:`, err);
     });
-    taskSessionMap.delete(taskId);
     console.log(`[Linear Outbound] Posted completion response to AgentSession for task ${taskId}`);
-  } else {
+  } else if (sync) {
     // No session — fall back to issue comment
     try {
       await ensureToken("linear");
@@ -381,10 +422,12 @@ async function handleTaskCompleted(data: unknown): Promise<void> {
     }
   }
 
-  await updateTrackerSync(sync.id, {
-    lastSyncOrigin: "swarm",
-    lastSyncedAt: new Date().toISOString(),
-  });
+  if (sync) {
+    await updateTrackerSync(sync.id, {
+      lastSyncOrigin: "swarm",
+      lastSyncedAt: new Date().toISOString(),
+    });
+  }
 }
 
 async function handleTaskFailed(data: unknown): Promise<void> {
@@ -392,16 +435,17 @@ async function handleTaskFailed(data: unknown): Promise<void> {
   if (!taskId) return;
 
   const sync = await getTrackerSync("linear", "task", taskId);
-  if (!sync) return;
-
-  if (shouldSkipForLoopPrevention(sync)) return;
-
   const sessionId = taskSessionMap.get(taskId);
+  if (!sync && !sessionId) return;
+
+  if (sync && shouldSkipForLoopPrevention(sync)) return;
+
   // Keep the one-line "Task failed." lead: without it a plain fallback comment reads like
   // a normal answer.
-  const body = failureReason?.trim()
-    ? formatLinearOutcomeBody(`Task failed.\n\n${failureReason}`, taskId)
-    : "Task failed.";
+  const own = failureReason?.trim() ? `Task failed.\n\n${failureReason}` : "Task failed.";
+  const text = sessionId ? await closeOrHoldSession(sessionId, taskId, own, false) : own;
+  if (text === null) return;
+  const body = formatLinearOutcomeBody(text, taskId);
 
   // One comment only: the `error` activity ends the AgentSession and carries the reason.
   // The plain comment below runs only when there is no session to end.
@@ -410,9 +454,8 @@ async function handleTaskFailed(data: unknown): Promise<void> {
     endAgentSession(sessionId, body, "error").catch((err) => {
       console.error(`[Linear Outbound] Failed to end AgentSession for task ${taskId}:`, err);
     });
-    taskSessionMap.delete(taskId);
     console.log(`[Linear Outbound] Posted failure error to AgentSession for task ${taskId}`);
-  } else {
+  } else if (sync) {
     // No session — fall back to issue comment
     try {
       await ensureToken("linear");
@@ -432,10 +475,12 @@ async function handleTaskFailed(data: unknown): Promise<void> {
     }
   }
 
-  await updateTrackerSync(sync.id, {
-    lastSyncOrigin: "swarm",
-    lastSyncedAt: new Date().toISOString(),
-  });
+  if (sync) {
+    await updateTrackerSync(sync.id, {
+      lastSyncOrigin: "swarm",
+      lastSyncedAt: new Date().toISOString(),
+    });
+  }
 }
 
 async function handleTaskCancelled(data: unknown): Promise<void> {
@@ -443,12 +488,16 @@ async function handleTaskCancelled(data: unknown): Promise<void> {
   if (!taskId) return;
 
   const sync = await getTrackerSync("linear", "task", taskId);
-  if (!sync) return;
-
-  if (shouldSkipForLoopPrevention(sync)) return;
-
   const sessionId = taskSessionMap.get(taskId);
-  const body = "Task cancelled.";
+  if (!sync && !sessionId) return;
+
+  if (sync && shouldSkipForLoopPrevention(sync)) return;
+
+  const text = sessionId
+    ? await closeOrHoldSession(sessionId, taskId, "Task cancelled.", false)
+    : "Task cancelled.";
+  if (text === null) return;
+  const body = formatLinearOutcomeBody(text, taskId);
 
   if (sessionId) {
     await finishSession(sessionId, "", "canceled");
@@ -458,9 +507,8 @@ async function handleTaskCancelled(data: unknown): Promise<void> {
         err,
       );
     });
-    taskSessionMap.delete(taskId);
     console.log(`[Linear Outbound] Posted cancellation to AgentSession for task ${taskId}`);
-  } else {
+  } else if (sync) {
     try {
       await ensureToken("linear");
       resetLinearClient(); // Clear cached client so it picks up refreshed token
@@ -481,10 +529,12 @@ async function handleTaskCancelled(data: unknown): Promise<void> {
     }
   }
 
-  await updateTrackerSync(sync.id, {
-    lastSyncOrigin: "swarm",
-    lastSyncedAt: new Date().toISOString(),
-  });
+  if (sync) {
+    await updateTrackerSync(sync.id, {
+      lastSyncOrigin: "swarm",
+      lastSyncedAt: new Date().toISOString(),
+    });
+  }
 }
 
 function shouldSkipForLoopPrevention(sync: {

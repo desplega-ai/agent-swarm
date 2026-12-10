@@ -42,9 +42,11 @@ mock.module("../linear/sync", () => ({
   endAgentSession: mockEndAgentSession,
   addAgentSessionExternalUrls: () => Promise.resolve(true),
   updateAgentSessionPlan: () => Promise.resolve(),
+  forgetShownElicitation: () => Promise.resolve(),
   pendingSessionRequests: () => Promise.resolve([]),
   postNextElicitation: () => Promise.resolve(),
-  sessionOwnerTask: () => undefined,
+  sessionTasks: (sessionId: string) =>
+    [...taskSessionMap].filter(([, mapped]) => mapped === sessionId).map(([id]) => id),
   shownElicitations,
   taskSessionMap,
 }));

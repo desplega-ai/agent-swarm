@@ -192,8 +192,8 @@ async function sessionMovedFrom(sessionId: string, taskId: string): Promise<stri
   let moved: string | undefined;
   await waitUntil(
     () => {
-      moved = [...taskSessionMap].find(([, s]) => s === sessionId)?.[0];
-      return moved !== undefined && moved !== taskId;
+      moved = [...taskSessionMap].find(([t, s]) => s === sessionId && t !== taskId)?.[0];
+      return moved !== undefined;
     },
     () => "session never moved to the follow-up task",
   );
@@ -373,8 +373,8 @@ describe("elicitation (item 2)", () => {
     let followUpId: string | undefined;
     await waitUntil(
       () => {
-        followUpId = [...taskSessionMap].find(([, s]) => s === sessionId)?.[0];
-        return followUpId && followUpId !== task.id;
+        followUpId = [...taskSessionMap].find(([t, s]) => s === sessionId && t !== task.id)?.[0];
+        return followUpId !== undefined;
       },
       () => "session never moved to the follow-up task",
     );
@@ -385,6 +385,10 @@ describe("elicitation (item 2)", () => {
   test("a replayed answer creates no second follow-up for the request", async () => {
     const { task, issueId, sessionId } = await trackedSessionTask("replay");
     const request = await ask(task.id, "Merge?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "elicitation activity",
+    );
     const approver = await linkedLinearUser("replay");
     await reply(sessionId, issueId, "Approve", approver.linearUserId);
     const followUpId = await sessionMovedFrom(sessionId, task.id);
@@ -477,6 +481,153 @@ describe("elicitation (item 2)", () => {
 
     await reply(sessionId, issueId, "Deny", approver.linearUserId);
     expect((await getApprovalRequestById(second.id))?.status).toBe("rejected");
+  });
+
+  test("two answers while the first continuation runs: one response carries both results, in either finish order", async () => {
+    for (const secondFinishesFirst of [false, true]) {
+      const { task, issueId, sessionId } = await trackedSessionTask("two-answers");
+      await ask(task.id, "First?");
+      await waitUntil(
+        () => ofType(sessionId, "elicitation").length === 1,
+        () => "first elicitation",
+      );
+      await ask(task.id, "Second?");
+      await completeTask(task.id, "Asked twice.");
+      const approver = await linkedLinearUser("two-answers");
+      await reply(sessionId, issueId, "Approve", approver.linearUserId);
+      const first = await sessionMovedFrom(sessionId, task.id);
+      await waitUntil(
+        () => ofType(sessionId, "elicitation").length === 2,
+        () => "second elicitation",
+      );
+      // The first continuation is still running when the second question is answered.
+      await reply(sessionId, issueId, "Approve", approver.linearUserId);
+      let second: string | undefined;
+      await waitUntil(
+        async () => {
+          second = (await liveTasks(task.contextKey!)).find(
+            (t) => t.parentTaskId === task.id && t.taskType === "hitl-follow-up" && t.id !== first,
+          )?.id;
+          return second !== undefined && taskSessionMap.get(second) === sessionId;
+        },
+        () => "the second continuation never joined the session",
+      );
+
+      const [early, late] = secondFinishesFirst ? [second!, first] : [first, second!];
+      await completeTask(early, `result of ${early}`);
+      await Bun.sleep(50);
+      // Before the fix the first continuation to finish closed the session alone.
+      expect(ofType(sessionId, "response")).toHaveLength(0);
+      await completeTask(late, `result of ${late}`);
+      await waitUntil(
+        () => ofType(sessionId, "response").length === 1,
+        () => "the closing response",
+      );
+      await Bun.sleep(50);
+      const responses = ofType(sessionId, "response");
+      expect(responses).toHaveLength(1);
+      const body = (responses[0]!.content as { body: string }).body;
+      expect(body).toContain(`result of ${first}`);
+      expect(body).toContain(`result of ${second}`);
+    }
+  });
+
+  test("a prompt in another session on the issue leaves the shown question to its own session, across a restart", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("other-session");
+    const olderSession = `session-older-${crypto.randomUUID()}`;
+    const request = await createApprovalRequest({
+      id: crypto.randomUUID(),
+      title: "Which environment?",
+      questions: [{ id: "q1", type: "text", label: "Which environment?" }],
+      approvers: { policy: "any" },
+      sourceTaskId: task.id,
+    });
+    workflowEventBus.emit("approval.created", { requestId: request.id, sourceTaskId: task.id });
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "elicitation activity",
+    );
+    const user = await linkedLinearUser("other-session");
+
+    await reply(olderSession, issueId, "Please also update the docs", user.linearUserId);
+    expect((await getApprovalRequestById(request.id))?.status).toBe("pending");
+    // A restart drops every in-memory map.
+    taskSessionMap.delete(task.id);
+    shownElicitations.delete(sessionId);
+    await reply(olderSession, issueId, "And the changelog", user.linearUserId);
+    expect((await getApprovalRequestById(request.id))?.status).toBe("pending");
+
+    await reply(sessionId, issueId, "staging", user.linearUserId);
+    const answered = await getApprovalRequestById(request.id);
+    expect(answered?.status).not.toBe("pending");
+    expect(JSON.stringify(answered?.responses)).toContain("staging");
+  });
+
+  test("a repeated question or prompt delivery asks and answers once, across a restart", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("repeat");
+    const first = await ask(task.id, "First?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "first elicitation",
+    );
+    const second = await ask(task.id, "Second?");
+    const again = () =>
+      workflowEventBus.emit("approval.created", { requestId: first.id, sourceTaskId: task.id });
+    again();
+    shownElicitations.delete(sessionId);
+    again();
+    await Bun.sleep(50);
+    expect(ofType(sessionId, "elicitation")).toHaveLength(1);
+
+    const approver = await linkedLinearUser("repeat");
+    const delivery = {
+      type: "AgentSessionEvent",
+      action: "prompted",
+      agentSession: { id: sessionId, issue: { id: issueId, identifier: "ENG-1", title: "t" } },
+      agentActivity: {
+        id: `activity-${crypto.randomUUID()}`,
+        content: { type: "prompt", body: "Approve" },
+        user: { id: approver.linearUserId },
+      },
+    };
+    await handleAgentSessionPrompted(delivery);
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 2,
+      () => "second elicitation",
+    );
+    await handleAgentSessionPrompted(delivery);
+    expect((await getApprovalRequestById(first.id))?.status).toBe("approved");
+    expect((await getApprovalRequestById(second.id))?.status).toBe("pending");
+  });
+
+  test("a reply to a question Linear did not confirm showing is a prompt, and the retried question answers", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("unconfirmed");
+    let refused = false;
+    respond = (call) => {
+      const input = call.variables.input as Record<string, unknown>;
+      if (refused || !call.query.includes("agentActivityCreate") || typeOf(input) !== "elicitation")
+        return;
+      refused = true;
+      return Response.json({ data: { agentActivityCreate: { success: false } } });
+    };
+    const request = await ask(task.id, "Ship it?");
+    await waitUntil(
+      () => refused,
+      () => "the elicitation post",
+    );
+    await Bun.sleep(20);
+    const approver = await linkedLinearUser("unconfirmed");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    expect((await getApprovalRequestById(request.id))?.status).toBe("pending");
+
+    workflowEventBus.emit("approval.created", { requestId: request.id, sourceTaskId: task.id });
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 2,
+      () => "the retried elicitation",
+    );
+    await Bun.sleep(20);
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    expect((await getApprovalRequestById(request.id))?.status).toBe("approved");
   });
 
   test("linearReplyChoice maps picks and free text to inline choices", () => {

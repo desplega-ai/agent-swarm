@@ -2,6 +2,7 @@ import {
   type ApprovalRequest,
   cancelTask,
   createTrackerContextFollowUpTask,
+  deleteKv,
   type ExistingTrackerContextWork,
   findExistingLinearTrackerContextWork,
   getAllAgents,
@@ -12,6 +13,7 @@ import {
   incrKv,
   upsertKv,
 } from "../be/db";
+import { deleteKvIfValue } from "../be/db/kv";
 import { getOAuthTokens } from "../be/db-queries/oauth";
 import {
   createTrackerSync,
@@ -131,6 +133,10 @@ async function postAgentActivity(
   };
   if (result.errors) {
     console.error("[Linear Sync] GraphQL errors posting AgentSession activity:", result.errors);
+    return false;
+  }
+  if (result.data?.agentActivityCreate?.success !== true) {
+    console.error(`[Linear Sync] Linear did not confirm the activity on AgentSession ${sessionId}`);
     return false;
   }
 
@@ -298,8 +304,8 @@ export async function postAgentSessionElicitation(
   sessionId: string,
   body: string,
   options?: { label: string; value: string }[],
-): Promise<void> {
-  await postAgentActivity(
+): Promise<boolean> {
+  return postAgentActivity(
     sessionId,
     { type: "elicitation", body },
     options?.length ? { signal: "select", signalMetadata: { options } } : undefined,
@@ -308,15 +314,37 @@ export async function postAgentSessionElicitation(
 
 /**
  * AgentSessionId → the approval request its open elicitation shows, so a request is asked
- * once. Only a cache: which request a reply answers comes from the database (the oldest
- * pending request of the session's task chain), so it survives a restart.
+ * once. Only a cache of the KV record below, which survives a restart.
  */
 export const shownElicitations = new Map<string, string>();
 
-/** The task that owns a session now, from the in-memory session map. */
-export function sessionOwnerTask(sessionId: string): string | undefined {
-  for (const [taskId, mapped] of taskSessionMap) if (mapped === sessionId) return taskId;
-  return undefined;
+/**
+ * kv: AgentSessionId → the request Linear confirmed it shows there, and the session's tasks
+ * then. A reply answers only the request its own session shows, so a prompt in another
+ * session on the issue stays a prompt, before and after a restart.
+ */
+const ELICITATION_NAMESPACE = "integration:linear:elicitation";
+const ELICITATION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+type ShownElicitation = { requestId: string; taskIds: string[] };
+
+async function readShownElicitation(sessionId: string): Promise<ShownElicitation | null> {
+  const value = (await getKv(ELICITATION_NAMESPACE, sessionId))?.value as
+    | Partial<ShownElicitation>
+    | undefined;
+  return typeof value?.requestId === "string" && Array.isArray(value.taskIds)
+    ? { requestId: value.requestId, taskIds: value.taskIds }
+    : null;
+}
+
+/** The session ended: it shows no question any more. */
+export async function forgetShownElicitation(sessionId: string): Promise<void> {
+  shownElicitations.delete(sessionId);
+  await deleteKv(ELICITATION_NAMESPACE, sessionId);
+}
+
+/** Every task the session map ties to a session: the one it ran for and its continuations. */
+export function sessionTasks(sessionId: string): string[] {
+  return [...taskSessionMap].filter(([, mapped]) => mapped === sessionId).map(([id]) => id);
 }
 
 /**
@@ -333,9 +361,10 @@ async function sessionTaskChain(taskId: string): Promise<string[]> {
   return chain;
 }
 
-/** Pending approval requests a session's task chain asked, oldest first. */
-export async function pendingSessionRequests(ownerTaskId: string) {
-  return getPendingApprovalsForTasks(await sessionTaskChain(ownerTaskId));
+/** Pending approval requests the session's tasks (and their ancestors) asked, oldest first. */
+export async function pendingSessionRequests(sessionId: string) {
+  const chains = await Promise.all(sessionTasks(sessionId).map(sessionTaskChain));
+  return getPendingApprovalsForTasks([...new Set(chains.flat())]);
 }
 
 /** The elicitation body and option buttons for an approval request. */
@@ -369,10 +398,10 @@ const elicitationPosts = new Map<string, Promise<void>>();
  * Ask the session's oldest pending question, one at a time: a reply always answers the
  * question on screen. No-op when nothing is pending or that question is already shown.
  */
-export function postNextElicitation(sessionId: string, ownerTaskId: string): Promise<void> {
+export function postNextElicitation(sessionId: string): Promise<void> {
   const run = (elicitationPosts.get(sessionId) ?? Promise.resolve())
     .catch(() => {})
-    .then(() => postNextElicitationNow(sessionId, ownerTaskId));
+    .then(() => postNextElicitationNow(sessionId));
   elicitationPosts.set(sessionId, run);
   run
     .finally(() => {
@@ -382,14 +411,32 @@ export function postNextElicitation(sessionId: string, ownerTaskId: string): Pro
   return run;
 }
 
-async function postNextElicitationNow(sessionId: string, ownerTaskId: string): Promise<void> {
-  const [next] = await pendingSessionRequests(ownerTaskId);
+async function postNextElicitationNow(sessionId: string): Promise<void> {
+  const [next] = await pendingSessionRequests(sessionId);
   if (!next || shownElicitations.get(sessionId) === next.id) return;
-  shownElicitations.set(sessionId, next.id);
+  if ((await readShownElicitation(sessionId))?.requestId === next.id) {
+    shownElicitations.set(sessionId, next.id);
+    return;
+  }
   const request = await getApprovalRequestById(next.id);
   if (!request) return;
   const { body, options } = elicitationFor(request);
-  await postAgentSessionElicitation(sessionId, body, options);
+  // Recorded before the post, so a fast reply finds it, and dropped unless Linear confirms
+  // the post: a reply answers only a question the session really shows.
+  const shown: ShownElicitation = { requestId: next.id, taskIds: sessionTasks(sessionId) };
+  await upsertKv({
+    namespace: ELICITATION_NAMESPACE,
+    key: sessionId,
+    value: shown,
+    valueType: "json",
+    expiresAt: Date.now() + ELICITATION_TTL_MS,
+  });
+  const posted = await postAgentSessionElicitation(sessionId, body, options).catch(() => false);
+  if (!posted) {
+    await deleteKvIfValue(ELICITATION_NAMESPACE, sessionId, shown, "json");
+    return;
+  }
+  shownElicitations.set(sessionId, next.id);
 }
 
 // Status mapping: Linear state names → swarm task statuses
@@ -1107,6 +1154,24 @@ async function answerElicitation(
   return refused(outcome.message);
 }
 
+const PROMPT_NAMESPACE = "integration:linear:prompt";
+const PROMPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** False when this prompt activity was handled before. A prompt with no id always runs. */
+async function firstPromptDelivery(activityId: string): Promise<boolean> {
+  if (!activityId) return true;
+  // incrKv is atomic: only the first delivery reads 1. The upsert then adds the expiry.
+  if ((await incrKv(PROMPT_NAMESPACE, activityId, 1)).value !== 1) return false;
+  await upsertKv({
+    namespace: PROMPT_NAMESPACE,
+    key: activityId,
+    value: 1,
+    valueType: "integer",
+    expiresAt: Date.now() + PROMPT_TTL_MS,
+  });
+  return true;
+}
+
 /**
  * Handle "prompted" AgentSession events — user sent a follow-up message
  * in the Linear agent chat UI.
@@ -1185,26 +1250,32 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
   // Look up existing tracker_sync for this issue
   const existing = await getTrackerSyncByExternalId("linear", "task", issueId);
 
-  // A reply while the session's task chain has a pending question answers the oldest one,
-  // which is the one on screen (postNextElicitation asks one at a time). Read from the
-  // database, so it holds after a restart. The approval's follow-up task then continues
-  // this session (see linear/outbound.ts).
-  const ownerTaskId = (sessionId && sessionOwnerTask(sessionId)) || existing?.swarmId;
-  const [asked] = ownerTaskId ? await pendingSessionRequests(ownerTaskId) : [];
-  if (asked && ownerTaskId) {
-    // After a restart the session map is empty: the session that answers is the one waiting.
-    if (sessionId && !taskSessionMap.has(ownerTaskId)) taskSessionMap.set(ownerTaskId, sessionId);
-    const reply = await answerElicitation(asked.id, promptedActorLinearId, userMessage);
+  // Linear can deliver one prompt twice (a retry after a restart). Once is enough: a repeat
+  // would answer the question shown since.
+  if (!(await firstPromptDelivery(String(agentActivity?.id ?? "")))) {
+    console.log(`[Linear Sync] Prompt ${String(agentActivity?.id)} already handled, skipping`);
+    return;
+  }
+
+  // A reply answers the question this session shows, read from the database so it holds after
+  // a restart. A prompt in another session on the issue is a prompt. The approval's
+  // follow-up task then continues this session (see linear/outbound.ts).
+  const shown = sessionId ? await readShownElicitation(sessionId) : null;
+  if (shown) {
+    // After a restart the session map is empty: put back the tasks the session had.
+    for (const taskId of shown.taskIds) {
+      if (!taskSessionMap.has(taskId)) taskSessionMap.set(taskId, sessionId);
+    }
+    const reply = await answerElicitation(shown.requestId, promptedActorLinearId, userMessage);
     if (reply !== null) {
-      if (!sessionId) return;
-      const [next] = await pendingSessionRequests(ownerTaskId);
+      const [next] = await pendingSessionRequests(sessionId);
       // A next question replaces the note: its elicitation keeps the session awaiting input.
       if (!reply.resolved || !next) {
         await postAgentSessionThought(sessionId, reply.note).catch((err) => {
           console.error("[Linear Sync] Failed to post elicitation answer thought:", err);
         });
       }
-      await postNextElicitation(sessionId, ownerTaskId).catch((err) => {
+      await postNextElicitation(sessionId).catch((err) => {
         console.error("[Linear Sync] Failed to post the next elicitation:", err);
       });
       return;
