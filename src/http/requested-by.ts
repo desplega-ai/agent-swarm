@@ -13,6 +13,7 @@ import { listSessionPeople } from "../be/session-shares";
 import { isRbacEnabled } from "../rbac";
 import {
   SlackParticipantTrustSchema,
+  type TaskChatParticipants,
   type TaskSlackParticipants,
   UserCommsPrefsSchema,
   UserSchema,
@@ -92,12 +93,12 @@ const MAX_NOTE_CHARS = 60;
 const cut = (value: string | undefined) =>
   value?.trim() ? value.trim().slice(0, MAX_NOTE_CHARS) : undefined;
 
-// Participants projection for a multi-person Slack thread or a shared session,
-// resolved at claim like the requester profile so comms and role edits apply
-// to queued tasks.
+// Participants projection for a multi-person Slack thread, a group chat, or a
+// shared session, resolved at claim like the requester profile so comms and
+// role edits apply to queued tasks.
 export const TaskThreadParticipantsSchema = z.object({
   /** Where the people come from. Absent means a Slack thread. */
-  source: z.enum(["slack", "session"]).optional(),
+  source: z.enum(["slack", "chat", "session"]).optional(),
   /** Humans in the thread, including those past the cap. */
   total: z.number().int(),
   /** Humans past the cap, rendered as `<N more...>`. */
@@ -134,17 +135,91 @@ export const TaskThreadParticipantsSchema = z.object({
 export type TaskThreadParticipants = z.infer<typeof TaskThreadParticipantsSchema>;
 
 /**
- * Participants block for a task: the people of its Slack thread, else (with
- * RBAC on) the people of its shared session. Undefined unless there are two or
- * more humans or any untrusted participant, so a single internal person costs
- * no tokens.
+ * Participants block for a task: the people of its Slack thread, else its chat
+ * channel, else (with RBAC on) its shared session. Undefined unless there are
+ * two or more humans (or any untrusted Slack participant), so a single internal
+ * person costs no tokens.
  */
 export async function buildTaskThreadParticipants(task: {
   id?: string;
   requestedByUserId?: string | null;
   slackParticipants?: TaskSlackParticipants;
+  chatParticipants?: TaskChatParticipants;
 }): Promise<TaskThreadParticipants | undefined> {
-  return (await buildSlackParticipants(task)) ?? (await buildSessionParticipants(task));
+  return (
+    (await buildSlackParticipants(task)) ??
+    (await buildChatThreadParticipants(task)) ??
+    (await buildSessionParticipants(task))
+  );
+}
+
+/** The people of a multi-person chat channel conversation, resolved at claim. */
+async function buildChatThreadParticipants(task: {
+  requestedByUserId?: string | null;
+  chatParticipants?: TaskChatParticipants;
+}): Promise<TaskThreadParticipants | undefined> {
+  const stored = task.chatParticipants;
+  if (!stored || stored.people.length === 0) return undefined;
+  const total = stored.people.length + stored.more;
+  if (total < 2) return undefined;
+
+  const rbac = isRbacEnabled();
+  const accessPeople: AccessPerson[] = [];
+  let starterProfile: TaskThreadParticipants["starterProfile"];
+  const people = await Promise.all(
+    stored.people.map(async (person, index) => {
+      const identity = await resolveIdentity(person.adapter, person.externalId);
+      const user = identity.status === "resolved" ? await getUserById(identity.userId) : undefined;
+      const fallback = oneLine(person.label) || oneLine(person.externalId);
+      const name = user ? oneLine(user.name) : fallback;
+      const title = user?.title ? oneLine(user.title) : "";
+      const label = user ? (title ? `${name} (${title})` : name) : `${fallback} (not linked)`;
+      const comms = user ? getUserCommsPrefs(user) : undefined;
+      const { access, inactive } = rbac
+        ? await describeAccess(user)
+        : { access: undefined, inactive: false };
+      // By index: the lookups above finish in any order.
+      accessPeople[index] = { name, inactive, access };
+      if (person.starter && !person.newest && user) {
+        const line = (text: string | undefined) => (rbac && access && text ? oneLine(text) : text);
+        starterProfile = {
+          id: user.id,
+          name: line(user.name) ?? user.name,
+          title: line(user.title),
+          role: line(user.role),
+          notes: getRequesterNotes(user.notes),
+          comms,
+          ...(rbac && access && { accessRoles: access.roles }),
+          ...(rbac && inactive && { accessInactive: true }),
+        };
+      }
+      const hasProfile =
+        (person.newest && !!task.requestedByUserId && user?.id === task.requestedByUserId) ||
+        (person.starter && !person.newest && !!user);
+      return {
+        label,
+        // Chat senders keep their existing authority: never render untrusted blocks.
+        trust: "internal" as const,
+        ...(person.starter && { starter: true }),
+        ...(person.newest && { newest: true }),
+        ...(person.asked && { asked: true }),
+        ...(!hasProfile && cut(comms?.language) && { language: cut(comms?.language) }),
+        ...(!hasProfile && cut(comms?.verbosity) && { verbosity: cut(comms?.verbosity) }),
+        ...(rbac && { roles: access?.roles ?? [] }),
+        ...(rbac && inactive && { inactive: true }),
+      };
+    }),
+  );
+  return {
+    source: "chat",
+    total,
+    more: stored.more,
+    people,
+    ...(rbac && {
+      commonAccess: commonAccessText(commonAccess(accessPeople, { open: stored.more > 0 })),
+    }),
+    ...(starterProfile && { starterProfile }),
+  };
 }
 
 /** The people of a shared session. RBAC only: without roles the block adds nothing. */

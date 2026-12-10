@@ -25,6 +25,7 @@ import type {
   RoutingAffinity,
   RoutingReason,
   RoutingSource,
+  TaskChatParticipants,
   TaskDependencyFailurePolicy,
   TaskSlackParticipants,
   TaskStatusKind,
@@ -36,6 +37,7 @@ import {
   ReasoningEffortSchema,
   RoutingAffinitySchema,
   SUPERSEDED_WORKFLOW_TASK_REASON,
+  TaskChatParticipantsSchema,
   TaskSlackParticipantsSchema,
   TaskStatusKindSchema,
   TERMINAL_TASK_STATUSES,
@@ -212,6 +214,17 @@ function parseSlackParticipants(
   }
 }
 
+/** The stored chat participants; a value that does not parse reads as unset. */
+function parseChatParticipants(value: string | null | undefined): TaskChatParticipants | undefined {
+  if (!value) return undefined;
+  try {
+    const parsed = TaskChatParticipantsSchema.safeParse(JSON.parse(value));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function rowToAgentTask(row: AgentTaskRow): AgentTask {
   let followUpConfig: FollowUpConfig | undefined;
   if (row.followUpConfig) {
@@ -286,6 +299,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     slackTriggerMessageTs: row.slackTriggerMessageTs ?? undefined,
     slackUserId: row.slackUserId ?? undefined,
     slackParticipants: parseSlackParticipants(row.slackParticipants),
+    chatParticipants: parseChatParticipants(row.chatParticipants),
     slackReplySent: !!row.slackReplySent,
     slackProgressMessageTs: row.slackProgressMessageTs ?? undefined,
     slackTreeRootMessageTs: row.slackTreeRootMessageTs ?? undefined,

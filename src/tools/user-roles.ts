@@ -58,8 +58,8 @@ type TaskPerson = {
 
 /**
  * The people of a task, from the same sources as the task prompt: its Slack
- * thread, else its shared session, else its requester. `open` means people
- * exist past the list.
+ * thread, else its chat channel, else its shared session, else its requester.
+ * `open` means people exist past the list.
  */
 async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; open: boolean }> {
   const slack = task.slackParticipants;
@@ -85,6 +85,31 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
       }),
     );
     return { people, open: slack.more > 0 };
+  }
+  const chat = task.chatParticipants;
+  if (chat && chat.people.length > 0) {
+    const total = chat.people.length + chat.more;
+    const session =
+      total < 2
+        ? await listSessionPeople({ id: task.id, requestedByUserId: task.requestedByUserId })
+        : null;
+    if (!session) {
+      const people = await Promise.all(
+        chat.people.map(async (person): Promise<TaskPerson> => {
+          const identity = await resolveIdentity(person.adapter, person.externalId);
+          const user =
+            identity.status === "resolved" ? await getUserById(identity.userId) : undefined;
+          return {
+            ...(user && { user }),
+            name: user ? user.name : person.label || person.externalId,
+            untrusted: false,
+            requester: person.newest === true,
+            ...(person.starter && { starter: true }),
+          };
+        }),
+      );
+      return { people, open: chat.more > 0 };
+    }
   }
   const session = await listSessionPeople({
     id: task.id,

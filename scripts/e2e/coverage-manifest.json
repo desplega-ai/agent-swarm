@@ -366,8 +366,12 @@
       "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
     },
     "chat-sdk-tools": {
-      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, and the Rocket.Chat webhook and REST round trip.",
-      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat"]
+      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, chat participants at ingestion, and the Rocket.Chat webhook and REST round trip.",
+      "scenarios": [
+        "platform-chat-sdk",
+        "platform-chat-sdk-rocketchat",
+        "platform-chat-sdk-participants"
+      ]
     },
     "config-roundtrip": {
       "description": "A config write is readable back and masked when secret",

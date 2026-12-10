@@ -4091,9 +4091,9 @@ interface Trigger {
   checklistNudge?: ChecklistNudge;
   /** The lead task is a person's ask: point at the `workflow-suggestion` skill. */
   workflowSuggest?: boolean;
-  /** People in a multi-person Slack thread or a shared session (server: `buildTaskThreadParticipants`). */
+  /** People in a multi-person Slack thread, a group chat, or a shared session (server: `buildTaskThreadParticipants`). */
   threadParticipants?: {
-    source?: "slack" | "session";
+    source?: "slack" | "chat" | "session";
     total: number;
     more: number;
     people: Array<{
@@ -4312,8 +4312,14 @@ export async function buildThreadParticipantsPrompt(
   });
   if (thread.everyone) lines.push(`- Every user: can ${thread.everyone}.`);
   if (thread.more > 0) lines.push(`- <${thread.more} more...>`);
+  const conversationLabel =
+    thread.source === "session"
+      ? "This shared session"
+      : thread.source === "chat"
+        ? "This group chat"
+        : "This Slack thread";
   const result = await resolveTemplateAsync("task.thread.participants", {
-    conversation_label: thread.source === "session" ? "This shared session" : "This Slack thread",
+    conversation_label: conversationLabel,
     participant_count: String(thread.total),
     participant_lines: lines.join("\n"),
     common_access_line: thread.commonAccess ? `\nCommon access: ${thread.commonAccess}.` : "",

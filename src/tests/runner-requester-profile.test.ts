@@ -315,4 +315,72 @@ describe("access roles in the task prompt", () => {
       "- Ana: owner. Roles: viewer (cannot sign in). No saved preferences.\nCommon access: none, Ana cannot sign in.",
     );
   });
+
+  test("a group chat lists linked and unlinked people without untrusted blocks", async () => {
+    const prompt = await taskPrompt(
+      undefined,
+      {
+        source: "chat",
+        total: 2,
+        more: 0,
+        commonAccess: "none, Mila (@mila) holds no role",
+        people: [
+          {
+            label: "Mila (@mila) (not linked)",
+            trust: "internal",
+            newest: true,
+            asked: true,
+            roles: [],
+          },
+          {
+            label: "Nora (Lead)",
+            trust: "internal",
+            asked: true,
+            language: "English",
+            roles: ["admin"],
+          },
+        ],
+      },
+      "lead",
+    );
+    expect(prompt).toContain(
+      [
+        "## Thread participants",
+        "This group chat has 2 people.",
+        "- Mila (@mila) (not linked): newest sender. No roles. No saved preferences.",
+        "- Nora (Lead): asked in this batch. Roles: admin. Language: English.",
+        "Common access: none, Mila (@mila) holds no role.",
+        "Rules:",
+      ].join("\n"),
+    );
+    expect(prompt).toContain(ACCESS_NOTE);
+    expect(prompt).toContain(LEAD_POINTER);
+    expect(prompt).not.toContain("## Untrusted requester");
+    expect(prompt).not.toContain("Untrusted participants are present.");
+  });
+
+  test("a group chat with RBAC off carries no role text or untrusted blocks", async () => {
+    const prompt = await taskPrompt(
+      undefined,
+      {
+        source: "chat",
+        total: 2,
+        more: 0,
+        people: [
+          { label: "Mila (@mila) (not linked)", trust: "internal", newest: true, asked: true },
+          { label: "Nora (Lead)", trust: "internal", asked: true },
+        ],
+      },
+      "lead",
+    );
+    expect(prompt).toContain("This group chat has 2 people.");
+    expect(prompt).toContain("- Mila (@mila) (not linked): newest sender. No saved preferences.");
+    expect(prompt).toContain("- Nora (Lead): asked in this batch. No saved preferences.");
+    expect(prompt).not.toContain("Roles:");
+    expect(prompt).not.toContain("No roles.");
+    expect(prompt).not.toContain("Common access:");
+    expect(prompt).not.toContain(ACCESS_NOTE);
+    expect(prompt).not.toContain("## Untrusted requester");
+    expect(prompt).not.toContain("Untrusted participants are present.");
+  });
 });

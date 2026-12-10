@@ -121,6 +121,7 @@ export type TaskRow = {
   slackTriggerMessageTs: string | null;
   slackUserId: string | null;
   slackParticipants?: string | null;
+  chatParticipants?: string | null;
   slackReplySent: number;
   slackProgressMessageTs: string | null;
   slackTreeRootMessageTs: string | null;
@@ -706,6 +707,7 @@ export type NewTaskRow = {
   slackTriggerMessageTs: string | null;
   slackUserId: string | null;
   slackParticipants: string | null;
+  chatParticipants: string | null;
   vcsProvider: string | null;
   vcsRepo: string | null;
   vcsEventType: string | null;
@@ -3451,6 +3453,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         id, "key", "agentId", "creatorAgentId", task, status, source, routing_reason, routing_source,
         routing_note, "taskType", tags, priority, "dependsOn", "onDependencyFailed", "offeredTo", "offeredAt",
         "slackChannelId", "slackThreadTs", "slackTriggerMessageTs", "slackUserId", "slackParticipants",
+        "chatParticipants",
         "vcsProvider", "vcsRepo", "vcsEventType", "vcsNumber", "vcsCommentId", "vcsAuthor", "vcsUrl",
         "vcsInstallationId", "vcsNodeId",
         "agentmailInboxId", "agentmailMessageId", "agentmailThreadId",
@@ -3464,7 +3467,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.routing_reason}, ${r.routing_source}, ${r.routing_note}, ${r.taskType}, ${jsonText(r.tags)},
         ${r.priority}, ${jsonText(r.dependsOn)}, ${r.onDependencyFailed}, ${r.offeredTo}, ${r.offeredAt},
         ${r.slackChannelId}, ${r.slackThreadTs}, ${r.slackTriggerMessageTs}, ${r.slackUserId},
-        ${jsonText(r.slackParticipants)},
+        ${jsonText(r.slackParticipants)}, ${jsonText(r.chatParticipants)},
         ${r.vcsProvider}, ${r.vcsRepo}, ${r.vcsEventType}, ${r.vcsNumber}, ${r.vcsCommentId},
         ${r.vcsAuthor}, ${r.vcsUrl}, ${r.vcsInstallationId}, ${r.vcsNodeId},
         ${r.agentmailInboxId}, ${r.agentmailMessageId}, ${r.agentmailThreadId},

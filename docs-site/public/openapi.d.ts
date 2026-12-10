@@ -19195,7 +19195,7 @@ export interface paths {
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
-                                    source?: "slack" | "session";
+                                    source?: "slack" | "chat" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21299,7 +21299,7 @@ export interface paths {
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
-                                    source?: "slack" | "session";
+                                    source?: "slack" | "chat" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21377,7 +21377,7 @@ export interface paths {
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
-                                    source?: "slack" | "session";
+                                    source?: "slack" | "chat" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -34745,6 +34745,17 @@ export interface components {
                     userId?: string;
                     /** @enum {string} */
                     trust: "internal" | "external" | "unknown";
+                    starter?: boolean;
+                    newest?: boolean;
+                    asked?: boolean;
+                }[];
+                more: number;
+            };
+            chatParticipants?: {
+                people: {
+                    adapter: string;
+                    externalId: string;
+                    label: string;
                     starter?: boolean;
                     newest?: boolean;
                     asked?: boolean;

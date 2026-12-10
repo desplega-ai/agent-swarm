@@ -56,6 +56,19 @@ declare module "swarm-extension" {
           more: number;
         }
       | undefined;
+    chatParticipants?:
+      | {
+          people: {
+            adapter: string;
+            externalId: string;
+            label: string;
+            starter?: boolean | undefined;
+            newest?: boolean | undefined;
+            asked?: boolean | undefined;
+          }[];
+          more: number;
+        }
+      | undefined;
     overrideSlackContext?: boolean | undefined;
     vcsProvider?: "github" | "gitlab" | "azure-devops" | "bitbucket" | undefined;
     vcsRepo?: string | undefined;
@@ -237,6 +250,19 @@ declare module "swarm-extension" {
             slackUserId: string;
             trust: "unknown" | "external" | "internal";
             userId?: string | undefined;
+            starter?: boolean | undefined;
+            newest?: boolean | undefined;
+            asked?: boolean | undefined;
+          }[];
+          more: number;
+        }
+      | undefined;
+    chatParticipants?:
+      | {
+          people: {
+            adapter: string;
+            externalId: string;
+            label: string;
             starter?: boolean | undefined;
             newest?: boolean | undefined;
             asked?: boolean | undefined;

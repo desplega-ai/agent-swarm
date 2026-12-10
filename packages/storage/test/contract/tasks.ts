@@ -50,6 +50,7 @@ const TASK_FLAG_COLUMNS = new Set([
   "was_paused",
 ]);
 const TASK_JSON_COLUMNS = new Set([
+  "chatParticipants",
   "dependsOn",
   "fallbackHops",
   "followUpConfig",
@@ -86,6 +87,7 @@ function newTaskRow(id: string, task: string): NewTaskRow {
     slackTriggerMessageTs: none,
     slackUserId: none,
     slackParticipants: none,
+    chatParticipants: none,
     vcsProvider: none,
     vcsRepo: none,
     vcsEventType: none,

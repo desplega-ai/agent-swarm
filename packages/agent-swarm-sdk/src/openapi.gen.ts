@@ -690,6 +690,17 @@ export interface components {
                 }[];
                 more: number;
             };
+            chatParticipants?: {
+                people: {
+                    adapter: string;
+                    externalId: string;
+                    label: string;
+                    starter?: boolean;
+                    newest?: boolean;
+                    asked?: boolean;
+                }[];
+                more: number;
+            };
             /** @default false */
             slackReplySent: boolean;
             slackProgressMessageTs?: string;

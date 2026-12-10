@@ -163,13 +163,15 @@ example `Access roles: requester, auditor.` The block then renders for every
 known requester, also one with no title, notes or preferences.
 
 A task with more than one person gets a `## Thread participants` block. It
-lists the people of a Slack thread, or the owner and the shares of a shared
-dashboard session. Each line carries that person's roles. A `Common access:`
-line says what every listed person may do: the roles they all hold, the person
-with the lowest access, or none when an untrusted person is present. It is
-`unknown` when people exist past the list, for example a session open to every
-user. A person who cannot sign in (suspended or invited) keeps their roles,
-is marked `(cannot sign in)`, and makes the common access none.
+lists the people of a Slack thread, a group chat channel (Telegram, Discord,
+Rocket.Chat, or Teams), or the owner and the shares of a shared dashboard
+session. Each line carries that person's roles. A chat sender with no linked
+swarm user appears as `(not linked)` with no roles. A `Common access:` line
+says what every listed person may do: the roles they all hold, the person with
+the lowest access, or none when an untrusted or unlinked person is present. It
+is `unknown` when people exist past the list, for example a session open to
+every user. A person who cannot sign in (suspended or invited) keeps their
+roles, is marked `(cannot sign in)`, and makes the common access none.
 
 The roles are information for the agent. They do not limit what the agent may
 do. The agent says so in its reply when a person asks for something above

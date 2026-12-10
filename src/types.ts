@@ -969,6 +969,28 @@ export const TaskSlackParticipantsSchema = z.object({
 });
 export type TaskSlackParticipants = z.infer<typeof TaskSlackParticipantsSchema>;
 
+export const TaskChatParticipantSchema = z.object({
+  adapter: z.string(),
+  externalId: z.string(),
+  /** Display name known at ingestion, bounded to one line of at most 60 characters. */
+  label: z.string(),
+  /** Sent the first task in this conversation. */
+  starter: z.boolean().optional(),
+  /** Sent the last message of the batch that triggered this task. */
+  newest: z.boolean().optional(),
+  /** Sent a message in the batch that triggered this task. */
+  asked: z.boolean().optional(),
+});
+export type TaskChatParticipant = z.infer<typeof TaskChatParticipantSchema>;
+
+export const TaskChatParticipantsSchema = z.object({
+  /** At most the cap, primary senders first. */
+  people: z.array(TaskChatParticipantSchema),
+  /** Humans past the cap, rendered as `<N more...>`. */
+  more: z.number().int().min(0),
+});
+export type TaskChatParticipants = z.infer<typeof TaskChatParticipantsSchema>;
+
 export const TaskDependencyFailurePolicySchema = z.enum(["cascade", "hold"]);
 export type TaskDependencyFailurePolicy = z.infer<typeof TaskDependencyFailurePolicySchema>;
 
@@ -1045,6 +1067,7 @@ export const AgentTaskSchema = z
     slackTriggerMessageTs: z.string().optional(),
     slackUserId: z.string().optional(),
     slackParticipants: TaskSlackParticipantsSchema.optional(),
+    chatParticipants: TaskChatParticipantsSchema.optional(),
     slackReplySent: z.boolean().default(false),
     slackProgressMessageTs: z.string().optional(),
     slackTreeRootMessageTs: z.string().optional(),
@@ -1221,6 +1244,8 @@ export const CreateTaskOptionsSchema = z.object({
   slackUserId: z.string().optional(),
   /** People in the Slack thread; inherited by children like `slackUserId`. */
   slackParticipants: TaskSlackParticipantsSchema.optional(),
+  /** People in a chat channel conversation; inherited by children without a list of their own. */
+  chatParticipants: TaskChatParticipantsSchema.optional(),
   /**
    * Opt out of the residual Slack/contextKey normalization (see the
    * "Residual-mismatch guard" comment near the INSERT in src/be/db.ts): a

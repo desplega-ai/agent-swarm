@@ -368,6 +368,50 @@
               "more"
             ]
           },
+          "chatParticipants": {
+            "type": "object",
+            "properties": {
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "adapter": {
+                      "type": "string"
+                    },
+                    "externalId": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "starter": {
+                      "type": "boolean"
+                    },
+                    "newest": {
+                      "type": "boolean"
+                    },
+                    "asked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "adapter",
+                    "externalId",
+                    "label"
+                  ]
+                }
+              },
+              "more": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "people",
+              "more"
+            ]
+          },
           "slackReplySent": {
             "type": "boolean",
             "default": false
@@ -46583,6 +46627,7 @@
                                     "type": "string",
                                     "enum": [
                                       "slack",
+                                      "chat",
                                       "session"
                                     ]
                                   },
@@ -50079,6 +50124,7 @@
                                   "type": "string",
                                   "enum": [
                                     "slack",
+                                    "chat",
                                     "session"
                                   ]
                                 },
@@ -50349,6 +50395,7 @@
                                   "type": "string",
                                   "enum": [
                                     "slack",
+                                    "chat",
                                     "session"
                                   ]
                                 },
