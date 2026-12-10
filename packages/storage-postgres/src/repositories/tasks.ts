@@ -792,7 +792,7 @@ export class PostgresTasksRepository extends BaseTasksRepository {
     // Same shape as SQLite: UNION makes rootId unique, so the LEFT JOIN cannot
     // duplicate a root. LIKE folds ASCII case only, as on SQLite (C ctype).
     // The constant predicates are literals, not parameters: a generic plan of
-    // a prepared statement can only use the partial indexes of migration 431
+    // a prepared statement can only use the partial indexes of migration 433
     // when the query text repeats their predicates (the host is checked above).
     const pull = raw(`'%${githubHost}/%/pull/%'`);
     const mergeRequest = raw("'%/-/merge_requests/%'");

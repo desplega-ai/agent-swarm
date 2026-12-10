@@ -1,6 +1,6 @@
 -- migrate:no-transaction
 -- Memory search filter indexes from the Postgres 18 query audit, built
--- CONCURRENTLY (see 431). The vector index is not here: memory_vec has no
+-- CONCURRENTLY (see 433). The vector index is not here: memory_vec has no
 -- fixed dimension, so the store builds one per EMBEDDING_DIMENSIONS at run time.
 -- The SQLite file of this ordinal is a no-op.
 

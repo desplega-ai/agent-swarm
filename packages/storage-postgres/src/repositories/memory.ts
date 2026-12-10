@@ -96,7 +96,7 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
     // Containment matches a string element of an array only, as SQLite's
     // json_each over a JSON array compared with text. The rule is inlined as
     // literals so the planner can prove the predicate of the partial index
-    // idx_agent_tasks_review_ids (migration 432) and probe only it.
+    // idx_agent_tasks_review_ids (migration 434) and probe only it.
     const literal = (value: string) => new SqlQuery([`'${value.replaceAll("'", "''")}'`], []);
     const review = [
       sql`rt."taskType" = ${literal(rule.taskType)}`,
