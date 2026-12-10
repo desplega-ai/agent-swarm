@@ -6,7 +6,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import type { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { closeDb, createAgent, createTaskExtended, initDb, upsertSwarmConfig } from "../be/db";
 import { handleMcp } from "../http/mcp";
-import { CORE_TOOLS } from "../tools/tool-config";
+import { PRELOADED_CORE_TOOLS } from "../tools/tool-config";
 import { listenOnFreePort } from "./test-net";
 
 const dbPath = "./test-task-tool-preload.sqlite";
@@ -88,7 +88,7 @@ test("wire response is default-on, per-task, additive, and fixed for one MCP ses
   const { tools } = await defaultOn.listTools();
   const core = tools
     .map((tool) => tool.name)
-    .filter((name) => CORE_TOOLS.has(name))
+    .filter((name) => PRELOADED_CORE_TOOLS.has(name))
     .sort();
   const withManifest = [...core, "create-workflow"].sort();
   expect(core).toContain("get-task-details");

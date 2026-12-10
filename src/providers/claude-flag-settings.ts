@@ -61,6 +61,9 @@ export function claudeFlagSettings(): ClaudeFlagSettings {
     claudeMdExcludes: [WORKSPACE_CLAUDE_MD_EXCLUDE, userClaudeMdExclude()],
     enabledPlugins: { [LEGACY_CONTEXT_MODE_CLAUDE_PLUGIN]: false },
     showThinkingSummaries: true,
+    // Keep every skill name but only the descriptions of the most-used skills
+    // in the listing (default 0.01 of the context window).
+    skillListingBudgetFraction: 0.0015,
   };
 }
 
