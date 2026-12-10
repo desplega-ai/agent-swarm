@@ -165,7 +165,7 @@ export const deferWakePrMerged: Scenario = {
         );
         expect(
           String((await readTask(ctx, waiter)).output).includes(
-            `Waiting on vcs.pr.merged on github (repo=${repo.toLowerCase()}, number=2)`,
+            `Waiting on ${repo.split("/").pop()!.toLowerCase()} PR #2 to merge — or `,
           ),
           "The deferral card does not name the event",
         );
