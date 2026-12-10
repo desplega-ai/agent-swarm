@@ -9,7 +9,13 @@ import {
   getLatestActiveTaskInThread,
   initDb,
 } from "../be/db";
-import { findOrCreateUserByEmail, findUserByExternalId, linkIdentity } from "../be/users";
+import { attachRole, ensureRbacSeedsSynced } from "../be/rbac-roles";
+import {
+  findOrCreateUserByEmail,
+  findUserByExternalId,
+  linkIdentity,
+  unlinkIdentity,
+} from "../be/users";
 
 process.env.SLACK_RENDER_V2 = "false";
 process.env.STEERING_ENABLED = "false";
@@ -395,6 +401,28 @@ describe("buildTaskThreadParticipants", () => {
     });
     expect(thread?.people[0]?.roles).toBeArray();
     expect(thread?.commonAccess).toBe("none, an untrusted person is present");
+
+    // A relink before the claim: the name and the roles come from the same person, the
+    // identity's current user, not from the user the task stored.
+    await ensureRbacSeedsSynced({ quiet: true });
+    const zed = await makeUser("U0ZED", "zed@desplega.test", { name: "Zed" });
+    await attachRole(zed, "viewer");
+    await attachRole(ana, "auditor");
+    await unlinkIdentity(ana, "slack", "U0ANA", ACTOR);
+    await unlinkIdentity(zed, "slack", "U0ZED", ACTOR);
+    await linkIdentity(zed, "slack", "U0ANA", ACTOR);
+    const relinked = await buildTaskThreadParticipants({
+      slackParticipants: {
+        people: [
+          { slackUserId: "U0EZE", userId: eze, trust: "internal", newest: true },
+          { slackUserId: "U0ANA", userId: ana, trust: "internal" },
+        ],
+        more: 0,
+      },
+    });
+    expect(relinked?.people[1]?.label).toStartWith("<@U0ANA|Zed>");
+    expect(relinked?.people[1]?.roles).toContain("viewer");
+    expect(relinked?.people[1]?.roles).not.toContain("auditor");
   });
 });
 

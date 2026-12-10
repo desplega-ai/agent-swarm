@@ -166,8 +166,12 @@ export function toSessionSharesState(rows: SessionShareRow[]): SessionSharesStat
 export const SESSION_PEOPLE_CAP = 10;
 
 export type SessionPeople = {
-  /** The sender of this task first, then the owner, then write shares, then read shares. */
-  people: { userId: string; access?: "owner" | SessionShareAccess; newest?: boolean }[];
+  /**
+   * The sender of this task first, then the owner, then write, then read.
+   * `none` is a sender with no access to the session now (a share revoked
+   * after they asked): listed for attribution, not part of the audience.
+   */
+  people: { userId: string; access: "owner" | SessionShareAccess | "none"; newest?: boolean }[];
   more: number;
   /** Access every user has, when the session is open past the named people. */
   everyone?: SessionShareAccess;
@@ -175,8 +179,9 @@ export type SessionPeople = {
 
 /**
  * The people of the session a task belongs to: its owner, the users it is
- * shared with, and the task's requester. Null when the session has no owner
- * or names one person only.
+ * shared with, and the task's requester. Each person carries the strongest
+ * access that applies to them, the same as `sessionAccessForRoot`. Null when
+ * the session has no owner, or names one person and is open to nobody else.
  */
 export async function listSessionPeople(task: {
   id: string;
@@ -185,24 +190,27 @@ export async function listSessionPeople(task: {
   const root = await getSessionRoot(task.id);
   if (!root?.requestedByUserId) return null;
   const shares = toSessionSharesState(await listActiveSessionShares(root.id));
-  const access = new Map<string, "owner" | SessionShareAccess>();
+  const everyone =
+    shares.everyone !== "none" ? shares.everyone : root.scheduleId ? "read" : undefined;
+  const access = new Map<string, "owner" | SessionShareAccess | "none">();
   for (const share of shares.users) {
-    if (access.get(share.userId) !== "write") access.set(share.userId, share.access);
+    const best = share.access === "write" || everyone === "write" ? "write" : "read";
+    if (access.get(share.userId) !== "write") access.set(share.userId, best);
   }
   access.set(root.requestedByUserId, "owner");
   const newest = task.requestedByUserId ?? undefined;
-  const rank = { owner: 0, write: 1, read: 2 } as const;
+  // The sender holds what every user holds, else nothing: a share can end before the claim.
+  if (newest && !access.has(newest)) access.set(newest, everyone ?? "none");
+  const rank = { owner: 0, write: 1, read: 2, none: 3 } as const;
   const ids = [...access.keys()]
     .filter((userId) => userId !== newest)
-    .sort((a, b) => rank[access.get(a) ?? "read"] - rank[access.get(b) ?? "read"]);
+    .sort((a, b) => rank[access.get(a) ?? "none"] - rank[access.get(b) ?? "none"]);
   if (newest) ids.unshift(newest);
-  if (ids.length < 2) return null;
-  const everyone =
-    shares.everyone !== "none" ? shares.everyone : root.scheduleId ? "read" : undefined;
+  if (ids.length < 2 && !everyone) return null;
   return {
     people: ids.slice(0, SESSION_PEOPLE_CAP).map((userId) => ({
       userId,
-      ...(access.has(userId) && { access: access.get(userId) }),
+      access: access.get(userId) ?? "none",
       ...(userId === newest && { newest: true }),
     })),
     more: Math.max(0, ids.length - SESSION_PEOPLE_CAP),

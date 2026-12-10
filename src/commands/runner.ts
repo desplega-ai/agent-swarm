@@ -4084,6 +4084,8 @@ interface Trigger {
     comms?: { tone?: string; language?: string; verbosity?: string };
     /** RBAC role names. Absent when RBAC is off; empty when the person holds none. */
     accessRoles?: string[];
+    /** The roles are assigned, but the person cannot sign in. */
+    accessInactive?: boolean;
   };
   /** One-shot setup nudge for the lead (server-picked open checklist item). */
   checklistNudge?: ChecklistNudge;
@@ -4104,8 +4106,10 @@ interface Trigger {
       verbosity?: string;
       /** RBAC role names. Absent when RBAC is off; empty for an untrusted person. */
       roles?: string[];
-      /** What the person may do in a shared session. */
-      access?: "owner" | "write" | "read";
+      /** The roles are assigned, but the person cannot sign in. */
+      inactive?: boolean;
+      /** What the person may do in a shared session. `none`: a sender with no access now. */
+      access?: "owner" | "write" | "read" | "none";
     }>;
     /** A shared session open to every user, past the listed people. */
     everyone?: "read" | "write";
@@ -4209,7 +4213,9 @@ function profileSections(
   const notes = profile?.notes?.trim();
   return {
     role: title ? ` (${title})` : "",
-    access: accessRoles ? `\nAccess roles: ${accessRoles.join(", ") || "none"}.` : "",
+    access: accessRoles
+      ? `\nAccess roles: ${accessRoles.join(", ") || "none"}${profile?.accessInactive ? " (cannot sign in)" : ""}.`
+      : "",
     comms:
       commsParts.length > 0 ? `\nTheir communication preferences: ${commsParts.join(", ")}.` : "",
     notes: notes ? `\nTheir stated notes for how you should respond and act:\n${notes}` : "",
@@ -4267,7 +4273,13 @@ export async function buildThreadParticipantsPrompt(
       person.newest ? "newest sender" : undefined,
       person.starter ? "started this work" : undefined,
       !person.newest && !person.starter && person.asked ? "asked in this batch" : undefined,
-      person.access === "owner" ? "owner" : person.access ? `can ${person.access}` : undefined,
+      person.access === "owner"
+        ? "owner"
+        : person.access === "none"
+          ? "no access to this session now"
+          : person.access
+            ? `can ${person.access}`
+            : undefined,
     ].filter(Boolean);
     const notes = [
       person.language ? `language: ${person.language}` : undefined,
@@ -4287,7 +4299,7 @@ export async function buildThreadParticipantsPrompt(
       !person.roles
         ? undefined
         : person.roles.length > 0
-          ? `roles: ${person.roles.join(", ")}.`
+          ? `roles: ${person.roles.join(", ")}${person.inactive ? " (cannot sign in)" : ""}.`
           : "no roles.",
       profile,
     ].filter((sentence): sentence is string => Boolean(sentence));

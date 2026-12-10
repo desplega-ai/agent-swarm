@@ -19191,6 +19191,7 @@ export interface paths {
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
                                     accessRoles?: string[];
+                                    accessInactive?: boolean;
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
@@ -19207,8 +19208,9 @@ export interface paths {
                                         language?: string;
                                         verbosity?: string;
                                         roles?: string[];
+                                        inactive?: boolean;
                                         /** @enum {string} */
-                                        access?: "owner" | "write" | "read";
+                                        access?: "owner" | "write" | "read" | "none";
                                     }[];
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
@@ -19227,6 +19229,7 @@ export interface paths {
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
                                         accessRoles?: string[];
+                                        accessInactive?: boolean;
                                     };
                                 };
                                 credentialAllowlist?: {
@@ -21292,6 +21295,7 @@ export interface paths {
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
                                     accessRoles?: string[];
+                                    accessInactive?: boolean;
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
@@ -21308,8 +21312,9 @@ export interface paths {
                                         language?: string;
                                         verbosity?: string;
                                         roles?: string[];
+                                        inactive?: boolean;
                                         /** @enum {string} */
-                                        access?: "owner" | "write" | "read";
+                                        access?: "owner" | "write" | "read" | "none";
                                     }[];
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
@@ -21328,6 +21333,7 @@ export interface paths {
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
                                         accessRoles?: string[];
+                                        accessInactive?: boolean;
                                     };
                                 };
                             } | {
@@ -21361,6 +21367,7 @@ export interface paths {
                                     notes?: string;
                                     comms?: components["schemas"]["UserCommsPrefs"];
                                     accessRoles?: string[];
+                                    accessInactive?: boolean;
                                 };
                                 checklistNudge?: {
                                     itemId: string;
@@ -21383,8 +21390,9 @@ export interface paths {
                                         language?: string;
                                         verbosity?: string;
                                         roles?: string[];
+                                        inactive?: boolean;
                                         /** @enum {string} */
-                                        access?: "owner" | "write" | "read";
+                                        access?: "owner" | "write" | "read" | "none";
                                     }[];
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
@@ -21403,6 +21411,7 @@ export interface paths {
                                         notes?: string;
                                         comms?: components["schemas"]["UserCommsPrefs"];
                                         accessRoles?: string[];
+                                        accessInactive?: boolean;
                                     };
                                 };
                                 /** @enum {boolean} */

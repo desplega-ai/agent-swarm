@@ -159,22 +159,45 @@ describe("access roles in the task prompt", () => {
     );
   });
 
-  test("RBAC off: no access line and no note", async () => {
-    const prompt = await taskPrompt(eze, {
-      total: 2,
-      more: 0,
-      people: [
-        { label: "<@U1|Eze> (member)", trust: "internal", newest: true },
-        { label: "<@U2|Taras> (admin)", trust: "internal" },
-      ],
-    });
-    expect(prompt).toContain(
-      "This Slack thread has 2 people.\n- <@U1|Eze> (member): newest sender.",
+  // The prompt on main for this input, byte for byte. With RBAC off the API sends no
+  // role field (e2e: rbac-task-access-roles), and the prompt must then not change at all.
+  test("RBAC off: the whole task prompt equals the one on main", async () => {
+    const prompt = await taskPrompt(
+      eze,
+      {
+        total: 3,
+        more: 1,
+        starterProfile: { name: "Taras", role: "admin", notes: "Taras private notes." },
+        people: [
+          { label: "<@U1|Eze> (member)", trust: "internal", newest: true, asked: true },
+          { label: "<@U2|Taras> (admin)", trust: "internal", starter: true },
+        ],
+      },
+      "lead",
     );
-    expect(prompt).toContain("- <@U2|Taras> (admin): no saved preferences.\nRules:");
-    expect(prompt).not.toContain("Access roles");
-    expect(prompt).not.toContain("Common access");
-    expect(prompt).not.toContain("Roles:");
+    expect(prompt).toBe(
+      [
+        "TASK",
+        "",
+        "## Requester Profile",
+        "This task was requested by Eze (member), who sent the newest message in this thread.",
+        "Their communication preferences: tone: friendly, language: Spanish.",
+        "Honor this requester profile in tone, depth, and format where it doesn't conflict with correctness or your operating rules.",
+        "If this task reveals new stable communication preferences, persist them for the internal person who stated them: the lead updates `comms` (tone, language, verbosity) via `manage-user`.",
+        "",
+        "## Thread starter profile",
+        "Taras (admin) started the swarm's work in this thread. Apply this profile only to the parts of your reply addressed to Taras.",
+        "Their stated notes for how you should respond and act:",
+        "Taras private notes.",
+        "",
+        "## Thread participants",
+        "This Slack thread has 3 people.",
+        "- <@U1|Eze> (member): newest sender. Profile: Requester Profile above.",
+        "- <@U2|Taras> (admin): started this work. Profile: Thread starter profile above.",
+        "- <1 more...>",
+        "Rules: a part of your reply addressed to one person follows that person's profile or note. A reply to several people uses the language of the newest ask and the tersest verbosity among the people who asked. Never apply one person's profile or notes to someone else. Persist a preference only for the internal person who stated it.",
+      ].join("\n"),
+    );
   });
 
   test("a Slack thread lists each person's roles and the common access", async () => {
@@ -267,6 +290,29 @@ describe("access roles in the task prompt", () => {
         "Common access: unknown, not every person is listed here.",
         "Rules:",
       ].join("\n"),
+    );
+  });
+
+  test("a sender with no session access and a person who cannot sign in are marked", async () => {
+    const prompt = await taskPrompt(
+      { name: "Eze", accessRoles: ["requester"], accessInactive: true },
+      {
+        source: "session",
+        total: 2,
+        more: 0,
+        commonAccess: "none, Ana cannot sign in",
+        people: [
+          { label: "Eze", trust: "internal", newest: true, access: "none", roles: ["requester"] },
+          { label: "Ana", trust: "internal", access: "owner", roles: ["viewer"], inactive: true },
+        ],
+      },
+    );
+    expect(prompt).toContain("\nAccess roles: requester (cannot sign in).\n");
+    expect(prompt).toContain(
+      "- Eze: newest sender, no access to this session now. Roles: requester. Profile: Requester Profile above.",
+    );
+    expect(prompt).toContain(
+      "- Ana: owner. Roles: viewer (cannot sign in). No saved preferences.\nCommon access: none, Ana cannot sign in.",
     );
   });
 });

@@ -1,8 +1,14 @@
 import { z } from "zod";
-import { type AccessPerson, commonAccess, commonAccessText } from "../be/access-summary";
+import {
+  type AccessPerson,
+  commonAccess,
+  commonAccessText,
+  describeAccess,
+  identityUser,
+  oneLine,
+} from "../be/access-summary";
 import { getUserById } from "../be/db";
 import { renderIdentity, resolveIdentity } from "../be/identity";
-import { getUserAccess, type UserAccess } from "../be/rbac-roles";
 import { listSessionPeople } from "../be/session-shares";
 import { isRbacEnabled } from "../rbac";
 import {
@@ -31,12 +37,9 @@ export const TaskRequestedBySchema = UserSchema.pick({
   comms: UserCommsPrefsSchema.optional(),
   // RBAC role names of the person. Absent when RBAC is off; empty when they hold none.
   accessRoles: z.array(z.string()).optional(),
+  // The roles are assigned, but the person cannot sign in (suspended, invited or merged).
+  accessInactive: z.boolean().optional(),
 });
-
-/** A user's access, or undefined when RBAC is off: the prompt then says nothing about roles. */
-async function accessOf(userId: string): Promise<UserAccess | undefined> {
-  return isRbacEnabled() ? getUserAccess(userId) : undefined;
-}
 
 function getRequesterNotes(notes: string | undefined): string | undefined {
   return typeof notes === "string" && notes.trim().length > 0 ? notes : undefined;
@@ -63,7 +66,8 @@ export async function buildTaskRequestedBy(task: {
     if (newest && isUntrusted(newest.trust)) {
       return { id: user.id, name: user.name, email: user.email };
     }
-    const access = await accessOf(user.id);
+    // RBAC off: the prompt says nothing about roles.
+    const described = isRbacEnabled() ? await describeAccess(user) : undefined;
     return {
       id: user.id,
       name: user.name,
@@ -72,7 +76,8 @@ export async function buildTaskRequestedBy(task: {
       role: user.role,
       notes: getRequesterNotes(user.notes),
       comms: getUserCommsPrefs(user),
-      ...(access && { accessRoles: access.roles }),
+      ...(described?.access && { accessRoles: described.access.roles }),
+      ...(described?.inactive && { accessInactive: true }),
     };
   }
   if (task.slackUserId) {
@@ -108,8 +113,13 @@ export const TaskThreadParticipantsSchema = z.object({
       verbosity: z.string().optional(),
       /** RBAC role names. Absent when RBAC is off; empty for an untrusted person. */
       roles: z.array(z.string()).optional(),
-      /** What the person may do in a shared session. */
-      access: z.enum(["owner", "write", "read"]).optional(),
+      /** The roles are assigned, but the person cannot sign in. */
+      inactive: z.boolean().optional(),
+      /**
+       * What the person may do in a shared session. `none`: the sender of this
+       * task has no access to the session now, and is not part of the audience.
+       */
+      access: z.enum(["owner", "write", "read", "none"]).optional(),
     }),
   ),
   /** A shared session open to every user, past the listed people. */
@@ -147,25 +157,30 @@ async function buildSessionParticipants(task: {
     requestedByUserId: task.requestedByUserId,
   });
   if (!session) return undefined;
-  const accessPeople: AccessPerson[] = [];
+  // The audience: the people who can read the session now.
+  const audience: AccessPerson[] = [];
   const people: TaskThreadParticipants["people"] = [];
   for (const person of session.people) {
     const user = await getUserById(person.userId);
     if (!user) continue;
-    const access = await getUserAccess(user.id);
+    const { access, inactive } = await describeAccess(user);
     const comms = getUserCommsPrefs(user);
-    accessPeople.push({ name: user.name, access });
+    // People set their name and title: keep each to one bounded line.
+    const name = oneLine(user.name);
+    const title = user.title ? oneLine(user.title) : "";
+    if (person.access !== "none") audience.push({ name, access, inactive });
     people.push({
-      label: user.title ? `${user.name} (${user.title})` : user.name,
+      label: title ? `${name} (${title})` : name,
       trust: "internal",
       ...(person.newest && { newest: true }),
       ...(!person.newest && cut(comms?.language) && { language: cut(comms?.language) }),
       ...(!person.newest && cut(comms?.verbosity) && { verbosity: cut(comms?.verbosity) }),
-      roles: access.roles,
-      ...(person.access && { access: person.access }),
+      roles: access?.roles ?? [],
+      ...(inactive && { inactive: true }),
+      access: person.access,
     });
   }
-  if (people.length < 2) return undefined;
+  if (people.length < 2 && !session.everyone) return undefined;
   const open = session.more > 0 || !!session.everyone;
   return {
     source: "session",
@@ -173,7 +188,7 @@ async function buildSessionParticipants(task: {
     more: session.more,
     people,
     ...(session.everyone && { everyone: session.everyone }),
-    commonAccess: commonAccessText(commonAccess(accessPeople, { open })),
+    commonAccess: commonAccessText(commonAccess(audience, { open })),
   };
 }
 
@@ -204,11 +219,15 @@ async function buildSlackParticipants(task: {
           ? `<@${person.slackUserId}|${identity.name}>`
           : `<@${person.slackUserId}>`;
       const comms = user && !untrusted ? getUserCommsPrefs(user) : undefined;
-      const access = rbac && user && !untrusted ? await getUserAccess(user.id) : undefined;
+      // Roles follow the person the name comes from: the identity's current link, which
+      // differs from the stored user after a relink.
+      const named = rbac ? await identityUser(identity, user) : undefined;
+      const { access, inactive } = await describeAccess(named, untrusted);
       // By index: the lookups above finish in any order.
       accessPeople[index] = {
-        name: identity.status === "resolved" ? identity.name : (user?.name ?? "a person"),
+        name: identity.status === "resolved" ? identity.name : "a person",
         untrusted,
+        inactive,
         access,
       };
       if (person.starter && !person.newest && !untrusted && user) {
@@ -219,7 +238,8 @@ async function buildSlackParticipants(task: {
           role: user.role,
           notes: getRequesterNotes(user.notes),
           comms,
-          ...(access && { accessRoles: access.roles }),
+          ...(access && named?.id === user.id && { accessRoles: access.roles }),
+          ...(inactive && named?.id === user.id && { accessInactive: true }),
         };
       }
       const primary = person.starter || person.newest;
@@ -232,6 +252,7 @@ async function buildSlackParticipants(task: {
         ...(!primary && cut(comms?.language) && { language: cut(comms?.language) }),
         ...(!primary && cut(comms?.verbosity) && { verbosity: cut(comms?.verbosity) }),
         ...(rbac && { roles: access?.roles ?? [] }),
+        ...(inactive && { inactive: true }),
       };
     }),
   );

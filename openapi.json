@@ -46567,6 +46567,9 @@
                                     "items": {
                                       "type": "string"
                                     }
+                                  },
+                                  "accessInactive": {
+                                    "type": "boolean"
                                   }
                                 },
                                 "required": [
@@ -46626,12 +46629,16 @@
                                             "type": "string"
                                           }
                                         },
+                                        "inactive": {
+                                          "type": "boolean"
+                                        },
                                         "access": {
                                           "type": "string",
                                           "enum": [
                                             "owner",
                                             "write",
-                                            "read"
+                                            "read",
+                                            "none"
                                           ]
                                         }
                                       },
@@ -46684,6 +46691,9 @@
                                         "items": {
                                           "type": "string"
                                         }
+                                      },
+                                      "accessInactive": {
+                                        "type": "boolean"
                                       }
                                     },
                                     "required": [
@@ -50053,6 +50063,9 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "accessInactive": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -50112,12 +50125,16 @@
                                           "type": "string"
                                         }
                                       },
+                                      "inactive": {
+                                        "type": "boolean"
+                                      },
                                       "access": {
                                         "type": "string",
                                         "enum": [
                                           "owner",
                                           "write",
-                                          "read"
+                                          "read",
+                                          "none"
                                         ]
                                       }
                                     },
@@ -50170,6 +50187,9 @@
                                       "items": {
                                         "type": "string"
                                       }
+                                    },
+                                    "accessInactive": {
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -50291,6 +50311,9 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "accessInactive": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -50372,12 +50395,16 @@
                                           "type": "string"
                                         }
                                       },
+                                      "inactive": {
+                                        "type": "boolean"
+                                      },
                                       "access": {
                                         "type": "string",
                                         "enum": [
                                           "owner",
                                           "write",
-                                          "read"
+                                          "read",
+                                          "none"
                                         ]
                                       }
                                     },
@@ -50430,6 +50457,9 @@
                                       "items": {
                                         "type": "string"
                                       }
+                                    },
+                                    "accessInactive": {
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [

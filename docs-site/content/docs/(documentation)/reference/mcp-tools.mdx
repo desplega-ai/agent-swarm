@@ -1643,7 +1643,7 @@ Read-only view of user roles (RBAC). Lead-only. `catalog` lists every role with 
 | `verb` | string | No | Permission verb for `explain` |
 | `taskId` | string | No | Task ID for `task`. Defaults to the task the lead is working on |
 
-`task` lists the people of a task: the people of its Slack thread, else the people of its shared session, else its requester. Each person carries their roles and a level per permission area. `common` gives what every listed person may do. The task prompt shows the same roles in the Requester Profile and the participants block.
+`task` lists the people of a task: the people of its Slack thread, else the people of its shared session, else its requester. Each person carries their roles and a level per permission area, with `missing` for the view permissions that the level does not carry. `common` gives what every listed person may do, over the people who can read the conversation now. The task prompt shows the same roles in the Requester Profile and the participants block.
 
 ## Repository Tools
 
