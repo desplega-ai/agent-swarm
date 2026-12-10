@@ -11,15 +11,21 @@ import {
   closeDb,
   completeTask,
   createApprovalRequest,
+  createScheduledTask,
   createTaskExtended,
   failTask,
   getApprovalRequestById,
   getInProgressTasksByContextKey,
+  getKv,
   getTaskById,
   initDb,
 } from "../be/db";
 import { storeOAuthTokens, upsertOAuthApp } from "../be/db-queries/oauth";
-import { createTrackerSync, getTrackerSyncByExternalId } from "../be/db-queries/tracker";
+import {
+  createTrackerSync,
+  getTrackerSyncByExternalId,
+  updateTrackerSync,
+} from "../be/db-queries/tracker";
 import { setUserRoles } from "../be/rbac-roles";
 import { findOrCreateUserByEmail, linkIdentity } from "../be/users";
 import { answerApprovalFromChat } from "../http/approval-chat-answer";
@@ -46,12 +52,14 @@ import {
   taskSessionMap,
 } from "../linear/sync";
 import { getTemplateDefinition } from "../prompts/registry";
+import { createStandaloneScheduleTask } from "../scheduler/schedule-task";
 import { linearContextKey } from "../tasks/context-key";
 import { kvWriteAuthError } from "../tools/kv/kv-write-auth";
 import { workflowEventBus } from "../workflows/event-bus";
 import { waitUntil } from "./workflow-wait";
 
 const TEST_DB_PATH = "./test-linear-workbench.sqlite";
+const SESSION_MEMBERS = "integration:linear:session-members";
 const LINEAR_GRAPHQL = "https://api.linear.app/graphql";
 const realFetch = globalThis.fetch;
 
@@ -754,6 +762,105 @@ describe("elicitation (item 2)", () => {
     );
   });
 
+  test("a created session's first task asks after a restart, and the closed session leaves no record", async () => {
+    const issueId = `issue-restart-created-${crypto.randomUUID()}`;
+    const sessionId = `session-restart-created-${crypto.randomUUID()}`;
+    await handleAgentSessionEvent({
+      type: "AgentSessionEvent",
+      action: "created",
+      agentSession: {
+        id: sessionId,
+        issue: {
+          id: issueId,
+          identifier: `RSC-${crypto.randomUUID().slice(0, 8)}`,
+          title: "Restart",
+          url: "https://linear.app/acme/issue/RSC",
+          state: { type: "unstarted" },
+          labels: [],
+        },
+      },
+    });
+    const sync = (await getTrackerSyncByExternalId("linear", "task", issueId))!;
+    const taskId = sync.swarmId;
+    expect(taskSessionMap.get(taskId)).toBe(sessionId);
+    // Past the loop guard, which skips a finish within 5s of the inbound sync.
+    await updateTrackerSync(sync.id, { lastSyncedAt: new Date(Date.now() - 60_000).toISOString() });
+    // A restart drops every in-memory map; only the database knows the task's session.
+    teardownLinearOutboundSync();
+    taskSessionMap.delete(taskId);
+    await Bun.sleep(5);
+    initLinearOutboundSync();
+    await ask(taskId, "Ship it?");
+    // Before the fix the first task's session lived only in memory and the question never went out.
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "the first task's question",
+    );
+    await completeTask(taskId, "Asked whether to ship; waiting.");
+    const approver = await linkedLinearUser("restart-created");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const followUpId = await sessionMovedFrom(sessionId, taskId);
+    await completeTask(followUpId, "Shipped.");
+    await waitUntil(
+      () => ofType(sessionId, "response").length === 1,
+      () => "the closing response",
+    );
+    await waitUntil(
+      async () =>
+        !(await getKv(SESSION_MEMBERS, taskId)) && !(await getKv(SESSION_MEMBERS, followUpId)),
+      () => "the closed session's member records",
+    );
+  });
+
+  test("a deferred continuation's wake-up asks after a restart, next to the session's other task", async () => {
+    const { task, issueId, sessionId } = await trackedSessionTask("restart-wake");
+    await ask(task.id, "Ship it?");
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 1,
+      () => "first elicitation",
+    );
+    await completeTask(task.id, "Asked whether to ship; waiting.");
+    const approver = await linkedLinearUser("restart-wake");
+    await reply(sessionId, issueId, "Approve", approver.linearUserId);
+    const childId = await sessionMovedFrom(sessionId, task.id);
+    await completeTask(childId, "Checking the deploy later", {
+      addTags: ["deferred"],
+      deferredAt: new Date().toISOString(),
+    });
+    const wake = await createStandaloneScheduleTask(
+      await createScheduledTask({
+        name: `linear-restart-wake-${childId}`,
+        scheduleType: "one_time",
+        taskTemplate: "Check the deploy",
+        taskType: "deferred",
+        parentTaskId: childId,
+        nextRunAt: new Date().toISOString(),
+      }),
+    );
+    await waitUntil(
+      () => taskSessionMap.get(wake.id) === sessionId && !taskSessionMap.has(childId),
+      () => "the session never moved to the wake-up",
+    );
+    await Bun.sleep(20);
+    // The wake-up replaced the deferred task in storage; the session's first task stays in it.
+    expect(await getKv(SESSION_MEMBERS, childId)).toBeNull();
+    const stored = (await getKv(SESSION_MEMBERS, task.id))?.value as { taskIds: string[] };
+    expect([...stored.taskIds].sort()).toEqual([task.id, wake.id].sort());
+    // A restart drops every in-memory map; only the database knows the wake-up's session.
+    teardownLinearOutboundSync();
+    taskSessionMap.delete(task.id);
+    taskSessionMap.delete(wake.id);
+    shownElicitations.delete(sessionId);
+    await Bun.sleep(5);
+    initLinearOutboundSync();
+    await ask(wake.id, "Deploy too?");
+    // Before the fix the transfer changed only memory and the wake-up's question never went out.
+    await waitUntil(
+      () => ofType(sessionId, "elicitation").length === 2,
+      () => "the wake-up's question",
+    );
+  });
+
   test("the closing update links the PR of a result held for an answer, on any outcome", async () => {
     for (const outcome of ["completed", "failed"] as const) {
       const { task, issueId, sessionId } = await trackedSessionTask(`held-link-${outcome}`);
@@ -911,6 +1018,11 @@ describe("follow-up on a completed session (item 5)", () => {
     expect(followUp?.parentTaskId).toBe(first.id);
     expect(followUp?.task).toContain("Also handle the empty state.");
     expect(taskSessionMap.get(followUp!.id)).toBe(sessionId);
+    // Stored too, so the follow-up's question still reaches the session after a restart.
+    expect((await getKv(SESSION_MEMBERS, followUp!.id))?.value).toEqual({
+      sessionId,
+      taskIds: [followUp!.id],
+    });
   });
 
   async function finishedIssue(name: string) {

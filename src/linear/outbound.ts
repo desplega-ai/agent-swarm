@@ -25,6 +25,7 @@ import {
   pendingSessionRequests,
   postAgentSessionAction,
   postNextElicitation,
+  replaceSessionMember,
   sessionForTask,
   sessionTasks,
   taskSessionMap,
@@ -125,8 +126,7 @@ async function handleTaskCreated(data: unknown): Promise<void> {
     const wake = await getTaskById(taskId);
     const sessionId = wake?.parentTaskId && (await sessionForTask(wake.parentTaskId));
     if (wake?.taskType === "deferred" && wake.parentTaskId && sessionId) {
-      taskSessionMap.set(taskId, sessionId);
-      taskSessionMap.delete(wake.parentTaskId);
+      await replaceSessionMember(wake.parentTaskId, taskId, sessionId);
     }
     return;
   }

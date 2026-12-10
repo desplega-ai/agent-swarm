@@ -21,6 +21,7 @@ import {
   getTrackerSyncByExternalId,
   updateTrackerSync,
 } from "../be/db-queries/tracker";
+import { getStorage } from "../be/storage";
 import { isUnmappedIdentityDismissed } from "../be/unmapped-identities";
 import { findOrCreateUserByEmail, findUserByExternalId, linkIdentity } from "../be/users";
 import { answerApprovalFromChat } from "../http/approval-chat-answer";
@@ -351,19 +352,43 @@ export function sessionTasks(sessionId: string): string[] {
 // tasks still close it together after a restart empties taskSessionMap.
 const SESSION_MEMBERS_NAMESPACE = "integration:linear:session-members";
 
-/** A continuation joins its session. Every member's record lists the whole session. */
+/** Every member's record lists the whole session; a task that left it loses its record. */
+async function storeSessionMembers(sessionId: string, left: string[] = []): Promise<void> {
+  const taskIds = sessionTasks(sessionId);
+  const expiresAt = Date.now() + ELICITATION_TTL_MS;
+  // One transaction: a crash never leaves a member listing the task that left, or the reverse.
+  await getStorage().transaction(async () => {
+    await upsertKvMany(
+      taskIds.map((key) => ({
+        namespace: SESSION_MEMBERS_NAMESPACE,
+        key,
+        value: { sessionId, taskIds },
+        valueType: "json" as const,
+        expiresAt,
+      })),
+    );
+    await deleteKvMany(SESSION_MEMBERS_NAMESPACE, left);
+  });
+}
+
+/** A task joins its session: the one it was created for, or as a continuation. */
 export async function joinSession(taskId: string, sessionId: string): Promise<void> {
   taskSessionMap.set(taskId, sessionId);
-  const taskIds = sessionTasks(sessionId);
-  await upsertKvMany(
-    taskIds.map((key) => ({
-      namespace: SESSION_MEMBERS_NAMESPACE,
-      key,
-      value: { sessionId, taskIds },
-      valueType: "json" as const,
-      expiresAt: Date.now() + ELICITATION_TTL_MS,
-    })),
-  );
+  await storeSessionMembers(sessionId);
+}
+
+/**
+ * A deferral's wake-up takes the deferred task's place in its session, next to any other
+ * task still in it. Call after `sessionForTask(deferredId)` so those are known after a restart.
+ */
+export async function replaceSessionMember(
+  deferredId: string,
+  wakeId: string,
+  sessionId: string,
+): Promise<void> {
+  taskSessionMap.delete(deferredId);
+  taskSessionMap.set(wakeId, sessionId);
+  await storeSessionMembers(sessionId, [deferredId]);
 }
 
 /** The task's session; after a restart, read from storage with every other task in it. */
@@ -1011,7 +1036,10 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
 
   // Track the AgentSession so outbound sync can post activities to it
   if (sessionId) {
-    taskSessionMap.set(task.id, sessionId);
+    // Stored too, so a question the task asks after a restart still reaches its session.
+    await joinSession(task.id, sessionId).catch((err) => {
+      console.error(`[Linear Sync] Failed to store task ${task.id}'s AgentSession:`, err);
+    });
 
     // Acknowledge the AgentSession (pending → active)
     const ackMsg = existing
@@ -1436,7 +1464,10 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
 
   // Track session and acknowledge
   if (sessionId) {
-    taskSessionMap.set(task.id, sessionId);
+    // Stored too, so a question the task asks after a restart still reaches its session.
+    await joinSession(task.id, sessionId).catch((err) => {
+      console.error(`[Linear Sync] Failed to store task ${task.id}'s AgentSession:`, err);
+    });
     acknowledgeAgentSession(
       sessionId,
       `Follow-up task created (${task.id}). Processing your message...`,
