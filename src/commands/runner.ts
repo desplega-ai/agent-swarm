@@ -4164,9 +4164,9 @@ interface Trigger {
   checklistNudge?: ChecklistNudge;
   /** The lead task is a person's ask: point at the `workflow-suggestion` skill. */
   workflowSuggest?: boolean;
-  /** People in a multi-person Slack thread or a shared session (server: `buildTaskThreadParticipants`). */
+  /** People in a multi-person Slack thread, a group chat, or a shared session (server: `buildTaskThreadParticipants`). */
   threadParticipants?: {
-    source?: "slack" | "session";
+    source?: "slack" | "chat" | "session";
     total: number;
     more: number;
     people: Array<{
@@ -4177,6 +4177,8 @@ interface Trigger {
       asked?: boolean;
       language?: string;
       verbosity?: string;
+      /** The newest sender is not the task's requester: the Requester Profile is another person's. */
+      noProfile?: boolean;
       /** RBAC role names. Absent when RBAC is off; empty for an untrusted person. */
       roles?: string[];
       /** The roles are assigned, but the person cannot sign in. */
@@ -4184,6 +4186,8 @@ interface Trigger {
       /** What the person may do in a shared session. `none`: a sender with no access now. */
       access?: "owner" | "write" | "read" | "none";
     }>;
+    /** An untrusted person wrote in this conversation and is past the listed people. */
+    untrustedMore?: boolean;
     /** A shared session open to every user, past the listed people. */
     everyone?: "read" | "write";
     /** The text after `Common access: `. Absent when RBAC is off. */
@@ -4359,7 +4363,7 @@ export async function buildThreadParticipantsPrompt(
       person.verbosity ? `verbosity: ${person.verbosity}` : undefined,
     ].filter(Boolean);
     const profile =
-      !untrusted && person.newest && rendered.requesterProfile
+      !untrusted && person.newest && !person.noProfile && rendered.requesterProfile
         ? "Profile: Requester Profile above."
         : !untrusted && person.starter && rendered.starterProfile
           ? "Profile: Thread starter profile above."
@@ -4385,14 +4389,22 @@ export async function buildThreadParticipantsPrompt(
   });
   if (thread.everyone) lines.push(`- Every user: can ${thread.everyone}.`);
   if (thread.more > 0) lines.push(`- <${thread.more} more...>`);
+  const conversationLabel =
+    thread.source === "session"
+      ? "This shared session"
+      : thread.source === "chat"
+        ? "The list of senders in this group chat"
+        : "This Slack thread";
   const result = await resolveTemplateAsync("task.thread.participants", {
-    conversation_label: thread.source === "session" ? "This shared session" : "This Slack thread",
+    conversation_label: conversationLabel,
     participant_count: String(thread.total),
     participant_lines: lines.join("\n"),
     common_access_line: thread.commonAccess ? `\nCommon access: ${thread.commonAccess}.` : "",
   });
   if (result.skipped) return "";
-  if (!thread.people.some((person) => person.trust !== "internal")) return result.text.trim();
+  const anyUntrusted =
+    thread.untrustedMore || thread.people.some((person) => person.trust !== "internal");
+  if (!anyUntrusted) return result.text.trim();
   const untrusted = await resolveTemplateAsync("task.thread.untrusted_participants", {});
   return untrusted.skipped ? result.text.trim() : `${result.text.trim()}\n${untrusted.text.trim()}`;
 }

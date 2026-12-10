@@ -368,6 +368,56 @@
               "more"
             ]
           },
+          "chatParticipants": {
+            "type": "object",
+            "properties": {
+              "direct": {
+                "type": "boolean"
+              },
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "adapter": {
+                      "type": "string"
+                    },
+                    "externalId": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "userId": {
+                      "type": "string"
+                    },
+                    "starter": {
+                      "type": "boolean"
+                    },
+                    "newest": {
+                      "type": "boolean"
+                    },
+                    "asked": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "adapter",
+                    "externalId",
+                    "label"
+                  ]
+                }
+              },
+              "more": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "people",
+              "more"
+            ]
+          },
           "slackReplySent": {
             "type": "boolean",
             "default": false
@@ -46639,6 +46689,7 @@
                                     "type": "string",
                                     "enum": [
                                       "slack",
+                                      "chat",
                                       "session"
                                     ]
                                   },
@@ -46679,6 +46730,9 @@
                                         "verbosity": {
                                           "type": "string"
                                         },
+                                        "noProfile": {
+                                          "type": "boolean"
+                                        },
                                         "roles": {
                                           "type": "array",
                                           "items": {
@@ -46703,6 +46757,9 @@
                                         "trust"
                                       ]
                                     }
+                                  },
+                                  "untrustedMore": {
+                                    "type": "boolean"
                                   },
                                   "everyone": {
                                     "type": "string",
@@ -50135,6 +50192,7 @@
                                   "type": "string",
                                   "enum": [
                                     "slack",
+                                    "chat",
                                     "session"
                                   ]
                                 },
@@ -50175,6 +50233,9 @@
                                       "verbosity": {
                                         "type": "string"
                                       },
+                                      "noProfile": {
+                                        "type": "boolean"
+                                      },
                                       "roles": {
                                         "type": "array",
                                         "items": {
@@ -50199,6 +50260,9 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "untrustedMore": {
+                                  "type": "boolean"
                                 },
                                 "everyone": {
                                   "type": "string",
@@ -50405,6 +50469,7 @@
                                   "type": "string",
                                   "enum": [
                                     "slack",
+                                    "chat",
                                     "session"
                                   ]
                                 },
@@ -50445,6 +50510,9 @@
                                       "verbosity": {
                                         "type": "string"
                                       },
+                                      "noProfile": {
+                                        "type": "boolean"
+                                      },
                                       "roles": {
                                         "type": "array",
                                         "items": {
@@ -50469,6 +50537,9 @@
                                       "trust"
                                     ]
                                   }
+                                },
+                                "untrustedMore": {
+                                  "type": "boolean"
                                 },
                                 "everyone": {
                                   "type": "string",

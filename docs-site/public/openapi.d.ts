@@ -19204,7 +19204,7 @@ export interface paths {
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
-                                    source?: "slack" | "session";
+                                    source?: "slack" | "chat" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -19216,11 +19216,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        noProfile?: boolean;
                                         roles?: string[];
                                         inactive?: boolean;
                                         /** @enum {string} */
                                         access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    untrustedMore?: boolean;
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
                                     commonAccess?: string;
@@ -21308,7 +21310,7 @@ export interface paths {
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
-                                    source?: "slack" | "session";
+                                    source?: "slack" | "chat" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21320,11 +21322,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        noProfile?: boolean;
                                         roles?: string[];
                                         inactive?: boolean;
                                         /** @enum {string} */
                                         access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    untrustedMore?: boolean;
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
                                     commonAccess?: string;
@@ -21386,7 +21390,7 @@ export interface paths {
                                 };
                                 threadParticipants?: {
                                     /** @enum {string} */
-                                    source?: "slack" | "session";
+                                    source?: "slack" | "chat" | "session";
                                     total: number;
                                     more: number;
                                     people: {
@@ -21398,11 +21402,13 @@ export interface paths {
                                         asked?: boolean;
                                         language?: string;
                                         verbosity?: string;
+                                        noProfile?: boolean;
                                         roles?: string[];
                                         inactive?: boolean;
                                         /** @enum {string} */
                                         access?: "owner" | "write" | "read" | "none";
                                     }[];
+                                    untrustedMore?: boolean;
                                     /** @enum {string} */
                                     everyone?: "read" | "write";
                                     commonAccess?: string;
@@ -34842,6 +34848,19 @@ export interface components {
                     userId?: string;
                     /** @enum {string} */
                     trust: "internal" | "external" | "unknown";
+                    starter?: boolean;
+                    newest?: boolean;
+                    asked?: boolean;
+                }[];
+                more: number;
+            };
+            chatParticipants?: {
+                direct?: boolean;
+                people: {
+                    adapter: string;
+                    externalId: string;
+                    label: string;
+                    userId?: string;
                     starter?: boolean;
                     newest?: boolean;
                     asked?: boolean;

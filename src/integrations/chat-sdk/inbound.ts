@@ -38,6 +38,7 @@ import { errorMessage } from "./logger";
 import { botMentionForms, stripBotMention } from "./mentions";
 import { chatMessageText } from "./message-text";
 import { emitChatMessageSent, postChatMessage } from "./outbound";
+import { buildChatParticipants, formatChatBatchBody } from "./participants";
 import {
   acknowledgeRocketChat,
   chatAdapterReacts,
@@ -525,7 +526,23 @@ export async function flushChatThread(
     return;
   }
 
-  const body = stripRoutingTokens(rawText);
+  const requestedByUserId =
+    otherSenders > 0 ? undefined : await resolveChatRequester(adapter, requester);
+  // Built before the text: the text labels each sender with the label stored in the list.
+  const chatParticipants = buildChatParticipants({
+    adapter,
+    items,
+    parent: mostRecentTask?.chatParticipants,
+    botUserId: thread?.adapter.botUserId,
+    direct: isDirectMessage,
+    ...(requestedByUserId && {
+      requester: { externalId: requester.userId, userId: requestedByUserId },
+    }),
+  });
+  const body =
+    otherSenders > 0
+      ? formatChatBatchBody(items, stripRoutingTokens, chatParticipants?.people)
+      : stripRoutingTokens(rawText);
   const files = items.flatMap((item) => toChatFiles(adapter, item.messageId, item.attachments));
   await using inbound = await fetchChatFiles(files);
   const tooLarge = inbound.failed.filter((failure) => failure.tooLarge);
@@ -571,8 +588,6 @@ export async function flushChatThread(
   ]
     .filter(Boolean)
     .join("\n\n");
-  const requestedByUserId =
-    otherSenders > 0 ? undefined : await resolveChatRequester(adapter, requester);
 
   const latestActive = await getLatestActiveTaskByContextKey(contextKey, "chat");
   const dependsOn = !immediate && latestActive ? [latestActive.id] : undefined;
@@ -590,6 +605,7 @@ export async function flushChatThread(
       contextKey,
       dependsOn,
       requestedByUserId,
+      chatParticipants,
       parentTaskId: mostRecentTask?.id,
       // The parent's requester asked an earlier message: an unknown sender stays unattributed.
       inheritParentRequester: false,

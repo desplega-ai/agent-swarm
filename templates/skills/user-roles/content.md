@@ -37,7 +37,9 @@ People, Roles, Secrets, and Debug are admin-only dashboard pages. Custom roles c
 
 When RBAC is enabled, the task prompt lists the access roles of the people of the task.
 - `Access roles:` in the Requester Profile lists the roles of the person who asked.
-- In a Slack thread or a shared session, each person's line lists `Roles:`. `Common access:` says what every listed person may do.
+- In a Slack thread, a group chat channel, or a shared session, each person's line lists `Roles:`. `Common access:` says what every listed person may do.
+- A chat channel sender with no linked swarm user appears as `(not linked)` with no roles. Common access is then none.
+- A group chat lists the people who wrote, with the label that the task text uses for their messages. Other members read the replies too, so its common access is unknown or none.
 - An untrusted person has no roles. Common access is then none.
 - `(cannot sign in)` marks a suspended, invited or merged person. Their roles stay assigned and they have no usable access. Common access is then none.
 - `no access to this session now` marks a sender whose share ended. They do not count toward the common access.

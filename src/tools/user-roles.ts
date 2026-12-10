@@ -6,10 +6,11 @@ import {
   commonAccess,
   commonAccessText,
   describeAccess,
+  identityRowUser,
   isActiveUser,
+  isExternalAudience,
   lowestAreas,
   oneLine,
-  slackRowUser,
 } from "@/be/access-summary";
 import { getAgentById, getTaskById, getUserById } from "@/be/db";
 import { resolveIdentity } from "@/be/identity";
@@ -58,8 +59,8 @@ type TaskPerson = {
 
 /**
  * The people of a task, from the same sources as the task prompt: its Slack
- * thread, else its shared session, else its requester. `open` means people
- * exist past the list.
+ * thread, else its chat channel, else its shared session, else its requester.
+ * `open` means people exist past the list.
  */
 async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; open: boolean }> {
   const slack = task.slackParticipants;
@@ -73,8 +74,8 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
           person.newest && !untrusted && stored && stored.id === task.requestedByUserId
             ? stored
             : undefined;
-        // The same person as the prompt row: see `slackRowUser`.
-        const row = await slackRowUser({ identity, stored, requester });
+        // The same person as the prompt row: see `identityRowUser`.
+        const row = await identityRowUser({ identity, stored, requester });
         return {
           ...(row.user && { user: row.user }),
           name: row.name ?? `Slack user ${person.slackUserId}`,
@@ -85,6 +86,47 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
       }),
     );
     return { people, open: slack.more > 0 };
+  }
+  const chat = task.chatParticipants;
+  if (chat && chat.people.length > 0) {
+    const total = chat.people.length + chat.more;
+    const session =
+      total < 2
+        ? await listSessionPeople({ id: task.id, requestedByUserId: task.requestedByUserId })
+        : null;
+    if (!session) {
+      const people = await Promise.all(
+        chat.people.map(async (person): Promise<TaskPerson> => {
+          const identity = await resolveIdentity(person.adapter, person.externalId);
+          // The same person as the prompt row: the requester of record, else the
+          // identity's current user. See `identityRowUser`.
+          const requester =
+            person.userId && person.userId === task.requestedByUserId
+              ? await getUserById(person.userId)
+              : undefined;
+          const { user } = await identityRowUser({ identity, stored: undefined, requester });
+          return {
+            ...(user && { user }),
+            name: person.label || person.externalId,
+            // The same override as the prompt: an external person holds no access.
+            untrusted: isExternalAudience(user),
+            requester: person.newest === true,
+            ...(person.starter && { starter: true }),
+          };
+        }),
+      );
+      // Senders past the storage cap wrote text too, and only their count is known. Their
+      // trust cannot be read, so they count as untrusted, as in the prompt.
+      if (chat.more > 0) {
+        people.push({
+          name: `${chat.more} more sender(s), not stored`,
+          untrusted: true,
+          requester: false,
+        });
+      }
+      // A group has members past the people who wrote. Only a one-to-one chat is closed.
+      return { people, open: !chat.direct };
+    }
   }
   const session = await listSessionPeople({
     id: task.id,
@@ -189,13 +231,26 @@ export const registerUserRolesTool = (server: McpServer) => {
           ),
           { open },
         );
-        const none = lowestAreas([]);
+        // A new list per use: the output scrubber prints a repeated object as "[Circular]".
+        const none = () => lowestAreas([]);
         // A person who cannot sign in has roles and no usable access.
         const areasOf = ({ access, inactive }: (typeof described)[number]) =>
-          access && !inactive ? accessAreas(access) : none;
+          access && !inactive ? accessAreas(access) : none();
         return toolOk(`Resolved access for ${people.length} person(s) of task ${task.id}.`, {
           data: {
             taskId: task.id,
+            // First: a long people list is cut to the output budget, and this must stay whole.
+            common: {
+              kind: common.kind,
+              summary: commonAccessText(common),
+              // Unknown: people past the list can hold any level.
+              areas:
+                common.kind === "unknown"
+                  ? null
+                  : common.kind === "none"
+                    ? none()
+                    : lowestAreas(audience.map(areasOf)),
+            },
             people: described.map((entry) => ({
               ...(entry.person.user && { id: entry.person.user.id }),
               name: oneLine(entry.person.name),
@@ -208,17 +263,6 @@ export const registerUserRolesTool = (server: McpServer) => {
               grantsAll: entry.access?.grantsAll ?? false,
               areas: areasOf(entry),
             })),
-            common: {
-              kind: common.kind,
-              summary: commonAccessText(common),
-              // Unknown: people past the list can hold any level.
-              areas:
-                common.kind === "unknown"
-                  ? null
-                  : common.kind === "none"
-                    ? none
-                    : lowestAreas(audience.map(areasOf)),
-            },
           },
         });
       }

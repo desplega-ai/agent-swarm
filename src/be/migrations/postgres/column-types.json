@@ -161,6 +161,10 @@
         "format": "iso-ms-z",
         "evidence": "db.ts:3302 UPDATE acceptedAt = now (db.ts:3300 toISOString); only writer"
       },
+      "chatParticipants": {
+        "class": "jsonb",
+        "evidence": "migration 431 TEXT/jsonb; src/be/db.ts INSERT JSON.stringify(options.chatParticipants) or null"
+      },
       "claimEpoch": {
         "class": "bigint",
         "evidence": "migration 413 INTEGER/bigint NOT NULL DEFAULT 0; incremented in startTask, claimUnassignedTask, and reopenFailedTask"

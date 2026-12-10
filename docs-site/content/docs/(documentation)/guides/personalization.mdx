@@ -163,13 +163,22 @@ example `Access roles: requester, auditor.` The block then renders for every
 known requester, also one with no title, notes or preferences.
 
 A task with more than one person gets a `## Thread participants` block. It
-lists the people of a Slack thread, or the owner and the shares of a shared
-dashboard session. Each line carries that person's roles. A `Common access:`
-line says what every listed person may do: the roles they all hold, the person
-with the lowest access, or none when an untrusted person is present. It is
-`unknown` when people exist past the list, for example a session open to every
-user. A person who cannot sign in (suspended or invited) keeps their roles,
-is marked `(cannot sign in)`, and makes the common access none.
+lists the people of a Slack thread, a group chat channel (Telegram, Discord,
+Rocket.Chat, or Teams), or the owner and the shares of a shared dashboard
+session. Each line carries that person's roles. A chat sender with no linked
+swarm user appears as `(not linked)` with no roles. For a group chat the list
+holds the people who wrote, and each line starts with the label that the task
+text uses for that person's messages. Other members of the group read the
+replies too, so the common access of a group chat is `unknown`, or none when a
+sender is not linked. A linked person whom the operator marked as external
+(`users.metadata.audience`) is untrusted, as in Slack: no roles, and the
+untrusted rules apply. The group chat block adds no person's notes. A
+`Common access:` line
+says what every listed person may do: the roles they all hold, the person with
+the lowest access, or none when an untrusted or unlinked person is present. It
+is `unknown` when people exist past the list, for example a session open to
+every user. A person who cannot sign in (suspended or invited) keeps their
+roles, is marked `(cannot sign in)`, and makes the common access none.
 
 The roles are information for the agent. They do not limit what the agent may
 do. The agent says so in its reply when a person asks for something above

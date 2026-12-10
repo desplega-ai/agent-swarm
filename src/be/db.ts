@@ -2038,6 +2038,9 @@ export async function createTaskExtended(
       if (parent.slackParticipants && !options.slackParticipants && !explicitForeignChannel) {
         options.slackParticipants = parent.slackParticipants;
       }
+      if (parent.chatParticipants && !options.chatParticipants) {
+        options.chatParticipants = parent.chatParticipants;
+      }
 
       // AgentMail context
       if (parent.agentmailInboxId && !options.agentmailInboxId) {
@@ -2457,6 +2460,9 @@ export async function createTaskExtended(
         slackUserId: options?.slackUserId ?? null,
         slackParticipants: options?.slackParticipants
           ? JSON.stringify(options.slackParticipants)
+          : null,
+        chatParticipants: options?.chatParticipants
+          ? JSON.stringify(options.chatParticipants)
           : null,
         vcsProvider: options?.vcsProvider ?? null,
         vcsRepo: options?.vcsRepo ?? null,

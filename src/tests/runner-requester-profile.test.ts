@@ -315,4 +315,112 @@ describe("access roles in the task prompt", () => {
       "- Ana: owner. Roles: viewer (cannot sign in). No saved preferences.\nCommon access: none, Ana cannot sign in.",
     );
   });
+
+  test("a group chat lists linked and unlinked people without untrusted blocks", async () => {
+    const prompt = await taskPrompt(
+      undefined,
+      {
+        source: "chat",
+        total: 2,
+        more: 0,
+        commonAccess: "none, Mila (@mila) holds no role",
+        people: [
+          {
+            label: "Mila (@mila) (not linked)",
+            trust: "internal",
+            newest: true,
+            asked: true,
+            roles: [],
+          },
+          {
+            label: "Nora (Lead)",
+            trust: "internal",
+            asked: true,
+            language: "English",
+            roles: ["admin"],
+          },
+        ],
+      },
+      "lead",
+    );
+    expect(prompt).toContain(
+      [
+        "## Thread participants",
+        "The list of senders in this group chat has 2 people.",
+        "- Mila (@mila) (not linked): newest sender. No roles. No saved preferences.",
+        "- Nora (Lead): asked in this batch. Roles: admin. Language: English.",
+        "Common access: none, Mila (@mila) holds no role.",
+        "Rules:",
+      ].join("\n"),
+    );
+    expect(prompt).toContain(ACCESS_NOTE);
+    expect(prompt).toContain(LEAD_POINTER);
+    expect(prompt).not.toContain("## Untrusted requester");
+    expect(prompt).not.toContain("Untrusted participants are present.");
+  });
+
+  test("a group chat with RBAC off carries no role text or untrusted blocks", async () => {
+    const prompt = await taskPrompt(
+      undefined,
+      {
+        source: "chat",
+        total: 2,
+        more: 0,
+        people: [
+          { label: "Mila (@mila) (not linked)", trust: "internal", newest: true, asked: true },
+          { label: "Nora (Lead)", trust: "internal", asked: true },
+        ],
+      },
+      "lead",
+    );
+    expect(prompt).toContain("The list of senders in this group chat has 2 people.");
+    expect(prompt).toContain("- Mila (@mila) (not linked): newest sender. No saved preferences.");
+    expect(prompt).toContain("- Nora (Lead): asked in this batch. No saved preferences.");
+    expect(prompt).not.toContain("Roles:");
+    expect(prompt).not.toContain("No roles.");
+    expect(prompt).not.toContain("Common access:");
+    expect(prompt).not.toContain(ACCESS_NOTE);
+    expect(prompt).not.toContain("## Untrusted requester");
+    expect(prompt).not.toContain("Untrusted participants are present.");
+  });
+
+  test("a newest sender who is not the requester gets no pointer to the Requester Profile", async () => {
+    const prompt = await taskPrompt(
+      { name: "Ana", accessRoles: ["admin"] },
+      {
+        source: "chat",
+        total: 2,
+        more: 0,
+        commonAccess: "unknown, not every person is listed here",
+        people: [
+          {
+            label: "Zed (@zed) (Zed, CTO)",
+            trust: "internal",
+            newest: true,
+            noProfile: true,
+            roles: ["viewer"],
+          },
+          { label: "Ana (@ana) (Ana)", trust: "internal", starter: true, roles: ["admin"] },
+        ],
+      },
+    );
+    expect(prompt).toContain("## Requester Profile\nThis task was requested by Ana");
+    expect(prompt).toContain(
+      "- Zed (@zed) (Zed, CTO): newest sender. Roles: viewer. No saved preferences.",
+    );
+  });
+
+  test("an untrusted sender past the listed people still brings the untrusted rule", async () => {
+    const thread = {
+      source: "chat" as const,
+      total: 11,
+      more: 1,
+      people: [{ label: "Ana (@ana) (Ana)", trust: "internal" as const, newest: true }],
+    };
+    const withHidden = await taskPrompt({ name: "Ana" }, { ...thread, untrustedMore: true });
+    const without = await taskPrompt({ name: "Ana" }, thread);
+    expect(withHidden).toContain("- <1 more...>");
+    expect(withHidden).toContain("Untrusted participants are present.");
+    expect(without).not.toContain("Untrusted participants are present.");
+  });
 });
