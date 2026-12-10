@@ -60,6 +60,7 @@ curl -s "$MCP_BASE_URL/api/extensions/type-defs" \
 | `post.chat.message` | after a Chat SDK message is received (before buffering) or sent; `direction` is `inbound` or `outbound` | none |
 | `post.approval.resolved` | after a person answers an approval request, workflow or standalone (not on timeout or cancel) | none |
 | `post.task.budgetRefused` | after a task is refused by a daily spend budget | none |
+| `post.schedule.fired` | after a schedule fires (timer, startup catch-up, or run-now) and its target is dispatched; `{ schedule, trigger, outcome, fireId, taskId?, workflowRunIds?, error? }`; no template, params or script args; dedupe on `fireId` | none |
 | `post.workflow.run.finished` | after a workflow run turns terminal (`completed`, `failed`, `cancelled`, `skipped`), once per live-to-terminal change, so a retried run can fire again; `{ runId, workflowId, status }` | none |
 | `post.email.received`, `post.kapso.message` | after an inbound AgentMail or Kapso message is received | none |
 | `post.vcs.event` | after a GitHub, GitLab, or Azure DevOps webhook event; `{ provider, kind, action, repo, number?, ... }` | none |

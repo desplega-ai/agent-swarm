@@ -62,6 +62,7 @@ const NEW_EVENTS = [
   "post.workflow.run.finished",
   "post.jira.issue",
   "post.memory.changed",
+  "post.schedule.fired",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -1164,6 +1165,34 @@ describe("extension post bridge: new events", () => {
           ];
         },
       },
+      {
+        name: "a schedule fire, skipping the extension that owns the schedule",
+        event: "post.schedule.fired",
+        drive: async () => {
+          const owner = await registerCapture("owner");
+          const fire = {
+            schedule: {
+              id: "sched-1",
+              name: "nightly",
+              key: "shared/nightly/",
+              scheduleType: "recurring",
+              targetType: "script",
+              cronExpression: "0 2 * * *",
+              timezone: "UTC",
+              scriptName: "nightly-report",
+              createdByAgentId: owner.record.agentId!,
+              tags: [],
+            },
+            trigger: "timer",
+            scheduledFor: "2026-12-10T02:00:00.000Z",
+            firedAt: "2026-12-10T02:00:01.000Z",
+            fireId: "sched-1:2026-12-10T02:00:00.000Z",
+            outcome: "dispatched",
+          };
+          workflowEventBus.emit("schedule.fired", fire);
+          return fire;
+        },
+      },
     );
 
     for (const { name, event = "post.vcs.event", drive, data, expected } of cases) {
@@ -1199,6 +1228,9 @@ describe("extension post bridge: new events", () => {
         workflowId: "w",
         status: "running",
       });
+      // A schedule fire without its schedule or fire id is dropped.
+      workflowEventBus.emit("schedule.fired", { fireId: "s:t", outcome: "dispatched" });
+      workflowEventBus.emit("schedule.fired", { schedule: { id: "s" }, outcome: "dispatched" });
       // Jira: the follow-up task template, an emit without a delivery id or issue key, and an
       // edited comment (which publishes nothing) never reach extensions.
       expect(isExtensionBridgedEvent("jira.issue.followup")).toBe(false);
