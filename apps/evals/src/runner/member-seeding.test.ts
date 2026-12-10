@@ -31,6 +31,49 @@ describe("applyMemberProfiles", () => {
   });
 });
 
+describe("applyMemberProfiles: liveLead", () => {
+  const LIVE = {
+    fields: { claudeMd: "notes", soulMd: "soul", identityMd: "id" },
+    sha256: "S",
+    leadId: "L",
+    lastUpdatedAt: null,
+  };
+  const LEAD: SeedMember[] = [
+    { index: 1, role: "lead", agentId: "lead", sandboxId: "sb", profile: { liveLead: true } },
+  ];
+
+  test("writes the live files without the flag, then confirms the stored hash", async () => {
+    const calls: unknown[] = [];
+    const logs: string[] = [];
+    await applyMemberProfiles(
+      LEAD,
+      async (_id, p) => void calls.push(p),
+      (m) => logs.push(m),
+      {
+        fetch: async () => LIVE,
+        readSha: async () => "S",
+        settleMs: 0,
+      },
+    );
+    expect(calls).toEqual([LIVE.fields]);
+    expect(logs[0]).toContain("sha256=S");
+  });
+
+  test("rewrites once when a boot push replaced the files, and fails when it never sticks", async () => {
+    const shas = ["template", "S"];
+    let writes = 0;
+    const live = { fetch: async () => LIVE, readSha: async () => shas.shift() ?? "x", settleMs: 0 };
+    await applyMemberProfiles(LEAD, async () => void writes++, undefined, live);
+    expect(writes).toBe(2);
+    await expect(
+      applyMemberProfiles(LEAD, async () => {}, undefined, { ...live, readSha: async () => "x" }),
+    ).rejects.toThrow("did not stick after 2 writes");
+    await expect(applyMemberProfiles(LEAD, async () => {})).rejects.toThrow(
+      "needs a live lead source",
+    );
+  });
+});
+
 describe("runWorkerExec", () => {
   test("runs each entry in its own worker's sandbox, in order, recording outputs", async () => {
     const ran: string[] = [];

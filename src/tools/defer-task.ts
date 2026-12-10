@@ -18,6 +18,7 @@ import {
   EXTERNAL_EVENT_NAMES,
   EXTERNAL_EVENTS_DOC,
   type ExternalEventAdapter,
+  formatEventWaitLabel,
   getExternalEventAdapter,
   matchKeyOf,
   toConfirmResult,
@@ -462,7 +463,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
                 requesterTz,
                 isFallbackTz,
                 admitted && eventWait
-                  ? describeEventWait(admitted.adapter.source, eventWait.event, admitted.match)
+                  ? formatEventWaitLabel(admitted.adapter.source, eventWait.event, admitted.match)
                   : wakeOn
                     ? renderWaitingOn(watchedAgentNames, watchedTaskIds.length, watchedTitles)
                     : undefined,
@@ -471,6 +472,22 @@ export const registerDeferTaskTool = (server: McpServer) => {
             addTags: ["deferred"],
             deferredAt: new Date().toISOString(),
             deferredUntil: nextRunAt,
+            deferredWait:
+              admitted && eventWait
+                ? {
+                    kind: "event",
+                    source: admitted.adapter.source,
+                    event: eventWait.event,
+                    ...(typeof admitted.match.repo === "string"
+                      ? { repo: admitted.match.repo }
+                      : {}),
+                    ...(typeof admitted.match.number === "number"
+                      ? { number: admitted.match.number }
+                      : {}),
+                  }
+                : wakeOn
+                  ? { kind: "tasks" }
+                  : undefined,
             statusKind: "deferred",
           });
           if (!completed) {

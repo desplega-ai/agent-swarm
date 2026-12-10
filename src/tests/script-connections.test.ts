@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, unlinkSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -29,7 +29,6 @@ const createdConfigIds: string[] = [];
 const originalFetch = globalThis.fetch;
 const savedEnv = { ...process.env };
 const resources = { memoryMb: 2048, cpuTimeSec: 20, maxStdoutBytes: 1_048_576 };
-const MIGRATION_REBUILD_DB_PATH = "./test-script-connections-graphql-migration.sqlite";
 
 type RegisteredTool = {
   handler: (args: unknown, extra: unknown) => Promise<unknown>;
@@ -43,16 +42,6 @@ function scriptConnectionsTool() {
   const tool = registered["script-connections"];
   if (!tool) throw new Error("script-connections tool not registered");
   return tool;
-}
-
-function removeDbFiles(path: string) {
-  for (const suffix of ["", "-wal", "-shm"]) {
-    try {
-      unlinkSync(path + suffix);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-    }
-  }
 }
 
 function migrationsDir() {
@@ -283,7 +272,6 @@ afterEach(async () => {
   for (const id of createdConfigIds.splice(0)) {
     await deleteSwarmConfig(id);
   }
-  removeDbFiles(MIGRATION_REBUILD_DB_PATH);
 });
 
 describe("script connections", () => {
@@ -453,8 +441,11 @@ describe("script connections", () => {
   });
 
   test("migration 112 rebuild preserves existing script connection rows", () => {
-    removeDbFiles(MIGRATION_REBUILD_DB_PATH);
-    const database = new Database(MIGRATION_REBUILD_DB_PATH, { create: true });
+    // In-memory scratch DB on purpose, same as the migration 117 test below: the
+    // runner commits each migration in its own transaction, so a file-backed DB
+    // costs one fsync per migration and blew the 10s default timeout on a
+    // contended CI runner. Nothing asserted here needs on-disk durability.
+    const database = new Database(":memory:");
     try {
       database.run("CREATE TABLE users (id TEXT PRIMARY KEY)");
       database.run("CREATE TABLE mcp_servers (id TEXT PRIMARY KEY)");
@@ -690,8 +681,10 @@ describe("script connections", () => {
       markMigrationApplied(database, "411_script_runs_workflow_run.sql");
       // 424 alters script_runs and workflow_runs, which this fixture does not create.
       markMigrationApplied(database, "424_runs_schedule_id.sql");
-      // 429 alters pages, which this fixture does not create (see 269).
-      markMigrationApplied(database, "429_page_kit.sql");
+      // 430 backfills agent_tasks from scheduled_tasks, which this fixture does not create.
+      markMigrationApplied(database, "430_task_deferred_wait.sql");
+      // 431 alters pages, which this fixture does not create (see 269).
+      markMigrationApplied(database, "431_page_kit.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

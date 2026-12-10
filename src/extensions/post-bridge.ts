@@ -1,15 +1,21 @@
 import { getTaskById } from "../be/db";
+import { isTerminalWorkflowRunStatus } from "../be/db/workflow-runs";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { workflowEventBus } from "../workflows/event-bus";
 import type {
   ApprovalResolvedEvent,
   ChatMessageEvent,
+  JiraIssueEvent,
   KapsoMessageEvent,
+  MemoryChangedEvent,
+  ScheduleFiredEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
+  TaskReopenedEvent,
   VcsEvent,
   VcsEventKind,
   VcsProvider,
+  WorkflowRunFinishedEvent,
 } from "./contract";
 import { dispatchPost, extensionIdForAgent } from "./dispatcher";
 
@@ -119,6 +125,46 @@ const onTaskProgress = observed("task.progress", async (data) => {
   );
 });
 
+const onTaskSkipped = observed("task.skipped", async (data) => {
+  const task = await taskFrom(data);
+  if (!task) return;
+  const reason = (data as { failureReason?: unknown }).failureReason;
+  await dispatchPost(
+    "post.task.skipped",
+    { task, reason: typeof reason === "string" ? reason : (task.failureReason ?? "") },
+    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+  );
+});
+
+const onTaskUnassigned = observed("task.unassigned", async (data) => {
+  const task = await taskFrom(data);
+  if (task)
+    await dispatchPost(
+      "post.task.unassigned",
+      { task },
+      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    );
+});
+
+const onWorkflowRunFinished = observed("workflow.run.finished", async (data) => {
+  const source = (data ?? {}) as Record<string, unknown>;
+  const runId = text(source.runId);
+  const workflowId = text(source.workflowId);
+  const status = source.status as WorkflowRunFinishedEvent["status"];
+  // emitRunFinished already drops live statuses; this keeps a stray running/waiting emit out too.
+  if (!runId || !workflowId || !isTerminalWorkflowRunStatus(status)) return;
+  await dispatchPost("post.workflow.run.finished", { runId, workflowId, status });
+});
+
+// The scheduler builds the payload; the extension that owns the schedule does not hear its own fire.
+const onScheduleFired = observed("schedule.fired", async (data) => {
+  const event = data as ScheduleFiredEvent;
+  if (!event?.schedule?.id || !event.fireId) return;
+  await dispatchPost("post.schedule.fired", event, {
+    skipExtensionId: extensionIdForAgent(event.schedule.createdByAgentId),
+  });
+});
+
 const onSlackMessage = observed("slack.message", async (data) => {
   const source = data as {
     channel?: unknown;
@@ -169,6 +215,25 @@ function count(value: unknown): number | undefined {
 function compact<T extends object>(fields: T): T {
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as T;
 }
+
+const onTaskReopened = observed("task.reopened", async (data) => {
+  const task = await taskFrom(data);
+  if (!task) return;
+  const source = data as Record<string, unknown>;
+  const previousStatus = text(source.previousStatus);
+  if (!previousStatus) return;
+  await dispatchPost(
+    "post.task.reopened",
+    compact<TaskReopenedEvent>({
+      task,
+      previousStatus: previousStatus as TaskReopenedEvent["previousStatus"],
+      previousAgentId: text(source.previousAgentId),
+      previousFailureReason: text(source.previousFailureReason),
+      reason: text(source.reason),
+    }),
+    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+  );
+});
 
 const onApprovalResolved = observed("approval.resolved", async (data) => {
   const source = (data ?? {}) as Record<string, unknown>;
@@ -300,6 +365,55 @@ function chatMessageBridge(eventName: string, direction: ChatMessageEvent["direc
 const onChatMessageReceived = chatMessageBridge("chat.message.received", "inbound");
 const onChatMessageSent = chatMessageBridge("chat.message.sent", "outbound");
 
+const JIRA_ACTIONS: ReadonlySet<unknown> = new Set<JiraIssueEvent["action"]>([
+  "assigned",
+  "commented",
+  "transitioned",
+]);
+
+// Payload fields from jiraWorkflowEvents (src/jira/workflow-events.ts). Jira is an issue tracker,
+// not a code host: its string issue key and status change have no place in post.vcs.event.
+const onJiraIssue = observed("jira.issue", async (data) => {
+  const source = (data ?? {}) as Record<string, unknown>;
+  const issueKey = text(source.issue_key);
+  const deliveryId = text(source.delivery_id);
+  if (!issueKey || !deliveryId || !JIRA_ACTIONS.has(source.action)) return;
+  const labels = source.labels;
+  await dispatchPost(
+    "post.jira.issue",
+    compact<JiraIssueEvent>({
+      action: source.action as JiraIssueEvent["action"],
+      issueKey,
+      issueId: text(source.issue_id),
+      project: text(source.project),
+      title: text(source.title),
+      labels: Array.isArray(labels)
+        ? labels.filter((label): label is string => typeof label === "string")
+        : [],
+      status: text(source.status),
+      previousStatus: text(source.previous_status),
+      // An assignment names the new assignee from the changelog; the issue fields may lag it.
+      assignee: text(source.assigned_to) ?? text(source.assignee),
+      assigneeAccountId: text(source.assigned_to_account_id) ?? text(source.assignee_account_id),
+      previousAssignee: text(source.previous_assignee),
+      comment: text(source.comment),
+      commentId: text(source.comment_id),
+      author: text(source.user_login),
+      authorAccountId: text(source.user_account_id),
+      deliveryId,
+    }),
+  );
+});
+
+// The memory store builds the payload; an extension's own ctx.swarm writes do not loop back to it.
+const onMemoryChanged = observed("memory.changed", async (data) => {
+  const event = data as MemoryChangedEvent;
+  if (!event?.memory?.id || !event.changeId) return;
+  await dispatchPost("post.memory.changed", event, {
+    skipExtensionId: extensionIdForAgent(event.actorAgentId),
+  });
+});
+
 // The code-host events are named `<provider>.<kind>.<action>` and the last
 // segment is open-ended (`github.pull_request.<action>`, `gitlab.pipeline.<status>`),
 // so one prefix subscription per provider covers them all.
@@ -382,6 +496,11 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["task.cancelled", onTaskCancelled],
   ["task.superseded", onTaskSuperseded],
   ["task.progress", onTaskProgress],
+  ["task.skipped", onTaskSkipped],
+  ["task.reopened", onTaskReopened],
+  ["task.unassigned", onTaskUnassigned],
+  ["workflow.run.finished", onWorkflowRunFinished],
+  ["schedule.fired", onScheduleFired],
   ["slack.message", onSlackMessage],
   ["approval.resolved", onApprovalResolved],
   ["task.budget_refused", onTaskBudgetRefused],
@@ -389,6 +508,14 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["kapso.message.received", onKapsoMessage],
   ["chat.message.received", onChatMessageReceived],
   ["chat.message.sent", onChatMessageSent],
+  // Only the three names jiraWorkflowEvents emits; jira.issue.followup is a task template.
+  ["jira.issue.assigned", onJiraIssue],
+  ["jira.issue.commented", onJiraIssue],
+  ["jira.issue.transitioned", onJiraIssue],
+  ["memory.stored", onMemoryChanged],
+  ["memory.edited", onMemoryChanged],
+  ["memory.moved", onMemoryChanged],
+  ["memory.deleted", onMemoryChanged],
 ];
 const BRIDGED_EVENT_NAMES: ReadonlySet<string> = new Set(BRIDGED_EVENTS.map(([name]) => name));
 

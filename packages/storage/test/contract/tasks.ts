@@ -712,6 +712,21 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
     });
 
+    test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {
+      await seedTask(storage, { id: "deferring", status: "completed" });
+      const wait = {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.merged",
+        repo: "upstream/widget",
+        number: 7,
+      };
+      const row = await repo.setTaskDeferral("deferring", T1, T1, JSON.stringify(wait));
+      expect(JSON.parse(row!.deferredWait!)).toEqual(wait);
+      expect((await repo.findTaskById("deferring"))?.deferredWait).toBe(row!.deferredWait);
+      expect((await repo.setTaskDeferral("deferring", T1, null, null))?.deferredWait).toBeNull();
+    });
+
     test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {
       const inserted = await repo.insertTask({
         ...newTaskRow("hold-row", "depends with hold"),

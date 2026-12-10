@@ -536,6 +536,11 @@ export interface FallbackHop {
   skipped?: { profile: string; reason: string }[];
 }
 
+/** Mirrors `DeferredWaitSchema` in `src/types.ts`. */
+export type DeferredWait =
+  | { kind: "event"; source: string; event: string; repo?: string; number?: number }
+  | { kind: "tasks" };
+
 export interface AgentTask {
   id: string;
   key: string;
@@ -551,6 +556,11 @@ export interface AgentTask {
   deferredAt?: string;
   /** The deferral's wake-up ceiling (ISO); the awaited event can resume it sooner. */
   deferredUntil?: string;
+  /**
+   * What the deferral waits on, from the wait it booked (`GET /api/sessions/:rootTaskId`).
+   * Absent for time-only deferrals and on older servers.
+   */
+  deferredWait?: DeferredWait;
   routingNote?: string;
   taskType?: string;
   tags: string[];
@@ -4188,6 +4198,14 @@ export interface LinkPreview {
   description: string | null;
   image: string | null;
   siteName: string | null;
+}
+
+/** One answer of `POST /api/vcs/link-states`. `unknown`: no token, no support, or a failed read. */
+export interface VcsLinkState {
+  kind: "pull" | "issue" | "unknown";
+  state: "open" | "draft" | "merged" | "closed" | "unknown";
+  /** Set for an open or draft PR/MR. */
+  ci: "pending" | "pass" | "fail" | "none" | "unknown";
 }
 
 export interface PageListItem {

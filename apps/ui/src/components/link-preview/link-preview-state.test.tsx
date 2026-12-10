@@ -30,6 +30,7 @@ for (const alias of [
   "@/components/ui/middle-truncation",
   "@/hooks/use-copy-to-clipboard",
   "@/hooks/use-comb-links",
+  "@/hooks/use-vcs-link-state",
   "@/lib/comb/links",
   "@/lib/format-bytes",
   "@/lib/link-preview",

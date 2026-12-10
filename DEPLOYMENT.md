@@ -6,6 +6,7 @@ This guide covers all deployment options for Agent Swarm.
 
 - [Kubernetes and Helm](https://docs.agent-swarm.dev/docs/guides/kubernetes) — API ingress, dashboard access, and CORS diagnostics
 - [Docker Compose (Recommended)](#docker-compose-recommended)
+- [agent-env full stack](./deploy/agent-env/README.md) — API, dashboard, 2 Claude workers and agent-fs in one `agent-env up`, optionally behind a public preview
 - [Postgres storage engine (optional)](#postgres-storage-engine-optional)
 - [Docker Worker](#docker-worker)
 - [Server Deployment (systemd)](#server-deployment-systemd)
@@ -279,16 +280,16 @@ bun run docker:build:worker
 # Slim variant (CI/E2E)
 bun run docker:build:worker:slim
 
-# Override the pinned Claude Code version (default: 2.1.337)
+# Override the pinned Claude Code version (default: 2.1.341)
 docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent-swarm-worker .
 ```
 
 Current worker-image defaults in `Dockerfile.worker`:
 
-- `CLAUDE_CODE_VERSION=2.1.337`
-- `PI_CODING_AGENT_VERSION=1.8.0`
+- `CLAUDE_CODE_VERSION=2.1.341`
+- `PI_CODING_AGENT_VERSION=1.9.0`
 - `CODEX_VERSION=0.175.0`
-- `OPENCODE_VERSION=2.5.0` (installs `@opencode/cli` and `@opencode/sdk`)
+- `OPENCODE_VERSION=2.5.1` (installs `@opencode/cli` and `@opencode/sdk`)
 
 The image also sets `DISABLE_AUTOUPDATER=1` so Claude Code stays on the pinned version instead of self-updating at runtime.
 

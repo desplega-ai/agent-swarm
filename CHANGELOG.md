@@ -6,6 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.18.1] - 2026-12-10
+
+### Added
+- Extensions: `post.task.skipped`, `post.task.reopened` and `post.task.unassigned` hooks (#4075); `post.workflow.run.finished` fires when a workflow run turns terminal (#4076); Azure DevOps work items are forwarded on `post.vcs.event` (#4063).
+- Evals: lead-rule evals run nightly against the live Lead profile (#4065).
+- Apps: prompt-box props for Form, text fields and Stack (#4070); dense desktop scale, app-named sidebar shell and framed full screen (#4045).
+- Dashboard: target-specific Runs tab and redesigned schedule detail layout (#4066).
+- Skills: anti-slop bans and hard values in the taste baseline, with four gate checks (#4068).
+
+### Changed
+- Follow-ups: a clean completion creates a lead follow-up only in a conversation, on a schedule, or with `followUpConfig.onCompleted` set; the default prompts drop forced re-runs and mandates (#4053).
+- Slack: a deferral posts no message; the wake-up's answer is the first one. Linear and Jira deferrals post no completion comment, and the wake-up posts the answer (#4061).
+- Worker image: codex 0.175.0, opencode 2.5.0, cursor, amp, fx, agy, gemini, copilot, qwen and kiro bumped (#4057); amp, copilot and node bumped (#4071).
+- Specs: TLA+ heartbeat and workflows specs synced with main (#4060).
+
+### Fixed
+- Dashboard: onboarding recovers from a failed first task (#4056); deferrals show a live countdown and a resumed wait folds into the next answer (#4072).
+- VCS: scheme-less Bitbucket and Azure Repos URLs parse (#4005).
+- Memory: SQLite memories expire on time, not at the next UTC day (#4059).
+- Dreaming: the soft skill line cap is ported and bundled skill files are verified (#4069).
+- E2E: the Telegram approver gets an admin role (#4077) and waits for the stored card id (#4074); the voice-note STT stub ignores stray requests (#4062).
+
+### Removed
+- `SLACK_DEFAULT_TIMEZONE`: it only fed the deferral wake-up time in Slack, which no longer posts (#4061).
+
 ## [2.18.0] - 2026-12-09
 
 ### Added

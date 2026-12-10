@@ -496,14 +496,15 @@ Create, update, delete, or list user profiles in the user registry. Identities a
 
 **Inspect user roles**
 
-Read the user role catalog and default, inspect a person's grants, or explain a missing permission verb. Lead-only.
+Read the user role catalog and default, inspect a person's grants, explain a missing permission verb, or list what the people of a task may do. Lead-only.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `action` | `catalog \| user \| explain` | Yes | - | List roles, inspect a user, or explain a verb |
+| `action` | `catalog \| user \| explain \| task` | Yes | - | List roles, inspect a user, explain a verb, or inspect the people of a task |
 | `userId` | `string` | No | - | User ID for user or explain |
 | `email` | `string` | No | - | User email for user or explain |
 | `verb` | `string` | No | - | Permission verb for explain |
+| `taskId` | `string` | No | - | Task ID for task. Defaults to the task you are working on |
 
 ### db-query
 

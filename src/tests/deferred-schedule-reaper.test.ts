@@ -19,6 +19,7 @@ import {
   startTask,
   updateScheduledTask,
 } from "../be/db";
+import { githubAdapter } from "../event-waits/github";
 import {
   reapSpentDeferredSchedules,
   reconcileDeferredTaskWaits,
@@ -160,6 +161,42 @@ describe("reapSpentDeferredSchedules", () => {
     expect(await getScheduledTaskById(schedule.id)).toBeNull();
     expect(await waitRows(schedule.id)).toEqual({ waits: 0, members: 0 });
     expect((await getTaskById(wake!.id))?.scheduleId).toBe(schedule.id);
+  });
+
+  test("a resumed PR wait keeps its target on the task after its schedule is reaped", async () => {
+    // No GitHub in tests: admit the wait without reading the PR.
+    const { isEnabled, confirm } = githubAdapter;
+    githubAdapter.isEnabled = () => true;
+    githubAdapter.confirm = async () => false;
+    let schedule: Awaited<ReturnType<typeof defer>>;
+    const parent = await activeTask();
+    try {
+      schedule = await defer(parent.id, {
+        wakeOn: {
+          event: "vcs.pr.merged",
+          source: "github",
+          match: { repo: "Upstream/Widget", number: 7 },
+        },
+      });
+    } finally {
+      githubAdapter.isEnabled = isEnabled;
+      githubAdapter.confirm = confirm;
+    }
+    const prWait = {
+      kind: "event",
+      source: "github",
+      event: "vcs.pr.merged",
+      repo: "upstream/widget",
+      number: 7,
+    };
+    expect((await getTaskById(parent.id))?.deferredWait).toEqual(prWait);
+
+    // The ceiling fires (the resume), then the spent timer and its wait are reaped.
+    await executeSchedule(schedule);
+    expect((await wakeTask(schedule.id))?.parentTaskId).toBe(parent.id);
+    await reapSpentDeferredSchedules((await horizons(schedule.id)).past);
+    expect(await getScheduledTaskById(schedule.id)).toBeNull();
+    expect((await getTaskById(parent.id))?.deferredWait).toEqual(prWait);
   });
 
   test("armed, never-fired, and ordinary one-time schedules are never reaped", async () => {

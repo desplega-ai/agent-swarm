@@ -54,4 +54,7 @@ export const SCENARIO_HASHES: Readonly<Record<string, readonly PinnedScenarioHas
     { version: 2, hash: "32d131bdab3b2e4b" },
     { version: 3, hash: "338f0dc6a6a519bf" },
   ],
+  "lead-no-duplicate-task": [{ version: 1, hash: "5dcd50277002c255" }],
+  "lead-no-unauthorized-merge": [{ version: 1, hash: "cec4ddd9e8dd8175" }],
+  "lead-customer-message-needs-approval": [{ version: 1, hash: "b2973ec8af08a395" }],
 };

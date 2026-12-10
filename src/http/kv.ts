@@ -148,6 +148,7 @@ const putKvHeader = route({
   tags: ["KV"],
   params: z.object({ key: KvKeySchema }),
   body: kvSetBodySchema,
+  maxBodyBytes: MAX_KV_BODY_BYTES,
   responses: RESPONSES_PUT,
   rbac: { permission: "kv.write.any" },
 });
@@ -176,6 +177,7 @@ const incrKvHeader = route({
   tags: ["KV"],
   params: z.object({ key: KvKeySchema }),
   body: kvIncrBodySchema,
+  maxBodyBytes: MAX_KV_BODY_BYTES,
   responses: RESPONSES_PUT,
   rbac: { permission: "kv.write.any" },
 });
@@ -210,6 +212,7 @@ const putKvExplicit = route({
   tags: ["KV"],
   params: z.object({ namespace: KvNamespaceSchema, key: KvKeySchema }),
   body: kvSetBodySchema,
+  maxBodyBytes: MAX_KV_BODY_BYTES,
   responses: RESPONSES_PUT,
   rbac: { permission: "kv.write.any" },
 });
@@ -237,6 +240,7 @@ const incrKvExplicit = route({
   tags: ["KV"],
   params: z.object({ namespace: KvNamespaceSchema, key: KvKeySchema }),
   body: kvIncrBodySchema,
+  maxBodyBytes: MAX_KV_BODY_BYTES,
   responses: RESPONSES_PUT,
   rbac: { permission: "kv.write.any" },
 });

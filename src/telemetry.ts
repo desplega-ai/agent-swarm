@@ -681,7 +681,14 @@ export function trackRelayed(
   emit(event, properties, undefined, options.actor, options.emitter);
 }
 
-/** The untyped sender behind `track` and the typed `telemetry.*` wrappers. */
+/**
+ * The untyped sender behind `track` and the typed `telemetry.*` wrappers.
+ *
+ * `retryWithout` names properties the receiver may not know yet. When the
+ * proxy answers 400 `unknown_property`, the event is sent once more without
+ * them, so an emitter that ships before its catalog change still delivers the
+ * fields the receiver already accepts.
+ */
 function emit(
   event: string,
   properties: Record<string, unknown>,
@@ -689,6 +696,7 @@ function emit(
   actor?: TelemetryActor,
   emitter: string = source,
   identity?: { orgName: string; orgWebsite: string },
+  retryWithout?: readonly string[],
 ): void {
   if (!isTelemetryEnabled() || !installationId) return;
   maybeRefreshOrgIdentity();
@@ -773,13 +781,23 @@ function emit(
         ...metadata,
       },
     };
-    fetch(TELEMETRY_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    })
-      .then((response) => {
+    const post = (body: typeof payload) =>
+      fetch(TELEMETRY_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    post(payload)
+      .then(async (first) => {
+        let response = first;
+        if (!response.ok && retryWithout?.length && response.status === 400) {
+          const problem = (await response.json().catch(() => null)) as { code?: unknown } | null;
+          if (problem?.code !== "unknown_property") return;
+          const properties = { ...payload.properties };
+          for (const key of retryWithout) delete properties[key];
+          response = await post({ ...payload, properties });
+        }
         if (response.ok) ingestObserver?.({ installationId: sentFor, occurredAt });
       })
       .catch(() => {});
@@ -909,8 +927,20 @@ export const telemetry = {
     );
   },
 
-  org<S extends EventSuffix<"org">>(event: S, props: FamilyProps<"org", S>): void {
-    emit(`org.${event}`, props as Record<string, unknown>, undefined);
+  org<S extends EventSuffix<"org">>(
+    event: S,
+    props: FamilyProps<"org", S>,
+    options?: { retryWithout?: readonly (keyof FamilyProps<"org", S> & string)[] },
+  ): void {
+    emit(
+      `org.${event}`,
+      props as Record<string, unknown>,
+      undefined,
+      undefined,
+      source,
+      undefined,
+      options?.retryWithout,
+    );
   },
 
   integration(

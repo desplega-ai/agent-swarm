@@ -304,6 +304,10 @@
       "description": "Task uploads through the agent-fs provider: the version message header for plain names, names beyond Latin-1 and names with a percent sign",
       "scenarios": ["platformb-fs-agentfs-upload"]
     },
+    "agentfs-boot-race": {
+      "description": "agent-fs down at API boot: uploads refuse with 503 instead of recording local-fs rows, the next fs request after agent-fs answers provisions it without a restart, and a half-hydrated env falls back to local-fs",
+      "scenarios": ["platformb-fs-agentfs-boot-race"]
+    },
     "agentfs-continue": {
       "description": "Continue with your swarm: origin allowlist, org match, a named key in the redirect fragment only, pending membership and unsupported agent-fs servers",
       "scenarios": ["platformb-fs-continue"]
@@ -569,6 +573,10 @@
       "description": "A request body that is not valid JSON gets 400 with the shared error envelope on the route factory's routes, the JSON-RPC parse error on MCP, and 400 on a signed Linear webhook.",
       "scenarios": ["http-malformed-json", "linear-emulate-flows"]
     },
+    "request-body-cap": {
+      "description": "A route's body cap holds for a chunked upload with no Content-Length: the public script endpoint refuses args over 1 MiB and POST /api/pages a body over 5 MiB and both KV increments a body over 2 MiB with 413; the page is not stored and the counters do not move. Small chunked bodies still succeed.",
+      "scenarios": ["http-chunked-body-cap"]
+    },
     "provider-webhooks": {
       "description": "GitHub, GitLab, Azure DevOps, Bitbucket, AgentMail and Kapso webhooks: disabled contract, signature verification, restore. Linear, Jira, workflow, GitHub, AgentMail and Kapso receivers refuse a body over 5 MiB.",
       "scenarios": ["platform-webhooks", "webhook-body-limit"]
@@ -670,6 +678,10 @@
     "lead-user-roles": {
       "description": "The lead inspects roles, user grants and missing permissions over MCP. Workers are refused.",
       "scenarios": ["lead-user-roles"]
+    },
+    "rbac-task-access-roles": {
+      "description": "The poll trigger carries the RBAC roles of a task's requester and of each person of a shared session, with what they all may do. The lead reads the same people with user-roles action task.",
+      "scenarios": ["rbac-task-access-roles"]
     },
     "rbac-last-admin": {
       "description": "HTTP and MCP status changes and MCP deletion preserve the last active admin.",
@@ -1012,6 +1024,10 @@
     "outbound-url-guards": {
       "description": "Caller-supplied outbound URLs: every redirect hop of an OpenAPI import is resolved and checked, the onboarding embeddings probe resolves its endpoint name before it connects, memory embeddings refuse a private base URL stored through config but not the deployment env one, discovered OAuth endpoints are validated, and the link-preview route refuses private hosts",
       "scenarios": ["platform-outbound-url-guards", "link-preview"]
+    },
+    "vcs-link-states": {
+      "description": "VCS link chips: the batch state route refuses unauthenticated and malformed calls, reads unknown with no provider token, and throttles a caller's uncached lookups with 429",
+      "scenarios": ["vcs-link-states"]
     },
     "cli": {
       "description": "Operator CLI commands as a black box: exit code, output and written files",

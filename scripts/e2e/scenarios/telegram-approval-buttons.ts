@@ -76,6 +76,13 @@ export const telegramApprovalButtons: Scenario = {
     });
     expectStatus(created, [200, 201], "create the linked approver");
     const approverUserId = asString(asRecord(asRecord(created.json).user).id, "approver id");
+    // Only the first user a fresh API sees is made admin. In a shard another scenario got there first,
+    // the click was refused ("not allowed to answer approval requests") and the run stayed waiting.
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${approverUserId}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "make the approver an admin",
+    );
 
     let configId: string | undefined;
     try {
@@ -168,7 +175,13 @@ export const telegramApprovalButtons: Scenario = {
           keyboard.includes(`/approval-requests/${approvalId}`),
         `the card has Approve, Deny and the dashboard link: ${keyboard.slice(0, 1500)}`,
       );
-      const stored = asRecords(await getApproval(ctx, approvalId), "notificationChannels")[0] ?? {};
+      // The mock sees sendMessage before the server persists the card's message id, so the id lands a beat later.
+      let stored: Record<string, unknown> = {};
+      const persisted = await pollUntil(async () => {
+        stored = asRecords(await getApproval(ctx, approvalId), "notificationChannels")[0] ?? {};
+        return typeof stored.messageId === "string";
+      }, 15_000);
+      expect(persisted, `the card's message id is stored: ${JSON.stringify(stored)}`);
       const messageId = asString(stored.messageId, "stored Telegram message id");
       const messageNumber = Number(messageId.split(":").at(-1));
 

@@ -228,6 +228,7 @@ export async function getTasksHandler(
   return toolOk(`Found ${taskSummaries.length} task(s)${filterMsg}.`, {
     details: renderTaskSummaries(taskSummaries),
     data,
+    omitStructuredDetails: true,
   });
 }
 

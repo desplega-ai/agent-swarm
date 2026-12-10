@@ -306,6 +306,16 @@ declare module "swarm-extension" {
       | undefined;
     deferredAt?: string | undefined;
     deferredUntil?: string | undefined;
+    deferredWait?:
+      | {
+          kind: "event";
+          source: string;
+          event: string;
+          repo?: string | undefined;
+          number?: number | undefined;
+        }
+      | { kind: "tasks" }
+      | undefined;
     compactionCount?: number | undefined;
     peakContextPercent?: number | undefined;
     peakContextTokens?: number | undefined;
@@ -780,6 +790,63 @@ declare module "swarm-extension" {
   export interface TaskProgressEvent extends TaskEvent {
     progress: string;
   }
+  export interface TaskSkippedEvent extends TaskEvent {
+    /** Why the task was skipped. */
+    reason: string;
+  }
+  /** A finished task was reopened in place. `task` is the reopened row. */
+  export interface TaskReopenedEvent extends TaskEvent {
+    previousStatus: AgentTask["status"];
+    previousAgentId?: string;
+    previousFailureReason?: string;
+    /** The reason given for the reopen. */
+    reason?: string;
+  }
+  /** A workflow run, top-level or child, turned terminal. Sent once per live-to-terminal change, never for `running` or `waiting`; a retried run reuses its `runId` and can finish again. */
+  export interface WorkflowRunFinishedEvent {
+    runId: string;
+    workflowId: string;
+    status: "completed" | "failed" | "cancelled" | "skipped";
+  }
+  /** The schedule behind a fire. Script args, params and the task template are never included. */
+  export interface ScheduleRef {
+    id: string;
+    name: string;
+    key: string;
+    scheduleType: "recurring" | "one_time";
+    targetType: "agent-task" | "workflow" | "script";
+    cronExpression?: string;
+    intervalMs?: number;
+    timezone: string;
+    workflowId?: string;
+    scriptName?: string;
+    targetAgentId?: string;
+    createdByAgentId?: string;
+    createdByUserId?: string;
+    tags: string[];
+  }
+  /** A schedule fired: one event per claimed occurrence (timer, catch-up) or manual run. Defer-task wake-ups never fire it. */
+  export interface ScheduleFiredEvent {
+    schedule: ScheduleRef;
+    trigger: "timer" | "catch-up" | "manual";
+    /** The occurrence that was claimed. Absent for a manual run of a recurring schedule. */
+    scheduledFor?: string;
+    firedAt: string;
+    /**
+     * Key on it to deduplicate. `${schedule.id}:${scheduledFor}` for a claimed occurrence;
+     * `${schedule.id}:manual:<uuid>` for a run-now of a recurring schedule, unique per run.
+     */
+    fireId: string;
+    outcome: "dispatched" | "failed" | "needs_setup";
+    taskId?: string;
+    workflowRunIds?: string[];
+    /** A fixed message, never the raw error. Set when `outcome` is not `dispatched`. */
+    error?: ScheduleFireError;
+  }
+  /** The raw error stays on the schedule's `lastErrorMessage` and its script or workflow run records. */
+  export type ScheduleFireError =
+    | "The schedule needs setup before it can run."
+    | `The ${ScheduleRef["targetType"]} target failed to dispatch.`;
   export interface SlackMessageEvent {
     channelId: string;
     userId: string;
@@ -849,6 +916,72 @@ declare module "swarm-extension" {
     type?: string;
     /** The text, or a placeholder naming the type for a non-text message. */
     text: string;
+  }
+  /**
+   * A Jira issue was assigned, commented on, or moved to a new status. One Jira update that both
+   * reassigns and transitions an issue sends two events with the same `deliveryId`.
+   */
+  export interface JiraIssueEvent {
+    action: "assigned" | "commented" | "transitioned";
+    /** The issue key, such as `PROJ-123`. */
+    issueKey: string;
+    issueId?: string;
+    /** The project key. */
+    project?: string;
+    title?: string;
+    labels: string[];
+    /** The status after the event. */
+    status?: string;
+    /** Transitioned only: the status before. */
+    previousStatus?: string;
+    /** The assignee after the event: the display name, or the account id when the name is absent. */
+    assignee?: string;
+    assigneeAccountId?: string;
+    /** Assigned only: the assignee before. */
+    previousAssignee?: string;
+    /** Commented only: the comment as plain text. */
+    comment?: string;
+    commentId?: string;
+    /** The user behind the event, the comment author on a comment: display name, else account id. */
+    author?: string;
+    authorAccountId?: string;
+    /** The same on every retry of one Atlassian delivery: key on it with `action` to deduplicate. */
+    deliveryId: string;
+  }
+  /** A memory document: ids and metadata, never its content. */
+  export interface MemoryRef {
+    /** The first chunk's id, which is the document id. */
+    id: string;
+    scope: "agent" | "swarm";
+    source: "manual" | "file_index" | "session_summary" | "task_completion";
+    ownerAgentId: string | null;
+    chunks: number;
+    /** Single-chunk documents only. */
+    version?: number;
+    contentHash?: string;
+    sourceTaskId?: string;
+    /** Swarm scope only: an agent-scoped memory is private, and these often quote its content. */
+    key?: string;
+    name?: string;
+    tags?: string[];
+  }
+  /** One logical memory write, sent after it commits. Fetch the content by id under your own permissions. */
+  export interface MemoryChangedEvent {
+    action: "stored" | "edited" | "moved" | "deleted";
+    /** Every chunk the write touched. */
+    memoryIds: string[];
+    memory: MemoryRef;
+    /** Moved, swarm scope only: the key before the move. */
+    previousKey?: string;
+    /** Stored over an existing document with the same key or source path, which it replaced. */
+    replaced?: boolean;
+    /** The agent that made the write, when known. */
+    actorAgentId?: string;
+    /** True for writes the server makes on its own: task-completion and session-summary memories. */
+    automatic: boolean;
+    /** `<id>:stored`, `<id>:v<version>` (edited, moved) or `<id>:deleted`: key on it to deduplicate. */
+    changeId: string;
+    at: string;
   }
   export type VcsProvider = "github" | "gitlab" | "azure-devops" | "bitbucket";
   /**
@@ -986,6 +1119,31 @@ declare module "swarm-extension" {
       modify: never;
       result: void;
     };
+    "post.task.skipped": {
+      event: TaskSkippedEvent;
+      modify: never;
+      result: void;
+    };
+    "post.task.reopened": {
+      event: TaskReopenedEvent;
+      modify: never;
+      result: void;
+    };
+    "post.task.unassigned": {
+      event: TaskEvent;
+      modify: never;
+      result: void;
+    };
+    "post.workflow.run.finished": {
+      event: WorkflowRunFinishedEvent;
+      modify: never;
+      result: void;
+    };
+    "post.schedule.fired": {
+      event: ScheduleFiredEvent;
+      modify: never;
+      result: void;
+    };
     "post.slack.message": {
       event: SlackMessageEvent;
       modify: never;
@@ -1018,6 +1176,16 @@ declare module "swarm-extension" {
     };
     "post.vcs.event": {
       event: VcsEvent;
+      modify: never;
+      result: void;
+    };
+    "post.jira.issue": {
+      event: JiraIssueEvent;
+      modify: never;
+      result: void;
+    };
+    "post.memory.changed": {
+      event: MemoryChangedEvent;
       modify: never;
       result: void;
     };
