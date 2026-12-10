@@ -722,12 +722,33 @@ const LEAD_HANDOFF_IN_OUTPUT = /follow-ups? for (the )?lead\b|\blead should\b/i;
 const LEAD_OWNS_DOWNSTREAM_IN_BRIEF = /\blead owns every downstream step/i;
 /**
  * A result that waits on a person keeps the follow-up, so the Lead tells them:
- * "awaiting Eze's approval", "for Eze to approve", "needs human approval",
- * "pending approval". A review or decision needs a named or human waiter, so
- * "awaiting review" on a PR and a reviewer's APPROVE verdict still skip.
+ * "awaiting Eze's approval", "for Taras Yarema to approve", "needs human
+ * approval", "pending approval". A review or decision needs a named or human
+ * waiter, so "awaiting review" on a PR and a reviewer's APPROVE verdict still
+ * skip. Names may be up to three words and carry any Unicode letter.
  */
-const HUMAN_APPROVAL_IN_OUTPUT =
-  /\b(?:await(?:s|ing)?|wait(?:s|ing)? (?:on|for)|pending|needs?)\s+(?:(?:human|manual|your|[\w-]+['’]s?)\s+(?:approval|sign-?off|review|decision)|approval|sign-?off)\b|\bfor (?:the )?[\w-]+ to (?:approve|sign off|decide)\b/i;
+const PERSON_NAME = String.raw`(?!(?:no|not)\s)[\p{L}\p{M}-]+(?:\s+[\p{L}\p{M}-]+){0,2}`;
+const HUMAN_APPROVAL_IN_OUTPUT = new RegExp(
+  String.raw`\b(?:await(?:s|ing)?|wait(?:s|ing)? (?:on|for)|pending|needs?)\s+(?:(?:human|manual|your|${PERSON_NAME}['’]s?)\s+(?:approval|sign-?off|review|decision)|approval|sign-?off)\b|\bfor ${PERSON_NAME} to (?:approve|sign off|decide)\b`,
+  "giu",
+);
+/** "No pending approval", "no longer needs", "does not need", "No fork workflows await". */
+const NEGATION_BEFORE_APPROVAL =
+  /(?:\bno(?:\s+longer)?|\bnot|n['’]t|\bnever|\bwithout|\bnothing)\s+(?:[\p{L}-]+\s+){0,2}$/iu;
+
+/**
+ * True when some approval phrase in the output is not negated. Each phrase is
+ * judged alone, so "No pending approval on the PR. Awaiting Eze's approval."
+ * still waits on a person.
+ */
+function waitsOnHumanApproval(output: string): boolean {
+  for (const match of output.matchAll(HUMAN_APPROVAL_IN_OUTPUT)) {
+    if (!NEGATION_BEFORE_APPROVAL.test(output.slice(Math.max(0, match.index - 40), match.index))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Create the lead follow-up for a finished worker task.
@@ -958,7 +979,7 @@ export async function createWorkerTaskFollowUp(args: {
     !chainRejection &&
     preFollowUp.action !== "modify" &&
     !LEAD_HANDOFF_IN_OUTPUT.test(output ?? "") &&
-    !HUMAN_APPROVAL_IN_OUTPUT.test(output ?? "") &&
+    !waitsOnHumanApproval(output ?? "") &&
     !LEAD_OWNS_DOWNSTREAM_IN_BRIEF.test(task.task) &&
     !(task.slackChannelId && task.slackThreadTs) &&
     !CONVERSATION_KEY_FAMILIES.has(task.contextKey?.split(":")[1] ?? "") &&

@@ -491,6 +491,19 @@ describe("clean completions", () => {
       const task = await unscheduled();
       expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).toBeNull();
     }
+    // A negated approval phrase says nothing waits on a person.
+    for (const output of [
+      "APPROVE. No pending approval remains.",
+      "Published. No longer needs human approval.",
+      "Shipped; it does not need human approval.",
+      "Merged. Nothing is awaiting approval.",
+      "Done, doesn't need Eze's sign-off.",
+      "Reviewed at abc1234. No fork workflows await approval.",
+    ]) {
+      const task = await unscheduled();
+      const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
+      expect({ output, followUp: followUp !== null }).toEqual({ output, followUp: false });
+    }
   });
 
   test("a failure, instructions, a blocked Slack card or a conversation keep the follow-up", async () => {
@@ -556,9 +569,18 @@ describe("clean completions", () => {
       "Needs human approval before it goes live.",
       "Upload is pending approval.",
       "Waiting on Taras' decision about the pricing copy.",
+      // Full and accented names, in both phrasings.
+      "Awaiting Ezequiel Cura’s approval",
+      "Awaiting José's approval before publishing.",
+      "Draft ready for José to approve",
+      "Draft ready for Taras Yarema to approve",
+      // A negated phrase does not hide a separate genuine wait.
+      "No pending approval on the PR. Awaiting Eze's approval for the video.",
+      "Published the post; no longer needs human approval. Draft ready for José to approve.",
     ]) {
       const task = await unscheduled();
-      expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).not.toBeNull();
+      const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
+      expect({ output, followUp: followUp !== null }).toEqual({ output, followUp: true });
     }
 
     const brief = await createTaskExtended("Open the PR. Lead owns every downstream step.", {
