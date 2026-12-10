@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { closeDb, createAgent, createTaskExtended, createUser, initDb } from "../be/db";
+import {
+  closeDb,
+  createAgent,
+  createTaskExtended,
+  createUser,
+  getTaskById,
+  initDb,
+} from "../be/db";
 import { registerSendTaskTool } from "../tools/send-task";
 
 type RegisteredTool = {
@@ -80,8 +87,9 @@ describe("asset namespace MCP exposure", () => {
       agentId,
       sourceTaskId,
     );
-    const inheritedTask = (inherited.structuredContent as { task?: { key: string } }).task;
-    expect(inheritedTask?.key).toBe(`personal/${userId}/work/`);
+    // The result carries the routing outcome only: the key is on the stored row.
+    const inheritedTask = (inherited.structuredContent as { task: { id: string } }).task;
+    expect((await getTaskById(inheritedTask.id))?.key).toBe(`personal/${userId}/work/`);
 
     const denied = await callTool(
       server,

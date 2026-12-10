@@ -26,7 +26,31 @@ const obj = (v: unknown): Data =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Data) : {};
 
 const logsOf = (data: Data): Log[] => (Array.isArray(data.logs) ? (data.logs as Log[]) : []);
+/** Bookkeeping keys an agent-facing response omits; a script call keeps them. */
+const OPS_TASK_KEYS = [
+  "claudeSessionId",
+  "credentialKeySuffix",
+  "credentialKeyType",
+  "providerMeta",
+  "harnessVariant",
+  "harnessVariantMeta",
+  "peakContextPercent",
+  "peakContextTokens",
+  "contextWindowSize",
+  "compactionCount",
+  "notifiedAt",
+  "swarmVersion",
+  "routingAffinity",
+  "routingAffinityInvalid",
+  "slackProgressMessageTs",
+  "slackTreeRootMessageTs",
+  "vcsInstallationId",
+  "vcsNodeId",
+];
 const taskOf = (data: Data): Data => asRecord(data.task);
+/** The task of a script call, as an agent-facing call returns it. */
+const agentTaskOf = (data: Data): Data =>
+  Object.fromEntries(Object.entries(taskOf(data)).filter(([key]) => !OPS_TASK_KEYS.includes(key)));
 const progressValues = (logs: Log[]) =>
   logs.filter((log) => log.eventType === "task_progress").map((log) => log.newValue);
 const lifecycleIds = (logs: Log[]) =>
@@ -121,8 +145,14 @@ export const taskDetailsFit: Scenario = {
       expect(!small.outcome.message.includes("Fitted"), "small response message says fitted");
       const smallFull = await sdkDetails(ctx, worker, smallId);
       expect(
-        same(taskOf(small.data), taskOf(smallFull)) && same(logsOf(small.data), logsOf(smallFull)),
-        "small response differs from the full shape",
+        same(taskOf(small.data), agentTaskOf(smallFull)) &&
+          same(logsOf(small.data), logsOf(smallFull)),
+        "small response differs from the full shape without the bookkeeping keys",
+      );
+      const opsKeys = OPS_TASK_KEYS.filter((key) => key in taskOf(smallFull));
+      expect(
+        opsKeys.length > 0 && opsKeys.every((key) => !(key in taskOf(small.data))),
+        `agent-facing task kept bookkeeping keys, script task has ${JSON.stringify(opsKeys)}`,
       );
       await expectToolOk(conn, "store-progress", {
         taskId: smallId,
@@ -179,7 +209,7 @@ export const taskDetailsFit: Scenario = {
         `fitted.logs does not report the dropped rows: ${JSON.stringify(obj(logsFit.data.fitted).logs)}`,
       );
       expect(
-        same(taskOf(logsFit.data), taskOf(logsFull)),
+        same(taskOf(logsFit.data), agentTaskOf(logsFull)),
         "a fit that the log steps settle still changed the task",
       );
 
@@ -233,7 +263,7 @@ export const taskDetailsFit: Scenario = {
         "text fit did not drop every older progress row, keeping the newest, before cutting text",
       );
       const cutTask = taskOf(textFit.data);
-      const fullTask = taskOf(textFull);
+      const fullTask = agentTaskOf(textFull);
       for (const key of ["id", "status", "agentId", "progress"]) {
         expect(cutTask[key] === fullTask[key], `text fit changed task.${key}`);
       }
