@@ -81,10 +81,15 @@ export async function fetchNpmPackage(
   source: NpmImportSource,
   options: NpmSourceOptions = {},
 ): Promise<string> {
-  const registry = (source.registry ?? DEFAULT_REGISTRY).replace(/\/+$/, "");
+  // URL normalizes host case and default port; the trailing slash is stripped so variants share one key.
+  const registry = new URL(source.registry ?? DEFAULT_REGISTRY).href.replace(/\/+$/, "");
   const cacheDir = options.cacheDir ?? join(swarmDataDir(), "import-cache", "npm");
   const spec = `${source.package}@${source.version}`;
-  const pointer = join(cacheDir, encodeURIComponent(spec));
+  // Keyed by registry too: another registry serving the same spec must be fetched, never served this one's tarball.
+  const pointer = join(
+    cacheDir,
+    new Bun.CryptoHasher("sha256").update(`${registry}\n${spec}`).digest("hex"),
+  );
   const dirOf = (sha512: string) => join(cacheDir, Buffer.from(sha512, "base64").toString("hex"));
 
   // A published version never changes, so a cached one is reused without asking the registry.

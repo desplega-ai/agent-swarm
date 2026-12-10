@@ -103,6 +103,23 @@ describe("fetchNpmPackage", () => {
     expect(await fetchNpmPackage({ ...source, registry: fake.url }, { cacheDir })).toBe(dir);
   });
 
+  test("the cache is per registry: the same spec on another registry is fetched from it", async () => {
+    const cacheDir = await temp();
+    const a = registry(await tgz({ "package/skills/a/SKILL.md": SKILL_MD("from-a") }));
+    const b = registry(await tgz({ "package/skills/b/SKILL.md": SKILL_MD("from-b") }));
+    const fromA = await fetchNpmPackage({ ...source, registry: a.url }, { cacheDir });
+    const fromB = await fetchNpmPackage({ ...source, registry: b.url }, { cacheDir });
+    expect(b.hits).toEqual(["/npm/@acme%2fteam-skills", "/npm/t.tgz"]);
+    expect(await readdir(join(fromB, "skills"))).toEqual(["b"]);
+    expect(fromB).not.toBe(fromA);
+
+    // Registry A is down: a trailing-slash or host-case variant of its URL still hits its cache.
+    a.stop();
+    b.stop();
+    const variant = a.url.replace(/\/$/, "").replace("localhost", "LOCALHOST");
+    expect(await fetchNpmPackage({ ...source, registry: variant }, { cacheDir })).toBe(fromA);
+  });
+
   test("an integrity mismatch extracts nothing", async () => {
     const cacheDir = await temp();
     const fake = registry(await tgz({ "package/skills/guide/SKILL.md": SKILL_MD("team-guide") }), {

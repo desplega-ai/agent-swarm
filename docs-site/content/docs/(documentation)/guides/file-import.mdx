@@ -51,7 +51,7 @@ The package root is the tarball's top folder (`package/`). From there the import
 
 - Nothing from the package runs: no `npm install`, no lifecycle scripts.
 - Only regular files are extracted. Symlinks and hard links are skipped, and an entry path that leaves the package rejects the tarball.
-- A version already in the cache loads without the network. Keep the data dir on a persistent volume.
+- A version already in the cache for that registry loads without the network. The cache is keyed by registry URL and version, so switching registries fetches again. Keep the data dir on a persistent volume.
 - If the version is not cached and the registry cannot be reached, or the tarball fails the integrity check, the source imports nothing and logs why. Boot continues, and resources from an earlier import stay as they are.
 - To upgrade, change `version` and restart. With `onConflict: overwrite` the new version updates what the old one imported.
 
