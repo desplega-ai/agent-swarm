@@ -280,6 +280,28 @@ export function clearVcsLinkStateCache(): void {
   inFlight.clear();
 }
 
+/**
+ * Provider lookups running at once, across all requests. A GitHub lookup makes
+ * up to 4 reads on the swarm installation token, which PR waits and merges
+ * share; 100 uncached refs at once would pass GitHub's concurrent-request limit.
+ */
+export const MAX_LOOKUPS_IN_FLIGHT = 6;
+let lookupsRunning = 0;
+const lookupQueue: Array<() => void> = [];
+
+async function withLookupSlot<T>(run: () => Promise<T>): Promise<T> {
+  if (lookupsRunning < MAX_LOOKUPS_IN_FLIGHT) lookupsRunning++;
+  else await new Promise<void>((resolve) => lookupQueue.push(resolve));
+  try {
+    return await run();
+  } finally {
+    // Hand the slot straight to the next waiter, so the count never dips and refills.
+    const next = lookupQueue.shift();
+    if (next) next();
+    else lookupsRunning--;
+  }
+}
+
 async function cachedState(
   ref: VcsLinkRef,
   lookup: typeof lookupVcsLinkState,
@@ -289,7 +311,7 @@ async function cachedState(
   if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
   const running = inFlight.get(key);
   if (running) return running;
-  const promise = lookup(ref)
+  const promise = withLookupSlot(() => lookup(ref))
     .then((value) => value ?? UNKNOWN_LINK_STATE)
     .catch(() => UNKNOWN_LINK_STATE)
     .then((value) => {

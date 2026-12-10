@@ -32359,7 +32359,7 @@ export interface paths {
         put?: never;
         /**
          * Get the live state of VCS links
-         * @description For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed.
+         * @description For each PR/MR or issue ref, in order: what it is, open/draft/merged/closed, and the CI of an open PR/MR. Answers come from a server cache that provider webhooks invalidate. `unknown` when the provider has no token, the host is not the configured one, or the read failed. ACP task tokens are refused: they may not spend the swarm's VCS tokens on arbitrary repos.
          */
         post: {
             parameters: {
@@ -32403,6 +32403,15 @@ export interface paths {
                 };
                 /** @description Malformed refs */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The caller authenticated with an ACP task token */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
