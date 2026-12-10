@@ -1503,3 +1503,21 @@ verdicts and distinct-state counts (for example `Probe-child-run.cfg` 7,825,516,
 `Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285). The same eleven test
 files: 156 pass / 0 fail / 0 `test.failing`. The drop from 176 is #4012, which cut 20 low-value
 tests from these files; none of them is a repro this spec cites.
+
+## Sync with #4066 (`main` @ `3fb555934`)
+
+#4066 records which schedule triggered a workflow run. `createRunWithInitialState` passes the
+schedule id into the same run INSERT that `IStart` models (`scheduleId`, migration 424), and the run
+list and count reads gain a schedule filter. No start, walk, step or recovery guard reads the new
+column, so `IStart` is unchanged. The readiness preflight now reuses an earlier failed setup run of
+the same UTC day only when it has the same schedule, so two schedules hitting the same broken
+workflow each keep their own failed row. That branch stays outside the model, which assumes every
+executor is ready. The `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `engine.ts`,
+`db.ts`, `storage/workflows.ts`, `storage-sqlite/workflows.ts` and `workflow-runs.ts` line; the
+cited code is byte-identical apart from the new column.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 47 configs keep their
+verdicts and distinct-state counts (for example `Probe-child-run.cfg` 7,825,516,
+`Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285). The same eleven test
+files: 156 pass / 0 fail / 0 `test.failing`.
