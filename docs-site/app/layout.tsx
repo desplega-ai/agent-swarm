@@ -4,26 +4,26 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 const docsOgImage =
-  "https://www.agent-swarm.dev/api/og?title=agent-swarm.dev+Documentation&subtitle=Reference+guides%2C+architecture%2C+and+operating+manuals+for+multi-agent+AI+coding+agent+swarms.";
+  "https://www.agent-swarm.dev/api/og?title=Agent+Swarm+Documentation&subtitle=Guides%2C+architecture%2C+playbooks%2C+and+API+reference+for+the+open-source+company+OS.";
 
 export const metadata: Metadata = {
   title: {
-    default: "agent-swarm.dev Documentation",
-    template: "%s | agent-swarm.dev",
+    default: "Agent Swarm Documentation",
+    template: "%s | Agent Swarm Docs",
   },
   description:
-    "agent-swarm.dev documentation for multi-agent orchestration, Claude Code, Codex, Gemini CLI, MCP tools, workflows, memory, and AI coding agent teams.",
+    "Agent Swarm documentation for the open-source AI company operating system: lead delegation, isolated workers, shared memory, workflows, apps, RBAC, and integrations.",
   keywords: [
     "agent swarm",
+    "AI company OS",
     "documentation",
     "multi-agent orchestration",
     "claude code",
     "codex",
-    "gemini cli",
-    "AI coding",
     "MCP tools",
-    "task lifecycle",
-    "developer tools",
+    "workflows",
+    "shared memory",
+    "self-hosted AI agents",
   ],
   manifest: "/manifest.json",
   icons: {
@@ -43,11 +43,11 @@ export const metadata: Metadata = {
     },
   },
   openGraph: {
-    title: "agent-swarm.dev Documentation",
+    title: "Agent Swarm Documentation",
     description:
-      "agent-swarm.dev docs for multi-agent orchestration, harness configuration, workflows, memory, MCP tools, and AI coding agent teams.",
+      "Guides, architecture, playbooks, and API reference for Agent Swarm, the open-source AI company operating system.",
     url: "https://docs.agent-swarm.dev/docs",
-    siteName: "agent-swarm.dev Docs",
+    siteName: "Agent Swarm Docs",
     type: "website",
     locale: "en_US",
     images: [
@@ -55,7 +55,7 @@ export const metadata: Metadata = {
         url: docsOgImage,
         width: 1200,
         height: 630,
-        alt: "agent-swarm.dev Documentation",
+        alt: "Agent Swarm Documentation",
       },
     ],
   },
@@ -63,9 +63,9 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     site: "@agent__swarm",
     creator: "@agent__swarm",
-    title: "agent-swarm.dev Documentation",
+    title: "Agent Swarm Documentation",
     description:
-      "agent-swarm.dev docs for multi-agent orchestration, harness configuration, workflows, memory, MCP tools, and AI coding agent teams.",
+      "Guides, architecture, playbooks, and API reference for Agent Swarm, the open-source AI company operating system.",
     images: [docsOgImage],
   },
 };
@@ -95,22 +95,22 @@ export default function RootLayout({ children }: { children: ReactNode }) {
                   "@type": "WebSite",
                   "@id": "https://docs.agent-swarm.dev/#website",
                   url: "https://docs.agent-swarm.dev/docs",
-                  name: "agent-swarm.dev Documentation",
+                  name: "Agent Swarm Documentation",
                   publisher: {
                     "@id": "https://www.agent-swarm.dev/#organization",
                   },
                 },
                 {
                   "@type": "TechArticle",
-                  name: "agent-swarm.dev Documentation",
+                  name: "Agent Swarm Documentation",
                   description:
-                    "agent-swarm.dev documentation for multi-agent orchestration, harness configuration, workflows, memory, MCP tools, and AI coding agent teams.",
+                    "Guides, architecture, playbooks, and API reference for Agent Swarm, the open-source AI company operating system.",
                   url: "https://docs.agent-swarm.dev",
                   image: docsOgImage,
                   mainEntity: {
                     "@type": "SoftwareApplication",
                     "@id": "https://www.agent-swarm.dev/#software",
-                    name: "agent-swarm.dev",
+                    name: "Agent Swarm",
                     applicationCategory: "DeveloperApplication",
                     operatingSystem: "Linux, macOS",
                   },

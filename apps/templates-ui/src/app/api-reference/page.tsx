@@ -2,16 +2,29 @@ import type { Metadata } from "next";
 import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { Badge } from "@/components/ui/badge";
+import { templatesOgUrl } from "@/lib/og";
+
+const description =
+  "Public HTTP API for the Agent Swarm template registry. Fetch agent templates, skills, schedules, and workflows as JSON.";
+const ogImage = templatesOgUrl({
+  title: "Templates Registry API",
+  subtitle: "Fetch agent templates, skills, schedules, and workflows as JSON.",
+});
 
 export const metadata: Metadata = {
   title: "API",
-  description:
-    "Public HTTP API for the Agent Swarm template registry. Fetch agent templates, skills, schedules, and workflows as JSON.",
+  description,
   openGraph: {
-    title: "Agent Swarm Templates — API",
-    description:
-      "Public HTTP API for the Agent Swarm template registry. Fetch agent templates, skills, schedules, and workflows as JSON.",
+    title: "Agent Swarm Templates API",
+    description,
     url: "https://templates.agent-swarm.dev/api-reference",
+    images: [{ url: ogImage, width: 1200, height: 630, alt: "Agent Swarm Templates API" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Agent Swarm Templates API",
+    description,
+    images: [ogImage],
   },
 };
 

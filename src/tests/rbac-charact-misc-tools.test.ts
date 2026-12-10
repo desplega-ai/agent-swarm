@@ -31,6 +31,7 @@ import {
   upsertKv,
 } from "../be/db";
 import { getMemoryStore } from "../be/memory";
+import type { MemoryChangedEvent } from "../extensions/contract";
 import { clearAuditSink, setAuditSink } from "../rbac";
 import { registerCancelTaskTool } from "../tools/cancel-task";
 import { registerContextDiffTool } from "../tools/context-diff";
@@ -41,6 +42,7 @@ import { registerKvDeleteTool } from "../tools/kv/kv-delete";
 import { registerKvIncrTool } from "../tools/kv/kv-incr";
 import { registerMemoryDeleteTool } from "../tools/memory-delete";
 import { registerScriptConnectionsTool } from "../tools/script-connections";
+import { workflowEventBus } from "../workflows/event-bus";
 
 const TEST_DB_PATH = "./test-rbac-charact-misc-tools.sqlite";
 
@@ -211,14 +213,26 @@ describe("inject-learning gate (characterization)", () => {
   });
 
   test("lead can inject a learning into a worker's memory", async () => {
-    const result = await callTool("inject-learning", LEAD_ID, {
-      agentId: WORKER_ID,
-      learning: "characterization allow-path learning",
-      category: "best-practice",
-    });
+    const stored: MemoryChangedEvent[] = [];
+    const capture = (data: unknown) => stored.push(data as MemoryChangedEvent);
+    workflowEventBus.on("memory.stored", capture);
+    try {
+      const result = await callTool("inject-learning", LEAD_ID, {
+        agentId: WORKER_ID,
+        learning: "characterization allow-path learning",
+        category: "best-practice",
+      });
 
-    expect(result.structuredContent.success).toBe(true);
-    expect(result.structuredContent.memoryId).toBeDefined();
+      expect(result.structuredContent.success).toBe(true);
+      expect(result.structuredContent.memoryId).toBeDefined();
+      // memory.stored is emitted after commit; the worker owns the row, the lead wrote it.
+      for (let i = 0; i < 100 && stored.length === 0; i++) await Bun.sleep(10);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]!.memory.ownerAgentId).toBe(WORKER_ID);
+      expect(stored[0]!.actorAgentId).toBe(LEAD_ID);
+    } finally {
+      workflowEventBus.off("memory.stored", capture);
+    }
   });
 });
 

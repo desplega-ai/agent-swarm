@@ -901,6 +901,41 @@ declare module "swarm-extension" {
     /** The same on every retry of one Atlassian delivery: key on it with `action` to deduplicate. */
     deliveryId: string;
   }
+  /** A memory document: ids and metadata, never its content. */
+  export interface MemoryRef {
+    /** The first chunk's id, which is the document id. */
+    id: string;
+    scope: "agent" | "swarm";
+    source: "manual" | "file_index" | "session_summary" | "task_completion";
+    ownerAgentId: string | null;
+    chunks: number;
+    /** Single-chunk documents only. */
+    version?: number;
+    contentHash?: string;
+    sourceTaskId?: string;
+    /** Swarm scope only: an agent-scoped memory is private, and these often quote its content. */
+    key?: string;
+    name?: string;
+    tags?: string[];
+  }
+  /** One logical memory write, sent after it commits. Fetch the content by id under your own permissions. */
+  export interface MemoryChangedEvent {
+    action: "stored" | "edited" | "moved" | "deleted";
+    /** Every chunk the write touched. */
+    memoryIds: string[];
+    memory: MemoryRef;
+    /** Moved, swarm scope only: the key before the move. */
+    previousKey?: string;
+    /** Stored over an existing document with the same key or source path, which it replaced. */
+    replaced?: boolean;
+    /** The agent that made the write, when known. */
+    actorAgentId?: string;
+    /** True for writes the server makes on its own: task-completion and session-summary memories. */
+    automatic: boolean;
+    /** `<id>:stored`, `<id>:v<version>` (edited, moved) or `<id>:deleted`: key on it to deduplicate. */
+    changeId: string;
+    at: string;
+  }
   export type VcsProvider = "github" | "gitlab" | "azure-devops" | "bitbucket";
   /**
    * The provider object the event is about, as the provider names it. GitLab
@@ -1094,6 +1129,11 @@ declare module "swarm-extension" {
     };
     "post.jira.issue": {
       event: JiraIssueEvent;
+      modify: never;
+      result: void;
+    };
+    "post.memory.changed": {
+      event: MemoryChangedEvent;
       modify: never;
       result: void;
     };
