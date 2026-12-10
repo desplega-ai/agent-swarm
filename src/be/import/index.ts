@@ -145,7 +145,10 @@ export async function runImports(
 ): Promise<ImportReport[]> {
   let sources: ImportSource[];
   try {
-    sources = await loadImportSources(env);
+    // The live env holds injected swarm_config rows; tokenEnv needs the deployment env value.
+    const deploymentEnv =
+      env === process.env ? (await import("../../http/core")).getDeploymentEnvValue : undefined;
+    sources = await loadImportSources(env, deploymentEnv);
   } catch (error) {
     const lines = error instanceof ImportConfigError ? error.diagnostics : ["invalid config"];
     for (const line of lines) console.error(`[import] config ignored: ${line}`);

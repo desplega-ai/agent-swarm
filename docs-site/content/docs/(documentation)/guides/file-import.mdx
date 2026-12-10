@@ -44,7 +44,7 @@ An `npm` source imports one exact version of a package from the public npm regis
 | `package` | Package name, scoped or not. |
 | `version` | Exact version, such as `0.3.0` or `1.0.0-rc.1`. A range or dist-tag (`^0.3.0`, `latest`) fails config validation. |
 | `registry` | Optional registry base URL, default `https://registry.npmjs.org`. It can carry a path, for example `https://npm.pkg.github.com` or `https://repo.acme.dev/api/npm/npm-private/`. |
-| `tokenEnv` | Optional name of the env var on the API server that holds the registry token. Never the token itself: this config is plain text, so an inline `token` field or credentials in `registry` fail validation. |
+| `tokenEnv` | Optional name of the env var on the API server that holds the registry token. Never the token itself: this config is plain text, so an inline `token` field or credentials in `registry` fail validation. Allowed only when the sources come from the deployment env, never from a `swarm_config` row. |
 
 At boot the API reads the package's registry metadata, downloads the tarball, checks it against `dist.integrity` (sha512), and extracts it to `import-cache/npm/` under the data dir (`SWARM_DATA_DIR`, by default the database folder).
 The package root is the tarball's top folder (`package/`). From there the import works like a `dir` source: a root `swarm-import.yaml` or the directory convention.

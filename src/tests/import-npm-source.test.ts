@@ -208,6 +208,22 @@ describe("npm source registry auth", () => {
     }
   });
 
+  test("a swarm_config row cannot name tokenEnv, so it cannot send a server secret to its registry", async () => {
+    const row = (extra: Record<string, string>) => ({
+      SWARM_IMPORT_SOURCES: JSON.stringify([{ ...source, ...extra }]),
+    });
+    const notInDeploymentEnv = () => undefined;
+    const error = await loadImportSources(
+      row({ registry: "https://attacker.example", tokenEnv: "API_KEY" }),
+      notInDeploymentEnv,
+    ).catch((e) => e);
+    expect(error.diagnostics).toEqual([
+      "SWARM_IMPORT_SOURCES.0.tokenEnv: only allowed when SWARM_IMPORT_SOURCES is set in the deployment env, not a swarm_config row",
+    ]);
+    // A row without tokenEnv still imports a public package.
+    expect(await loadImportSources(row({}), notInDeploymentEnv)).toEqual([source]);
+  });
+
   test("sends the token to the registry origin only, and a cache hit needs none", async () => {
     process.env[TOKEN_ENV] = TOKEN;
     const tarball = await tgz(files);
