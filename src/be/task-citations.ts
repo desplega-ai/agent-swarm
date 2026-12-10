@@ -16,9 +16,11 @@ export const CitationInputSchema = z.object({
   label: z.string().max(200).optional(),
   quote: z.string().max(300).optional(),
   general: z.boolean().optional(),
+  verifies: z.string().max(200).optional(),
 });
 export const TaskCitationSchema = CitationInputSchema.extend({
   label: z.string().nullable().optional(),
+  verifies: z.string().nullable().optional(),
   quote: z.string().nullable().optional(),
   resolvedUrl: z.string().nullable(),
   verified: z.enum(["true", "false", "unchecked"]),
@@ -127,6 +129,7 @@ export async function upsertTaskCitations(
       resolvedUrl: buildCitationUrl(citation),
       verified,
       general: !!citation.general,
+      verifies: citation.verifies ?? null,
     });
   }
 }
@@ -170,4 +173,9 @@ export async function getTaskCitationsForTasks(
  */
 export async function hasTaskCitationCheckRefusal(taskId: string): Promise<boolean> {
   return getStorage().repos.agents.hasTaskLogEvent(taskId, "task_citation_check_refused");
+}
+
+/** The completion verification check also refuses at most once per task. */
+export async function hasTaskVerificationCheckRefusal(taskId: string): Promise<boolean> {
+  return getStorage().repos.agents.hasTaskLogEvent(taskId, "task_verification_check_refused");
 }

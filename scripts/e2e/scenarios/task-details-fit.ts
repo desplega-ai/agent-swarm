@@ -127,7 +127,7 @@ export const taskDetailsFit: Scenario = {
       await expectToolOk(conn, "store-progress", {
         taskId: smallId,
         status: "completed",
-        output: "small done",
+        output: "small finished",
       });
 
       // Logs: forty progress lines put the response over the budget; the log steps alone fit it.

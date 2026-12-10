@@ -26,6 +26,7 @@ import {
   CitationInputSchema,
   getTaskCitations,
   hasTaskCitationCheckRefusal,
+  hasTaskVerificationCheckRefusal,
   MAX_TASK_CITATIONS,
   upsertTaskCitations,
 } from "@/be/task-citations";
@@ -50,7 +51,7 @@ import { scriptActionIssues, scriptActionPinIssues } from "@/ui-spec/script-acti
 import { validateTaskUiSpec } from "@/ui-spec/validate";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { scrubSecrets } from "@/utils/secret-scrubber";
-import { taskCitationIssues, taskCitationWarnings } from "@/utils/task-citations";
+import { doneClaim, taskCitationIssues, taskCitationWarnings } from "@/utils/task-citations";
 import { ensure } from "../utils/business-use";
 
 // Phase 11: the `cost` / `costData` field was removed from this tool's input
@@ -234,7 +235,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .catch([])
           .optional()
           .describe(
-            "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. A refused completion lists the problems.",
+            "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). A refused completion lists the problems.",
           ),
         uiSpec: TaskUiSpecInputSchema.optional().describe(
           "Optional rich card next to output. See the ui-spec skill.",
@@ -712,6 +713,29 @@ export const registerStoreProgressTool = (server: McpServer) => {
               success: false,
               task: existingTask,
               message: `Completion refused: citations do not match the output. The task stays ${existingTask.status}. Fix these, then call store-progress with status "completed" again (resend citations by index to correct them):\n- ${problems.join("\n- ")}\nThis check refuses once per task; the next completion is accepted and unfixed citations are dropped or listed under "General sources".`,
+            };
+          }
+
+          // A done/fixed/live claim needs a verification: a citation with
+          // `verifies`. Same refuse-once pattern; schema output is not prose.
+          const claim = existingTask.outputSchema
+            ? null
+            : doneClaim(output ?? existingTask.output ?? "");
+          if (
+            claim &&
+            !(await getTaskCitations(taskId)).some((entry) => entry.verifies) &&
+            !(await hasTaskVerificationCheckRefusal(taskId))
+          ) {
+            await createLogEntry({
+              eventType: "task_verification_check_refused",
+              agentId: agent.id,
+              taskId,
+              newValue: claim,
+            });
+            return {
+              success: false,
+              task: existingTask,
+              message: `Completion refused: the output claims "${claim}" with no verification. The task stays ${existingTask.status}. Add a citation with \`verifies\` naming the check you ran this task (CI run on the head SHA, HTTP fetch, screenshot), or write "not yet verified" instead. This check refuses once per task; the next completion is accepted.`,
             };
           }
         }

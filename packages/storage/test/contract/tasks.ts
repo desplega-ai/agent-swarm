@@ -1202,14 +1202,15 @@ export function tasksContract(engine: ContractEngine): void {
         resolvedUrl: "https://x",
         verified: "unchecked",
         general: false,
+        verifies: null,
       };
       await repo.upsertTaskCitation("a", c);
       await repo.upsertTaskCitation("a", { ...c, index: 1, general: true });
-      await repo.upsertTaskCitation("a", { ...c, label: "L" });
+      await repo.upsertTaskCitation("a", { ...c, label: "L", verifies: "CI green at abc123" });
       await repo.upsertTaskCitation("b", { ...c, index: 3 });
       expect(await repo.listTaskCitations("a")).toEqual([
         { ...c, index: 1, general: 1 },
-        { ...c, label: "L", general: 0 },
+        { ...c, label: "L", general: 0, verifies: "CI green at abc123" },
       ]);
       expect(
         (await repo.listTaskCitationsForTasks(["b", "a"])).map((r) => [r.taskId, r.index]),

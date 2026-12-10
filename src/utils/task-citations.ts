@@ -9,6 +9,8 @@ export interface TaskCitation {
   verified: "true" | "false" | "unchecked";
   /** Backs the whole answer rather than one claim; may stay unreferenced in the text. */
   general?: boolean;
+  /** The claim this citation proves; a citation with `verifies` is a verification. */
+  verifies?: string | null;
 }
 
 const CITATION_MARKER = /\[citation:(\d+)\]/g;
@@ -85,6 +87,7 @@ export function taskCitationIssues(
       .filter(
         (entry) =>
           !entry.general &&
+          !entry.verifies &&
           !used.has(entry.index) &&
           !invalid.some((problem) => problem.index === entry.index),
       )
@@ -160,7 +163,9 @@ export function taskCitationSourceGroups(
   const used = citedIndices(referenceText);
   const items = (group: TaskCitation[]) =>
     group.map((citation) => {
-      const label = (citation.label || citation.kind).replace(/\s+/g, " ").trim();
+      const label = (citation.verifies ? `✓ ${citation.verifies}` : citation.label || citation.kind)
+        .replace(/\s+/g, " ")
+        .trim();
       const escaped =
         format === "slack"
           ? label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -217,4 +222,22 @@ export function taskCitationWarnings(text: string, citations: readonly TaskCitat
         `WARNING: citation ${index} is not referenced in output; it renders under "General sources".`,
     ),
   ];
+}
+
+const DONE_CLAIM =
+  /\b(?:done|fixed|deployed|passing|passes|green|works|(?:is|are|now|went) live)\b/i;
+const NEGATION = /\b(?:not|no|never|unverified|without)\b|n't\b/i;
+
+/**
+ * The first sentence of `text` that claims finished work (done, fixed, live,
+ * deployed, passing, green), or null. A sentence with a negation such as
+ * "not yet verified" is not a claim.
+ */
+export function doneClaim(text: string): string | null {
+  return (
+    text
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((sentence) => sentence.trim())
+      .find((sentence) => DONE_CLAIM.test(sentence) && !NEGATION.test(sentence)) ?? null
+  );
 }

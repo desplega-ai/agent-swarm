@@ -228,7 +228,7 @@ describe("citation persistence and completion warnings", () => {
       const args = tool.inputSchema.parse({
         taskId: task.id,
         status: "completed",
-        output: `Done ${entries.map((entry) => `[citation:${entry.index}]`).join(" ")}`,
+        output: `Answer ${entries.map((entry) => `[citation:${entry.index}]`).join(" ")}`,
         citations,
       });
       const result = await tool.handler(args, {
@@ -271,7 +271,7 @@ describe("citation persistence and completion warnings", () => {
       tool.inputSchema.parse({
         taskId: task.id,
         status: "completed",
-        output: "Done [citation:1] [citation:51] now",
+        output: "Answer [citation:1] [citation:51] now",
         citations,
       }),
       { requestInfo: { headers: { "x-agent-id": agentId } } },
@@ -282,7 +282,7 @@ describe("citation persistence and completion warnings", () => {
     expect(stored).toEqual([]);
     const completed = await getTaskById(task.id);
     expect(completed?.status).toBe("completed");
-    expect(renderTaskCitations(completed!.output!, stored)).toBe("Done now");
+    expect(renderTaskCitations(completed!.output!, stored)).toBe("Answer now");
   });
 
   test("accumulates, upserts by index, verifies memory quotes, refuses once, then completes despite bad citations", async () => {
@@ -330,7 +330,7 @@ describe("citation persistence and completion warnings", () => {
     const completion = {
       taskId: task.id,
       status: "completed",
-      output: "Done [citation:1] [citation:9]",
+      output: "Answer [citation:1] [citation:9]",
       citations: [
         { index: 2, kind: "memory", ref: memoryId, quote: "invented statement" },
         { index: 3, kind: "page", ref: "missing-page" },

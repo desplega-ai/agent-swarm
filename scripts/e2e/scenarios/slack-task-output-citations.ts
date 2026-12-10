@@ -29,8 +29,10 @@ export const slackTaskOutputCitations: Scenario = {
       count: number;
       /** Rendered fragments the outcome must contain. */
       expected?: string[];
-      /** The first completion is refused because citation 2 is unreferenced. */
-      refusedFirst?: boolean;
+      /** The first completion is refused with this text. */
+      refusedWith?: string;
+      /** Output text before the marker; defaults to a non-claim. */
+      summary?: string;
     }[] = [
       {
         name: "valid",
@@ -48,6 +50,8 @@ export const slackTaskOutputCitations: Scenario = {
         name: "github-url",
         citations: [{ index: 1, kind: "github", ref: pr, label: "Catalog install" }],
         count: 1,
+        // A negated done claim needs no verification.
+        summary: "Release fixed, not yet verified (github-url).",
         expected: [`<${pr}|[1]>`, `Sources: <${pr}|[1]> Catalog install`],
       },
       {
@@ -63,11 +67,27 @@ export const slackTaskOutputCitations: Scenario = {
         name: "refused",
         citations: [citation, { ...background, general: undefined }],
         count: 2,
-        refusedFirst: true,
+        refusedWith: "Citation 2 is not referenced in the output",
         expected: [
           `Sources: <${ref}|[1]> Release evidence`,
           `General sources: <${ref}|[2]> Background`,
         ],
+      },
+      {
+        name: "unverified",
+        citations: [citation],
+        count: 1,
+        summary: "Release fixed (bare claim).",
+        refusedWith: "with no verification",
+        expected: [`Sources: <${ref}|[1]> Release evidence`],
+      },
+      {
+        // A citation with `verifies` needs no marker and renders with a check mark.
+        name: "verified",
+        citations: [citation, { index: 2, kind: "url", ref, verifies: "release page loads 200" }],
+        count: 2,
+        summary: "Release fixed (verified).",
+        expected: [`General sources: <${ref}|[2]> ✓ release page loads 200`],
       },
     ];
 
@@ -85,16 +105,15 @@ export const slackTaskOutputCitations: Scenario = {
       const taskId = String(task.id);
       const leadId = String(task.agentId);
       await claim(ctx, leadId, taskId);
-      const summary = `Release checked (${testCase.name}).`;
+      const summary = testCase.summary ?? `Release checked (${testCase.name}).`;
       const output = `${summary} [citation:1]`;
       const mcp = await ctx.connectMcp(leadId);
       try {
         const completion = { taskId, status: "completed", output, citations: testCase.citations };
-        if (testCase.refusedFirst) {
+        if (testCase.refusedWith) {
           const refused = await mcp.callTool("store-progress", completion);
           expect(
-            refused.isError === true &&
-              JSON.stringify(refused).includes("Citation 2 is not referenced in the output"),
+            refused.isError === true && JSON.stringify(refused).includes(testCase.refusedWith),
             `store-progress ${testCase.name} was not refused: ${JSON.stringify(refused)}`,
           );
           const pending = await ctx.api("GET", `/api/tasks/${taskId}`);
@@ -121,6 +140,14 @@ export const slackTaskOutputCitations: Scenario = {
       expect(
         stored?.count === testCase.count,
         `${testCase.name} batch persisted unexpected citations`,
+      );
+      const verificationRefusals = ctx.db.get<{ count: number }>(
+        sql`SELECT COUNT(*) AS count FROM agent_log
+          WHERE "taskId" = ${taskId} AND "eventType" = 'task_verification_check_refused'`,
+      );
+      expect(
+        Number(verificationRefusals?.count) === (testCase.name === "unverified" ? 1 : 0),
+        `${testCase.name} logged ${verificationRefusals?.count} verification refusals`,
       );
 
       const outcome = await waitForOutcome(ctx, message.ts, summary);

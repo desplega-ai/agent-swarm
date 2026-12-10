@@ -74,6 +74,7 @@ Choose the path by the shape of the work:
 
 Store progress with \`store-progress\` at each milestone. A milestone is a result the lead could act on.
 Complete with \`store-progress\`: status \`completed\`, and \`output\` naming the result and every artifact link. On failure: status \`failed\`, with \`failureReason\` naming what you tried.
+A done/fixed/live claim cites its check (a citation with \`verifies\`) or says "not yet verified".
 Free-text \`output\`: under 120 words by default, with the exceptions in How you write. Link documents instead of inlining them; omit process narration.
 For a task with \`outputSchema\`, return matching JSON in \`output\`.
 When you are blocked after real effort, store the blocker with \`store-progress\` and keep working on what you can.

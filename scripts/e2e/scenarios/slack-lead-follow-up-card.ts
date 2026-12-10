@@ -300,7 +300,7 @@ export const slackLeadFollowUpCard: Scenario = {
       await pinConn.close();
     }
     await claim(ctx, workerId, pinnedId);
-    await finish(ctx, workerId, pinnedId, { status: "completed", output: "pinned worker done" });
+    await finish(ctx, workerId, pinnedId, { status: "completed", output: "pinned worker finished" });
     const pinnedFollowUpId = await findWorkerFollowUp(ctx, posted.leadId, pinnedId);
     await claim(ctx, posted.leadId, pinnedFollowUpId);
     const pinnedOutput = `pinned follow-up review ${ctx.nonce}`;
@@ -344,7 +344,7 @@ export const slackLeadFollowUpCard: Scenario = {
     const olderId = String(asRecord(older.json).id);
     await claim(ctx, workerId, olderId);
     // A clean completion outside any conversation creates no Lead follow-up.
-    await finish(ctx, workerId, olderId, { status: "completed", output: "older work done" });
+    await finish(ctx, workerId, olderId, { status: "completed", output: "older work finished" });
     const dispatchMessage = await ctx.slack.postMessage({
       channel: GENERAL,
       user: asker(),
@@ -390,7 +390,7 @@ export const slackLeadFollowUpCard: Scenario = {
     await claim(ctx, workerId, dispatchedId);
     await finish(ctx, workerId, dispatchedId, {
       status: "completed",
-      output: "dispatched worker done",
+      output: "dispatched worker finished",
     });
     const dispatchedFollowUpId = await findWorkerFollowUp(ctx, dispatchLeadId, dispatchedId);
     const dispatchedPrompt = followUpPrompt(ctx, dispatchedFollowUpId);
@@ -467,7 +467,7 @@ export const slackLeadFollowUpCard: Scenario = {
     expectStatus(plainRes, [201], "create a worker task outside Slack");
     const plainId = String(asRecord(plainRes.json).id);
     await claim(ctx, workerId, plainId);
-    await finish(ctx, workerId, plainId, { status: "completed", output: "plain worker done" });
+    await finish(ctx, workerId, plainId, { status: "completed", output: "plain worker finished" });
     type FollowUpRow = { id: string; agentId: string; slackChannelId: string | null };
     const readPlain = () =>
       ctx.db.get<FollowUpRow>(
