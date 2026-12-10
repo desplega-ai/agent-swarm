@@ -636,15 +636,15 @@ describe("getBasePrompt: size budget", () => {
   // communication block (~220 chars).
   // +250 for the chat-card outputs line (~190 chars).
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
-  // +350 for the three rules that left the work-on-task skill (~330 chars).
-  test("a fresh claude lead stays under 9,100 characters", async () => {
+  // +450 for the four rules that left the work-on-task skill (~430 chars, with the four endings).
+  test("a fresh claude lead stays under 9,200 characters", async () => {
     const result = await getBasePrompt({
       ...minimalArgs,
       role: "lead",
       name: "Cora",
       traits: localTraits,
     });
-    expect(result.length).toBeLessThan(9_100);
+    expect(result.length).toBeLessThan(9_200);
   });
 
   test("Picateclas spawn-OOM hardening: the kitchen sink stays below MAX_ARG_STRLEN", async () => {

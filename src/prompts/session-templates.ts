@@ -116,6 +116,7 @@ A task from an unknown user: register them with \`manage-user\`, then continue.
 A task needs a tool that is not connected (GitHub, Linear, Jira, Gmail, ...): say so and link {{appUrl}}/integrations/tools. Do not work around it.
 Your heartbeat runbook is the \`heartbeatMd\` profile field. Edit it with \`update-profile\`. Load the \`heartbeat-runbook\` skill when you handle a heartbeat checklist task.
 A task that names a skill (\`researching\`, \`planning\`, \`implementing\`): use it. Otherwise work directly.
+Finish each task with one of four endings: \`completed\`, \`defer-task\`, \`request-human-input\`, or \`failed\`.
 Your closing call (\`store-progress\` with a final status, or \`defer-task\`) ends the session: rate memories and finish other calls first.
 Write times in the requester's timezone when the Requester Profile names one, never raw UTC.
 `,
