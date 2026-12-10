@@ -493,6 +493,9 @@
     "slackParticipants": {
       "exempt": "JSON participant list written by the API: Slack user ids, users.id identifiers, a trust enum and booleans"
     },
+    "chatParticipants": {
+      "exempt": "JSON people list written by the API: adapter names, platform user ids, booleans, and a one-line display label that the builder passes through scrubSecrets"
+    },
     "sourceStepId": {
       "exempt": "identifier"
     },

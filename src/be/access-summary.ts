@@ -40,6 +40,14 @@ export function oneLine(text: string, max = 60): string {
     .slice(0, max);
 }
 
+/**
+ * The operator marked this person as outside the company
+ * (`users.metadata.audience`), the same override that Slack trust reads.
+ */
+export function isExternalAudience(user: Pick<User, "metadata"> | null | undefined): boolean {
+  return (user?.metadata as { audience?: unknown } | undefined)?.audience === "external";
+}
+
 /** Whether the person can sign in. Roles of a person who cannot are not usable. */
 export function isActiveUser(user: Pick<User, "status" | "mergedIntoUserId">): boolean {
   return user.status === "active" && !user.mergedIntoUserId;

@@ -170,7 +170,10 @@ swarm user appears as `(not linked)` with no roles. For a group chat the list
 holds the people who wrote, and each line starts with the label that the task
 text uses for that person's messages. Other members of the group read the
 replies too, so the common access of a group chat is `unknown`, or none when a
-sender is not linked. A `Common access:` line
+sender is not linked. A linked person whom the operator marked as external
+(`users.metadata.audience`) is untrusted, as in Slack: no roles, and the
+untrusted rules apply. The group chat block adds no person's notes. A
+`Common access:` line
 says what every listed person may do: the roles they all hold, the person with
 the lowest access, or none when an untrusted or unlinked person is present. It
 is `unknown` when people exist past the list, for example a session open to

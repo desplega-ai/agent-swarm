@@ -4,6 +4,7 @@ import {
   commonAccess,
   commonAccessText,
   describeAccess,
+  isExternalAudience,
   oneLine,
   slackRowUser,
 } from "../be/access-summary";
@@ -153,7 +154,14 @@ export async function buildTaskThreadParticipants(task: {
   );
 }
 
-/** The people of a multi-person chat channel conversation, resolved at claim. */
+/**
+ * The people of a multi-person chat channel conversation, resolved at claim.
+ * A person the operator marked as external (`users.metadata.audience`) is
+ * untrusted, as in Slack: no roles, and the untrusted rules render. A sender
+ * with no link keeps the authority that chat senders have today, and is
+ * tagged `not linked` with no roles. No person's notes are added here: a
+ * group chat has readers past the list.
+ */
 async function buildChatThreadParticipants(task: {
   requestedByUserId?: string | null;
   chatParticipants?: TaskChatParticipants;
@@ -165,43 +173,34 @@ async function buildChatThreadParticipants(task: {
 
   const rbac = isRbacEnabled();
   const accessPeople: AccessPerson[] = [];
-  let starterProfile: TaskThreadParticipants["starterProfile"];
   const people = await Promise.all(
     stored.people.map(async (person, index) => {
       const identity = await resolveIdentity(person.adapter, person.externalId);
       const user = identity.status === "resolved" ? await getUserById(identity.userId) : undefined;
+      const untrusted = isExternalAudience(user);
       // The row starts with the label that the task text uses for this person's messages,
       // then names the linked user, so the agent can tie a message to its roles.
       const name = oneLine(person.label, 100) || oneLine(person.externalId);
       const title = user?.title ? oneLine(user.title) : "";
-      const linked = user ? `${oneLine(user.name)}${title ? `, ${title}` : ""}` : "not linked";
-      const label = `${name} (${linked})`;
-      const comms = user ? getUserCommsPrefs(user) : undefined;
+      const linked = untrusted
+        ? "external, untrusted"
+        : user
+          ? `${oneLine(user.name)}${title ? `, ${title}` : ""}`
+          : "not linked";
+      const comms = user && !untrusted ? getUserCommsPrefs(user) : undefined;
       const { access, inactive } = rbac
-        ? await describeAccess(user)
+        ? await describeAccess(user, untrusted)
         : { access: undefined, inactive: false };
       // By index: the lookups above finish in any order.
-      accessPeople[index] = { name, inactive, access };
-      if (person.starter && !person.newest && user) {
-        const line = (text: string | undefined) => (rbac && access && text ? oneLine(text) : text);
-        starterProfile = {
-          id: user.id,
-          name: line(user.name) ?? user.name,
-          title: line(user.title),
-          role: line(user.role),
-          notes: getRequesterNotes(user.notes),
-          comms,
-          ...(rbac && access && { accessRoles: access.roles }),
-          ...(rbac && inactive && { accessInactive: true }),
-        };
-      }
+      accessPeople[index] = { name, untrusted, inactive, access };
       const hasProfile =
-        (person.newest && !!task.requestedByUserId && user?.id === task.requestedByUserId) ||
-        (person.starter && !person.newest && !!user);
+        !untrusted &&
+        person.newest &&
+        !!task.requestedByUserId &&
+        user?.id === task.requestedByUserId;
       return {
-        label,
-        // Chat senders keep their existing authority: never render untrusted blocks.
-        trust: "internal" as const,
+        label: `${name} (${linked})`,
+        trust: untrusted ? ("external" as const) : ("internal" as const),
         ...(person.starter && { starter: true }),
         ...(person.newest && { newest: true }),
         ...(person.asked && { asked: true }),
@@ -220,7 +219,6 @@ async function buildChatThreadParticipants(task: {
     // The list holds the people who wrote. Other members of the group read the replies
     // too, so what all of them may do is not known.
     ...(rbac && { commonAccess: commonAccessText(commonAccess(accessPeople, { open: true })) }),
-    ...(starterProfile && { starterProfile }),
   };
 }
 

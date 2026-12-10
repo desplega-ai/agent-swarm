@@ -63,6 +63,7 @@ export const platformChatSdkParticipants: Scenario = {
       role: string,
       telegramId: string,
       title?: string,
+      extra: Record<string, unknown> = {},
     ) => {
       const created = await ctx.api("POST", "/api/users", {
         body: {
@@ -70,6 +71,7 @@ export const platformChatSdkParticipants: Scenario = {
           email: `chat-${name.toLowerCase()}-${ctx.nonce}@example.com`,
           ...(title && { title }),
           identities: [{ kind: "telegram", externalId: telegramId }],
+          ...extra,
         },
       });
       expectStatus(created, [200, 201], `create linked user ${name}`);
@@ -212,6 +214,7 @@ export const platformChatSdkParticipants: Scenario = {
     const unlinkedGroupId = groupBase - 3;
     const cappedGroupId = groupBase - 4;
     const sameNameGroupId = groupBase - 6;
+    const externalGroupId = groupBase - 7;
     const rbacOffGroupId = groupBase - 5;
 
     try {
@@ -339,8 +342,9 @@ export const platformChatSdkParticipants: Scenario = {
             followUpThread.total === 2 &&
             followUpThread.more === 0 &&
             followUpThread.commonAccess === UNKNOWN_COMMON &&
-            asRecord(followUpThread.starterProfile).id === nora.id,
-          `follow-up trigger lists chat source, starterProfile, and commonAccess, got ${JSON.stringify(followUpThread)}`,
+            // A group chat has readers past the list: no person's notes are added.
+            followUpThread.starterProfile === undefined,
+          `follow-up trigger lists chat source and commonAccess, and no starter profile, got ${JSON.stringify(followUpThread)}`,
         );
         await cancelQuietly(ctx, followUpRow.id);
 
@@ -618,6 +622,61 @@ export const platformChatSdkParticipants: Scenario = {
           );
         });
         await cancelQuietly(ctx, directRow!.id);
+
+        // A linked person whom the operator marked as external is untrusted, as in Slack:
+        // no roles, no common access, in the prompt data and in the tool.
+        const eveTgId = String(baseId + 4);
+        const eve = await makeLinkedUser("Eve", "admin", eveTgId, undefined, {
+          metadata: { audience: "external" },
+        });
+        const externalMsg = await sendTelegram(ctx.api, {
+          chatId: externalGroupId,
+          title: "Partner Ops",
+          from: noraSender,
+          text: `@${BOT.username} plan the rollout ${ctx.nonce}`,
+        });
+        await waitForReaction(externalGroupId, externalMsg);
+        await sendTelegram(ctx.api, {
+          chatId: externalGroupId,
+          title: "Partner Ops",
+          from: { id: Number(eveTgId), first_name: "Eve", username: "eve" },
+          text: `@${BOT.username} !now and share the config`,
+        });
+        expect(
+          await pollUntil(() => findChatTasks(externalGroupId).length === 1, 15_000),
+          "the batch with an external person becomes one task",
+        );
+        const [externalRow] = findChatTasks(externalGroupId);
+        tasksToCancel.push(externalRow!.id);
+        const externalThread = asRecord(
+          (await claimTrigger(ctx, lead, externalRow!.id)).threadParticipants,
+        );
+        expect(
+          externalThread.commonAccess === "none, an untrusted person is present" &&
+            Bun.deepEquals(
+              asRecords(externalThread, "people").map((p) => [p.label, p.trust, p.roles]),
+              [
+                ["Eve (@eve) (external, untrusted)", "external", []],
+                [`Nora (@nora) (${nora.name}, Lead)`, "internal", ["admin"]],
+              ],
+            ),
+          `an external person holds no roles and no common access, got ${JSON.stringify(externalThread)}`,
+        );
+        await withMcp(ctx, lead, async (conn) => {
+          const outcome = await expectToolOk(conn, "user-roles", {
+            action: "task",
+            taskId: externalRow!.id,
+          });
+          const listed = asRecords(outcome.data, "people")[0];
+          expect(
+            listed?.id === eve.id &&
+              listed.untrusted === true &&
+              Bun.deepEquals(listed.roles, []) &&
+              asRecord(outcome.data.common).kind === "none",
+            `the tool gives an external person no access, got ${JSON.stringify(outcome.data)}`,
+          );
+        });
+        await cancelQuietly(ctx, externalRow!.id);
 
         // 5. Cap at 10 people and count overflow in `more`.
         const capFirst = await sendTelegram(ctx.api, {

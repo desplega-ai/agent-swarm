@@ -1,5 +1,6 @@
 import { oneLine } from "@/be/access-summary";
 import type { TaskChatParticipant, TaskChatParticipants } from "@/types";
+import { scrubSecrets } from "@/utils/secret-scrubber";
 import type { ChatBufferedMessage } from "./thread-buffer";
 
 /** People listed in the prompt; the rest render as `<N more...>`. */
@@ -15,10 +16,15 @@ function isSkippedSender(userId: string | undefined, botUserId?: string): boolea
   return false;
 }
 
-/** Display label of one chat sender, bounded to one line of at most 60 characters. */
+/**
+ * Display label of one chat sender: one line of at most 60 characters. The
+ * sender sets this text, and it is stored, so it passes through `scrubSecrets`.
+ */
 export function chatSenderLabel(item: ParticipantInput): string {
   return (
-    oneLine(item.facts.from || item.userName || item.userId) || oneLine(item.userId) || "Unknown"
+    oneLine(scrubSecrets(item.facts.from || item.userName || item.userId)) ||
+    oneLine(item.userId) ||
+    "Unknown"
   );
 }
 

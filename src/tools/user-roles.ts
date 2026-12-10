@@ -7,6 +7,7 @@ import {
   commonAccessText,
   describeAccess,
   isActiveUser,
+  isExternalAudience,
   lowestAreas,
   oneLine,
   slackRowUser,
@@ -102,7 +103,8 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
           return {
             ...(user && { user }),
             name: person.label || person.externalId,
-            untrusted: false,
+            // The same override as the prompt: an external person holds no access.
+            untrusted: isExternalAudience(user),
             requester: person.newest === true,
             ...(person.starter && { starter: true }),
           };
