@@ -127,7 +127,7 @@ const SLIM_ROOT_COLUMNS = new SqlQuery([LIST_COLUMNS.slim.replaceAll("agent_task
 
 export class PostgresSessionsRepository extends BaseSessionsRepository {
   /**
-   * Unrevoked tokens first, from the small partial index of migration 433 (most
+   * Unrevoked tokens first, from the small partial index of migration 434 (most
    * rows are revoked); a revoked or unknown hash falls back to the full lookup.
    */
   override async findSessionTokenByHash(tokenHash: string): Promise<SessionTokenLookupRow | null> {
