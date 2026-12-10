@@ -227,12 +227,18 @@ async function buildChatThreadParticipants(task: {
   // Every stored sender counts for trust and for the common access. The prompt lists ten.
   const people = rows.slice(0, CHAT_PARTICIPANT_DISPLAY_CAP);
   const hidden = rows.slice(CHAT_PARTICIPANT_DISPLAY_CAP);
+  // Senders past the storage cap wrote text too, and only their count is known. Their
+  // trust cannot be read, so they count as untrusted.
+  const unknownSenders = stored.more > 0;
+  if (unknownSenders) accessPeople.push({ name: "a sender past the list", untrusted: true });
   return {
     source: "chat",
     total,
     more: stored.more + hidden.length,
     people,
-    ...(hidden.some((row) => row.trust !== "internal") && { untrustedMore: true }),
+    ...((unknownSenders || hidden.some((row) => row.trust !== "internal")) && {
+      untrustedMore: true,
+    }),
     // The list holds the people who wrote. Other members of the group read the replies
     // too, so what all of them may do is not known.
     ...(rbac && { commonAccess: commonAccessText(commonAccess(accessPeople, { open: true })) }),

@@ -1004,7 +1004,7 @@ export const TaskChatParticipantsSchema = z.object({
    * the first ten and still reads trust and roles from all of them.
    */
   people: z.array(TaskChatParticipantSchema),
-  /** Humans past the storage cap. */
+  /** Senders past the storage cap. Their trust is not known, so readers treat them as untrusted. */
   more: z.number().int().min(0),
 });
 export type TaskChatParticipants = z.infer<typeof TaskChatParticipantsSchema>;

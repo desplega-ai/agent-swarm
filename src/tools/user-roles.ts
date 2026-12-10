@@ -115,6 +115,15 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
           };
         }),
       );
+      // Senders past the storage cap wrote text too, and only their count is known. Their
+      // trust cannot be read, so they count as untrusted, as in the prompt.
+      if (chat.more > 0) {
+        people.push({
+          name: `${chat.more} more sender(s), not stored`,
+          untrusted: true,
+          requester: false,
+        });
+      }
       // A group has members past the people who wrote. Only a one-to-one chat is closed.
       return { people, open: !chat.direct };
     }
@@ -222,13 +231,26 @@ export const registerUserRolesTool = (server: McpServer) => {
           ),
           { open },
         );
-        const none = lowestAreas([]);
+        // A new list per use: the output scrubber prints a repeated object as "[Circular]".
+        const none = () => lowestAreas([]);
         // A person who cannot sign in has roles and no usable access.
         const areasOf = ({ access, inactive }: (typeof described)[number]) =>
-          access && !inactive ? accessAreas(access) : none;
+          access && !inactive ? accessAreas(access) : none();
         return toolOk(`Resolved access for ${people.length} person(s) of task ${task.id}.`, {
           data: {
             taskId: task.id,
+            // First: a long people list is cut to the output budget, and this must stay whole.
+            common: {
+              kind: common.kind,
+              summary: commonAccessText(common),
+              // Unknown: people past the list can hold any level.
+              areas:
+                common.kind === "unknown"
+                  ? null
+                  : common.kind === "none"
+                    ? none()
+                    : lowestAreas(audience.map(areasOf)),
+            },
             people: described.map((entry) => ({
               ...(entry.person.user && { id: entry.person.user.id }),
               name: oneLine(entry.person.name),
@@ -241,17 +263,6 @@ export const registerUserRolesTool = (server: McpServer) => {
               grantsAll: entry.access?.grantsAll ?? false,
               areas: areasOf(entry),
             })),
-            common: {
-              kind: common.kind,
-              summary: commonAccessText(common),
-              // Unknown: people past the list can hold any level.
-              areas:
-                common.kind === "unknown"
-                  ? null
-                  : common.kind === "none"
-                    ? none
-                    : lowestAreas(audience.map(areasOf)),
-            },
           },
         });
       }

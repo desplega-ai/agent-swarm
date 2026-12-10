@@ -216,6 +216,7 @@ export const platformChatSdkParticipants: Scenario = {
     const sameNameGroupId = groupBase - 6;
     const externalGroupId = groupBase - 7;
     const relinkGroupId = groupBase - 8;
+    const storedCapGroupId = groupBase - 9;
     const rbacOffGroupId = groupBase - 5;
 
     try {
@@ -924,6 +925,75 @@ export const platformChatSdkParticipants: Scenario = {
             asRecords(cappedThread, "people").every((entry) => entry.trust === "internal") &&
             cappedThread.untrustedMore === true,
           `the prompt lists ten and keeps the trust of the hidden sender, got ${JSON.stringify(cappedThread)}`,
+        );
+
+        // Past the storage cap of 50, only the count of a sender is kept, so its trust is
+        // not known. The prompt data and the tool then treat those senders as untrusted.
+        expectStatus(
+          await off.api("POST", `/api/tasks/${cappedId!}/cancel`, { body: {} }),
+          [200],
+          "cancel the capped task",
+        );
+        for (let i = 0; i <= 49; i++) {
+          const buffered = await sendTelegram(off.api, {
+            chatId: storedCapGroupId,
+            title: "Huge Ops",
+            from: { id: baseId + 400 + i, first_name: `Big${i}`, username: `big${i}` },
+            text: `@${BOT.username} big msg ${i} ${ctx.nonce}`,
+          });
+          await waitForReaction(storedCapGroupId, buffered);
+        }
+        await sendTelegram(off.api, {
+          chatId: storedCapGroupId,
+          title: "Huge Ops",
+          from: { id: baseId + 450, first_name: "Big50", username: "big50" },
+          text: `@${BOT.username} !now big msg 50`,
+        });
+        let hugeId: string | undefined;
+        expect(
+          await pollUntil(async () => {
+            const list = await off.api("GET", "/api/tasks?source=chat&limit=20");
+            const match = asRecords(list.json, "tasks").find((t) =>
+              String(t.task).includes(`big msg 0 ${ctx.nonce}`),
+            );
+            if (!match) return false;
+            hugeId = asString(match.id, "huge task id");
+            return true;
+          }, 20_000),
+          "the 51-sender batch becomes one task",
+        );
+        const hugeStored = asRecord(
+          JSON.parse(
+            disabled.db.get<{ chatParticipants: string | null }>(
+              sql`SELECT "chatParticipants" FROM agent_tasks WHERE id = ${hugeId!}`,
+            )?.chatParticipants ?? "{}",
+          ),
+        );
+        const hugeThread = asRecord((await claimTrigger(off, offLead, hugeId!)).threadParticipants);
+        expect(
+          asRecords(hugeStored, "people").length === 50 &&
+            hugeStored.more === 1 &&
+            hugeThread.total === 51 &&
+            hugeThread.more === 41 &&
+            hugeThread.untrustedMore === true,
+          `a sender past the storage cap counts as untrusted, got ${JSON.stringify({ more: hugeStored.more, hugeThread })}`,
+        );
+        await withMcp(
+          { ...off, connectMcp: disabled.connectMcp } as ScenarioContext,
+          offLead,
+          async (conn) => {
+            const outcome = await expectToolOk(conn, "user-roles", {
+              action: "task",
+              taskId: hugeId!,
+            });
+            // A list this long goes over the tool's output budget: the people rows are cut
+            // and the rest spills to the overflow store. The summary comes first and is whole.
+            const common = asRecord(outcome.data.common);
+            expect(
+              common.kind === "none" && common.summary === "none, an untrusted person is present",
+              `the tool counts the unstored sender as untrusted, got ${String(common.summary)}`,
+            );
+          },
         );
       } finally {
         await disabled.stop();
