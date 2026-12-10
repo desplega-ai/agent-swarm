@@ -792,7 +792,7 @@ declare module "swarm-extension" {
     /** The reason given for the reopen. */
     reason?: string;
   }
-  /** A workflow run, top-level or child, turned terminal. Never sent for `running` or `waiting`. */
+  /** A workflow run, top-level or child, turned terminal. Sent once per live-to-terminal change, never for `running` or `waiting`; a retried run reuses its `runId` and can finish again. */
   export interface WorkflowRunFinishedEvent {
     runId: string;
     workflowId: string;
@@ -1019,7 +1019,7 @@ declare module "swarm-extension" {
       modify: never;
       result: void;
     };
-    "post.workflow.runFinished": {
+    "post.workflow.run.finished": {
       event: WorkflowRunFinishedEvent;
       modify: never;
       result: void;

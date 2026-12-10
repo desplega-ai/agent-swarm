@@ -150,7 +150,7 @@ const onWorkflowRunFinished = observed("workflow.run.finished", async (data) => 
   const status = source.status as WorkflowRunFinishedEvent["status"];
   // emitRunFinished already drops live statuses; this keeps a stray running/waiting emit out too.
   if (!runId || !workflowId || !isTerminalWorkflowRunStatus(status)) return;
-  await dispatchPost("post.workflow.runFinished", { runId, workflowId, status });
+  await dispatchPost("post.workflow.run.finished", { runId, workflowId, status });
 });
 
 const onSlackMessage = observed("slack.message", async (data) => {

@@ -389,7 +389,7 @@ export interface TaskReopenedEvent extends TaskEvent {
   reason?: string;
 }
 
-/** A workflow run, top-level or child, turned terminal. Never sent for `running` or `waiting`. */
+/** A workflow run, top-level or child, turned terminal. Sent once per live-to-terminal change, never for `running` or `waiting`; a retried run reuses its `runId` and can finish again. */
 export interface WorkflowRunFinishedEvent {
   runId: string;
   workflowId: string;
@@ -587,7 +587,7 @@ export interface SwarmEventMap {
   "post.task.skipped": { event: TaskSkippedEvent; modify: never; result: void };
   "post.task.reopened": { event: TaskReopenedEvent; modify: never; result: void };
   "post.task.unassigned": { event: TaskEvent; modify: never; result: void };
-  "post.workflow.runFinished": { event: WorkflowRunFinishedEvent; modify: never; result: void };
+  "post.workflow.run.finished": { event: WorkflowRunFinishedEvent; modify: never; result: void };
   "post.slack.message": { event: SlackMessageEvent; modify: never; result: void };
   "post.chat.message": { event: ChatMessageEvent; modify: never; result: void };
   "post.approval.resolved": { event: ApprovalResolvedEvent; modify: never; result: void };

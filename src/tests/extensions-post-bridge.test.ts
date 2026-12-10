@@ -43,7 +43,7 @@ const NEW_EVENTS = [
   "post.task.skipped",
   "post.task.reopened",
   "post.task.unassigned",
-  "post.workflow.runFinished",
+  "post.workflow.run.finished",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -703,7 +703,7 @@ describe("extension post bridge: new events", () => {
       },
       {
         name: "updateWorkflowRun to waiting, then completed",
-        event: "post.workflow.runFinished",
+        event: "post.workflow.run.finished",
         drive: async () => {
           const workflow = await createWorkflow({
             name: `post-bridge-run-finished-${crypto.randomUUID()}`,
