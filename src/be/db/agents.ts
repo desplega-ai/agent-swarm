@@ -236,7 +236,10 @@ export async function getAgentNamesByIds(ids: readonly string[]): Promise<Map<st
 export async function getAgentHeader(
   id: string,
 ): Promise<Pick<Agent, "id" | "name" | "isLead" | "status" | "role"> | null> {
-  return memoizedRead("agent", `header:${id}`, async () => {
+  // Disjoint keys per projection: a custom agent id can be any string, so a
+  // bare id could equal another agent's projection key. Same kind, so the
+  // same write epoch invalidates both.
+  return memoizedRead("agent", `header\u0000${id}`, async () => {
     const row = await agentsRepo().findAgentHeaderById(id);
     return row
       ? {
@@ -251,7 +254,7 @@ export async function getAgentHeader(
 }
 
 export async function getAgentById(id: string): Promise<Agent | null> {
-  return memoizedRead("agent", id, async () => {
+  return memoizedRead("agent", `full\u0000${id}`, async () => {
     const row = await agentsRepo().findAgentById(id);
     return row ? rowToAgent(row) : null;
   });

@@ -252,13 +252,15 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
     // A window with no legacy row (see LEGACY_CREDENTIAL) and no user filter
     // reads no task column: skip the join. The date type groups into a hash of
     // one bucket per day, where the text of to_char hid the day count.
-    const legacy = await this.db.get<{ at: string }>(
-      sql`SELECT applied_at AS at FROM _migrations WHERE version = 307`,
-    );
-    const joinTasks =
-      filter.user !== undefined ||
-      (legacy !== null &&
-        (!filter.startDate || Date.parse(filter.startDate) < Date.parse(legacy.at)));
+    // PostgreSQL compares startDate with the cutoff, as the WHERE clause reads
+    // it: it accepts dates Date.parse rejects (20261007) and keeps microseconds.
+    const start = filter.startDate || null;
+    const legacy = await this.db.get<{ legacy: unknown }>(sql`
+      SELECT EXISTS (SELECT 1 FROM _migrations
+                      WHERE version = 307
+                        AND (CAST(${start} AS timestamptz) IS NULL
+                          OR CAST(${start} AS timestamptz) < applied_at)) AS legacy`);
+    const joinTasks = filter.user !== undefined || Number(legacy?.legacy) === 1;
     const credentialType = joinTasks ? CREDENTIAL_TYPE : sql`sc."credentialKeyType"`;
     return this.db.query<SessionCostDailySummaryRow>(sql`
       SELECT

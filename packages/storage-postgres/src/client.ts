@@ -589,6 +589,47 @@ export class PostgresClient implements DbClient {
     }, 0);
   }
 
+  /**
+   * Statements that Postgres refuses inside a transaction (CREATE or DROP
+   * INDEX CONCURRENTLY), each autocommitted on one reserved connection. A
+   * fenced client's plain statement runs in a write transaction (`execute`),
+   * where they fail with SQLSTATE 25001. Ownership is kept: with a fence, each
+   * `run` first checks on that connection, in a short transaction, that this
+   * process still owns the database, and throws `OwnershipLostError` if not.
+   * `unfenced` skips the check: only for a statement that writes nothing, such
+   * as releasing a session lock the callback took.
+   */
+  async autocommit<T>(
+    fn: (
+      run: (text: string) => Promise<Record<string, unknown>[]>,
+      unfenced: (text: string) => Promise<Record<string, unknown>[]>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    if (this.inTransaction()) {
+      throw new Error("[pg-client] autocommit() was called inside a transaction");
+    }
+    const conn = await this.pool.reserve();
+    const fence = this.options.fence;
+    const unfenced = async (text: string) => [...(await conn.unsafe(text))];
+    try {
+      return await fn(async (text) => {
+        if (fence) {
+          await conn.unsafe("BEGIN");
+          try {
+            await checkOwnerFence(conn, fence);
+            await conn.unsafe("COMMIT");
+          } catch (err) {
+            await conn.unsafe("ROLLBACK").catch(() => {});
+            throw err;
+          }
+        }
+        return unfenced(text);
+      }, unfenced);
+    } finally {
+      conn.release();
+    }
+  }
+
   async close(): Promise<void> {
     await this.pool.close({ timeout: 5 });
   }

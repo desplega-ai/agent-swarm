@@ -156,4 +156,37 @@ describe("memory full text [postgres]", () => {
       expect(hits.map((row) => row.id)).toEqual(["tx1"]);
     });
   });
+
+  test("a term scores only in a document that matches it: a common word and a rare phrase", async () => {
+    const repo = storage.repos.memory;
+    const add = async (id: string, name: string, content: string) => {
+      await insertMemory(id, name, content);
+      await repo.insertFtsRow(id, name, content);
+    };
+    // "alpha" is in most documents (its weight is the floor); "blue-heron" is rare.
+    for (let i = 0; i < 12; i++) await add(`common${i}`, "log", `alpha filler entry ${i}`);
+    await add("words", "note", "alpha blue");
+    await add(
+      "phrase",
+      "field note",
+      "a blue heron waded across the shallow lake at dawn while the mist lifted over reeds, stones, boats and the quiet northern shore",
+    );
+    try {
+      const hits = await repo.searchFtsRows(["alpha", "blue-heron"], ALL, 50);
+      const order = hits.map((row) => row.id);
+      // The document with the rare phrase ranks above every document without it.
+      expect(order.indexOf("phrase")).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf("phrase")).toBeLessThan(order.indexOf("words"));
+      // "alpha blue" never matched the phrase: it scores as the other alpha-only documents.
+      const rank = (id: string) => hits.find((row) => row.id === id)?.rank ?? Number.NaN;
+      expect(rank("words")).toBeGreaterThan(rank("phrase"));
+      expect(Math.abs(rank("words"))).toBeLessThan(1e-3);
+    } finally {
+      await repo.deleteMemoriesByIds([
+        "words",
+        "phrase",
+        ...Array.from({ length: 12 }, (_, i) => `common${i}`),
+      ]);
+    }
+  });
 });

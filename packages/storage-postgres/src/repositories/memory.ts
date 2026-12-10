@@ -60,9 +60,10 @@ function float32s(bytes: Uint8Array): Float32Array {
   return out;
 }
 
-/** A float32 blob as a pgvector value (the text form round-trips each float32 exactly). */
+/** Trusted SQL text (a dimension number), inlined so it matches the index expression. */
 const raw = (text: string) => new SqlQuery([text], []);
 
+/** A float32 blob as a pgvector value (the text form round-trips each float32 exactly). */
 function vectorValue(bytes: Uint8Array): SqlQuery {
   return sql`CAST(${`[${Array.from(float32s(bytes)).join(",")}]`} AS vector)`;
 }
@@ -143,10 +144,15 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
     if (parsed.length === 0) return [];
     const tsquery = (text: string) => sql`CAST(${text} AS tsquery)`;
     const any = tsquery(parsed.map((p) => `(${p.query})`).join(" | "));
+    // A term scores only in a document that matches it: ts_rank gives a phrase
+    // a positive score for its words alone, so without the guard a document
+    // with "alpha blue" took the rare weight of "blue-heron".
     const score = sqlJoin(
       parsed.map(
         (p) =>
-          sql`CAST(${p.idf} AS double precision) * ts_rank('{1,1,1,1}', f.doc, ${tsquery(p.query)}, 1)`,
+          sql`CASE WHEN f.doc @@ ${tsquery(p.query)}
+                THEN CAST(${p.idf} AS double precision) * ts_rank('{1,1,1,1}', f.doc, ${tsquery(p.query)}, 1)
+                ELSE 0 END`,
       ),
       sql` + `,
     );
@@ -162,7 +168,7 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
        ORDER BY rank, m.id`);
   }
 
-  searchVecRows(
+  async searchVecRows(
     embedding: Uint8Array,
     filter: MemorySearchFilter,
     _knn: number,
@@ -170,26 +176,40 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
     reader?: MemoryReadExecutor,
   ): Promise<(AgentMemoryRow & { distance: number })[]> {
     // The filter runs inside the nearest-neighbour scan, so k is no ceiling:
-    // sqlite-vec takes the k nearest rows first and filters after. The
-    // distance expression is the one of the HNSW index PostgresMemoryIndexes
-    // builds for the configured dimension (iterative scan, see client.ts), so
-    // the search is approximate there and exact for any other dimension.
-    const dims = float32s(embedding).length;
-    const vector = sql`CAST(v.embedding AS vector(${raw(String(dims))}))`;
+    // sqlite-vec takes the k nearest rows first and filters after. The first
+    // statement's distance expression is the one of the HNSW index
+    // PostgresMemoryIndexes builds for the configured dimension (iterative
+    // scan, see client.ts), so it is approximate there and exact for any other
+    // dimension. The second is always exact.
+    const dims = raw(String(float32s(embedding).length));
+    const query = vectorValue(embedding);
     const conditions = this.searchConditions(
-      [sql`vector_dims(v.embedding) = ${raw(String(dims))}`],
+      [sql`vector_dims(v.embedding) = ${dims}`],
       filter,
       "m",
     );
-    return this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
-      SELECT m.*, n.distance
-        FROM (SELECT v.memory_id, ${vector} <=> ${vectorValue(embedding)} AS distance
-                FROM memory_vec v JOIN agent_memory m ON m.id = v.memory_id
-               WHERE ${sqlJoin(conditions, sql` AND `)}
-               ORDER BY distance
-               LIMIT ${limit}) n
-        JOIN agent_memory m ON m.id = n.memory_id
-       ORDER BY n.distance, m.id`);
+    // The id breaks distance ties inside the cutoff, so equal distances keep the
+    // lowest ids (Incremental Sort on the index order). The relaxed iterative
+    // scan returns rows only roughly by distance, and Incremental Sort trusts
+    // that prefix: MATERIALIZED and `distance + 0` force a real sort after it
+    // (pgvector's documented pattern for relaxed_order).
+    const search = (distance: SqlQuery) =>
+      this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
+        WITH n AS MATERIALIZED (
+          SELECT v.memory_id, ${distance} AS distance
+            FROM memory_vec v JOIN agent_memory m ON m.id = v.memory_id
+           WHERE ${sqlJoin(conditions, sql` AND `)}
+           ORDER BY distance, v.memory_id
+           LIMIT ${limit})
+        SELECT m.*, n.distance
+          FROM n JOIN agent_memory m ON m.id = n.memory_id
+         ORDER BY n.distance + 0, m.id`);
+    const approximate = await search(sql`CAST(v.embedding AS vector(${dims})) <=> ${query}`);
+    if (approximate.length >= limit) return approximate;
+    // Short: a selective filter can leave the HNSW scan's candidate lists with
+    // fewer eligible rows than the limit, though more exist. The uncast
+    // expression matches no index, so this one ranks every eligible row.
+    return search(sql`v.embedding <=> ${query}`);
   }
 
   async scoreCappedRows(

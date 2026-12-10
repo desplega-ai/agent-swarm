@@ -7,6 +7,13 @@ import type {
   MemorySearchIndexes,
   MemoryVectorsState,
 } from "@desplega/storage";
+import { PostgresClient } from "./client";
+
+/** Session advisory lock of the HNSW build (next to the keys of migrations.ts and boot.ts). */
+const VECTOR_INDEX_LOCK_KEY = 7_365_420_304n;
+
+/** A boolean as the driver returns it (true) or as the read codec does (1). */
+const isTrue = (value: unknown) => value === true || value === 1;
 
 /**
  * The memory search indexes of the Postgres engine. The chain creates both:
@@ -57,13 +64,17 @@ export class PostgresMemoryIndexes implements MemorySearchIndexes {
     console.log(
       `[memory-vec] pgvector extension_loaded=true vector_dimensions=${dimensions} (memory_vec from migration 369)`,
     );
-    this.buildVectorIndex(dimensions).catch((error) =>
+    this.vectorIndexBuild = this.buildVectorIndex(dimensions).catch((error) => {
       console.warn(
         `[memory-vec] HNSW index for ${dimensions} dimensions not built (search stays exact): ${error instanceof Error ? error.message : String(error)}`,
-      ),
-    );
+      );
+      return false;
+    });
     return { initialized: true, lastPopulate: null };
   }
+
+  /** The background build ensureVectors started (true when it built the index). */
+  vectorIndexBuild: Promise<boolean> | null = null;
 
   /**
    * The HNSW index of the configured dimension, built once in the background:
@@ -71,25 +82,48 @@ export class PostgresMemoryIndexes implements MemorySearchIndexes {
    * writes flowing during the build. An expression index on the cast, partial
    * on the dimension, so memory_vec keeps no fixed dimension; searchVecRows
    * repeats both expressions.
+   *
+   * CONCURRENTLY cannot run in a transaction, and the API's fenced client runs
+   * every plain statement in one: the statements go through
+   * `PostgresClient.autocommit`, which checks ownership before each of them.
+   * A session lock (tried, never waited on: a waiting statement holds a
+   * snapshot the build would wait for) keeps two processes from dropping
+   * each other's build. Resolves true when this call built the index.
    */
-  async buildVectorIndex(dimensions: number): Promise<void> {
-    if (!Number.isInteger(dimensions) || dimensions <= 0) return;
+  async buildVectorIndex(dimensions: number): Promise<boolean> {
+    if (!Number.isInteger(dimensions) || dimensions <= 0) return false;
     const name = `idx_memory_vec_hnsw_${dimensions}`;
-    const state = await this.client.get<{ valid: unknown; building: unknown }>(
-      `SELECT i.indisvalid AS valid,
-              EXISTS (SELECT 1 FROM pg_stat_progress_create_index p WHERE p.index_relid = i.indexrelid) AS building
-         FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = $1`,
-      [name],
-    );
-    if (state?.valid || state?.building) return;
-    // A failed concurrent build leaves an INVALID index behind: drop it first.
-    if (state) await this.client.run(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
-    await this.client.run(
-      `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON memory_vec
-         USING hnsw ((CAST(embedding AS vector(${dimensions}))) vector_cosine_ops)
-         WHERE vector_dims(embedding) = ${dimensions}`,
-    );
-    console.log(`[memory-vec] HNSW index ${name} ready`);
+    const build = async (run: (text: string) => Promise<Record<string, unknown>[]>) => {
+      const [state] = await run(
+        `SELECT i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+          WHERE c.relname = '${name}'`,
+      );
+      if (isTrue(state?.valid)) return false;
+      // A failed concurrent build leaves an INVALID index behind: drop it first.
+      if (state) await run(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+      await run(
+        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON memory_vec
+           USING hnsw ((CAST(embedding AS vector(${dimensions}))) vector_cosine_ops)
+           WHERE vector_dims(embedding) = ${dimensions}`,
+      );
+      console.log(`[memory-vec] HNSW index ${name} ready`);
+      return true;
+    };
+    if (!(this.client instanceof PostgresClient)) {
+      // shortcut: a wrapped client (bench, recording tests) has no autocommit,
+      // no fence and no fixed connection for a session lock; it builds as is.
+      return build((text) => this.client.query<Record<string, unknown>>(text));
+    }
+    return this.client.autocommit(async (run, unfenced) => {
+      const [lock] = await run(`SELECT pg_try_advisory_lock(${VECTOR_INDEX_LOCK_KEY}) AS locked`);
+      if (!isTrue(lock?.locked)) return false;
+      try {
+        return await build(run);
+      } finally {
+        // Unfenced: the session lock goes even after this process lost ownership.
+        await unfenced(`SELECT pg_advisory_unlock(${VECTOR_INDEX_LOCK_KEY})`);
+      }
+    });
   }
 
   async healthCounts(vectorBytes: number): Promise<MemoryHealthCountsRow> {
