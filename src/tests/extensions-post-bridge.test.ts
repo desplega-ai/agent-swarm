@@ -43,6 +43,7 @@ const NEW_EVENTS = [
   "post.task.skipped",
   "post.task.reopened",
   "post.task.unassigned",
+  "post.workflow.runFinished",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -700,6 +701,22 @@ describe("extension post bridge: new events", () => {
           return { task: expect.objectContaining({ id: task.id, status: "unassigned" }) };
         },
       },
+      {
+        name: "updateWorkflowRun to waiting, then completed",
+        event: "post.workflow.runFinished",
+        drive: async () => {
+          const workflow = await createWorkflow({
+            name: `post-bridge-run-finished-${crypto.randomUUID()}`,
+            definition: { nodes: [] },
+          });
+          const runId = crypto.randomUUID();
+          await createWorkflowRun({ id: runId, workflowId: workflow.id });
+          // A live status must not fire the hook; only the terminal write does.
+          await updateWorkflowRun(runId, { status: "waiting" });
+          await updateWorkflowRun(runId, { status: "completed" });
+          return { runId, workflowId: workflow.id, status: "completed" };
+        },
+      },
     );
 
     for (const { name, event = "post.vcs.event", drive, data, expected } of cases) {
@@ -726,6 +743,12 @@ describe("extension post bridge: new events", () => {
       // A reopen without its previous status is dropped.
       const task = await createTaskExtended("malformed reopen", { source: "api" });
       workflowEventBus.emit("task.reopened", { taskId: task.id, status: "pending" });
+      // A run that is still live never reaches extensions.
+      workflowEventBus.emit("workflow.run.finished", {
+        runId: "r",
+        workflowId: "w",
+        status: "running",
+      });
       // A valid event after them proves they were skipped, not still in flight.
       workflowEventBus.emit("gitlab.note.created", { repo: "acme/api", number: 4 });
       await waitForEvents(1);

@@ -389,6 +389,13 @@ export interface TaskReopenedEvent extends TaskEvent {
   reason?: string;
 }
 
+/** A workflow run, top-level or child, turned terminal. Never sent for `running` or `waiting`. */
+export interface WorkflowRunFinishedEvent {
+  runId: string;
+  workflowId: string;
+  status: "completed" | "failed" | "cancelled" | "skipped";
+}
+
 export interface SlackMessageEvent {
   channelId: string;
   userId: string;
@@ -580,6 +587,7 @@ export interface SwarmEventMap {
   "post.task.skipped": { event: TaskSkippedEvent; modify: never; result: void };
   "post.task.reopened": { event: TaskReopenedEvent; modify: never; result: void };
   "post.task.unassigned": { event: TaskEvent; modify: never; result: void };
+  "post.workflow.runFinished": { event: WorkflowRunFinishedEvent; modify: never; result: void };
   "post.slack.message": { event: SlackMessageEvent; modify: never; result: void };
   "post.chat.message": { event: ChatMessageEvent; modify: never; result: void };
   "post.approval.resolved": { event: ApprovalResolvedEvent; modify: never; result: void };

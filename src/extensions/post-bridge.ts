@@ -1,4 +1,5 @@
 import { getTaskById } from "../be/db";
+import { isTerminalWorkflowRunStatus } from "../be/db/workflow-runs";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { workflowEventBus } from "../workflows/event-bus";
 import type {
@@ -11,6 +12,7 @@ import type {
   VcsEvent,
   VcsEventKind,
   VcsProvider,
+  WorkflowRunFinishedEvent,
 } from "./contract";
 import { dispatchPost, extensionIdForAgent } from "./dispatcher";
 
@@ -139,6 +141,16 @@ const onTaskUnassigned = observed("task.unassigned", async (data) => {
       { task },
       { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
     );
+});
+
+const onWorkflowRunFinished = observed("workflow.run.finished", async (data) => {
+  const source = (data ?? {}) as Record<string, unknown>;
+  const runId = text(source.runId);
+  const workflowId = text(source.workflowId);
+  const status = source.status as WorkflowRunFinishedEvent["status"];
+  // emitRunFinished already drops live statuses; this keeps a stray running/waiting emit out too.
+  if (!runId || !workflowId || !isTerminalWorkflowRunStatus(status)) return;
+  await dispatchPost("post.workflow.runFinished", { runId, workflowId, status });
 });
 
 const onSlackMessage = observed("slack.message", async (data) => {
@@ -426,6 +438,7 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["task.skipped", onTaskSkipped],
   ["task.reopened", onTaskReopened],
   ["task.unassigned", onTaskUnassigned],
+  ["workflow.run.finished", onWorkflowRunFinished],
   ["slack.message", onSlackMessage],
   ["approval.resolved", onApprovalResolved],
   ["task.budget_refused", onTaskBudgetRefused],
