@@ -681,6 +681,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "411_script_runs_workflow_run.sql");
       // 424 alters script_runs and workflow_runs, which this fixture does not create.
       markMigrationApplied(database, "424_runs_schedule_id.sql");
+      // 425 backfills agent_tasks from scheduled_tasks, which this fixture does not create.
+      markMigrationApplied(database, "425_task_deferred_wait.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
