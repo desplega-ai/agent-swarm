@@ -429,6 +429,10 @@
       "description": "The real hook and codex-hook commands report native tool calls to an extension: sentinel blocked, rewritten, control passes, API down passes, no extension means no round trip",
       "scenarios": ["native-tool-hooks"]
     },
+    "claude-dynamic-prompt-cache-ttl": {
+      "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",
+      "scenarios": ["core-prompt-cache-ttl"]
+    },
     "external-script-endpoint": {
       "description": "A saved script exposed as a bearer or open HTTP endpoint and invoked from outside.",
       "scenarios": ["platform-edge"]
