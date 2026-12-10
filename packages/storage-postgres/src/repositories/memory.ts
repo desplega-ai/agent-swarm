@@ -188,28 +188,38 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
       filter,
       "m",
     );
-    // The id breaks distance ties inside the cutoff, so equal distances keep the
-    // lowest ids (Incremental Sort on the index order). The relaxed iterative
-    // scan returns rows only roughly by distance, and Incremental Sort trusts
-    // that prefix: MATERIALIZED and `distance + 0` force a real sort after it
-    // (pgvector's documented pattern for relaxed_order).
-    const search = (distance: SqlQuery) =>
+    // Equal distances at the cutoff keep the lowest ids. The candidates are cut
+    // on the distance alone: an index ordered by an operator gives no prefix
+    // for an Incremental Sort before PostgreSQL 17, so `ORDER BY distance, id`
+    // turns the HNSW scan into a sequential scan there. WITH TIES keeps every
+    // row tied with the last one instead, and the outer sort breaks the ties
+    // by id. The relaxed iterative scan returns rows only roughly by distance:
+    // MATERIALIZED and `distance + 0` force a real sort after it (pgvector's
+    // documented pattern for relaxed_order). The exact scan has no index to
+    // keep: it orders by id too, so its sort stays a bounded top-N.
+    const search = (distance: SqlQuery, cut: SqlQuery) =>
       this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
         WITH n AS MATERIALIZED (
           SELECT v.memory_id, ${distance} AS distance
             FROM memory_vec v JOIN agent_memory m ON m.id = v.memory_id
            WHERE ${sqlJoin(conditions, sql` AND `)}
-           ORDER BY distance, v.memory_id
-           LIMIT ${limit})
+           ${cut})
         SELECT m.*, n.distance
           FROM n JOIN agent_memory m ON m.id = n.memory_id
-         ORDER BY n.distance + 0, m.id`);
-    const approximate = await search(sql`CAST(v.embedding AS vector(${dims})) <=> ${query}`);
+         ORDER BY n.distance + 0, m.id
+         LIMIT ${limit}`);
+    const approximate = await search(
+      sql`CAST(v.embedding AS vector(${dims})) <=> ${query}`,
+      sql`ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES`,
+    );
     if (approximate.length >= limit) return approximate;
     // Short: a selective filter can leave the HNSW scan's candidate lists with
     // fewer eligible rows than the limit, though more exist. The uncast
     // expression matches no index, so this one ranks every eligible row.
-    return search(sql`v.embedding <=> ${query}`);
+    return search(
+      sql`v.embedding <=> ${query}`,
+      sql`ORDER BY distance, v.memory_id LIMIT ${limit}`,
+    );
   }
 
   async scoreCappedRows(

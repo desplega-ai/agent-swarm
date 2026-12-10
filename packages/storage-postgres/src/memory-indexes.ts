@@ -85,7 +85,9 @@ export class PostgresMemoryIndexes implements MemorySearchIndexes {
    *
    * CONCURRENTLY cannot run in a transaction, and the API's fenced client runs
    * every plain statement in one: the statements go through
-   * `PostgresClient.autocommit`, which checks ownership before each of them.
+   * `PostgresClient.autocommit`, which holds the write fence for the whole
+   * build and checks ownership before each statement: a takeover waits for
+   * the statement in flight, and the build stops at the next one.
    * A session lock (tried, never waited on: a waiting statement holds a
    * snapshot the build would wait for) keeps two processes from dropping
    * each other's build. Resolves true when this call built the index.

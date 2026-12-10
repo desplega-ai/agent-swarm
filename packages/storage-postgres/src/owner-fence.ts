@@ -13,6 +13,9 @@ export { OWNER_FENCE_KEY };
  * for every transaction the old owner started before the takeover. A
  * transaction the old owner starts after the takeover fails the check. So no
  * write of the old owner commits after the new owner starts writing.
+ * Statements that cannot run in a transaction (`PostgresClient.autocommit`)
+ * hold the fence in shared mode on their session instead, for the whole
+ * sequence, and check ownership before each statement.
  */
 export type OwnerFence = {
   /** Backend pid of the lock session that holds `PROCESS_LOCK_KEY` for this process. */

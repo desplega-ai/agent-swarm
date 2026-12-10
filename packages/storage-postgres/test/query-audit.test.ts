@@ -421,6 +421,52 @@ describe("memory vector search [postgres]", () => {
     expect(await ids(5)).toEqual(["tie01", "tie02", "tie03", "tie04", "tie05"]);
   });
 
+  test("indexed search: more equal distances than the limit keep the lowest ids", async () => {
+    // Ten equal 2-D embeddings among twenty others, inserted in id order, on
+    // an HNSW index small enough that one scan visits every row (ef_search
+    // 100): only the tie handling decides which equal rows come back. The
+    // scan returns equal vectors in graph order: pgvector keeps up to ten in
+    // one element and returns the last inserted first.
+    await insertMemories(
+      `SELECT 'dup' || lpad(g::text, 2, '0'), 'dupes', 'agent', 'd', 'd', 'manual', now(), now()
+         FROM generate_series(1, 30) g`,
+    );
+    for (let g = 1; g <= 30; g++) {
+      await vdb.run(`INSERT INTO memory_vec (memory_id, embedding) VALUES ($1, $2::vector)`, [
+        `dup${String(g).padStart(2, "0")}`,
+        g <= 10 ? "[1,2]" : `[${g},${-g}]`,
+      ]);
+    }
+    await vdb.run(`
+      CREATE INDEX idx_memory_vec_hnsw_2 ON memory_vec
+        USING hnsw ((CAST(embedding AS vector(2))) vector_cosine_ops)
+        WHERE vector_dims(embedding) = 2`);
+    // Thirty rows: the planner would sort a sequential scan; take the index.
+    const plans: string[] = [];
+    const reader = {
+      query: <T>(text: string, params: never[]) =>
+        vdb.transaction(async (tx) => {
+          await tx.run("SET LOCAL enable_seqscan = off");
+          const plan = await tx.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, params);
+          plans.push(plan.map((row) => row["QUERY PLAN"]).join("\n"));
+          return tx.query<T>(text, params);
+        }),
+      get: async <T>(text: string, params: never[]) => vdb.get<T>(text, params),
+    };
+    const query = vec([1, 2]).bytes;
+    const dupes = agentScope("dupes");
+    for (const limit of [1, 3, 5]) {
+      plans.length = 0;
+      const rows = await vstore.repos.memory.searchVecRows(query, dupes, limit, limit, reader);
+      // One statement, on the index: the exact fallback did not run.
+      expect(plans).toHaveLength(1);
+      expect(plans[0]).toContain("idx_memory_vec_hnsw_2");
+      expect(rows.map((row) => row.id)).toEqual(
+        Array.from({ length: limit }, (_, i) => `dup${String(i + 1).padStart(2, "0")}`),
+      );
+    }
+  });
+
   test("the HNSW build runs in autocommit through the fenced client: first boot and recovery", async () => {
     // A few 8-D rows; the API's client: the one-process lock and its write fence.
     await insertMemories(
@@ -487,6 +533,165 @@ describe("memory vector search [postgres]", () => {
     } finally {
       await stale.close();
     }
+  });
+
+  // A takeover while the old owner's CONCURRENTLY statement runs. A writer
+  // transaction on memory_vec (with an xid) holds the statement at its first
+  // wait; once it commits, the build also waits for every older snapshot.
+  describe("an ownership handoff during the HNSW build", () => {
+    type Lock = Awaited<ReturnType<typeof acquireProcessLock>>;
+    const fenceKey = 7_365_420_303n; // OWNER_FENCE_KEY
+
+    /** The old owner's build, held by a writer until `commit`, and the admin session. */
+    async function startHeldBuild(dimensions: number, statement: "CREATE" | "DROP") {
+      const lock = await acquireProcessLock(vectors.url, { waitMs: 5_000 });
+      const fenced = createPostgresClient(vectors.url, {
+        max: 2,
+        fence: { ownerPid: lock.pid, ownerBackendStart: lock.backendStart },
+      });
+      const admin = new Bun.SQL({ url: vectors.url, max: 4 });
+      // Admin transactions the test still holds open: `end` rolls them back.
+      const open = new Set<Awaited<ReturnType<Bun.SQL["reserve"]>>>();
+      const begin = async (...statements: string[]) => {
+        const tx = await admin.reserve();
+        open.add(tx);
+        for (const text of statements) await tx.unsafe(text);
+        return async () => {
+          open.delete(tx);
+          await tx.unsafe("COMMIT");
+          tx.release();
+        };
+      };
+      const commitWriter = await begin(
+        "BEGIN",
+        "LOCK TABLE memory_vec IN ROW EXCLUSIVE MODE",
+        "SELECT txid_current()",
+      );
+      const indexes = new PostgresMemoryIndexes(vstore.repos.memory, true, fenced);
+      let settled = false;
+      const build = indexes.buildVectorIndex(dimensions).finally(() => {
+        settled = true;
+      });
+      build.catch(() => {}); // awaited by the test
+      let next: Promise<Lock> | undefined;
+      // The statement is in flight once it waits on the writer's lock.
+      const pattern = `${statement} INDEX CONCURRENTLY%idx_memory_vec_hnsw_${dimensions}%`;
+      for (let i = 0; ; i++) {
+        const [row] = await admin.unsafe(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE query LIKE $1 AND wait_event_type = 'Lock'`,
+          [pattern],
+        );
+        if (row.n === 1) break;
+        if (i > 200) throw new Error(`${statement} INDEX CONCURRENTLY never started`);
+        await Bun.sleep(25);
+      }
+      return {
+        lock,
+        fenced,
+        admin,
+        build,
+        settled: () => settled,
+        begin,
+        commitWriter,
+        /** End the old lock session, as a database restart does, and start the new owner's boot. */
+        async takeOver() {
+          await admin.unsafe("SELECT pg_terminate_backend($1)", [lock.pid]);
+          let acquiredAt = 0;
+          next = acquireProcessLock(vectors.url, { waitMs: 5_000, pollMs: 25 }).then((l) => {
+            acquiredAt = Date.now();
+            return l;
+          });
+          next.catch(() => {}); // awaited by the test
+          return { next, acquiredAt: () => acquiredAt };
+        },
+        /** Ends what the test left open, so a failed assertion does not hang the build. */
+        async end() {
+          for (const tx of open) {
+            await tx.unsafe("ROLLBACK").catch(() => {});
+            tx.release();
+          }
+          await build.catch(() => {});
+          await (await next?.catch(() => undefined))?.release();
+          await fenced.close();
+          await lock.release();
+          await admin.close();
+        },
+      };
+    }
+
+    const fenceHolders = async (admin: Bun.SQL) =>
+      (
+        await admin.unsafe(
+          `SELECT count(*)::int AS n FROM pg_locks
+            WHERE locktype = 'advisory' AND ((classid::bigint << 32) | objid::bigint) = $1`,
+          [fenceKey],
+        )
+      )[0].n;
+
+    test("the new owner waits for the in-flight CREATE, and both finish", async () => {
+      const held = await startHeldBuild(5, "CREATE");
+      try {
+        // A snapshot older than the build's last phase: it holds the build there.
+        const commitReader = await held.begin("BEGIN ISOLATION LEVEL REPEATABLE READ", "SELECT 1");
+        const takeover = await held.takeOver();
+        await Bun.sleep(300);
+        expect(takeover.acquiredAt()).toBe(0);
+        // The new owner started waiting while the writer ran: a waiting
+        // statement of its own would now be an older snapshot the build
+        // waits for, while it waits for the build (a deadlock).
+        await held.commitWriter();
+        await Bun.sleep(300);
+        expect(held.settled()).toBe(false);
+        expect(takeover.acquiredAt()).toBe(0);
+        await commitReader();
+        expect(await held.build).toBe(true);
+        await takeover.next;
+        const [state] = await held.admin.unsafe(
+          `SELECT i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+            WHERE c.relname = 'idx_memory_vec_hnsw_5'`,
+        );
+        expect(state?.valid).toBe(true);
+        expect(await fenceHolders(held.admin)).toBe(0);
+      } finally {
+        await held.end();
+      }
+    }, 30_000);
+
+    test("the new owner waits for the in-flight DROP of an INVALID index; the stale builder stops", async () => {
+      await vdb.run(`
+        CREATE INDEX idx_memory_vec_hnsw_4 ON memory_vec
+          USING hnsw ((CAST(embedding AS vector(4))) vector_cosine_ops)
+          WHERE vector_dims(embedding) = 4`);
+      await vdb.run(
+        `UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'idx_memory_vec_hnsw_4'::regclass`,
+      );
+      const held = await startHeldBuild(4, "DROP");
+      let rebuilt: PostgresClient | undefined;
+      try {
+        const takeover = await held.takeOver();
+        await Bun.sleep(300);
+        expect(takeover.acquiredAt()).toBe(0);
+        await held.commitWriter();
+        // The DROP finishes; the CREATE after it is refused.
+        await expect(held.build).rejects.toBeInstanceOf(OwnershipLostError);
+        const second = await takeover.next;
+        const index = `SELECT 1 AS one FROM pg_class WHERE relname = 'idx_memory_vec_hnsw_4'`;
+        expect(await vdb.get(index)).toBeNull();
+        expect(await fenceHolders(held.admin)).toBe(0);
+        // The new owner builds it.
+        rebuilt = createPostgresClient(vectors.url, {
+          max: 2,
+          fence: { ownerPid: second.pid, ownerBackendStart: second.backendStart },
+        });
+        const indexes = new PostgresMemoryIndexes(vstore.repos.memory, true, rebuilt);
+        expect(await indexes.buildVectorIndex(4)).toBe(true);
+        expect(await vdb.get(index)).not.toBeNull();
+      } finally {
+        await rebuilt?.close();
+        await held.end();
+      }
+    }, 30_000);
   });
 
   describe("on an HNSW index of 60k 64-D vectors", () => {
@@ -558,6 +763,7 @@ describe("memory vector search [postgres]", () => {
       const all = { agentId: "lead", scope: "all", isLead: true, includeExpired: true };
       const rows = await vstore.repos.memory.searchVecRows(query.bytes, all, 150, 150, reader);
       expect(rows).toHaveLength(150);
+      expect(plans).toHaveLength(1);
       expect(plans[0]).toContain("idx_memory_vec_hnsw_64");
       // Relaxed iterative scans return rows roughly by distance: the outer sort is real.
       for (let i = 1; i < rows.length; i++) {
