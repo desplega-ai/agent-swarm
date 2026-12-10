@@ -18,6 +18,7 @@ import type {
   AgentTaskStatus,
   AgentTaskSummary,
   AgentTaskTimelineItem,
+  DeferredWait,
   FallbackHop,
   FollowUpConfig,
   ProviderName,
@@ -202,6 +203,22 @@ function parseFallbackHops(value: string | null | undefined): FallbackHop[] | un
 }
 
 /** The stored participants; a value that does not parse reads as unset. */
+/** Stored JSON to `DeferredWait`; a migration backfill may hold a null repo or number. */
+function parseDeferredWait(value: string | null | undefined): DeferredWait | undefined {
+  if (!value) return undefined;
+  const wait = JSON.parse(value) as Record<string, unknown>;
+  if (wait.kind === "tasks") return { kind: "tasks" };
+  if (wait.kind !== "event" || typeof wait.source !== "string" || typeof wait.event !== "string")
+    return undefined;
+  return {
+    kind: "event",
+    source: wait.source,
+    event: wait.event,
+    ...(typeof wait.repo === "string" ? { repo: wait.repo } : {}),
+    ...(Number.isInteger(wait.number) ? { number: wait.number as number } : {}),
+  };
+}
+
 function parseSlackParticipants(
   value: string | null | undefined,
 ): TaskSlackParticipants | undefined {
@@ -362,6 +379,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     wasPaused: !!row.was_paused,
     deferredAt: row.deferredAt ?? undefined,
     deferredUntil: row.deferredUntil ?? undefined,
+    deferredWait: parseDeferredWait(row.deferredWait),
     credentialKeySuffix: row.credentialKeySuffix ?? undefined,
     credentialKeyType: row.credentialKeyType ?? undefined,
     requestedByUserId: row.requestedByUserId ?? undefined,

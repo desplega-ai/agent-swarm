@@ -2,12 +2,18 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   BookOpen,
   Cable,
+  CircleCheck,
+  CircleDot,
   ClipboardCheck,
   Clock,
   Contact,
   FileClock,
   FileText,
   FolderGit,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
   Globe,
   LayoutGrid,
   Link2,
@@ -20,13 +26,14 @@ import {
 import { type MouseEvent, type ReactNode, useMemo } from "react";
 import { defaultRehypePlugins, type ExtraProps, type StreamdownProps } from "streamdown";
 import { api } from "@/api/client";
-import type { AgentTask } from "@/api/types";
+import type { AgentTask, VcsLinkState } from "@/api/types";
 import { useOptionalStatusContext } from "@/app/status-context";
 import { FileKindIcon } from "@/components/comb/file-icon";
 import { useLinkPreviewClick } from "@/components/link-preview/link-preview-state";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { useOptionalAgentFs } from "@/contexts/agent-fs-context";
 import { useCombLinks } from "@/hooks/use-comb-links";
+import { useVcsLinkState } from "@/hooks/use-vcs-link-state";
 import { shortId } from "@/lib/short-id";
 import {
   DASHBOARD_ROUTES,
@@ -36,6 +43,7 @@ import {
   parseSwarmLink,
   type SwarmLink,
   type SwarmLinkOrigins,
+  vcsRefOf,
 } from "@/lib/swarm-links";
 import { taskListTitle } from "@/lib/task-title";
 import { cn } from "@/lib/utils";
@@ -192,10 +200,63 @@ const withoutScheme = (value: string) => value.replace(/^https?:\/\//i, "").repl
 const PROVIDER_LOGOS: Record<ExternalProvider | "github", string> = {
   github: "/integration-logos/github.svg",
   gitlab: "/integration-logos/gitlab.svg",
+  bitbucket: "/integration-logos/bitbucket.svg",
+  "azure-devops": "/integration-logos/microsoft.svg",
   linear: "/integration-logos/linear.svg",
   jira: "/integration-logos/jira.svg",
   slack: "/integration-logos/slack.svg",
 };
+
+type StateLook = { icon: LucideIcon; tone: string; label: string };
+
+/** A PR/MR or issue state as an icon and color; merged uses the deferral line's `GitMerge`. */
+const STATE_LOOKS: Record<"pull" | "issue", Partial<Record<VcsLinkState["state"], StateLook>>> = {
+  pull: {
+    open: { icon: GitPullRequest, tone: "text-status-success-strong", label: "Open" },
+    draft: { icon: GitPullRequestDraft, tone: "text-status-neutral-strong", label: "Draft" },
+    merged: { icon: GitMerge, tone: "text-status-paused-strong", label: "Merged" },
+    closed: { icon: GitPullRequestClosed, tone: "text-status-error-strong", label: "Closed" },
+  },
+  issue: {
+    open: { icon: CircleDot, tone: "text-status-success-strong", label: "Open issue" },
+    closed: { icon: CircleCheck, tone: "text-status-paused-strong", label: "Closed issue" },
+  },
+};
+
+const CI_LOOKS: Partial<Record<VcsLinkState["ci"], { tone: string; label: string }>> = {
+  pending: { tone: "bg-status-active-solid motion-safe:animate-pulse", label: "CI running" },
+  pass: { tone: "bg-status-success-solid", label: "CI passed" },
+  fail: { tone: "bg-status-error-strong", label: "CI failed" },
+};
+
+/** The state icon and CI dot of a PR/MR or issue chip, or nothing while the state is unknown. */
+function vcsStateMarks({ state, noun }: { state: VcsLinkState | undefined; noun: string }) {
+  const look = state && state.kind !== "unknown" ? STATE_LOOKS[state.kind][state.state] : undefined;
+  if (!state || !look) return { icon: null, dot: null };
+  const Icon = look.icon;
+  const ci = CI_LOOKS[state.ci];
+  return {
+    icon: (
+      <Icon
+        role="img"
+        aria-label={state.kind === "pull" ? `${look.label} ${noun}` : look.label}
+        data-slot="vcs-state"
+        data-state={state.state}
+        className={cn("size-3.5 shrink-0 self-center", look.tone)}
+      />
+    ),
+    dot: ci ? (
+      <span
+        role="img"
+        aria-label={ci.label}
+        title={ci.label}
+        data-slot="vcs-ci"
+        data-ci={state.ci}
+        className={cn("size-1.5 shrink-0 self-center rounded-full", ci.tone)}
+      />
+    ) : null,
+  };
+}
 
 /**
  * One parsed link as a chip: an icon and a short label, with a hover card
@@ -203,9 +264,11 @@ const PROVIDER_LOGOS: Record<ExternalProvider | "github", string> = {
  * has it ("Page cfd9bc4b" otherwise), shows its route's icon and opens in
  * the same tab. A drive file reads as its name and opens in Comb while Comb
  * is connected, else in a new tab. A share link reads "Shared file". GitHub,
- * GitLab, Linear, Jira and Slack links show the provider's logo and read
- * `repo#N`, `repo!N`, `repo@sha`, `ENG-42` or "Slack thread", and open in a
- * new tab. `label` replaces the derived text (a cell that shows
+ * GitLab, Bitbucket, Azure Repos, Linear, Jira and Slack links show the
+ * provider's logo and read `repo#N`, `repo!N`, `repo@sha`, `ENG-42` or "Slack
+ * thread", and open in a new tab. A PR/MR or issue also shows its live state
+ * (`/api/vcs/link-states`) after the logo and a CI dot after the label; an
+ * unknown state keeps the plain chip. `label` replaces the derived text (a cell that shows
  * `agent-swarm#2605` over a PR URL, or markdown link text that is not the URL).
  */
 export function SwarmLinkView({
@@ -223,11 +286,13 @@ export function SwarmLinkView({
   onClick?: (event: MouseEvent<HTMLElement>) => void;
 }) {
   const name = useLinkName(link);
+  const vcsState = useVcsLinkState(vcsRefOf(link));
   const combTo = useCombLinks()(link.type === "file" ? link.href : null);
   // On the task and session pages a file or page link opens the preview panel.
   const previewClick = useLinkPreviewClick(link.href, useSwarmLinkOrigins());
   let icon: ReactNode;
   let label: ReactNode;
+  let marks: { icon: ReactNode; dot: ReactNode } = { icon: null, dot: null };
   let to: string | null = null;
   const iconClass = "size-3.5 shrink-0 self-center text-muted-foreground";
   if (link.type === "dashboard") {
@@ -247,6 +312,10 @@ export function SwarmLinkView({
       />
     );
     label = link.type === "github" ? githubLabel(link) : link.label;
+    marks = vcsStateMarks({
+      state: vcsState,
+      noun: link.type === "external" && link.provider === "gitlab" ? "MR" : "PR",
+    });
   } else {
     icon = <Link2 aria-hidden className={iconClass} />;
     label = link.name ?? "Shared file";
@@ -269,9 +338,11 @@ export function SwarmLinkView({
       )}
     >
       {icon}
+      {marks.icon}
       <span className="min-w-0 overflow-x-clip text-ellipsis whitespace-nowrap">
         {override ?? label}
       </span>
+      {marks.dot}
     </InAppOrExternalLink>
   );
   if (noTip) return chip;

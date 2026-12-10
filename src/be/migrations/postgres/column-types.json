@@ -163,7 +163,7 @@
       },
       "chatParticipants": {
         "class": "jsonb",
-        "evidence": "migration 425 TEXT/jsonb; src/be/db.ts INSERT JSON.stringify(options.chatParticipants) or null"
+        "evidence": "migration 431 TEXT/jsonb; src/be/db.ts INSERT JSON.stringify(options.chatParticipants) or null"
       },
       "claimEpoch": {
         "class": "bigint",
@@ -191,6 +191,10 @@
         "class": "text",
         "evidence": "write.ts:526 deferredUntil = nextRunAt from src/tools/defer-task.ts:310: delayMs -> toISOString, else runAt validated z.string().datetime() (:184)",
         "reason": "one writer stores a caller runAt checked by z.string().datetime() without normalizing precision (src/tools/defer-task.ts:184); Postgres could not return the same text"
+      },
+      "deferredWait": {
+        "class": "jsonb",
+        "evidence": "packages/storage/src/repositories/tasks.ts setTaskDeferral binds jsonText(JSON.stringify(DeferredWait)) from src/tools/defer-task.ts; only writer"
       },
       "dependsOn": {
         "class": "jsonb",

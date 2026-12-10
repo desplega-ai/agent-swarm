@@ -1002,6 +1002,24 @@ export type TaskChatParticipants = z.infer<typeof TaskChatParticipantsSchema>;
 export const TaskDependencyFailurePolicySchema = z.enum(["cascade", "hold"]);
 export type TaskDependencyFailurePolicy = z.infer<typeof TaskDependencyFailurePolicySchema>;
 
+/**
+ * A deferred task's wait: an external event (with the PR target when the match
+ * names one), or other tasks. Written by `defer-task` from the wait it books,
+ * never from the human-facing output text.
+ */
+export const DeferredWaitSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("event"),
+    source: z.string(),
+    event: z.string(),
+    /** `owner/name`, when the wait's match names a repo. */
+    repo: z.string().optional(),
+    number: z.number().int().optional(),
+  }),
+  z.object({ kind: z.literal("tasks") }),
+]);
+export type DeferredWait = z.infer<typeof DeferredWaitSchema>;
+
 export const AgentTaskSchema = z
   .object({
     id: z.uuid(),
@@ -1175,6 +1193,9 @@ export const AgentTaskSchema = z
     deferredAt: z.iso.datetime().optional(),
     // The wake-up ceiling `defer-task` booked; the wake event can come sooner.
     deferredUntil: z.iso.datetime().optional(),
+    // What the deferral waits on, stored on the task when it defers so it
+    // outlives the reaped schedule. Absent for time-only deferrals.
+    deferredWait: DeferredWaitSchema.optional(),
 
     // Context usage aggregates
     compactionCount: z.number().int().min(0).optional(),

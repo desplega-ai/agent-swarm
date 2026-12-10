@@ -175,6 +175,8 @@ export type TaskRow = {
   was_paused: number;
   deferredAt: string | null;
   deferredUntil: string | null;
+  /** The deferral's `DeferredWait` as JSON; NULL for a time-only deferral. */
+  deferredWait: string | null;
   credentialKeySuffix: string | null;
   credentialKeyType: string | null;
   requestedByUserId: string | null;
@@ -1080,6 +1082,7 @@ export interface TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    deferredWait: string | null,
   ): Promise<TaskRow | null>;
   /** Rewrites output and failure reason of a terminal task; no timestamp moves. */
   overwriteTerminalResultText(
@@ -2508,6 +2511,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
           was_paused = ${false},
           "deferredAt" = NULL,
           "deferredUntil" = NULL,
+          "deferredWait" = NULL,
           "claimEpoch" = "claimEpoch" + 1,
           "reopenCount" = "reopenCount" + 1,
           "lastUpdatedAt" = ${args.now}
@@ -2527,9 +2531,11 @@ export abstract class BaseTasksRepository implements TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    deferredWait: string | null,
   ): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "deferredAt" = ${deferredAt}, "deferredUntil" = ${deferredUntil},
+        "deferredWait" = ${jsonText(deferredWait)},
         "lastUpdatedAt" = ${nowIso}
       WHERE id = ${id} RETURNING *`);
   }
