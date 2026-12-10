@@ -4316,7 +4316,7 @@ export async function buildThreadParticipantsPrompt(
     thread.source === "session"
       ? "This shared session"
       : thread.source === "chat"
-        ? "This group chat"
+        ? "The list of senders in this group chat"
         : "This Slack thread";
   const result = await resolveTemplateAsync("task.thread.participants", {
     conversation_label: conversationLabel,

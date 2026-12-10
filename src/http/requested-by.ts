@@ -170,10 +170,12 @@ async function buildChatThreadParticipants(task: {
     stored.people.map(async (person, index) => {
       const identity = await resolveIdentity(person.adapter, person.externalId);
       const user = identity.status === "resolved" ? await getUserById(identity.userId) : undefined;
-      const fallback = oneLine(person.label) || oneLine(person.externalId);
-      const name = user ? oneLine(user.name) : fallback;
+      // The row starts with the label that the task text uses for this person's messages,
+      // then names the linked user, so the agent can tie a message to its roles.
+      const name = oneLine(person.label, 100) || oneLine(person.externalId);
       const title = user?.title ? oneLine(user.title) : "";
-      const label = user ? (title ? `${name} (${title})` : name) : `${fallback} (not linked)`;
+      const linked = user ? `${oneLine(user.name)}${title ? `, ${title}` : ""}` : "not linked";
+      const label = `${name} (${linked})`;
       const comms = user ? getUserCommsPrefs(user) : undefined;
       const { access, inactive } = rbac
         ? await describeAccess(user)
@@ -215,9 +217,9 @@ async function buildChatThreadParticipants(task: {
     total,
     more: stored.more,
     people,
-    ...(rbac && {
-      commonAccess: commonAccessText(commonAccess(accessPeople, { open: stored.more > 0 })),
-    }),
+    // The list holds the people who wrote. Other members of the group read the replies
+    // too, so what all of them may do is not known.
+    ...(rbac && { commonAccess: commonAccessText(commonAccess(accessPeople, { open: true })) }),
     ...(starterProfile && { starterProfile }),
   };
 }

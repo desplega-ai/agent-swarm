@@ -895,7 +895,7 @@ Rules: a part of your reply addressed to one person follows that person's profil
     {
       name: "conversation_label",
       description:
-        "'This Slack thread', 'This group chat' for a chat channel, or 'This shared session' for a shared dashboard session",
+        "'This Slack thread', 'The list of senders in this group chat' for a chat channel, or 'This shared session' for a shared dashboard session",
     },
     {
       name: "participant_count",

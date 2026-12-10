@@ -972,7 +972,10 @@ export type TaskSlackParticipants = z.infer<typeof TaskSlackParticipantsSchema>;
 export const TaskChatParticipantSchema = z.object({
   adapter: z.string(),
   externalId: z.string(),
-  /** Display name known at ingestion, bounded to one line of at most 60 characters. */
+  /**
+   * Display name known at ingestion, one line. The task text labels this person's
+   * messages with the same string. Two people with the same name carry their id.
+   */
   label: z.string(),
   /** Sent the first task in this conversation. */
   starter: z.boolean().optional(),
@@ -984,6 +987,11 @@ export const TaskChatParticipantSchema = z.object({
 export type TaskChatParticipant = z.infer<typeof TaskChatParticipantSchema>;
 
 export const TaskChatParticipantsSchema = z.object({
+  /**
+   * A one-to-one chat. Absent for a group: the list then holds the people who
+   * wrote, and other members of the group read the replies too.
+   */
+  direct: z.boolean().optional(),
   /** At most the cap, primary senders first. */
   people: z.array(TaskChatParticipantSchema),
   /** Humans past the cap, rendered as `<N more...>`. */

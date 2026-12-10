@@ -346,7 +346,7 @@ describe("access roles in the task prompt", () => {
     expect(prompt).toContain(
       [
         "## Thread participants",
-        "This group chat has 2 people.",
+        "The list of senders in this group chat has 2 people.",
         "- Mila (@mila) (not linked): newest sender. No roles. No saved preferences.",
         "- Nora (Lead): asked in this batch. Roles: admin. Language: English.",
         "Common access: none, Mila (@mila) holds no role.",
@@ -373,7 +373,7 @@ describe("access roles in the task prompt", () => {
       },
       "lead",
     );
-    expect(prompt).toContain("This group chat has 2 people.");
+    expect(prompt).toContain("The list of senders in this group chat has 2 people.");
     expect(prompt).toContain("- Mila (@mila) (not linked): newest sender. No saved preferences.");
     expect(prompt).toContain("- Nora (Lead): asked in this batch. No saved preferences.");
     expect(prompt).not.toContain("Roles:");

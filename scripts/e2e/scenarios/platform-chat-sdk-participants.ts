@@ -16,6 +16,7 @@ import { createUser, deleteConfig, putConfig, reloadConfig } from "./platform-he
 type TelegramCall = { method: string; body: Record<string, unknown> };
 
 const BOT = { id: 4244, is_bot: true, first_name: "Swarm", username: "swarm_e2e_bot" };
+const UNKNOWN_COMMON = "unknown, not every person is listed here";
 
 async function claimTrigger(
   ctx: ScenarioContext,
@@ -137,8 +138,10 @@ export const platformChatSdkParticipants: Scenario = {
       args: {
         chatId: number;
         title: string;
-        from: { id: number; first_name: string; username: string };
+        from: { id: number; first_name: string; username?: string };
         text: string;
+        /** Default: a supergroup. */
+        chatType?: "supergroup" | "private";
       },
     ) => {
       const messageId = ++nextMessageId;
@@ -147,7 +150,10 @@ export const platformChatSdkParticipants: Scenario = {
         message: {
           message_id: messageId,
           date: Math.floor(Date.now() / 1000),
-          chat: { id: args.chatId, type: "supergroup", title: args.title },
+          chat:
+            args.chatType === "private"
+              ? { id: args.chatId, type: "private", first_name: args.from.first_name }
+              : { id: args.chatId, type: "supergroup", title: args.title },
           from: { ...args.from, is_bot: false },
           text: args.text,
           entities: args.text.startsWith(`@${BOT.username}`)
@@ -205,6 +211,7 @@ export const platformChatSdkParticipants: Scenario = {
     const multiGroupId = groupBase - 2;
     const unlinkedGroupId = groupBase - 3;
     const cappedGroupId = groupBase - 4;
+    const sameNameGroupId = groupBase - 6;
     const rbacOffGroupId = groupBase - 5;
 
     try {
@@ -331,7 +338,7 @@ export const platformChatSdkParticipants: Scenario = {
           followUpThread.source === "chat" &&
             followUpThread.total === 2 &&
             followUpThread.more === 0 &&
-            followUpThread.commonAccess === `same as ${liam.name} (viewer)` &&
+            followUpThread.commonAccess === UNKNOWN_COMMON &&
             asRecord(followUpThread.starterProfile).id === nora.id,
           `follow-up trigger lists chat source, starterProfile, and commonAccess, got ${JSON.stringify(followUpThread)}`,
         );
@@ -354,8 +361,7 @@ export const platformChatSdkParticipants: Scenario = {
         const childTrigger = await claimTrigger(ctx, worker, inheritedChildId);
         expect(
           asRecord(childTrigger.threadParticipants).source === "chat" &&
-            asRecord(childTrigger.threadParticipants).commonAccess ===
-              `same as ${liam.name} (viewer)`,
+            asRecord(childTrigger.threadParticipants).commonAccess === UNKNOWN_COMMON,
           `inherited child trigger carries chat threadParticipants, got ${JSON.stringify(childTrigger.threadParticipants)}`,
         );
         await cancelQuietly(ctx, inheritedChildId);
@@ -428,7 +434,7 @@ export const platformChatSdkParticipants: Scenario = {
           batchThread.source === "chat" &&
             batchThread.total === 2 &&
             batchThread.more === 0 &&
-            batchThread.commonAccess === `same as ${liam.name} (viewer)` &&
+            batchThread.commonAccess === UNKNOWN_COMMON &&
             Bun.deepEquals(
               asRecords(batchThread, "people").map((p) => [
                 p.label,
@@ -438,8 +444,9 @@ export const platformChatSdkParticipants: Scenario = {
                 p.roles,
               ]),
               [
-                [liam.name, "internal", true, true, ["viewer"]],
-                [`${nora.name} (Lead)`, "internal", false, true, ["admin"]],
+                // The row starts with the label of the task text, then names the linked user.
+                [`Liam (@liam) (${liam.name})`, "internal", true, true, ["viewer"]],
+                [`Nora (@nora) (${nora.name}, Lead)`, "internal", false, true, ["admin"]],
               ],
             ),
           `multi-sender trigger carries chat people and roles, got ${JSON.stringify(batchThread)}`,
@@ -459,8 +466,9 @@ export const platformChatSdkParticipants: Scenario = {
                 [nora.id, false, false, true, ["admin"]],
               ],
             ) &&
-              asRecord(outcome.data.common).kind === "lowest" &&
-              asRecord(outcome.data.common).summary === `same as ${liam.name} (viewer)`,
+              // A group has members past the people who wrote: what all may do is unknown.
+              asRecord(outcome.data.common).kind === "unknown" &&
+              asRecord(outcome.data.common).areas === null,
             `user-roles lists both chat people and common access, got ${JSON.stringify(outcome.data)}`,
           );
         });
@@ -513,7 +521,7 @@ export const platformChatSdkParticipants: Scenario = {
               ]),
               [
                 ["Mila (@mila) (not linked)", "internal", true, true, []],
-                [`${nora.name} (Lead)`, "internal", false, true, ["admin"]],
+                [`Nora (@nora) (${nora.name}, Lead)`, "internal", false, true, ["admin"]],
               ],
             ),
           `unlinked sender gets internal trust, not linked tag, and empty roles, got ${JSON.stringify(unlinkedThread)}`,
@@ -540,6 +548,76 @@ export const platformChatSdkParticipants: Scenario = {
           );
         });
         await cancelQuietly(ctx, unlinkedRow!.id);
+
+        // Two senders who show the same name: each label carries the sender id, in the
+        // stored list and in the task text, so a copied name cannot pass as another person.
+        const samA = baseId + 301;
+        const samB = baseId + 302;
+        const sameMsg = await sendTelegram(ctx.api, {
+          chatId: sameNameGroupId,
+          title: "Same Names",
+          from: { id: samA, first_name: "Sam" },
+          text: `@${BOT.username} first ask ${ctx.nonce}`,
+        });
+        await waitForReaction(sameNameGroupId, sameMsg);
+        await sendTelegram(ctx.api, {
+          chatId: sameNameGroupId,
+          title: "Same Names",
+          from: { id: samB, first_name: "Sam" },
+          text: `@${BOT.username} !now second ask`,
+        });
+        expect(
+          await pollUntil(() => findChatTasks(sameNameGroupId).length === 1, 15_000),
+          "the same-name batch becomes one task",
+        );
+        const [sameRow] = findChatTasks(sameNameGroupId);
+        tasksToCancel.push(sameRow!.id);
+        const sameLabels = asRecords(JSON.parse(sameRow!.chatParticipants ?? "{}"), "people").map(
+          (person) => person.label,
+        );
+        expect(
+          Bun.deepEquals(sameLabels, [`Sam [id ${samB}]`, `Sam [id ${samA}]`]) &&
+            sameRow!.task.includes(`Sam [id ${samA}]: first ask ${ctx.nonce}\n---\n`) &&
+            sameRow!.task.includes(`Sam [id ${samB}]: second ask`),
+          `two senders with one name carry their ids, got ${sameRow!.chatParticipants} and ${sameRow!.task}`,
+        );
+        await cancelQuietly(ctx, sameRow!.id);
+
+        // A one-to-one chat is closed: the list says so, and the tool reports the person's
+        // own access. One sender in a group is open: the tool reports unknown.
+        await sendTelegram(ctx.api, {
+          chatId: Number(noraTgId),
+          title: "",
+          from: noraSender,
+          text: `!now private check ${ctx.nonce}`,
+          chatType: "private",
+        });
+        expect(
+          await pollUntil(() => findChatTasks(Number(noraTgId)).length === 1, 15_000),
+          "a private message creates one chat task",
+        );
+        const [directRow] = findChatTasks(Number(noraTgId));
+        tasksToCancel.push(directRow!.id);
+        expect(
+          asRecord(JSON.parse(directRow!.chatParticipants ?? "{}")).direct === true,
+          `a one-to-one chat is stored as direct, got ${directRow!.chatParticipants}`,
+        );
+        await withMcp(ctx, lead, async (conn) => {
+          const direct = await expectToolOk(conn, "user-roles", {
+            action: "task",
+            taskId: directRow!.id,
+          });
+          const group = await expectToolOk(conn, "user-roles", {
+            action: "task",
+            taskId: soloRow!.id,
+          });
+          expect(
+            asRecord(direct.data.common).kind === "shared" &&
+              asRecord(group.data.common).kind === "unknown",
+            `only a one-to-one chat has a known common access, got ${JSON.stringify([direct.data.common, group.data.common])}`,
+          );
+        });
+        await cancelQuietly(ctx, directRow!.id);
 
         // 5. Cap at 10 people and count overflow in `more`.
         const capFirst = await sendTelegram(ctx.api, {

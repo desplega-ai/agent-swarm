@@ -31,19 +31,30 @@ export function formatChatAuthoredMessage(label: string, text: string): string {
   return `${oneLine(label)}: ${text.split(/\r\n|[\n\r\u2028\u2029]/).join("\n  ")}`;
 }
 
+/** A label that names the sender's id: for two people who show the same name. */
+function labelWithId(label: string, externalId: string): string {
+  return `${label} [id ${oneLine(externalId)}]`;
+}
+
 /**
  * Format a multi-sender batch with one sender label per non-empty message.
- * Callers use this only when the batch has more than one sender.
+ * Callers use this only when the batch has more than one sender. A sender in
+ * `people` gets the label stored there, so the task text and the participants
+ * block name each person with the same string. Any other sender (an anonymous
+ * admin, a sender past the cap) gets their display label with their id.
  */
 export function formatChatBatchBody(
   items: readonly BatchMessageInput[],
   transformText: (text: string) => string = (text) => text,
+  people: readonly TaskChatParticipant[] = [],
 ): string {
+  const stored = new Map(people.map((person) => [person.externalId, person.label]));
   return items
     .flatMap((item) => {
       const text = transformText(item.text);
       if (!text) return [];
-      return [formatChatAuthoredMessage(chatSenderLabel(item), text)];
+      const label = stored.get(item.userId) ?? labelWithId(chatSenderLabel(item), item.userId);
+      return [formatChatAuthoredMessage(label, text)];
     })
     .join("\n---\n");
 }
@@ -61,6 +72,8 @@ export function buildChatParticipants(opts: {
   items: readonly ParticipantInput[];
   parent?: TaskChatParticipants;
   botUserId?: string;
+  /** A one-to-one chat: nobody else reads the replies. */
+  direct?: boolean;
 }): TaskChatParticipants | undefined {
   const { adapter, items, parent, botUserId } = opts;
   const valid = items.filter((item) => !isSkippedSender(item.userId, botUserId));
@@ -119,8 +132,17 @@ export function buildChatParticipants(opts: {
 
   if (ordered.length === 0) return undefined;
   const listed = ordered.slice(0, CHAT_PARTICIPANT_CAP);
+  // A display name is the sender's own text. Two people with the same name carry their
+  // id, so a copied name cannot pass as another person's messages or roles.
+  const count = new Map<string, number>();
+  for (const person of listed) count.set(person.label, (count.get(person.label) ?? 0) + 1);
   return {
-    people: listed,
+    ...(opts.direct && { direct: true }),
+    people: listed.map((person) =>
+      (count.get(person.label) ?? 0) > 1
+        ? { ...person, label: labelWithId(person.label, person.externalId) }
+        : person,
+    ),
     more: ordered.length - listed.length,
   };
 }

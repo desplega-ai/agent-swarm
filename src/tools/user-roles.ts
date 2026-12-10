@@ -101,14 +101,15 @@ async function listTaskPeople(task: AgentTask): Promise<{ people: TaskPerson[]; 
             identity.status === "resolved" ? await getUserById(identity.userId) : undefined;
           return {
             ...(user && { user }),
-            name: user ? user.name : person.label || person.externalId,
+            name: person.label || person.externalId,
             untrusted: false,
             requester: person.newest === true,
             ...(person.starter && { starter: true }),
           };
         }),
       );
-      return { people, open: chat.more > 0 };
+      // A group has members past the people who wrote. Only a one-to-one chat is closed.
+      return { people, open: !chat.direct };
     }
   }
   const session = await listSessionPeople({

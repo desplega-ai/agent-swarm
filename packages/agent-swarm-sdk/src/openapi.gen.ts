@@ -691,6 +691,7 @@ export interface components {
                 more: number;
             };
             chatParticipants?: {
+                direct?: boolean;
                 people: {
                     adapter: string;
                     externalId: string;

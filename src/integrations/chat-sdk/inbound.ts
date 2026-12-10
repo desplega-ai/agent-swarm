@@ -526,8 +526,18 @@ export async function flushChatThread(
     return;
   }
 
+  // Built before the text: the text labels each sender with the label stored in the list.
+  const chatParticipants = buildChatParticipants({
+    adapter,
+    items,
+    parent: mostRecentTask?.chatParticipants,
+    botUserId: thread?.adapter.botUserId,
+    direct: isDirectMessage,
+  });
   const body =
-    otherSenders > 0 ? formatChatBatchBody(items, stripRoutingTokens) : stripRoutingTokens(rawText);
+    otherSenders > 0
+      ? formatChatBatchBody(items, stripRoutingTokens, chatParticipants?.people)
+      : stripRoutingTokens(rawText);
   const files = items.flatMap((item) => toChatFiles(adapter, item.messageId, item.attachments));
   await using inbound = await fetchChatFiles(files);
   const tooLarge = inbound.failed.filter((failure) => failure.tooLarge);
@@ -575,12 +585,6 @@ export async function flushChatThread(
     .join("\n\n");
   const requestedByUserId =
     otherSenders > 0 ? undefined : await resolveChatRequester(adapter, requester);
-  const chatParticipants = buildChatParticipants({
-    adapter,
-    items,
-    parent: mostRecentTask?.chatParticipants,
-    botUserId: thread?.adapter.botUserId,
-  });
 
   const latestActive = await getLatestActiveTaskByContextKey(contextKey, "chat");
   const dependsOn = !immediate && latestActive ? [latestActive.id] : undefined;

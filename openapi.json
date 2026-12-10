@@ -371,6 +371,9 @@
           "chatParticipants": {
             "type": "object",
             "properties": {
+              "direct": {
+                "type": "boolean"
+              },
               "people": {
                 "type": "array",
                 "items": {

@@ -166,7 +166,11 @@ A task with more than one person gets a `## Thread participants` block. It
 lists the people of a Slack thread, a group chat channel (Telegram, Discord,
 Rocket.Chat, or Teams), or the owner and the shares of a shared dashboard
 session. Each line carries that person's roles. A chat sender with no linked
-swarm user appears as `(not linked)` with no roles. A `Common access:` line
+swarm user appears as `(not linked)` with no roles. For a group chat the list
+holds the people who wrote, and each line starts with the label that the task
+text uses for that person's messages. Other members of the group read the
+replies too, so the common access of a group chat is `unknown`, or none when a
+sender is not linked. A `Common access:` line
 says what every listed person may do: the roles they all hold, the person with
 the lowest access, or none when an untrusted or unlinked person is present. It
 is `unknown` when people exist past the list, for example a session open to

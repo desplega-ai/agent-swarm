@@ -67,6 +67,7 @@ declare module "swarm-extension" {
             asked?: boolean | undefined;
           }[];
           more: number;
+          direct?: boolean | undefined;
         }
       | undefined;
     overrideSlackContext?: boolean | undefined;
@@ -268,6 +269,7 @@ declare module "swarm-extension" {
             asked?: boolean | undefined;
           }[];
           more: number;
+          direct?: boolean | undefined;
         }
       | undefined;
     slackProgressMessageTs?: string | undefined;
