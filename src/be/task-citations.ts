@@ -4,7 +4,7 @@ import type { TaskAttachment } from "../types";
 import { getAppUrl } from "../utils/constants";
 import { getGitHubLinkConfig } from "../utils/github-host";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
-import { citationHttpUrl, type TaskCitation } from "../utils/task-citations";
+import { citationHttpUrl, citationVerifies, type TaskCitation } from "../utils/task-citations";
 import { getStorage } from "./storage";
 
 export const MAX_TASK_CITATIONS = 50;
@@ -129,7 +129,8 @@ export async function upsertTaskCitations(
       resolvedUrl: buildCitationUrl(citation),
       verified,
       general: !!citation.general,
-      verifies: citation.verifies ?? null,
+      // A blank claim proves nothing: store it as absent.
+      verifies: citationVerifies(citation),
     });
   }
 }

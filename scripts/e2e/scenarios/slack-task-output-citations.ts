@@ -2,6 +2,14 @@ import { sql } from "../db";
 import { asRecord, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import {
+  callTool,
+  claimTask,
+  createAssignedTask,
+  expectToolOk,
+  readTask,
+  registerWorker,
+} from "./core-helpers";
+import {
   claim,
   enableSlackRenderV2Only,
   findSlackTask,
@@ -174,6 +182,115 @@ export const slackTaskOutputCitations: Scenario = {
         expect(!rendered.includes(ref), "Ignored batch rendered a citation URL");
       }
       await waitForReaction(ctx, message.ts, "white_check_mark");
+    }
+
+    // The verification check on plain API tasks: no Slack round trip, so these
+    // cases use none of the per-user Slack allowance.
+    const workerId = await registerWorker(ctx, "citations-verify");
+    const conn = await ctx.connectMcp(workerId);
+    const refusalCount = (taskId: string, eventType: string) =>
+      Number(
+        ctx.db.get<{ count: number }>(
+          sql`SELECT COUNT(*) AS count FROM agent_log
+            WHERE "taskId" = ${taskId} AND "eventType" = ${eventType}`,
+        )?.count,
+      );
+    const checks: {
+      name: string;
+      output: string;
+      citations?: Record<string, unknown>[];
+      /** Every fragment the single refusal must carry; absent means accepted at once. */
+      refusedWith?: string[];
+      citationRefusals?: number;
+      verifies?: string | null;
+    }[] = [
+      {
+        name: "merged-and-working",
+        output: "Merged and working.",
+        refusedWith: ["with no verification"],
+      },
+      { name: "curly-negation", output: "The tests aren’t passing." },
+      { name: "not-yet-verified", output: "Merged, not yet verified." },
+      {
+        name: "blank-verifies",
+        output: "Fixed [citation:1].",
+        citations: [{ index: 1, kind: "url", ref, verifies: " \n " }],
+        refusedWith: ["with no verification"],
+        verifies: null,
+      },
+      {
+        name: "markerless-verification",
+        output: "Merged and working.",
+        citations: [{ index: 1, kind: "url", ref, verifies: "release page loads 200" }],
+        verifies: "release page loads 200",
+      },
+      {
+        // Both checks fail: one refusal reports both, and the retry is accepted.
+        name: "citations-and-claim",
+        output: "Done [citation:1] [citation:9]",
+        citations: [citation, { index: 3, kind: "page", ref: "missing-page" }],
+        refusedWith: [
+          "[citation:9] is in the output but has no citation entry.",
+          "Citation 3 fails validation: page",
+          "with no verification",
+        ],
+        citationRefusals: 1,
+      },
+    ];
+    try {
+      for (const check of checks) {
+        const taskId = await createAssignedTask(
+          ctx,
+          workerId,
+          `verification check ${check.name} ${ctx.nonce}`,
+        );
+        await claimTask(ctx, workerId, taskId);
+        const completion = {
+          taskId,
+          status: "completed",
+          output: check.output,
+          ...(check.citations ? { citations: check.citations } : {}),
+        };
+        if (check.refusedWith) {
+          const refused = await callTool(conn, "store-progress", completion);
+          expect(refused.isError, `${check.name} was not refused: ${refused.text}`);
+          for (const fragment of check.refusedWith) {
+            expect(
+              `${refused.message}\n${refused.text}`.includes(fragment),
+              `${check.name} refusal omitted ${fragment}: ${refused.text}`,
+            );
+          }
+          expect(
+            (await readTask(ctx, taskId)).status === "in_progress",
+            `${check.name} left in_progress after the refusal`,
+          );
+        }
+        await expectToolOk(conn, "store-progress", completion);
+        expect(
+          (await readTask(ctx, taskId)).status === "completed",
+          `${check.name} did not complete on the retry`,
+        );
+        expect(
+          refusalCount(taskId, "task_verification_check_refused") ===
+            (check.refusedWith?.includes("with no verification") ? 1 : 0),
+          `${check.name} logged the wrong number of verification refusals`,
+        );
+        expect(
+          refusalCount(taskId, "task_citation_check_refused") === (check.citationRefusals ?? 0),
+          `${check.name} logged the wrong number of citation refusals`,
+        );
+        if (check.verifies !== undefined) {
+          const row = ctx.db.get<{ verifies: string | null }>(
+            sql`SELECT verifies FROM task_citations WHERE task_id = ${taskId} AND citation_index = 1`,
+          );
+          expect(
+            row?.verifies === check.verifies,
+            `${check.name} stored verifies ${JSON.stringify(row?.verifies)}`,
+          );
+        }
+      }
+    } finally {
+      await conn.close();
     }
   },
 };

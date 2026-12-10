@@ -15,6 +15,14 @@ export interface TaskCitation {
 
 const CITATION_MARKER = /\[citation:(\d+)\]/g;
 
+/**
+ * The claim a citation verifies, whitespace-collapsed, or null. A blank
+ * `verifies` is absent: it proves nothing.
+ */
+export function citationVerifies(citation: Pick<TaskCitation, "verifies">): string | null {
+  return citation.verifies?.replace(/\s+/g, " ").trim() || null;
+}
+
 /** Indices referenced by `[citation:N]` markers in `text`. */
 export function citedIndices(text: string): Set<number> {
   return new Set([...text.matchAll(CITATION_MARKER)].map((match) => Number(match[1])));
@@ -87,7 +95,7 @@ export function taskCitationIssues(
       .filter(
         (entry) =>
           !entry.general &&
-          !entry.verifies &&
+          !citationVerifies(entry) &&
           !used.has(entry.index) &&
           !invalid.some((problem) => problem.index === entry.index),
       )
@@ -163,7 +171,8 @@ export function taskCitationSourceGroups(
   const used = citedIndices(referenceText);
   const items = (group: TaskCitation[]) =>
     group.map((citation) => {
-      const label = (citation.verifies ? `✓ ${citation.verifies}` : citation.label || citation.kind)
+      const verifies = citationVerifies(citation);
+      const label = (verifies ? `✓ ${verifies}` : citation.label || citation.kind)
         .replace(/\s+/g, " ")
         .trim();
       const escaped =
@@ -225,13 +234,14 @@ export function taskCitationWarnings(text: string, citations: readonly TaskCitat
 }
 
 const DONE_CLAIM =
-  /\b(?:done|fixed|deployed|passing|passes|green|works|(?:is|are|now|went) live)\b/i;
-const NEGATION = /\b(?:not|no|never|unverified|without)\b|n't\b/i;
+  /\b(?:done|fixed|deployed|passing|passes|green|works|merged and working|(?:is|are|now|went) live)\b/i;
+// Straight and curly apostrophes: "aren't" and "aren’t" both negate.
+const NEGATION = /\b(?:not|no|never|cannot|unverified|without)\b|n['’]t\b/i;
 
 /**
  * The first sentence of `text` that claims finished work (done, fixed, live,
- * deployed, passing, green), or null. A sentence with a negation such as
- * "not yet verified" is not a claim.
+ * deployed, passing, green, merged and working), or null. A sentence with a
+ * negation such as "not yet verified" or "aren’t passing" is not a claim.
  */
 export function doneClaim(text: string): string | null {
   return (

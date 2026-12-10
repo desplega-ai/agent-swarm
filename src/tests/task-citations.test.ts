@@ -330,7 +330,7 @@ describe("citation persistence and completion warnings", () => {
     const completion = {
       taskId: task.id,
       status: "completed",
-      output: "Answer [citation:1] [citation:9]",
+      output: "Done [citation:1] [citation:9]",
       citations: [
         { index: 2, kind: "memory", ref: memoryId, quote: "invented statement" },
         { index: 3, kind: "page", ref: "missing-page" },
@@ -351,9 +351,21 @@ describe("citation persistence and completion warnings", () => {
     expect(refused.structuredContent.message).toContain(
       "Citation 4 fails validation: ref does not resolve to a link; expected an http(s) URL.",
     );
+    // The unverified "Done" claim is reported in the same refusal, not a second one.
+    expect(refused.structuredContent.message).toContain(
+      'The output claims "Done [citation:1] [citation:9]" with no verification.',
+    );
     expect((await getTaskById(task.id))?.status).toBe("in_progress");
     // The refused call still stored its citations so the author can fix them.
     expect(await getTaskCitations(task.id)).toHaveLength(4);
+    const refusedEvents = await getDbClient().query<{ eventType: string }>(
+      "SELECT eventType FROM agent_log WHERE taskId = ? AND eventType IN ('task_citation_check_refused', 'task_verification_check_refused') ORDER BY eventType",
+      [task.id],
+    );
+    expect(refusedEvents.map((row) => row.eventType)).toEqual([
+      "task_citation_check_refused",
+      "task_verification_check_refused",
+    ]);
 
     const result = await handler(completion, meta);
     expect(result.structuredContent.success).toBe(true);

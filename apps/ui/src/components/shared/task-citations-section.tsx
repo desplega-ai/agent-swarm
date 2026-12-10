@@ -6,12 +6,14 @@ import { useCombLinks } from "@/hooks/use-comb-links";
 import {
   citationDropReason,
   citationHttpUrl,
+  citationVerifies,
   citedIndices,
   type TaskCitation,
 } from "../../../../../src/utils/task-citations";
 
 type CitationState =
   | { tone: "cited"; label: string }
+  | { tone: "verification"; label: string }
   | { tone: "general"; label: string }
   | { tone: "warning"; label: string; reason: string }
   | { tone: "error"; label: string; reason: string };
@@ -19,6 +21,8 @@ type CitationState =
 function citationState(citation: TaskCitation, used: Set<number>): CitationState {
   const dropReason = citationDropReason(citation);
   if (dropReason) return { tone: "error", label: "dropped", reason: dropReason };
+  // A verification proves a claim; it needs no [citation:N] marker.
+  if (citationVerifies(citation)) return { tone: "verification", label: "verification" };
   if (used.has(citation.index)) return { tone: "cited", label: "cited inline" };
   if (citation.general) return { tone: "general", label: "general" };
   return {
@@ -30,6 +34,7 @@ function citationState(citation: TaskCitation, used: Set<number>): CitationState
 
 const TONE_CLASS: Record<CitationState["tone"], string> = {
   cited: "border-status-success/30 text-status-success-strong",
+  verification: "border-status-success/30 text-status-success-strong",
   general: "text-muted-foreground",
   warning: "border-status-warning/30 text-status-warning-strong",
   error: "border-status-error/30 text-status-error-strong",
@@ -57,6 +62,7 @@ export function TaskCitationsSection({
       <ul className="space-y-2 text-sm">
         {rows.map((citation) => {
           const state = citationState(citation, used);
+          const verifies = citationVerifies(citation);
           const href = citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
           const combTo = toComb(href);
           return (
@@ -81,6 +87,11 @@ export function TaskCitationsSection({
                   <span>{citation.label || citation.ref}</span>
                 )}
               </div>
+              {verifies && (
+                <div className="pl-7 text-xs text-status-success-strong">
+                  ✓ Verifies: {verifies}
+                </div>
+              )}
               <div className="pl-7 font-mono text-xs text-muted-foreground break-all">
                 {citation.ref}
               </div>

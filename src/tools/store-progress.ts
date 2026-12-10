@@ -51,7 +51,13 @@ import { scriptActionIssues, scriptActionPinIssues } from "@/ui-spec/script-acti
 import { validateTaskUiSpec } from "@/ui-spec/validate";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { scrubSecrets } from "@/utils/secret-scrubber";
-import { doneClaim, taskCitationIssues, taskCitationWarnings } from "@/utils/task-citations";
+import {
+  citationDropReason,
+  citationVerifies,
+  doneClaim,
+  taskCitationIssues,
+  taskCitationWarnings,
+} from "@/utils/task-citations";
 import { ensure } from "../utils/business-use";
 
 // Phase 11: the `cost` / `costData` field was removed from this tool's input
@@ -679,15 +685,16 @@ export const registerStoreProgressTool = (server: McpServer) => {
           }
         }
 
-        // Citation accuracy: refuse the first inaccurate completion so the
-        // author fixes it while the context is fresh. Refuse at most once per
-        // task, so a citation the author cannot repair never strands the task.
+        // Citation accuracy and verification: refuse the first completion whose
+        // citations do not match the output, or whose done/fixed/live claim cites
+        // no verification, so the author fixes it while the context is fresh.
+        // Both checks report together and share one refusal per task, so a
+        // problem the author cannot repair never strands the task.
         // Progress, attachments, and citations from this call still commit.
         if (status === "completed" && existingTask.agentId === agent.id) {
+          const text = output ?? existingTask.output ?? "";
           const taskCitations = await getTaskCitations(taskId);
-          const issues = taskCitations.length
-            ? taskCitationIssues(output ?? existingTask.output ?? "", taskCitations)
-            : undefined;
+          const issues = taskCitations.length ? taskCitationIssues(text, taskCitations) : undefined;
           const problems = issues
             ? [
                 ...issues.missingEntries.map(
@@ -702,40 +709,51 @@ export const registerStoreProgressTool = (server: McpServer) => {
                 ),
               ]
             : [];
-          if (problems.length && !(await hasTaskCitationCheckRefusal(taskId))) {
-            await createLogEntry({
-              eventType: "task_citation_check_refused",
-              agentId: agent.id,
-              taskId,
-              newValue: problems.join("\n"),
-            });
-            return {
-              success: false,
-              task: existingTask,
-              message: `Completion refused: citations do not match the output. The task stays ${existingTask.status}. Fix these, then call store-progress with status "completed" again (resend citations by index to correct them):\n- ${problems.join("\n- ")}\nThis check refuses once per task; the next completion is accepted and unfixed citations are dropped or listed under "General sources".`,
-            };
-          }
-
-          // A done/fixed/live claim needs a verification: a citation with
-          // `verifies`. Same refuse-once pattern; schema output is not prose.
-          const claim = existingTask.outputSchema
-            ? null
-            : doneClaim(output ?? existingTask.output ?? "");
-          if (
+          // A done/fixed/live claim needs a verification: a renderable citation
+          // with a non-blank `verifies`. Schema output is not prose.
+          const claim = existingTask.outputSchema ? null : doneClaim(text);
+          const unverifiedClaim =
             claim &&
-            !(await getTaskCitations(taskId)).some((entry) => entry.verifies) &&
+            !taskCitations.some((entry) => citationVerifies(entry) && !citationDropReason(entry))
+              ? claim
+              : null;
+          if (
+            (problems.length || unverifiedClaim) &&
+            !(await hasTaskCitationCheckRefusal(taskId)) &&
             !(await hasTaskVerificationCheckRefusal(taskId))
           ) {
-            await createLogEntry({
-              eventType: "task_verification_check_refused",
-              agentId: agent.id,
-              taskId,
-              newValue: claim,
-            });
+            if (problems.length) {
+              await createLogEntry({
+                eventType: "task_citation_check_refused",
+                agentId: agent.id,
+                taskId,
+                newValue: problems.join("\n"),
+              });
+            }
+            if (unverifiedClaim) {
+              await createLogEntry({
+                eventType: "task_verification_check_refused",
+                agentId: agent.id,
+                taskId,
+                newValue: unverifiedClaim,
+              });
+            }
+            const sections = [
+              ...(problems.length
+                ? [
+                    `Citations do not match the output. Fix these (resend citations by index to correct them):\n- ${problems.join("\n- ")}`,
+                  ]
+                : []),
+              ...(unverifiedClaim
+                ? [
+                    `The output claims "${unverifiedClaim}" with no verification. Add a citation with \`verifies\` naming the check you ran this task (CI run on the head SHA, HTTP fetch, screenshot), or write "not yet verified" instead.`,
+                  ]
+                : []),
+            ];
             return {
               success: false,
               task: existingTask,
-              message: `Completion refused: the output claims "${claim}" with no verification. The task stays ${existingTask.status}. Add a citation with \`verifies\` naming the check you ran this task (CI run on the head SHA, HTTP fetch, screenshot), or write "not yet verified" instead. This check refuses once per task; the next completion is accepted.`,
+              message: `Completion refused. The task stays ${existingTask.status}. ${sections.join("\n")}\nThen call store-progress with status "completed" again. This check refuses once per task; the next completion is accepted and unfixed citations are dropped or listed under "General sources".`,
             };
           }
         }
