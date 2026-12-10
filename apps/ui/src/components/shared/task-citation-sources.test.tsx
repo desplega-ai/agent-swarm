@@ -7,7 +7,7 @@ mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/components/ui/tooltip", () => require("../ui/tooltip"));
 mock.module("@/lib/json-render/tip", () => require("../../lib/json-render/tip"));
 
-const { TaskCitationSources } = await import("./task-citation-sources");
+const { TaskCitationSources, TaskVerifiedChecks } = await import("./task-citation-sources");
 const { TooltipProvider } = await import("../ui/tooltip");
 
 const base: TaskCitation = {
@@ -27,14 +27,23 @@ function render(output: string, citations: TaskCitation[]): string {
   );
 }
 
+function renderChecks(output: string, citations: TaskCitation[]): string {
+  return renderToStaticMarkup(
+    <TooltipProvider>
+      <TaskVerifiedChecks text={output} citations={citations} />
+    </TooltipProvider>,
+  );
+}
+
 describe("TaskCitationSources", () => {
-  test("a verification shows its label and a check icon, not the claim as text", () => {
+  test("a verification shows its label in the sources line, with no check or claim", () => {
     const html = render("Merged and working.", [
       { ...base, verifies: "release page loads 200 at abc123" },
     ]);
     expect(html).toContain("General sources:");
     expect(html).toContain("Release page");
-    expect(html).toContain('aria-label="Verified: release page loads 200 at abc123"');
+    expect(html).not.toContain("Verified");
+    expect(html).not.toContain("release page loads 200");
     expect(html).not.toContain("✓");
   });
 
@@ -47,5 +56,29 @@ describe("TaskCitationSources", () => {
     expect(html).toContain('href="https://example.com/release"');
     expect(html).not.toContain("Verified");
     expect(html).not.toContain("[2]");
+  });
+});
+
+describe("TaskVerifiedChecks", () => {
+  test("with evidence the check is a link, so Enter on it follows the evidence", () => {
+    const html = renderChecks("Merged.", [{ ...base, verifies: "release page loads 200" }]);
+    expect(html).toMatch(
+      /<a [^>]*href="https:\/\/example\.com\/release"[^>]*aria-label="Verified: release page loads 200"/,
+    );
+    expect(html).toContain('target="_blank"');
+  });
+
+  test("without evidence the check is a button", () => {
+    const html = renderChecks("Ran it.", [
+      { ...base, kind: "memory", ref: "m1", resolvedUrl: null, verifies: "ran locally" },
+    ]);
+    expect(html).toMatch(/<button[^>]*aria-label="Verified: ran locally"/);
+  });
+
+  test("no verification, or only a dropped one, draws nothing", () => {
+    expect(renderChecks("Answer [citation:1].", [base])).toBe("");
+    expect(renderChecks("Answer.", [{ ...base, verified: "false", verifies: "page loads" }])).toBe(
+      "",
+    );
   });
 });

@@ -16,7 +16,7 @@ import { JsonTree } from "@/components/shared/json-tree";
 import { MarkdownImage } from "@/components/shared/markdown-image";
 import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { ShowMore } from "@/components/shared/show-more";
-import { TaskCitationSources } from "@/components/shared/task-citation-sources";
+import { TaskCitationSources, TaskVerifiedChecks } from "@/components/shared/task-citation-sources";
 import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -43,7 +43,10 @@ export function TaskOutcome({
 }: {
   task: AgentTask;
   fallbackLines?: string[];
-  /** Leave out the hover Copy of a completed output: the caller puts Copy elsewhere. */
+  /**
+   * Leave out the hover Copy and the verified checks of a completed output: the
+   * caller puts them in its own action row.
+   */
   hideCopy?: boolean;
   /** Clamp a long output behind "Show more" (a worker's outcome inside a turn). */
   clamp?: boolean;
@@ -68,6 +71,15 @@ export function TaskOutcome({
           text={renderTaskCitations(task.output, task.citations ?? [], "markdown", false)}
           copyText={outcomeCopyText(task) ?? ""}
           sources={<TaskCitationSources text={task.output} citations={task.citations ?? []} />}
+          verified={
+            hideCopy ? null : (
+              <TaskVerifiedChecks
+                text={task.output}
+                citations={task.citations ?? []}
+                className="mt-1.5 -ml-1"
+              />
+            )
+          }
           hideCopy={hideCopy}
           clamp={clamp}
         />
@@ -107,13 +119,16 @@ function OutcomeProse({
   text,
   copyText,
   sources,
+  verified,
   hideCopy,
   clamp,
 }: {
   text: string;
   copyText: string;
-  /** Drawn under the text: a verification's check icon is not markdown. */
+  /** Drawn under the text: the sources lines. */
   sources: ReactNode;
+  /** The verified checks, under the clamp so "Show more" never hides them. */
+  verified: ReactNode;
   hideCopy: boolean;
   clamp: boolean;
 }) {
@@ -136,6 +151,7 @@ function OutcomeProse({
   return (
     <OutcomeCopyShell copyText={copyText} hideCopy={hideCopy}>
       {clamp ? <ShowMore>{prose}</ShowMore> : prose}
+      {verified}
     </OutcomeCopyShell>
   );
 }

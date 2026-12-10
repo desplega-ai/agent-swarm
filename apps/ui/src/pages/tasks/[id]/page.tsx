@@ -47,7 +47,11 @@ import {
 import { SessionLogViewer } from "@/components/shared/session-log-viewer";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { TaskCitationSources } from "@/components/shared/task-citation-sources";
+import {
+  TaskCitationSources,
+  TaskVerifiedChecks,
+  verifiedChecks,
+} from "@/components/shared/task-citation-sources";
 import { TaskCitationsSection } from "@/components/shared/task-citations-section";
 import { TaskComposer } from "@/components/shared/task-composer";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
@@ -765,20 +769,23 @@ export default function TaskDetailPage() {
         />
       </ShowMore>
       {task.uiSpec ? <TaskUiSpecView task={task} /> : null}
-      {actions.answer ? (
-        <div className="mt-1 -ml-1.5 flex">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <CopyValueButton
-                value={actions.answer}
-                label="Copy answer"
-                size="icon-xs"
-                // A 44 px touch area on touch screens; the row keeps its height.
-                className="text-muted-foreground hit-area [--hit-size:44px] hover:text-foreground"
-              />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Copy answer</TooltipContent>
-          </Tooltip>
+      {actions.answer || verifiedChecks(task.output ?? "", task.citations ?? []).length ? (
+        <div className="mt-1 -ml-1.5 flex items-center">
+          {actions.answer ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <CopyValueButton
+                  value={actions.answer}
+                  label="Copy answer"
+                  size="icon-xs"
+                  // A 44 px touch area on touch screens; the row keeps its height.
+                  className="text-muted-foreground hit-area [--hit-size:44px] hover:text-foreground"
+                />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Copy answer</TooltipContent>
+            </Tooltip>
+          ) : null}
+          <TaskVerifiedChecks text={task.output ?? ""} citations={task.citations ?? []} />
         </div>
       ) : null}
     </div>
