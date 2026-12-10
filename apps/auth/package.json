@@ -8,6 +8,7 @@
   },
   "dependencies": {
     "@better-auth/oauth-provider": "1.7.30",
+    "@desplega/mailer": "file:../../packages/mailer",
     "better-auth": "1.7.30"
   }
 }

@@ -4,7 +4,10 @@
 
 FROM oven/bun:1.4.4-slim
 
-WORKDIR /app
+# Same layout as the repo: apps/auth depends on ../../packages/mailer by path.
+WORKDIR /app/apps/auth
+COPY packages/mailer/package.json /app/packages/mailer/package.json
+COPY packages/mailer/src /app/packages/mailer/src
 COPY apps/auth/package.json apps/auth/bun.lock ./
 RUN bun install --frozen-lockfile --production
 COPY apps/auth/src ./src

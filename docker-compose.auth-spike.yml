@@ -25,6 +25,10 @@ services:
       - SWARM_UI_URL=http://localhost:5274
       - AGENT_FS_API_URL=http://localhost:7433
       - AGENT_FS_LIVE_URL=http://localhost:5173
+      # Email is opt-in. All empty: links are printed to this container's logs.
+      - MAIL_FROM=${MAIL_FROM:-}
+      - MAIL_SMTP_URL=${MAIL_SMTP_URL:-}
+      - MAIL_RESEND_API_KEY=${MAIL_RESEND_API_KEY:-}
     ports:
       - "3033:3033"
     volumes:

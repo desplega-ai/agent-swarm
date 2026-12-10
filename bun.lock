@@ -240,6 +240,17 @@
         "typescript": "^5.9.0",
       },
     },
+    "packages/mailer": {
+      "name": "@desplega/mailer",
+      "version": "0.1.0",
+      "dependencies": {
+        "@opencoredev/email-sdk": "3.1.0",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "typescript": "^5.9.3",
+      },
+    },
     "packages/model-catalog": {
       "name": "@desplega/model-catalog",
       "version": "0.1.0",
@@ -525,6 +536,8 @@
     "@desplega.ai/business-use": ["@desplega.ai/business-use@0.4.3", "", { "dependencies": { "zod": "^3.24.1" } }, "sha512-qAqV3vDI1VX5khn2Mi7bul+mqJf0RE5Gdus+41VI8SUOCeRIidnqXaNO/dCUAoPwZLN7Mx9zLTn/I3s/IDcToA=="],
 
     "@desplega.ai/slack-mock": ["@desplega.ai/slack-mock@0.8.0", "", { "bin": { "slack-mock": "dist/cli.js" } }, "sha512-K3NllQxMeMvLMcLD9Tfp5JIQBZUxsvDUPHrS7sOOBuu75PoCnbK2V0VWIgXbPQKtf1N10DsL8VyuSg8nI/YL8A=="],
+
+    "@desplega/mailer": ["@desplega/mailer@workspace:packages/mailer"],
 
     "@desplega/model-catalog": ["@desplega/model-catalog@workspace:packages/model-catalog"],
 
@@ -1071,6 +1084,8 @@
     "@opencode/simulation": ["@opencode/simulation@2.5.0", "", { "dependencies": { "@opencode/ai": "2.5.0", "@opencode/core": "2.5.0", "@opencode/plugin": "2.5.0", "@opencode/protocol": "2.5.0", "@opencode/util": "2.5.0", "@opentui/core": "0.9.13", "effect": "4.1.0", "ws": "8.21.0" } }, "sha512-fDG1f8i4k7KxPVEMOZ1XjoSEpwxLWlti5SPxqpVks3HHKOTdV6gDNfnrIVSVDKV/b5J7BbswECa7aOofReq/0w=="],
 
     "@opencode/util": ["@opencode/util@2.5.0", "", { "dependencies": { "@effect/platform-node": "4.1.0", "@effect/platform-node-shared": "4.1.0", "@npmcli/arborist": "9.4.0", "@npmcli/config": "10.8.1", "cross-spawn": "7.0.6", "effect": "4.1.0", "glob": "13.0.5", "mime-types": "3.0.2", "minimatch": "10.2.5", "npm-package-arg": "13.0.2", "open": "11.0.4", "pacote": "21.5.1" } }, "sha512-5EARoJnpIsLqmahXR/176+Wccmavwbl1HFiYPYlbDC4YM1MVRyrYs4CZalDdHnX5ttenYFPwKbvL3SZHcH6ppA=="],
+
+    "@opencoredev/email-sdk": ["@opencoredev/email-sdk@3.1.0", "", { "dependencies": { "nodemailer": "^10.6.0" }, "peerDependencies": { "@react-email/render": "^2.1.0", "ai": "^6.0.182 || ^7.0.0", "react": "^18.0.0 || ^19.0.0", "react-dom": "^18.0.0 || ^19.0.0" }, "optionalPeers": ["@react-email/render", "ai", "react", "react-dom"], "bin": { "email-sdk": "dist/cli.js" } }, "sha512-trIxstDPYaWoy7TpNp1PHB2nwKydQimQ5T67Fo6nz+5uZs4Ebvl2Yd9xWk6HFpqAl0Bi1ivq1a5twUao69VAHw=="],
 
     "@openfort/openfort-node": ["@openfort/openfort-node@0.14.1", "", { "dependencies": { "@openfort/shield-js": "^0.2.2", "axios": "^1.18.1", "axios-retry": "^4.5.0", "bs58": "^6.0.0", "jose": "^6.2.3", "zod": "^4.6.7" }, "peerDependencies": { "@solana-program/compute-budget": ">=0.7.0", "@solana-program/system": ">=0.7.0", "@solana-program/token": ">=0.7.0", "@solana/kit": ">=6.0.0", "@solana/kora": ">=0.1.0", "@solana/transaction-confirmation": ">=6.0.0", "viem": ">=2.0.0" }, "optionalPeers": ["@solana-program/compute-budget", "@solana-program/system", "@solana-program/token", "@solana/kit", "@solana/kora", "@solana/transaction-confirmation", "viem"] }, "sha512-1XEzi7kQ71lGaogk6bhy1V/4lM0BFObsT7OEO4Vo89m2HDIVPVpUQh7f7u6UOP5bT0fm9ts18dJpclJRQ4q3nQ=="],
 
@@ -3179,6 +3194,8 @@
     "node-liblzma": ["node-liblzma@2.2.0", "", { "dependencies": { "node-addon-api": "^8.5.0", "node-gyp-build": "^4.8.4" }, "bin": { "nxz": "lib/cli/nxz.js" } }, "sha512-s0KzNOWwOJJgPG6wxg6cKohnAl9Wk/oW1KrQaVzJBjQwVcUGPQCzpR46Ximygjqj/3KhOrtJXnYMp/xYAXp75g=="],
 
     "node-releases": ["node-releases@2.0.50", "", {}, "sha512-J6l92tKHX6w8Jy5nO1Vuc01NoIiRGi/d6qBKVxh+IQ8Cr3b6HbVNfKiF8ZpFKufTwpwxMmce2W3iQZ861ZRyTg=="],
+
+    "nodemailer": ["nodemailer@10.6.6", "", {}, "sha512-ExGtgSByaI7csV6iLLlyFGMRo8c9xvVR+p8zvnguI4/ndjIHpAiSlA3mK7G6GGzl6IkCUvdt2ibUnf4SBDOHoA=="],
 
     "nopt": ["nopt@9.0.0", "", { "dependencies": { "abbrev": "^4.0.0" }, "bin": { "nopt": "bin/nopt.js" } }, "sha512-Zhq3a+yFKrYwSBluL4H9XP3m3y5uvQkB/09CwDruCiRmR/UJYnn9W4R48ry0uGC70aeTPKLynBtscP9efFFcPw=="],
 

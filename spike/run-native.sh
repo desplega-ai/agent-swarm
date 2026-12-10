@@ -3,6 +3,7 @@
 # This is how the evidence in SPIKE.md was recorded.
 #
 #   AGENT_FS_DIR=../agent-fs spike/run-native.sh start   # agent-fs checkout on spike/auth-server
+#   MAILPIT_BIN=/path/to/mailpit AGENT_FS_DIR=../agent-fs spike/run-native.sh start   # same, with email on
 #   spike/run-native.sh stop
 #
 # Needs: bun >= 1.4, node 22, `bun install` in both repos and in apps/auth,
@@ -23,6 +24,9 @@ OPERATOR_EMAIL="${SWARM_OPERATOR_EMAIL:-operator@swarm.test}"
 AUTH_SECRET="${AUTH_SECRET:-spike-local-secret-0123456789abcdef0123456789abcdef}"
 SERVICE_SECRET="${AUTH_SERVICE_SECRET:-spike-local-service-secret-0123456789abcdef}"
 API_KEY="${API_KEY:-spike-operator-key-0123456789}"
+# Email is opt-in. MAILPIT_BIN starts a local SMTP catcher (inbox at :8025) and points the
+# auth server at it. Or pass MAIL_FROM with MAIL_SMTP_URL or MAIL_RESEND_API_KEY for a real provider.
+MAILPIT_URL=http://localhost:8025
 
 # Start one service in a clean environment: nothing from the calling shell
 # (other swarms' URLs or keys) leaks in. Usage: spawn <name> <dir> VAR=value... command...
@@ -42,11 +46,18 @@ start() {
   mkdir -p "$RUN/home" "$RUN/swarm" "$RUN/agent-fs"
   echo "$API_KEY" > "$RUN/api-key.txt"
 
+  if [ -n "${MAILPIT_BIN:-}" ]; then
+    spawn mailpit "$RUN" "$MAILPIT_BIN" --smtp 127.0.0.1:1025 --listen 127.0.0.1:8025
+    wait_for $MAILPIT_URL/readyz mailpit
+    MAIL_FROM="Swarm <no-reply@swarm.test>" MAIL_SMTP_URL=smtp://127.0.0.1:1025
+  fi
+
   spawn auth "$ROOT/apps/auth" AUTH_PORT=3033 AUTH_URL=$AUTH_URL AUTH_SECRET="$AUTH_SECRET" \
     AUTH_SERVICE_SECRET="$SERVICE_SECRET" AUTH_DB_PATH="$RUN/auth.sqlite" \
     AUTH_BOOTSTRAP_EMAIL="$OPERATOR_EMAIL" AUTH_BOOTSTRAP_LINK_FILE="$RUN/operator-setup-link.txt" \
     SWARM_API_URL=$SWARM_API_URL SWARM_UI_URL=$SWARM_UI_URL \
     AGENT_FS_API_URL=$AGENT_FS_API_URL AGENT_FS_LIVE_URL=$AGENT_FS_LIVE_URL \
+    MAIL_FROM="${MAIL_FROM:-}" MAIL_SMTP_URL="${MAIL_SMTP_URL:-}" MAIL_RESEND_API_KEY="${MAIL_RESEND_API_KEY:-}" \
     bun src/server.ts
   wait_for $AUTH_URL/healthz auth
 
@@ -81,6 +92,7 @@ start() {
   echo "[spike] dashboard        $SWARM_UI_URL"
   echo "[spike] agent-fs live    $AGENT_FS_LIVE_URL"
   echo "[spike] auth server      $AUTH_URL  (issuer)"
+  [ -n "${MAILPIT_BIN:-}" ] && echo "[spike] mail inbox       $MAILPIT_URL  (mailpit catches every email)"
   if [ -f "$RUN/operator-setup-link.txt" ]; then
     echo "[spike] first run: set up $OPERATOR_EMAIL here:"
     echo "[spike]   $(cat "$RUN/operator-setup-link.txt")"
@@ -88,7 +100,7 @@ start() {
 }
 
 stop() {
-  for name in auth agent-fs api ui live; do
+  for name in auth agent-fs api ui live mailpit; do
     [ -f "$RUN/$name.pid" ] && kill "$(cat "$RUN/$name.pid")" 2>/dev/null || true
     rm -f "$RUN/$name.pid"
   done

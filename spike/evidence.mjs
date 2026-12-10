@@ -4,9 +4,11 @@
 //   PLAYWRIGHT_BROWSERS_PATH=... node spike/evidence.mjs <out-dir> [run-dir] [playwright-module]
 //
 // Each proof is an assertion: the script exits non-zero when one fails.
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 const out = process.argv[2] ?? "./spike-evidence";
 const run = process.argv[3] ?? process.env.SPIKE_RUN_DIR ?? "/tmp/swarm-auth-spike";
@@ -17,6 +19,7 @@ const API = "http://localhost:3013";
 const UI = "http://localhost:5274";
 const FS = "http://localhost:7433";
 const LIVE = "http://localhost:5173";
+const MAIL = "http://localhost:8025"; // mailpit: catches every email the auth server sends
 // Passwords are made up per run: nothing fixed to copy from the repo.
 const throwaway = () => randomBytes(12).toString("base64url");
 const OPERATOR = {
@@ -30,6 +33,7 @@ const STRANGER = {
   name: "Sam Stranger",
   password: throwaway(),
 };
+const DAVE = { email: "dave@swarm.test", name: "Dave Mailed", password: throwaway() };
 const VIEW = { width: 1360, height: 850 };
 
 mkdirSync(join(out, "video"), { recursive: true });
@@ -392,6 +396,216 @@ check(
   (await e.page.locator("body").innerText()).includes("has not been invited"),
 );
 await e.done();
+
+// ───────────────────────── 7. Transactional email ─────────────────────────
+note("\n# 7. Email: invite, sign-in link and password reset arrive by SMTP (mailpit)");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const inbox = async (to) =>
+  (await (await fetch(`${MAIL}/api/v1/search?query=${encodeURIComponent(`to:${to}`)}`)).json())
+    .messages ?? [];
+/** Newest email to `to` with this subject, with the link it carries. Waits up to 15 s. */
+async function mailed(to, subject) {
+  for (let i = 0; i < 30; i++) {
+    const hit = (await inbox(to)).find((m) => m.Subject === subject);
+    if (hit) {
+      const full = await (await fetch(`${MAIL}/api/v1/message/${hit.ID}`)).json();
+      const recipients = [...full.To, ...full.Cc, ...full.Bcc].map((r) => r.Address);
+      return { id: hit.ID, recipients, link: full.Text.match(/https?:\/\/\S+/)?.[0] ?? "" };
+    }
+    await sleep(500);
+  }
+  return { id: "", recipients: [], link: "" };
+}
+const authPost = (base, path, body) =>
+  fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: base },
+    body: JSON.stringify(body),
+  });
+
+const setupMail = await mailed(OPERATOR.email, "You are invited to the swarm");
+check(
+  "the operator setup link was mailed at first boot",
+  setupMail.link === setupLink && setupMail.recipients.join() === OPERATOR.email,
+);
+
+// 7a. Invite: dashboard API -> email -> the mailed link signs the invited person in.
+const daveInvite = await (
+  await fetch(`${API}/api/invites`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${operatorToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ email: DAVE.email, name: DAVE.name }),
+  })
+).json();
+const inviteMail = await mailed(DAVE.email, "You are invited to the swarm");
+note(`Invite email recipients: ${JSON.stringify(inviteMail.recipients)}`);
+check(
+  "the invite email went to the invited address and nobody else",
+  inviteMail.recipients.join() === DAVE.email,
+);
+check(
+  "the mailed link is the invite link on the auth server",
+  inviteMail.link === daveInvite.inviteUrl && inviteMail.link.startsWith(`${AUTH}/invite/`),
+);
+const g = await device("device-6-mailed-invite");
+await g.page.goto(`${MAIL}/view/${inviteMail.id}`);
+await settle(g.page);
+await shot(g.page, "07a-invite-email-in-the-inbox");
+await g.page.goto(inviteMail.link);
+await g.page.locator("#email").waitFor();
+await acceptInvite(g.page, DAVE);
+await dashboardReady(g.page);
+await shot(g.page, "07b-mailed-invite-link-signed-in");
+const me4 = await whoami(await dashboardToken(g.page));
+check(
+  "the mailed invite link signs the invited person in",
+  me4.body?.user?.email === DAVE.email,
+  `signed in as ${me4.body?.user?.email}`,
+);
+await g.done();
+
+// 7b. Magic link: no password typed.
+const h = await device("device-7-magic-link");
+await h.page.goto(UI);
+await h.page.waitForURL(/localhost:3033\/login/);
+await h.page.fill("#email", CAROL.email);
+await h.page.click("#magic");
+await h.page.locator("#ok:not(:empty)").waitFor();
+await shot(h.page, "07c-sign-in-link-requested");
+const magicMail = await mailed(CAROL.email, "Your sign-in link");
+check(
+  "a sign-in link was mailed to the account's address only",
+  magicMail.recipients.join() === CAROL.email && magicMail.link.startsWith(AUTH),
+);
+await h.page.goto(magicMail.link);
+await dashboardReady(h.page);
+await shot(h.page, "07d-signed-in-from-the-mailed-link");
+const me5 = await whoami(await dashboardToken(h.page));
+check(
+  "the mailed sign-in link signs the person in with no password typed",
+  me5.body?.user?.email === CAROL.email,
+  `signed in as ${me5.body?.user?.email}`,
+);
+const replay = await fetch(magicMail.link, { redirect: "manual" });
+check(
+  "the sign-in link is single use",
+  /error=/.test(replay.headers.get("location") ?? "") && !replay.headers.get("set-cookie"),
+  `second open redirects to ${replay.headers.get("location")}`,
+);
+await h.done();
+const unknown = await authPost(AUTH, "/api/auth/sign-in/magic-link", {
+  email: "nobody@swarm.test",
+  callbackURL: UI,
+});
+await sleep(2000);
+check(
+  "an address with no account gets the same answer and no email",
+  unknown.status === 200 && (await inbox("nobody@swarm.test")).length === 0,
+  `HTTP ${unknown.status}`,
+);
+
+// 7c. Password reset.
+const k = await device("device-8-password-reset");
+await k.page.goto(UI);
+await k.page.waitForURL(/localhost:3033\/login/);
+await k.page.fill("#email", CAROL.email);
+await k.page.click("#forgot");
+await k.page.locator("#ok:not(:empty)").waitFor();
+const resetMail = await mailed(CAROL.email, "Reset your password");
+check(
+  "a reset link was mailed to the account's address only",
+  resetMail.recipients.join() === CAROL.email && resetMail.link.startsWith(AUTH),
+);
+const newPassword = throwaway();
+await k.page.goto(resetMail.link);
+await k.page.waitForURL(/localhost:3033\/reset-password/);
+const resetToken = new URL(k.page.url()).searchParams.get("token");
+await k.page.fill("#password", newPassword);
+await settle(k.page, 600);
+await shot(k.page, "07e-reset-page-from-the-mailed-link");
+await k.page.click("button[type=submit]");
+await signIn(k.page, { ...CAROL, password: newPassword });
+await dashboardReady(k.page);
+await shot(k.page, "07f-signed-in-with-the-new-password");
+const me6 = await whoami(await dashboardToken(k.page));
+const oldPassword = await authPost(AUTH, "/api/auth/sign-in/email", CAROL);
+check(
+  "after the reset the new password signs in and the old one is refused",
+  me6.body?.user?.email === CAROL.email && oldPassword.status === 401,
+  `old password: HTTP ${oldPassword.status}`,
+);
+const resetAgain = await authPost(AUTH, "/api/auth/reset-password", {
+  newPassword: throwaway(),
+  token: resetToken,
+});
+check("the reset link is single use", resetAgain.status === 400, `HTTP ${resetAgain.status}`);
+await k.done();
+
+// 7d. No mail config: a second auth server with no MAIL_* variables.
+note("\n# 8. No mail config: links go to stdout and the auth server keeps working");
+const BARE = "http://localhost:3034";
+const bareDb = resolve(out, "bare-auth.sqlite"); // absolute: the server runs in apps/auth
+let bareLog = "";
+const bare = spawn("bun", ["src/server.ts"], {
+  cwd: fileURLToPath(new URL("../apps/auth", import.meta.url)),
+  env: {
+    PATH: process.env.PATH,
+    AUTH_PORT: "3034",
+    AUTH_URL: BARE,
+    AUTH_SECRET: randomBytes(32).toString("hex"),
+    AUTH_SERVICE_SECRET: serviceSecret,
+    AUTH_DB_PATH: bareDb,
+  },
+});
+bare.stdout.on("data", (chunk) => (bareLog += chunk));
+bare.stderr.on("data", (chunk) => (bareLog += chunk));
+for (let i = 0; i < 60 && !(await fetch(`${BARE}/healthz`).catch(() => null))?.ok; i++)
+  await sleep(500);
+const logged = (kind, to) =>
+  bareLog.match(new RegExp(`\\[mailer\\] ${kind} link for ${to}: (\\S+)`))?.[1] ?? "";
+const FRANK = { email: "frank@swarm.test", name: "Frank Selfhost", password: throwaway() };
+const bareInvite = await (
+  await fetch(`${BARE}/internal/invites`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${serviceSecret}` },
+    body: JSON.stringify({ email: FRANK.email }),
+  })
+).json();
+check(
+  "with no mail config the server starts and says email is off",
+  bareLog.includes("email is off") && bareInvite.emailed === false,
+);
+check(
+  "the invite link is printed to stdout and no email is sent",
+  logged("invite", FRANK.email) === bareInvite.url && (await inbox(FRANK.email)).length === 0,
+);
+const redeemed = await authPost(BARE, new URL(logged("invite", FRANK.email)).pathname, FRANK);
+const bareSignIn = await authPost(BARE, "/api/auth/sign-in/email", FRANK);
+check(
+  "the printed invite link creates the account and the person can sign in",
+  redeemed.status === 200 && bareSignIn.status === 200,
+  `redeem ${redeemed.status}, sign-in ${bareSignIn.status}`,
+);
+await authPost(BARE, "/api/auth/sign-in/magic-link", { email: FRANK.email });
+await authPost(BARE, "/api/auth/request-password-reset", { email: FRANK.email });
+await sleep(1000);
+const bareMagic = await fetch(logged("magic-link", FRANK.email) || BARE, { redirect: "manual" });
+check(
+  "the printed sign-in link opens a session",
+  bareMagic.status === 302 && /session_token/.test(bareMagic.headers.get("set-cookie") ?? ""),
+  `HTTP ${bareMagic.status}`,
+);
+check(
+  "the reset link is printed to stdout too",
+  logged("password-reset", FRANK.email).startsWith(`${BARE}/api/auth/reset-password/`),
+);
+note("stdout of the auth server with no mail config (tokens shortened):");
+for (const line of bareLog
+  .split("\n")
+  .filter((l) => l.includes("[mailer]") || l.includes("email is")))
+  note(`  ${line.replace(/([A-Za-z0-9_-]{8})[A-Za-z0-9_-]{16,}/g, "$1...")}`);
+bare.kill();
+for (const suffix of ["", "-shm", "-wal"]) rmSync(`${bareDb}${suffix}`, { force: true });
 
 check(
   "no browser request ever carried the operator API key",

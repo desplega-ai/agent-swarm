@@ -8,8 +8,9 @@
  */
 import { Database } from "bun:sqlite";
 import { oauthProvider } from "@better-auth/oauth-provider";
+import { createMailer } from "@desplega/mailer";
 import { betterAuth } from "better-auth";
-import { jwt } from "better-auth/plugins";
+import { jwt, magicLink } from "better-auth/plugins";
 
 const required = (name: string, fallback?: string): string => {
   const v = process.env[name] ?? fallback;
@@ -43,6 +44,9 @@ export const CLIENTS = {
 export const db = new Database(config.dbPath, { create: true });
 db.exec("PRAGMA journal_mode = WAL;");
 
+/** Opt-in email. With no MAIL_* config every link is printed to stdout instead. */
+export const mailer = createMailer();
+
 export const auth = betterAuth({
   baseURL: config.url,
   secret: config.secret,
@@ -55,10 +59,27 @@ export const auth = betterAuth({
     // No open sign-up: an account exists only because an invite was redeemed.
     disableSignUp: true,
     minPasswordLength: 8,
+    sendResetPassword: async ({ user, url }) => {
+      await mailer.send("password-reset", user.email, { url });
+    },
+    // A reset means the old password may be known to someone else: end their sessions too.
+    revokeSessionsOnPasswordReset: true,
   },
   session: { expiresIn: 60 * 60 * 24 * 30 },
   disabledPaths: ["/token"],
   plugins: [
+    magicLink({
+      // Same rule as passwords: no account without a redeemed invite.
+      disableSignUp: true,
+      storeToken: "hashed",
+      sendMagicLink: async ({ email, url }, ctx) => {
+        // better-auth calls this for any address. Mail (or log) a link only for a real account.
+        const known = await (ctx?.context ?? (await auth.$context)).internalAdapter.findUserByEmail(
+          email,
+        );
+        if (known) await mailer.send("magic-link", known.user.email, { url });
+      },
+    }),
     jwt({ disableSettingJwtHeader: true, jwt: { issuer: config.url } }),
     oauthProvider({
       loginPage: "/login",

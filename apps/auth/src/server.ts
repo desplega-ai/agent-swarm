@@ -13,8 +13,8 @@ import {
   oauthProviderOpenIdConfigMetadata,
 } from "@better-auth/oauth-provider";
 import { getMigrations } from "better-auth/db/migration";
-import { auth, CLIENTS, config, db } from "./auth";
-import { invitePage, loginPage, messagePage } from "./pages";
+import { auth, CLIENTS, config, db, mailer } from "./auth";
+import { invitePage, loginPage, messagePage, resetPage } from "./pages";
 
 const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -114,10 +114,12 @@ async function createInvite(input: { email: string; name?: string; returnTo?: st
     now,
     now + INVITE_TTL_MS,
   );
-  return {
-    url: `${config.url}/invite/${token}`,
-    expiresAt: new Date(now + INVITE_TTL_MS).toISOString(),
-  };
+  const url = `${config.url}/invite/${token}`;
+  // The link goes to the invited address and nowhere else. Without mail config it is printed to stdout.
+  const emailed = await mailer.send("invite", normEmail(input.email), { url });
+  // shortcut: the link is still returned to the inviter when it was emailed, so the dashboard
+  // can show it. Drop `url` when `emailed` once email is the only accepted proof of the address.
+  return { url, emailed, expiresAt: new Date(now + INVITE_TTL_MS).toISOString() };
 }
 
 type InviteRow = {
@@ -165,8 +167,7 @@ async function redeemInvite(token: string, form: { name: string; password: strin
   const user = await ctx.internalAdapter.createUser({
     email,
     name: form.name.trim() || invite.name || email.split("@")[0],
-    // The invite link is the proof of control. shortcut: no SMTP round trip in the spike;
-    // with SMTP configured the link is mailed to this address only.
+    // The invite link is the proof of control: with mail configured it was sent to this address.
     emailVerified: true,
   });
   await ctx.internalAdapter.linkAccount({
@@ -243,6 +244,14 @@ Bun.serve({
     }
 
     if (path === "/login" && req.method === "GET") return html(loginPage());
+    if (path === "/reset-password" && req.method === "GET") {
+      return html(
+        resetPage({
+          token: url.searchParams.get("token") ?? "",
+          returnTo: safeReturnTo(url.searchParams.get("return_to")),
+        }),
+      );
+    }
     if (path === "/consent") {
       return html(
         messagePage(
@@ -302,4 +311,9 @@ Bun.serve({
   },
 });
 
+console.log(
+  mailer.enabled
+    ? "[auth] email is on: invite, sign-in and reset links are mailed"
+    : "[auth] email is off (no MAIL_* config): invite, sign-in and reset links are printed here",
+);
 console.log(`[auth] issuer ${config.url} listening on :${config.port} (db ${config.dbPath})`);
