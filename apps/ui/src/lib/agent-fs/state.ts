@@ -2,6 +2,7 @@
 // redirect (`pages/comb/page.tsx`), and the sidebar item (`app-sidebar.tsx`).
 
 import type { StatusComb } from "../../api/types";
+import { combPath, type DrivePath, parseCombSplat } from "../comb/paths";
 import { AgentFsError, isAgentFsAuthError } from "./client";
 import type { MeResponse } from "./types";
 
@@ -44,6 +45,53 @@ export function fileRedirectPath(
 ): string | null {
   if (routeOrgId || !drive.endpoint || !drive.orgId || !drive.driveId) return null;
   return `/file/~/${drive.orgId}/${drive.driveId}/`;
+}
+
+/**
+ * Paths on the swarm drive that a `/file/~/:orgId/:driveId/*` link outside it
+ * may mean, most likely first. Agents guess the ids: names (`swarm/default`),
+ * a typo'd org, or no org and drive at all (`/file/~/shared/a.md`). The
+ * dashboard key reaches only the swarm org, so every other drive is retried on
+ * the swarm drive. Null when the link is already on the swarm drive or no
+ * swarm drive is known.
+ * shortcut: no lookup of org or drive names, the key cannot list other orgs;
+ * add one if humans connect keys that reach several orgs.
+ */
+export function misroutedFileCandidates(
+  route: { orgId: string; driveId: string; splat: string | undefined },
+  drive: { orgId: string | null; driveId: string | null },
+): DrivePath[] | null {
+  const { orgId, driveId } = drive;
+  if (!orgId || !driveId) return null;
+  if (route.orgId === orgId && route.driveId === driveId) return null;
+  const onDrive = (splat: string) => {
+    const location = parseCombSplat({ orgId, driveId, splat });
+    return { orgId, driveId, path: location.path };
+  };
+  // The org and drive segments were wrong ids: the rest is the path.
+  const candidates = [onDrive(route.splat ?? "")];
+  // Neither segment is ours: they may be the first folders of the path.
+  if (route.orgId !== orgId && route.driveId !== driveId) {
+    // No splat: `/file/~/shared/a.md` names a file, not the folder `/shared/a.md/`.
+    const splat = route.splat ? `/${route.splat}` : "";
+    candidates.push(onDrive(`${route.orgId}/${route.driveId}${splat}`));
+  }
+  // The drive root always exists, so it never stands in for a lost file.
+  return candidates.filter((c) => c.path !== "/");
+}
+
+/**
+ * The dashboard route of the first candidate that `exists`, or null (the
+ * original link then shows its error).
+ */
+export async function resolveMisroutedFile(
+  candidates: DrivePath[],
+  exists: (target: DrivePath) => Promise<boolean>,
+): Promise<string | null> {
+  for (const candidate of candidates) {
+    if (await exists(candidate)) return combPath(candidate);
+  }
+  return null;
 }
 
 export interface AgentFsStateInput {

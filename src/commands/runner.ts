@@ -5307,8 +5307,12 @@ export async function spawnProviderProcess(
 
   // Propagate agent-fs config to process.env so getBasePrompt() can read them
   // (fetchResolvedEnv returns a new object, doesn't update process.env)
-  if (freshEnv.AGENT_FS_SHARED_ORG_ID) {
-    process.env.AGENT_FS_SHARED_ORG_ID = freshEnv.AGENT_FS_SHARED_ORG_ID as string;
+  for (const key of [
+    "AGENT_FS_SHARED_ORG_ID",
+    "AGENT_FS_DEFAULT_ORG_ID",
+    "AGENT_FS_DEFAULT_DRIVE_ID",
+  ] as const) {
+    if (freshEnv[key]) process.env[key] = freshEnv[key] as string;
   }
 
   const configModel = (freshEnv.MODEL_OVERRIDE as string | undefined) || "";
