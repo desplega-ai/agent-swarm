@@ -15,9 +15,14 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { unlink } from "node:fs/promises";
 import type { Subprocess } from "bun";
-import { getFreePort, SERVER_BOOT_HOOK_TIMEOUT_MS, waitForServer } from "./test-net";
+import {
+  PORT_IN_USE_LOG,
+  PortInUseError,
+  SERVER_BOOT_HOOK_TIMEOUT_MS,
+  startOnFreePort,
+  waitForServer,
+} from "./test-net";
 
-let TEST_PORT = 0;
 const TEST_DB_PATH = `/tmp/test-page-proxy-authed-${Date.now()}.sqlite`;
 let BASE = "";
 const API_KEY = "example-test-page-proxy-authed-key";
@@ -26,10 +31,61 @@ const PAGE_SECRET = "example-test-page-proxy-authed-secret";
 let serverProc: Subprocess;
 const agentId = randomUUID();
 
-beforeAll(async () => {
-  TEST_PORT = await getFreePort();
-  BASE = `http://localhost:${TEST_PORT}`;
+/**
+ * getFreePort() releases the port before the child binds it, so under --parallel another
+ * test's server can take it, and that server answers /health too (then rejects this file's
+ * API key with a 401). Readiness is trusted only after this child logs that it bound the
+ * port; a child that lost the port is started again on a new one. A failed attempt is
+ * killed before its error propagates.
+ */
+async function bootServer(port: number): Promise<void> {
+  BASE = `http://localhost:${port}`;
+  const proc = Bun.spawn(["bun", "src/http.ts"], {
+    cwd: `${import.meta.dir}/../..`,
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_PATH: TEST_DB_PATH,
+      API_KEY,
+      PAGE_SESSION_SECRET: PAGE_SECRET,
+      MCP_BASE_URL: `http://127.0.0.1:${port}`,
+      CAPABILITIES: "core,task-pool,messaging,profiles,services,scheduling,memory",
+      SLACK_BOT_TOKEN: "",
+      GITHUB_WEBHOOK_SECRET: "",
+      AGENTMAIL_API_KEY: "",
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  serverProc = proc;
+  // Drain both pipes from the start so a full buffer cannot stall the server.
+  let out = "";
+  void (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of proc.stdout) out += decoder.decode(chunk, { stream: true });
+  })();
+  const err = new Response(proc.stderr).text();
+  try {
+    const bound = `MCP HTTP server running on http://localhost:${port}/mcp`;
+    const deadline = Date.now() + SERVER_BOOT_HOOK_TIMEOUT_MS / 2;
+    while (!out.includes(bound)) {
+      if (proc.exitCode !== null) {
+        const log = `${out}\n${await err}`;
+        const message = `src/http.ts exited ${proc.exitCode} before listening:\n${log.slice(-2000)}`;
+        throw PORT_IN_USE_LOG.test(log) ? new PortInUseError(message) : new Error(message);
+      }
+      if (Date.now() > deadline) throw new Error("src/http.ts did not log that it bound its port");
+      await Bun.sleep(50);
+    }
+    await waitForServer(`${BASE}/health`);
+  } catch (error) {
+    proc.kill("SIGKILL");
+    await proc.exited;
+    throw error;
+  }
+}
 
+beforeAll(async () => {
   for (const suffix of ["", "-wal", "-shm"]) {
     try {
       await unlink(`${TEST_DB_PATH}${suffix}`);
@@ -38,24 +94,7 @@ beforeAll(async () => {
 
   process.env.PAGE_SESSION_SECRET = PAGE_SECRET;
 
-  serverProc = Bun.spawn(["bun", "src/http.ts"], {
-    cwd: `${import.meta.dir}/../..`,
-    env: {
-      ...process.env,
-      PORT: String(TEST_PORT),
-      DATABASE_PATH: TEST_DB_PATH,
-      API_KEY,
-      PAGE_SESSION_SECRET: PAGE_SECRET,
-      MCP_BASE_URL: `http://127.0.0.1:${TEST_PORT}`,
-      CAPABILITIES: "core,task-pool,messaging,profiles,services,scheduling,memory",
-      SLACK_BOT_TOKEN: "",
-      GITHUB_WEBHOOK_SECRET: "",
-      AGENTMAIL_API_KEY: "",
-    },
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  await waitForServer(`${BASE}/health`);
+  await startOnFreePort(bootServer);
 
   const reg = await fetch(`${BASE}/api/agents`, {
     method: "POST",
