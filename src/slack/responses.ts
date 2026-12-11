@@ -1,10 +1,13 @@
 import type { ChatUpdateArguments, WebClient } from "@slack/web-api";
 import { getAgentById, markTaskSlackReplySent } from "../be/db";
+import { getTaskCitations } from "../be/task-citations";
 import type { Agent, AgentTask } from "../types";
 import { withUiSpecFallback } from "../ui-spec/fallback";
+import { renderTaskCitations, taskCitationCaptionItems } from "../utils/task-citations";
 import { getSlackApp } from "./app";
 import {
   buildCancelledBlocks,
+  buildCaptionBlock,
   buildCompletedBlockBatches,
   buildCompletedBlocks,
   buildFailedBlocks,
@@ -12,6 +15,7 @@ import {
   formatAttachmentsBlockForSlack,
   formatDuration,
   getTaskLink,
+  getTaskUrl,
   isTreeOutputTruncated,
   MAX_MARKDOWN_BLOCK_LENGTH,
   markdownToSlack,
@@ -19,6 +23,7 @@ import {
 } from "./blocks";
 import { isSlackReplyFooterEnabled } from "./config";
 import { completedStatusIcon, iconPrefix } from "./reaction-shortcode";
+import { clickableLinks, linkKey } from "./reviewed-deliverables";
 import { getSlackOutputAttachments } from "./task-attachments";
 import { slackTaskOutput } from "./task-output";
 
@@ -119,7 +124,8 @@ export async function sendInlineTaskOutput(task: AgentTask): Promise<boolean> {
 
 /**
  * Posts a completed task's output as a plain agent message, the shape a
- * `slack-reply` produces: the output, then a small `<agent> · <task>` footer.
+ * `slack-reply` produces: the output with its citations rendered, a sources
+ * caption, then a small `<agent> · <task>` footer.
  * Used when the agent answered somewhere else (a Sessions follow-up) and the
  * thread should read as if it had replied in Slack. Marks `slackReplySent`.
  *
@@ -141,9 +147,26 @@ export async function sendTaskOutputAsReply(task: AgentTask): Promise<boolean> {
     task.id,
     (await slackTaskOutput(task)) || "Task completed.",
   );
+  // Citations render as on the outcome card: a check on each verified claim,
+  // unknown markers stripped, sources in one caption under the reply.
+  const citations = await getTaskCitations(task.id);
+  // The verified check rides with the footer: footer off, no check on Slack.
+  const inlineVerified = isSlackReplyFooterEnabled();
+  const drawn = new Map<string, string>();
   const body =
-    output.trim() +
+    renderTaskCitations(output, citations, "slack", false, inlineVerified, drawn).trim() +
     formatAttachmentsBlockForSlack(await getSlackOutputAttachments(task.id), "markdown");
+  const inlineKeys = new Set(clickableLinks(body).map(linkKey));
+  const caption = buildCaptionBlock(
+    taskCitationCaptionItems(
+      output,
+      citations,
+      inlineVerified,
+      (url) => inlineKeys.has(linkKey(url)),
+      new Set(drawn.keys()),
+    ),
+    { moreUrl: getTaskUrl(task.id) },
+  );
   // shortcut: an output over 12,000 chars splits at a line break, which can cut a
   // table or code fence in two; use a fence-aware split if long outputs need it.
   const chunks = splitSlackSectionText(body, MAX_MARKDOWN_BLOCK_LENGTH);
@@ -164,6 +187,7 @@ export async function sendTaskOutputAsReply(task: AgentTask): Promise<boolean> {
         icon: getAgentSlackIcon(agent),
         blocks: [
           { type: "markdown", text: chunk },
+          ...(isLast && caption ? [caption] : []),
           ...(isLast && isSlackReplyFooterEnabled() ? [footer] : []),
         ],
       });

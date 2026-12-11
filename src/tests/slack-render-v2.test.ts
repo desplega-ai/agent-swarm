@@ -67,7 +67,7 @@ import {
   streamOutcomeCard,
   withStatusLead,
 } from "../slack/render-v2";
-import { getAgentDisplayName, getAgentEmoji } from "../slack/responses";
+import { getAgentDisplayName, getAgentEmoji, sendTaskOutputAsReply } from "../slack/responses";
 import { syncSlackTreeVisibility } from "../slack/tree-visibility";
 import { slackContextKey } from "../tasks/context-key";
 import { registerSlackReplyTool } from "../tools/slack-reply";
@@ -1591,6 +1591,62 @@ describe("Slack renderer v2", () => {
       expect(captions[0]).toBe("✓ 1 checked · <https://docs.example.com/spec|[2]> Spec");
       expect(captions.join("\n")).not.toContain("PR #7");
       expect(captions.join("\n")).not.toContain("gh pr view");
+    } finally {
+      if (original === undefined) delete process.env.CITATION_VERIFIES_ENABLED;
+      else process.env.CITATION_VERIFIES_ENABLED = original;
+    }
+  });
+
+  test("a Sessions reply mirrored to Slack renders citations like slack-reply", async () => {
+    const original = process.env.CITATION_VERIFIES_ENABLED;
+    process.env.CITATION_VERIFIES_ENABLED = "true";
+    try {
+      const agent = await createAgent({ name: "Mirror reply", isLead: false, status: "idle" });
+      const { channelId, threadTs } = uniqueSlackAddress("C_MIRROR_REPLY");
+      const task = await createTaskExtended("Mirrored reply", {
+        agentId: agent.id,
+        source: "ui",
+        slackChannelId: channelId,
+        slackThreadTs: threadTs,
+      });
+      const guide = "https://docs.example.com/guide";
+      await upsertTaskCitations(task.id, [
+        { index: 1, kind: "url", ref: "https://ci.example.com/run/1", verifies: "CI passed" },
+        // Fails validation: its marker and source are dropped.
+        { index: 2, kind: "task", ref: crypto.randomUUID(), verifies: "Task done" },
+        // Its link is already in the text, so the caption does not repeat it.
+        { index: 3, kind: "url", ref: guide, label: "Guide" },
+        { index: 4, kind: "url", ref: "https://example.com/evidence", label: "Evidence" },
+      ]);
+      const sent = await sendTaskOutputAsReply({
+        ...task,
+        status: "completed",
+        output:
+          "CI passed [citation:1]. Task done [citation:2] [citation:9]. " +
+          `See the [guide](${guide}) [citation:3] and **evidence** [citation:4].`,
+      });
+      expect(sent).toBe(true);
+      const payload = calls.find(
+        (call) => call.method === "chat.postMessage" && call.payload.channel === channelId,
+      )?.payload;
+      const blocks = payload?.blocks as {
+        type: string;
+        text?: string;
+        elements?: { text: string }[];
+      }[];
+      const body =
+        "CI passed <https://ci.example.com/run/1|✓>. Task done. " +
+        `See the [guide](${guide}) <${guide}|[3]> and **evidence** <https://example.com/evidence|[4]>.`;
+      expect(blocks[0]).toEqual({ type: "markdown", text: body });
+      expect(blocks.slice(1).map((block) => block.elements?.[0]?.text)).toEqual([
+        "✓ 1 checked · <https://example.com/evidence|[4]> Evidence",
+        `Mirror reply · ${getTaskLink(task.id)}`,
+      ]);
+      // The notification text carries the same rendered answer, in mrkdwn.
+      expect(payload?.text).toBe(
+        "CI passed <https://ci.example.com/run/1|✓>. Task done. " +
+          `See the guide (${guide}) <${guide}|[3]> and *evidence* <https://example.com/evidence|[4]>.`,
+      );
     } finally {
       if (original === undefined) delete process.env.CITATION_VERIFIES_ENABLED;
       else process.env.CITATION_VERIFIES_ENABLED = original;
