@@ -1,6 +1,6 @@
-import { jsonText, likeAsciiCi, nowIso } from "../dialect";
+import { jsonText, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { EMPTY, type SqlQuery, sql, sqlList, sqlWhere } from "../sql";
+import { dialectFragment, EMPTY, type SqlQuery, sql, sqlList, sqlWhere } from "../sql";
 import type { TaskRow } from "./tasks";
 
 /**
@@ -413,8 +413,14 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
   }
 
   private mentions(agentId: string): SqlQuery {
-    // CAST: the column is JSON text on SQLite (a no-op there) and jsonb elsewhere.
-    return sql`${likeAsciiCi(sql`CAST(m.mentions AS text)`, sql`${`%"${agentId}"%`}`)}`;
+    // Mentions match the agent id in any letter case, on both engines.
+    return sql`${dialectFragment((d) =>
+      d.name === "postgres"
+        ? // Containment on the lowercased array: idx_channel_messages_mentions_ci
+          // (migration 443) indexes this exact expression, so keep the two in step.
+          sql`lower(m.mentions::text)::jsonb @> jsonb_build_array(lower(${agentId}::text))`
+        : d.likeAsciiCi(sql`m.mentions`, sql`${`%"${agentId}"%`}`),
+    )}`;
   }
 
   listMentionMessages(
@@ -469,15 +475,17 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
 
   async countUnreadInbox(agentId: string): Promise<{ unreadCount: number; mentionsCount: number }> {
     // One statement for every channel, in place of a read state and two counts per channel.
-    const row = await this.db.get<{ unreadCount: number | null; mentionsCount: number | null }>(sql`
-      SELECT
-        SUM(CASE WHEN m."agentId" IS NULL OR m."agentId" != ${agentId} THEN 1 ELSE 0 END) AS "unreadCount",
-        SUM(CASE WHEN ${this.mentions(agentId)} THEN 1 ELSE 0 END) AS "mentionsCount"
+    // The mention count is its own subquery so it reads the mentions index on Postgres.
+    const unread = sql`
       FROM channels c
       JOIN channel_messages m ON m."channelId" = c.id
       LEFT JOIN channel_read_state s ON s."agentId" = ${agentId} AND s."channelId" = c.id
       WHERE s.processing_since IS NULL
-        AND (s."lastReadAt" IS NULL OR m."createdAt" > s."lastReadAt")`);
+        AND (s."lastReadAt" IS NULL OR m."createdAt" > s."lastReadAt")`;
+    const row = await this.db.get<{ unreadCount: number | null; mentionsCount: number | null }>(sql`
+      SELECT
+        (SELECT COUNT(*) ${unread} AND (m."agentId" IS NULL OR m."agentId" != ${agentId})) AS "unreadCount",
+        (SELECT COUNT(*) ${unread} AND ${this.mentions(agentId)}) AS "mentionsCount"`);
     return {
       unreadCount: Number(row?.unreadCount ?? 0),
       mentionsCount: Number(row?.mentionsCount ?? 0),

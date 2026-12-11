@@ -185,6 +185,45 @@ export function messagingContract(engine: ContractEngine): void {
       expect(await repo.deleteChannel("c2")).toBe(1);
     });
 
+    test("mentions match the whole agent id in any letter case", async () => {
+      await addAgent("a1");
+      await repo.insertChannel({
+        id: "c1",
+        name: "c",
+        description: null,
+        type: "public",
+        createdBy: null,
+        participants: "[]",
+        createdAt: T0,
+      });
+      const msg = (id: string, mentions: string | null) =>
+        repo.insertChannelMessage({
+          id,
+          channelId: "c1",
+          agentId: null,
+          content: id,
+          replyToId: null,
+          mentions,
+          createdAt: T0,
+        });
+      await msg("exact", '["a1"]');
+      await msg("upper", '["A1"]');
+      await msg("among", '["b2", "a1", "c3"]');
+      await msg("prefix", '["a10"]');
+      await msg("suffix", '["xa1"]');
+      await msg("empty", "[]");
+      await msg("none", null);
+      const hits = ["among", "exact", "upper"];
+      expect(ids(await repo.listMentionMessages("a1", {})).sort()).toEqual(hits);
+      expect(ids(await repo.listMentionMessages("A1", {})).sort()).toEqual(hits);
+      expect(await repo.countChannelMentions("c1", "a1", null)).toBe(3);
+      expect(await repo.countChannelMentions("c1", "a", null)).toBe(0);
+      expect(await repo.listUnreadChannelMentions("a1")).toEqual([
+        { channelId: "c1", lastReadAt: null, count: 3 },
+      ]);
+      expect((await repo.countUnreadInbox("a1")).mentionsCount).toBe(3);
+    });
+
     test("channel read state: claims are exclusive until released", async () => {
       await addAgent("a1");
       await repo.insertChannel({
