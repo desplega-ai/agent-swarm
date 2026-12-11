@@ -173,6 +173,22 @@ export const hookStopAfterClose: Scenario = {
         );
         expectNoStop(await postToolUse(closeEvent), "close without AGENT_SWARM_TASK_ID");
 
+        // `store-progress` defaults taskId to the session's task, so a call without it stops
+        // too. The result names the task that closed: another task's result does not stop.
+        const { taskId: _omitted, ...withoutTaskId } = closeInput;
+        expectStop(
+          await postToolUse({ ...closeEvent, input: withoutTaskId, ownTaskId: completedId }),
+          "close without taskId",
+        );
+        expectNoStop(
+          await postToolUse({
+            ...closeEvent,
+            input: withoutTaskId,
+            ownTaskId: crypto.randomUUID(),
+          }),
+          "close without taskId, result of another task",
+        );
+
         // Own task, main thread: stop. The Stop work runs in the same event: the agent's edit of
         // the setup script reaches its profile, and the session is closed (agent offline).
         const home = await tempDir("home");
