@@ -44,7 +44,10 @@ describe("readApiHeaders", () => {
   });
 
   test("returns every entry of a valid map", () => {
-    const raw = JSON.stringify({ "x-forwarded-access-token": SECRET, "Proxy-Authorization": "Bearer t" });
+    const raw = JSON.stringify({
+      "x-forwarded-access-token": SECRET,
+      "Proxy-Authorization": "Bearer t",
+    });
     expect(readApiHeaders({ [API_HEADERS_ENV]: ` ${raw} ` })).toEqual([
       ["x-forwarded-access-token", SECRET],
       ["Proxy-Authorization", "Bearer t"],
