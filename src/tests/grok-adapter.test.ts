@@ -178,17 +178,22 @@ describe("GrokAdapter", () => {
     expect(await adapter.canResume("any")).toBe(false);
   });
 
-  test("credential readiness needs XAI_API_KEY or OPENROUTER_API_KEY", () => {
+  test("credential readiness needs XAI_API_KEY, OPENROUTER_API_KEY, or a Grok OAuth pool", () => {
     expect(checkGrokCredentials({}).ready).toBe(false);
     expect(checkGrokCredentials({ XAI_API_KEY: " " }).missing).toEqual([
       "XAI_API_KEY",
       "OPENROUTER_API_KEY",
+      "GROK_OAUTH",
     ]);
     expect(checkGrokCredentials({ XAI_API_KEY: "xai-k" })).toMatchObject({
       ready: true,
       satisfiedBy: "env",
     });
     expect(checkGrokCredentials({ OPENROUTER_API_KEY: "or-k" }).ready).toBe(true);
+    expect(checkGrokCredentials({ GROK_OAUTH_POOL_SLOTS: "2" })).toMatchObject({
+      ready: true,
+      satisfiedBy: "side-effect-pending",
+    });
   });
 
   test("prompt cost reads Grok's _meta.usage; a BYOK model reports no USD", () => {

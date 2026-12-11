@@ -39,6 +39,7 @@ import { checkDevinCredentials } from "../providers/devin-adapter";
 import { checkDshCredentials } from "../providers/dsh-adapter";
 import { checkFxCredentials } from "../providers/fx-adapter";
 import { checkGrokCredentials } from "../providers/grok-adapter";
+import { hasGrokOAuthPoolSlots } from "../providers/grok-oauth/env-keys";
 import { checkOpencodeCredentials } from "../providers/opencode-adapter";
 import type { CredCheckOptions, CredStatus } from "../providers/types";
 import type {
@@ -166,7 +167,7 @@ export const REQUIRED_CRED_VARS_BY_PROVIDER: Record<SupportedProvider, readonly 
   dsh: ["DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"],
   amp: ["AMP_API_KEY"],
   cursor: ["CURSOR_API_KEY"],
-  grok: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
+  grok: ["XAI_API_KEY", "OPENROUTER_API_KEY", "GROK_OAUTH"],
   fx: ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "AI_GATEWAY_API_KEY"],
   antigravity: ["ANTIGRAVITY_OAUTH", "GEMINI_API_KEY"],
 };
@@ -641,6 +642,7 @@ export async function validateProviderCredentials(
         });
       }
       case "grok": {
+        if (hasGrokOAuthPoolSlots(env)) return presenceCheckOk();
         const apiKey = env.XAI_API_KEY?.trim();
         if (apiKey) return checkEachKey("XAI_API_KEY", apiKey, checkXaiApiKey);
         const openRouterKey = env.OPENROUTER_API_KEY?.trim();

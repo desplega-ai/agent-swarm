@@ -1,6 +1,6 @@
 ---
 title: Grok
-description: Run grok workers on the xAI Grok CLI with an XAI_API_KEY or OpenRouter models, pick a model, and understand how Grok runs are priced
+description: Run grok workers on the xAI Grok CLI with an XAI_API_KEY, SuperGrok OAuth, or OpenRouter models, pick a model, and understand how Grok runs are priced
 ---
 
 `grok` workers run the official [xAI Grok CLI](https://www.npmjs.com/package/@xai-official/grok) (`@xai-official/grok`, pinned to 1.0.106) as an [Agent Client Protocol](https://agentclientprotocol.com) server: `grok agent --no-leader stdio`. The agent loop and tools run inside the worker. Inference runs on xAI's API with `XAI_API_KEY`, or on OpenRouter with `OPENROUTER_API_KEY` for an `openrouter/<id>` model.
@@ -11,7 +11,19 @@ For the adapter internals, see [Harness Providers](/docs/guides/harness-provider
 
 Create a key in the [xAI console](https://console.x.ai). API usage is billed to the team that owns the key, so set a spending limit there for a shared swarm.
 
-A SuperGrok subscription login (`grok login`) is not supported yet. The swarm uses API-key billing only.
+### SuperGrok subscription (OAuth)
+
+Operators with a SuperGrok subscription can bill workers to it instead of an API key:
+
+```bash
+agent-swarm grok-login
+```
+
+The command runs the Grok CLI's device-code login (`grok login --device-auth`) in a temporary `GROK_HOME`, reads the resulting `auth.json`, and stores it as a global `grok_oauth_<slot>` in the swarm config store. Complete the printed `accounts.x.ai` URL and the `XXXX-XXXX` code on any device. Use `--slot <n>` to replace a specific slot; the default is the first free slot.
+
+At task time the runner picks a slot through `/api/keys/available?keyType=GROK_OAUTH`, writes its `auth.json` (mode 0600) into the session's isolated `GROK_HOME`, and unsets `XAI_API_KEY` for that session. A worker with `HARNESS_PROVIDER=grok` and no `XAI_API_KEY` uses the pool; an explicit `XAI_API_KEY` keeps API-key billing. If the CLI refreshes the session during a task, the changed `auth.json` is written back to its originating slot only, under a per-slot refresh lock. Rate-limited or rejected slots are benched and the next task picks another.
+
+The `auth.json` schema is owned by the Grok CLI and treated as opaque by the swarm. The swarm is verified against the pinned CLI release (`@xai-official/grok` 1.0.106); a CLI upgrade can change the file format, so re-run `grok-login` after a major upgrade if sessions stop authenticating.
 
 ## Configure the worker
 
@@ -21,7 +33,7 @@ HARNESS_PROVIDER=grok
 XAI_API_KEY=xai-...
 ```
 
-You can also store `XAI_API_KEY` as a swarm secret instead of the worker environment. A worker with neither `XAI_API_KEY` nor `OPENROUTER_API_KEY` waits until one appears in the swarm config. The dashboard's **Test connection** checks the xAI key with `GET https://api.x.ai/v1/models`, the call the CLI makes first, which runs no model. With only `OPENROUTER_API_KEY` set, it checks OpenRouter's `/models`.
+You can also store `XAI_API_KEY` as a swarm secret instead of the worker environment. A worker with no `XAI_API_KEY`, no `OPENROUTER_API_KEY` and no `grok_oauth_*` slot waits until a credential appears in the swarm config. The dashboard's **Test connection** checks the xAI key with `GET https://api.x.ai/v1/models`, the call the CLI makes first, which runs no model. With only `OPENROUTER_API_KEY` set, it checks OpenRouter's `/models`.
 
 The full worker image (`worker-full`) installs the CLI at `/usr/local/bin/grok`. The slim image has none: the runner fails an affected task with installation guidance when the executable is absent. `GROK_BINARY` selects another trusted executable.
 
@@ -87,4 +99,3 @@ An OpenRouter model reports tokens but no USD, so the API prices it from the Ope
 
 - No live steering. Grok exposes no steer primitive, so the worker advertises no steer modes.
 - No session resume.
-- No SuperGrok OAuth pool yet.
