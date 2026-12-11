@@ -209,7 +209,12 @@ function citationUrl(citation: TaskCitation | undefined): string | null {
 /** `text` linked to `url` (plain without one); `text` is already escaped. */
 function citationLink(url: string | null, text: string, format: "slack" | "markdown"): string {
   if (!url) return text;
-  const destination = url.replace(/[<>|()\\]/g, encodeURIComponent);
+  // encodeURIComponent leaves `(` and `)` as they are, and a Markdown destination ends
+  // at the first unbalanced `)`, so Markdown gets them as %28/%29. mrkdwn keeps them.
+  const destination = url.replace(
+    format === "slack" ? /[<>|\\]/g : /[<>|()\\]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
   return format === "slack" ? `<${destination}|${text}>` : `[${text}](${destination})`;
 }
 
@@ -403,7 +408,11 @@ export function renderTaskCitationSources(
 export function renderTaskCitations(
   text: string,
   citations: readonly TaskCitation[],
-  format: "slack" | "markdown" = "slack",
+  /**
+   * `slack-markdown` is Markdown for Slack's `markdown` block: standard links,
+   * and each check links to its proof as in `slack` (no UI to draw a fragment).
+   */
+  format: "slack" | "markdown" | "slack-markdown" = "slack",
   appendSources = true,
   /**
    * A verification's marker becomes a check. Markdown writes `[✓](#verified-N)`,
@@ -422,6 +431,7 @@ export function renderTaskCitations(
   drawnChecks: Map<string, string> = new Map(),
 ): string {
   const valid = citations.filter(isRenderableCitation);
+  const linkFormat = format === "slack" ? "slack" : "markdown";
   const claimOf = new Map<number, TaskVerification>();
   if (inlineVerified) {
     for (const verification of taskVerifications(valid))
@@ -440,7 +450,7 @@ export function renderTaskCitations(
   const body = stripped.replace(CITATION_MARKER, (_, raw: string) => {
     const index = Number(raw);
     const verification = claimOf.get(index);
-    if (!verification) return citationMarker(index, valid, format);
+    if (!verification) return citationMarker(index, valid, linkFormat);
     const own = citationUrl(valid.find((entry) => entry.index === index));
     const check =
       format === "markdown"
@@ -448,13 +458,13 @@ export function renderTaskCitations(
         : citationLink(
             own ?? verification.citations.map(citationUrl).find(Boolean) ?? null,
             "✓",
-            "slack",
+            linkFormat,
           );
     drawnChecks.set(verification.claim, check);
     return check;
   });
   const shown = body.replaceAll(CODE_MARKER, "[citation:");
-  const sources = appendSources ? renderTaskCitationSources(text, valid, format) : "";
+  const sources = appendSources ? renderTaskCitationSources(text, valid, linkFormat) : "";
   return sources ? `${shown}\n\n${sources}` : shown;
 }
 
