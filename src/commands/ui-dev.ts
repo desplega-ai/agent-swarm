@@ -16,6 +16,7 @@
 import { parseArgs } from "node:util";
 import { getApiKey } from "../utils/api-key";
 import { DEFAULT_APP_URL, getAppUrl } from "../utils/constants";
+import { swarmApiFetch, withApiHeaders } from "../utils/swarm-api-fetch";
 
 export class UsageError extends Error {}
 
@@ -107,8 +108,8 @@ export function parseUiDevArgs(argv: string[], env = process.env): UiDevOptions 
   };
 }
 
-async function getJson(url: string, headers: Record<string, string>) {
-  const res = await fetch(url, { headers });
+async function getJson(apiUrl: string, url: string, headers: Record<string, string>) {
+  const res = await swarmApiFetch(apiUrl, url, { headers });
   if (res.status === 401) throw new UsageError(`${url} rejected the swarm API key (HTTP 401)`);
   return {
     status: res.status,
@@ -118,7 +119,7 @@ async function getJson(url: string, headers: Record<string, string>) {
 
 /** Ported from the app-shot prototype: match the primary email or an alias, case-insensitive. */
 async function pickUser(apiUrl: string, headers: Record<string, string>, asEmail?: string) {
-  const { status, body } = await getJson(`${apiUrl}/api/users`, headers);
+  const { status, body } = await getJson(apiUrl, `${apiUrl}/api/users`, headers);
   if (status !== 200) throw new UsageError(`GET /api/users returned HTTP ${status}`);
   const users = (body.users ?? []) as ({
     id: string;
@@ -149,6 +150,7 @@ async function resolveTarget(
   }
   if (kind === "app") {
     const { status, body } = await getJson(
+      options.apiUrl,
       `${options.apiUrl}/api/apps/${encodeURIComponent(value)}`,
       headers,
     );
@@ -161,7 +163,7 @@ async function resolveTarget(
   const url = byId
     ? `${options.apiUrl}/api/pages/${value}`
     : `${options.apiUrl}/api/pages/resolve?slug=${encodeURIComponent(value)}`;
-  const { status, body } = await getJson(url, headers);
+  const { status, body } = await getJson(options.apiUrl, url, headers);
   if (status !== 200) throw new UsageError(`page ${value} not found (HTTP ${status})`);
   const page = body as { id: string; slug?: string; contentType?: string; authMode?: string };
   return {
@@ -327,13 +329,17 @@ export async function runUiDev(argv: string[]): Promise<number> {
         }
         let res: Response;
         try {
-          res = await fetch(`${toApi ? apiUrl : uiUrl}${url.pathname}${url.search}`, {
-            method: req.method,
-            headers,
-            body:
-              req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
-            redirect: "manual",
-          });
+          const target = `${toApi ? apiUrl : uiUrl}${url.pathname}${url.search}`;
+          res = await fetch(
+            target,
+            withApiHeaders(apiUrl, target, {
+              method: req.method,
+              headers,
+              body:
+                req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+              redirect: "manual",
+            }),
+          );
         } catch (error) {
           return new Response(`ui-dev: upstream unreachable: ${String(error)}`, { status: 502 });
         }
