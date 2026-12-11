@@ -164,7 +164,48 @@ async function resolveSharedApiKey(): Promise<string> {
   );
 }
 
-export async function ensureAgentFsSharedProvisioning(options?: {
+// Process-wide queue: the boot seeder and the fs-route self-heal can call provisioning at the
+// same time. Each run reads the org/drive config that the previous run saved, so serializing
+// them stops two callers from both creating the shared org.
+let sharedProvisioningQueue: Promise<unknown> = Promise.resolve();
+
+// Upper bound on one queued run. Each agent-fs request already times out after
+// AGENT_FS_REQUEST_TIMEOUT_MS; this caps the whole run so a run that still hangs cannot
+// hold the queue and block every later caller (including the fs-route self-heal).
+const AGENT_FS_SHARED_PROVISIONING_TIMEOUT_MS = 120_000;
+
+function withProvisioningTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`agent-fs shared provisioning timed out after ${ms}ms`)),
+      ms,
+    );
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+export function ensureAgentFsSharedProvisioning(options?: {
+  apiUrl?: string;
+  registerEmail?: string;
+}): Promise<{
+  apiUrl: string;
+  apiKey: string;
+  orgId: string;
+  driveId: string;
+  authHeaders: Record<string, string>;
+}> {
+  const run = sharedProvisioningQueue.then(() =>
+    withProvisioningTimeout(
+      runAgentFsSharedProvisioning(options),
+      AGENT_FS_SHARED_PROVISIONING_TIMEOUT_MS,
+    ),
+  );
+  sharedProvisioningQueue = run.catch(() => {});
+  return run;
+}
+
+async function runAgentFsSharedProvisioning(options?: {
   apiUrl?: string;
   registerEmail?: string;
 }): Promise<{

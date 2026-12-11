@@ -31,10 +31,10 @@ import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
 import { parseSkillContent } from "../skill-parser";
 import {
+  type DirImportSource,
   formatIssues,
   type ImportManifest,
   ImportManifestSchema,
-  type ImportSource,
 } from "./schema";
 
 export const MANIFEST_FILENAMES = [
@@ -341,7 +341,9 @@ async function loadAgents(
 }
 
 /** Load and validate a whole package. Reads only; never writes to `source.path`. */
-export async function loadDirPackage(source: ImportSource): Promise<ImportPackage> {
+export async function loadDirPackage(
+  source: Pick<DirImportSource, "path">,
+): Promise<ImportPackage> {
   const root = source.path;
   const info = await stat(root).catch(() => null);
   if (!info?.isDirectory()) throw new ImportPackageError(["path: not a readable directory"]);

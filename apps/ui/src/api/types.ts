@@ -536,6 +536,11 @@ export interface FallbackHop {
   skipped?: { profile: string; reason: string }[];
 }
 
+/** Mirrors `DeferredWaitSchema` in `src/types.ts`. */
+export type DeferredWait =
+  | { kind: "event"; source: string; event: string; repo?: string; number?: number }
+  | { kind: "tasks" };
+
 export interface AgentTask {
   id: string;
   key: string;
@@ -551,6 +556,11 @@ export interface AgentTask {
   deferredAt?: string;
   /** The deferral's wake-up ceiling (ISO); the awaited event can resume it sooner. */
   deferredUntil?: string;
+  /**
+   * What the deferral waits on, from the wait it booked (`GET /api/sessions/:rootTaskId`).
+   * Absent for time-only deferrals and on older servers.
+   */
+  deferredWait?: DeferredWait;
   routingNote?: string;
   taskType?: string;
   tags: string[];
@@ -3428,7 +3438,7 @@ export interface RateLimitWindow {
     Record<"durationMins" | "resetsAt" | "label" | "normalModelSlug", string>
   >;
   durationMins?: number;
-  source?: "claude" | "codex";
+  source?: "claude" | "codex" | "antigravity";
   limitId?: string;
   label?: string;
   /** Display metadata only: it does not prove which models the quota charges. */

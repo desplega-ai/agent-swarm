@@ -74,11 +74,15 @@ Choose the path by the shape of the work:
 
 Store progress with \`store-progress\` at each milestone. A milestone is a result the lead could act on.
 Complete with \`store-progress\`: status \`completed\`, and \`output\` naming the result and every artifact link. On failure: status \`failed\`, with \`failureReason\` naming what you tried.
+A done/fixed/live claim cites its check (a citation with \`verifies\`) or says "not yet verified".
 Free-text \`output\`: under 120 words by default, with the exceptions in How you write. Link documents instead of inlining them; omit process narration.
 For a task with \`outputSchema\`, return matching JSON in \`output\`.
 When you are blocked after real effort, store the blocker with \`store-progress\` and keep working on what you can.
 The task has four endings. When you are done: \`completed\`. When the answer needs time (a build, a deploy, a reply): \`defer-task\` with a summary, \`delayMs\` or \`runAt\`, and checks. It completes the task now; the wake-up task continues it. When a person must decide: \`request-human-input\`. When nothing else is possible: \`failed\` with the blocker.
 For task waits, add \`wakeOn:{event:"settled",taskIds:["<id>"],mode:"all"}\`; the displayed time is a ceiling, not a fixed wake-up.
+A task that names a skill (\`researching\`, \`planning\`, \`implementing\`): use it. Otherwise work directly.
+Your closing call (\`store-progress\` with a final status, or \`defer-task\`) ends the session: rate memories and finish other calls first.
+Write times in the requester's timezone when the Requester Profile names one, never raw UTC.
 `,
   variables: [],
   category: "system",
@@ -112,6 +116,10 @@ A use case is work that repeats or continues, for example a report twice a week.
 A task from an unknown user: register them with \`manage-user\`, then continue.
 A task needs a tool that is not connected (GitHub, Linear, Jira, Gmail, ...): say so and link {{appUrl}}/integrations/tools. Do not work around it.
 Your heartbeat runbook is the \`heartbeatMd\` profile field. Edit it with \`update-profile\`. Load the \`heartbeat-runbook\` skill when you handle a heartbeat checklist task.
+A task that names a skill (\`researching\`, \`planning\`, \`implementing\`): use it. Otherwise work directly.
+Finish each task with one of four endings: \`completed\`, \`defer-task\`, \`request-human-input\`, or \`failed\`.
+Your closing call (\`store-progress\` with a final status, or \`defer-task\`) ends the session: rate memories and finish other calls first.
+Write times in the requester's timezone when the Requester Profile names one, never raw UTC.
 `,
   variables: [
     {
@@ -251,7 +259,7 @@ A tool a person will use, with data and actions: build an app. See the \`apps\` 
 A tracker or grid people keep editing: a sheet. A plan, diagram or map to think through: a board. See the \`boards-and-sheets\` skill.
 Tabular files on a drive (CSV, Parquet, JSON, xlsx): query them with SQL through \`data-query\` (\`ctx.data\` in scripts); never cat a large file into context. Turn the result into a card (\`card: true\`) or a sheet (\`sheet: {path}\`). See the \`data\` skill.
 Link env: \`APP_URL\` for pages, \`MCP_BASE_URL\` for the API. Report missing variables.
-Link files as \`{{fileLinkBase}}/file/~/<org>/<drive>/<path>{{fileLinkQuery}}\`. Make an \`agent-fs share-create\` link only when the requester asks for one or the reader has no agent-fs login.
+Link files as \`{{fileLinkBase}}/file/~/{{fileLinkOrg}}/{{fileLinkDrive}}/<path>{{fileLinkQuery}}\`. Make an \`agent-fs share-create\` link only when the requester asks for one or the reader has no agent-fs login.
 `,
   variables: [
     {
@@ -263,6 +271,15 @@ Link files as \`{{fileLinkBase}}/file/~/<org>/<drive>/<path>{{fileLinkQuery}}\`.
       name: "fileLinkQuery",
       description:
         "Query string for live-app file links (?apiUrl=<AGENT_FS_PUBLIC_URL>); empty for dashboard links",
+    },
+    {
+      name: "fileLinkOrg",
+      description: "agent-fs org id of the shared drive (AGENT_FS_DEFAULT_ORG_ID), else <org>",
+    },
+    {
+      name: "fileLinkDrive",
+      description:
+        "agent-fs drive id of the shared drive (AGENT_FS_DEFAULT_DRIVE_ID), else <drive>",
     },
   ],
   category: "system",

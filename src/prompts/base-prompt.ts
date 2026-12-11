@@ -27,7 +27,13 @@ import {
   type RepoMergePolicy,
   type RequestCompositionPartInput,
 } from "../types";
-import { agentFsFileLinkQuery, getAppUrl, resolveAgentFsLinkBase } from "../utils/constants";
+import {
+  agentFsFileLinkQuery,
+  getAgentFsDefaultDriveId,
+  getAgentFsDefaultOrgId,
+  getAppUrl,
+  resolveAgentFsLinkBase,
+} from "../utils/constants";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
 import { isSteeringEnabled } from "../utils/steering-enabled";
@@ -152,6 +158,11 @@ export type BasePromptArgs = {
   skillsSummary?: { name: string; description: string }[];
   /** Names of the MCP servers connected for this agent */
   mcpServers?: string[];
+  /**
+   * The task's resolved AGENT_FS_DEFAULT_ORG_ID / _DRIVE_ID for the file-link
+   * line (runner: `fetchAgentFsDrive`). Unset: read from process.env.
+   */
+  agentFsDrive?: { orgId?: string; driveId?: string };
 };
 
 export type RepoContext = {
@@ -178,6 +189,8 @@ export type TaskContextPromptArgs = Pick<
   repoContext?: RepoContext;
   /** Slack context from the current task, if present */
   slackContext?: SlackTaskContext;
+  /** The task's `taskType`; the repository's review guidance prints for review types only. */
+  taskType?: string;
 };
 
 function promptFlags(args: Pick<BasePromptArgs, "traits" | "provider" | "scriptsOnly">) {
@@ -303,9 +316,16 @@ export const getBasePromptWithParts = async (
       ? "system.agent.outputs"
       : "system.agent.outputs.no_agent_fs";
     const fileLinkBase = resolveAgentFsLinkBase("prompt");
+    const agentFsDrive = args.agentFsDrive ?? {
+      orgId: getAgentFsDefaultOrgId(),
+      driveId: getAgentFsDefaultDriveId(),
+    };
     const outputsResult = await resolveTemplateAsync(outputsEvent, {
       fileLinkBase,
       fileLinkQuery: agentFsFileLinkQuery(fileLinkBase),
+      // Real ids, so agents stop guessing names like swarm/default for the placeholders.
+      fileLinkOrg: agentFsDrive.orgId ?? "<org>",
+      fileLinkDrive: agentFsDrive.driveId ?? "<drive>",
     });
     prompt += outputsResult.text;
     section(outputsEvent, grown());
@@ -516,7 +536,12 @@ export const getTaskContextPrompt = async (args: TaskContextPromptArgs): Promise
   if (args.repoContext) {
     const repoResult = await resolveTemplateAsync(
       "system.agent.repository",
-      await renderRepositoryVars(args.repoContext, { hasMcp, hasLocalEnv, provider }),
+      await renderRepositoryVars(args.repoContext, {
+        hasMcp,
+        hasLocalEnv,
+        provider,
+        taskType: args.taskType,
+      }),
     );
     prompt += repoResult.text;
   }
@@ -599,13 +624,21 @@ function renderSwarmAutoMerge(policy: RepoMergePolicy | undefined): string {
   return `\n- Swarm auto-merge: on. The swarm auto-merger merges PRs that pass its scoring. The live threshold, classes and risky paths are in this repo's \`mergePolicy.autoMerge\` (\`get-repos\`); process: ${REPO_MERGE_POLICY_DOCS_URL}`;
 }
 
+/** Task types whose prompt carries the repository's review guidance in full. */
+const REVIEW_TASK_TYPES: ReadonlySet<string> = new Set([
+  "review",
+  "github-review",
+  "github-pr",
+  "pr-review",
+]);
+
 /**
  * Dynamic parts of `system.agent.repository`. Same split as the tools section:
  * the heading lives in the template, the per-task pieces are built here.
  */
 async function renderRepositoryVars(
   repo: RepoContext,
-  ctx: { hasMcp: boolean; hasLocalEnv: boolean; provider: string },
+  ctx: { hasMcp: boolean; hasLocalEnv: boolean; provider: string; taskType?: string },
 ): Promise<Record<string, string>> {
   const vars: Record<string, string> = {
     clone_note: "",
@@ -675,12 +708,14 @@ async function renderRepositoryVars(
       });
       section += `${mergePolicy.text}\n`;
       section += `\n`;
-      if (g.review.length > 0) {
+      if (g.review.length > 0 && REVIEW_TASK_TYPES.has(ctx.taskType ?? "")) {
         section += `**Review Guidance:**\n`;
         g.review.forEach((item) => {
           section += `- ${item}\n`;
         });
         section += `\n`;
+      } else if (g.review.length > 0) {
+        section += `**Review Guidance:** read this repo's \`guidelines.review\` with \`get-repos\` before you review a PR.\n\n`;
       }
     }
   }

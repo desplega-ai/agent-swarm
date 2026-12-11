@@ -972,6 +972,24 @@ export type TaskSlackParticipants = z.infer<typeof TaskSlackParticipantsSchema>;
 export const TaskDependencyFailurePolicySchema = z.enum(["cascade", "hold"]);
 export type TaskDependencyFailurePolicy = z.infer<typeof TaskDependencyFailurePolicySchema>;
 
+/**
+ * A deferred task's wait: an external event (with the PR target when the match
+ * names one), or other tasks. Written by `defer-task` from the wait it books,
+ * never from the human-facing output text.
+ */
+export const DeferredWaitSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("event"),
+    source: z.string(),
+    event: z.string(),
+    /** `owner/name`, when the wait's match names a repo. */
+    repo: z.string().optional(),
+    number: z.number().int().optional(),
+  }),
+  z.object({ kind: z.literal("tasks") }),
+]);
+export type DeferredWait = z.infer<typeof DeferredWaitSchema>;
+
 export const AgentTaskSchema = z
   .object({
     id: z.uuid(),
@@ -1144,6 +1162,9 @@ export const AgentTaskSchema = z
     deferredAt: z.iso.datetime().optional(),
     // The wake-up ceiling `defer-task` booked; the wake event can come sooner.
     deferredUntil: z.iso.datetime().optional(),
+    // What the deferral waits on, stored on the task when it defers so it
+    // outlives the reaped schedule. Absent for time-only deferrals.
+    deferredWait: DeferredWaitSchema.optional(),
 
     // Context usage aggregates
     compactionCount: z.number().int().min(0).optional(),
@@ -2213,6 +2234,7 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_follow_up_gate_shadow",
   // store-progress refused a completion once because its citations were inaccurate
   "task_citation_check_refused",
+  "task_verification_check_refused",
   // store-progress refused a completion once because its uiSpec was invalid
   "task_ui_spec_check_refused",
   // A card `script` action ran and failed; the old card stays

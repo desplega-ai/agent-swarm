@@ -7797,7 +7797,7 @@ export interface paths {
                                 };
                                 durationMins?: number;
                                 /** @enum {string} */
-                                source?: "claude" | "codex";
+                                source?: "claude" | "codex" | "antigravity";
                                 limitId?: string;
                                 label?: string;
                                 normalModelSlug?: string;
@@ -8165,7 +8165,7 @@ export interface paths {
                                         };
                                         durationMins?: number;
                                         /** @enum {string} */
-                                        source?: "claude" | "codex";
+                                        source?: "claude" | "codex" | "antigravity";
                                         limitId?: string;
                                         label?: string;
                                         normalModelSlug?: string;
@@ -10707,6 +10707,15 @@ export interface paths {
                 };
                 /** @description Upload exceeds 50 MiB */
                 413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description agent-fs is configured but not provisioned yet */
+                503: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -18782,6 +18791,7 @@ export interface paths {
                                 label?: string | null;
                                 quote?: string | null;
                                 general?: boolean;
+                                verifies?: string | null;
                                 resolvedUrl: string | null;
                                 /** @enum {string} */
                                 verified: "true" | "false" | "unchecked";
@@ -26058,6 +26068,7 @@ export interface paths {
                                     label?: string | null;
                                     quote?: string | null;
                                     general?: boolean;
+                                    verifies?: string | null;
                                     resolvedUrl: string | null;
                                     /** @enum {string} */
                                     verified: "true" | "false" | "unchecked";
@@ -26100,6 +26111,7 @@ export interface paths {
                                     label?: string | null;
                                     quote?: string | null;
                                     general?: boolean;
+                                    verifies?: string | null;
                                     resolvedUrl: string | null;
                                     /** @enum {string} */
                                     verified: "true" | "false" | "unchecked";
@@ -34904,6 +34916,17 @@ export interface components {
             deferredAt?: string;
             /** Format: date-time */
             deferredUntil?: string;
+            deferredWait?: {
+                /** @enum {string} */
+                kind: "event";
+                source: string;
+                event: string;
+                repo?: string;
+                number?: number;
+            } | {
+                /** @enum {string} */
+                kind: "tasks";
+            };
             compactionCount?: number;
             peakContextPercent?: number;
             peakContextTokens?: number;
@@ -35681,7 +35704,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
+            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_verification_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
             agentId?: string;
             taskId?: string;
             oldValue?: string;

@@ -1521,3 +1521,25 @@ Every verdict comes from the cache (the `.tla`, the configs and tla2tools are un
 verdicts and distinct-state counts (for example `Probe-child-run.cfg` 7,825,516,
 `Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285). The same eleven test
 files: 156 pass / 0 fail / 0 `test.failing`.
+
+## Sync with #4081, #4100 and #4119 (`main` @ `d31b58fd2`)
+
+#4081 renders a run's install params on every resume. The retry poller (`P2`), the running,
+waiting, approval, orphan and foreach sweeps (`H2`, `H6`, `H16`), the task events (`E1`),
+the user retry (`U1`) and `resumeFromChildRun` now read the graph through `getRenderedRunWorkflow`
+(`run-definition.ts:10-16`): the same pinned definition `getRunWorkflow` returns, with its
+`{{params}}` tokens rendered as the start already renders them. The render is a pure function of the
+pin with no read or write of its own, so no guard, ordering or write path moves, and the model's
+fixed graph stands for the rendered one. #4100 and #4119 only add a `db.ts` export each; #4108 (not in
+the PR list, but it touches cited code) adds a deferral column to `completeTask` in
+`db/tasks/write.ts`, above `skipTask` and `markWorkflowStepTaskSuperseded`. The `.tla` and `.cfg`
+files are unchanged. ACTIONS.md re-pins every `recovery.ts` (+3 / +6 / +9), `db.ts` (+1) and
+`db/tasks/write.ts` (+8) line and notes the rendered read on `IStart`'s pinning entry; the cited code
+is byte-identical apart from that read.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 47 configs keep their
+verdicts and distinct-state counts (for example `Probe-child-run.cfg` 7,825,516,
+`Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285). The same eleven test
+files: 156 pass / 0 fail / 0 `test.failing`; #4081's new `workflow-definition-pinning-recovery`
+file: 9 pass / 0 fail.

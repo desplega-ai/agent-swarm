@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Agent Swarm API",
-    "version": "2.18.1",
+    "version": "2.19.0",
     "description": "Multi-agent orchestration API for Claude Code, Codex, and Gemini CLI. Enables task distribution, agent communication, and service discovery.\n\nMCP tools are documented separately in [MCP.md](./MCP.md)."
   },
   "servers": [
@@ -589,6 +589,52 @@
           "deferredUntil": {
             "type": "string",
             "format": "date-time"
+          },
+          "deferredWait": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "event"
+                    ]
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "event": {
+                    "type": "string"
+                  },
+                  "repo": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "source",
+                  "event"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "tasks"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            ]
           },
           "compactionCount": {
             "type": "integer",
@@ -3817,6 +3863,7 @@
               "task_follow_up_suppressed",
               "task_follow_up_gate_shadow",
               "task_citation_check_refused",
+              "task_verification_check_refused",
               "task_ui_spec_check_refused",
               "task_ui_script_action_failed",
               "channel_message",
@@ -23284,7 +23331,8 @@
                           "type": "string",
                           "enum": [
                             "claude",
-                            "codex"
+                            "codex",
+                            "antigravity"
                           ]
                         },
                         "limitId": {
@@ -24170,7 +24218,8 @@
                                   "type": "string",
                                   "enum": [
                                     "claude",
-                                    "codex"
+                                    "codex",
+                                    "antigravity"
                                   ]
                                 },
                                 "limitId": {
@@ -29697,6 +29746,16 @@
           },
           "413": {
             "description": "Upload exceeds 50 MiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "agent-fs is configured but not provisioned yet",
             "content": {
               "application/json": {
                 "schema": {
@@ -45726,6 +45785,12 @@
                               },
                               "general": {
                                 "type": "boolean"
+                              },
+                              "verifies": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
                               },
                               "resolvedUrl": {
                                 "type": [
@@ -66499,6 +66564,12 @@
                                   "general": {
                                     "type": "boolean"
                                   },
+                                  "verifies": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
                                   "resolvedUrl": {
                                     "type": [
                                       "string",
@@ -66678,6 +66749,12 @@
                                     },
                                     "general": {
                                       "type": "boolean"
+                                    },
+                                    "verifies": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
                                     },
                                     "resolvedUrl": {
                                       "type": [

@@ -24,7 +24,11 @@ const TIP_CONTENT_CLASS = "max-w-xs break-words whitespace-pre-wrap";
  * For a touch pointer this skips Radix's close and toggles on the tap instead;
  * a tap elsewhere closes it (the content's outside-pointerdown dismiss).
  */
-function useTapToggle(open: boolean, setOpen: (next: boolean) => void, canOpen: () => boolean) {
+export function useTapToggle(
+  open: boolean,
+  setOpen: (next: boolean) => void,
+  canOpen: () => boolean,
+) {
   const tap = useRef<{ touch: boolean; wasOpen: boolean }>({ touch: false, wasOpen: false });
   return {
     onPointerDown: (event: ReactPointerEvent) => {
