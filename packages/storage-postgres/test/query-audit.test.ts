@@ -311,6 +311,98 @@ describe("query audit rewrites return the old results [postgres]", () => {
   });
 });
 
+describe("channel @mention lookup [postgres]", () => {
+  // Mentions in every shape the old ILIKE on the JSON text had to tell apart.
+  const MENTIONS = [
+    `'["a1"]'`,
+    `'["A1"]'`,
+    `'["a0", "a1", "a2"]'`,
+    `'["a10"]'`,
+    `'["xa1"]'`,
+    `'["a1x", "A"]'`,
+    // A quote inside a value opens a match: `"q\"a1"` holds `"a1"`.
+    `'["q\\"a1"]'`,
+    `'["a1\\"x", "y\\\\"]'`,
+    `'["b\\\\\\"A1"]'`,
+    `'[]'`,
+    "NULL",
+  ];
+  const AGENTS = ["a1", "A1", "a0", "a10", "a", "1", "xa1", "x", "q", ", ", "missing"];
+
+  beforeAll(async () => {
+    await db.run(`
+      INSERT INTO channels (id, name, type, participants, "createdAt")
+      VALUES ('mc1', 'mentions-1', 'public', '[]', now()), ('mc2', 'mentions-2', 'public', '[]', now())`);
+    await db.run(`
+      INSERT INTO channel_messages (id, "channelId", "agentId", content, mentions, "createdAt")
+      SELECT 'mm' || g, CASE WHEN g % 3 = 0 THEN 'mc2' ELSE 'mc1' END, NULL, 'm',
+        (ARRAY[${MENTIONS.join(", ")}]::jsonb[])[1 + g % ${MENTIONS.length}],
+        timestamptz '2026-12-01T00:00:00Z' + g * interval '1 minute'
+        FROM generate_series(1, 240) g`);
+  });
+
+  test("counts and lists match the old ILIKE on the JSON text", async () => {
+    const old = async (channelId: string, agentId: string) =>
+      Number(
+        (
+          await db.get<{ count: number }>(
+            `SELECT COUNT(*) AS count FROM channel_messages m
+             WHERE m."channelId" = $1 AND CAST(m.mentions AS text) ILIKE $2 ESCAPE ''`,
+            [channelId, `%"${agentId}"%`],
+          )
+        )?.count ?? 0,
+      );
+    const repo = storage.repos.messaging;
+    for (const agentId of AGENTS) {
+      for (const channelId of ["mc1", "mc2"]) {
+        expect(await repo.countChannelMentions(channelId, agentId, null)).toBe(
+          await old(channelId, agentId),
+        );
+      }
+    }
+    // Whole ids in any case: exact, upper case and inside a list; never a prefix or substring.
+    expect(await old("mc1", "a1")).toBeGreaterThan(0);
+    expect(await repo.countChannelMentions("mc1", "1", null)).toBe(0);
+    expect((await repo.listMentionMessages("A1", {})).map((m) => m.mentions).sort()).toEqual(
+      (await repo.listMentionMessages("a1", {})).map((m) => m.mentions).sort(),
+    );
+  });
+
+  test("the mention match reads the mentions index", async () => {
+    const statements: Array<[string, unknown[]]> = [];
+    const traced = new Proxy(db, {
+      get(target, key) {
+        const value = Reflect.get(target, key, target);
+        if (typeof value !== "function") return value;
+        if (key === "query" || key === "get") {
+          return (text: string, params: unknown[] = []) => {
+            statements.push([text, params]);
+            return value.call(target, text, params);
+          };
+        }
+        return value.bind(target);
+      },
+    });
+    const repo = createPostgresStorage(traced, { vectorSearch: false, queryReader: null }).repos
+      .messaging;
+    // Every mention statement shares one predicate; this one has no other index
+    // to take (the channel-scoped ones may pick the channelId index on few rows).
+    await repo.listMentionMessages("a1", {});
+    expect(statements).toHaveLength(1);
+    for (const [text, params] of statements) {
+      const plan = await db.transaction(async (tx) => {
+        await tx.run("SET LOCAL enable_seqscan = off");
+        const rows = await tx.query<{ "QUERY PLAN": string }>(
+          `EXPLAIN ${text}`,
+          params as never[],
+        );
+        return rows.map((row) => row["QUERY PLAN"]).join("\n");
+      });
+      expect(plan).toContain("idx_channel_messages_mentions_ci");
+    }
+  });
+});
+
 /**
  * A depth-12 chain of 256-character object ids as JSON (about 3.1 KB). The ids
  * are hex digests, which pglz cannot shrink below the B-tree entry cap.
