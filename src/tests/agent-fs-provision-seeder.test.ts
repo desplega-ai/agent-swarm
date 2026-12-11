@@ -14,6 +14,7 @@ import { runSeeder } from "../be/seed";
 import {
   agentFsProvisionSeeder,
   ensureAgentFsCredentialsForAgent,
+  ensureAgentFsSharedProvisioning,
   inviteEmailToSharedOrg,
   resetAgentFsProvisionFetchForTests,
   setAgentFsProvisionFetchForTests,
@@ -952,5 +953,42 @@ describe("agent-fs provisioning seeder", () => {
       expect(await syncAgentFsOrgSwarmUrl("https://swarm.example.test")).toBe("skipped");
       expect(records).toHaveLength(0);
     });
+  });
+
+  test("concurrent provisioning callers create the shared org once", async () => {
+    process.env.AGENT_FS_API_URL = "https://agent-fs.example.test/";
+    delete process.env.API_AGENT_FS_API_KEY;
+    delete process.env.AGENT_FS_API_KEY;
+    delete process.env.AGENT_FS_DEFAULT_ORG_ID;
+    delete process.env.AGENT_FS_SHARED_ORG_ID;
+    delete process.env.AGENT_FS_DEFAULT_DRIVE_ID;
+    for (const key of [
+      "API_AGENT_FS_API_KEY",
+      "AGENT_FS_DEFAULT_ORG_ID",
+      "AGENT_FS_SHARED_ORG_ID",
+      "AGENT_FS_DEFAULT_DRIVE_ID",
+    ]) {
+      await deleteSwarmConfigByKey("global", null, key);
+    }
+
+    const records: RequestRecord[] = [];
+    const stub = createFetchStub(records);
+    // Delay every response so both callers reach the org lookup before either creates it.
+    setAgentFsProvisionFetchForTests((async (input, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return stub(input, init);
+    }) as typeof fetch);
+
+    const options = {
+      apiUrl: "https://agent-fs.example.test",
+      registerEmail: "admin@example.test",
+    };
+    await Promise.all([
+      ensureAgentFsSharedProvisioning(options),
+      ensureAgentFsSharedProvisioning(options),
+    ]);
+
+    const orgCreates = records.filter((r) => r.method === "POST" && r.path === "/orgs");
+    expect(orgCreates).toHaveLength(1);
   });
 });
