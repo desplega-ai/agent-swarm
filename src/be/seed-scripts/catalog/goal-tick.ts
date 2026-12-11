@@ -30,7 +30,7 @@ export const argsSchema = z.object({
   lane: z.object({
     // The Goals app that holds the goal, goal_event and hitl rows.
     appId: z.string(),
-    // Dashboard base URL for links in Slack text. Empty: https://app.agent-swarm.dev.
+    // Dashboard base URL for links in Slack text and requests. Empty: no links (the text names the place instead).
     appUrl: z.string().optional(),
     // Slack user id that gets the bot DM questions and the one-click card. Empty: no DM.
     dmUserId: z.string().optional(),
@@ -40,6 +40,11 @@ export const argsSchema = z.object({
     agentFsLiveUrl: z.string().optional(),
     agentFsOrgId: z.string().optional(),
     agentFsDriveId: z.string().optional(),
+    // Check scripts a goal may name besides goal-check-*: comma-separated names (or a list).
+    // A goal row is app data any app user can write, and its check runs as goal-tick's agent.
+    checkScripts: z.union([z.string(), z.array(z.string())]).optional(),
+    // "on" allows checkKind sql (one SELECT run with goal-tick's db_query access). Default off.
+    sqlChecks: z.union([z.boolean(), z.string()]).optional(),
   }).optional(),
 });
 
@@ -52,7 +57,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TERMINAL = ["completed", "failed", "cancelled", "superseded"];
 const BAD = ["failed", "cancelled", "superseded"];
 const RUN_TERMINAL = ["completed", "failed", "cancelled", "skipped"];
-const pageOf = (g: any) => `${BASE}/apps/${APP}/p/detail?goalId=${encodeURIComponent(String(g.id))}`;
+// No lane.appUrl: no link at all, never a guessed host (a self-hosted install has its own dashboard).
+const pageOf = (g: any) => (BASE ? `${BASE}/apps/${APP}/p/detail?goalId=${encodeURIComponent(String(g.id))}` : "");
+// A Slack link, or the bare text when there is no URL.
+const slackLink = (url: string, text: string) => (url ? `<${url}|${text}>` : text);
 // v18: a goal without a Slack thread asks the configured person (lane.dmUserId) in a bot DM
 // (the global SLACK_BOT_TOKEN binding; slack_post is lead-only).
 // shortcut: one person per install, upgrade to a per-goal notify target column when a second person owns goals.
@@ -60,7 +68,7 @@ const pageOf = (g: any) => `${BASE}/apps/${APP}/p/detail?goalId=${encodeURICompo
 // The goal-ask workflow's human-in-the-loop node posts the card into that person's bot DM: an agent-created
 // request may not notify Slack (lead-only), a workflow HITL node may.
 const ASK_WF_NAME = "goal-ask";
-const REQ_URL = (id: string) => `${BASE}/approval-requests/${id}`;
+const REQ_URL = (id: string) => (BASE ? `${BASE}/approval-requests/${id}` : "");
 // A request expires after 3 days unanswered (goal-ask timeout); it is asked again once, then the question stays on the goal page.
 const ASK_MAX_TRIES = 2;
 // Slack shows one button per option up to 5; more options send the person to the dashboard.
@@ -124,6 +132,21 @@ function un(r: any): any {
   let p = r;
   for (let i = 0; i < 3 && p && typeof p === "object" && "data" in p && p.data !== undefined && !Array.isArray(p) && !("rows" in p) && !("row" in p); i++) p = p.data;
   return p;
+}
+// app_row_get: the row, or null only when the tool confirms the row is gone ("Row not found.").
+// Any other failure (a 503, a refusal, a missing app) throws: a failed read is never a deletion.
+function rowOrNull(r: any, what: string): any {
+  const p = un(r);
+  if (p?.row) return p.row;
+  const msg = String(r?.message ?? p?.message ?? "");
+  if (r?.success === false && (r?.status ?? 200) === 200 && /^Row not found\.?$/.test(msg)) return null;
+  throw new Error(`${what} read failed: ${JSON.stringify(r).slice(0, 300)}`);
+}
+// app_rows_list: the rows, or a throw. A refused list is never "no rows".
+function rowsOrThrow(r: any, what: string): any[] {
+  const p = un(r);
+  if (Array.isArray(p?.rows)) return p.rows;
+  throw new Error(`${what} list failed: ${JSON.stringify(r).slice(0, 300)}`);
 }
 function parseDate(s: any): Date | null {
   if (!s) return null;
@@ -243,11 +266,11 @@ function askText(g: any, q: Ask, slack: boolean): string {
   const how = slack ? (q.how === HOW_WAIT ? HOW_WAIT_DM : q.how && q.how !== HOW_ANSWER ? q.how : HOW_ANSWER_DM) : (q.how ?? HOW_ANSWER);
   if (!slack) return [`What happened: ${sentence(q.what)}`, `What you need to do: ${sentence(q.need)}`, `Options:\n${opts.replace(/\*/g, "")}`, `How to answer: ${how}`].join("\n\n");
   return [
-    `:raising_hand: *<${pageOf(g)}|${title.replace(/[<>|]/g, "")}>* needs you`,
+    `:raising_hand: *${slackLink(pageOf(g), title.replace(/[<>|]/g, ""))}* needs you`,
     `*What happened:* ${sentence(q.what)}`,
     `*What you need to do:* ${sentence(q.need)}`,
     `*Options:*\n${opts}`,
-    `*How to answer:* ${how.replace("the goal page", `the <${pageOf(g)}|goal page>`)}`,
+    `*How to answer:* ${how.replace("the goal page", `the ${slackLink(pageOf(g), "goal page")}`)}`,
   ].join("\n\n");
 }
 // A stop reason in plain words ("iterations 10/10 used" -> "it used 10 of its 10 tries").
@@ -348,7 +371,8 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
   const lane = a.lane;
   if (!lane?.appId) return { ok: false, error: "lane.appId missing: set the goal-driver workflow's appId input to the Goals app id" };
   APP = lane.appId;
-  BASE = (lane.appUrl || "https://app.agent-swarm.dev").replace(/\/+$/, "");
+  const appUrl = String(lane.appUrl ?? "").trim().replace(/\/+$/, "");
+  BASE = /^https?:\/\/[^\s<>|]+$/i.test(appUrl) ? appUrl : "";
   DM_USER = lane.dmUserId ?? "";
   PERSON = lane.personUserId ?? "";
   const sw: any = ctx.swarm;
@@ -372,12 +396,11 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     return p.rows.map((row: any[]) => Object.fromEntries(p.columns.map((c: string, i: number) => [c, row[i]])));
   }
   async function rows(model: string, equals: any): Promise<any[]> {
-    const r = un(await sw.app_rows_list({ appId: APP, model, equals, limit: 1000 }));
-    return r?.rows ?? [];
+    return rowsOrThrow(await sw.app_rows_list({ appId: APP, model, equals, limit: 1000 }), model);
   }
+  // null = the goal row is confirmed gone; a failed read throws.
   async function getGoal(id: string): Promise<any> {
-    const r = un(await sw.app_row_get({ appId: APP, model: "goal", rowId: id }));
-    return r?.row ?? null;
+    return rowOrNull(await sw.app_row_get({ appId: APP, model: "goal", rowId: id }), `goal ${id}`);
   }
   async function patch(g: any, values: any): Promise<any> {
     if (dry) { writes.push({ goalId: g.id, patch: values }); return { ...g, ...values }; }
@@ -529,7 +552,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
       question = {
         id: "pick", type: "single-select", required: true,
         label: clip(`${what} ${need}`, 900),
-        description: [`**What happened:** ${what}`, `**What you need to decide:** ${need}`, `[Open the goal page](${pageOf(g)})`, "Pick one option. The goal applies it within 10 minutes and writes it on its timeline."].join("\n\n"),
+        description: [`**What happened:** ${what}`, `**What you need to decide:** ${need}`, ...(pageOf(g) ? [`[Open the goal page](${pageOf(g)})`] : []), "Pick one option. The goal applies it within 10 minutes and writes it on its timeline."].join("\n\n"),
         options: o.slice(0, 5).map((x) => ({ value: x.value, label: x.label.slice(0, 75) })),
       };
     }
@@ -552,9 +575,9 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
       g = await patch(g, { nativeAsk: na, askLine: req ? askLineOf(req.id) : "" });
       rec.result = `asked: run ${runId}${req ? `, request ${req.id}` : ", request not created yet"}`;
       rec.requestId = req?.id ?? null;
-      await event(g, "notified", { reason: `[native:${key}#${tries}] one-click request ${req ? REQ_URL(req.id) : `(run ${runId})`}${DM_USER ? " posted to the person's Slack DM" : " (no dmUserId: dashboard only)"}`.slice(0, 500), runId });
+      await event(g, "notified", { reason: `[native:${key}#${tries}] one-click request ${req ? REQ_URL(req.id) || req.id : `(run ${runId})`}${DM_USER ? " posted to the person's Slack DM" : " (no dmUserId: dashboard only)"}`.slice(0, 500), runId });
       if (g.slackTaskId && UUID.test(String(g.slackTaskId)) && req) {
-        await notify(g, transition, `thread:${key}@${now.toISOString().slice(0, 16)}#${tries}`, `:raising_hand: *<${pageOf(g)}|${titleOf(g).replace(/[<>|]/g, "")}>* needs a person. ${clip(stars(sentence(plain(q?.what ?? question.label))), 300)} One-click answer: <${REQ_URL(req.id)}|open the request> (also in their Slack DM).`);
+        await notify(g, transition, `thread:${key}@${now.toISOString().slice(0, 16)}#${tries}`, `:raising_hand: *${slackLink(pageOf(g), titleOf(g).replace(/[<>|]/g, ""))}* needs a person. ${clip(stars(sentence(plain(q?.what ?? question.label))), 300)} One-click answer: ${REQ_URL(req.id) ? `<${REQ_URL(req.id)}|open the request> (also in their Slack DM)` : "in their Slack DM and under Approval requests on the dashboard"}.`);
       }
     } catch (e: any) {
       const err = String(e?.message ?? e).slice(0, 300);
@@ -566,7 +589,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     return g;
   }
   function askLineOf(id: string): string {
-    return `**Answer in one click:** [open the request](${REQ_URL(id)}). The same buttons are in your Slack DM.`;
+    return REQ_URL(id) ? `**Answer in one click:** [open the request](${REQ_URL(id)}). The same buttons are in your Slack DM.` : "**Answer in one click:** the request is in your Slack DM and under Approval requests on the dashboard.";
   }
   async function userName(id: string | null): Promise<string> {
     if (!id) return "someone";
@@ -617,7 +640,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
           : `${h.answeredBy ?? "someone"} had already answered it${at ? ` at ${bcn(at)}` : ""} (${clip(clean(h.answer), 120)})`;
       }
     }
-    const text = `:information_source: *<${pageOf(g)}|${titleOf(g).replace(/[<>|]/g, "")}>*: your pick "${label}" came after ${why}. Nothing changed, so the goal keeps working (${g.status}). Its check last read: ${clip(stars(plain(g.lastReason ?? "no reading yet")), 220)}. It turns met by itself once the check passes. To stop it now, pause or archive it on the goal page.`;
+    const text = `:information_source: *${slackLink(pageOf(g), titleOf(g).replace(/[<>|]/g, ""))}*: your pick "${label}" came after ${why}. Nothing changed, so the goal keeps working (${g.status}). Its check last read: ${clip(stars(plain(g.lastReason ?? "no reading yet")), 220)}. It turns met by itself once the check passes. To stop it now, pause or archive it on the goal page.`;
     await notify({ ...g, slackTaskId: null }, "late-pick", `late:${na.key}#${na.tries}`, text, true);
   }
   // Every tick: read each open request. Answered -> apply and close the wait. Expired or discarded ->
@@ -653,7 +676,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
           if (!closed) { r.action = "waiting"; continue; }
           if (dry) { r.action = "would-cancel"; continue; }
           try { await sw.workflow_cancelRun({ id: na.runId, reason: "the goal's wait closed another way" }); } catch (e: any) { r.cancelError = String(e?.message ?? e).slice(0, 200); }
-          await done("closed", `request ${REQ_URL(na.requestId)} withdrawn: the wait ended another way (goal ${g.status}${g.needsKey ? "" : ", answered or moved on"})`);
+          await done("closed", `request ${REQ_URL(na.requestId) || na.requestId} withdrawn: the wait ended another way (goal ${g.status}${g.needsKey ? "" : ", answered or moved on"})`);
           continue;
         }
         if (dry) { r.action = `would-handle ${req.status}`; continue; }
@@ -729,6 +752,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
       const r: any = { hitlId: h.id, goalId: h.goalId };
       res.push(r);
       try {
+        // A failed read throws (r.action "error"): the question stays open for the next tick.
         const g = await getGoal(h.goalId);
         // v22: a goal cancelled (or deleted) while it waited leaves no open question behind.
         if (!g || g.status === "cancelled") {
@@ -883,7 +907,40 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
   }
 
   // ---------------- checks ----------------
+  // A goal row is app data: any app user can write checkKind and checkSpec, directly or through
+  // goal-actions, and the check runs as goal-tick's agent (the lead on the seeded schedule). So the
+  // row picks a check only from what the operator allowed in the workflow inputs, re-validated here
+  // on every run, never at create time alone.
+  const sqlChecksOn = lane.sqlChecks === true || /^(on|true)$/i.test(String(lane.sqlChecks ?? ""));
+  const extraChecks = new Set((Array.isArray(lane.checkScripts) ? lane.checkScripts : String(lane.checkScripts ?? "").split(/[\s,]+/)).map((x) => String(x).trim()).filter(Boolean));
+  function checkAllowed(name: string): boolean {
+    return /^goal-check-[\w.-]+$/.test(name) || extraChecks.has(name);
+  }
+  // The agent this run acts as (goal-tick's execution principal). An agent-scope check resolves
+  // in this agent's scope, so pinning, version lookup and execution all use it.
+  let meP: Promise<string> | null = null;
+  function me(): Promise<string> {
+    if (!meP) {
+      meP = (async () => {
+        const c: any = (ctx as any).caller;
+        if (c?.agentId) return String(c.agentId);
+        const r: any = await sw.agent_info({});
+        const id = un(r)?.id;
+        if (!id) throw new Error("goal-tick cannot read its own agent id (agent_info): " + JSON.stringify(r).slice(0, 200));
+        return String(id);
+      })();
+      meP.catch(() => { meP = null; });
+    }
+    return meP;
+  }
+  // The agent that owns an agent-scope check: the pin's scopeId, else checkSpec.scopeId.
+  function checkOwner(g: any, s: any): string | null {
+    const pin = jsv(g.checkPin);
+    const own = pin?.scriptName === s.scriptName && pin?.scope === "agent" ? pin.scopeId : null;
+    return own ?? s.scopeId ?? null;
+  }
   async function checkSql(g: any, s: any): Promise<Verdict> {
+    if (!sqlChecksOn) return { verdict: "error", reason: "sql checks are off: set the goal-driver sqlChecks input to on, or give the goal a goal-check-* script" };
     const sql = String(s.sql ?? "").trim();
     if (!/^(select|with)\b/i.test(sql)) return { verdict: "error", reason: "checkSpec.sql must be one SELECT/WITH statement" };
     const op = String(s.op ?? ">=");
@@ -896,7 +953,15 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
   }
   async function checkScript(g: any, s: any): Promise<Verdict> {
     if (!s.scriptName) return { verdict: "error", reason: "checkSpec.scriptName missing" };
-    const r: any = un(await sw.script_run({ name: s.scriptName, scope: s.scope ?? "global", args: { ...(s.args ?? {}), goal: { id: g.id, title: g.title, objective: g.objective, lastOutput: (g.lastOutput ?? "").slice(0, 4000) } } }));
+    const name = String(s.scriptName);
+    if (!checkAllowed(name)) return { verdict: "error", reason: `check script ${name} is not allowed: name it goal-check-*, or list it in the goal-driver checkScripts input` };
+    const scope = s.scope === "agent" ? "agent" : "global";
+    if (scope === "agent") {
+      const owner = checkOwner(g, s);
+      const self = await me();
+      if (owner && owner !== self) return { verdict: "error", reason: `agent check ${name} belongs to agent ${String(owner).slice(0, 8)}, but goal-tick runs as ${self.slice(0, 8)}: make the check global or re-pin it with op rebase-oracle` };
+    }
+    const r: any = un(await sw.script_run({ name, scope, args: { ...(s.args ?? {}), goal: { id: g.id, title: g.title, objective: g.objective, lastOutput: (g.lastOutput ?? "").slice(0, 4000) } } }));
     const res = r?.result;
     // `||`, not `??`: a runtime timeout returns stderr "" and the alert read "failed: " with no cause.
     if (!res || typeof res !== "object" || (r?.exitCode && r.exitCode !== 0)) return { verdict: "error", reason: `script ${s.scriptName} failed: ${String(r?.stderr || r?.error || r?.message || JSON.stringify(r)).slice(0, 300)}` };
@@ -976,11 +1041,11 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
   async function checkVer(g: any): Promise<{ label: string; version: number; hash: string; scriptId: string } | null> {
     const s = spec(g);
     if (g.checkKind !== "script" || !s.scriptName) return null;
-    const scope = String(s.scope ?? "global");
+    const scope = s.scope === "agent" ? "agent" : "global";
     const dialect = await dbDialect(ctx);
-    const r = (await q(dialect === "sqlite"
-      ? "SELECT id, version, contentHash FROM scripts WHERE name = ? AND scope = ? AND (scope = 'global' OR scopeId = (SELECT scopeId FROM scripts WHERE name = 'goal-tick' AND scope = 'agent' LIMIT 1)) LIMIT 1"
-      : `SELECT id, version, "contentHash" FROM scripts WHERE name = $1 AND scope = $2 AND (scope = 'global' OR "scopeId" = (SELECT "scopeId" FROM scripts WHERE name = 'goal-tick' AND scope = 'agent' LIMIT 1)) LIMIT 1`, [s.scriptName, scope]))[0];
+    const r = (scope === "global"
+      ? await q(dialect === "sqlite" ? "SELECT id, version, contentHash FROM scripts WHERE name = ? AND scope = 'global' LIMIT 1" : `SELECT id, version, "contentHash" FROM scripts WHERE name = $1 AND scope = 'global' LIMIT 1`, [s.scriptName])
+      : await q(dialect === "sqlite" ? "SELECT id, version, contentHash FROM scripts WHERE name = ? AND scope = 'agent' AND scopeId = ? LIMIT 1" : `SELECT id, version, "contentHash" FROM scripts WHERE name = $1 AND scope = 'agent' AND "scopeId" = $2 LIMIT 1`, [s.scriptName, await me()]))[0];
     if (!r?.contentHash) return null;
     return { label: `${s.scriptName} v${r.version} ${String(r.contentHash).slice(0, 12)}`, version: Number(r.version), hash: String(r.contentHash), scriptId: String(r.id) };
   }
@@ -1599,7 +1664,8 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     asks.push(...(await sweepAsks()));
   }
   for (const pid of parents) {
-    const p = await getGoal(pid);
+    let p: any;
+    try { p = await getGoal(pid); } catch (e: any) { out.push({ id: pid, action: "error", reason: String(e?.message ?? e).slice(0, 400) }); continue; }
     if (p && (p.status === "active" || p.status === "cooldown")) await safe(p, true);
   }
   const base: any = { ok: true, at: now.toISOString(), processed: out.length, results: out, gates, asks: asks.filter((x) => x.action !== "skip"), requests: natives.filter((x) => x.action !== "waiting"), notifications: notes };

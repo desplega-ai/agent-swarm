@@ -7,7 +7,7 @@ export const argsSchema = z.object({
   requestId: z.string().optional(),
   // rebase-oracle: new oracle path and/or new judge; applies only when a person answers.
   path: z.string().optional(),
-  judge: z.object({ scriptName: z.string(), scope: z.enum(["agent", "global"]).optional() }).optional(),
+  judge: z.object({ scriptName: z.string(), scope: z.enum(["agent", "global"]).optional(), scopeId: z.string().optional() }).optional(),
   // rebase-oracle with judge: the judge's checkSpec (its args); checkKind becomes "script".
   checkSpec: z.any().optional(),
   goalId: z.string().nullable().optional(),
@@ -72,9 +72,14 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     if (!r?.row) throw new Error(`${model} patch failed: ${JSON.stringify(r).slice(0, 300)}`);
     return r.row;
   }
+  // A refused list throws: it is never "no rows" (a pause would skip the sub-goals).
+  async function list(model: string, equals: any, limit: number): Promise<any[]> {
+    const r = un(await sw.app_rows_list({ appId: APP, model, equals, limit }));
+    if (!Array.isArray(r?.rows)) throw new Error(`${model} list failed: ${JSON.stringify(r).slice(0, 300)}`);
+    return r.rows;
+  }
   async function kids(id: string): Promise<any[]> {
-    const r = un(await sw.app_rows_list({ appId: APP, model: "goal", equals: { parentGoalId: id }, limit: 200 }));
-    return r?.rows ?? [];
+    return list("goal", { parentGoalId: id }, 200);
   }
   // max caps display text; a proposal event passes Infinity because op answer parses it back.
   async function event(g: any, kind: string, reason: string, max = 500) {
@@ -153,9 +158,12 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     let checkPin: any = null;
     if (checkKind === "script") {
       if (!csObj?.scriptName) throw new Error("checkSpec.scriptName is required for checkKind script");
-      const p = await oracle({ action: "pin", scriptName: csObj.scriptName, scope: csObj.scope ?? "global" });
+      // An agent check keeps its explicit owner (scopeId); without one, goal-oracle pins it in
+      // the scope of the agent running this, the scope goal-tick's nested script_run uses.
+      const p = await oracle({ action: "pin", scriptName: csObj.scriptName, scope: csObj.scope ?? "global", ...(csObj.scope === "agent" && csObj.scopeId ? { scopeId: String(csObj.scopeId) } : {}) });
       if (!p.ok) throw new Error(`checkPin failed: ${(p.errors ?? []).join("; ")}`);
       checkPin = p.checkPin;
+      if (checkPin.scope === "agent" && checkPin.scopeId) cs = { ...csObj, scopeId: checkPin.scopeId };
     }
     // I8: a parity oracle stays paused until a person signs its sha256.
     let awaitingSignature = false;
@@ -237,7 +245,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
       proposal.oracleRef = { ...(js(g.oracleRef) ?? {}), path: a.path, sha256: p.oracle.sha256, kind: p.oracle.kind, signature: undefined };
     }
     if (a.judge) {
-      const p = await oracle({ action: "pin", scriptName: a.judge.scriptName, scope: a.judge.scope ?? "global" });
+      const p = await oracle({ action: "pin", scriptName: a.judge.scriptName, scope: a.judge.scope ?? "global", ...(a.judge.scope === "agent" && a.judge.scopeId ? { scopeId: a.judge.scopeId } : {}) });
       if (!p.ok) throw new Error(`new judge invalid: ${(p.errors ?? []).join("; ")}`);
       proposal.checkPin = p.checkPin;
       // The judge's args travel with it, so a subgoals or legacy goal can move to a script judge.
@@ -245,7 +253,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
         const cs = typeof a.checkSpec === "string" ? JSON.parse(a.checkSpec) : a.checkSpec;
         if (!cs || typeof cs !== "object") throw new Error("checkSpec must be an object");
         proposal.checkKind = "script";
-        proposal.checkSpec = { ...cs, scriptName: a.judge.scriptName, scope: a.judge.scope ?? "global" };
+        proposal.checkSpec = { ...cs, scriptName: a.judge.scriptName, scope: a.judge.scope ?? "global", ...(p.checkPin.scope === "agent" && p.checkPin.scopeId ? { scopeId: p.checkPin.scopeId } : {}) };
       }
     }
     const h = un(await sw.app_row_create({ appId: APP, model: "hitl", values: { goalId: g.id, goalTitle: g.title, kind: "oracle-change", question: `Change the oracle of ${g.title}? ${proposal.oracleRef ? `Oracle ${String(js(g.oracleRef)?.sha256 ?? "-").slice(0, 12)} -> ${proposal.oracleRef.sha256.slice(0, 12)} (${a.path}). ` : ""}${proposal.checkPin ? `Judge -> ${proposal.checkPin.scriptName} ${proposal.checkPin.contentHash.slice(0, 12)}${proposal.checkSpec ? ` with ${JSON.stringify(proposal.checkSpec.args ?? {}).slice(0, 300)}` : ""}. ` : ""}continue = accept, stop = cancel the goal.`, options: ["continue", "stop"], status: "open" } }))?.row;
@@ -344,8 +352,9 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     // the HITL is marked answered, so an unreadable proposal leaves the HITL open and the goal unchanged.
     let recorded: any = undefined;
     if (h.kind === "oracle-change" && decision === "continue") {
-      const props = (un(await sw.app_rows_list({ appId: APP, model: "goal_event", equals: { goalId: g.id, kind: "oracle" }, limit: 500 }))?.rows ?? [])
-        .map((e: any) => String(e.reason ?? "").match(/^\[proposal hitl=([^\]]+)\] ([\s\S]+)$/)).filter((m: any) => m && m[1] === h.id);
+      // A refused list throws before anything is answered: it must not fall through to a re-pin.
+      const props = (await list("goal_event", { goalId: g.id, kind: "oracle" }, 500))
+        .map((e: any): any => String(e.reason ?? "").match(/^\[proposal hitl=([^\]]+)\] ([\s\S]+)$/)).filter((m: any) => m && m[1] === h.id);
       if (props.length) {
         const raw = String(props[props.length - 1][2]);
         let p: any;

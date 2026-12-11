@@ -71,6 +71,19 @@ function un(r: any): any {
   for (let i = 0; i < 3 && p && typeof p === "object" && "data" in p && p.data !== undefined && !Array.isArray(p) && !("rows" in p) && !("row" in p); i++) p = p.data;
   return p;
 }
+// app_row_get: the row, or null only when the tool confirms the row is gone; any other failure throws.
+function rowOrNull(r: any, what: string): any {
+  const p = un(r);
+  if (p?.row) return p.row;
+  const msg = String(r?.message ?? p?.message ?? "");
+  if (r?.success === false && (r?.status ?? 200) === 200 && /^Row not found\.?$/.test(msg)) return null;
+  throw new Error(`${what} read failed: ${JSON.stringify(r).slice(0, 300)}`);
+}
+function rowsOrThrow(r: any, what: string): any[] {
+  const p = un(r);
+  if (Array.isArray(p?.rows)) return p.rows;
+  throw new Error(`${what} list failed: ${JSON.stringify(r).slice(0, 300)}`);
+}
 function js(v: any): any {
   if (typeof v === "string") { try { return JSON.parse(v); } catch { return v; } }
   return v;
@@ -136,24 +149,28 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     const f = await readFile(String(ref?.path ?? ""));
     return { sha256: f.sha256, oracle: f.json };
   }
-  // The agent scope that goal-tick's nested script_run resolves to: the owner of goal-oracle.
+  // The agent this run acts as: an agent-scope check without an explicit scopeId resolves in
+  // its scope, the same scope a nested script_run from goal-tick resolves in.
   async function homeScope(): Promise<string | null> {
-    const dialect = await dbDialectSw(sw);
-    return (await q(dialect === "sqlite" ? "SELECT scopeId FROM scripts WHERE name = 'goal-oracle' AND scope = 'agent' LIMIT 1" : `SELECT "scopeId" FROM scripts WHERE name = 'goal-oracle' AND scope = 'agent' LIMIT 1`))[0]?.scopeId ?? null;
+    const c: any = (ctx as any).caller;
+    if (c?.agentId) return String(c.agentId);
+    try { return un(await sw.agent_info({}))?.id ?? null; } catch { return null; }
   }
   async function scriptHash(name: string, scope: string, scopeId?: string | null): Promise<{ contentHash: string; scopeId: string | null } | null> {
     const sid = scope === "agent" ? (scopeId ?? (await homeScope())) : null;
+    if (scope === "agent" && !sid) return null;
     const dialect = await dbDialectSw(sw);
     const r = scope === "global"
       ? (await q(dialect === "sqlite" ? "SELECT contentHash, scopeId FROM scripts WHERE name = ? AND scope = 'global' LIMIT 1" : `SELECT "contentHash", "scopeId" FROM scripts WHERE name = $1 AND scope = 'global' LIMIT 1`, [name]))[0]
       : (await q(dialect === "sqlite" ? "SELECT contentHash, scopeId FROM scripts WHERE name = ? AND scope = 'agent' AND scopeId = ? LIMIT 1" : `SELECT "contentHash", "scopeId" FROM scripts WHERE name = $1 AND scope = 'agent' AND "scopeId" = $2 LIMIT 1`, [name, sid]))[0];
     return r?.contentHash ? { contentHash: String(r.contentHash), scopeId: r.scopeId ?? null } : null;
   }
+  // A failed read throws (the check reports an error); only a confirmed missing row is null.
   async function rows(model: string, equals: any): Promise<any[]> {
-    return un(await sw.app_rows_list({ appId: APP, model, equals, limit: 1000 }))?.rows ?? [];
+    return rowsOrThrow(await sw.app_rows_list({ appId: APP, model, equals, limit: 1000 }), model);
   }
   async function getGoal(id: string): Promise<any> {
-    return un(await sw.app_row_get({ appId: APP, model: "goal", rowId: id }))?.row ?? null;
+    return rowOrNull(await sw.app_row_get({ appId: APP, model: "goal", rowId: id }), `goal ${id}`);
   }
   function openGaps(g: any): any[] {
     const gs = js(g?.gaps);
