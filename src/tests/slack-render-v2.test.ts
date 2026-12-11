@@ -1634,10 +1634,23 @@ describe("Slack renderer v2", () => {
         text?: string;
         elements?: { text: string }[];
       }[];
+      // The markdown block takes standard Markdown links, so each check and
+      // marker leads to its own source.
       const body =
-        "CI passed <https://ci.example.com/run/1|✓>. Task done. " +
-        `See the [guide](${guide}) <${guide}|[3]> and **evidence** <https://example.com/evidence|[4]>.`;
+        "CI passed [✓](https://ci.example.com/run/1). Task done. " +
+        `See the [guide](${guide}) [[3]](${guide}) and **evidence** [[4]](https://example.com/evidence).`;
       expect(blocks[0]).toEqual({ type: "markdown", text: body });
+      expect(
+        [...(blocks[0]?.text ?? "").matchAll(/\[(✓|\[\d\]|guide)\]\(([^)]+)\)/g)].map(
+          ([, label, href]) => [label, href],
+        ),
+      ).toEqual([
+        ["✓", "https://ci.example.com/run/1"],
+        ["guide", guide],
+        ["[3]", guide],
+        ["[4]", "https://example.com/evidence"],
+      ]);
+      expect(blocks[0]?.text).not.toContain("|");
       expect(blocks.slice(1).map((block) => block.elements?.[0]?.text)).toEqual([
         "✓ 1 checked · <https://example.com/evidence|[4]> Evidence",
         `Mirror reply · ${getTaskLink(task.id)}`,

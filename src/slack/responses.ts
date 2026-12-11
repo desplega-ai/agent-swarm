@@ -122,6 +122,20 @@ export async function sendInlineTaskOutput(task: AgentTask): Promise<boolean> {
   }
 }
 
+// The citation links `renderTaskCitations` writes in `slack-markdown`: a `[N]` marker
+// or a ✓ check. Their destinations never hold parentheses or whitespace.
+const MARKDOWN_CITATION_LINK = /\[(\[\d+\]|✓)\]\(([^()\s]+)\)/g;
+
+/**
+ * `slack-markdown` citation links in mrkdwn form, so the mrkdwn fallback keeps
+ * them clickable and `clickableLinks` skips them.
+ * shortcut: also rewrites a literal `[✓](url)` inside code; fine for a fallback,
+ * render a second `slack` body if code with such text shows up.
+ */
+function citationLinksToMrkdwn(text: string): string {
+  return text.replace(MARKDOWN_CITATION_LINK, "<$2|$1>");
+}
+
 /**
  * Posts a completed task's output as a plain agent message, the shape a
  * `slack-reply` produces: the output with its citations rendered, a sources
@@ -153,10 +167,12 @@ export async function sendTaskOutputAsReply(task: AgentTask): Promise<boolean> {
   // The verified check rides with the footer: footer off, no check on Slack.
   const inlineVerified = isSlackReplyFooterEnabled();
   const drawn = new Map<string, string>();
+  // The `markdown` block takes standard Markdown links, not mrkdwn `<url|text>`.
   const body =
-    renderTaskCitations(output, citations, "slack", false, inlineVerified, drawn).trim() +
+    renderTaskCitations(output, citations, "slack-markdown", false, inlineVerified, drawn).trim() +
     formatAttachmentsBlockForSlack(await getSlackOutputAttachments(task.id), "markdown");
-  const inlineKeys = new Set(clickableLinks(body).map(linkKey));
+  // A cited source keeps its caption entry: only links outside citations count as shown.
+  const inlineKeys = new Set(clickableLinks(citationLinksToMrkdwn(body)).map(linkKey));
   const caption = buildCaptionBlock(
     taskCitationCaptionItems(
       output,
@@ -182,7 +198,7 @@ export async function sendTaskOutputAsReply(task: AgentTask): Promise<boolean> {
       await sendWithPersona(app.client, {
         channel: task.slackChannelId,
         thread_ts: task.slackThreadTs,
-        text: markdownToSlack(chunk),
+        text: markdownToSlack(citationLinksToMrkdwn(chunk)),
         username: getAgentDisplayName(agent),
         icon: getAgentSlackIcon(agent),
         blocks: [
