@@ -116,7 +116,7 @@ describe("memory full text [postgres]", () => {
   test("a search reads the GIN index of memory_fts and never builds a document of stored text", async () => {
     const plan = await storage.transaction(async () => {
       await storage.executor.run(sql`SET LOCAL enable_seqscan = off`);
-      // The search runs two statements (parse, then rank): explain each, run each.
+      // Explain every statement the search issues.
       const plans: string[] = [];
       const explain = async (text: string, params: never[]) => {
         const rows = await db.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, params);
@@ -187,6 +187,81 @@ describe("memory full text [postgres]", () => {
         "phrase",
         ...Array.from({ length: 12 }, (_, i) => `common${i}`),
       ]);
+    }
+  });
+
+  test("analyzed table uses cached pg_stats IDF with a single warm query and floor-term fast path", async () => {
+    const repo = storage.repos.memory;
+    const batchIds: string[] = [];
+    const add = async (id: string, name: string, content: string) => {
+      batchIds.push(id);
+      await insertMemory(id, name, content);
+      await repo.insertFtsRow(id, name, content);
+    };
+    // 120 rows so pg_class.reltuples >= 100 and pg_stats populates most_common_elems.
+    // "commonword" is in 100% of rows (floor IDF), "midword" in 20%, "rareword" in 3 rows.
+    for (let i = 0; i < 120; i++) {
+      const mid = i % 5 === 0 ? " midword" : "";
+      const rare = i < 3 ? " rareword" : "";
+      await add(`stats-${i}`, `entry ${i}`, `commonword filler${mid}${rare}`);
+    }
+    try {
+      await storage.executor.run(sql`ANALYZE memory_fts`);
+
+      // Warm up pg_stats and term parse caches.
+      const warm = await repo.searchFtsRows(["commonword", "midword", "rareword"], ALL, 10);
+      expect(
+        warm
+          .slice(0, 3)
+          .map((r) => r.id)
+          .sort(),
+      ).toEqual(["stats-0", "stats-1", "stats-2"]);
+
+      // Warm search with limit <= non-floor matches executes 1 SQL statement,
+      // no LATERAL COUNT(*) probes, and skips the floor term from the WHERE scan.
+      const statements: string[] = [];
+      const tracingReader = {
+        query: async <T>(text: string, params: never[]) => {
+          statements.push(text);
+          return db.query<T>(text, params);
+        },
+        get: async <T>(text: string, params: never[]) => {
+          statements.push(text);
+          return db.get<T>(text, params);
+        },
+      };
+      const top5 = await repo.searchFtsRows(
+        ["commonword", "midword", "rareword"],
+        ALL,
+        5,
+        tracingReader,
+      );
+      expect(statements).toHaveLength(1);
+      expect(statements[0]).not.toContain("LATERAL");
+      expect(statements[0]).not.toContain("COUNT(*)");
+      expect(
+        top5
+          .slice(0, 3)
+          .map((r) => r.id)
+          .sort(),
+      ).toEqual(["stats-0", "stats-1", "stats-2"]);
+
+      // When limit exceeds non-floor matches (24 rows), falls back to include floor-only rows.
+      const all50 = await repo.searchFtsRows(["commonword", "midword", "rareword"], ALL, 50);
+      expect(all50).toHaveLength(50);
+      expect(
+        all50
+          .slice(0, 3)
+          .map((r) => r.id)
+          .sort(),
+      ).toEqual(["stats-0", "stats-1", "stats-2"]);
+
+      // Punctuation-only and duplicate terms handle cleanly.
+      expect(await repo.searchFtsRows(["---", ""], ALL, 10)).toEqual([]);
+      const dupes = await repo.searchFtsRows(["rareword", "rareword"], ALL, 10);
+      expect(dupes.map((r) => r.id).sort()).toEqual(["stats-0", "stats-1", "stats-2"]);
+    } finally {
+      await repo.deleteMemoriesByIds(batchIds);
     }
   });
 });
