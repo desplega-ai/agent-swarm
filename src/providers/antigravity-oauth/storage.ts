@@ -6,6 +6,7 @@
  * `antigravity_oauth_1`, etc.
  */
 
+import { swarmApiFetch } from "../../utils/swarm-api-fetch.js";
 import { parseAntigravityCredentials, redactAntigravityTokens } from "./token-file.js";
 import type { AntigravityOAuthCredentials } from "./types.js";
 
@@ -23,7 +24,7 @@ export async function loadAllAntigravityOAuthSlots(
 ): Promise<Array<{ slot: number; creds: AntigravityOAuthCredentials }>> {
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/config/resolved?includeSecrets=true`, {
+    res = await swarmApiFetch(apiUrl, `${apiUrl}/api/config/resolved?includeSecrets=true`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
   } catch (err) {
@@ -89,7 +90,7 @@ export async function storeAntigravityOAuth(
   const label = slot !== undefined ? antigravityOAuthKeyForSlot(slot) : "antigravity_oauth";
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/antigravity-oauth/accounts`, {
+    res = await swarmApiFetch(apiUrl, `${apiUrl}/api/antigravity-oauth/accounts`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
