@@ -367,6 +367,15 @@ describe("registerVolatileSecret", () => {
     );
   });
 
+  test("two secrets that overlap by a suffix and a prefix leave no tail of either", () => {
+    registerVolatileSecret("Qz7kP2mX9vR4tL8n", "runtime:head");
+    registerVolatileSecret("tL8nW3yH6jB1cF5d", "runtime:tail");
+    // The first value ends where the second begins; a left-to-right replace leaked the tail.
+    expect(scrubSecrets("pre Qz7kP2mX9vR4tL8nW3yH6jB1cF5d post")).toBe(
+      "pre [REDACTED:runtime:head] post",
+    );
+  });
+
   test("unregister removes all forms of only the named volatile secret", () => {
     const removed = 'example "removable" volatile value/1234567890';
     const retained = "example retained volatile value/1234567890";
