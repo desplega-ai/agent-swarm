@@ -77,7 +77,7 @@ import type {
  * Pinned `agy` CLI version installed in `Dockerfile.worker` (`ARG AGY_VERSION`).
  * Bump both together.
  */
-export const AGY_PINNED_VERSION = "1.5.28";
+export const AGY_PINNED_VERSION = "1.5.29";
 
 const ANTIGRAVITY_MCP_SERVER_NAME = "agent-swarm";
 const FIRST_MESSAGE_TEMPLATE = "system.agent.antigravity.first_message";

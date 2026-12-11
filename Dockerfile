@@ -144,10 +144,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # deployments without embedding any Google OAuth client secret in source code.
 # Keep AGY_VERSION, AGY_BUILD, both SHA-512 pins, Dockerfile.worker, and
 # AGY_PINNED_VERSION in src/providers/antigravity-adapter.ts in sync.
-ARG AGY_VERSION=1.5.28
-ARG AGY_BUILD=5974023193100288
-ARG AGY_SHA512_AMD64=011437903a2f6ecd91e7ad84730a8601429ae143efdbd3ffe1878147674bd5d083a692d6af5324dd85bb81806d7e78deacf0b97b2cb24e5a75711699597ebc11
-ARG AGY_SHA512_ARM64=1e38c0ebd06af60180a5966bbae154679b96dd1532cb90e2ca812ca4b8f0ade8cee7d2fc81a8038424beadd3f557bfdc9b7f69db9ba9fe62806b169326f98d16
+ARG AGY_VERSION=1.5.29
+ARG AGY_BUILD=4984632496750592
+ARG AGY_SHA512_AMD64=c1a8daa2fba8a7e03d2281c524bf48ff8f76d83d8f91b8dda24d9638b913eed3c98a83bc7b2d3e46ca285ce908bc363ac0d04332a37b53ffa24bab989f892c26
+ARG AGY_SHA512_ARM64=040fbdca9f8baac95744e03d5861229745861d694ef59c5c52d24b9fc430e31f99f3a355debac8692dde8a9f260e2a85842c9611d0df4dc52cf92149b3ec1b3b
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
