@@ -157,7 +157,7 @@ Guidelines have three sections:
 |---------|---------|
 | **PR Checks** | Commands agents must run before pushing (lint, typecheck, tests) |
 | **Merge Policy** | Whether agents are allowed to merge, and any required checks |
-| **Review Guidance** | How agents should review PRs for this repo |
+| **Review Guidance** | How agents should review PRs for this repo. The task prompt prints the list for review tasks (task types `review`, `github-review`, `github-pr`, `pr-review`). Other tasks get one line that points to `get-repos`, so put rules for coders in PR Checks or the repo `CLAUDE.md` |
 
 ### How It Works
 
