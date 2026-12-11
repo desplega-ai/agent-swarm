@@ -236,6 +236,81 @@ describe("TaskVerifiedChecks", () => {
     ]);
   });
 
+  test("touch tap opens the popover for grouped claims and multi-source claims, while single linked claim toggles tooltip", async () => {
+    const mount = async (citations: TaskCitation[]) => {
+      if (unmountDom) {
+        await unmountDom();
+        unmountDom = null;
+      }
+      document.body.innerHTML = "";
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+      const root = createRoot(host);
+      unmountDom = async () => {
+        await act(async () => root.unmount());
+        host.remove();
+      };
+      await act(async () => {
+        root.render(
+          <TooltipProvider>
+            <TaskVerifiedChecks citations={citations} />
+          </TooltipProvider>,
+        );
+      });
+      return host;
+    };
+
+    const touchTap = async (el: HTMLElement) => {
+      let clickDefaultPrevented = false;
+      await act(async () => {
+        el.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            bubbles: true,
+            cancelable: true,
+            pointerType: "touch",
+          }),
+        );
+        const clickEvent = new MouseEvent("click", { bubbles: true, cancelable: true });
+        el.dispatchEvent(clickEvent);
+        clickDefaultPrevented = clickEvent.defaultPrevented;
+      });
+      return clickDefaultPrevented;
+    };
+
+    // Grouped multi-claim check: touch tap opens the dialog popover, not the tooltip.
+    const multiHost = await mount(multiClaimProofs);
+    const multiTrigger = multiHost.querySelector<HTMLButtonElement>(
+      'button[aria-label="Verified: 2 claims"]',
+    )!;
+    expect(await touchTap(multiTrigger)).toBe(false);
+    expect(
+      document.querySelector('[role="dialog"][aria-label="Verified: 2 claims"]'),
+    ).not.toBeNull();
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Single claim with multiple linked proofs: touch tap opens the dialog popover too.
+    const multiSourceHost = await mount(proofs);
+    const multiSourceTrigger = multiSourceHost.querySelector<HTMLButtonElement>(
+      'button[aria-label="Verified: release page loads 200"]',
+    )!;
+    expect(await touchTap(multiSourceTrigger)).toBe(false);
+    expect(
+      document.querySelector('[role="dialog"][aria-label="Verified: release page loads 200"]'),
+    ).not.toBeNull();
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Single claim with one linked proof: touch tap prevents link navigation and opens tooltip.
+    const singleHost = await mount([{ ...base, verifies: "release page loads 200" }]);
+    const singleTrigger = singleHost.querySelector<HTMLAnchorElement>(
+      'a[aria-label="Verified: release page loads 200"]',
+    )!;
+    expect(await touchTap(singleTrigger)).toBe(true);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(
+      "release page loads 200",
+    );
+  });
+
   test("with evidence the check is a link, so Enter on it follows the evidence", () => {
     const html = renderChecks("Merged.", [{ ...base, verifies: "release page loads 200" }]);
     expect(html).toMatch(
