@@ -137,7 +137,7 @@ afterEach(async () => {
 });
 
 describe("DB retention", () => {
-  test("keeps the closed allowlist limited to the six approved tables", () => {
+  test("keeps the closed allowlist limited to the seven approved tables", () => {
     expect(DB_RETENTION_TABLES.map((table) => table.table)).toEqual([
       "session_logs",
       "agent_log",
@@ -145,6 +145,7 @@ describe("DB retention", () => {
       "context_versions",
       "script_runs",
       "workflow_runs",
+      "session_tokens",
     ]);
     expect([...DB_RETENTION_ENV_KEYS]).toEqual(RETENTION_KEYS);
   });

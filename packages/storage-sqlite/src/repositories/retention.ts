@@ -89,6 +89,19 @@ export function retentionSweepStatements(sweep: RetentionSweep): RetentionSweepS
       params: [sweep.keep],
     };
   }
+  if (sweep.policy === "sessionTokens") {
+    // Revoked, or expired, before the cutoff. An expired, unrevoked runtime
+    // token stays while its runtime row exists: runtime rotation reads it.
+    const dead = `(revokedAt < ? OR (expiresAt < ? AND (runtimeId IS NULL
+      OR NOT EXISTS (SELECT 1 FROM runtime_instances r WHERE r.id = session_tokens.runtimeId))))`;
+    return {
+      backlogSql: `SELECT COUNT(*) AS n FROM session_tokens WHERE ${dead}`,
+      deleteSql: `DELETE FROM session_tokens WHERE rowid IN (
+         SELECT rowid FROM session_tokens WHERE ${dead} LIMIT ?
+       )`,
+      params: [sweep.cutoff, sweep.cutoff],
+    };
+  }
   const conditions: string[] = [];
   const params: Array<string | number> = [];
   if (sweep.terminalStatuses !== undefined) {
