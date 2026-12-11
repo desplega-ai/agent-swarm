@@ -1312,14 +1312,40 @@ function scrubWithMatcher(text: string, matcher: KnownValueMatcher): ScrubbedTex
   // Pass 1: exact-match known values, env first then volatile (registered at
   // runtime, incl. every stored secret the API's secret registry loads). The
   // marker keeps the env-var / source name for debugging.
+  // Take the longest value at every start, not only after the previous match,
+  // and merge overlapping spans into one marker: a left-to-right replace lets a
+  // longer value eat the head of a shorter one next to it and leaves the rest.
   const { re, names, fallback } = matcher;
+  const spans: Array<[start: number, end: number, value: string]> = [];
   if (re) {
     re.lastIndex = 0;
-    out = out.replace(re, (match) => `[REDACTED:${names.get(match) ?? "secret"}]`);
+    for (let m = re.exec(out); m !== null; m = re.exec(out)) {
+      spans.push([m.index, m.index + m[0].length, m[0]]);
+      re.lastIndex = m.index + 1;
+    }
   } else {
     for (const value of fallback) {
-      if (out.includes(value)) out = out.split(value).join(`[REDACTED:${names.get(value)}]`);
+      for (let i = out.indexOf(value); i !== -1; i = out.indexOf(value, i + 1)) {
+        spans.push([i, i + value.length, value]);
+      }
     }
+    // Stable sort: at one start the longer value (earlier in `fallback`) stays first.
+    spans.sort((a, b) => a[0] - b[0]);
+  }
+  const merged: typeof spans = [];
+  for (const span of spans) {
+    const last = merged.at(-1);
+    if (last && span[0] < last[1]) last[1] = Math.max(last[1], span[1]);
+    else merged.push([...span]);
+  }
+  if (merged.length > 0) {
+    let result = "";
+    let pos = 0;
+    for (const [start, end, value] of merged) {
+      result += `${out.slice(pos, start)}[REDACTED:${names.get(value) ?? "secret"}]`;
+      pos = end;
+    }
+    out = result + out.slice(pos);
   }
 
   // Pass 2: structural patterns (catches secrets we never saw in env, e.g.

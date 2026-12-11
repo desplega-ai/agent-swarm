@@ -353,6 +353,20 @@ describe("registerVolatileSecret", () => {
     expect(scrubSecrets(`key: ${fromMap}`)).toBe("key: [REDACTED:HELMCODE_API_NAN]");
   });
 
+  test("a longer secret matching across two copies of its prefix leaves none of either", () => {
+    const short = "1".repeat(12);
+    registerVolatileSecret(`${short}1`, "runtime:long");
+    registerVolatileSecret(short, "runtime:short");
+    // The longer value matches at 0 and eats the first char of the second copy.
+    const out = scrubSecrets(`id=${short}${short}.`);
+    expect(out).not.toContain("1");
+    expect(out).toBe("id=[REDACTED:runtime:long].");
+    // Values that only touch keep one marker each.
+    expect(scrubSecrets(`${short} ${short}`)).toBe(
+      "[REDACTED:runtime:short] [REDACTED:runtime:short]",
+    );
+  });
+
   test("unregister removes all forms of only the named volatile secret", () => {
     const removed = 'example "removable" volatile value/1234567890';
     const retained = "example retained volatile value/1234567890";
