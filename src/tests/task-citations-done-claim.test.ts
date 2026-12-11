@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { linkKey, outputLinks } from "../slack/reviewed-deliverables";
 import {
   doneClaim,
   renderTaskCitationSources,
   renderTaskCitations,
   type TaskCitation,
+  taskCitationCaptionItems,
   taskCitationIssues,
 } from "../utils/task-citations";
 
@@ -93,12 +95,9 @@ describe("done claims and verification claims", () => {
     expect(renderTaskCitations("Up [citation:2].", proofs, "markdown", false, true)).toBe(
       "Up [✓](#verified-2).",
     );
-    // Off by default, and never on Slack.
+    // Off by default.
     expect(renderTaskCitations("Up [citation:1].", proofs, "markdown", false)).toBe(
       "Up [[1]](https://example.com/).",
-    );
-    expect(renderTaskCitations("Up [citation:1].", proofs, "slack", false, true)).toBe(
-      "Up <https://example.com/|[1]>.",
     );
   });
 
@@ -135,5 +134,72 @@ describe("done claims and verification claims", () => {
     expect(renderTaskCitationSources("Up.", sameClaim)).toBe(
       "General sources: <https://example.com/|[1]> <https://ci.example.com/|[2]> ✓ page loads 200",
     );
+  });
+
+  test("Slack draws a verified claim as one check linked to its proof", () => {
+    expect(
+      renderTaskCitations(
+        "Up [citation:2] and stable [citation:1].",
+        sameClaim,
+        "slack",
+        false,
+        true,
+      ),
+    ).toBe("Up <https://ci.example.com/|✓> and stable.");
+    // A proof without a link borrows its claim's linked proof; none linked, the check is plain.
+    const memoryProof = { ...sameClaim[0]!, kind: "memory" as const, resolvedUrl: null };
+    expect(
+      renderTaskCitations("Up [citation:1].", [memoryProof, sameClaim[1]!], "slack", false, true),
+    ).toBe("Up <https://ci.example.com/|✓>.");
+    expect(renderTaskCitations("Up [citation:1].", [memoryProof], "slack", false, true)).toBe(
+      "Up ✓.",
+    );
+  });
+
+  test("the Slack caption counts checks and leaves out links the body already has", () => {
+    const citations: TaskCitation[] = [
+      ...sameClaim,
+      {
+        ...citation,
+        index: 3,
+        label: "Spec",
+        ref: "https://docs.example.com/spec#intro",
+        resolvedUrl: "https://docs.example.com/spec#intro",
+      },
+      {
+        ...citation,
+        index: 4,
+        label: "Changelog",
+        ref: "https://docs.example.com/changelog",
+        resolvedUrl: "https://docs.example.com/changelog",
+      },
+      {
+        ...citation,
+        index: 5,
+        label: "Guide",
+        ref: "https://guide.example.com/",
+        resolvedUrl: "https://guide.example.com/",
+        general: true,
+      },
+    ];
+    // The body links the spec inline, Slack-wrapped and with a trailing slash.
+    const text =
+      "Up [citation:1], per <https://docs.example.com/spec/|the spec> [citation:3] and [citation:4].";
+    const inline = new Set(outputLinks(text).map(linkKey));
+    expect(
+      taskCitationCaptionItems(text, citations, true, (url) => inline.has(linkKey(url))),
+    ).toEqual([
+      "✓ 1 checked (2 sources)",
+      "<https://docs.example.com/changelog|[4]> Changelog",
+      "📚 <https://guide.example.com/|Guide>",
+    ]);
+    // Checks off, a verification is an ordinary source and nothing is skipped.
+    expect(taskCitationCaptionItems(text, citations, false)).toEqual([
+      "<https://example.com/|[1]> Evidence",
+      "<https://docs.example.com/spec#intro|[3]> Spec",
+      "<https://docs.example.com/changelog|[4]> Changelog",
+      "📚 <https://ci.example.com/|Evidence>",
+      "📚 <https://guide.example.com/|Guide>",
+    ]);
   });
 });

@@ -1474,7 +1474,7 @@ describe("Slack renderer v2", () => {
     );
     expect(blocks).toContainEqual({
       type: "context",
-      elements: [{ type: "mrkdwn", text: "Sources: <https://example.com/|[1]> Evidence" }],
+      elements: [{ type: "mrkdwn", text: "<https://example.com/|[1]> Evidence" }],
     });
     expect(JSON.stringify(payload?.blocks)).not.toContain("[citation:");
     expect(JSON.stringify(payload?.blocks)).not.toContain("[9]");
@@ -1534,6 +1534,69 @@ describe("Slack renderer v2", () => {
     expect((await getInboxMessageById(inbox.id))?.status).toBe("responded");
   });
 
+  test("an outcome card draws checks inline and keeps body links out of its one caption", async () => {
+    const original = process.env.CITATION_VERIFIES_ENABLED;
+    process.env.CITATION_VERIFIES_ENABLED = "true";
+    try {
+      const lead = await createAgent({ name: "Format Lead", isLead: true, status: "idle" });
+      const { channelId, threadTs } = uniqueSlackAddress("C_OUTCOME_FORMAT_A");
+      const ask = await createTaskExtended("format A", {
+        agentId: lead.id,
+        source: "slack",
+        slackChannelId: channelId,
+        slackThreadTs: threadTs,
+        contextKey: slackContextKey({ channelId, threadTs }),
+      });
+      const pr = "https://github.com/o/r/pull/7";
+      // The PR deliverable is already linked in the body, so the caption drops it.
+      await insertTaskAttachment({
+        taskId: ask.id,
+        agentId: lead.id,
+        name: "PR #7",
+        kind: "url",
+        url: `${pr}/`,
+        isPrimary: true,
+      });
+      await upsertTaskCitations(ask.id, [
+        {
+          index: 1,
+          kind: "url",
+          ref: "https://ci.example.com/run/1",
+          label: "CI run",
+          verifies: "CI passed on head abc123",
+        },
+        { index: 2, kind: "url", ref: "https://docs.example.com/spec", label: "Spec" },
+        { index: 3, kind: "url", ref: `${pr}#issuecomment-1`, label: "gh pr view: MERGED" },
+      ]);
+      await startTask(ask.id);
+      await ensureSlackThreadTree([ask.id]);
+      await completeTask(
+        ask.id,
+        `[PR #7](${pr}) merged [citation:3] and CI passed [citation:1]. Spec [citation:2].`,
+      );
+      calls.length = 0;
+      _resetSlackRenderV2ForTests();
+
+      await processSlackRenderV2();
+
+      const started = calls.find((call) => call.method === "chat.startStream");
+      expect(started?.payload.markdown_text).toBe(
+        `✅ [PR #7](${pr}) merged <${pr}#issuecomment-1|[3]> and CI passed <https://ci.example.com/run/1|✓>. Spec <https://docs.example.com/spec|[2]>.`,
+      );
+      const stopped = calls.find((call) => call.method === "chat.stopStream");
+      const captions = (stopped?.payload.blocks as { type: string; elements: { text: string }[] }[])
+        .filter((block) => block.type === "context")
+        .map((block) => block.elements.map((element) => element.text).join(" "));
+      // One caption line, then the footer: no PR link, kept non-inline source.
+      expect(captions[0]).toBe("✓ 1 checked · <https://docs.example.com/spec|[2]> Spec");
+      expect(captions.join("\n")).not.toContain("PR #7");
+      expect(captions.join("\n")).not.toContain("gh pr view");
+    } finally {
+      if (original === undefined) delete process.env.CITATION_VERIFIES_ENABLED;
+      else process.env.CITATION_VERIFIES_ENABLED = original;
+    }
+  });
+
   test("the postMessage fallback keeps captions out of the notification text", async () => {
     const lead = await createAgent({ name: "Fallback Lead", isLead: true, status: "idle" });
     const { channelId, threadTs } = uniqueSlackAddress("C_CAPTION_FALLBACK");
@@ -1570,9 +1633,7 @@ describe("Slack renderer v2", () => {
     const blocks = posted?.payload.blocks as { type: string; text?: string }[];
     expect(blocks[0]).toEqual({ type: "markdown", text: answer });
     expect(blocks.slice(1).every((block) => block.type === "context")).toBe(true);
-    expect(JSON.stringify(blocks.slice(1))).toContain(
-      "Sources: <https://example.com/|[1]> Evidence",
-    );
+    expect(JSON.stringify(blocks.slice(1))).toContain("<https://example.com/|[1]> Evidence");
   });
 
   test("preserves complete native Markdown beyond the Block Kit text ceiling", async () => {
@@ -1623,7 +1684,7 @@ describe("Slack renderer v2", () => {
       label: "raw path spaces and parentheses",
       attachment: { kind: "agent-fs", name: "final report", path: "/shared reports/final (v1).md" },
       expected:
-        "Links: 📄 <https://files.example.test/file/~/org-1/drive-1/shared%20reports/final%20(v1).md|final report>",
+        "📄 <https://files.example.test/file/~/org-1/drive-1/shared%20reports/final%20(v1).md|final report>",
     },
     {
       label: "label delimiters, backslashes, and whitespace",
@@ -1632,7 +1693,7 @@ describe("Slack renderer v2", () => {
         name: " \t[report] <final> & (copy)\\\r\n\t two  ",
         url: "https://example.test/report",
       },
-      expected: "Links: 🌐 <https://example.test/report|[report] &lt;final&gt; &amp; (copy)\\ two>",
+      expected: "🌐 <https://example.test/report|[report] &lt;final&gt; &amp; (copy)\\ two>",
     },
     {
       label: "URL delimiters with existing escapes and query parameters",
@@ -1642,7 +1703,7 @@ describe("Slack renderer v2", () => {
         url: "https://example.test/a%20b) [c]<(d)>|\\file?q=one two&x=1#part",
       },
       expected:
-        "Links: 🌐 <https://example.test/a%20b)%20[c]%3C(d)%3E%7C%5Cfile?q=one%20two&x=1#part|report>",
+        "🌐 <https://example.test/a%20b)%20[c]%3C(d)%3E%7C%5Cfile?q=one%20two&x=1#part|report>",
     },
     {
       label: "non-HTTP fallback stays omitted",
@@ -1695,7 +1756,7 @@ describe("Slack renderer v2", () => {
       const captions = (stopped?.payload.blocks as { type: string; elements: { text: string }[] }[])
         .filter((block) => block.type === "context")
         .map((block) => block.elements.map((element) => element.text).join(" "));
-      expect(captions.filter((text) => text.startsWith("Links:"))).toEqual(
+      expect(captions.filter((text) => /^(?:📄|🌐) /u.test(text))).toEqual(
         expected ? [expected] : [],
       );
     } finally {

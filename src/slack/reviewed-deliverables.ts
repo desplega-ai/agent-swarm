@@ -147,19 +147,20 @@ export function describeLink(
 }
 
 /**
- * A URL compared by target: `www.`, host case and trailing slashes do not
- * count, and every link into one GitHub PR or issue (a review, a comment, the
- * files tab) is that PR.
+ * A URL compared by target: `www.`, host case, the fragment and trailing
+ * slashes do not count, and every link into one GitHub PR or issue (a review,
+ * a comment, the files tab) is that PR.
  */
 export function linkKey(url: string): string {
   try {
     const parsed = new URL(url);
     parsed.hostname = parsed.hostname.replace(/^www\./, "");
+    parsed.hash = "";
     const github = parsed.hostname === "github.com" && parsed.pathname.match(GITHUB_ITEM_PATH);
     if (github) return `https://github.com/${github[1]}/${github[2]}/${github[3]}`;
-    return parsed.href.replace(/\/+(?=$|[?#])/, "");
+    return parsed.href.replace(/\/+(?=$|\?)/, "");
   } catch {
-    return url.replace(/\/+$/, "");
+    return url.replace(/#.*$/, "").replace(/\/+$/, "");
   }
 }
 
