@@ -151,6 +151,20 @@ Set a per-agent reasoning/effort level with `PATCH /api/agents/{id}/runtime` (`r
 
 **Precedence**: if an operator's `additionalArgs` includes `--effort`, the CLI flag wins over `CLAUDE_CODE_EFFORT_LEVEL` — the standard "`additionalArgs` is an escape hatch" behavior, not special-cased for effort. Not every model supports every level (e.g. some Opus variants don't support `off`); the dashboard's effort selector greys out unsupported levels per selected model, and the API 400s an unsupported `(model, level)` combo.
 
+### Prompt cache TTL and compaction
+
+The `claude` CLI reads three environment variables that control prompt-cache lifetime and auto-compaction. Set them in `swarm_config` (global or agent-scoped) or worker env; `ClaudeAdapter` passes them through to spawned `claude` sessions, and the TTL variables take precedence over `ENABLE_PROMPT_CACHING_1H=1`.
+
+| Variable | Example | Default | Scope and purpose |
+|----------|---------|---------|-------------------|
+| `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` | `5m` | `1h` | Cache TTL (`5m` or `1h`) for sub-agent calls. Recommended `5m` globally. |
+| `CLAUDE_CODE_PROMPT_CACHE_TTL` | `5m` | `1h` | Cache TTL (`5m` or `1h`) for the main session. Recommended per-agent `5m` on busy workers only. |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | `283000` | Model default | Token count (minimum `100000`) at which the session auto-compacts. Compacts earlier so later turns re-read fewer tokens. Set per-agent and trial before wider rollout. |
+
+At Anthropic list prices, cache writes cost 1.25× base input on the `5m` TTL versus 2× on the `1h` TTL, while cache reads cost 0.1× on both. Every cache read refreshes the TTL, so a busy worker making calls every few seconds keeps a `5m` cache warm and saves 37.5% on cache writes. Keep the `1h` default on idle agents whose gaps between calls exceed 5 minutes.
+
+Start by setting `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=5m` globally (sub-agents run short bursts), apply `CLAUDE_CODE_PROMPT_CACHE_TTL=5m` per agent only on busy workers, and trial `CLAUDE_CODE_AUTO_COMPACT_WINDOW` per agent to verify compaction quality on your workload. See [Token classes, cache TTLs, and input semantics](/docs/guides/cost-and-context-computation#token-classes-cache-ttls-and-input-semantics) for how both TTL write classes are priced and tracked.
+
 ---
 
 ## Codex
