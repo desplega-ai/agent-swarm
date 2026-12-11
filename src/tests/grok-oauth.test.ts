@@ -4,7 +4,7 @@
  * corrupting one slot.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,17 @@ import {
   loadAllGrokOAuthSlots,
   persistGrokOAuthAfterSession,
 } from "../providers/grok-oauth/storage";
+import {
+  loadGlobalConfigsIntoEnv,
+  upsertSwarmConfig,
+  deleteSwarmConfig,
+} from "../be/db";
+import { initDb, closeDb } from "../be/db";
+initDb(":memory:");
+
+afterAll(() => {
+  closeDb();
+});
 
 const AUTH = { access_token: "access-token-aaaaaaaa", refresh_token: "refresh-token-aaaaaaaa" };
 const AUTH_REFRESHED = { ...AUTH, refresh_token: "refresh-token-bbbbbbbb" };
@@ -208,6 +219,30 @@ describe("grok oauth storage", () => {
       );
     } finally {
       globalThis.fetch = realFetch;
+    }
+  });
+});
+
+describe("grok oauth env injection exclusion", () => {
+  test("grok_oauth_0 is excluded from process.env after loadGlobalConfigsIntoEnv", async () => {
+    const testKey = `grok_oauth_0_${Date.now()}`;
+
+    await upsertSwarmConfig({
+      scope: "global",
+      key: testKey,
+      value: JSON.stringify({ access_token: "test-token" }),
+      isSecret: true,
+    });
+
+    const before = process.env[testKey];
+    try {
+      delete process.env[testKey];
+      await loadGlobalConfigsIntoEnv(true);
+      expect(process.env[testKey]).toBeUndefined();
+    } finally {
+      if (before !== undefined) process.env[testKey] = before;
+      else delete process.env[testKey];
+      await deleteSwarmConfig({ scope: "global", key: testKey });
     }
   });
 });
