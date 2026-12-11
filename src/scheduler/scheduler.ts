@@ -606,7 +606,21 @@ export function calculateNextRun(schedule: ScheduledTask, fromTime: Date = new D
       currentDate: fromTime,
       tz: schedule.timezone || "UTC",
     });
-    const nextDate = interval.next();
+    let nextDate: { toISOString(): string | null };
+    try {
+      nextDate = interval.next();
+    } catch (err) {
+      // cron-parser 5.10.7 hits its loop limit near a 30-minute DST change
+      // (Australia/Lord_Howe, the day before April's fall-back), and the
+      // scheduler would count it as an error until the schedule disables.
+      // shortcut: whole-minute steps over 8 days; a seconds field or a sparser
+      // cron still throws, drop this once cron-parser stops looping.
+      const start = Math.floor(fromTime.getTime() / 60_000) * 60_000 + 60_000;
+      for (let t = start; t < start + 8 * 86_400_000; t += 60_000) {
+        if (interval.includesDate(new Date(t))) return new Date(t).toISOString();
+      }
+      throw err;
+    }
     const isoString = nextDate.toISOString();
     if (!isoString) {
       throw new Error("Failed to calculate next run time from cron expression");
