@@ -2891,6 +2891,8 @@ export const RuntimePoolCreateSchema = z
     resources: RuntimeResourcesSchema.nullable().default(null),
     cache: RuntimePoolCacheSchema.nullable().default(null),
     workspace: RuntimePoolWorkspaceSchema.nullable().default(null),
+    /** Workload identity the pool's runtimes run as. Needs the provider's workloadIdentity trait. */
+    identity: z.string().min(1).max(253).nullable().default(null),
     ttlSec: z.number().int().positive().nullable().default(null),
     enabled: z.boolean().default(true),
   })
@@ -2906,6 +2908,7 @@ export const RuntimePoolUpdateSchema = RuntimePoolCreateSchema.partial().extend(
   resources: RuntimeResourcesSchema.nullable().optional(),
   cache: RuntimePoolCacheSchema.nullable().optional(),
   workspace: RuntimePoolWorkspaceSchema.nullable().optional(),
+  identity: z.string().min(1).max(253).nullable().optional(),
   ttlSec: z.number().int().positive().nullable().optional(),
   enabled: z.boolean().optional(),
 });
