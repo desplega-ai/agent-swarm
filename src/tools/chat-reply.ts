@@ -12,14 +12,14 @@ import { resolveChatAttachmentRefs } from "@/integrations/chat-sdk/outbound-file
 import { chatThreadOfContextKey } from "@/tasks/context-key";
 import { chatAttachmentsSchema } from "@/tools/chat-access";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { LINK_WRITING_RULE, vcsLinkMismatchWarnings } from "@/vcs/link-mismatch";
 
 export const registerChatReplyTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "chat-reply",
     {
       title: "Reply in the chat thread of this task",
-      description:
-        "Post a message to the Telegram, Slack, Discord or Teams thread your current task came from. Works only on a task whose contextKey starts with task:chat-sdk:. The task's final output is posted to the thread automatically when the task ends, so use this only for a question to the user, a short progress note on long work, or to send files (attachments). Markdown is supported; long text is split into several messages. When the final output of a task is posted, the files attached to that task go with it. For a structured result (key figures, a table, charts, links), send a `card`; it posts after the text as a native card.",
+      description: `Post a message to the Telegram, Slack, Discord or Teams thread your current task came from. Works only on a task whose contextKey starts with task:chat-sdk:. The task's final output is posted to the thread automatically when the task ends, so use this only for a question to the user, a short progress note on long work, or to send files (attachments). Markdown is supported; long text is split into several messages. When the final output of a task is posted, the files attached to that task go with it. For a structured result (key figures, a table, charts, links), send a \`card\`; it posts after the text as a native card. ${LINK_WRITING_RULE}`,
       annotations: { openWorldHint: true },
       inputSchema: z.object({
         text: z
@@ -78,6 +78,8 @@ export const registerChatReplyTool = (server: McpServer) => {
       );
       if ("error" in resolved) return toolErr(resolved.error, { data });
 
+      // Checked alongside the send; a warning never blocks it.
+      const linkWarnings = vcsLinkMismatchWarnings(text ?? "", `agent:${requestInfo.agentId}`);
       try {
         const sent = await postChatMessage({
           adapter: thread.adapter,
@@ -89,9 +91,11 @@ export const registerChatReplyTool = (server: McpServer) => {
           // Same anchor as the final answer: the message that started this task.
           replyToMessageId: task.mentionMessageId,
         });
+        const warnings = await linkWarnings;
         return toolOk(
           `Posted to ${thread.adapter} thread ${sent.threadId}.${unsentFilesSummary(sent.unsentFiles)}`,
           {
+            ...(warnings.length ? { details: warnings.join("\n") } : {}),
             data: {
               ...data,
               messageId: sent.messageIds.at(-1),

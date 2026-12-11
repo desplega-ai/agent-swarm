@@ -38,6 +38,18 @@ export interface VcsLinkState {
   state: VcsItemState;
   /** Set for an open or draft PR/MR; `unknown` for anything else. */
   ci: VcsCiState;
+  /** The item's title. Server-side only: the HTTP route does not return it. */
+  title?: string;
+  /** When a merged or closed item closed, ISO 8601. Server-side only. */
+  closedAt?: string;
+}
+
+/** The title and close time a provider returned, keeping only strings. */
+function described(title: unknown, closedAt: unknown): Pick<VcsLinkState, "title" | "closedAt"> {
+  return {
+    ...(typeof title === "string" && title ? { title } : {}),
+    ...(typeof closedAt === "string" && closedAt ? { closedAt } : {}),
+  };
 }
 
 export const UNKNOWN_LINK_STATE: VcsLinkState = {
@@ -136,17 +148,25 @@ async function githubState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   const auth = await getWorkerInstallationToken();
   if (auth.status !== "ok" && !process.env.GITHUB_TOKEN?.trim()) return null;
   if (ref.kind !== "pull") {
-    const issue = await githubGet<{ state?: string; pull_request?: unknown }>(
-      `/repos/${repo}/issues/${number}`,
-      `${repo}#${number}`,
-    );
+    const issue = await githubGet<{
+      state?: string;
+      pull_request?: unknown;
+      title?: string;
+      closed_at?: string | null;
+    }>(`/repos/${repo}/issues/${number}`, `${repo}#${number}`);
     if (!issue.pull_request) {
-      return { kind: "issue", state: issue.state === "open" ? "open" : "closed", ci: "unknown" };
+      return {
+        kind: "issue",
+        state: issue.state === "open" ? "open" : "closed",
+        ci: "unknown",
+        ...described(issue.title, issue.closed_at),
+      };
     }
   }
   const pr = await fetchPullRequestState(repo, number);
   const state = pullState(pr.merged, pr.state === "closed", pr.draft);
-  if (!isOpen(state) || !pr.headSha) return { kind: "pull", state, ci: "unknown" };
+  const about = described(pr.title, pr.closedAt);
+  if (!isOpen(state) || !pr.headSha) return { kind: "pull", state, ci: "unknown", ...about };
   // shortcut: the first 100 check runs and statuses; a PR with more reads its first page only.
   const [runs, combined] = await Promise.all([
     githubGet<{ check_runs?: Array<{ status?: string; conclusion?: string | null }> }>(
@@ -162,7 +182,7 @@ async function githubState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
     ...(runs.check_runs ?? []).map(githubCheckRunVote),
     ...(combined.statuses ?? []).map((s) => githubStatusVote(s.state)),
   ];
-  return { kind: "pull", state, ci: summarizeCi(votes) };
+  return { kind: "pull", state, ci: summarizeCi(votes), ...about };
 }
 
 async function gitlabState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
@@ -177,15 +197,23 @@ async function gitlabState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   const api = `${base.origin}${basePath}/api/v4/projects/${encodeURIComponent(path)}`;
   const headers = { "PRIVATE-TOKEN": token };
   if (ref.kind === "issue") {
-    const issue = await getJson<{ state?: string }>(
+    const issue = await getJson<{ state?: string; title?: string; closed_at?: string | null }>(
       `${api}/issues/${ref.number}`,
       headers,
       "GitLab issue",
     );
-    return { kind: "issue", state: issue.state === "opened" ? "open" : "closed", ci: "unknown" };
+    return {
+      kind: "issue",
+      state: issue.state === "opened" ? "open" : "closed",
+      ci: "unknown",
+      ...described(issue.title, issue.closed_at),
+    };
   }
   const mr = await getJson<{
     state?: string;
+    title?: string;
+    merged_at?: string | null;
+    closed_at?: string | null;
     draft?: boolean;
     work_in_progress?: boolean;
     head_pipeline?: { status?: string } | null;
@@ -193,7 +221,7 @@ async function gitlabState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   const state = gitlabMergeRequestState(mr.state ?? "", !!(mr.draft ?? mr.work_in_progress));
   const pipeline = mr.head_pipeline?.status;
   const ci = !isOpen(state) ? "unknown" : pipeline ? summarizeCi([gitlabCiVote(pipeline)]) : "none";
-  return { kind: "pull", state, ci };
+  return { kind: "pull", state, ci, ...described(mr.title, mr.merged_at ?? mr.closed_at) };
 }
 
 async function bitbucketState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
@@ -202,28 +230,32 @@ async function bitbucketState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   const api = `${BITBUCKET_API}/repositories/${ref.repo}`;
   const headers = { Authorization: `Bearer ${token}` };
   if (ref.kind === "issue") {
-    const issue = await getJson<{ state?: string }>(
+    const issue = await getJson<{ state?: string; title?: string; updated_on?: string }>(
       `${api}/issues/${ref.number}`,
       headers,
       "Bitbucket issue",
     );
     const open = BITBUCKET_OPEN_ISSUE.has(issue.state ?? "");
-    return { kind: "issue", state: open ? "open" : "closed", ci: "unknown" };
+    // shortcut: Bitbucket has no close time; the last update stands in for it.
+    const about = described(issue.title, open ? undefined : issue.updated_on);
+    return { kind: "issue", state: open ? "open" : "closed", ci: "unknown", ...about };
   }
-  const pr = await getJson<{ state?: string; draft?: boolean }>(
-    `${api}/pullrequests/${ref.number}`,
-    headers,
-    "Bitbucket PR",
-  );
+  const pr = await getJson<{
+    state?: string;
+    draft?: boolean;
+    title?: string;
+    updated_on?: string;
+  }>(`${api}/pullrequests/${ref.number}`, headers, "Bitbucket PR");
   const state = bitbucketPullState(pr.state ?? "", pr.draft === true);
-  if (!isOpen(state)) return { kind: "pull", state, ci: "unknown" };
+  const about = described(pr.title, isOpen(state) ? undefined : pr.updated_on);
+  if (!isOpen(state)) return { kind: "pull", state, ci: "unknown", ...about };
   const statuses = await getJson<{ values?: Array<{ state?: string }> }>(
     `${api}/pullrequests/${ref.number}/statuses?pagelen=100`,
     headers,
     "Bitbucket PR statuses",
   );
   const votes = (statuses.values ?? []).map((s) => BITBUCKET_STATUS[s.state ?? ""] ?? "pending");
-  return { kind: "pull", state, ci: summarizeCi(votes) };
+  return { kind: "pull", state, ci: summarizeCi(votes), ...about };
 }
 
 async function azureState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
@@ -231,7 +263,12 @@ async function azureState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
   const repo = parseAzureDevOpsRepoUrl(ref.repo);
   // Azure Boards work items do not live under a repo URL, so only PRs resolve.
   if (!token || !repo || ref.kind !== "pull" || !isTrustedOrgUrl(repo.orgUrl)) return null;
-  const pr = await getJson<{ status?: string; isDraft?: boolean }>(
+  const pr = await getJson<{
+    status?: string;
+    isDraft?: boolean;
+    title?: string;
+    closedDate?: string;
+  }>(
     `${repo.orgUrl}/${encodeURIComponent(repo.project)}/_apis/git/repositories/` +
       `${encodeURIComponent(repo.repository)}/pullrequests/${ref.number}?api-version=7.1`,
     { Authorization: `Basic ${Buffer.from(`:${token}`).toString("base64")}` },
@@ -242,6 +279,7 @@ async function azureState(ref: VcsLinkRef): Promise<VcsLinkState | null> {
     kind: "pull",
     state: azurePullState(pr.status ?? "", pr.isDraft === true),
     ci: "unknown",
+    ...described(pr.title, pr.closedDate),
   };
 }
 

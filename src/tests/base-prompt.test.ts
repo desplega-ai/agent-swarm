@@ -626,9 +626,10 @@ describe("getBasePrompt: size budget", () => {
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
   // +100 for the done-claim verification line (~95 chars).
   // +350 for the three rules that left the work-on-task skill (~330 chars); the task message lost ~2,870.
-  test("a fresh claude worker stays under 7,850 characters", async () => {
+  // +150 for the planned-work link line in the communication block (~115 chars).
+  test("a fresh claude worker stays under 8,000 characters", async () => {
     const result = await getBasePrompt({ ...minimalArgs, name: "Ada", traits: localTraits });
-    expect(result.length).toBeLessThan(7_850);
+    expect(result.length).toBeLessThan(8_000);
   });
 
   // The lead ceiling includes the swarm-docs pointer (~190 chars), which renders
@@ -638,14 +639,15 @@ describe("getBasePrompt: size budget", () => {
   // +250 for the chat-card outputs line (~190 chars).
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
   // +450 for the four rules that left the work-on-task skill (~430 chars, with the four endings).
-  test("a fresh claude lead stays under 9,200 characters", async () => {
+  // +150 for the planned-work link line in the communication block (~115 chars).
+  test("a fresh claude lead stays under 9,350 characters", async () => {
     const result = await getBasePrompt({
       ...minimalArgs,
       role: "lead",
       name: "Cora",
       traits: localTraits,
     });
-    expect(result.length).toBeLessThan(9_200);
+    expect(result.length).toBeLessThan(9_350);
   });
 
   test("Picateclas spawn-OOM hardening: the kitchen sink stays below MAX_ARG_STRLEN", async () => {

@@ -59,6 +59,7 @@ import {
   taskCitationIssues,
   taskCitationWarnings,
 } from "@/utils/task-citations";
+import { LINK_WRITING_RULE, vcsLinkMismatchWarnings } from "@/vcs/link-mismatch";
 import { ensure } from "../utils/business-use";
 
 // Phase 11: the `cost` / `costData` field was removed from this tool's input
@@ -220,7 +221,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .string()
           .optional()
           .describe(
-            "The task result (used when completing). For Slack-originated tasks, this is published verbatim in the thread's outcome card. Keep free-text output under 120 words by default. Name the result and every artifact link, plus any IDs the human needs. Link documents instead of inlining them; omit process narration, transcripts, and restatements of the brief. Exceed the target only when requested depth, enumerated results, essential evidence, caveats, or instructions require it, or when the task's outputSchema requires longer output. When the task carries an outputSchema, output must be JSON matching it.",
+            `The task result (used when completing). For Slack-originated tasks, this is published verbatim in the thread's outcome card. Keep free-text output under 120 words by default. Name the result and every artifact link, plus any IDs the human needs. Link documents instead of inlining them; omit process narration, transcripts, and restatements of the brief. ${LINK_WRITING_RULE} Exceed the target only when requested depth, enumerated results, essential evidence, caveats, or instructions require it, or when the task's outputSchema requires longer output. When the task carries an outputSchema, output must be JSON matching it.`,
           ),
         failureReason: z
           .string()
@@ -962,13 +963,17 @@ export const registerStoreProgressTool = (server: McpServer) => {
           : {}),
         ...(learningResult ? { learning: learningResult } : {}),
       };
-      const warnings =
-        success && status === "completed"
+      const warnings = [
+        ...(success && status === "completed"
           ? taskCitationWarnings(
               result.task?.output ?? output ?? "",
               await getTaskCitations(taskId, { withVerifies: true }),
             )
-          : [];
+          : []),
+        ...(success && output
+          ? await vcsLinkMismatchWarnings(output, `agent:${requestInfo.agentId}`)
+          : []),
+      ];
       return success
         ? toolOk(message, { data, details: warnings.length ? warnings.join("\n") : undefined })
         : toolErr(message, { data });

@@ -35,14 +35,14 @@ import {
   stripInvalidTaskCitations,
   taskCitationCaptionItems,
 } from "@/utils/task-citations";
+import { LINK_WRITING_RULE, vcsLinkMismatchWarnings } from "@/vcs/link-mismatch";
 
 export const registerSlackReplyTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "slack-reply",
     {
       title: "Reply to Slack thread",
-      description:
-        "Send a reply to a Slack thread. Use inboxMessageId for inbox messages, or taskId for task-related threads. The engine already publishes the task tree and outcome card, so send only a distinct agent-authored message. Prefer one reply per task over several, do not post progress, receipt, or acknowledgment messages, and match its length to what the user asked for. For a structured result (key figures, a table, charts, links), send a `card` instead of hand-built `blocks`.",
+      description: `Send a reply to a Slack thread. Use inboxMessageId for inbox messages, or taskId for task-related threads. The engine already publishes the task tree and outcome card, so send only a distinct agent-authored message. Prefer one reply per task over several, do not post progress, receipt, or acknowledgment messages, and match its length to what the user asked for. For a structured result (key figures, a table, charts, links), send a \`card\` instead of hand-built \`blocks\`. ${LINK_WRITING_RULE}`,
       annotations: { openWorldHint: true },
 
       inputSchema: z.object({
@@ -156,6 +156,8 @@ export const registerSlackReplyTool = (server: McpServer) => {
         return toolErr(externalChannelToolError(slackChannelId, blockReason));
       }
 
+      // Checked alongside the send; a warning never blocks it.
+      const linkWarnings = vcsLinkMismatchWarnings(message ?? "", `agent:${agent.id}`);
       try {
         const citations = taskId ? await getTaskCitations(taskId) : [];
         // The verified check rides with the footer: footer off, no check on Slack.
@@ -278,8 +280,10 @@ export const registerSlackReplyTool = (server: McpServer) => {
           }
         }
 
+        const warnings = await linkWarnings;
+        const details = [messageTs ? `Message timestamp: ${messageTs}` : "", ...warnings];
         return toolOk("Reply sent successfully.", {
-          details: messageTs ? `Message timestamp: ${messageTs}` : undefined,
+          details: details.filter(Boolean).join("\n") || undefined,
           data: { messageTs },
         });
       } catch (error) {
