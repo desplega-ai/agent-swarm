@@ -75,11 +75,11 @@ describe("TaskOutcome", () => {
     expect(html).toContain('aria-label="Session shot"');
   });
 
-  test("renders the sources line and the verified check under it", () => {
+  test("a verification draws an inline check and the footer check, not a sources line", () => {
     const html = renderToStaticMarkup(
       <TaskOutcome
         task={task({
-          output: "Release fixed.",
+          output: "Release fixed [citation:1].",
           citations: [
             {
               index: 1,
@@ -94,9 +94,14 @@ describe("TaskOutcome", () => {
         })}
       />,
     );
-    expect(html).toContain("General sources:");
-    expect(html).toContain("Release page");
-    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.com\/check"[^>]*aria-label="Verified/);
-    expect(html.indexOf("General sources:")).toBeLessThan(html.indexOf("Verified"));
+    expect(html).not.toContain("Sources:");
+    expect(html).not.toContain("[1]");
+    const checks = html.match(
+      /<a [^>]*href="https:\/\/example\.com\/check"[^>]*aria-label="Verified/g,
+    );
+    // One inline in the text, one in the footer under it.
+    expect(checks).toHaveLength(2);
+    expect(html.indexOf("Release fixed")).toBeLessThan(html.indexOf("Verified"));
+    expect(html.indexOf('data-slot="verified-checks"')).toBeGreaterThan(html.indexOf("Verified"));
   });
 });

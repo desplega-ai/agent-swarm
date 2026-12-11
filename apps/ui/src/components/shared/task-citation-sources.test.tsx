@@ -7,8 +7,11 @@ mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/components/ui/tooltip", () => require("../ui/tooltip"));
 mock.module("@/lib/json-render/tip", () => require("../../lib/json-render/tip"));
 
-const { TaskCitationSources, TaskVerifiedChecks } = await import("./task-citation-sources");
+const { rehypeVerifiedChecks, TaskCitationSources, TaskVerifiedChecks, verifiedCheckComponents } =
+  await import("./task-citation-sources");
 const { TooltipProvider } = await import("../ui/tooltip");
+const { defaultRehypePlugins, Streamdown } = await import("streamdown");
+const { renderTaskCitations } = await import("../../../../../src/utils/task-citations");
 
 const base: TaskCitation = {
   index: 1,
@@ -27,10 +30,10 @@ function render(output: string, citations: TaskCitation[]): string {
   );
 }
 
-function renderChecks(output: string, citations: TaskCitation[]): string {
+function renderChecks(_output: string, citations: TaskCitation[]): string {
   return renderToStaticMarkup(
     <TooltipProvider>
-      <TaskVerifiedChecks text={output} citations={citations} />
+      <TaskVerifiedChecks citations={citations} />
     </TooltipProvider>,
   );
 }
@@ -57,9 +60,79 @@ describe("TaskCitationSources", () => {
     expect(html).not.toContain("Verified");
     expect(html).not.toContain("[2]");
   });
+
+  test("inlineVerified leaves verifications out, plain sources stay", () => {
+    const html = renderToStaticMarkup(
+      <TaskCitationSources
+        text="Deployed [citation:1], see [citation:2]."
+        citations={[
+          { ...base, verifies: "release page loads 200" },
+          { ...base, index: 2, label: "Changelog" },
+        ]}
+        inlineVerified
+      />,
+    );
+    expect(html).toContain("Changelog");
+    expect(html).not.toContain("Release page");
+    expect(
+      renderToStaticMarkup(
+        <TaskCitationSources
+          text="Deployed [citation:1]."
+          citations={[{ ...base, verifies: "release page loads 200" }]}
+          inlineVerified
+        />,
+      ),
+    ).toBe("");
+  });
+});
+
+const proofs: TaskCitation[] = [
+  { ...base, verifies: "release page loads 200" },
+  {
+    ...base,
+    index: 2,
+    label: "CI run",
+    ref: "https://ci.example.com/1",
+    resolvedUrl: "https://ci.example.com/1",
+    verifies: " release page  loads 200 ",
+  },
+];
+
+describe("inline verified check", () => {
+  test("the marker draws as one check through Streamdown's own plugins", () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <Streamdown
+          components={verifiedCheckComponents(proofs)}
+          rehypePlugins={[...Object.values(defaultRehypePlugins), rehypeVerifiedChecks]}
+        >
+          {renderTaskCitations(
+            "Deployed [citation:1][citation:2].",
+            proofs,
+            "markdown",
+            false,
+            true,
+          )}
+        </Streamdown>
+      </TooltipProvider>,
+    );
+    expect(html.match(/aria-label="Verified: release page loads 200"/g)).toHaveLength(1);
+    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.com\/release"[^>]*aria-label="Verified/);
+    expect(html).not.toContain("[1]");
+    expect(html).not.toContain("#verified");
+  });
 });
 
 describe("TaskVerifiedChecks", () => {
+  test("citations proving the same claim share one check", () => {
+    const html = renderChecks("Deployed.", [
+      ...proofs,
+      { ...base, index: 3, verifies: "tests pass" },
+    ]);
+    expect(html.match(/aria-label="Verified: release page loads 200"/g)).toHaveLength(1);
+    expect(html.match(/aria-label="Verified: /g)).toHaveLength(2);
+  });
+
   test("with evidence the check is a link, so Enter on it follows the evidence", () => {
     const html = renderChecks("Merged.", [{ ...base, verifies: "release page loads 200" }]);
     expect(html).toMatch(
