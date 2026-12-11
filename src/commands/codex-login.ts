@@ -20,6 +20,7 @@ import {
   storeCodexOAuth,
 } from "../providers/codex-oauth/storage.js";
 import { getApiKey } from "../utils/api-key";
+import { swarmApiFetch } from "../utils/swarm-api-fetch";
 
 type PromptTextFn = (label: string, defaultValue: string) => Promise<string>;
 type PromptSecretFn = (label: string, defaultValue: string, helpText?: string) => Promise<string>;
@@ -49,9 +50,13 @@ type RunCodexLoginDeps = {
  * recorded before that write.
  */
 export async function readCodexAuthFailureFence(apiUrl: string, apiKey: string): Promise<number> {
-  const resp = await fetch(`${apiUrl}/api/keys/available?keyType=CODEX_OAUTH&totalKeys=1`, {
-    headers: { Authorization: `Bearer ${apiKey}` },
-  });
+  const resp = await swarmApiFetch(
+    apiUrl,
+    `${apiUrl}/api/keys/available?keyType=CODEX_OAUTH&totalKeys=1`,
+    {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    },
+  );
   if (!resp.ok) throw new Error(`keys/available returned ${resp.status}`);
   const data = (await resp.json()) as { authFailureFence?: number };
   if (typeof data.authFailureFence !== "number") throw new Error("no authFailureFence in response");
@@ -73,7 +78,7 @@ export async function clearCodexAuthBench(
   slot: number,
   authFence: number,
 ): Promise<boolean> {
-  const resp = await fetch(`${apiUrl}/api/keys/clear-rate-limit`, {
+  const resp = await swarmApiFetch(apiUrl, `${apiUrl}/api/keys/clear-rate-limit`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
