@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { chatgptSubscriptionModel, chatgptSubscriptionTrait } from "@desplega/model-catalog";
 import { deriveDefaultRoute } from "@desplega/model-routing";
@@ -5679,13 +5679,26 @@ export async function spawnProviderProcess(
     // discover its native definition in a usable prepared checkout, never cwd.
     const needsRepo = Boolean(opts.vcsRepo && !opts.requestedTaskDir);
     const expectedDir = opts.requestedTaskDir || opts.preparedRepoDir;
+    let checkoutMatches = !needsRepo;
+    if (needsRepo && expectedDir) {
+      try {
+        const root =
+          await Bun.$`env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX git -C ${expectedDir} rev-parse --show-toplevel`.quiet();
+        // Git handles both .git directories and linked-worktree .git files.
+        // Canonical paths also account for symlinked workspace directories.
+        checkoutMatches = realpathSync(root.text().trim()) === realpathSync(expectedDir);
+      } catch {
+        // Missing/partial checkouts cannot authorize fallback discovery.
+        checkoutMatches = false;
+      }
+    }
     if (
       (opts.requestedTaskDir || needsRepo) &&
       (!expectedDir ||
         !existsSync(expectedDir) ||
         !statSync(expectedDir).isDirectory() ||
         config.cwd !== expectedDir ||
-        (needsRepo && !existsSync(`${expectedDir}/.git/HEAD`)))
+        !checkoutMatches)
     ) {
       throw new Error("Native OpenCode task directory is unavailable; refusing fallback discovery");
     }

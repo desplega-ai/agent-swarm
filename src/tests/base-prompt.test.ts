@@ -604,9 +604,10 @@ describe("getBasePrompt: size budget", () => {
   // +200 for the chat-card outputs line (~190 chars).
   // +300 for the rich-card line in the communication block (~220 chars).
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
-  test("a fresh claude worker stays under 7,400 characters", async () => {
+  // +100 for the done-claim verification line (~95 chars).
+  test("a fresh claude worker stays under 7,500 characters", async () => {
     const result = await getBasePrompt({ ...minimalArgs, name: "Ada", traits: localTraits });
-    expect(result.length).toBeLessThan(7_400);
+    expect(result.length).toBeLessThan(7_500);
   });
 
   // The lead ceiling includes the swarm-docs pointer (~190 chars), which renders

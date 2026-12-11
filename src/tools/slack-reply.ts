@@ -186,6 +186,9 @@ export const registerSlackReplyTool = (server: McpServer) => {
               ? JSON.stringify(blocks)
               : (message ?? ""),
           citations,
+          "slack",
+          // The verified check rides with the footer: footer off, no check on Slack.
+          isSlackReplyFooterEnabled(),
         )) {
           const caption = buildCaptionBlock(group.items, {
             heading: group.heading,

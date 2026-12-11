@@ -1104,11 +1104,14 @@ export function isLinearTrackerContextKey(
  * Active means any non-terminal task. A completed task with persisted VCS PR/MR
  * metadata is also treated as existing work because the task can be complete
  * while the PR is still awaiting review/merge. Delegation excludes the tracker
- * root and all its descendants from both lookups.
+ * root and all its descendants from both lookups. `followUpOfTaskId` (a new
+ * task continuing that finished task) excludes its lineage from the linked-PR
+ * lookup only: any live task, a descendant of it included, still counts.
  */
 export async function findExistingLinearTrackerContextWork(
   contextKey: string | null | undefined,
   delegatingParentTaskId?: string,
+  followUpOfTaskId?: string,
 ): Promise<ExistingTrackerContextWork | null> {
   if (!isLinearTrackerContextKey(contextKey)) return null;
   const parent = delegatingParentTaskId ?? null;
@@ -1118,7 +1121,11 @@ export async function findExistingLinearTrackerContextWork(
     return { task: toTask(activeRow), reason: "active_task" };
   }
 
-  const linkedPrRow = await tasksRepo().findTrackerContextTask(contextKey, parent, "linkedPr");
+  const linkedPrRow = await tasksRepo().findTrackerContextTask(
+    contextKey,
+    delegatingParentTaskId ?? followUpOfTaskId ?? null,
+    "linkedPr",
+  );
   if (linkedPrRow) {
     return { task: toTask(linkedPrRow), reason: "linked_open_pr" };
   }

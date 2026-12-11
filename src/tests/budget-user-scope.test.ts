@@ -287,11 +287,10 @@ describe("user budget scope", () => {
         sessionId,
       );
       expect(sent.response.status).toBe(200);
-      const payload = sent.payload as {
-        result: { structuredContent: { task: { id: string; requestedByUserId?: string } } };
-      };
+      const payload = sent.payload as { result: { structuredContent: { task: { id: string } } } };
       const taskId = payload.result.structuredContent.task.id;
-      expect(payload.result.structuredContent.task.requestedByUserId).toBe(user.id);
+      // The result carries the routing outcome only: the requester is on the stored row.
+      expect((await getTaskById(taskId))?.requestedByUserId).toBe(user.id);
 
       await createSessionCost({
         sessionId: `sess-${crypto.randomUUID()}`,

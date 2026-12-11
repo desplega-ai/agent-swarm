@@ -187,6 +187,8 @@ definitions, non-approved selections, harness mismatch, and unavailable explicit
 working directories or unavailable repository checkouts fail without fallback.
 When no explicit `dir` is set, native discovery requires the prepared repository
 checkout; a failed clone cannot fall back to the worker's cwd or a partial directory.
+The checkout root is verified through Git, including linked worktrees; a nested
+directory that merely inherits its parent's repository does not qualify.
 Pool/offer/batch selection, human
 MCP ingress that routes through the lead, unassignment, worker reassignment and
 cross-harness fallback and scheduled `defer-task` continuation are unsupported

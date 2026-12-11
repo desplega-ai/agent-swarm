@@ -13,6 +13,7 @@ const REQUESTER_SENTINEL = "RESUME_REQUESTER_SENTINEL_7f3a";
 const MISSING_DIR = "/nonexistent/legacy-resume-dir-7f3a";
 const provider = process.env.HARNESS_PROVIDER === "opencode" ? "opencode" : "pi";
 const repoFailure = process.argv[3] === "missing-repo";
+const linked = !repoFailure && process.argv[4] === "linked";
 const native = provider === "opencode" && process.argv[5] !== "ordinary";
 const queued =
   process.argv[3] === "queued" ||
@@ -32,12 +33,12 @@ const task = {
     ? process.argv[5] === "explicit"
       ? directory
       : undefined
-    : queued
+    : queued || linked
       ? undefined
       : native
         ? directory
         : MISSING_DIR,
-  ...(queued || repoFailure ? { vcsRepo: join(directory, "remote.git") } : {}),
+  ...(queued || repoFailure || linked ? { vcsRepo: join(directory, "remote.git") } : {}),
   ...(native ? { opencodeAgent: "team/reviewer" } : {}),
   attachments: [],
   requestedBy: {
@@ -125,7 +126,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
         {
           url: task.vcsRepo,
           name: "fixture",
-          clonePath: join(directory, "clone"),
+          clonePath: join(directory, linked ? "linked" : "clone"),
           defaultBranch: "main",
         },
       ],
@@ -140,23 +141,21 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (url.pathname === "/api/config/resolved") return Response.json({ configs: [] });
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
-  if (repoFailure) {
-    if (url.pathname === "/api/active-sessions" && init?.method === "POST") {
-      lifecycle.push("registered");
-    }
-    if (url.pathname === `/api/tasks/${task.id}/finish`) {
-      lifecycle.push("failed");
-      failure = JSON.parse(String(init?.body));
-      return Response.json({ task: { status: "failed" } });
-    }
-    if (url.pathname === `/api/active-sessions/by-task/${task.id}` && init?.method === "DELETE") {
-      lifecycle.push("removed");
-      writeFileSync(
-        join(directory, "result.json"),
-        JSON.stringify({ sessionsCreated: 0, lifecycle, failure }),
-      );
-      process.exit(0);
-    }
+  if (url.pathname === "/api/active-sessions" && init?.method === "POST") {
+    lifecycle.push("registered");
+  }
+  if (url.pathname === `/api/tasks/${task.id}/finish`) {
+    lifecycle.push("failed");
+    failure = JSON.parse(String(init?.body));
+    return Response.json({ task: { status: "failed" } });
+  }
+  if (url.pathname === `/api/active-sessions/by-task/${task.id}` && init?.method === "DELETE") {
+    lifecycle.push("removed");
+    writeFileSync(
+      join(directory, "result.json"),
+      JSON.stringify({ sessionsCreated: 0, lifecycle, failure }),
+    );
+    process.exit(0);
   }
   if (url.pathname.startsWith("/api/tasks/")) {
     return Response.json({ success: true, task: { id: pausedTaskId, status: "in_progress" } });

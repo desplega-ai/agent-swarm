@@ -25,7 +25,8 @@ import {
  *   SQLite; the foreign key drops a row with its memory. A search never runs
  *   to_tsvector on stored text.
  * - vectors: the `memory_vec` table (pgvector, no fixed dimension, migration
- *   369), searched by exact k-NN on cosine distance, as sqlite-vec's brute force.
+ *   369), searched on cosine distance through an HNSW expression index of the
+ *   configured dimension (built at run time by PostgresMemoryIndexes).
  */
 
 /** A query term with the punctuation of the indexed text turned into spaces. */
@@ -59,6 +60,9 @@ function float32s(bytes: Uint8Array): Float32Array {
   return out;
 }
 
+/** Trusted SQL text (a dimension number), inlined so it matches the index expression. */
+const raw = (text: string) => new SqlQuery([text], []);
+
 /** A float32 blob as a pgvector value (the text form round-trips each float32 exactly). */
 function vectorValue(bytes: Uint8Array): SqlQuery {
   return sql`CAST(${`[${Array.from(float32s(bytes)).join(",")}]`} AS vector)`;
@@ -90,16 +94,18 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
 
   protected notReviewTaskCompletion(alias: string, rule: ReviewTaskRule): SqlQuery {
     const p = this.prefix(alias);
-    // Only string elements of an array count as tags, as SQLite's json_each
-    // over a JSON array compared with text.
+    // Containment matches a string element of an array only, as SQLite's
+    // json_each over a JSON array compared with text. The rule is inlined as
+    // literals so the planner can prove the predicate of the partial index
+    // idx_agent_tasks_review_ids (migration 435) and probe only it.
+    const literal = (value: string) => new SqlQuery([`'${value.replaceAll("'", "''")}'`], []);
+    const review = [
+      sql`rt."taskType" = ${literal(rule.taskType)}`,
+      ...rule.tags.map((tag) => sql`rt.tags @> ${literal(JSON.stringify([tag]))}::jsonb`),
+    ];
     return sql`NOT (${p}source = 'task_completion' AND EXISTS (
             SELECT 1 FROM agent_tasks rt
-            WHERE rt.id = ${p}"sourceTaskId"
-              AND (rt."taskType" = ${rule.taskType}
-                OR (jsonb_typeof(rt.tags) = 'array' AND EXISTS (
-                  SELECT 1 FROM jsonb_array_elements(rt.tags) AS tag(value)
-                  WHERE jsonb_typeof(tag.value) = 'string'
-                    AND tag.value #>> '{}' IN (${sqlList(rule.tags)}))))))`;
+            WHERE rt.id = ${p}"sourceTaskId" AND (${sqlJoin(review, sql` OR `)})))`;
   }
 
   // ---- search arms ----
@@ -111,104 +117,109 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
     reader?: MemoryReadExecutor,
   ): Promise<(AgentMemoryRow & { rank: number })[]> {
     if (terms.length === 0) return [];
-    // FTS5's bm25() over the same statistics, so the order follows the same
-    // rules (rare terms weigh more, term frequency saturates, long documents
-    // weigh less): idf = ln((N - n + 0.5) / (n + 0.5)), floored at 1e-6, and
-    // k1 = 1.2, b = 0.75, with the average document length of the whole index.
-    // N and each n count every indexed memory, as FTS5 counts every index row.
-    // One approximation: a multi-word term's frequency is the least frequency
-    // of its words. rank is minus the score, so ascending is best first, as
-    // bm25(); the id breaks rank ties.
+    // FTS5's bm25() rules, scored natively: rare terms weigh more (each term's
+    // idf = ln((N - n + 0.5) / (n + 0.5)), floored at 1e-6, over every indexed
+    // memory), term frequency saturates and long documents weigh less
+    // (ts_rank, normalization 1). Name and content weigh the same, as bm25()
+    // with no column weights. The order is close to bm25(), not equal. rank is
+    // minus the score, so ascending is best first; the id breaks rank ties.
     //
-    // Cost: the GIN index finds the matching documents, and one setweight and
-    // ts_filter per document keeps only the query's lexemes, so the per-row
-    // work does not grow with the document. Set operations do the rest.
+    // Two statements: the first parses the terms and counts each one's
+    // documents; the second gets the parsed queries as values, so the planner
+    // estimates the match count of a known query instead of a CTE's.
     const termRows = terms.map((term, i) => sql`(${i}, ${ftsTermText(term)})`);
-    const conditions = this.searchConditions([sql`f.doc @@ q.query`], filter, "m");
-    const float = (value: SqlQuery) => sql`CAST(${value} AS double precision)`;
+    const parsed = await this.via(reader).query<{ query: string; idf: number }>(sql`
+      WITH term AS (
+        SELECT CASE WHEN numnode(q) > 1 THEN ${fieldPhrase(sql`q`)} ELSE q END AS query
+          FROM (SELECT phraseto_tsquery('memory_english'::regconfig, v.text) AS q
+                  FROM (VALUES ${sqlJoin(termRows, sql`, `)}) AS v(i, text)) p
+         WHERE numnode(q) > 0
+      ),
+      stats AS (SELECT CAST(COUNT(*) AS double precision) AS total FROM memory_fts)
+      SELECT CAST(t.query AS text) AS query,
+             GREATEST(ln((s.total - d.n + 0.5) / (d.n + 0.5)), 1e-6) AS idf
+        FROM term t CROSS JOIN stats s
+        CROSS JOIN LATERAL (SELECT CAST(COUNT(*) AS double precision) AS n
+                              FROM memory_fts a WHERE a.doc @@ t.query) d`);
+    if (parsed.length === 0) return [];
+    const tsquery = (text: string) => sql`CAST(${text} AS tsquery)`;
+    const any = tsquery(parsed.map((p) => `(${p.query})`).join(" | "));
+    // A term scores only in a document that matches it: ts_rank gives a phrase
+    // a positive score for its words alone, so without the guard a document
+    // with "alpha blue" took the rare weight of "blue-heron".
+    const score = sqlJoin(
+      parsed.map(
+        (p) =>
+          sql`CASE WHEN f.doc @@ ${tsquery(p.query)}
+                THEN CAST(${p.idf} AS double precision) * ts_rank('{1,1,1,1}', f.doc, ${tsquery(p.query)}, 1)
+                ELSE 0 END`,
+      ),
+      sql` + `,
+    );
+    const conditions = this.searchConditions([sql`f.doc @@ ${any}`], filter, "m");
     return this.via(reader).query<AgentMemoryRow & { rank: number }>(sql`
-      WITH parsed AS (
-        SELECT v.i, phraseto_tsquery('memory_english'::regconfig, v.text) AS query,
-               tsvector_to_array(to_tsvector('memory_english'::regconfig, v.text)) AS lexemes
-          FROM (VALUES ${sqlJoin(termRows, sql`, `)}) AS v(i, text)
-      ),
-      term AS MATERIALIZED (
-        SELECT i, lexemes, numnode(query) > 1 AS phrase,
-               CASE WHEN numnode(query) > 1 THEN ${fieldPhrase(sql`query`)} ELSE query END AS query
-          FROM parsed
-         WHERE numnode(query) > 0
-      ),
-      df AS MATERIALIZED (
-        SELECT t.i, ${float(sql`(SELECT COUNT(*) FROM memory_fts a WHERE a.doc @@ t.query)`)} AS n
-          FROM term t
-      ),
-      stats AS MATERIALIZED (
-        SELECT ${float(sql`COUNT(*)`)} AS total, ${float(sql`AVG(doc_len)`)} AS avglen FROM memory_fts
-      ),
-      q AS MATERIALIZED (
-        SELECT (SELECT array_agg(DISTINCT l.lexeme) FROM term, unnest(term.lexemes) AS l(lexeme)) AS lexemes,
-               (SELECT string_agg('(' || CAST(query AS text) || ')', ' | ')::tsquery FROM term) AS query
-      ),
-      hit AS MATERIALIZED (
-        SELECT f.memory_id, f.doc_len,
-               ts_filter(setweight(f.doc, 'A', q.lexemes), '{a}') AS lexemes
-          FROM q CROSS JOIN memory_fts f JOIN agent_memory m ON m.id = f.memory_id
-         WHERE ${sqlJoin(conditions, sql` AND `)}
-      ),
-      occurrence AS (
-        SELECT h.memory_id, h.doc_len, u.lexeme, COALESCE(array_length(u.positions, 1), 1) AS f
-          FROM hit h CROSS JOIN LATERAL unnest(h.lexemes) u
-      ),
-      phrase_hit AS (
-        SELECT o.memory_id, o.doc_len, t.i, MIN(o.f) AS f, COUNT(*) AS words
-          FROM occurrence o JOIN term t ON t.phrase AND o.lexeme = ANY (t.lexemes)
-         GROUP BY o.memory_id, o.doc_len, t.i
-      ),
-      tf AS (
-        SELECT o.memory_id, o.doc_len, t.i, o.f
-          FROM occurrence o JOIN term t ON NOT t.phrase AND o.lexeme = t.lexemes[1]
-        UNION ALL
-        SELECT p.memory_id, p.doc_len, p.i, p.f
-          FROM phrase_hit p
-          JOIN term t ON t.i = p.i AND p.words = cardinality(t.lexemes)
-          JOIN memory_fts f ON f.memory_id = p.memory_id AND f.doc @@ t.query
-      ),
-      score AS (
-        SELECT tf.memory_id, SUM(
-                 GREATEST(ln((s.total - df.n + 0.5) / (df.n + 0.5)), 1e-6)
-                 * ${float(sql`tf.f`)} * 2.2
-                 / (${float(sql`tf.f`)} + 1.2 * (0.25 + 0.75 * ${float(sql`tf.doc_len`)} / s.avglen))) AS score
-          FROM tf JOIN df ON df.i = tf.i CROSS JOIN stats s
-         GROUP BY tf.memory_id
-      ),
-      top AS (
-        SELECT memory_id, score FROM score ORDER BY score DESC, memory_id LIMIT ${limit}
-      )
       SELECT m.*, -top.score AS rank
-        FROM top JOIN agent_memory m ON m.id = top.memory_id
+        FROM (SELECT f.memory_id, ${score} AS score
+                FROM memory_fts f JOIN agent_memory m ON m.id = f.memory_id
+               WHERE ${sqlJoin(conditions, sql` AND `)}
+               ORDER BY score DESC, f.memory_id
+               LIMIT ${limit}) top
+        JOIN agent_memory m ON m.id = top.memory_id
        ORDER BY rank, m.id`);
   }
 
-  searchVecRows(
+  async searchVecRows(
     embedding: Uint8Array,
     filter: MemorySearchFilter,
-    knn: number,
+    _knn: number,
     limit: number,
     reader?: MemoryReadExecutor,
   ): Promise<(AgentMemoryRow & { distance: number })[]> {
-    // sqlite-vec takes the k nearest memory_vec rows first, then the join and
-    // the filter drop rows: same here, exact (no ANN index).
-    const conditions = this.searchConditions([], filter, "m");
-    return this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
-      SELECT m.*, v.distance
-        FROM (SELECT memory_id, embedding <=> ${vectorValue(embedding)} AS distance
-                FROM memory_vec
-               ORDER BY distance, memory_id
-               LIMIT ${knn}) v
-        JOIN agent_memory m ON m.id = v.memory_id
-       ${conditions.length > 0 ? sql`WHERE ${sqlJoin(conditions, sql` AND `)}` : sql``}
-       ORDER BY v.distance, m.id
-       LIMIT ${limit}`);
+    // The filter runs inside the nearest-neighbour scan, so k is no ceiling:
+    // sqlite-vec takes the k nearest rows first and filters after. The first
+    // statement's distance expression is the one of the HNSW index
+    // PostgresMemoryIndexes builds for the configured dimension (iterative
+    // scan, see client.ts), so it is approximate there and exact for any other
+    // dimension. The second is always exact.
+    const dims = raw(String(float32s(embedding).length));
+    const query = vectorValue(embedding);
+    const conditions = this.searchConditions(
+      [sql`vector_dims(v.embedding) = ${dims}`],
+      filter,
+      "m",
+    );
+    // Equal distances at the cutoff keep the lowest ids. The candidates are cut
+    // on the distance alone: an index ordered by an operator gives no prefix
+    // for an Incremental Sort before PostgreSQL 17, so `ORDER BY distance, id`
+    // turns the HNSW scan into a sequential scan there. WITH TIES keeps every
+    // row tied with the last one instead, and the outer sort breaks the ties
+    // by id. The relaxed iterative scan returns rows only roughly by distance:
+    // MATERIALIZED and `distance + 0` force a real sort after it (pgvector's
+    // documented pattern for relaxed_order). The exact scan has no index to
+    // keep: it orders by id too, so its sort stays a bounded top-N.
+    const search = (distance: SqlQuery, cut: SqlQuery) =>
+      this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
+        WITH n AS MATERIALIZED (
+          SELECT v.memory_id, ${distance} AS distance
+            FROM memory_vec v JOIN agent_memory m ON m.id = v.memory_id
+           WHERE ${sqlJoin(conditions, sql` AND `)}
+           ${cut})
+        SELECT m.*, n.distance
+          FROM n JOIN agent_memory m ON m.id = n.memory_id
+         ORDER BY n.distance + 0, m.id
+         LIMIT ${limit}`);
+    const approximate = await search(
+      sql`CAST(v.embedding AS vector(${dims})) <=> ${query}`,
+      sql`ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES`,
+    );
+    if (approximate.length >= limit) return approximate;
+    // Short: a selective filter can leave the HNSW scan's candidate lists with
+    // fewer eligible rows than the limit, though more exist. The uncast
+    // expression matches no index, so this one ranks every eligible row.
+    return search(
+      sql`v.embedding <=> ${query}`,
+      sql`ORDER BY distance, v.memory_id LIMIT ${limit}`,
+    );
   }
 
   async scoreCappedRows(

@@ -13,11 +13,7 @@ import {
 } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
-import {
-  renderTaskCitationSources,
-  renderTaskCitations,
-  type TaskCitation,
-} from "../../../../../../src/utils/task-citations";
+import { renderTaskCitations, type TaskCitation } from "../../../../../../src/utils/task-citations";
 import "streamdown/styles.css";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useSessionCosts } from "@/api/hooks/use-costs";
@@ -51,6 +47,11 @@ import {
 import { SessionLogViewer } from "@/components/shared/session-log-viewer";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
+import {
+  TaskCitationSources,
+  TaskVerifiedChecks,
+  verifiedChecks,
+} from "@/components/shared/task-citation-sources";
 import { TaskCitationsSection } from "@/components/shared/task-citations-section";
 import { TaskComposer } from "@/components/shared/task-composer";
 import { TaskStatusIcon } from "@/components/shared/task-status-icon";
@@ -334,9 +335,10 @@ function StructuredOutputContent({
     return (
       <div className={`text-sm leading-relaxed overflow-auto text-foreground ${maxH}`}>
         <MarkdownView
-          text={linkTaskIds(renderTaskCitations(raw, citations, "markdown"), taskIds)}
+          text={linkTaskIds(renderTaskCitations(raw, citations, "markdown", false), taskIds)}
           sameTabHrefs={taskLinks}
         />
+        <TaskCitationSources text={raw} citations={citations} />
       </div>
     );
   }
@@ -374,9 +376,7 @@ function StructuredOutputContent({
           </div>
         </div>
       )}
-      {citations.length > 0 && (
-        <MarkdownView text={renderTaskCitationSources(raw, citations, "markdown")} />
-      )}
+      <TaskCitationSources text={raw} citations={citations} />
     </div>
   );
 }
@@ -769,20 +769,23 @@ export default function TaskDetailPage() {
         />
       </ShowMore>
       {task.uiSpec ? <TaskUiSpecView task={task} /> : null}
-      {actions.answer ? (
-        <div className="mt-1 -ml-1.5 flex">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <CopyValueButton
-                value={actions.answer}
-                label="Copy answer"
-                size="icon-xs"
-                // A 44 px touch area on touch screens; the row keeps its height.
-                className="text-muted-foreground hit-area [--hit-size:44px] hover:text-foreground"
-              />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Copy answer</TooltipContent>
-          </Tooltip>
+      {actions.answer || verifiedChecks(task.output ?? "", task.citations ?? []).length ? (
+        <div className="mt-1 -ml-1.5 flex items-center">
+          {actions.answer ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <CopyValueButton
+                  value={actions.answer}
+                  label="Copy answer"
+                  size="icon-xs"
+                  // A 44 px touch area on touch screens; the row keeps its height.
+                  className="text-muted-foreground hit-area [--hit-size:44px] hover:text-foreground"
+                />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Copy answer</TooltipContent>
+            </Tooltip>
+          ) : null}
+          <TaskVerifiedChecks text={task.output ?? ""} citations={task.citations ?? []} />
         </div>
       ) : null}
     </div>

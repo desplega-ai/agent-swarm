@@ -74,12 +74,15 @@ describe("runner legacy paused-task resume prompt", () => {
   );
 
   test.each([
-    { branch: "in-progress-feature", mode: "queued" },
-    { branch: "main", mode: "queued" },
-    { branch: "leftover-feature", mode: "fresh" },
+    { branch: "in-progress-feature", mode: "queued", worktree: false },
+    { branch: "main", mode: "queued", worktree: false },
+    { branch: "leftover-feature", mode: "fresh", worktree: false },
+    { branch: "linked-feature", mode: "queued", worktree: true },
+    { branch: "linked-feature", mode: "paused", worktree: true },
+    { branch: "linked-feature", mode: "fresh", worktree: true },
   ])(
     "$mode dispatch on $branch uses the intended Git and prompt preparation",
-    async ({ branch, mode }) => {
+    async ({ branch, mode, worktree }) => {
       const directory = mkdtempSync(join(tmpdir(), "runner-queued-resume-"));
       // Real local Git, no hosted repository or inference.
       const env = { ...process.env };
@@ -92,6 +95,7 @@ describe("runner legacy paused-task resume prompt", () => {
           "fixture git",
         ).stdout.trim();
       const clone = join(directory, "clone");
+      const checkout = worktree ? join(directory, "linked") : clone;
       try {
         await git("init", "--bare", "remote.git");
         await git("init", "-b", "main", "clone");
@@ -103,11 +107,16 @@ describe("runner legacy paused-task resume prompt", () => {
         await git("-C", clone, "remote", "add", "origin", join(directory, "remote.git"));
         await git("-C", clone, "push", "-u", "origin", "main");
         const baseHead = await git("-C", clone, "rev-parse", "HEAD");
-        if (branch !== "main") await git("-C", clone, "checkout", "-b", branch);
-        writeFileSync(join(clone, "checkpoint.txt"), "unpushed checkpoint\n");
-        await git("-C", clone, "add", ".");
-        await git("-C", clone, "commit", "-m", "unpushed checkpoint");
-        const checkpoint = await git("-C", clone, "rev-parse", "HEAD");
+        if (worktree) {
+          await git("-C", clone, "worktree", "add", "-b", branch, checkout);
+          expect(readFileSync(join(checkout, ".git"), "utf8")).toStartWith("gitdir:");
+        } else if (branch !== "main") {
+          await git("-C", clone, "checkout", "-b", branch);
+        }
+        writeFileSync(join(checkout, "checkpoint.txt"), "unpushed checkpoint\n");
+        await git("-C", checkout, "add", ".");
+        await git("-C", checkout, "commit", "-m", "unpushed checkpoint");
+        const checkpoint = await git("-C", checkout, "rev-parse", "HEAD");
         expectChildOk(
           await runChild(
             [
@@ -115,6 +124,7 @@ describe("runner legacy paused-task resume prompt", () => {
               join(import.meta.dir, "fixtures/runner-legacy-resume-prompt.ts"),
               directory,
               mode,
+              worktree ? "linked" : "clone",
             ],
             {
               cwd: directory,
@@ -136,21 +146,27 @@ describe("runner legacy paused-task resume prompt", () => {
           "Runner queued resume fixture",
         );
         const result = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"));
+        expect(result.sessionsCreated).toBe(1);
         expect(result.opencodeAgent).toBe("team/reviewer");
-        expect(result.cwd).toBe(clone);
+        expect(result.cwd).toBe(checkout);
         expect(result.prompt).toContain(REQUESTER_SENTINEL);
         // Check prompt and Git outcomes independently across the two regressions.
         if (mode === "queued" && branch === "main") {
           expect(result.prompt).toContain("SAVED_PROGRESS_SENTINEL_7f3a");
         }
-        expect(await git("-C", clone, "branch", "--show-current")).toBe(
-          mode === "queued" ? branch : "main",
+        const preservesCheckout = mode !== "fresh" || worktree;
+        expect(await git("-C", checkout, "branch", "--show-current")).toBe(
+          preservesCheckout ? branch : "main",
         );
-        expect(await git("-C", clone, "rev-parse", "HEAD")).toBe(
-          mode === "queued" ? checkpoint : baseHead,
+        expect(await git("-C", checkout, "rev-parse", "HEAD")).toBe(
+          preservesCheckout ? checkpoint : baseHead,
         );
-        if (mode === "queued") {
-          expect(readFileSync(join(clone, "checkpoint.txt"), "utf8")).toBe("unpushed checkpoint\n");
+        if (preservesCheckout) {
+          expect(readFileSync(join(checkout, "checkpoint.txt"), "utf8")).toBe(
+            "unpushed checkpoint\n",
+          );
+        }
+        if (mode !== "fresh") {
           expect(result.prompt).toContain("SAVED_PROGRESS_SENTINEL_7f3a");
         } else {
           expect(result.prompt).not.toContain("SAVED_PROGRESS_SENTINEL_7f3a");
@@ -164,7 +180,10 @@ describe("runner legacy paused-task resume prompt", () => {
 
   test.each(
     ["dispatch", "paused"].flatMap((path) =>
-      ["native", "partial", "ordinary", "explicit"].map((selection) => ({ path, selection })),
+      ["native", "partial", "parent", "ordinary", "explicit"].map((selection) => ({
+        path,
+        selection,
+      })),
     ),
   )(
     "$path with unavailable repo ($selection) never falls back for native discovery",
@@ -172,7 +191,12 @@ describe("runner legacy paused-task resume prompt", () => {
       const directory = mkdtempSync(join(tmpdir(), "runner-native-missing-repo-"));
       try {
         // A failed clone may leave a directory behind, but no usable checkout.
-        if (selection === "partial") mkdirSync(join(directory, "clone"));
+        if (selection === "partial" || selection === "parent") {
+          mkdirSync(join(directory, "clone"));
+          if (selection === "parent") {
+            expectChildOk(await runChild(["git", "init", directory]), "parent checkout fixture");
+          }
+        }
         expectChildOk(
           await runChild(
             [
@@ -203,7 +227,7 @@ describe("runner legacy paused-task resume prompt", () => {
           `Runner unavailable repository (${path}/${selection})`,
         );
         const result = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"));
-        if (selection === "native" || selection === "partial") {
+        if (selection === "native" || selection === "partial" || selection === "parent") {
           expect(result.sessionsCreated).toBe(0);
           expect(result.lifecycle).toEqual(["registered", "failed", "removed"]);
           expect(result.failure.status).toBe("failed");

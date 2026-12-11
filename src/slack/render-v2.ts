@@ -1765,9 +1765,13 @@ function withUiSpecFallbackText(
 async function outcomeCaptionBlocks(task: AgentTask, content: string): Promise<unknown[]> {
   const moreUrl = getTaskUrl(task.id);
   const citations = await getTaskCitations(task.id);
-  const sources = taskCitationSourceGroups(content, citations).map((group) =>
-    buildCaptionBlock(group.items, { heading: group.heading, moreUrl }),
-  );
+  // The verified check rides with the footer: footer off, no check on Slack.
+  const sources = taskCitationSourceGroups(
+    content,
+    citations,
+    "slack",
+    isSlackReplyFooterEnabled(),
+  ).map((group) => buildCaptionBlock(group.items, { heading: group.heading, moreUrl }));
   const seen = [...outputLinks(content), ...taskCitationUrls(citations)];
   const attachments = await getSlackOutputAttachments(task.id);
   const primary = attachments.find((item) => item.isPrimary) ?? attachments[0];
