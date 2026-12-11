@@ -87,7 +87,7 @@ describe("scrubSecrets — env-based replacement", () => {
       version: SCRUBBER_RULES_VERSION,
       keyVars: [...openAICompatibleKeyVars()].sort(),
     }).toEqual({
-      version: 16,
+      version: 17,
       keyVars: [
         "AI_GATEWAY_API_KEY",
         "HELMCODE_API_KEY",
@@ -362,8 +362,9 @@ describe("registerVolatileSecret", () => {
     expect(out).not.toContain("1");
     expect(out).toBe("id=[REDACTED:runtime:long].");
     // Values that only touch keep one marker each.
-    expect(scrubSecrets(`${short} ${short}`)).toBe(
-      "[REDACTED:runtime:short] [REDACTED:runtime:short]",
+    registerVolatileSecret("W3yH6jB1cF5dX0aZ", "runtime:next");
+    expect(scrubSecrets(`${short}W3yH6jB1cF5dX0aZ`)).toBe(
+      "[REDACTED:runtime:short][REDACTED:runtime:next]",
     );
   });
 

@@ -442,6 +442,43 @@ describe("boot retro-sweep upgrade from v8", () => {
   });
 });
 
+describe("boot retro-sweep upgrade from v16", () => {
+  beforeAll(() => initDb(":memory:"));
+  afterAll(() => closeDb());
+
+  test("the default version re-scrubs overlapping known values after a completed v16 sweep", async () => {
+    const db = getDbClient();
+    const id = crypto.randomUUID();
+    const head = randomToken(24);
+    const tail = `${head.slice(-8)}${randomToken(16)}`;
+    const original = `overlap: ${head}${tail.slice(8)} end`;
+    await db.run(
+      `INSERT INTO seed_state (kind, key, seededHash, seededAt)
+       VALUES ('maintenance', 'boot-scrub-v16', 'done', datetime('now'))`,
+    );
+    await db.run(
+      `INSERT INTO session_logs (id, sessionId, iteration, content, lineNumber, createdAt)
+       VALUES (?, 'upgrade-v16', 1, ?, 1, datetime('now'))`,
+      [id, original],
+    );
+
+    registerVolatileSecret(head, "SYNTHETIC_OVERLAP_HEAD");
+    registerVolatileSecret(tail, "SYNTHETIC_OVERLAP_TAIL");
+    try {
+      expect(await runBootScrubSweep({ version: 16, reembed: false })).toBeNull();
+      const stats = await runBootScrubSweep({ reembed: false });
+      expect(stats?.find((s) => s.table === "session_logs")?.changed).toBe(1);
+      expect(
+        (await db.get<{ content: string }>("SELECT content FROM session_logs WHERE id = ?", [id]))
+          ?.content,
+      ).toBe("overlap: [REDACTED:SYNTHETIC_OVERLAP_HEAD] end");
+    } finally {
+      unregisterVolatileSecret("SYNTHETIC_OVERLAP_HEAD");
+      unregisterVolatileSecret("SYNTHETIC_OVERLAP_TAIL");
+    }
+  });
+});
+
 describe("boot retro-sweep equivalence", () => {
   beforeAll(() => initDb(":memory:"));
   afterAll(() => closeDb());
