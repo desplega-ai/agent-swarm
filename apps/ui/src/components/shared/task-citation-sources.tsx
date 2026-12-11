@@ -1,5 +1,5 @@
 import { CircleCheck } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTapToggle } from "@/lib/json-render/tip";
@@ -181,6 +181,7 @@ function VerifiedCheck({
 }) {
   const [open, setOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  const closedByPointerRef = useRef(false);
   const tap = useTapToggle(open, setOpen, () => true);
   const first = checks[0];
   if (!first) return null;
@@ -191,33 +192,50 @@ function VerifiedCheck({
   const icon = <CircleCheck className={inline ? "size-3" : "size-3.5"} aria-hidden />;
   const details = <ChecksDetails checks={checks} />;
   // The tooltip is portaled and closes on blur, so Tab never reaches its source links.
-  // One claim with one linked source: the check is itself that link, and Enter follows it.
-  // Multiple claims or several linked sources: the check is a button whose Enter (or click)
-  // opens the list in a popover that takes focus, so Tab reaches every source. A tap only
-  // toggles the tooltip (useTapToggle).
+  // One claim with one linked source: the check is itself that link, Enter follows it, and a
+  // touch tap toggles the tooltip (useTapToggle) instead of navigating away immediately.
+  // Multiple claims or several linked sources: the check is a button whose Enter, click, or
+  // touch tap opens the scrollable list in a popover that takes focus and fits the viewport.
   if (multi || linked.length > 1) {
     return (
       <Popover
         open={listOpen}
         onOpenChange={(next) => {
           setListOpen(next);
-          if (next) setOpen(false);
+          if (next) {
+            setOpen(false);
+            closedByPointerRef.current = false;
+          }
         }}
       >
         <Tooltip open={open && !listOpen} onOpenChange={setOpen}>
-          <TooltipTrigger asChild {...tap}>
+          <TooltipTrigger asChild>
             <PopoverTrigger asChild>
               <button type="button" aria-label={label} className={className}>
                 {icon}
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
-          <TooltipContent className="max-w-xs text-left">{details}</TooltipContent>
+          <TooltipContent collisionPadding={8} className="max-w-xs text-left">
+            <div className="max-h-[min(20rem,var(--radix-tooltip-content-available-height))] overflow-y-auto">
+              {details}
+            </div>
+          </TooltipContent>
         </Tooltip>
         <PopoverContent
           align="start"
+          collisionPadding={8}
           aria-label={label}
-          className="max-h-80 w-auto max-w-xs overflow-y-auto p-3 text-xs"
+          className="max-h-[min(20rem,var(--radix-popover-content-available-height))] w-auto max-w-[min(20rem,var(--radix-popover-content-available-width))] overflow-y-auto overscroll-contain p-3 text-xs"
+          onPointerDownOutside={() => {
+            closedByPointerRef.current = true;
+          }}
+          onCloseAutoFocus={(event) => {
+            if (closedByPointerRef.current) {
+              event.preventDefault();
+              closedByPointerRef.current = false;
+            }
+          }}
         >
           {details}
         </PopoverContent>

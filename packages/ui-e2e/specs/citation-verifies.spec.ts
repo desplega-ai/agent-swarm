@@ -338,4 +338,104 @@ test.describe("phone", () => {
     expect((await popup).url()).toBe(EVIDENCE);
     await clean.assertClean();
   });
+
+  test("tapping a 20-claim grouped footer check opens a scrollable popover whose first and last sources activate on touch", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const claims = Array.from({ length: 20 }, (_, i) => {
+      const n = i + 1;
+      const url = `https://evidence.example.com/checks/claim-${n}`;
+      return {
+        index: n,
+        kind: "url" as const,
+        ref: url,
+        label: `Source ${n}`,
+        resolvedUrl: url,
+        verified: "unchecked" as const,
+        verifies: `distinct claim ${n} holds`,
+      };
+    });
+    const output = claims.map((c) => `Check ${c.index} passed [citation:${c.index}].`).join(" ");
+    const id = await finishedSession(api, swarm, seed!.user.id, output);
+    await injectVerification(page, id, claims);
+    await page.goto(`/sessions/${id}`);
+
+    const reply = page.locator('[data-slot="swarm-reply"]');
+    await expect(reply).toContainText("Check 20 passed");
+
+    // Inline checks stay one per claim and tapping one still opens only its own single-claim tooltip.
+    const text = reply.locator("[data-outcome-text]");
+    await expect(text.locator("a, button")).toHaveCount(20);
+    const firstInline = text.getByLabel("Verified: distinct claim 1 holds");
+    await expect(firstInline).toHaveCount(1);
+    await firstInline.tap();
+    const inlineTip = page.getByRole("tooltip").filter({ hasText: "distinct claim 1 holds" });
+    await expect(inlineTip).toBeVisible();
+    await expect(inlineTip).not.toContainText("distinct claim 2 holds");
+    await reply.getByText("Check 2 passed").tap();
+    await expect(inlineTip).toBeHidden();
+
+    // Footer collapses all 20 claims into one button.
+    const footerChecks = reply.locator('[data-slot="verified-checks"]');
+    const check = footerChecks.getByRole("button", { name: "Verified: 20 claims" });
+    await expect(footerChecks.locator("a, button")).toHaveCount(1);
+    await expect(check).toBeVisible();
+
+    // Tapping opens the scrollable popover inside the viewport (not the unscrollable tooltip).
+    await check.tap();
+    const list = page.getByRole("dialog", { name: "Verified: 20 claims" });
+    await expect(list).toBeVisible();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+    const viewport = page.viewportSize()!;
+    const listBox = (await list.boundingBox())!;
+    expect(listBox.y).toBeGreaterThanOrEqual(0);
+    expect(listBox.y + listBox.height).toBeLessThanOrEqual(viewport.height);
+    const scrollable = await list.evaluate((el) => el.scrollHeight > el.clientHeight);
+    expect(scrollable).toBe(true);
+
+    // Reach and activate the first source at the top end.
+    const firstLink = list.getByRole("link", { name: "Source 1 ↗" });
+    const firstBox = (await firstLink.boundingBox())!;
+    expect(firstBox.y).toBeGreaterThanOrEqual(Math.max(0, listBox.y));
+    expect(firstBox.y + firstBox.height).toBeLessThanOrEqual(
+      Math.min(viewport.height, listBox.y + listBox.height),
+    );
+    const firstPopup = page.waitForEvent("popup");
+    await firstLink.tap();
+    expect((await firstPopup).url()).toBe(claims[0]!.resolvedUrl);
+    await page.bringToFront();
+
+    // Scroll to the bottom end and reach/activate the 20th source.
+    if (!(await list.isVisible())) await check.tap();
+    await expect(list).toBeVisible();
+    const scrolled = await list.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    expect(scrolled).toBeGreaterThan(0);
+
+    const lastLink = list.getByRole("link", { name: "Source 20 ↗" });
+    const currentListBox = (await list.boundingBox())!;
+    const lastBox = (await lastLink.boundingBox())!;
+    expect(lastBox.y).toBeGreaterThanOrEqual(Math.max(0, currentListBox.y));
+    expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(
+      Math.min(viewport.height, currentListBox.y + currentListBox.height),
+    );
+    const lastPopup = page.waitForEvent("popup");
+    await lastLink.tap();
+    expect((await lastPopup).url()).toBe(claims[19]!.resolvedUrl);
+    await page.bringToFront();
+
+    // Tapping outside closes the popover and does not leave a stray tooltip open.
+    const outsideY = currentListBox.y > 20 ? 10 : viewport.height - 10;
+    await page.touchscreen.tap(10, outsideY);
+    await expect(list).toBeHidden();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await clean.assertClean();
+  });
 });
