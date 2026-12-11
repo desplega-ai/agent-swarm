@@ -14,7 +14,12 @@
  *     ApiHeadersError, not a silent drop.
  *   - The extra headers go only to the configured API origin (scheme + host + port).
  *   - A request that carries them uses `redirect: "manual"`, so they never
- *     follow a 3xx response to another host.
+ *     follow a 3xx response to another host. `swarmApiFetch` turns that 3xx
+ *     into an ApiProxyRedirectError: the API never redirects, so a 3xx means
+ *     the identity proxy refused the request. A caller must not read it as
+ *     "not found" and then write.
+ *   - An error body from such a request comes back with every configured value
+ *     replaced by "[hidden]", because a proxy can quote the header it refused.
  */
 
 type EnvLike = Record<string, string | undefined>;
@@ -39,13 +44,27 @@ const EXPECTED_SHAPE = `${API_HEADERS_ENV} must be a JSON object of header name 
 
 // RFC 9110 token characters.
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
-// A header value must not break the header line.
-const BAD_VALUE_CHARS = /[\r\n\0]/;
+// RFC 9110 field-value characters: HTAB, SP, VCHAR and obs-text (0x80-0xFF).
+// Anything else (a control character, or a character above U+00FF) makes
+// header construction fail later, after the browser login of some commands.
+const FIELD_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
+const HIDDEN = "[hidden]";
 
 export class ApiHeadersError extends Error {
   constructor(reason: string) {
     super(`${EXPECTED_SHAPE}: ${reason}`);
     this.name = "ApiHeadersError";
+  }
+}
+
+/** A 3xx answer to a request that carried the extra headers. Holds no header value. */
+export class ApiProxyRedirectError extends Error {
+  constructor(status: number) {
+    super(
+      `The swarm API request got a redirect (HTTP ${status}), so the identity proxy did not accept it. ` +
+        `Check that the credential in ${API_HEADERS_ENV} is present and not expired.`,
+    );
+    this.name = "ApiProxyRedirectError";
   }
 }
 
@@ -87,8 +106,10 @@ export function readApiHeaders(env: EnvLike = process.env): Array<[string, strin
     if (typeof value !== "string") {
       throw new ApiHeadersError(`${entry} has ${kindOf(value)} value, not a string`);
     }
-    if (BAD_VALUE_CHARS.test(value)) {
-      throw new ApiHeadersError(`${entry} has a value with a line break or NUL character`);
+    if (!FIELD_VALUE.test(value)) {
+      throw new ApiHeadersError(
+        `${entry} has a value with a character an HTTP header does not allow`,
+      );
     }
     const lower = name.toLowerCase();
     if (protectedNames.has(lower)) {
@@ -141,12 +162,42 @@ export function withApiHeaders(
   return { ...init, headers, redirect: "manual" };
 }
 
-/** `fetch` for a swarm API request, with the optional extra headers. */
+/**
+ * Replace every configured header value in `text` with "[hidden]": the raw value,
+ * its JSON-string form and its URL-encoded form.
+ */
+export function hideApiHeaderValues(text: string, env: EnvLike = process.env): string {
+  const forms = readApiHeaders(env)
+    .flatMap(([, value]) => [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)])
+    .filter((form) => form.length > 0)
+    // Longest first, so a form that contains another is replaced whole.
+    .sort((a, b) => b.length - a.length);
+  return forms.reduce((out, form) => out.split(form).join(HIDDEN), text);
+}
+
+/**
+ * `fetch` for a swarm API request, with the optional extra headers. When the
+ * request carries them, a 3xx answer throws ApiProxyRedirectError, and an error
+ * body comes back with the configured values hidden.
+ */
 export async function swarmApiFetch(
   apiUrl: string,
   url: string | URL,
   init: RequestInit = {},
   env: EnvLike = process.env,
+  fetchImpl: (url: string | URL, init: RequestInit) => Promise<Response> = fetch,
 ): Promise<Response> {
-  return await fetch(url, withApiHeaders(apiUrl, url, init, env));
+  const sent = withApiHeaders(apiUrl, url, init, env);
+  const res = await fetchImpl(url, sent);
+  if (sent === init) return res;
+  if (res.status >= 300 && res.status < 400) {
+    await res.body?.cancel().catch(() => {});
+    throw new ApiProxyRedirectError(res.status);
+  }
+  if (res.ok) return res;
+  const text = hideApiHeaderValues(await res.text().catch(() => ""), env);
+  const headers = new Headers(res.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  return new Response(text, { status: res.status, statusText: res.statusText, headers });
 }

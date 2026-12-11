@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import {
   API_HEADERS_ENV,
   ApiHeadersError,
+  ApiProxyRedirectError,
   readApiHeaders,
   swarmApiFetch,
   withApiHeaders,
@@ -101,8 +102,30 @@ describe("readApiHeaders", () => {
   test("rejects a value with a line break", () => {
     const raw = JSON.stringify({ "x-idp-token": `${SECRET}\r\nx-evil: 1` });
     const message = errorOf(() => readApiHeaders({ [API_HEADERS_ENV]: raw }));
-    expect(message).toContain("entry 1 has a value with a line break or NUL character");
+    expect(message).toContain("entry 1 has a value with a character an HTTP header does not allow");
     expectSafeMessage(message, raw, "x-evil");
+  });
+
+  test.each([
+    ["U+0100", "\u0100"],
+    ["a control character", "\u0001"],
+    ["DEL", "\u007f"],
+    ["NUL", "\u0000"],
+  ])("rejects a value with %s before any request", (_label, char) => {
+    const value = `${SECRET}${char}tail`;
+    // Header construction would fail later, after the browser login.
+    if (char === "\u0100") expect(() => new Headers({ "x-idp-token": value })).toThrow();
+    const raw = JSON.stringify({ "x-ok": "a", "x-idp-token": value });
+    const message = errorOf(() => readApiHeaders({ [API_HEADERS_ENV]: raw }));
+    expect(message).toContain("entry 2 has a value with a character an HTTP header does not allow");
+    expectSafeMessage(message, raw, value, "tail");
+  });
+
+  test("accepts a tab and Latin-1 text, which a header can carry", () => {
+    const value = `${SECRET}\t\u00e9`;
+    const raw = JSON.stringify({ "x-idp-token": value });
+    expect(readApiHeaders({ [API_HEADERS_ENV]: raw })).toEqual([["x-idp-token", value]]);
+    expect(() => new Headers({ "x-idp-token": value })).not.toThrow();
   });
 
   test.each([
@@ -232,6 +255,11 @@ describe("swarmApiFetch against a local server", () => {
             headers: { Location: `http://127.0.0.1:${other.port}/landing` },
           });
         }
+        if (path === "/reflect") {
+          return new Response(`proxy rejected x-idp-token=${req.headers.get("x-idp-token")}`, {
+            status: 403,
+          });
+        }
         return Response.json({ ok: true });
       },
     });
@@ -277,16 +305,39 @@ describe("swarmApiFetch against a local server", () => {
     expect(seen).toEqual([{ path: "other/x", token: null, auth: null }]);
   });
 
-  test("a redirect is not followed, so the headers never reach another host", async () => {
+  test("a redirect is not followed and fails as a proxy rejection", async () => {
     const apiUrl = `http://127.0.0.1:${api.port}`;
-    const res = await swarmApiFetch(
+    const error = await swarmApiFetch(
       apiUrl,
       `${apiUrl}/redirect`,
       { headers: { Authorization: "Bearer k" } },
       { [API_HEADERS_ENV]: VALID },
-    );
-    expect(res.status).toBe(302);
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ApiProxyRedirectError);
+    expect((error as Error).message).toContain("HTTP 302");
+    expect((error as Error).message).not.toContain(SECRET);
+    // The headers never reach the other host.
     expect(seen).toEqual([{ path: "/redirect", token: SECRET, auth: "Bearer k" }]);
+  });
+
+  test("an error body that quotes a configured value comes back without it", async () => {
+    const apiUrl = `http://127.0.0.1:${api.port}`;
+    const res = await swarmApiFetch(apiUrl, `${apiUrl}/reflect`, {}, { [API_HEADERS_ENV]: VALID });
+    expect(res.status).toBe(403);
+    const text = await res.text();
+    expect(text).toContain("proxy rejected x-idp-token=[hidden]");
+    expect(text).not.toContain(SECRET);
+  });
+
+  test("a success body is not changed", async () => {
+    const apiUrl = `http://127.0.0.1:${api.port}`;
+    const res = await swarmApiFetch(
+      apiUrl,
+      `${apiUrl}/api/config`,
+      {},
+      { [API_HEADERS_ENV]: VALID },
+    );
+    expect(await res.json()).toEqual({ ok: true });
   });
 
   test("an invalid variable fails before any request is sent", async () => {
