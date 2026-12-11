@@ -951,16 +951,24 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     const ok = op === ">" ? v > t : op === "<=" ? v <= t : op === "<" ? v < t : op === "==" ? v === t : op === "!=" ? v !== t : v >= t;
     return { verdict: ok ? "met" : "not_met", reason: `value=${v} (need ${op} ${t})`, score: v };
   }
-  async function checkScript(g: any, s: any): Promise<Verdict> {
-    if (!s.scriptName) return { verdict: "error", reason: "checkSpec.scriptName missing" };
+  // Why this run may not use the goal's check script, or null when it may. Execution and version
+  // recording share it: a refused check records no version and leaves the pin alone.
+  async function checkRefusal(g: any, s: any): Promise<string | null> {
+    if (!s.scriptName) return "checkSpec.scriptName missing";
     const name = String(s.scriptName);
-    if (!checkAllowed(name)) return { verdict: "error", reason: `check script ${name} is not allowed: name it goal-check-*, or list it in the goal-driver checkScripts input` };
-    const scope = s.scope === "agent" ? "agent" : "global";
-    if (scope === "agent") {
+    if (!checkAllowed(name)) return `check script ${name} is not allowed: name it goal-check-*, or list it in the goal-driver checkScripts input`;
+    if (s.scope === "agent") {
       const owner = checkOwner(g, s);
       const self = await me();
-      if (owner && owner !== self) return { verdict: "error", reason: `agent check ${name} belongs to agent ${String(owner).slice(0, 8)}, but goal-tick runs as ${self.slice(0, 8)}: make the check global or re-pin it with op rebase-oracle` };
+      if (owner && owner !== self) return `agent check ${name} belongs to agent ${String(owner).slice(0, 8)}, but goal-tick runs as ${self.slice(0, 8)}: make the check global or re-pin it with op rebase-oracle`;
     }
+    return null;
+  }
+  async function checkScript(g: any, s: any): Promise<Verdict> {
+    const refusal = await checkRefusal(g, s);
+    if (refusal) return { verdict: "error", reason: refusal };
+    const name = String(s.scriptName);
+    const scope = s.scope === "agent" ? "agent" : "global";
     const r: any = un(await sw.script_run({ name, scope, args: { ...(s.args ?? {}), goal: { id: g.id, title: g.title, objective: g.objective, lastOutput: (g.lastOutput ?? "").slice(0, 4000) } } }));
     const res = r?.result;
     // `||`, not `??`: a runtime timeout returns stderr "" and the alert read "failed: " with no cause.
@@ -1041,6 +1049,8 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
   async function checkVer(g: any): Promise<{ label: string; version: number; hash: string; scriptId: string } | null> {
     const s = spec(g);
     if (g.checkKind !== "script" || !s.scriptName) return null;
+    // A refused check judged nothing: no version, no pin rewrite, no check-changed event.
+    if (await checkRefusal(g, s)) return null;
     const scope = s.scope === "agent" ? "agent" : "global";
     const dialect = await dbDialect(ctx);
     const r = (scope === "global"

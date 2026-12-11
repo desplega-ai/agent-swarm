@@ -337,6 +337,42 @@ describe("goal-tick only runs checks the operator allowed", () => {
     expect(f.tables.goal[0]!.lastReason).toContain("belongs to agent 22222222");
   });
 
+  test("a refused foreign check keeps its pin and version and logs no version change", async () => {
+    // Both agents own a goal-check-latency; the goal is pinned to the worker's copy.
+    const scripts: Script[] = [
+      { id: "lead-lat", name: "goal-check-latency", scope: "agent", scopeId: LEAD },
+      { id: "worker-lat", name: "goal-check-latency", scope: "agent", scopeId: WORKER },
+    ];
+    const pin = {
+      scriptName: "goal-check-latency",
+      scope: "agent",
+      scopeId: WORKER,
+      contentHash: "worker-hash-0000000000000000000000000000",
+    };
+    const f = await tick(
+      {
+        checkKind: "script",
+        checkSpec: { scriptName: "goal-check-latency", scope: "agent", scopeId: WORKER },
+        checkPin: pin,
+        checkVersion: "goal-check-latency v7 worker-hash-",
+      },
+      {},
+      scripts,
+    );
+    expect(f.scriptRuns.map((r) => r.name)).not.toContain("goal-check-latency");
+    expect(f.tables.goal[0]).toMatchObject({
+      lastVerdict: "error",
+      lastReason: expect.stringContaining("belongs to agent 22222222"),
+      checkPin: pin,
+      checkVersion: "goal-check-latency v7 worker-hash-",
+    });
+    const events = f.tables.goal_event!;
+    expect(events.map((e) => e.kind)).not.toContain("check-changed");
+    const check = events.find((e) => e.kind === "check");
+    expect(check).toBeDefined();
+    expect(check).not.toHaveProperty("checkVersion");
+  });
+
   test("the checkScripts input allows a listed name", async () => {
     const f = await tick(
       { checkKind: "script", checkSpec: { scriptName: "mission-check" } },
