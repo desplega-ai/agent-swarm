@@ -78,9 +78,10 @@ function Source({ citation }: { citation: TaskCitation }) {
 }
 
 /**
- * A green check per verified claim, for the reply's action row (beside Copy).
- * Citations proving the same claim share one check. Only renderable citations
- * count, so a dropped one adds no check. Null when there is no verification.
+ * A green check for verified claims, for the reply's action row (beside Copy).
+ * Citations proving the same claim merge; when a task has 2+ claims they share
+ * one check whose tooltip and popover list every claim. Only renderable
+ * citations count, so a dropped one adds no check. Null when unverified.
  */
 export function TaskVerifiedChecks({
   citations,
@@ -96,9 +97,7 @@ export function TaskVerifiedChecks({
       data-slot="verified-checks"
       className={cn("-my-1 inline-flex shrink-0 items-center", className)}
     >
-      {checks.map((check) => (
-        <VerifiedCheck key={check.index} check={check} />
-      ))}
+      <VerifiedCheck checks={checks} />
     </span>
   );
 }
@@ -160,7 +159,7 @@ export function verifiedCheckComponents(citations: readonly TaskCitation[]) {
       const verification = taskVerifications(citations).find((entry) =>
         entry.citations.some((citation) => citation.index === index),
       );
-      return verification ? <VerifiedCheck check={checkData(verification)} inline /> : null;
+      return verification ? <VerifiedCheck checks={[checkData(verification)]} inline /> : null;
     },
   };
 }
@@ -173,19 +172,30 @@ const CHECK_CLASS =
 const INLINE_CHECK_CLASS =
   "ml-0.5 inline-flex size-4 items-center justify-center rounded-sm align-[-0.15em] text-status-success-solid no-underline outline-none transition-colors hover:bg-accent dark:hover:bg-accent/50 focus-visible:ring-1 focus-visible:ring-ring hit-area [--hit-size:44px]";
 
-function VerifiedCheck({ check, inline = false }: { check: VerifiedCheckData; inline?: boolean }) {
+function VerifiedCheck({
+  checks,
+  inline = false,
+}: {
+  checks: readonly VerifiedCheckData[];
+  inline?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   const tap = useTapToggle(open, setOpen, () => true);
-  const label = `Verified: ${check.claim}`;
-  const linked = check.sources.filter((source) => source.href);
+  const first = checks[0];
+  if (!first) return null;
+  const multi = checks.length > 1;
+  const label = multi ? `Verified: ${checks.length} claims` : `Verified: ${first.claim}`;
+  const linked = first.sources.filter((source) => source.href);
   const className = inline ? INLINE_CHECK_CLASS : CHECK_CLASS;
   const icon = <CircleCheck className={inline ? "size-3" : "size-3.5"} aria-hidden />;
+  const details = <ChecksDetails checks={checks} />;
   // The tooltip is portaled and closes on blur, so Tab never reaches its source links.
-  // One linked source: the check is itself that link, and Enter follows it. Several: the
-  // check is a button whose Enter (or click) opens the same list in a popover that takes
-  // focus, so Tab reaches every source. A tap only toggles the tooltip (useTapToggle).
-  if (linked.length > 1) {
+  // One claim with one linked source: the check is itself that link, and Enter follows it.
+  // Multiple claims or several linked sources: the check is a button whose Enter (or click)
+  // opens the list in a popover that takes focus, so Tab reaches every source. A tap only
+  // toggles the tooltip (useTapToggle).
+  if (multi || linked.length > 1) {
     return (
       <Popover
         open={listOpen}
@@ -202,12 +212,14 @@ function VerifiedCheck({ check, inline = false }: { check: VerifiedCheckData; in
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
-          <TooltipContent className="max-w-xs text-left">
-            <CheckDetails check={check} />
-          </TooltipContent>
+          <TooltipContent className="max-w-xs text-left">{details}</TooltipContent>
         </Tooltip>
-        <PopoverContent aria-label={label} className="w-auto max-w-xs p-3 text-xs">
-          <CheckDetails check={check} />
+        <PopoverContent
+          align="start"
+          aria-label={label}
+          className="max-h-80 w-auto max-w-xs overflow-y-auto p-3 text-xs"
+        >
+          {details}
         </PopoverContent>
       </Popover>
     );
@@ -232,18 +244,37 @@ function VerifiedCheck({ check, inline = false }: { check: VerifiedCheckData; in
           </button>
         )}
       </TooltipTrigger>
-      <TooltipContent className="max-w-xs text-left">
-        <CheckDetails check={check} />
-      </TooltipContent>
+      <TooltipContent className="max-w-xs text-left">{details}</TooltipContent>
     </Tooltip>
   );
 }
 
+/** One claim, or a separated list of claims, shared by the tooltip and popover. */
+function ChecksDetails({ checks }: { checks: readonly VerifiedCheckData[] }) {
+  if (checks.length === 1) return <CheckDetails check={checks[0]} />;
+  return (
+    <div className="space-y-2">
+      <p className="font-medium">Verified ({checks.length})</p>
+      {checks.map((check, i) => (
+        <div key={check.claim} className={i > 0 ? "border-t border-current/15 pt-2" : undefined}>
+          <CheckDetails check={check} showHeading={false} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** The claim and its sources, shared by the check's tooltip and its sources popover. */
-function CheckDetails({ check }: { check: VerifiedCheckData }) {
+function CheckDetails({
+  check,
+  showHeading = true,
+}: {
+  check: VerifiedCheckData;
+  showHeading?: boolean;
+}) {
   return (
     <>
-      <p className="font-medium">Verified</p>
+      {showHeading && <p className="font-medium">Verified</p>}
       <p className="break-words">{check.claim}</p>
       {check.sources.map((source) =>
         source.href ? (

@@ -1,18 +1,37 @@
-import { describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { act, useLayoutEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TaskCitation } from "../../../../../src/utils/task-citations";
 
+if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register();
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
 // The root-level test run cannot resolve ui's `@/` alias (same pattern as client.test.tsx).
+mock.module("@radix-ui/react-use-layout-effect", () => ({ useLayoutEffect }));
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/components/ui/tooltip", () => require("../ui/tooltip"));
 mock.module("@/components/ui/popover", () => require("../ui/popover"));
 mock.module("@/lib/json-render/tip", () => require("../../lib/json-render/tip"));
 
+const { createRoot } = await import("react-dom/client");
 const { rehypeVerifiedChecks, TaskCitationSources, TaskVerifiedChecks, verifiedCheckComponents } =
   await import("./task-citation-sources");
 const { TooltipProvider } = await import("../ui/tooltip");
 const { defaultRehypePlugins, Streamdown } = await import("streamdown");
 const { renderTaskCitations } = await import("../../../../../src/utils/task-citations");
+
+let unmountDom: (() => Promise<void>) | null = null;
+afterEach(async () => {
+  if (unmountDom) {
+    await unmountDom();
+    unmountDom = null;
+  }
+  document.body.innerHTML = "";
+});
+afterAll(async () => {
+  await GlobalRegistrator.unregister();
+});
 
 const base: TaskCitation = {
   index: 1,
@@ -99,6 +118,18 @@ const proofs: TaskCitation[] = [
   },
 ];
 
+const multiClaimProofs: TaskCitation[] = [
+  ...proofs,
+  {
+    ...base,
+    index: 3,
+    label: "Test log",
+    ref: "https://ci.example.com/tests",
+    resolvedUrl: "https://ci.example.com/tests",
+    verifies: "tests pass",
+  },
+];
+
 describe("inline verified check", () => {
   test("the marker draws as one check through Streamdown's own plugins", () => {
     const html = renderToStaticMarkup(
@@ -123,16 +154,86 @@ describe("inline verified check", () => {
     expect(html).not.toContain("[1]");
     expect(html).not.toContain("#verified");
   });
+
+  test("with multiple claims, each inline check shows only the claim it names", () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <Streamdown
+          components={verifiedCheckComponents(multiClaimProofs)}
+          rehypePlugins={[...Object.values(defaultRehypePlugins), rehypeVerifiedChecks]}
+        >
+          {renderTaskCitations(
+            "Deployed [citation:1][citation:2] and verified [citation:3].",
+            multiClaimProofs,
+            "markdown",
+            false,
+            true,
+          )}
+        </Streamdown>
+      </TooltipProvider>,
+    );
+    expect(html.match(/aria-label="Verified: release page loads 200"/g)).toHaveLength(1);
+    expect(html.match(/aria-label="Verified: tests pass"/g)).toHaveLength(1);
+    expect(html.match(/aria-label="Verified: /g)).toHaveLength(2);
+    expect(html).not.toContain("Verified: 2 claims");
+    expect(html).toMatch(
+      /<a [^>]*href="https:\/\/ci\.example\.com\/tests"[^>]*aria-label="Verified: tests pass"/,
+    );
+  });
 });
 
 describe("TaskVerifiedChecks", () => {
-  test("citations proving the same claim share one check", () => {
-    const html = renderChecks("Deployed.", [
-      ...proofs,
-      { ...base, index: 3, verifies: "tests pass" },
+  test("multiple claims collapse into one popover button counting distinct claims", () => {
+    const html = renderChecks("Deployed.", multiClaimProofs);
+    expect(html.match(/aria-label="Verified: /g)).toHaveLength(1);
+    expect(html).toMatch(/<button [^>]*aria-label="Verified: 2 claims"[^>]*aria-haspopup="dialog"/);
+    expect(html).not.toMatch(/<a [^>]*aria-label="Verified/);
+  });
+
+  test("multiple claims without links still collapse into one popover button", () => {
+    const html = renderChecks("Ran it.", [
+      { ...base, kind: "memory", ref: "m1", resolvedUrl: null, verifies: "ran locally" },
+      { ...base, index: 2, kind: "memory", ref: "m2", resolvedUrl: null, verifies: "logs clean" },
     ]);
-    expect(html.match(/aria-label="Verified: release page loads 200"/g)).toHaveLength(1);
-    expect(html.match(/aria-label="Verified: /g)).toHaveLength(2);
+    expect(html.match(/aria-label="Verified: /g)).toHaveLength(1);
+    expect(html).toMatch(/<button [^>]*aria-label="Verified: 2 claims"[^>]*aria-haspopup="dialog"/);
+  });
+
+  test("opening the 2+ claims popover renders every claim and its source links", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    unmountDom = async () => {
+      await act(async () => root.unmount());
+      host.remove();
+    };
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <TaskVerifiedChecks citations={multiClaimProofs} />
+        </TooltipProvider>,
+      );
+    });
+    const trigger = host.querySelector<HTMLButtonElement>(
+      'button[aria-label="Verified: 2 claims"]',
+    );
+    expect(trigger).not.toBeNull();
+    await act(async () => {
+      trigger?.click();
+    });
+    const dialog = document.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="Verified: 2 claims"]',
+    );
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Verified (2)");
+    expect(dialog?.textContent).toContain("release page loads 200");
+    expect(dialog?.textContent).toContain("tests pass");
+    const hrefs = [...(dialog?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"));
+    expect(hrefs).toEqual([
+      "https://example.com/release",
+      "https://ci.example.com/1",
+      "https://ci.example.com/tests",
+    ]);
   });
 
   test("with evidence the check is a link, so Enter on it follows the evidence", () => {
