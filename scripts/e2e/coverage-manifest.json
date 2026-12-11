@@ -433,6 +433,10 @@
       "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",
       "scenarios": ["core-prompt-cache-ttl"]
     },
+    "work-on-task-prompt-split": {
+      "description": "The seeded work-on-task skill holds only what a manual call needs; the rules every task needs are in the worker and lead system prompts, and the resume rules are the task.resumption.guidance template",
+      "scenarios": ["knowledge-work-on-task-split"]
+    },
     "external-script-endpoint": {
       "description": "A saved script exposed as a bearer or open HTTP endpoint and invoked from outside.",
       "scenarios": ["platform-edge"]

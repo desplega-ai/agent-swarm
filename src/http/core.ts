@@ -14,6 +14,7 @@ import {
 import { AGENT_TOUCH_MIN_INTERVAL_MS } from "../be/api-drain";
 import {
   getAgentById,
+  getAgentHeader,
   getInboxSummary,
   getInjectableGlobalConfigs,
   getRecentlyCancelledTaskIdsForAgent,
@@ -610,7 +611,7 @@ export async function handleCore(
         query.get("resolveSecrets") === "true" ||
         query.get("includeSecrets") === "true")
     ) {
-      const agent = await getAgentById(auth.agentId);
+      const agent = await getAgentHeader(auth.agentId);
       if (
         !can({
           principal: { kind: "agent", agentId: auth.agentId, isLead: agent?.isLead ?? false },
@@ -732,7 +733,7 @@ export async function handleCore(
       return true;
     }
 
-    const agent = await getAgentById(myAgentId);
+    const agent = await getAgentHeader(myAgentId);
     if (!agent) {
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Agent not found" }));

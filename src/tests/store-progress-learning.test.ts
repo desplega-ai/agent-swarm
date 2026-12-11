@@ -223,7 +223,7 @@ describe("store-progress learning", () => {
         taskId: t.id,
         progress: "progress survives",
         status: "completed",
-        output: "done",
+        output: "Answer",
         learning: lesson("This write fails"),
       });
       expect(result.isError).toBeFalsy();
@@ -244,7 +244,7 @@ describe("store-progress learning", () => {
     const result = await call({
       taskId: t.id,
       status: "completed",
-      output: "done",
+      output: "Answer",
       learning: lesson("Ship on the completing call"),
     });
     expect(learningData(result)?.status).toBe("stored");

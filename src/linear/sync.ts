@@ -1,12 +1,19 @@
 import {
+  type ApprovalRequest,
   cancelTask,
+  createTrackerContextFollowUpTask,
+  deleteKv,
+  type ExistingTrackerContextWork,
   findExistingLinearTrackerContextWork,
   getAllAgents,
+  getApprovalRequestById,
   getKv,
+  getPendingApprovalsForTasks,
   getTaskById,
   incrKv,
   upsertKv,
 } from "../be/db";
+import { deleteKvMany, upsertKvMany } from "../be/db/kv";
 import { getOAuthTokens } from "../be/db-queries/oauth";
 import {
   createTrackerSync,
@@ -14,13 +21,25 @@ import {
   getTrackerSyncByExternalId,
   updateTrackerSync,
 } from "../be/db-queries/tracker";
+import { getStorage } from "../be/storage";
 import { isUnmappedIdentityDismissed } from "../be/unmapped-identities";
 import { findOrCreateUserByEmail, findUserByExternalId, linkIdentity } from "../be/users";
+import { answerApprovalFromChat } from "../http/approval-chat-answer";
 import { ensureToken } from "../oauth/ensure-token";
 import { resolveTemplate } from "../prompts/resolver";
 import { linearContextKey } from "../tasks/context-key";
-import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
-import { isTerminalTaskStatus } from "../types";
+import {
+  createTaskWithSiblingAwareness,
+  prepareTaskWithSiblingAwareness,
+} from "../tasks/sibling-awareness";
+import { type AgentTask, type CreateTaskOptions, isTerminalTaskStatus } from "../types";
+import { getAppUrl } from "../utils/constants";
+import {
+  type ApprovalQuestionLike,
+  type InlineApprovalQuestion,
+  inlineApprovalChoices,
+  inlineApprovalQuestion,
+} from "../workflows/approval-inline";
 import {
   buildSkipMessage,
   getLinearGateConfig,
@@ -28,6 +47,7 @@ import {
   shouldCreateTaskFromLinearEvent,
 } from "./gate";
 import { linearApiUrl } from "./host";
+import { fetchLinear } from "./rate-limit";
 // Side-effect import: registers all Linear event templates in the in-memory registry
 import "./templates";
 
@@ -58,14 +78,18 @@ const AGENT_SESSION_UPDATE_MUTATION = `
  * - `action`  — tool invocation, session becomes active
  * - `response` — final result, session auto-completes
  * - `error`   — error message, session transitions to error state
+ * - `elicitation` — asks the human a question, session becomes awaitingInput
  *
- * No `signal` parameter is needed — Linear derives session state from the activity type.
+ * Session state follows the activity type. The only `signal` we send is `select`, which
+ * turns an elicitation's options into buttons.
  */
 async function postAgentActivity(
   sessionId: string,
   content:
-    | { type: "thought" | "response" | "error"; body: string }
+    | { type: "thought" | "response" | "error" | "elicitation"; body: string }
     | { type: "action"; action: string; parameter?: string; result?: string },
+  signal?: { signal: "select"; signalMetadata: { options: { label: string; value: string }[] } },
+  isStale?: () => boolean,
 ): Promise<boolean> {
   await ensureToken("linear");
   const tokens = await getOAuthTokens("linear");
@@ -77,19 +101,25 @@ async function postAgentActivity(
   const input = {
     agentSessionId: sessionId,
     content,
+    ...signal,
   };
 
-  const res = await fetch(linearApiUrl("/graphql"), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${tokens.accessToken}`,
+  const res = await fetchLinear(
+    linearApiUrl("/graphql"),
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${tokens.accessToken}`,
+      },
+      body: JSON.stringify({
+        query: AGENT_ACTIVITY_MUTATION,
+        variables: { input },
+      }),
     },
-    body: JSON.stringify({
-      query: AGENT_ACTIVITY_MUTATION,
-      variables: { input },
-    }),
-  });
+    isStale,
+  );
+  if (res === null) return false;
 
   if (!res.ok) {
     console.error(
@@ -104,6 +134,10 @@ async function postAgentActivity(
   };
   if (result.errors) {
     console.error("[Linear Sync] GraphQL errors posting AgentSession activity:", result.errors);
+    return false;
+  }
+  if (result.data?.agentActivityCreate?.success !== true) {
+    console.error(`[Linear Sync] Linear did not confirm the activity on AgentSession ${sessionId}`);
     return false;
   }
 
@@ -125,7 +159,7 @@ async function updateAgentSession(
     return false;
   }
 
-  const res = await fetch(linearApiUrl("/graphql"), {
+  const res = await fetchLinear(linearApiUrl("/graphql"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -150,6 +184,10 @@ async function updateAgentSession(
   };
   if (result.errors) {
     console.error("[Linear Sync] GraphQL errors updating AgentSession:", result.errors);
+    return false;
+  }
+  if (result.data?.agentSessionUpdate?.success !== true) {
+    console.error(`[Linear Sync] Linear did not confirm the update of AgentSession ${sessionId}`);
     return false;
   }
 
@@ -209,6 +247,8 @@ export async function postAgentSessionAction(
   action: string,
   parameter?: string,
   result?: string,
+  /** Checked before each attempt: true drops the activity (the session already ended). */
+  isStale?: () => boolean,
 ): Promise<void> {
   const content: { type: "action"; action: string; parameter?: string; result?: string } = {
     type: "action",
@@ -216,7 +256,7 @@ export async function postAgentSessionAction(
   };
   if (parameter) content.parameter = parameter;
   if (result) content.result = result;
-  await postAgentActivity(sessionId, content);
+  await postAgentActivity(sessionId, content, undefined, isStale);
 }
 
 /**
@@ -230,6 +270,235 @@ export async function updateAgentSessionExternalUrls(
   if (ok) {
     console.log(`[Linear Sync] Set externalUrls on AgentSession ${sessionId}`);
   }
+}
+
+/**
+ * Append links (PRs, previews) to an AgentSession, keeping the ones already there. True only
+ * when Linear confirmed the update, so a caller can retry links that did not land.
+ */
+export async function addAgentSessionExternalUrls(
+  sessionId: string,
+  urls: { label: string; url: string }[],
+): Promise<boolean> {
+  return updateAgentSession(sessionId, { addedExternalUrls: urls });
+}
+
+export type AgentSessionPlanStep = {
+  content: string;
+  status: "pending" | "inProgress" | "completed" | "canceled";
+};
+
+/** Replace an AgentSession's plan checklist. Linear takes 1 to 100 steps and no partial edits. */
+export async function updateAgentSessionPlan(
+  sessionId: string,
+  plan: AgentSessionPlanStep[],
+): Promise<void> {
+  await updateAgentSession(sessionId, { plan });
+}
+
+/**
+ * Ask the human a question in the AgentSession (session state awaitingInput). With
+ * `options`, Linear shows them as buttons; a pick or a free-text reply comes back as a
+ * `prompted` webhook.
+ */
+export async function postAgentSessionElicitation(
+  sessionId: string,
+  body: string,
+  options?: { label: string; value: string }[],
+): Promise<boolean> {
+  return postAgentActivity(
+    sessionId,
+    { type: "elicitation", body },
+    options?.length ? { signal: "select", signalMetadata: { options } } : undefined,
+  );
+}
+
+/**
+ * AgentSessionId → the approval request its open elicitation shows, so a request is asked
+ * once. Only a cache of the KV record below, which survives a restart.
+ */
+export const shownElicitations = new Map<string, string>();
+
+/**
+ * kv: AgentSessionId → the request Linear confirmed it shows there, and the session's tasks
+ * then. A reply answers only the request its own session shows, so a prompt in another
+ * session on the issue stays a prompt, before and after a restart.
+ */
+const ELICITATION_NAMESPACE = "integration:linear:elicitation";
+const ELICITATION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+type ShownElicitation = { requestId: string; taskIds: string[] };
+
+async function readShownElicitation(sessionId: string): Promise<ShownElicitation | null> {
+  const value = (await getKv(ELICITATION_NAMESPACE, sessionId))?.value as
+    | Partial<ShownElicitation>
+    | undefined;
+  return typeof value?.requestId === "string" && Array.isArray(value.taskIds)
+    ? { requestId: value.requestId, taskIds: value.taskIds }
+    : null;
+}
+
+/** The session ended: it shows no question any more. */
+export async function forgetShownElicitation(sessionId: string): Promise<void> {
+  shownElicitations.delete(sessionId);
+  await deleteKv(ELICITATION_NAMESPACE, sessionId);
+}
+
+/** Every task the session map ties to a session: the one it ran for and its continuations. */
+export function sessionTasks(sessionId: string): string[] {
+  return [...taskSessionMap].filter(([, mapped]) => mapped === sessionId).map(([id]) => id);
+}
+
+// taskId → its session and every task in it once a continuation joined, so the session's
+// tasks still close it together after a restart empties taskSessionMap.
+const SESSION_MEMBERS_NAMESPACE = "integration:linear:session-members";
+
+/** Every member's record lists the whole session; a task that left it loses its record. */
+async function storeSessionMembers(sessionId: string, left: string[] = []): Promise<void> {
+  const taskIds = sessionTasks(sessionId);
+  const expiresAt = Date.now() + ELICITATION_TTL_MS;
+  // One transaction: a crash never leaves a member listing the task that left, or the reverse.
+  await getStorage().transaction(async () => {
+    await upsertKvMany(
+      taskIds.map((key) => ({
+        namespace: SESSION_MEMBERS_NAMESPACE,
+        key,
+        value: { sessionId, taskIds },
+        valueType: "json" as const,
+        expiresAt,
+      })),
+    );
+    await deleteKvMany(SESSION_MEMBERS_NAMESPACE, left);
+  });
+}
+
+/** A task joins its session: the one it was created for, or as a continuation. */
+export async function joinSession(taskId: string, sessionId: string): Promise<void> {
+  taskSessionMap.set(taskId, sessionId);
+  await storeSessionMembers(sessionId);
+}
+
+/**
+ * A deferral's wake-up takes the deferred task's place in its session, next to any other
+ * task still in it. Call after `sessionForTask(deferredId)` so those are known after a restart.
+ */
+export async function replaceSessionMember(
+  deferredId: string,
+  wakeId: string,
+  sessionId: string,
+): Promise<void> {
+  taskSessionMap.delete(deferredId);
+  taskSessionMap.set(wakeId, sessionId);
+  await storeSessionMembers(sessionId, [deferredId]);
+}
+
+/** The task's session; after a restart, read from storage with every other task in it. */
+export async function sessionForTask(taskId: string): Promise<string | undefined> {
+  const mapped = taskSessionMap.get(taskId);
+  if (mapped) return mapped;
+  const value = (await getKv(SESSION_MEMBERS_NAMESPACE, taskId))?.value as
+    | { sessionId?: unknown; taskIds?: unknown }
+    | undefined;
+  if (typeof value?.sessionId !== "string" || !Array.isArray(value.taskIds)) return undefined;
+  for (const id of value.taskIds) {
+    if (typeof id === "string" && !taskSessionMap.has(id)) taskSessionMap.set(id, value.sessionId);
+  }
+  return value.sessionId;
+}
+
+/** The session closed: its tasks leave the map and storage. */
+export async function forgetSessionTasks(sessionId: string): Promise<void> {
+  const members = sessionTasks(sessionId);
+  for (const member of members) taskSessionMap.delete(member);
+  await deleteKvMany(SESSION_MEMBERS_NAMESPACE, members);
+}
+
+/**
+ * A task and its ancestors: the tasks whose open questions a session can still be waiting on
+ * (an elicitation's follow-up task continues the task that asked).
+ */
+async function sessionTaskChain(taskId: string): Promise<string[]> {
+  const chain: string[] = [];
+  let id: string | null | undefined = taskId;
+  while (id && chain.length < 20 && !chain.includes(id)) {
+    chain.push(id);
+    id = (await getTaskById(id))?.parentTaskId;
+  }
+  return chain;
+}
+
+/** Pending approval requests the session's tasks (and their ancestors) asked, oldest first. */
+export async function pendingSessionRequests(sessionId: string) {
+  const chains = await Promise.all(sessionTasks(sessionId).map(sessionTaskChain));
+  return getPendingApprovalsForTasks([...new Set(chains.flat())]);
+}
+
+/** The elicitation body and option buttons for an approval request. */
+function elicitationFor(request: ApprovalRequest): {
+  body: string;
+  options: { label: string; value: string }[];
+} {
+  const questions = request.questions as ApprovalQuestionLike[];
+  const question = inlineApprovalQuestion(questions);
+  const url = `${getAppUrl()}/approval-requests/${request.id}`;
+  const asked = questions.map((q) => q.label).filter(Boolean);
+  const body = [
+    request.title || "Input needed",
+    ...(asked.length > 1 || asked[0] !== request.title ? asked.map((label) => `- ${label}`) : []),
+    "",
+    question ? `Reply here, or answer on the dashboard: ${url}` : `Answer on the dashboard: ${url}`,
+  ].join("\n");
+  // Buttons only for choices that need no typed text; text answers come as a reply.
+  const options = question
+    ? inlineApprovalChoices(question)
+        .filter((c) => c.needsText !== "required")
+        .map((c) => ({ label: c.label, value: c.label }))
+    : [];
+  return { body, options };
+}
+
+// sessionId → the tail of its elicitation posts, so two callers never ask one question twice.
+const elicitationPosts = new Map<string, Promise<void>>();
+
+/**
+ * Ask the session's oldest pending question, one at a time: a reply always answers the
+ * question on screen. No-op when nothing is pending or that question is already shown.
+ */
+export function postNextElicitation(sessionId: string): Promise<void> {
+  const run = (elicitationPosts.get(sessionId) ?? Promise.resolve())
+    .catch(() => {})
+    .then(() => postNextElicitationNow(sessionId));
+  elicitationPosts.set(sessionId, run);
+  run
+    .finally(() => {
+      if (elicitationPosts.get(sessionId) === run) elicitationPosts.delete(sessionId);
+    })
+    .catch(() => {});
+  return run;
+}
+
+async function postNextElicitationNow(sessionId: string): Promise<void> {
+  const [next] = await pendingSessionRequests(sessionId);
+  if (!next || shownElicitations.get(sessionId) === next.id) return;
+  if ((await readShownElicitation(sessionId))?.requestId === next.id) {
+    shownElicitations.set(sessionId, next.id);
+    return;
+  }
+  const request = await getApprovalRequestById(next.id);
+  if (!request) return;
+  const { body, options } = elicitationFor(request);
+  // Recorded only once Linear confirms the post: a reply to a refused post is a prompt, and a
+  // crash mid-post leaves no record.
+  const posted = await postAgentSessionElicitation(sessionId, body, options).catch(() => false);
+  if (!posted) return;
+  const shown: ShownElicitation = { requestId: next.id, taskIds: sessionTasks(sessionId) };
+  await upsertKv({
+    namespace: ELICITATION_NAMESPACE,
+    key: sessionId,
+    value: shown,
+    valueType: "json",
+    expiresAt: Date.now() + ELICITATION_TTL_MS,
+  });
+  shownElicitations.set(sessionId, next.id);
 }
 
 // Status mapping: Linear state names → swarm task statuses
@@ -310,7 +579,7 @@ export async function _fetchIssueGatingInfo(issueId: string): Promise<LinearGate
     );
     return { stateType: null, labelNames: [] };
   }
-  const res = await fetch(linearApiUrl("/graphql"), {
+  const res = await fetchLinear(linearApiUrl("/graphql"), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -486,6 +755,55 @@ export function buildSessionRequestSection(
 }
 
 /**
+ * Create the task for a Linear ingress. With a finished `parentTaskId` it is a follow-up:
+ * the dedup check and the INSERT share one transaction, so parallel prompts or sessions on
+ * one issue create one task and the others get the existing work back.
+ */
+async function createLinearIngressTask(
+  text: string,
+  options: CreateTaskOptions & { contextKey: string },
+  parentTaskId: string | undefined,
+): Promise<{ task: AgentTask } | { existing: ExistingTrackerContextWork }> {
+  if (!parentTaskId) {
+    return { task: await createTaskWithSiblingAwareness(text, options, { origin: "webhook" }) };
+  }
+  const prepared = await prepareTaskWithSiblingAwareness(
+    text,
+    { ...options, parentTaskId },
+    { origin: "webhook" },
+  );
+  return createTrackerContextFollowUpTask(prepared.description, {
+    ...prepared.options,
+    contextKey: options.contextKey,
+    parentTaskId,
+  });
+}
+
+/**
+ * The workspace and team agent guidance Linear sends on AgentSessionEvent webhooks
+ * (`guidance: [{ body, origin: { type, team? } }]`), as a task-prompt section. Linear's
+ * rule is that team guidance wins over workspace guidance, so workspace rules come first
+ * and the section says so. Returns "" when the event carries none.
+ */
+export function buildGuidanceSection(event: Record<string, unknown>): string {
+  const rules = (Array.isArray(event.guidance) ? event.guidance : []).flatMap((raw) => {
+    const rule = raw as { body?: unknown; origin?: { type?: unknown; team?: unknown } } | null;
+    const body = typeof rule?.body === "string" ? rule.body.trim() : "";
+    if (!body) return [];
+    const team = rule?.origin?.team as { name?: unknown; key?: unknown } | undefined;
+    const isTeam = Boolean(team) || /team/i.test(String(rule?.origin?.type ?? ""));
+    const teamName = String(team?.name ?? team?.key ?? "").trim();
+    const label = isTeam
+      ? `Team guidance${teamName ? ` (${teamName})` : ""}`
+      : "Workspace guidance";
+    return [{ isTeam, text: `${label}:\n${body}` }];
+  });
+  if (rules.length === 0) return "";
+  const ordered = [...rules.filter((r) => !r.isTeam), ...rules.filter((r) => r.isTeam)];
+  return `\n\nLinear agent guidance (set by the Linear workspace admins; team guidance overrides workspace guidance where they conflict):\n${ordered.map((r) => r.text).join("\n\n")}\n`;
+}
+
+/**
  * A customized (DB-overridden) `linear.issue.assigned` / `.reassigned` body
  * written before `{{request_section}}` existed would silently drop the
  * comment. When the resolved text lacks the section, insert it right after
@@ -632,11 +950,15 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
   if (templateResult.skipped) {
     return;
   }
-  const taskText = ensureRequestSection(templateResult.text, requestSection);
+  const taskText =
+    ensureRequestSection(templateResult.text, requestSection) + buildGuidanceSection(event);
 
+  // A session opened on an issue whose task is done continues that task: the earlier task
+  // is the parent, and its own PR does not count as duplicate work. Live work still does,
+  // the parent's descendants included.
+  const parentTaskId = existing ? (await getTaskById(existing.swarmId))?.id : undefined;
   const contextKey = linearContextKey({ issueIdentifier });
-  const existingContextWork = await findExistingLinearTrackerContextWork(contextKey);
-  if (existingContextWork) {
+  const refuseDuplicate = async (existingContextWork: ExistingTrackerContextWork) => {
     console.log(
       `[Linear Sync] Issue ${issueIdentifier} skipped — contextKey ${contextKey} already has ${existingContextWork.reason} task ${existingContextWork.task.id}`,
     );
@@ -664,10 +986,18 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
         console.error("[Linear Sync] Failed to post contextKey dedup response:", err);
       });
     }
+  };
+  const existingContextWork = await findExistingLinearTrackerContextWork(
+    contextKey,
+    undefined,
+    parentTaskId,
+  );
+  if (existingContextWork) {
+    await refuseDuplicate(existingContextWork);
     return;
   }
 
-  const task = await createTaskWithSiblingAwareness(
+  const created = await createLinearIngressTask(
     taskText,
     {
       agentId: lead?.id ?? "",
@@ -678,8 +1008,14 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
       requestedByUserId,
       contextKey,
     },
-    { origin: "webhook" },
+    parentTaskId,
   );
+  if ("existing" in created) {
+    // A parallel delivery for this issue won the insert.
+    await refuseDuplicate(created.existing);
+    return;
+  }
+  const { task } = created;
 
   // Delete old tracker_sync before creating new one (UNIQUE constraint)
   if (existing) {
@@ -700,7 +1036,10 @@ export async function handleAgentSessionEvent(event: Record<string, unknown>): P
 
   // Track the AgentSession so outbound sync can post activities to it
   if (sessionId) {
-    taskSessionMap.set(task.id, sessionId);
+    // Stored too, so a question the task asks after a restart still reaches its session.
+    await joinSession(task.id, sessionId).catch((err) => {
+      console.error(`[Linear Sync] Failed to store task ${task.id}'s AgentSession:`, err);
+    });
 
     // Acknowledge the AgentSession (pending → active)
     const ackMsg = existing
@@ -818,6 +1157,86 @@ export async function handleIssueDelete(event: Record<string, unknown>): Promise
   }
 }
 
+const YES_REPLY = /^(y|yes|approve|approved|ok|lgtm)[.!]?$/i;
+const NO_REPLY = /^(n|no|deny|denied|reject|rejected)[.!]?$/i;
+
+/**
+ * Map a Linear reply (a picked elicitation option or free text) to the chat-button choice
+ * of an inline approval question. Null when the reply is not an answer to it.
+ */
+export function linearReplyChoice(
+  question: InlineApprovalQuestion,
+  reply: string,
+): { choice: string; text?: string } | null {
+  const text = reply.trim();
+  if (question.type === "text") return { choice: "t", text };
+  // inlineApprovalQuestion keeps a multi-select only with allowOther: the text is the answer.
+  if (question.type === "multi-select") return { choice: "m", text };
+  const lower = text.toLowerCase();
+  const button = inlineApprovalChoices(question).find(
+    (c) => c.needsText !== "required" && c.label.toLowerCase() === lower,
+  );
+  if (button) return { choice: button.choice };
+  if (question.type === "single-select") {
+    const index = question.options.findIndex(
+      (o) => o.value.toLowerCase() === lower || o.label.toLowerCase() === lower,
+    );
+    if (index >= 0) return { choice: String(index) };
+    return question.allowOther ? { choice: "o", text } : null;
+  }
+  if (YES_REPLY.test(text)) return { choice: "y" };
+  if (NO_REPLY.test(text)) return { choice: "n" };
+  return null;
+}
+
+/**
+ * Answer a pending approval request with a Linear reply, as the Linear user who sent it.
+ * Same checks as a chat button: the user must map to a swarm user who may answer.
+ * Returns the note to show in the session, or null when the request is no longer pending.
+ */
+async function answerElicitation(
+  requestId: string,
+  linearUserId: string,
+  reply: string,
+): Promise<{ note: string; resolved: boolean } | null> {
+  const request = await getApprovalRequestById(requestId);
+  if (!request || request.status !== "pending") return null;
+  const dashboard = `Answer it on the dashboard: ${getAppUrl()}/approval-requests/${requestId}`;
+  const question = inlineApprovalQuestion(request.questions as ApprovalQuestionLike[]);
+  const pick = question && linearReplyChoice(question, reply);
+  const refused = (note: string) => ({ note, resolved: false });
+  if (!pick)
+    return refused(`I could not read that as an answer to "${request.title}". ${dashboard}`);
+  if (!linearUserId) return refused(`I could not tell who sent that answer. ${dashboard}`);
+  const outcome = await answerApprovalFromChat({
+    requestId,
+    ...pick,
+    identity: { kind: "linear", externalId: linearUserId },
+  });
+  if (outcome.kind === "resolved") {
+    return { note: "Answer recorded. The agent continues with it.", resolved: true };
+  }
+  return refused(outcome.message);
+}
+
+const PROMPT_NAMESPACE = "integration:linear:prompt";
+const PROMPT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** False when this prompt activity was handled before. A prompt with no id always runs. */
+async function firstPromptDelivery(activityId: string): Promise<boolean> {
+  if (!activityId) return true;
+  // incrKv is atomic: only the first delivery reads 1. The upsert then adds the expiry.
+  if ((await incrKv(PROMPT_NAMESPACE, activityId, 1)).value !== 1) return false;
+  await upsertKv({
+    namespace: PROMPT_NAMESPACE,
+    key: activityId,
+    value: 1,
+    valueType: "integer",
+    expiresAt: Date.now() + PROMPT_TTL_MS,
+  });
+  return true;
+}
+
 /**
  * Handle "prompted" AgentSession events — user sent a follow-up message
  * in the Linear agent chat UI.
@@ -832,10 +1251,11 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
   const sessionId = String(agentSession.id ?? "");
   const issue = agentSession.issue as Record<string, unknown> | undefined;
 
-  // User message is in event.agentActivity.content.body (not agentSession.comment.body)
+  // User message is in event.agentActivity.content.body (not agentSession.comment.body);
+  // Linear's docs name `agentActivity.body`, so read that too.
   const agentActivity = event.agentActivity as Record<string, unknown> | undefined;
   const activityContent = agentActivity?.content as Record<string, unknown> | undefined;
-  const userMessage = activityContent ? String(activityContent.body ?? "") : "";
+  const userMessage = String(activityContent?.body ?? agentActivity?.body ?? "");
   const activitySignal = agentActivity ? String(agentActivity.signal ?? "") : "";
 
   if (!issue) {
@@ -873,30 +1293,6 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
     return;
   }
 
-  // Look up existing tracker_sync for this issue
-  const existing = await getTrackerSyncByExternalId("linear", "task", issueId);
-
-  if (existing) {
-    const existingTask = await getTaskById(existing.swarmId);
-
-    // If the task is still in progress, acknowledge but don't create a new one
-    if (existingTask && !isTerminalTaskStatus(existingTask.status)) {
-      console.log(`[Linear Sync] Prompted on in-progress task ${existing.swarmId}, acknowledging`);
-      if (sessionId) {
-        postAgentSessionThought(
-          sessionId,
-          "Message received, but the agent is currently working on this task. Your message will be considered when possible.",
-        ).catch((err) => {
-          console.error("[Linear Sync] Failed to post thought for prompted event:", err);
-        });
-      }
-      return;
-    }
-  }
-
-  // Task is completed/failed/cancelled or doesn't exist — create a new follow-up task
-  const lead = await findLeadAgent();
-
   // Extract actor identity from Linear webhook payload (Q21.A bug fix).
   // For `prompted` action, the human is at `event.agentActivity.user`.
   const activity = event.agentActivity as Record<string, unknown> | undefined;
@@ -916,6 +1312,67 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
     promptedSampleContext,
   );
 
+  // Look up existing tracker_sync for this issue
+  const existing = await getTrackerSyncByExternalId("linear", "task", issueId);
+
+  // Linear can deliver one prompt twice (a retry after a restart). Once is enough: a repeat
+  // would answer the question shown since.
+  if (!(await firstPromptDelivery(String(agentActivity?.id ?? "")))) {
+    console.log(`[Linear Sync] Prompt ${String(agentActivity?.id)} already handled, skipping`);
+    return;
+  }
+
+  // A reply answers the question this session shows, read from the database so it holds after
+  // a restart. A prompt in another session on the issue is a prompt. The approval's
+  // follow-up task then continues this session (see linear/outbound.ts).
+  // A question post still in flight settles first: the reply answers it only if Linear shows it.
+  await elicitationPosts.get(sessionId)?.catch(() => {});
+  const shown = sessionId ? await readShownElicitation(sessionId) : null;
+  if (shown) {
+    // After a restart the session map is empty: put back the tasks the session had.
+    for (const taskId of shown.taskIds) {
+      if (!taskSessionMap.has(taskId)) taskSessionMap.set(taskId, sessionId);
+    }
+    const reply = await answerElicitation(shown.requestId, promptedActorLinearId, userMessage);
+    if (reply !== null) {
+      const [next] = await pendingSessionRequests(sessionId);
+      // A next question replaces the note: its elicitation keeps the session awaiting input.
+      if (!reply.resolved || !next) {
+        await postAgentSessionThought(sessionId, reply.note).catch((err) => {
+          console.error("[Linear Sync] Failed to post elicitation answer thought:", err);
+        });
+      }
+      await postNextElicitation(sessionId).catch((err) => {
+        console.error("[Linear Sync] Failed to post the next elicitation:", err);
+      });
+      return;
+    }
+    // Answered or closed elsewhere meanwhile: treat the message as a normal prompt.
+  }
+
+  if (existing) {
+    const existingTask = await getTaskById(existing.swarmId);
+
+    // If the task is still in progress, acknowledge but don't create a new one
+    if (existingTask && !isTerminalTaskStatus(existingTask.status)) {
+      console.log(`[Linear Sync] Prompted on in-progress task ${existing.swarmId}, acknowledging`);
+      if (sessionId) {
+        postAgentSessionThought(
+          sessionId,
+          "Message received, but the agent is currently working on this task. Your message will be considered when possible.",
+        ).catch((err) => {
+          console.error("[Linear Sync] Failed to post thought for prompted event:", err);
+        });
+      }
+      return;
+    }
+  }
+
+  // Task is completed/failed/cancelled or doesn't exist — create a new follow-up task.
+  // This is also where a mention on an issue whose latest session is complete lands:
+  // Linear routes it to that session as a `prompted` event.
+  const lead = await findLeadAgent();
+
   const followupResult = await resolveTemplate("linear.issue.followup", {
     issue_identifier: issueIdentifier,
     issue_title: issueTitle,
@@ -927,9 +1384,11 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
     return;
   }
 
+  // The finished task is the parent, and its own PR is not duplicate work. Any live task on
+  // the issue (the parent's descendants included) or another lineage's PR refuses the message.
+  const parentTaskId = existing ? (await getTaskById(existing.swarmId))?.id : undefined;
   const contextKey = linearContextKey({ issueIdentifier });
-  const existingContextWork = await findExistingLinearTrackerContextWork(contextKey);
-  if (existingContextWork) {
+  const refuseDuplicate = async (existingContextWork: ExistingTrackerContextWork) => {
     console.log(
       `[Linear Sync] Prompted event for ${issueIdentifier} skipped — contextKey ${contextKey} already has ${existingContextWork.reason} task ${existingContextWork.task.id}`,
     );
@@ -955,11 +1414,19 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
         console.error("[Linear Sync] Failed to post contextKey dedup thought:", err);
       });
     }
+  };
+  const existingContextWork = await findExistingLinearTrackerContextWork(
+    contextKey,
+    undefined,
+    parentTaskId,
+  );
+  if (existingContextWork) {
+    await refuseDuplicate(existingContextWork);
     return;
   }
 
-  const task = await createTaskWithSiblingAwareness(
-    followupResult.text,
+  const created = await createLinearIngressTask(
+    followupResult.text + buildGuidanceSection(event),
     {
       agentId: lead?.id ?? "",
       routingReason: lead ? "skill" : undefined,
@@ -969,8 +1436,14 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
       requestedByUserId: promptedRequestedByUserId,
       contextKey,
     },
-    { origin: "webhook" },
+    parentTaskId,
   );
+  if ("existing" in created) {
+    // A parallel prompt on this issue won the insert.
+    await refuseDuplicate(created.existing);
+    return;
+  }
+  const { task } = created;
 
   // Repoint the existing tracker_sync to the new follow-up task (can't create a
   // duplicate due to UNIQUE(provider, entityType, externalId) constraint)
@@ -991,7 +1464,10 @@ export async function handleAgentSessionPrompted(event: Record<string, unknown>)
 
   // Track session and acknowledge
   if (sessionId) {
-    taskSessionMap.set(task.id, sessionId);
+    // Stored too, so a question the task asks after a restart still reaches its session.
+    await joinSession(task.id, sessionId).catch((err) => {
+      console.error(`[Linear Sync] Failed to store task ${task.id}'s AgentSession:`, err);
+    });
     acknowledgeAgentSession(
       sessionId,
       `Follow-up task created (${task.id}). Processing your message...`,

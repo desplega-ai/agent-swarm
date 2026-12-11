@@ -2234,6 +2234,7 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_follow_up_gate_shadow",
   // store-progress refused a completion once because its citations were inaccurate
   "task_citation_check_refused",
+  "task_verification_check_refused",
   // store-progress refused a completion once because its uiSpec was invalid
   "task_ui_spec_check_refused",
   // A card `script` action ran and failed; the old card stays

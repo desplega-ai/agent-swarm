@@ -9,9 +9,19 @@ export interface TaskCitation {
   verified: "true" | "false" | "unchecked";
   /** Backs the whole answer rather than one claim; may stay unreferenced in the text. */
   general?: boolean;
+  /** The claim this citation proves; a citation with `verifies` is a verification. */
+  verifies?: string | null;
 }
 
 const CITATION_MARKER = /\[citation:(\d+)\]/g;
+
+/**
+ * The claim a citation verifies, whitespace-collapsed, or null. A blank
+ * `verifies` is absent: it proves nothing.
+ */
+export function citationVerifies(citation: Pick<TaskCitation, "verifies">): string | null {
+  return citation.verifies?.replace(/\s+/g, " ").trim() || null;
+}
 
 /** Indices referenced by `[citation:N]` markers in `text`. */
 export function citedIndices(text: string): Set<number> {
@@ -43,6 +53,8 @@ const EXPECTED_REF: Record<TaskCitation["kind"], string> = {
  * The dashboard shows this reason next to dropped citations.
  */
 export function citationDropReason(citation: TaskCitation): string | null {
+  // A blank ref points at nothing, so it can back no claim, Slack's included.
+  if (!citation.ref.trim()) return `ref is blank; expected ${EXPECTED_REF[citation.kind]}`;
   if (citation.verified === "false") {
     return citation.kind === "memory" && citation.quote
       ? "memory not found, or the quote does not appear in it"
@@ -85,6 +97,7 @@ export function taskCitationIssues(
       .filter(
         (entry) =>
           !entry.general &&
+          !citationVerifies(entry) &&
           !used.has(entry.index) &&
           !invalid.some((problem) => problem.index === entry.index),
       )
@@ -155,23 +168,38 @@ export function taskCitationSourceGroups(
   referenceText: string,
   citations: readonly TaskCitation[],
   format: "slack" | "markdown" = "slack",
+  /** Show a verification as `✓ <claim>`; off, it shows its label like any source. */
+  showVerifies = true,
 ): TaskCitationSourceGroup[] {
-  const valid = citations.filter(isRenderableCitation).sort((a, b) => a.index - b.index);
-  const used = citedIndices(referenceText);
-  const items = (group: TaskCitation[]) =>
-    group.map((citation) => {
-      const label = (citation.label || citation.kind).replace(/\s+/g, " ").trim();
+  const valid = citations.filter(isRenderableCitation);
+  return taskCitationSourceCitations(referenceText, citations).map((group) => ({
+    heading: group.heading,
+    items: group.citations.map((citation) => {
+      const verifies = showVerifies && citationVerifies(citation);
+      const label = (verifies ? `✓ ${verifies}` : citation.label || citation.kind)
+        .replace(/\s+/g, " ")
+        .trim();
       const escaped =
         format === "slack"
           ? label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
           : label.replace(/[\\`*_{}[\]()<>!#|]/g, "\\$&");
       return `${citationMarker(citation.index, valid, format)} ${escaped}`;
-    });
+    }),
+  }));
+}
+
+/** The renderable citations of `taskCitationSourceGroups`, unformatted, for a UI that draws them. */
+export function taskCitationSourceCitations(
+  referenceText: string,
+  citations: readonly TaskCitation[],
+): { heading: TaskCitationSourceGroup["heading"]; citations: TaskCitation[] }[] {
+  const valid = citations.filter(isRenderableCitation).sort((a, b) => a.index - b.index);
+  const used = citedIndices(referenceText);
   const cited = valid.filter((citation) => used.has(citation.index));
   const general = valid.filter((citation) => !used.has(citation.index));
   return [
-    ...(cited.length ? [{ heading: "Sources" as const, items: items(cited) }] : []),
-    ...(general.length ? [{ heading: "General sources" as const, items: items(general) }] : []),
+    ...(cited.length ? [{ heading: "Sources" as const, citations: cited }] : []),
+    ...(general.length ? [{ heading: "General sources" as const, citations: general }] : []),
   ];
 }
 
@@ -217,4 +245,28 @@ export function taskCitationWarnings(text: string, citations: readonly TaskCitat
         `WARNING: citation ${index} is not referenced in output; it renders under "General sources".`,
     ),
   ];
+}
+
+// Backtested on 160 labeled completions. `merged` and `passed` skip their
+// adjective and "forwarded" uses; landed, resolved, verified and completed
+// stay out (30-62% precision).
+const DONE_CLAIM =
+  /\b(?:done|fixed|deployed|passing|passes|passed(?!\s+(?:it|them|along|to)\b)|succeeded|green|works|shipped|released|(?<![-/])merged(?![-/])(?!\s+(?:PRs?|pull requests?|SHA|commits?|checkouts?|heads?|branch(?:es)?|code|state)\b)|(?:is|are|now|went) live)\b/i;
+// Straight and curly apostrophes. Future/conditional sentences are plans, not claims.
+const NEGATION =
+  /\b(?:not|no|never|cannot|unverified|without|until|will|would|should|could|might|if|unless)\b|\b(?:once|when)\s+(?:done|green|merged|it|its|they|that|this|the|each|every|both|all|CI)\b|n['’]t\b|['’]ll\b/i;
+
+/**
+ * The first sentence of `text` that claims finished work (done, fixed, live,
+ * deployed, passed, succeeded, shipped, released, merged, green), or null. A
+ * sentence with a negation or a plan ("not yet verified", "aren’t passing",
+ * "once CI is green", "it will be deployed") is not a claim.
+ */
+export function doneClaim(text: string): string | null {
+  return (
+    text
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((sentence) => sentence.trim())
+      .find((sentence) => DONE_CLAIM.test(sentence) && !NEGATION.test(sentence)) ?? null
+  );
 }

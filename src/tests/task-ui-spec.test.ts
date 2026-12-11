@@ -258,7 +258,7 @@ describe("task UI spec storage", () => {
       await withFlag("false", async () => {
         const task = await startedTask("UI spec flag off");
         const result = await handler()(
-          { taskId: task.id, status: "completed", output: "Done", uiSpec: example() },
+          { taskId: task.id, status: "completed", output: "Answer", uiSpec: example() },
           meta(),
         );
         expect(result.structuredContent.success).toBe(true);
@@ -272,7 +272,7 @@ describe("task UI spec storage", () => {
       await withFlag("true", async () => {
         const task = await startedTask("UI spec valid");
         const result = await handler()(
-          { taskId: task.id, status: "completed", output: "Done", uiSpec: example() },
+          { taskId: task.id, status: "completed", output: "Answer", uiSpec: example() },
           meta(),
         );
         expect(result.structuredContent.success).toBe(true);
@@ -286,7 +286,7 @@ describe("task UI spec storage", () => {
     test("flag on and an invalid spec: refused once, then completed without the spec", async () => {
       await withFlag("true", async () => {
         const task = await startedTask("UI spec invalid");
-        const args = { taskId: task.id, status: "completed", output: "Done", uiSpec: invalid() };
+        const args = { taskId: task.id, status: "completed", output: "Answer", uiSpec: invalid() };
         const refused = await handler()(args, meta());
         expect(refused.structuredContent.success).toBe(false);
         expect(refused.structuredContent.message).toContain(

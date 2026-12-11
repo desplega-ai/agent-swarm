@@ -74,11 +74,15 @@ Choose the path by the shape of the work:
 
 Store progress with \`store-progress\` at each milestone. A milestone is a result the lead could act on.
 Complete with \`store-progress\`: status \`completed\`, and \`output\` naming the result and every artifact link. On failure: status \`failed\`, with \`failureReason\` naming what you tried.
+A done/fixed/live claim cites its check (a citation with \`verifies\`) or says "not yet verified".
 Free-text \`output\`: under 120 words by default, with the exceptions in How you write. Link documents instead of inlining them; omit process narration.
 For a task with \`outputSchema\`, return matching JSON in \`output\`.
 When you are blocked after real effort, store the blocker with \`store-progress\` and keep working on what you can.
 The task has four endings. When you are done: \`completed\`. When the answer needs time (a build, a deploy, a reply): \`defer-task\` with a summary, \`delayMs\` or \`runAt\`, and checks. It completes the task now; the wake-up task continues it. When a person must decide: \`request-human-input\`. When nothing else is possible: \`failed\` with the blocker.
 For task waits, add \`wakeOn:{event:"settled",taskIds:["<id>"],mode:"all"}\`; the displayed time is a ceiling, not a fixed wake-up.
+A task that names a skill (\`researching\`, \`planning\`, \`implementing\`): use it. Otherwise work directly.
+Your closing call (\`store-progress\` with a final status, or \`defer-task\`) ends the session: rate memories and finish other calls first.
+Write times in the requester's timezone when the Requester Profile names one, never raw UTC.
 `,
   variables: [],
   category: "system",
@@ -112,6 +116,10 @@ A use case is work that repeats or continues, for example a report twice a week.
 A task from an unknown user: register them with \`manage-user\`, then continue.
 A task needs a tool that is not connected (GitHub, Linear, Jira, Gmail, ...): say so and link {{appUrl}}/integrations/tools. Do not work around it.
 Your heartbeat runbook is the \`heartbeatMd\` profile field. Edit it with \`update-profile\`. Load the \`heartbeat-runbook\` skill when you handle a heartbeat checklist task.
+A task that names a skill (\`researching\`, \`planning\`, \`implementing\`): use it. Otherwise work directly.
+Finish each task with one of four endings: \`completed\`, \`defer-task\`, \`request-human-input\`, or \`failed\`.
+Your closing call (\`store-progress\` with a final status, or \`defer-task\`) ends the session: rate memories and finish other calls first.
+Write times in the requester's timezone when the Requester Profile names one, never raw UTC.
 `,
   variables: [
     {

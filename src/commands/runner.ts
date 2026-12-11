@@ -2992,7 +2992,7 @@ export async function buildResumePrompt(
       progress: task.progress,
       completion_instructions: completionInstructions,
     });
-    return result.text;
+    return `${result.text}${await resumeGuidanceSection()}`;
   }
 
   const result = await resolveTemplateAsync("task.resumption.no_progress", {
@@ -3002,7 +3002,7 @@ export async function buildResumePrompt(
     attachments_section: attachmentsSection,
     completion_instructions: completionInstructions,
   });
-  return result.text;
+  return `${result.text}${await resumeGuidanceSection()}`;
 }
 
 /** Setup signal handlers for graceful shutdown */
@@ -4493,6 +4493,7 @@ export async function buildTaskSessionPrompts(input: {
       ...basePromptArgs,
       repoContext: context.repoContext,
       slackContext: context.slackContext,
+      taskType: context.taskType,
     }),
     await buildUseCasePrompt(basePromptArgs.role, context.taskKey),
     ...(await buildRequesterPrompts(
@@ -4812,6 +4813,11 @@ async function buildTaskOutputInstructions(
   return result.text;
 }
 
+/** The resume rules, for the prompt of a resume task only. */
+async function resumeGuidanceSection(): Promise<string> {
+  return `\n\n${(await resolveTemplateAsync("task.resumption.guidance", {})).text}`;
+}
+
 /** Build prompt based on trigger type. Exported for unit testing. */
 export async function buildPromptForTrigger(
   trigger: Trigger,
@@ -4853,7 +4859,9 @@ export async function buildPromptForTrigger(
         attachments_section: attachmentsSection,
         output_instructions: outputInstructions,
       });
-      return result.text;
+      return taskObj?.taskType === "resume"
+        ? `${result.text}${await resumeGuidanceSection()}`
+        : result.text;
     }
 
     case "task_offered": {
@@ -8549,6 +8557,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               : undefined,
             requestedBy: task.requestedBy,
             taskKey: task.key,
+            taskType: (task as { taskType?: string }).taskType,
             threadParticipants: task.threadParticipants,
             cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
           },
@@ -9281,6 +9290,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               checklistNudge: trigger.checklistNudge,
               workflowSuggest: trigger.workflowSuggest,
               taskKey: (trigger.task as { key?: string } | undefined)?.key,
+              taskType: (trigger.task as { taskType?: string } | undefined)?.taskType,
               threadParticipants: trigger.threadParticipants,
               cwdWarning,
             },

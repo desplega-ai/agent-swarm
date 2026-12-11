@@ -13,14 +13,18 @@ import type { SeederResult } from "../seed/types";
 import { getStorage } from "../storage";
 import { ImportConfigError, loadImportSources } from "./config";
 import { type ImportPackage, ImportPackageError, loadDirPackage } from "./dir-source";
+import { fetchNpmPackage, type NpmSourceOptions } from "./npm-source";
 import type { ImportSource } from "./schema";
 import { installImportedSkills, prepareSeeders } from "./seeders";
 
 export type ImportReport = {
   sourceId: string;
-  /** Why the import stopped. `validate`: the package was invalid and nothing was written. */
+  /**
+   * Why the import stopped. `fetch` (npm only) and `validate` write nothing:
+   * resources from an earlier import stay as they are.
+   */
   error?: string[];
-  failedAt?: "validate" | "apply";
+  failedAt?: "fetch" | "validate" | "apply";
   results: SeederResult[];
   conflicts: string[];
   /** `agent <key>: ...` lines; resolved when that agent registers. */
@@ -49,8 +53,11 @@ async function storePending(source: ImportSource, pkg: ImportPackage, keys: Set<
   });
 }
 
-/** Import one source. Never throws. */
-export async function importSource(source: ImportSource): Promise<ImportReport> {
+/** Import one source. Never throws. `npm` overrides the registry and cache, for tests. */
+export async function importSource(
+  source: ImportSource,
+  npm?: NpmSourceOptions,
+): Promise<ImportReport> {
   const report: ImportReport = {
     sourceId: source.id,
     results: [],
@@ -58,9 +65,17 @@ export async function importSource(source: ImportSource): Promise<ImportReport> 
     unresolved: [],
     installed: 0,
   };
+  let path: string;
+  try {
+    path = source.type === "npm" ? await fetchNpmPackage(source, npm) : source.path;
+  } catch (error) {
+    report.error = [(error as Error).message];
+    report.failedAt = "fetch";
+    return report;
+  }
   let pkg: ImportPackage;
   try {
-    pkg = await loadDirPackage(source);
+    pkg = await loadDirPackage({ path });
   } catch (error) {
     report.error =
       error instanceof ImportPackageError ? error.diagnostics : [(error as Error).message];
@@ -97,11 +112,12 @@ export async function importSource(source: ImportSource): Promise<ImportReport> 
 function logReport(report: ImportReport): void {
   const tag = `[import:${report.sourceId}]`;
   if (report.error) {
-    console.error(
-      report.failedAt === "validate"
-        ? `${tag} package invalid, nothing imported:`
-        : `${tag} import stopped after a write error:`,
-    );
+    const headline = {
+      fetch: "package not fetched, nothing imported:",
+      validate: "package invalid, nothing imported:",
+      apply: "import stopped after a write error:",
+    };
+    console.error(`${tag} ${headline[report.failedAt ?? "apply"]}`);
     for (const line of report.error) console.error(`${tag}   ${line}`);
   }
   for (const r of report.results) {
@@ -129,7 +145,10 @@ export async function runImports(
 ): Promise<ImportReport[]> {
   let sources: ImportSource[];
   try {
-    sources = await loadImportSources(env);
+    // The live env holds injected swarm_config rows; tokenEnv needs the deployment env value.
+    const deploymentEnv =
+      env === process.env ? (await import("../../http/core")).getDeploymentEnvValue : undefined;
+    sources = await loadImportSources(env, deploymentEnv);
   } catch (error) {
     const lines = error instanceof ImportConfigError ? error.diagnostics : ["invalid config"];
     for (const line of lines) console.error(`[import] config ignored: ${line}`);

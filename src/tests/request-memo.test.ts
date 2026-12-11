@@ -5,6 +5,7 @@ import {
   createAgent,
   createTaskExtended,
   getAgentById,
+  getAgentHeader,
   getChildTasks,
   getDbClient,
   getTaskById,
@@ -137,6 +138,41 @@ describe("request-scoped task and agent memo", () => {
     });
     // One scoped miss, two in-transaction passthroughs, one miss after the write.
     expect(reads.tasks()).toBe(4);
+  });
+
+  test("header and full-row reads of overlapping custom ids keep disjoint entries in one scope", async () => {
+    // A custom agent id can equal another agent's projection key ("header:<id>").
+    // Batch assignment reads the caller's header first, then the target's full row.
+    const caller = "memo-caller";
+    const target = `header:${caller}`;
+    await createAgent({ id: caller, name: "Memo caller", isLead: true, status: "idle" });
+    await createAgent({
+      id: target,
+      name: "Memo target",
+      isLead: false,
+      status: "idle",
+      capabilities: ["typescript", "postgres"],
+    });
+    await withRequestMemo(async () => {
+      const header = await getAgentHeader(caller);
+      const full = await getAgentById(target);
+      expect(header).toEqual({
+        id: caller,
+        name: "Memo caller",
+        isLead: true,
+        status: "idle",
+        role: undefined,
+      });
+      expect(full?.id).toBe(target);
+      expect(full?.capabilities).toEqual(["typescript", "postgres"]);
+      // The other order: the full row first, then the header.
+      expect((await getAgentById(caller))?.id).toBe(caller);
+      expect(await getAgentHeader(target)).toMatchObject({ id: target, isLead: false });
+      // A write to agents still invalidates both projections (one epoch).
+      await updateAgentStatus(target, "busy");
+      expect((await getAgentById(target))?.status).toBe("busy");
+      expect((await getAgentHeader(target))?.status).toBe("busy");
+    });
   });
 
   test("outside a scope every read goes to the database", async () => {

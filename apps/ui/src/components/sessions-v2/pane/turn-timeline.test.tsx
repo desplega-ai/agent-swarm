@@ -12,6 +12,7 @@ mock.module("streamdown/styles.css", () => ({}));
 mock.module("@/lib/utils", () => require("../../../lib/utils"));
 mock.module("@/lib/session-turns", () => require("../../../lib/session-turns"));
 mock.module("@/lib/swarm-links", () => require("../../../lib/swarm-links"));
+mock.module("@/lib/status-marks", () => require("../../../lib/status-marks"));
 mock.module("@/lib/task-activity", () => require("../../../lib/task-activity"));
 mock.module("@/lib/format-duration-ms", () => require("../../../lib/format-duration-ms"));
 mock.module("@/lib/agent-name", () => ({
