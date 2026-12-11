@@ -16,7 +16,7 @@
 import { parseArgs } from "node:util";
 import { getApiKey } from "../utils/api-key";
 import { DEFAULT_APP_URL, getAppUrl } from "../utils/constants";
-import { swarmApiFetch, withApiHeaders } from "../utils/swarm-api-fetch";
+import { ApiProxyRedirectError, swarmApiFetch, withApiHeaders } from "../utils/swarm-api-fetch";
 
 export class UsageError extends Error {}
 
@@ -207,7 +207,9 @@ export async function prepareUiDev(argv: string[], env = process.env): Promise<U
     return { options, apiKey, user, ...resolved };
   } catch (error) {
     // fetch rejects with a TypeError when the API is unreachable.
-    if (error instanceof TypeError) throw new UsageError(error.message);
+    if (error instanceof TypeError || error instanceof ApiProxyRedirectError) {
+      throw new UsageError(error.message);
+    }
     throw error;
   }
 }

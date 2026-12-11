@@ -287,7 +287,11 @@ export async function runCodexLogin(args: string[], deps: RunCodexLoginDeps = {}
       }
       slot = parsedSlot;
     } else {
-      const occupied = new Set((await loadAllSlots(apiUrl, apiKey)).map((s) => s.slot));
+      // A failed lookup must abort: an empty pool here would pick an occupied slot
+      // and overwrite its credentials.
+      const occupied = new Set(
+        (await loadAllSlots(apiUrl, apiKey, { throwOnError: true })).map((s) => s.slot),
+      );
       let next = 0;
       while (occupied.has(next) && next <= MAX_CODEX_OAUTH_SLOT) next++;
       if (next > MAX_CODEX_OAUTH_SLOT) {

@@ -175,7 +175,8 @@ async function fetchConfigByKey(
     `${apiUrl}/api/config/resolved?includeSecrets=true&key=${encodeURIComponent(key)}`,
     { headers: { Authorization: `Bearer ${apiKey}` } },
   );
-  if (!res.ok) return null;
+  // A failed read must abort: "not found" here creates a second environment and agent.
+  if (!res.ok) throw new Error(`Failed to read config ${key}: HTTP ${res.status}`);
 
   const data = (await res.json()) as { configs?: SwarmConfigEntry[] };
   const entry = data.configs?.find((c) => c.key === key);

@@ -8,7 +8,7 @@
  * everything else goes to stderr.
  */
 import { getApiKey } from "../utils/api-key";
-import { withApiHeaders } from "../utils/swarm-api-fetch";
+import { swarmApiFetch } from "../utils/swarm-api-fetch";
 
 type Action = "create" | "rotate" | "revoke";
 
@@ -98,7 +98,7 @@ export async function runWorkerToken(args: string[], deps: Deps = {}): Promise<n
 
   const apiUrl = (parsed.apiUrl ?? env.MCP_BASE_URL ?? "http://localhost:3013").replace(/\/+$/, "");
   const doFetch = (url: string, init: RequestInit) =>
-    rawFetch(url, withApiHeaders(apiUrl, url, init, env));
+    swarmApiFetch(apiUrl, url, init, env, rawFetch);
   const apiKey = parsed.apiKey ?? (getApiKey(env) || "123123");
   const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
