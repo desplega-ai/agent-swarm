@@ -12,7 +12,7 @@ import {
   claimMentions,
   claimOfferedTask,
   claimTask,
-  getAgentById,
+  getAgentHeader,
   getAllChannelActivityCursors,
   getOfferedTasksForAgent,
   getPendingTaskForAgent,
@@ -241,7 +241,7 @@ async function attachmentsForTrigger(
 }
 
 /** A Lead task that is a person's ask: it has a requester and came from a person-facing surface. */
-function isLeadPersonAsk(task: AgentTask, agent: Agent): boolean {
+function isLeadPersonAsk(task: AgentTask, agent: Pick<Agent, "isLead">): boolean {
   return (
     !!agent.isLead &&
     !!task.requestedByUserId &&
@@ -249,7 +249,7 @@ function isLeadPersonAsk(task: AgentTask, agent: Agent): boolean {
   );
 }
 
-async function buildChecklistNudge(task: AgentTask, agent: Agent) {
+async function buildChecklistNudge(task: AgentTask, agent: Pick<Agent, "isLead">) {
   const userId = task.requestedByUserId;
   if (!userId || !isLeadPersonAsk(task, agent)) {
     return undefined;
@@ -412,7 +412,7 @@ export async function handlePoll(
         // time: capacity, offers, pending tasks, mentions and runtime rows are
         // all keyed by the agent.
         if (!probe) await getStorage().repos.agents.lockAgent(myAgentId);
-        const agent = await getAgentById(myAgentId);
+        const agent = await getAgentHeader(myAgentId);
         if (!agent) {
           return { error: "Agent not found", status: 404 };
         }
@@ -918,7 +918,7 @@ export async function handlePoll(
       isLeadChannelMonitoringEnabled() &&
       Date.now() - lastChannelActivityCheckAt >= CHANNEL_ACTIVITY_INTERVAL_MS
     ) {
-      const agent = await getAgentById(myAgentId);
+      const agent = await getAgentHeader(myAgentId);
       if (agent?.isLead) {
         lastChannelActivityCheckAt = Date.now();
         try {

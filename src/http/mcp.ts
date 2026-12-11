@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { getAgentById, getResolvedConfig, getTaskById } from "@/be/db";
+import { getAgentHeader, getResolvedConfig, getTaskById } from "@/be/db";
 import { createServer } from "@/server";
 import { parseEnvFlag } from "@/utils/env-flag";
 import { getRequestAuth } from "@/utils/request-auth-context";
@@ -123,7 +123,7 @@ async function requireKnownAgent(
 ): Promise<string | true> {
   const agentId = headerValue(req.headers["x-agent-id"]);
   if (!agentId) return unauthorized(res, "Missing X-Agent-ID header");
-  if (!(await getAgentById(agentId))) return unauthorized(res, "Agent not found");
+  if (!(await getAgentHeader(agentId))) return unauthorized(res, "Agent not found");
   return agentId;
 }
 

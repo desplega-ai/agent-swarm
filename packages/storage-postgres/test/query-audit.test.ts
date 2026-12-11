@@ -253,7 +253,7 @@ describe("query audit rewrites return the old results [postgres]", () => {
     }
   });
 
-  test("findAgentHeaderById is the identity columns of findAgentById", async () => {
+  test("findAgentHeaderById is the inline non-markdown columns of findAgentById", async () => {
     for (const id of ["lead", "w1"]) {
       const full = await storage.repos.agents.findAgentById(id);
       const header = await storage.repos.agents.findAgentHeaderById(id);
@@ -263,6 +263,12 @@ describe("query audit rewrites return the old results [postgres]", () => {
         isLead: full?.isLead,
         status: full?.status,
         role: full?.role,
+        capabilities: full?.capabilities,
+        maxTasks: full?.maxTasks,
+        emptyPollCount: full?.emptyPollCount,
+        provider: full?.provider,
+        harness_provider: full?.harness_provider,
+        lastUpdatedAt: full?.lastUpdatedAt,
       } as typeof header);
     }
     expect(await storage.repos.agents.findAgentHeaderById("missing")).toBeNull();

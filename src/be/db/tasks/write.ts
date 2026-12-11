@@ -24,7 +24,7 @@ import { scrubSecrets } from "../../../utils/secret-scrubber";
 import { getStorage } from "../../storage";
 import { emitTaskStarted } from "../../task-lifecycle-events";
 import { publishWorkerNudge } from "../../worker-nudges";
-import { getAgentById, isAgentEligibleForTask } from "../agents";
+import { getAgentHeader, isAgentEligibleForTask } from "../agents";
 import { dropSessionDescendants } from "../session-summaries";
 import {
   classifyTaskHumanFree,
@@ -175,7 +175,7 @@ export async function getPendingTaskForAgent(
   // Get all pending tasks for this agent, ordered by priority (desc) then creation time (asc)
   const rows = await tasksRepo().listPendingTasksForAgent(agentId);
 
-  const agent = await getAgentById(agentId);
+  const agent = await getAgentHeader(agentId);
   if (!agent) return null;
 
   for (const row of rows) {
@@ -225,7 +225,7 @@ export async function assignUnassignedTaskPending(
   // handles the optional role/capability kill-switch.
   {
     const task = options.routingSnapshot?.task ?? (await getTaskById(taskId));
-    const agent = options.routingSnapshot?.agent ?? (await getAgentById(agentId));
+    const agent = options.routingSnapshot?.agent ?? (await getAgentHeader(agentId));
     if (task && (!agent || !isAgentEligibleForTask(agent, task))) {
       try {
         await dependencies.createLogEntry({
