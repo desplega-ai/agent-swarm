@@ -920,6 +920,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       "EVENTS_RETENTION_DAYS",
       "SCRIPT_RUNS_RETENTION_DAYS",
       "WORKFLOW_RUNS_RETENTION_DAYS",
+      "SESSION_TOKENS_RETENTION_DAYS",
       // A kept-version count, not days. The floor of 1 is what guarantees the
       // sweep never deletes the newest version of any (agentId, field).
       "CONTEXT_VERSIONS_KEEP_LATEST",

@@ -4,7 +4,7 @@ import { type AppValidationIssue, collectScriptReferences } from "../apps/defini
 import { getScriptAppTypes } from "../apps/script-types";
 import { listAppRecords } from "../apps/store";
 import { resolveHttpAuditUserId } from "../be/audit-user";
-import { getAgentById, getScriptRun, recordInlineScriptRun, upsertKv } from "../be/db";
+import { getAgentHeader, getScriptRun, recordInlineScriptRun, upsertKv } from "../be/db";
 import { createEvent } from "../be/events";
 import {
   getScriptApiConnectionDescriptors,
@@ -647,7 +647,7 @@ async function requireAgent(res: ServerResponse, agentId: string | undefined) {
     jsonError(res, "X-Agent-ID required for scripts API", 400);
     return null;
   }
-  const agent = await getAgentById(agentId);
+  const agent = await getAgentHeader(agentId);
   if (!agent) {
     jsonError(res, "Agent not found", 404);
     return null;
@@ -1343,7 +1343,7 @@ export async function handleScripts(
     // tool requires, and must name a registered agent to run as.
     const auth = getRequestAuth(req);
     if (auth?.kind === "agent") {
-      const caller = await getAgentById(auth.agentId);
+      const caller = await getAgentHeader(auth.agentId);
       const decision = can({
         principal: { kind: "agent", agentId: auth.agentId, isLead: caller?.isLead === true },
         verb: "script.api.create",
@@ -1353,7 +1353,7 @@ export async function handleScripts(
         jsonError(res, `Forbidden: ${decision.reason}`, 403);
         return true;
       }
-      if (!(await getAgentById(runAsAgentId))) {
+      if (!(await getAgentHeader(runAsAgentId))) {
         jsonError(res, `agentId "${runAsAgentId}" is not a registered agent`, 400);
         return true;
       }

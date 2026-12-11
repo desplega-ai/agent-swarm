@@ -76,6 +76,7 @@ import { swarmRuntimeInstanceId } from "../utils/multi-runtime";
 import { DEFAULT_OPENROUTER_BASE_URL, getOpenRouterBaseUrl } from "../utils/openrouter-base-url";
 import { snapshotCatalogRows } from "../utils/runtime-model-catalog";
 import { registerEnvSecrets, scrubObject, scrubSecrets } from "../utils/secret-scrubber";
+import { isTaskClosingCall } from "../utils/task-close";
 import { hasCodexOAuthPoolSlots } from "./codex-oauth/env-keys.js";
 import {
   chatgptSubscriptionAuthFailure,
@@ -1279,6 +1280,8 @@ export class PiMonoSession implements ProviderSession {
   private lastAssistantTurn: AssistantTurnShape | null = null;
   /** `store-progress` calls with a terminal status that are still running, by tool call id. */
   private pendingTerminalStoreProgress = new Set<string>();
+  /** Open calls that close this session's own task when they succeed (`isTaskClosingCall`). */
+  private pendingTaskClose = new Set<string>();
   /** A terminal `store-progress` call (completed or failed) finished without error. */
   private terminalStoreProgressDone = false;
   /** The one-per-session empty-final-turn reprompt has been spent (or skipped for good). */
@@ -1487,6 +1490,9 @@ export class PiMonoSession implements ProviderSession {
         ) {
           this.pendingTerminalStoreProgress.add(event.toolCallId);
         }
+        if (isTaskClosingCall(event.toolName, event.args, this.config.taskId)) {
+          this.pendingTaskClose.add(event.toolCallId);
+        }
         const model = this.reportedModel();
         this.emit({
           type: "raw_log",
@@ -1510,8 +1516,12 @@ export class PiMonoSession implements ProviderSession {
         });
         break;
       }
-      case "tool_execution_end":
-        if (this.pendingTerminalStoreProgress.delete(event.toolCallId) && !event.isError) {
+      case "tool_execution_end": {
+        const closedOwnTask = this.pendingTaskClose.delete(event.toolCallId) && !event.isError;
+        if (
+          (this.pendingTerminalStoreProgress.delete(event.toolCallId) && !event.isError) ||
+          closedOwnTask
+        ) {
           this.terminalStoreProgressDone = true;
           const snapshotCost = this.safeBuildCostData(false);
           if (snapshotCost) {
@@ -1547,7 +1557,12 @@ export class PiMonoSession implements ProviderSession {
           result: event.result,
           isError: event.isError,
         });
+        // The task is closed, so the rest of this turn would only restate the
+        // stored output. `runSession` settles an abort after a terminal call as
+        // a normal completion, with its cost.
+        if (closedOwnTask) void this.abort();
         break;
+      }
       case "auto_retry_end": {
         // Definitive terminal signal for the RETRYABLE error class
         // (throttle / 5xx / timeout). pi-coding-agent emits success:false with

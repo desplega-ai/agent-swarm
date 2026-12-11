@@ -17,7 +17,7 @@ import {
   assertAssetKeyMovesAllowed,
   countSessions,
   createAgent,
-  getAgentById,
+  getAgentHeader,
   getPendingApprovalsForTasks,
   getRootTaskChain,
   getTaskById,
@@ -420,7 +420,7 @@ async function ensureAgentTokenManager(
   if (userId && isRbacEnabled()) {
     const grant = await getUserGrant(userId);
     if (!grant.grantsAll) {
-      const target = await getAgentById(agentId);
+      const target = await getAgentHeader(agentId);
       const targetActsOnAny = can({
         principal: { kind: "agent", agentId, isLead: target?.isLead ?? false },
         verb: "agent.act.any",
@@ -461,7 +461,7 @@ async function handleAgentTokens(
     const result = await getStorage()
       .transaction(async () => {
         let agentCreated = false;
-        if (!(await getAgentById(agentId))) {
+        if (!(await getAgentHeader(agentId))) {
           if (!parsed.body?.name) return { status: 404 as const };
           // Same defaults as a worker's first registration; it is offline until it connects.
           await createAgent({

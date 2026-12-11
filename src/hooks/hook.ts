@@ -44,6 +44,7 @@ import {
   WORKSPACE_DIR,
 } from "../utils/profile-paths";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
 import { contextBoundNoteThreshold, injectClaimedContextBoundNote } from "./context-bound-note";
 import { claimHookThrottle } from "./hook-throttle";
 import {
@@ -105,7 +106,8 @@ interface HookMessage {
   custom_instructions?: string;
   tool_name?: string;
   tool_input?: Record<string, unknown>;
-  tool_response?: Record<string, unknown>;
+  /** An object for native tools. For an MCP tool, Claude Code sends the structured result as a JSON string. */
+  tool_response?: Record<string, unknown> | string;
   tool_use_id?: string;
   /** Set only when the hook fires inside a subagent. */
   agent_id?: string;
@@ -232,6 +234,20 @@ interface TaskFileData {
   taskId: string;
   agentId: string;
   startedAt: string;
+}
+
+/**
+ * True when this PostToolUse event is the successful call that closed the
+ * session's own task: `store-progress` with status completed or failed, or
+ * `defer-task`. Main thread only. A rejected call (comms gate, foreign task)
+ * has `success: false` and does not match.
+ */
+function closedOwnTask(msg: HookMessage, ownTaskId: string | undefined): boolean {
+  return (
+    !msg.agent_id &&
+    isTaskClosingCall(msg.tool_name, msg.tool_input, ownTaskId) &&
+    swarmToolSucceeded(msg.tool_response, ownTaskId)
+  );
 }
 
 /**
@@ -616,11 +632,19 @@ export async function handleHook(): Promise<void> {
     }
   };
 
-  const getAgentInfo = async (): Promise<AgentWithInbox | undefined> => {
+  const getAgentInfo = async (opts?: {
+    includeInbox?: boolean;
+    headerOnly?: boolean;
+  }): Promise<AgentWithInbox | undefined> => {
     if (!mcpConfig) return;
 
+    const params = new URLSearchParams();
+    if (opts?.includeInbox !== false) params.set("include", "inbox");
+    if (opts?.headerOnly) params.set("fields", "header");
+    const qs = params.toString();
+
     try {
-      const resp = await fetch(`${getBaseUrl()}/me?include=inbox`, {
+      const resp = await fetch(`${getBaseUrl()}/me${qs ? `?${qs}` : ""}`, {
         method: "GET",
         headers: mcpConfig.headers,
       });
@@ -930,6 +954,17 @@ export async function handleHook(): Promise<void> {
     console.log(JSON.stringify(response));
   };
 
+  /** Sync CLAUDE.md (then restore its backup), identity files, and setup script back to database. */
+  const syncProfileAtSessionEnd = async (agentId: string): Promise<void> => {
+    try {
+      await syncAndRestoreClaudeMd(agentId);
+      await syncIdentityFilesToServer(agentId);
+      await syncSetupScriptToServer(agentId);
+    } catch {
+      // Silently fail - don't block shutdown
+    }
+  };
+
   /**
    * Output context for the model on a tool event. Plain stdout on PreToolUse
    * and PostToolUse never reaches the model; additionalContext does.
@@ -993,7 +1028,7 @@ export async function handleHook(): Promise<void> {
   const checkShouldBlockPolling = async (): Promise<boolean> => {
     if (!mcpConfig) return false;
     try {
-      const resp = await fetch(`${getBaseUrl()}/me`, {
+      const resp = await fetch(`${getBaseUrl()}/me?fields=header`, {
         method: "GET",
         headers: mcpConfig.headers,
       });
@@ -1092,12 +1127,18 @@ export async function handleHook(): Promise<void> {
   // non-tool events shows that status, so those events keep the order. Tool
   // events print no status line and only read `busy`, which ping never sets,
   // so they issue both requests together and save one round trip per call.
+  // Only SessionStart materializes CLAUDE.md; other events need only header fields
+  // (and tool events skip the inbox summary too because they print no status line).
+  const needsProfile = msg.hook_event_name === "SessionStart";
   let agentInfo: AgentWithInbox | undefined;
   if (isToolEvent) {
-    [, agentInfo] = await Promise.all([ping(), getAgentInfo()]);
+    [, agentInfo] = await Promise.all([
+      ping(),
+      getAgentInfo({ includeInbox: false, headerOnly: true }),
+    ]);
   } else {
     await ping();
-    agentInfo = await getAgentInfo();
+    agentInfo = await getAgentInfo({ includeInbox: true, headerOnly: !needsProfile });
   }
 
   // A block must be the only stdout of the event, so a cancelled task is
@@ -1394,6 +1435,16 @@ export async function handleHook(): Promise<void> {
         });
       }
 
+      // The task is closed: the next model call would only restate the stored
+      // output. Stop the loop before it. Stop does not run after
+      // `continue: false`, so its work runs here first.
+      if (closedOwnTask(msg, process.env.AGENT_SWARM_TASK_ID)) {
+        if (agentInfo?.id) await syncProfileAtSessionEnd(agentInfo.id);
+        await close();
+        console.log(JSON.stringify({ continue: false, stopReason: "Task closed." }));
+        break;
+      }
+
       if (agentInfo) {
         // Sync workspace file edits back to DB
         const toolName = msg.tool_name;
@@ -1480,16 +1531,7 @@ export async function handleHook(): Promise<void> {
     }
 
     case "Stop":
-      // Sync CLAUDE.md (then restore its backup), identity files, and setup script back to database
-      if (agentInfo?.id) {
-        try {
-          await syncAndRestoreClaudeMd(agentInfo.id);
-          await syncIdentityFilesToServer(agentInfo.id);
-          await syncSetupScriptToServer(agentInfo.id);
-        } catch {
-          // Silently fail - don't block shutdown
-        }
-      }
+      if (agentInfo?.id) await syncProfileAtSessionEnd(agentInfo.id);
 
       // Session summarization + LLM rater piggyback via the shared internal-ai
       // wrapper (OpenRouter → Anthropic → OpenAI → codex OAuth →

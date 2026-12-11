@@ -9,6 +9,7 @@ import {
   getActiveTaskCounts,
   getAgentById,
   getAgentDailyTaskCounts,
+  getAgentHeader,
   getAgentWithTasks,
   getAllAgents,
   getAllAgentsWithTasks,
@@ -761,7 +762,10 @@ export async function handleAgentRegister(
     const agentId = myAgentId || crypto.randomUUID();
     const auth = getRequestAuth(req);
     if (auth?.kind === "agent") {
-      parsed.body = { ...parsed.body, isLead: (await getAgentById(auth.agentId))?.isLead ?? false };
+      parsed.body = {
+        ...parsed.body,
+        isLead: (await getAgentHeader(auth.agentId))?.isLead ?? false,
+      };
       if (auth.runtimeId && parsed.body.runtimeInstanceId !== auth.runtimeId) {
         jsonError(res, "runtimeInstanceId does not match token", 403);
         return true;
@@ -1051,7 +1055,7 @@ export async function handleAgentsRest(
   if (listAgentRuntimeInstances.match(req.method, pathSegments)) {
     const parsed = await listAgentRuntimeInstances.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(parsed.params.id))) {
+    if (!(await getAgentHeader(parsed.params.id))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }
@@ -1067,7 +1071,7 @@ export async function handleAgentsRest(
   if (getAgentTaskActivity.match(req.method, pathSegments)) {
     const parsed = await getAgentTaskActivity.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(parsed.params.id))) {
+    if (!(await getAgentHeader(parsed.params.id))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }
@@ -1123,7 +1127,7 @@ export async function handleAgentsRest(
     }
 
     // context_versions.changed_by_agent_id is a foreign key: answer 404 instead of a bare 500.
-    if (body.changedByAgentId && !(await getAgentById(body.changedByAgentId))) {
+    if (body.changedByAgentId && !(await getAgentHeader(body.changedByAgentId))) {
       jsonError(res, "changed_by_agent_not_found", 404);
       return true;
     }
@@ -1294,7 +1298,7 @@ export async function handleAgentsRest(
   if (getAgentRuntimeRoute.match(req.method, pathSegments)) {
     const parsed = await getAgentRuntimeRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(parsed.params.id))) {
+    if (!(await getAgentHeader(parsed.params.id))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }
@@ -1725,7 +1729,7 @@ export async function handleAgentsRest(
   if (getAgentProfileCheckRoute.match(req.method, pathSegments)) {
     const parsed = await getAgentProfileCheckRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(parsed.params.id))) {
+    if (!(await getAgentHeader(parsed.params.id))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }

@@ -6,7 +6,7 @@
  */
 
 import { Check, Copy } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { Streamdown } from "streamdown";
 import { renderTaskCitations } from "../../../../../src/utils/task-citations";
 import "streamdown/styles.css";
@@ -16,7 +16,12 @@ import { JsonTree } from "@/components/shared/json-tree";
 import { MarkdownImage } from "@/components/shared/markdown-image";
 import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { ShowMore } from "@/components/shared/show-more";
-import { TaskCitationSources, TaskVerifiedChecks } from "@/components/shared/task-citation-sources";
+import {
+  rehypeVerifiedChecks,
+  TaskCitationSources,
+  TaskVerifiedChecks,
+  verifiedCheckComponents,
+} from "@/components/shared/task-citation-sources";
 import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -68,16 +73,19 @@ export function TaskOutcome({
     return (
       <>
         <OutcomeProse
-          text={renderTaskCitations(task.output, task.citations ?? [], "markdown", false)}
+          text={renderTaskCitations(task.output, task.citations ?? [], "markdown", false, true)}
+          citations={task.citations}
           copyText={outcomeCopyText(task) ?? ""}
-          sources={<TaskCitationSources text={task.output} citations={task.citations ?? []} />}
+          sources={
+            <TaskCitationSources
+              text={task.output}
+              citations={task.citations ?? []}
+              inlineVerified
+            />
+          }
           verified={
             hideCopy ? null : (
-              <TaskVerifiedChecks
-                text={task.output}
-                citations={task.citations ?? []}
-                className="mt-1.5 -ml-1"
-              />
+              <TaskVerifiedChecks citations={task.citations ?? []} className="mt-1.5 -ml-1" />
             )
           }
           hideCopy={hideCopy}
@@ -117,6 +125,7 @@ const STREAMDOWN_COMPONENTS = {
  */
 function OutcomeProse({
   text,
+  citations,
   copyText,
   sources,
   verified,
@@ -124,6 +133,8 @@ function OutcomeProse({
   clamp,
 }: {
   text: string;
+  /** Draws the text's `[✓](#verified-N)` markers as checks. */
+  citations: AgentTask["citations"];
   copyText: string;
   /** Drawn under the text: the sources lines. */
   sources: ReactNode;
@@ -133,14 +144,19 @@ function OutcomeProse({
   clamp: boolean;
 }) {
   const trimmed = text.trim();
-  const rehypePlugins = useSwarmLinkPlugins();
+  const linkPlugins = useSwarmLinkPlugins();
+  const rehypePlugins = useMemo(() => [...linkPlugins, rehypeVerifiedChecks], [linkPlugins]);
+  const components = useMemo(
+    () => ({ ...STREAMDOWN_COMPONENTS, ...verifiedCheckComponents(citations ?? []) }),
+    [citations],
+  );
   // The Sessions Cite action accepts selections inside one outcome body.
   const prose = (
     <div
       data-outcome-text=""
       className="text-sm leading-relaxed text-foreground/85 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full prose-chat"
     >
-      <Streamdown components={STREAMDOWN_COMPONENTS} rehypePlugins={rehypePlugins}>
+      <Streamdown components={components} rehypePlugins={rehypePlugins}>
         {normalizeNewlines(trimmed)}
       </Streamdown>
       {sources}

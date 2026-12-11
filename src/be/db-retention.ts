@@ -39,6 +39,7 @@ const YIELD_MS = 25;
  *    never deleted, because the smallest accepted count is 1.
  *  - `workflowRuns`: days since completion, with parent/child protection and
  *    transactional dependency cleanup in db/workflow-run-retention.ts.
+ *  - `sessionTokens`: days since a session token was revoked or expired.
  */
 export const DB_RETENTION_TABLES = [
   {
@@ -115,6 +116,18 @@ export const DB_RETENTION_TABLES = [
     minBatchSize: 1,
     maxBatchSize: 100,
   },
+  {
+    // Dead credentials: auth rejects a revoked or expired token, and no read
+    // lists them (no audit, refresh chain or token listing). Child tokens
+    // never outlive their parent, so a dead parent has only dead children.
+    // The grace period keeps a recently dead token's row for debugging a
+    // rejected request.
+    table: "session_tokens",
+    policy: "sessionTokens",
+    envKey: "SESSION_TOKENS_RETENTION_DAYS",
+    newInstallDefault: 7,
+    metricsKey: "sessionTokens",
+  },
 ] as const satisfies ReadonlyArray<
   {
     table: string;
@@ -136,6 +149,7 @@ export const DB_RETENTION_TABLES = [
       }
     | { policy: "keepLatest"; partitionBy: string; rankBy: string }
     | { policy: "workflowRuns" }
+    | { policy: "sessionTokens" }
   )
 >;
 
@@ -380,6 +394,10 @@ function retentionSweep(table: RetentionTable, value: number, now: Date): Retent
       cutoff: sqliteDatetimeCutoff(iso),
       maxDepth: WORKFLOW_RUN_TREE_MAX_DEPTH,
     };
+  }
+  if (table.policy === "sessionTokens") {
+    const cutoff = new Date(now.getTime() - value * DAY_MS).toISOString();
+    return { policy: "sessionTokens", table: table.table, cutoff };
   }
   if (table.policy === "keepLatest") {
     return {

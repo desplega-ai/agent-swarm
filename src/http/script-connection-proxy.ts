@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { getAgentById } from "@/be/db";
+import { getAgentHeader } from "@/be/db";
 import { callMcpServerTool } from "@/be/mcp-proxy";
 import { getScriptConnectionById } from "@/be/script-connections";
 import { resolveSqlDsn, runReadOnlyQuery } from "@/be/sql-connections";
@@ -132,7 +132,7 @@ export async function handleScriptConnectionProxy(
     return true;
   }
   const syntheticPrincipal = isSyntheticScriptPrincipal(agentId);
-  const agent = syntheticPrincipal ? null : await getAgentById(agentId);
+  const agent = syntheticPrincipal ? null : await getAgentHeader(agentId);
   if (!agent && !syntheticPrincipal) {
     jsonError(res, "Agent not found", 404);
     return true;
