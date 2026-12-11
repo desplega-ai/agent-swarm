@@ -1610,8 +1610,12 @@ describe("Slack renderer v2", () => {
         slackThreadTs: threadTs,
       });
       const guide = "https://docs.example.com/guide";
+      // A `)` ends a Markdown link destination early, unbalanced or not escaped.
+      const run = "https://ci.example.com/run/1?q=a)b";
+      const web = "https://ci.example.com/run/(web)";
       await upsertTaskCitations(task.id, [
-        { index: 1, kind: "url", ref: "https://ci.example.com/run/1", verifies: "CI passed" },
+        { index: 1, kind: "url", ref: run, verifies: "CI passed" },
+        { index: 5, kind: "url", ref: web, verifies: "Web build passed" },
         // Fails validation: its marker and source are dropped.
         { index: 2, kind: "task", ref: crypto.randomUUID(), verifies: "Task done" },
         // Its link is already in the text, so the caption does not repeat it.
@@ -1622,7 +1626,7 @@ describe("Slack renderer v2", () => {
         ...task,
         status: "completed",
         output:
-          "CI passed [citation:1]. Task done [citation:2] [citation:9]. " +
+          "CI passed [citation:1]. Web build passed [citation:5]. Task done [citation:2] [citation:9]. " +
           `See the [guide](${guide}) [citation:3] and **evidence** [citation:4].`,
       });
       expect(sent).toBe(true);
@@ -1637,27 +1641,32 @@ describe("Slack renderer v2", () => {
       // The markdown block takes standard Markdown links, so each check and
       // marker leads to its own source.
       const body =
-        "CI passed [✓](https://ci.example.com/run/1). Task done. " +
+        "CI passed [✓](https://ci.example.com/run/1?q=a%29b). " +
+        "Web build passed [✓](https://ci.example.com/run/%28web%29). Task done. " +
         `See the [guide](${guide}) [[3]](${guide}) and **evidence** [[4]](https://example.com/evidence).`;
       expect(blocks[0]).toEqual({ type: "markdown", text: body });
+      // A destination runs to the first `)`, as a Markdown parser reads it, and
+      // decodes back to the full proof URL.
       expect(
         [...(blocks[0]?.text ?? "").matchAll(/\[(✓|\[\d\]|guide)\]\(([^)]+)\)/g)].map(
-          ([, label, href]) => [label, href],
+          ([, label, href]) => [label, decodeURI(href ?? "")],
         ),
       ).toEqual([
-        ["✓", "https://ci.example.com/run/1"],
+        ["✓", run],
+        ["✓", web],
         ["guide", guide],
         ["[3]", guide],
         ["[4]", "https://example.com/evidence"],
       ]);
       expect(blocks[0]?.text).not.toContain("|");
       expect(blocks.slice(1).map((block) => block.elements?.[0]?.text)).toEqual([
-        "✓ 1 checked · <https://example.com/evidence|[4]> Evidence",
+        "✓ 2 checked · <https://example.com/evidence|[4]> Evidence",
         `Mirror reply · ${getTaskLink(task.id)}`,
       ]);
       // The notification text carries the same rendered answer, in mrkdwn.
       expect(payload?.text).toBe(
-        "CI passed <https://ci.example.com/run/1|✓>. Task done. " +
+        "CI passed <https://ci.example.com/run/1?q=a%29b|✓>. " +
+          "Web build passed <https://ci.example.com/run/%28web%29|✓>. Task done. " +
           `See the guide (${guide}) <${guide}|[3]> and *evidence* <https://example.com/evidence|[4]>.`,
       );
     } finally {

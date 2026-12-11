@@ -209,7 +209,12 @@ function citationUrl(citation: TaskCitation | undefined): string | null {
 /** `text` linked to `url` (plain without one); `text` is already escaped. */
 function citationLink(url: string | null, text: string, format: "slack" | "markdown"): string {
   if (!url) return text;
-  const destination = url.replace(/[<>|()\\]/g, encodeURIComponent);
+  // encodeURIComponent leaves `(` and `)` as they are, and a Markdown destination ends
+  // at the first unbalanced `)`, so Markdown gets them as %28/%29. mrkdwn keeps them.
+  const destination = url.replace(
+    format === "slack" ? /[<>|\\]/g : /[<>|()\\]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
   return format === "slack" ? `<${destination}|${text}>` : `[${text}](${destination})`;
 }
 
