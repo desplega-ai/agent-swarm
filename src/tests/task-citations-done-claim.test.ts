@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { linkKey, outputLinks } from "../slack/reviewed-deliverables";
+import {
+  blockClickableLinks,
+  clickableLinks,
+  linkKey,
+  outputLinks,
+} from "../slack/reviewed-deliverables";
 import {
   doneClaim,
   renderTaskCitationSources,
@@ -7,6 +12,7 @@ import {
   type TaskCitation,
   taskCitationCaptionItems,
   taskCitationIssues,
+  visibleCheckClaims,
 } from "../utils/task-citations";
 
 // The done-claim phrase corpus. The store-progress refusal itself is covered
@@ -201,5 +207,93 @@ describe("done claims and verification claims", () => {
       "📚 <https://ci.example.com/|Evidence>",
       "📚 <https://guide.example.com/|Guide>",
     ]);
+  });
+
+  test("texts of one Slack reply share their checks: one per claim across all of them", () => {
+    const drawn = new Map<string, string>();
+    const render = (text: string) =>
+      renderTaskCitations(text, sameClaim, "slack", false, true, drawn);
+    expect(render("Up [citation:1].")).toBe("Up <https://example.com/|✓>.");
+    // The second section cites the same claim through its other proof: no second check.
+    expect(render("Still up [citation:2].")).toBe("Still up.");
+    expect([...drawn]).toEqual([["page loads 200", "<https://example.com/|✓>"]]);
+    // A separate render (the notification text) starts over.
+    expect(renderTaskCitations("Up [citation:2].", sameClaim, "slack", false, true)).toBe(
+      "Up <https://ci.example.com/|✓>.",
+    );
+  });
+
+  test("a verification with no visible check keeps a linked check in the caption", () => {
+    const docs: TaskCitation = {
+      ...citation,
+      index: 3,
+      ref: "https://docs.example.com/",
+      resolvedUrl: "https://docs.example.com/",
+      verifies: "Docs published",
+    };
+    const citations = [...sameClaim, docs];
+    const drawn = new Map<string, string>();
+    renderTaskCitations("Up [citation:1].", citations, "slack", false, true, drawn);
+    expect(
+      taskCitationCaptionItems(
+        "Up [citation:1].",
+        citations,
+        true,
+        undefined,
+        new Set(drawn.keys()),
+      ),
+    ).toEqual(["✓ 1 checked (2 sources)", "<https://docs.example.com/|✓> Docs published"]);
+    // No check drawn at all (cut off, or never marked): every claim carries its own link.
+    expect(taskCitationCaptionItems("No markers.", citations, true, undefined, new Set())).toEqual([
+      "<https://example.com/|✓> page loads 200",
+      "<https://docs.example.com/|✓> Docs published",
+    ]);
+    // Without a drawn set, a claim the text cites counts as drawn.
+    expect(taskCitationCaptionItems("Up [citation:2].", citations, true)).toEqual([
+      "✓ 1 checked (2 sources)",
+      "<https://docs.example.com/|✓> Docs published",
+    ]);
+  });
+
+  test("only checks still in the shown text count as drawn", () => {
+    const drawn = new Map([
+      ["a", "<https://a.example.com/|✓>"],
+      ["b", "✓"],
+      ["c", "<https://c.example.com/|✓>"],
+    ]);
+    const full = "A <https://a.example.com/|✓>, b ✓, c <https://c.example.com/|✓>.";
+    expect([...visibleCheckClaims(full, drawn)]).toEqual(["a", "b", "c"]);
+    expect([...visibleCheckClaims(full.slice(0, full.indexOf(", c")), drawn)]).toEqual(["a", "b"]);
+  });
+
+  test("links in code are not clickable, and citation links are not body links", () => {
+    const text = [
+      "See `https://guide.example.com/` and <https://pr.example.com/7|PR 7>.",
+      "```",
+      "curl https://fenced.example.com/",
+      "```",
+      "Proof <https://ci.example.com/|✓> and <https://docs.example.com/|[2]>; \\`https://escaped.example.com/ \\`",
+    ].join("\n");
+    expect(clickableLinks(text)).toEqual([
+      "https://pr.example.com/7",
+      "https://escaped.example.com/",
+    ]);
+    expect(
+      blockClickableLinks([
+        { type: "section", text: { type: "mrkdwn", text: "`https://code.example.com/`" } },
+        { type: "section", text: { type: "plain_text", text: "https://plain.example.com/" } },
+        {
+          type: "actions",
+          elements: [
+            {
+              type: "button",
+              url: "https://button.example.com/",
+              text: { type: "plain_text", text: "Open" },
+            },
+          ],
+        },
+        { type: "markdown", text: "[Spec](https://spec.example.com/)" },
+      ]),
+    ).toEqual(["https://button.example.com/", "https://spec.example.com/"]);
   });
 });

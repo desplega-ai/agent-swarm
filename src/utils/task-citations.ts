@@ -220,19 +220,35 @@ export function taskCitationSourceGroups(
 
 /**
  * Slack's single caption line for a reply's citations. With `inlineVerified`,
- * the verifications the text draws as inline checks collapse into one
- * `✓ N checked` count; every other renderable citation follows, cited ones as
- * `[N] label` and then general ones as `📚 label`. A citation whose link
- * `skipUrl` accepts (the body already links it) is left out.
+ * the claims the visible text draws as inline checks (`drawnClaims`, filled by
+ * `renderTaskCitations`) collapse into one `✓ N checked` count; a claim with no
+ * visible check gets its own check here, linked to its first linked proof, so
+ * every verification keeps a clickable proof. Every other renderable citation
+ * follows, cited ones as `[N] label` and then general ones as `📚 label`. A
+ * citation whose link `skipUrl` accepts (the body already links it) is left out.
+ * Without `drawnClaims`, a claim counts as drawn when `referenceText` cites it.
  */
 export function taskCitationCaptionItems(
   referenceText: string,
   citations: readonly TaskCitation[],
   inlineVerified: boolean,
   skipUrl: (url: string) => boolean = () => false,
+  drawnClaims?: ReadonlySet<string>,
 ): string[] {
   const valid = citations.filter(isRenderableCitation);
   const verifications = inlineVerified ? taskVerifications(valid) : [];
+  const used = citedIndices(referenceText);
+  const drawn = verifications.filter((verification) =>
+    drawnClaims
+      ? drawnClaims.has(verification.claim)
+      : verification.citations.some((entry) => used.has(entry.index)),
+  );
+  const undrawn = verifications
+    .filter((verification) => !drawn.includes(verification))
+    .map(
+      (verification) =>
+        `${citationLink(verification.citations.map(citationUrl).find(Boolean) ?? null, "✓", "slack")} ${slackEscape(verification.claim)}`,
+    );
   const proofs = new Set(verifications.flatMap((entry) => entry.citations));
   const items = taskCitationSourceCitations(referenceText, citations).flatMap((group) =>
     group.citations.flatMap((citation) => {
@@ -246,9 +262,31 @@ export function taskCitationCaptionItems(
       ];
     }),
   );
-  if (verifications.length === 0) return items;
-  const sources = proofs.size > verifications.length ? ` (${proofs.size} sources)` : "";
-  return [`✓ ${verifications.length} checked${sources}`, ...items];
+  if (drawn.length === 0) return [...undrawn, ...items];
+  const drawnProofs = drawn.reduce((total, entry) => total + entry.citations.length, 0);
+  const sources = drawnProofs > drawn.length ? ` (${drawnProofs} sources)` : "";
+  return [`✓ ${drawn.length} checked${sources}`, ...undrawn, ...items];
+}
+
+/**
+ * The claims of `drawn` whose check is still in `visibleText`, a prefix of the
+ * text `renderTaskCitations` filled `drawn` from (say, cut to a length cap).
+ * Checks appear in the order they were drawn, so each is looked for after the
+ * previous one.
+ */
+export function visibleCheckClaims(
+  visibleText: string,
+  drawn: ReadonlyMap<string, string>,
+): Set<string> {
+  const visible = new Set<string>();
+  let from = 0;
+  for (const [claim, check] of drawn) {
+    const at = visibleText.indexOf(check, from);
+    if (at < 0) break;
+    visible.add(claim);
+    from = at + check.length;
+  }
+  return visible;
 }
 
 export interface TaskVerification {
@@ -309,6 +347,13 @@ export function renderTaskCitations(
    * first marker in the text; its later markers, any proof's, are removed.
    */
   inlineVerified = false,
+  /**
+   * Claims already drawn as a check, mapped to the check written for each, in
+   * drawing order. Pass one map to every text of one visible reply (a message
+   * and its card blocks), so a claim gets one check across all of them; this
+   * call adds the checks it draws.
+   */
+  drawnChecks: Map<string, string> = new Map(),
 ): string {
   const valid = citations.filter(isRenderableCitation);
   const claimOf = new Map<number, TaskVerification>();
@@ -321,7 +366,7 @@ export function renderTaskCitations(
     if (!valid.some((entry) => entry.index === index)) return false;
     const claim = claimOf.get(index)?.claim;
     if (claim === undefined) return true;
-    if (drawn.has(claim)) return false;
+    if (drawn.has(claim) || drawnChecks.has(claim)) return false;
     drawn.add(claim);
     return true;
   });
@@ -330,13 +375,17 @@ export function renderTaskCitations(
     const index = Number(raw);
     const verification = claimOf.get(index);
     if (!verification) return citationMarker(index, valid, format);
-    if (format === "markdown") return `[✓](#verified-${index})`;
     const own = citationUrl(valid.find((entry) => entry.index === index));
-    return citationLink(
-      own ?? verification.citations.map(citationUrl).find(Boolean) ?? null,
-      "✓",
-      "slack",
-    );
+    const check =
+      format === "markdown"
+        ? `[✓](#verified-${index})`
+        : citationLink(
+            own ?? verification.citations.map(citationUrl).find(Boolean) ?? null,
+            "✓",
+            "slack",
+          );
+    drawnChecks.set(verification.claim, check);
+    return check;
   });
   const sources = appendSources ? renderTaskCitationSources(text, valid, format) : "";
   return sources ? `${body}\n\n${sources}` : body;

@@ -1597,6 +1597,131 @@ describe("Slack renderer v2", () => {
     }
   });
 
+  test("slack-reply draws one check per claim across its sections and keeps every other proof clickable", async () => {
+    const original = process.env.CITATION_VERIFIES_ENABLED;
+    process.env.CITATION_VERIFIES_ENABLED = "true";
+    try {
+      const agent = await createAgent({ name: "Checks reply", isLead: false, status: "idle" });
+      const { channelId, threadTs } = uniqueSlackAddress("C_CHECKS_REPLY");
+      const task = await createTaskExtended("Checked reply", {
+        agentId: agent.id,
+        source: "slack",
+        slackChannelId: channelId,
+        slackThreadTs: threadTs,
+      });
+      const guide = "https://guide.example.com/setup";
+      await upsertTaskCitations(task.id, [
+        { index: 1, kind: "url", ref: "https://ci.example.com/run/1", verifies: "CI passed" },
+        { index: 2, kind: "url", ref: "https://ci.example.com/run/2", verifies: "CI passed" },
+        // A verification the text never marks.
+        { index: 3, kind: "url", ref: "https://docs.example.com/v2", verifies: "Docs published" },
+        // A general source whose URL the text shows only as code.
+        { index: 4, kind: "url", ref: guide, label: "Setup guide", general: true },
+      ]);
+      const server = new McpServer({ name: "checks-reply", version: "1" });
+      registerSlackReplyTool(server);
+      const tool = (
+        server as unknown as {
+          _registeredTools: Record<
+            string,
+            { handler: (args: unknown, meta: unknown) => Promise<unknown> }
+          >;
+        }
+      )._registeredTools["slack-reply"]!;
+      await tool.handler(
+        {
+          taskId: task.id,
+          message: "CI passed [citation:2].",
+          blocks: [
+            { type: "section", text: { type: "mrkdwn", text: "CI passed [citation:1]." } },
+            {
+              type: "section",
+              text: {
+                type: "mrkdwn",
+                text: `The rerun passed too [citation:2]. Run \`curl ${guide}\`.`,
+              },
+            },
+          ],
+        },
+        { requestInfo: { headers: { "x-agent-id": agent.id } } },
+      );
+      const payload = calls.find((call) => call.method === "chat.postMessage")?.payload;
+      const blocks = payload?.blocks as {
+        type: string;
+        text?: { text: string };
+        elements?: { text: string }[];
+      }[];
+      expect(blocks.filter((block) => block.type === "section").map((b) => b.text?.text)).toEqual([
+        "CI passed <https://ci.example.com/run/1|✓>.",
+        `The rerun passed too. Run \`curl ${guide}\`.`,
+      ]);
+      expect(blocks.find((block) => block.type === "context")?.elements?.[0]?.text).toBe(
+        `✓ 1 checked (2 sources) · <https://docs.example.com/v2|✓> Docs published · 📚 <${guide}|Setup guide>`,
+      );
+      // The notification text is read alone, so it draws its own check.
+      expect(payload?.text).toBe("CI passed <https://ci.example.com/run/2|✓>.");
+    } finally {
+      if (original === undefined) delete process.env.CITATION_VERIFIES_ENABLED;
+      else process.env.CITATION_VERIFIES_ENABLED = original;
+    }
+  });
+
+  test("an outcome caption keeps the proofs and links that the cut or code hide", async () => {
+    const original = process.env.CITATION_VERIFIES_ENABLED;
+    process.env.CITATION_VERIFIES_ENABLED = "true";
+    try {
+      const lead = await createAgent({ name: "Cut Lead", isLead: true, status: "idle" });
+      const { channelId, threadTs } = uniqueSlackAddress("C_OUTCOME_CUT_CAPTION");
+      const ask = await createTaskExtended("long cited answer", {
+        agentId: lead.id,
+        source: "slack",
+        slackChannelId: channelId,
+        slackThreadTs: threadTs,
+        contextKey: slackContextKey({ channelId, threadTs }),
+      });
+      const guide = "https://guide.example.com/setup";
+      const late = "https://late.example.com/report";
+      await upsertTaskCitations(ask.id, [
+        { index: 1, kind: "url", ref: "https://ci.example.com/run/1", verifies: "CI passed" },
+        { index: 2, kind: "url", ref: "https://docs.example.com/v2", verifies: "Docs published" },
+        { index: 3, kind: "url", ref: guide, label: "Setup guide", general: true },
+        { index: 4, kind: "url", ref: late, label: "Late report", general: true },
+      ]);
+      const filler = Array.from(
+        { length: 400 },
+        (_, index) => `Filler line ${index} with enough words to pad the answer.`,
+      ).join("\n");
+      const output = [
+        `CI passed [citation:1]. Setup: \`${guide}\``,
+        filler,
+        `Docs published [citation:2], see ${late}.`,
+      ].join("\n");
+      await startTask(ask.id);
+      await ensureSlackThreadTree([ask.id]);
+      await completeTask(ask.id, output);
+      calls.length = 0;
+      _resetSlackRenderV2ForTests();
+
+      await processSlackRenderV2();
+
+      const markdown = String(
+        calls.find((call) => call.method === "chat.startStream")?.payload.markdown_text,
+      );
+      expect(markdown).toContain("CI passed <https://ci.example.com/run/1|✓>.");
+      expect(markdown).not.toContain("Docs published");
+      const stopped = calls.find((call) => call.method === "chat.stopStream");
+      const captions = (stopped?.payload.blocks as { type: string; elements: { text: string }[] }[])
+        .filter((block) => block.type === "context")
+        .map((block) => block.elements.map((element) => element.text).join(" "));
+      expect(captions[0]).toBe(
+        `✓ 1 checked · <https://docs.example.com/v2|✓> Docs published · 📚 <${guide}|Setup guide> · 📚 <${late}|Late report>`,
+      );
+    } finally {
+      if (original === undefined) delete process.env.CITATION_VERIFIES_ENABLED;
+      else process.env.CITATION_VERIFIES_ENABLED = original;
+    }
+  });
+
   test("the postMessage fallback keeps captions out of the notification text", async () => {
     const lead = await createAgent({ name: "Fallback Lead", isLead: true, status: "idle" });
     const { channelId, threadTs } = uniqueSlackAddress("C_CAPTION_FALLBACK");

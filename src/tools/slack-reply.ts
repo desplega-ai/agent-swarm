@@ -28,7 +28,7 @@ import { withAutoJoin } from "@/slack/channel-join";
 import { isSlackReplyFooterEnabled } from "@/slack/config";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { getAgentDisplayName, getAgentSlackIcon, markdownToSlack } from "@/slack/responses";
-import { linkKey, outputLinks } from "@/slack/reviewed-deliverables";
+import { blockClickableLinks, linkKey } from "@/slack/reviewed-deliverables";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import {
   renderTaskCitations,
@@ -160,11 +160,18 @@ export const registerSlackReplyTool = (server: McpServer) => {
         const citations = taskId ? await getTaskCitations(taskId) : [];
         // The verified check rides with the footer: footer off, no check on Slack.
         const inlineVerified = isSlackReplyFooterEnabled();
+        const renderSlack = (text: string, drawn?: Map<string, string>) =>
+          renderTaskCitations(text, citations, "slack", false, inlineVerified, drawn);
         // Sources go in a caption under the reply, never in the body or the
-        // notification text.
-        const slackMessage = message
-          ? renderTaskCitations(markdownToSlack(message), citations, "slack", false, inlineVerified)
-          : "";
+        // notification text. The notification text is read without the blocks,
+        // so it draws its own checks.
+        const slackText = message ? markdownToSlack(message) : "";
+        const fallbackMessage = slackText ? renderSlack(slackText) : "";
+        // The visible reply (the message above a card, or the message alone, then
+        // the blocks) draws each claim's check once, at its first marker.
+        const drawn = new Map<string, string>();
+        const slackMessage =
+          slackText && (cardSlack || !blocks) ? renderSlack(slackText, drawn) : "";
         const customBlocks = cardSlack?.blocks ?? blocks;
         const renderedBlocks = customBlocks?.map((block) =>
           JSON.parse(
@@ -172,16 +179,7 @@ export const registerSlackReplyTool = (server: McpServer) => {
               key === "text" && typeof value === "string"
                 ? stripInvalidTaskCitations(value, citations)
                 : value?.type === "mrkdwn" && typeof value.text === "string"
-                  ? {
-                      ...value,
-                      text: renderTaskCitations(
-                        value.text,
-                        citations,
-                        "slack",
-                        false,
-                        inlineVerified,
-                      ),
-                    }
+                  ? { ...value, text: renderSlack(value.text, drawn) }
                   : value,
             ),
           ),
@@ -196,10 +194,15 @@ export const registerSlackReplyTool = (server: McpServer) => {
           : blocks
             ? JSON.stringify(blocks)
             : (message ?? "");
-        const inlineKeys = new Set(outputLinks(referenceText).map(linkKey));
+        // Only links a reader can click count as shown: a URL in code keeps its caption link.
+        const inlineKeys = new Set(blockClickableLinks(messageBlocks).map(linkKey));
         const caption = buildCaptionBlock(
-          taskCitationCaptionItems(referenceText, citations, inlineVerified, (url) =>
-            inlineKeys.has(linkKey(url)),
+          taskCitationCaptionItems(
+            referenceText,
+            citations,
+            inlineVerified,
+            (url) => inlineKeys.has(linkKey(url)),
+            new Set(drawn.keys()),
           ),
           taskId ? { moreUrl: getTaskUrl(taskId) } : {},
         );
@@ -229,7 +232,7 @@ export const registerSlackReplyTool = (server: McpServer) => {
           app.client.chat.postMessage({
             channel: slackChannelId,
             thread_ts: slackThreadTs,
-            text: slackFallbackText(slackMessage, cardSlack?.text), // Fallback for notifications
+            text: slackFallbackText(fallbackMessage, cardSlack?.text), // Fallback for notifications
             unfurl_links: false,
             unfurl_media: false,
             username: getAgentDisplayName(agent),

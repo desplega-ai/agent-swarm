@@ -70,6 +70,56 @@ export function outputLinks(text: string): string[] {
   );
 }
 
+// Code, which Slack shows as text and never links, and the escapes before it,
+// which keep a backslashed backtick from opening a span (as in LINKIFY_PATTERN).
+const CODE_PATTERN = new RegExp(
+  [
+    String.raw`\\[\s\S]`,
+    "```[\\s\\S]*?(?:```|$)",
+    "~~~[\\s\\S]*?(?:~~~|$)",
+    String.raw`(?<!\`)(\`+)(?!\`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!\`)\1(?!\`)`,
+  ].join("|"),
+  "g",
+);
+// The links `renderTaskCitations` writes into Slack text: a `[N]` marker or a ✓ check.
+const CITATION_LINK = /<[^<>|\s]+\|(?:\[\d+\]|✓)>/g;
+
+/**
+ * The links a reader can click in Slack text: http(s) links outside code
+ * spans and fences. Citation markers and checks are not counted, so a cited
+ * source keeps its caption entry.
+ */
+export function clickableLinks(text: string): string[] {
+  return outputLinks(
+    text
+      .replace(CODE_PATTERN, (match) => (match.startsWith("\\") ? match : " "))
+      .replace(CITATION_LINK, " "),
+  );
+}
+
+/**
+ * The clickable links of Block Kit blocks: those in `mrkdwn` and `markdown`
+ * text, link buttons and rich-text links. `plain_text` never links.
+ */
+export function blockClickableLinks(blocks: unknown): string[] {
+  const links: string[] = [];
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const record = node as Record<string, unknown>;
+    if ((record.type === "mrkdwn" || record.type === "markdown") && typeof record.text === "string")
+      links.push(...clickableLinks(record.text));
+    if ((record.type === "button" || record.type === "link") && typeof record.url === "string")
+      links.push(record.url);
+    for (const value of Object.values(record)) if (value && typeof value === "object") visit(value);
+  };
+  visit(blocks);
+  return links;
+}
+
 function truncate(label: string): string {
   return label.length <= MAX_LINK_LABEL_LENGTH
     ? label
