@@ -989,6 +989,15 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}ui/configuration`,
       },
       {
+        key: "CLAUDE_PROMPT_CACHE_TTL_DYNAMIC",
+        label: "Dynamic prompt cache TTL (Claude)",
+        description:
+          "Pick the main-thread prompt cache TTL when each Claude session starts. 5m (the cheaper cache write) when the same agent had tool activity, or another session of it produced output, in the last 4 minutes. 1h otherwise, so the first call's rewrite of the shared prompt prefix serves the sessions of the next hour. Off by default: every session uses 1h. An explicit CLAUDE_CODE_PROMPT_CACHE_TTL row beats this rule. Claude Code reads the TTL at session start only, so keep an agent with long waits inside one session (for example on CI) on 1h: set an agent-scoped CLAUDE_CODE_PROMPT_CACHE_TTL=1h row, or turn this on per agent instead of globally. Applies to new sessions.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}ui/configuration`,
+      },
+      {
         key: "MODEL_WINDOW_EXHAUSTED_POLICY",
         label: "Model window exhausted policy",
         description:

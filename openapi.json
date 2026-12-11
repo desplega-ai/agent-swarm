@@ -18739,6 +18739,91 @@
         }
       }
     },
+    "/api/agents/{id}/prompt-cache-ttl": {
+      "get": {
+        "summary": "Prompt cache TTL for a Claude session of this agent that starts now",
+        "tags": [
+          "Agents"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Task of the starting session; its own row is ignored"
+            },
+            "required": false,
+            "description": "Task of the starting session; its own row is ignored",
+            "name": "taskId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ttl is null when CLAUDE_PROMPT_CACHE_TTL_DYNAMIC is off for the agent or an explicit TTL row exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ttl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "5m",
+                        "1h",
+                        null
+                      ]
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "disabled",
+                        "explicit",
+                        "recent-activity",
+                        "live-session",
+                        "cold"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "ttl",
+                    "reason"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Agent not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/agents/{id}/runtime-instances": {
       "get": {
         "summary": "List runtime instances serving an agent",
