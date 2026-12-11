@@ -78,20 +78,14 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       name: "general",
       citations: [citation, background],
       count: 2,
-      expected: [
-        `<${ref}|[1]> Release evidence`,
-        `📚 <${ref}|Background>`,
-      ],
+      expected: [`<${ref}|[1]> Release evidence`, `📚 <${ref}|Background>`],
     },
     {
       name: "refused",
       citations: [citation, { ...background, general: undefined }],
       count: 2,
       refusedWith: "Citation 2 is not referenced in the output",
-      expected: [
-        `<${ref}|[1]> Release evidence`,
-        `📚 <${ref}|Background>`,
-      ],
+      expected: [`<${ref}|[1]> Release evidence`, `📚 <${ref}|Background>`],
     },
     {
       name: "unverified",
