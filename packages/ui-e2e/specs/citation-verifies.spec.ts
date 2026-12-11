@@ -81,7 +81,9 @@ async function finishedSession(
 async function injectVerification(
   page: Page,
   taskId: string,
-  citations: readonly (typeof CITATION)[] = [CITATION],
+  citations: readonly (Omit<typeof CITATION, "resolvedUrl"> & {
+    resolvedUrl: string | null;
+  })[] = [CITATION],
 ): Promise<void> {
   // A session read can sit under another id than the task: match every session
   // read and decorate the task wherever it appears.
@@ -436,6 +438,76 @@ test.describe("phone", () => {
     await page.touchscreen.tap(10, outsideY);
     await expect(list).toBeHidden();
     await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await clean.assertClean();
+  });
+
+  test("tapping a single claim with 35 linkless sources and one URL opens a scrollable popover with the link in the viewport", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const mixed = [
+      ...Array.from({ length: 35 }, (_, i) => ({
+        index: i + 1,
+        kind: "memory",
+        ref: `mem-${i + 1}`,
+        label: `Note ${i + 1}`,
+        resolvedUrl: null,
+        verified: "unchecked",
+        verifies: CLAIM,
+      })),
+      {
+        index: 36,
+        kind: "url",
+        ref: EVIDENCE,
+        label: "Final proof",
+        resolvedUrl: EVIDENCE,
+        verified: "unchecked",
+        verifies: CLAIM,
+      },
+    ];
+    const id = await finishedSession(api, swarm, seed!.user.id, "Release fixed [citation:1].");
+    await injectVerification(page, id, mixed);
+    await page.goto(`/sessions/${id}`);
+
+    const reply = page.locator('[data-slot="swarm-reply"]');
+    await expect(reply).toContainText("Release fixed");
+
+    const check = reply
+      .locator('[data-slot="verified-checks"]')
+      .getByRole("button", { name: `Verified: ${CLAIM}` });
+    await expect(check).toBeVisible();
+
+    await check.tap();
+    const list = page.getByRole("dialog", { name: `Verified: ${CLAIM}` });
+    await expect(list).toBeVisible();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+    const viewport = page.viewportSize()!;
+    const listBox = (await list.boundingBox())!;
+    expect(listBox.y).toBeGreaterThanOrEqual(0);
+    expect(listBox.y + listBox.height).toBeLessThanOrEqual(viewport.height);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+
+    const scrolled = await list.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    expect(scrolled).toBeGreaterThan(0);
+
+    const link = list.getByRole("link", { name: "Final proof ↗" });
+    const currentListBox = (await list.boundingBox())!;
+    const linkBox = (await link.boundingBox())!;
+    expect(linkBox.y).toBeGreaterThanOrEqual(Math.max(0, currentListBox.y));
+    expect(linkBox.y + linkBox.height).toBeLessThanOrEqual(
+      Math.min(viewport.height, currentListBox.y + currentListBox.height),
+    );
+    const popup = page.waitForEvent("popup");
+    await link.tap();
+    expect((await popup).url()).toBe(EVIDENCE);
+    await page.bringToFront();
     await clean.assertClean();
   });
 });
