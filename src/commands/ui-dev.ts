@@ -271,6 +271,64 @@ function withoutCorsHeaders(headers: Headers): Headers {
   return headers;
 }
 
+/**
+ * The request handler of the ui-dev server: API paths go to `apiUrl`, every other path to
+ * `uiUrl`, and the dashboard HTML gets `config` injected.
+ */
+export function createUiDevProxy(opts: {
+  apiUrl: string;
+  uiUrl: string;
+  port: number;
+  config: Record<string, string>;
+  env?: Record<string, string | undefined>;
+  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
+}): (req: Request) => Promise<Response> {
+  const { apiUrl, uiUrl, port, config, env = process.env, fetchImpl = fetch } = opts;
+  // A DNS-rebound name reaches the loopback socket with its own Host: refuse it.
+  const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  return async (req) => {
+    if (!allowedHosts.has((req.headers.get("host") ?? "").toLowerCase())) {
+      return new Response("ui-dev: Host must be 127.0.0.1 or localhost\n", { status: 403 });
+    }
+    const url = new URL(req.url);
+    const toApi = API_PATH.test(url.pathname);
+    const headers = withoutHopHeaders(req.headers);
+    // The key and the page-session cookie go to the swarm API only, never to the UI host.
+    if (!toApi) {
+      headers.delete("authorization");
+      headers.delete("cookie");
+    }
+    let res: Response;
+    try {
+      const target = `${toApi ? apiUrl : uiUrl}${url.pathname}${url.search}`;
+      res = await fetchImpl(
+        target,
+        withApiHeaders(
+          apiUrl,
+          target,
+          {
+            method: req.method,
+            headers,
+            body:
+              req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+            redirect: "manual",
+          },
+          env,
+        ),
+      );
+    } catch (error) {
+      return new Response(`ui-dev: upstream unreachable: ${String(error)}`, { status: 502 });
+    }
+    const resHeaders = withoutHopHeaders(res.headers);
+    if (!toApi) withoutCorsHeaders(resHeaders);
+    if (!toApi && (res.headers.get("content-type") ?? "").includes("text/html")) {
+      const html = injectRuntimeConfig(await res.text(), config);
+      return new Response(html, { status: res.status, headers: resHeaders });
+    }
+    return new Response(res.body, { status: res.status, headers: resHeaders });
+  };
+}
+
 /** `agent-swarm ui-dev` (src/cli.tsx routes here; its COMMAND_HELP holds the help text). */
 export async function runUiDev(argv: string[]): Promise<number> {
   const uiUrl = getAppUrl();
@@ -295,19 +353,22 @@ export async function runUiDev(argv: string[]): Promise<number> {
     return 2;
   }
 
-  const { apiUrl, port } = session.options;
+  const { port } = session.options;
   const origin = `http://127.0.0.1:${port}`;
-  // A DNS-rebound name reaches the loopback socket with its own Host: refuse it.
-  const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
-  // shortcut: swarm key in a loopback-only HTML response; upgrade to a per-run user token
-  // (POST /api/users/{id}/mcp-tokens, revoked on exit) if this is ever served beyond loopback.
-  const config = {
-    VITE_API_URL: origin,
-    VITE_API_KEY: session.apiKey,
-    VITE_USER_ID: session.user.id,
-    // Agent preview load: no UI telemetry, no nudge or popup overlays.
-    VITE_AGENT_PREVIEW: "1",
-  };
+  const handle = createUiDevProxy({
+    apiUrl: session.options.apiUrl,
+    uiUrl,
+    port,
+    // shortcut: swarm key in a loopback-only HTML response; upgrade to a per-run user token
+    // (POST /api/users/{id}/mcp-tokens, revoked on exit) if this is ever served beyond loopback.
+    config: {
+      VITE_API_URL: origin,
+      VITE_API_KEY: session.apiKey,
+      VITE_USER_ID: session.user.id,
+      // Agent preview load: no UI telemetry, no nudge or popup overlays.
+      VITE_AGENT_PREVIEW: "1",
+    },
+  });
 
   let server: ReturnType<typeof Bun.serve>;
   try {
@@ -317,42 +378,7 @@ export async function runUiDev(argv: string[]): Promise<number> {
       // Streamed API responses (SSE) stay open past Bun's 10 s idle default.
       idleTimeout: 0,
       // shortcut: no WebSocket proxy (only Comb file presence uses one); add it if a view needs it.
-      async fetch(req) {
-        if (!allowedHosts.has((req.headers.get("host") ?? "").toLowerCase())) {
-          return new Response("ui-dev: Host must be 127.0.0.1 or localhost\n", { status: 403 });
-        }
-        const url = new URL(req.url);
-        const toApi = API_PATH.test(url.pathname);
-        const headers = withoutHopHeaders(req.headers);
-        // The key and the page-session cookie go to the swarm API only, never to the UI host.
-        if (!toApi) {
-          headers.delete("authorization");
-          headers.delete("cookie");
-        }
-        let res: Response;
-        try {
-          const target = `${toApi ? apiUrl : uiUrl}${url.pathname}${url.search}`;
-          res = await fetch(
-            target,
-            withApiHeaders(apiUrl, target, {
-              method: req.method,
-              headers,
-              body:
-                req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
-              redirect: "manual",
-            }),
-          );
-        } catch (error) {
-          return new Response(`ui-dev: upstream unreachable: ${String(error)}`, { status: 502 });
-        }
-        const resHeaders = withoutHopHeaders(res.headers);
-        if (!toApi) withoutCorsHeaders(resHeaders);
-        if (!toApi && (res.headers.get("content-type") ?? "").includes("text/html")) {
-          const html = injectRuntimeConfig(await res.text(), config);
-          return new Response(html, { status: res.status, headers: resHeaders });
-        }
-        return new Response(res.body, { status: res.status, headers: resHeaders });
-      },
+      fetch: handle,
     });
   } catch (error) {
     console.error(`ui-dev: ${error instanceof Error ? error.message : String(error)}`);
