@@ -43,7 +43,7 @@ async function summarize(ctx: ScenarioContext, label: string) {
         output: `${summary} [citation:1]`,
         citations: [
           { index: 1, kind: "url", ref: "https://example.com/checks", label: "Checks" },
-          // A verification: its ✓ count follows the footer on Slack.
+          // A verification with no marker: its linked ✓ in the caption follows the footer on Slack.
           {
             index: 2,
             kind: "url",
@@ -137,7 +137,7 @@ export const slackReplyFooterToggle: Scenario = {
       const on = await summarize(ctx, "footer-on");
       expect(on.blocks.includes(on.shortId), "The outcome has no footer with the default setting");
       expect(
-        on.blocks.includes("✓ 1 checked"),
+        on.blocks.includes("<https://example.com/checks|✓> checks page loads 200"),
         "The outcome lost the verified check with the footer on",
       );
     } finally {
