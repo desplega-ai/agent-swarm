@@ -627,6 +627,26 @@ On success the pi wrapper also returns the server's `structuredContent` next to 
 
 **pi codemode** (`PI_CODEMODE`, default off): adds `createCodemodeExtension({ mode: "on", models })` (`models` follows `PI_CODEMODE_MODELS`, default off, only with codemode on; the usage of a script's `models.*` calls reaches `getSessionStats()` cost, proven in `src/tests/providers/pi-cost.test.ts`), wrapped by `createBoundedCodemodeExtension` (120 s per-script deadline, 32 nested calls, 4 concurrent), and `+codemode` on every pi session. Never switch to `mode: "only"`: lifecycle tools must stay directly callable.
 
+## Stop after the task closes
+
+After a successful closing call (`store-progress` with status `completed` or `failed`, or `defer-task`) on the session's own task, the model turn that follows only restates the stored output. The harnesses below stop the session at that point, as a normal completion: exit code 0, cost report, session-end work. The rule (`isTaskClosingCall`, `swarmToolSucceeded`) is in `src/utils/task-close.ts`. `store-progress` takes `taskId` as optional, so a call without it counts as the session's own task.
+
+| Provider | Where | How it knows the call succeeded | Next model request |
+|---|---|---|---|
+| `claude` | `PostToolUse` in `src/hooks/hook.ts` prints `{"continue": false}` | `success: true` in the tool result | not sent |
+| `codex` | `item.completed` in `src/providers/codex-adapter.ts` sends `turn/interrupt` | `success: true` in the MCP result | sent, then cancelled |
+| `pi` | `tool_execution_end` in `src/providers/pi-mono-adapter.ts` calls `abort()` | the tool result is not an error | not sent |
+| `opencode` | `session.tool.success` in `src/providers/opencode-adapter.ts`, then `interrupt` after the step reports its usage | `metadata.toolCalls[].status === "completed"` | sent, then cancelled |
+
+Facts that the live tests found (2026-12-11), keep them in mind for a new harness:
+
+- Codex 0.177.1 ignores `continue: false` from a `PostToolUse` hook for an MCP tool. Its hook names the tool `mcp__agent_swarm__store_progress` (underscores).
+- OpenCode reaches swarm tools through its `execute` tool, and a refused swarm call arrives as `session.tool.success` with an error text. Only `metadata.toolCalls[].status` tells the two apart.
+- OpenCode reports token usage when a step ends. A stop before that loses the tokens of the step, and a cost row with `numTurns: 0` makes `POST` and `GET /api/session-costs` answer 500 for that task.
+- A stop on a refused close ends the session with the task still open. Test a new harness with a task that has an `outputSchema` and a first close that does not match it.
+
+The other providers (`amp`, `cursor`, `antigravity`, `dsh`, `acp`, `claude-managed`, `grok`, `fx`, `devin`) keep the runner backstop: `reconcileActiveTasks` aborts a session whose task is terminal, at most `RUNNER_TASK_RECONCILE_INTERVAL_MS` (30 s) later. pi with `PI_CODEMODE` on and OpenCode with direct tool calls are not covered either.
+
 ## Native tool interception
 
 Every harness reports its own built-in tool calls (bash, read, write, edit) to `POST /api/tool-hooks`, so an extension with `toolSources: ["native"]` can observe, block and rewrite them. The shared client is `src/hooks/native-tool-hooks.ts`; each harness only maps its event to a `NativeCall` and applies the decision. Server side: `src/http/tool-hooks.ts` and [runbooks/extensions.md § Native tool calls](./extensions.md#native-tool-calls).
