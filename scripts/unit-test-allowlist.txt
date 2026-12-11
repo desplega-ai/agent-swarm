@@ -60,6 +60,7 @@ src/utils/secret-scrubber.ts  # secret-scrubber rule corpus
 src/utils/secret-rules.generated.ts  # generated secret rules, checked by the corpus
 src/utils/pr-body-leaks.ts  # PR body leak rule corpus
 src/tests/task-citations-done-claim.test.ts  # done-claim phrase corpus (negations, curly apostrophes): pure matcher, no I/O
+src/utils/swarm-api-fetch.ts  # laptop CLI fetch path for the optional extra API headers; the black-box API suite runs no CLI command
 
 # Migrations: the runner and each SQL file are checked against a scratch DB.
 src/be/migrations/  # migration runner and SQL files
