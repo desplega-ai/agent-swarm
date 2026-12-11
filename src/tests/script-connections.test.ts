@@ -684,7 +684,7 @@ describe("script connections", () => {
       // 430 backfills agent_tasks from scheduled_tasks, which this fixture does not create.
       markMigrationApplied(database, "430_task_deferred_wait.sql");
       // 438 alters runtime_instances, which this fixture does not create.
-      markMigrationApplied(database, "438_profile_sync_receipts.sql");
+      markMigrationApplied(database, "444_profile_sync_receipts.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
