@@ -47,6 +47,8 @@ export const hookStopAfterClose: Scenario = {
       input: Record<string, unknown>;
       /** `structuredContent` of the real call. Claude Code hands it to the hook as a JSON string. */
       response: Record<string, unknown>;
+      /** Sent as `tool_response` in place of the JSON string: Claude Code gives an error as plain text. */
+      errorText?: string;
       ownTaskId?: string;
       subagent?: boolean;
       home?: string;
@@ -74,7 +76,7 @@ export const hookStopAfterClose: Scenario = {
           hook_event_name: "PostToolUse",
           tool_name: `mcp__agent-swarm__${options.tool}`,
           tool_input: options.input,
-          tool_response: JSON.stringify(options.response),
+          tool_response: options.errorText ?? JSON.stringify(options.response),
           tool_use_id: `toolu_${token}`,
           ...(options.subagent ? { agent_id: `subagent-${token}` } : {}),
         }),
@@ -147,6 +149,16 @@ export const hookStopAfterClose: Scenario = {
             ownTaskId: unknownId,
           }),
           "refused close",
+        );
+        expectNoStop(
+          await postToolUse({
+            tool: "store-progress",
+            input: refusedInput,
+            response: refused.data,
+            errorText: refused.text,
+            ownTaskId: unknownId,
+          }),
+          "refused close, error as plain text",
         );
 
         // --- The real close of the session's own task.
