@@ -324,7 +324,7 @@ describe("Heartbeat — reroute-decision fallback (DES-523)", () => {
       scope: "agent",
       scopeId: worker.id,
       key: "OPENCODE_ALLOWED_AGENTS",
-      value: '["team/reviewer"]',
+      value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
     });
     const original = await createTaskExtended("native crash", {
       agentId: worker.id,

@@ -5632,7 +5632,7 @@ export async function spawnProviderProcess(
           authorizeOpencodeAgent: async () => {
             if (adapter.name !== "opencode")
               throw new Error("Native OpenCode selection cannot run on another harness");
-            await authorizeNativeOpencodeAgent({
+            return authorizeNativeOpencodeAgent({
               ...opts,
               taskId: effectiveTaskId,
               opencodeAgent: opts.opencodeAgent!,
@@ -8427,6 +8427,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     );
   }
 
+  // Claims never started whose row may exist or commit late, by runnerSessionId.
+  // Shared by boot resumption and normal polling: a lost acknowledgement may
+  // commit late, so ownership cleanup must survive the boot phase.
+  const unconfirmedSessions = new Map<string, { taskId: string; since: number }>();
   // ========== Resume paused tasks with PRIORITY ==========
   // LEGACY SAFETY NET — kept for tasks that were paused by older worker
   // builds during partial-deploy windows (when the API server already
@@ -8482,10 +8486,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           });
           if (registration !== "confirmed") {
             if (registration === "unconfirmed") {
-              await releaseUnconfirmedSessions(
-                apiConfig,
-                new Map([[resumeRunnerSessionId, { taskId: task.id, since: Date.now() }]]),
-              );
+              unconfirmedSessions.set(resumeRunnerSessionId, {
+                taskId: task.id,
+                since: Date.now(),
+              });
             }
             console.log(
               `[${role}] Not resuming native task ${task.id.slice(0, 8)}: its active session was not confirmed`,
@@ -8770,8 +8774,6 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   const taskReconcileIntervalMs = resolveTaskReconcileIntervalMs();
   const terminalTaskGraceMs = resolveTerminalTaskGraceMs();
   const prepLocks = createKeyedQueue();
-  /** Claims never started whose session row may exist or commit late, by runnerSessionId. */
-  const unconfirmedSessions = new Map<string, { taskId: string; since: number }>();
   // A throw in background prep fails only its own task; the loop keeps polling.
   const failTaskPrep = async (
     taskId: string | undefined,

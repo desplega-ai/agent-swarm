@@ -27,9 +27,11 @@ test("worker rechecks exact task identity, claim epoch and agent-scoped policy",
     key: "OPENCODE_ALLOWED_AGENTS",
     scope: "agent",
     scopeId: "worker",
-    value: '["team/reviewer"]',
+    value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
   };
-  await authorizeNativeOpencodeAgent(input, probe(task, [config]));
+  expect(await authorizeNativeOpencodeAgent(input, probe(task, [config]))).toBe(
+    `sha256:${"a".repeat(64)}`,
+  );
   expect(calls).toHaveLength(3);
   for (const status of ["cancelled", "superseded", "paused", "completed"]) {
     await expect(
@@ -41,6 +43,9 @@ test("worker rechecks exact task identity, claim epoch and agent-scoped policy",
   ).rejects.toThrow("changed");
   await expect(
     authorizeNativeOpencodeAgent(input, probe(task, [{ ...config, scope: "global" }])),
+  ).rejects.toThrow("not permitted");
+  await expect(
+    authorizeNativeOpencodeAgent(input, probe(task, [{ ...config, value: '["team/reviewer"]' }])),
   ).rejects.toThrow("not permitted");
   await expect(
     authorizeNativeOpencodeAgent(input, probe(task, [{ ...config, value: "[]" }])),

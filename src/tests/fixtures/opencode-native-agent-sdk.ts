@@ -3,6 +3,11 @@ import { mkdirSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "@opencode/plugin";
 import { OpenCode } from "@opencode/sdk";
+import {
+  fingerprintOpencodeAgent,
+  nativeApprovalArtifact,
+  nativeInstructionsFromRaw,
+} from "../../providers/opencode-agent-fingerprint";
 import { createOpencodeSwarmPlugin } from "../../providers/opencode-swarm-plugin";
 
 const directory = realpathSync(process.env.NATIVE_AGENT_FIXTURE_DIR!);
@@ -207,6 +212,28 @@ const host = await OpenCode.create({
                       id: agentId,
                       rootSessionId: () => rootId,
                       systemPrompt: swarmMarker,
+                      authorize: async () => {
+                        if (!readAgent) throw new Error("No agent for synthetic approval");
+                        if (!rootId) throw new Error("No root for synthetic approval");
+                        return fingerprintOpencodeAgent(
+                          nativeApprovalArtifact(
+                            (await readAgent()).data,
+                            nativeInstructionsFromRaw(
+                              await host.experimental.session.contextRaw({
+                                sessionID: rootId,
+                                includePrompt: true,
+                              }),
+                            ),
+                          ),
+                        );
+                      },
+                      readInstructions: async (sessionID) =>
+                        nativeInstructionsFromRaw(
+                          await host.experimental.session.contextRaw({
+                            sessionID,
+                            includePrompt: true,
+                          }),
+                        ),
                     },
                   },
                 ),
@@ -256,7 +283,21 @@ try {
       await done.catch(() => {});
     }
   };
-  if (scenario !== "allowed") {
+  if (scenario === "late-instructions") {
+    await prompt();
+    await host.sessions.instructions.entry.put({
+      sessionID: session.id,
+      key: "late-source",
+      value: "UNAPPROVED_LATE_INSTRUCTIONS",
+    });
+    let denied = false;
+    try {
+      await prompt();
+    } catch {
+      denied = true;
+    }
+    console.log(JSON.stringify({ denied, requests: requests.length }));
+  } else if (scenario !== "allowed") {
     let denied = false;
     try {
       await prompt();

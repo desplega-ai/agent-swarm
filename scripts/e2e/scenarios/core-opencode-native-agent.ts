@@ -39,7 +39,7 @@ export const coreOpencodeNativeAgent: Scenario = {
       scope: "agent",
       scopeId: worker,
       key: "OPENCODE_ALLOWED_AGENTS",
-      value: '["project-reviewer"]',
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
       exportToEnv: false,
     };
     try {

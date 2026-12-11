@@ -11,7 +11,7 @@ export async function authorizeNativeOpencodeAgent(
     claimEpoch?: number;
   },
   fetchImpl: typeof fetch = fetch,
-): Promise<void> {
+): Promise<string> {
   const headers = { Authorization: `Bearer ${input.apiKey}`, "X-Agent-ID": input.agentId };
   const response = await fetchImpl(`${input.apiUrl}/api/tasks/${input.taskId}`, { headers });
   if (!response.ok) throw new Error("Native OpenCode task admission failed");
@@ -49,15 +49,18 @@ export async function authorizeNativeOpencodeAgent(
       row.scopeId === input.agentId &&
       row.key === "OPENCODE_ALLOWED_AGENTS",
   );
-  let allowed = false;
+  let fingerprint: string | undefined;
   try {
-    allowed =
-      rows.length === 1 &&
-      parseOpencodeAgentAllowlist(rows[0]?.value).includes(input.opencodeAgent);
+    if (rows.length === 1) {
+      fingerprint = parseOpencodeAgentAllowlist(rows[0]?.value).find(
+        (entry) => entry.id === input.opencodeAgent,
+      )?.fingerprint;
+    }
   } catch {
     // Parser diagnostics can quote policy input. Keep execution errors bounded.
   }
-  if (!allowed) {
+  if (!fingerprint) {
     throw new Error("Native OpenCode agent is not permitted by the worker policy");
   }
+  return fingerprint;
 }

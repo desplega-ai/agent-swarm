@@ -26,7 +26,7 @@ test("types and submits the full worker-local native ID @local", async ({
     scope: "agent",
     scopeId: worker.id,
     key: "OPENCODE_ALLOWED_AGENTS",
-    value: '["team/reviewer"]',
+    value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
     exportToEnv: false,
   });
   await page.goto("/tasks?new=true");

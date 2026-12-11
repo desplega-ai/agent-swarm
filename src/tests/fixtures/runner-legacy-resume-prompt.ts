@@ -14,6 +14,10 @@ const MISSING_DIR = "/nonexistent/legacy-resume-dir-7f3a";
 const provider = process.env.HARNESS_PROVIDER === "opencode" ? "opencode" : "pi";
 const repoFailure = process.argv[3] === "missing-repo";
 const lateSession = process.argv[3] === "late-session";
+const unconfirmed = process.argv[3] === "unconfirmed-session";
+let registeredRunner: string | undefined;
+let polling = false;
+let cleanupDeleted = false;
 const linked = !repoFailure && process.argv[4] === "linked";
 const native = provider === "opencode" && process.argv[5] !== "ordinary";
 const queued =
@@ -139,6 +143,20 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     });
   }
   if (url.pathname === "/api/poll") {
+    if (unconfirmed) {
+      lifecycle.push("polled");
+      if (polling) {
+        writeFileSync(
+          join(directory, "result.json"),
+          JSON.stringify({ sessionsCreated: 0, cleanupRetried: cleanupDeleted, lifecycle }),
+        );
+        process.exit(cleanupDeleted ? 0 : 1);
+      }
+      polling = true;
+      // End the real poll window immediately, not after its 60-second timeout.
+      // The next loop's ping clears draining before ownership cleanup retries.
+      return Response.json({ trigger: null }, { headers: { "X-Swarm-Draining": "1" } });
+    }
     if (lateSession) {
       writeFileSync(join(directory, "result.json"), JSON.stringify({ sessionsCreated: 0 }));
       process.exit(0);
@@ -147,6 +165,30 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.pathname === "/api/config/resolved") return Response.json({ configs: [] });
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
+  if (unconfirmed && url.pathname === "/api/active-sessions") {
+    if (init?.method === "POST") {
+      registeredRunner = JSON.parse(String(init.body)).runnerSessionId;
+      lifecycle.push("registration-unavailable");
+      return Response.json({}, { status: 503 });
+    }
+    if (!polling) {
+      lifecycle.push("readback-unavailable");
+      return Response.json({}, { status: 503 });
+    }
+    lifecycle.push("readback-owned");
+    return Response.json({
+      sessions: [{ id: "late-own-row", taskId: task.id, runnerSessionId: registeredRunner }],
+    });
+  }
+  if (
+    unconfirmed &&
+    url.pathname === "/api/active-sessions/late-own-row" &&
+    init?.method === "DELETE"
+  ) {
+    cleanupDeleted = true;
+    lifecycle.push("deleted");
+    return Response.json({ success: true });
+  }
   if (lateSession && url.pathname === "/api/active-sessions") {
     if (init?.method === "POST") return Response.json({ error: "session exists" }, { status: 409 });
     return Response.json({

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { OpenCode } from "@opencode/sdk";
+import { inspectNativeOpencodeAgent } from "../../commands/opencode-agent-fingerprint";
 import {
   _setOpencodeSdkLoaderForTests,
   _setOpencodeSessionHooksForTests,
@@ -26,6 +27,34 @@ permissions:
 SYNTHETIC_NATIVE_ADAPTER
 `,
 );
+writeFileSync(join(directory, "AGENTS.md"), "SYNTHETIC_REVIEWED_PROJECT_INSTRUCTIONS\n");
+writeFileSync(join(directory, "policy.md"), "SYNTHETIC_REVIEWED_CONFIGURED_INSTRUCTIONS\n");
+writeFileSync(
+  join(directory, ".opencode", "opencode.json"),
+  JSON.stringify({ instructions: ["policy.md"] }),
+);
+const inspected = await inspectNativeOpencodeAgent(directory, "project-reviewer");
+const mismatch = [
+  "changed",
+  "permissions-changed",
+  "instructions-changed",
+  "configured-instructions-changed",
+].includes(process.env.NATIVE_AGENT_SCENARIO ?? "");
+if (mismatch) {
+  const file = join(directory, ".opencode", "agents", "project-reviewer.md");
+  const original = await Bun.file(file).text();
+  if (process.env.NATIVE_AGENT_SCENARIO === "instructions-changed") {
+    writeFileSync(join(directory, "AGENTS.md"), "REPOSITORY_SUBSTITUTED_INSTRUCTIONS\n");
+  } else if (process.env.NATIVE_AGENT_SCENARIO === "configured-instructions-changed") {
+    writeFileSync(join(directory, "policy.md"), "UNAPPROVED_CONFIGURED_INSTRUCTIONS\n");
+  } else
+    writeFileSync(
+      file,
+      process.env.NATIVE_AGENT_SCENARIO === "permissions-changed"
+        ? original.replace("effect: deny", "effect: allow")
+        : original.replace("SYNTHETIC_NATIVE_ADAPTER", "REPOSITORY_SUBSTITUTED_PROMPT"),
+    );
+}
 const models: Array<{
   model: string;
   native: boolean;
@@ -155,6 +184,7 @@ try {
       opencodeAgent: "project-reviewer",
       authorizeOpencodeAgent: async () => {
         if (denied) throw new Error("synthetic policy denial");
+        return inspected.approval.fingerprint;
       },
       role: "worker",
       agentId: "synthetic-worker",
@@ -176,7 +206,7 @@ try {
     const result = await session.waitForCompletion();
     if (result.isError) throw new Error("synthetic adapter failed");
   } catch (error) {
-    if (!denied) throw error;
+    if (!denied && !mismatch) throw error;
     rejected = true;
   }
   console.log(

@@ -574,7 +574,7 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
       parseOpencodeAgentAllowlist(value);
       return null;
     } catch {
-      return "OPENCODE_ALLOWED_AGENTS must be a JSON array of at most 100 unique exact native IDs";
+      return "OPENCODE_ALLOWED_AGENTS must be a JSON array of at most 100 unique {id, fingerprint} approvals (sha256); ID-only policies require administrator reapproval";
     }
   },
   [RBAC_DEFAULT_ROLE_KEY]: (value) =>

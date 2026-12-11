@@ -47,7 +47,7 @@ beforeAll(async () => {
     scope: "agent",
     scopeId: nativeWorkerId,
     key: "OPENCODE_ALLOWED_AGENTS",
-    value: '["project-reviewer"]',
+    value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
   });
   await createSwarmRepo({ url: "https://github.com/acme/widgets.git", name: "widgets" });
   await createSwarmRepo({ url: "git@gitlab.com:team/sub/tools.git", name: "tools" });

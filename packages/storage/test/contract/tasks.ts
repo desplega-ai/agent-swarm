@@ -804,6 +804,56 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
     });
 
+    test.each([
+      "stale",
+      "boot",
+    ] as const)("%s cleanup retains native ownership, not ordinary sessions", async (cleanup) => {
+      const agents = storage.repos.agents;
+      await agents.insertAgent({
+        id: "cleanup-owner",
+        name: "cleanup owner",
+        isLead: false,
+        status: "idle",
+        maxTasks: 1,
+        provider: null,
+        harnessProvider: null,
+      });
+      for (const [id, status, opencodeAgent] of [
+        ["native-running", "in_progress", "team/reviewer"],
+        ["native-paused", "paused", "team/reviewer"],
+        ["native-finished", "completed", "team/reviewer"],
+        ["ordinary-running", "in_progress", null],
+        ["ordinary-paused", "paused", null],
+      ] as const) {
+        await seedTask(storage, { id, status, opencodeAgent });
+        await agents.insertActiveSession({
+          id: `${id}-session`,
+          agentId: "cleanup-owner",
+          taskId: id,
+          triggerType: "task_assigned",
+          inboxMessageId: null,
+          taskDescription: null,
+          runnerSessionId: `${id}-attempt`,
+          runtimeInstanceId: null,
+          now: T0,
+        });
+      }
+      expect(
+        cleanup === "stale"
+          ? await agents.deleteActiveSessionsBefore(T1)
+          : await agents.deleteActiveSessionsByAgent("cleanup-owner"),
+      ).toBe(3);
+      for (const id of ["native-running", "native-paused"]) {
+        expect(await agents.findActiveSessionByTask(id)).toMatchObject({
+          id: `${id}-session`,
+          runnerSessionId: `${id}-attempt`,
+        });
+      }
+      for (const id of ["native-finished", "ordinary-running", "ordinary-paused"]) {
+        expect(await agents.findActiveSessionByTask(id)).toBeNull();
+      }
+    });
+
     test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {
       await seedTask(storage, { id: "deferring", status: "completed" });
       const wait = {

@@ -50,6 +50,7 @@ import {
 import { snapshotCatalogRows } from "../utils/runtime-model-catalog";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
+import { nativeInstructionsFromRaw } from "./opencode-agent-fingerprint";
 import { OpenRouterBilling } from "./opencode-billing";
 import {
   createOpencodeSwarmPlugin,
@@ -1127,6 +1128,14 @@ export class OpencodeAdapter implements ProviderAdapter {
                     id: nativeAgent,
                     rootSessionId: () => sessionId,
                     systemPrompt: config.systemPrompt,
+                    authorize: config.authorizeOpencodeAgent!,
+                    readInstructions: async (sessionID) =>
+                      nativeInstructionsFromRaw(
+                        await host.experimental.session.contextRaw({
+                          sessionID,
+                          includePrompt: true,
+                        }),
+                      ),
                     onResolved: (id) => reportNativeSelection?.(id),
                   },
                 }

@@ -21,6 +21,13 @@ import {
 } from "../hooks/native-tool-hooks";
 import { renderGoalReminder } from "../prompts/goal-reminder";
 import {
+  assertNativeInstructionHistory,
+  type NativeInstruction,
+  nativeApprovalArtifact,
+  nativeInstructionsFromContext,
+  verifyOpencodeAgentFingerprint,
+} from "./opencode-agent-fingerprint";
+import {
   apiHeaders,
   checkShouldBlockPolling,
   fetchConcurrentContext,
@@ -40,6 +47,8 @@ export interface OpencodeSwarmPluginOptions {
     id: string;
     rootSessionId: () => string | undefined;
     systemPrompt: string;
+    authorize: () => Promise<string>;
+    readInstructions: (sessionID: string) => Promise<NativeInstruction[]>;
     onResolved?: (id: string) => void;
   };
   /** Receives the tool lister once OpenCode sets the plugin up. */
@@ -113,6 +122,7 @@ export function createOpencodeSwarmPlugin(
   };
   // Outside setup: an OpenCode location reload reactivates this plugin object.
   let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
+  let approvedFingerprint: string | undefined;
   /** Built-in calls in flight, so the post report carries a real duration. */
   const nativeStartedAt = new Map<string, number>();
   const nativeCall = (event: { tool: string; id: string; input: unknown }) => ({
@@ -129,6 +139,7 @@ export function createOpencodeSwarmPlugin(
       options.onToolRegistry?.(() => ctx.tool.list());
       const verifyNativeSnapshot = async (sessionID: string) => {
         if (!native || sessionID !== native.rootSessionId()) return;
+        assertNativeInstructionHistory(await ctx.session.context({ sessionID }));
         const current = await ctx.agent.get({ agentID: native.id }).catch(() => undefined);
         if (!nativeSnapshot || !current || !isDeepStrictEqual(current.data, nativeSnapshot)) {
           throw new Error(
@@ -151,6 +162,14 @@ export function createOpencodeSwarmPlugin(
               ) {
                 throw new Error("Native OpenCode agent is unavailable for primary execution");
               }
+              approvedFingerprint = await native.authorize();
+              verifyOpencodeAgentFingerprint(
+                nativeApprovalArtifact(
+                  selected.data,
+                  await native.readInstructions(event.sessionID),
+                ),
+                approvedFingerprint,
+              );
               nativeSnapshot = structuredClone(selected.data);
               native.onResolved?.(nativeSnapshot.id);
             }
@@ -231,6 +250,12 @@ export function createOpencodeSwarmPlugin(
       // Then hand the final request to the composition measurement.
       await ctx.session.hook("context", async (event) => {
         await verifyNativeSnapshot(event.sessionID);
+        if (native && event.sessionID === native.rootSessionId()) {
+          verifyOpencodeAgentFingerprint(
+            nativeApprovalArtifact(nativeSnapshot, nativeInstructionsFromContext(event)),
+            approvedFingerprint ?? "",
+          );
+        }
         nativeSystem(event);
         if (config.isLead) {
           const concurrent = await fetchConcurrentContext(config);
@@ -260,6 +285,12 @@ export function createOpencodeSwarmPlugin(
       // PreCompact parity: keep the task goal in the checkpoint summary.
       await ctx.session.hook("compaction", async (event) => {
         await verifyNativeSnapshot(event.sessionID);
+        if (native && event.sessionID === native.rootSessionId()) {
+          verifyOpencodeAgentFingerprint(
+            nativeApprovalArtifact(nativeSnapshot, nativeInstructionsFromContext(event)),
+            approvedFingerprint ?? "",
+          );
+        }
         nativeSystem(event);
         if (!config.taskId) return;
         const task = await fetchTaskDetails(config);

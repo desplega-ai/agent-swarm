@@ -668,7 +668,7 @@ export default extension;
         scope: "agent",
         scopeId: worker.id,
         key: "OPENCODE_ALLOWED_AGENTS",
-        value: '["team/reviewer"]',
+        value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
       });
     const caller = await createAgent({ name: "coordinator", isLead: true, status: "idle" });
     await installSource(

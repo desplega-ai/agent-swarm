@@ -19,11 +19,19 @@ export const OpencodeAgentIdSchema = z
     "Expected an exact native OpenCode agent ID (swarm is reserved)",
   );
 
-const AllowlistSchema = z
-  .array(OpencodeAgentIdSchema)
-  .max(100)
-  .refine((ids) => new Set(ids).size === ids.length);
+export const OpencodeAgentApprovalSchema = z
+  .object({
+    id: OpencodeAgentIdSchema,
+    fingerprint: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  })
+  .strict();
+export type OpencodeAgentApproval = z.infer<typeof OpencodeAgentApprovalSchema>;
 
-export function parseOpencodeAgentAllowlist(value: string | undefined): string[] {
+const AllowlistSchema = z
+  .array(OpencodeAgentApprovalSchema)
+  .max(100)
+  .refine((entries) => new Set(entries.map((entry) => entry.id)).size === entries.length);
+
+export function parseOpencodeAgentAllowlist(value: string | undefined): OpencodeAgentApproval[] {
   return value === undefined ? [] : AllowlistSchema.parse(JSON.parse(value));
 }

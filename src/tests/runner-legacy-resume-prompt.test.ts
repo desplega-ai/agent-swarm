@@ -73,9 +73,9 @@ describe("runner legacy paused-task resume prompt", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test(
-    "native paused restart refuses a delayed original attempt's session ownership",
-    async () => {
+  test.each(["late-session", "unconfirmed-session"])(
+    "native paused restart refuses unknown ownership and retains cleanup retries (%s)",
+    async (scenario) => {
       const directory = mkdtempSync(join(tmpdir(), "native-resume-late-session-"));
       try {
         const result = await runChild(
@@ -83,7 +83,7 @@ describe("runner legacy paused-task resume prompt", () => {
             process.execPath,
             join(import.meta.dir, "fixtures/runner-legacy-resume-prompt.ts"),
             directory,
-            "late-session",
+            scenario,
           ],
           {
             cwd: directory,
@@ -99,15 +99,33 @@ describe("runner legacy paused-task resume prompt", () => {
               DATABASE_PATH: ":memory:",
               ANONYMIZED_TELEMETRY: "false",
               STEERING_ENABLED: "false",
+              AGENT_SWARM_TEST_MODE: "true",
             },
           },
         );
-        // Both outcomes exit the fixture; only the refused attempt polls without spawning.
+        // Both refused and unconfirmed ownership reach polling without spawning.
         expect(result.stdout).toContain("active session was not confirmed");
         expectChildOk(result, "paused restart ownership fixture");
-        expect(
-          JSON.parse(readFileSync(join(directory, "result.json"), "utf8")).sessionsCreated,
-        ).toBe(0);
+        const ownership = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"));
+        expect(ownership.sessionsCreated).toBe(0);
+        if (scenario === "unconfirmed-session") {
+          expect(ownership.cleanupRetried).toBe(true);
+          expect(ownership.lifecycle).toEqual([
+            "registration-unavailable",
+            "readback-unavailable",
+            "registration-unavailable",
+            "readback-unavailable",
+            "registration-unavailable",
+            "readback-unavailable",
+            "readback-unavailable",
+            "polled",
+            "readback-owned",
+            "deleted",
+            "polled",
+          ]);
+          // The runner consumed the successful DELETE response before exiting.
+          expect(result.stdout).toContain("Released the unconfirmed session row");
+        }
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }

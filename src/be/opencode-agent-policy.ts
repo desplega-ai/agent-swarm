@@ -30,12 +30,12 @@ export async function opencodeAgentSelectionError(input: {
   try {
     if (
       rows.length !== 1 ||
-      !parseOpencodeAgentAllowlist(rows[0]?.value).includes(input.opencodeAgent)
+      !parseOpencodeAgentAllowlist(rows[0]?.value).some((entry) => entry.id === input.opencodeAgent)
     ) {
       return "Native OpenCode agent is not permitted by the worker policy";
     }
   } catch {
-    return "Native OpenCode worker policy is invalid";
+    return "Native OpenCode worker policy requires approved {id, fingerprint} entries; obtain a fingerprint and ask an administrator to reapprove";
   }
   return null;
 }

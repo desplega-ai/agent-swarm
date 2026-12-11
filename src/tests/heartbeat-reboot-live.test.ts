@@ -140,7 +140,9 @@ describe("Reboot sweep live sessions (TLA+ counterexample)", () => {
         scope: "agent",
         scopeId: agent.id,
         key: "OPENCODE_ALLOWED_AGENTS",
-        value: '["project-reviewer"]',
+        value: JSON.stringify([
+          { id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` },
+        ]),
       });
       const task = await createTaskExtended("Native retry audit", {
         agentId: agent.id,

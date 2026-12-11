@@ -36,7 +36,7 @@ beforeAll(async () => {
     scope: "agent",
     scopeId: "native-worker",
     key: "OPENCODE_ALLOWED_AGENTS",
-    value: '["team/reviewer"]',
+    value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
   });
 });
 afterAll(() => closeDb());
@@ -61,12 +61,44 @@ test("policy denies non-approved selection before storage", async () => {
   );
 });
 
+test("legacy ID-only policies require explicit administrator reapproval", async () => {
+  const stored = await upsertSwarmConfig({
+    scope: "agent",
+    scopeId: "native-worker",
+    key: "OPENCODE_ALLOWED_AGENTS",
+    value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+  });
+  await getDbClient().run("UPDATE swarm_config SET value = ? WHERE id = ?", [
+    '["team/reviewer"]',
+    stored.id,
+  ]);
+  try {
+    expect(
+      await opencodeAgentSelectionError({
+        agentId: "native-worker",
+        opencodeAgent: "team/reviewer",
+      }),
+    ).toContain("reapprove");
+    await expect(
+      createTaskExtended("unapproved legacy definition", {
+        agentId: "native-worker",
+        opencodeAgent: "team/reviewer",
+      }),
+    ).rejects.toThrow("reapprove");
+  } finally {
+    await getDbClient().run("UPDATE swarm_config SET value = ? WHERE id = ?", [
+      stored.value,
+      stored.id,
+    ]);
+  }
+});
+
 test("secret-marked allowlists are rejected at write and admission boundaries", async () => {
   const policy = {
     scope: "agent" as const,
     scopeId: "native-worker",
     key: "OPENCODE_ALLOWED_AGENTS",
-    value: '["team/reviewer"]',
+    value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
   };
   await expect(upsertSwarmConfig({ ...policy, isSecret: true })).rejects.toThrow(
     "must not be secret",
@@ -109,13 +141,14 @@ test("native Resume retains active attempt ownership until scoped stop cleanup",
     triggerType: "task_assigned",
     runnerSessionId: "still-running-native",
   });
-  await pauseTask(task.id);
   await getDbClient().run("UPDATE active_sessions SET lastHeartbeatAt = ? WHERE taskId = ?", [
     "2020-01-01T00:00:00.000Z",
     task.id,
   ]);
   await cleanupStaleSessions();
   await cleanupAgentSessions("native-worker");
+  expect((await getActiveSessionForTask(task.id))?.id).toBe(session.id);
+  await pauseTask(task.id);
   for (const queueForDispatch of [true, false]) {
     await expect(resumeTask(task.id, { queueForDispatch })).rejects.toThrow("active session");
     expect((await getTaskById(task.id))?.status).toBe("paused");

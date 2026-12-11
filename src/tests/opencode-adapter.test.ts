@@ -19,8 +19,26 @@ import {
   OpencodeAdapter,
   type OpencodeSession,
 } from "../providers/opencode-adapter";
+import {
+  fingerprintOpencodeAgent,
+  nativeApprovalArtifact,
+} from "../providers/opencode-agent-fingerprint";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
 import { clearVolatileSecretsForTesting } from "../utils/secret-scrubber";
+
+const approvedSyntheticAgent = async () =>
+  fingerprintOpencodeAgent(
+    nativeApprovalArtifact(
+      {
+        id: "team/project-reviewer",
+        system: "native instructions",
+        mode: "primary",
+        hidden: false,
+        permissions: [{ action: "edit", resource: "*", effect: "deny" }],
+      },
+      [],
+    ),
+  );
 
 const SESSION_ID = "ses_test";
 
@@ -89,6 +107,7 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
     synthetics: [] as Array<Record<string, unknown>>,
     interrupts: [] as unknown[],
     closeCalls: 0,
+    experimental: { session: { contextRaw: async () => ({ source: "live", parts: [] }) } },
     mcpListCalls: 0,
     /** Session hooks the plugins registered, with their options. */
     sessionHooks: {} as Record<
@@ -120,6 +139,7 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
       transform: async () => ({ dispose: async () => {} }),
     },
     sessions: {
+      context: async () => [],
       create: async (input: unknown) => {
         host.created.push(input);
         return { id: SESSION_ID };
@@ -174,6 +194,7 @@ function installHost(host: FakeHost, onCreate?: (options: Record<string, unknown
               // Registered when the session config carries a per-task env.
               shell: { hook: async () => {} },
               session: {
+                context: async () => [],
                 hook: async (
                   name: string,
                   fn: (event: unknown) => unknown,
@@ -299,7 +320,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
     const cfg = {
       ...testConfig(),
       opencodeAgent: "team/project-reviewer",
-      authorizeOpencodeAgent: async () => {},
+      authorizeOpencodeAgent: approvedSyntheticAgent,
     };
     const { host, session, emitted } = await startSession([], cfg);
     try {
@@ -364,7 +385,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
     const cfg = {
       ...testConfig(),
       opencodeAgent: "team/project-reviewer",
-      authorizeOpencodeAgent: async () => {},
+      authorizeOpencodeAgent: approvedSyntheticAgent,
     };
     const { host, session } = await startSession([], cfg, { nativeAgent: null });
     try {
@@ -377,6 +398,22 @@ describe("OpencodeAdapter — host and config wiring", () => {
     }
   });
 
+  test("approval revoked between host admission and prompt preflight rejects before inference", async () => {
+    let reads = 0;
+    const { host, session } = await startSession([], {
+      ...testConfig(),
+      opencodeAgent: "team/project-reviewer",
+      authorizeOpencodeAgent: async () => {
+        if (++reads > 1) throw new Error("revoked before preflight");
+        return approvedSyntheticAgent();
+      },
+    });
+    await waitFor(() => host.closeCalls > 0);
+    expect(host.prompts).toEqual([]);
+    expect((await session.waitForCompletion()).isError).toBe(true);
+    expect(reads).toBe(2);
+  });
+
   for (const nativeAgent of [
     { id: "team/project-reviewer", system: "native", mode: "subagent", hidden: false },
     { id: "team/project-reviewer", system: "native", mode: "primary", hidden: true },
@@ -385,7 +422,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
       const cfg = {
         ...testConfig(),
         opencodeAgent: nativeAgent.id,
-        authorizeOpencodeAgent: async () => {},
+        authorizeOpencodeAgent: approvedSyntheticAgent,
       };
       const { host, session } = await startSession([], cfg, { nativeAgent });
       try {
@@ -421,7 +458,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
       const cfg = {
         ...testConfig(),
         opencodeAgent: selector,
-        authorizeOpencodeAgent: async () => {},
+        authorizeOpencodeAgent: approvedSyntheticAgent,
       };
       await expect(
         new OpencodeAdapter().createSession(cfg as ProviderSessionConfig),
@@ -436,7 +473,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
     const cfg = {
       ...testConfig({ model: "unresolved-model" }),
       opencodeAgent: "team/project-reviewer",
-      authorizeOpencodeAgent: async () => {},
+      authorizeOpencodeAgent: approvedSyntheticAgent,
     };
     await expect(new OpencodeAdapter().createSession(cfg)).rejects.toThrow(
       "requires a resolved provider/model",
@@ -448,12 +485,12 @@ describe("OpencodeAdapter — host and config wiring", () => {
     const first = await startSession([], {
       ...testConfig({ systemPrompt: "first envelope" }),
       opencodeAgent: "team/project-reviewer",
-      authorizeOpencodeAgent: async () => {},
+      authorizeOpencodeAgent: approvedSyntheticAgent,
     });
     const second = await startSession([], {
       ...testConfig({ systemPrompt: "second envelope" }),
       opencodeAgent: "team/project-reviewer",
-      authorizeOpencodeAgent: async () => {},
+      authorizeOpencodeAgent: approvedSyntheticAgent,
     });
     try {
       await waitFor(() => first.host.prompts.length > 0 && second.host.prompts.length > 0);

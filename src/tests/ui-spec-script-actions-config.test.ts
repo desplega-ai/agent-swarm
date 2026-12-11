@@ -110,7 +110,9 @@ describe("PUT and DELETE /api/config", () => {
           scope,
           scopeId: scope === "global" ? undefined : LEAD_ID,
           key: "OPENCODE_ALLOWED_AGENTS",
-          value: '["project-reviewer"]',
+          value: JSON.stringify([
+            { id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` },
+          ]),
         }),
       });
     expect((await write({})).status).toBe(403);
@@ -125,7 +127,9 @@ describe("PUT and DELETE /api/config", () => {
         scope: "agent",
         scopeId: LEAD_ID,
         key: "OPENCODE_ALLOWED_AGENTS",
-        value: '["project-reviewer"]',
+        value: JSON.stringify([
+          { id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` },
+        ]),
         isSecret: true,
       }),
     });

@@ -108,6 +108,18 @@ test("setup-time snapshot is a negative control: native config overrides it afte
   expect(result.currentEditAfterReload).toBe("allow");
 }, 60_000);
 
+test.each([
+  "changed",
+  "permissions-changed",
+  "instructions-changed",
+  "configured-instructions-changed",
+])("repo substitution after operator inspection is denied before inference (%s)", async (scenario) => {
+  const result = await runProbe("prompt", false, scenario, true);
+  expect(result.models).toEqual([]);
+  expect(result.closeCalls).toBe(1);
+  expect(result.rejected).toBe(true);
+}, 60_000);
+
 for (const instanceScoped of [false, true]) {
   test(`prompt-boundary snapshot preserves the real native definition across reload (instances=${instanceScoped})`, async () => {
     const result = await runProbe("prompt", instanceScoped);
@@ -145,3 +157,10 @@ for (const scenario of ["missing", "disabled", "subagent"]) {
     expect(result).toEqual({ denied: true, requests: 0 });
   }, 60_000);
 }
+
+test("real SDK instruction-update history cannot bypass approval on the second turn", async () => {
+  expect(await runProbe("prompt", false, "late-instructions")).toEqual({
+    denied: true,
+    requests: 1,
+  });
+}, 60_000);

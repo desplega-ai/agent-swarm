@@ -144,7 +144,7 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
       scope: "agent",
       scopeId: agent.id,
       key: "OPENCODE_ALLOWED_AGENTS",
-      value: '["project-reviewer"]',
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
     });
     const parent = await createTaskExtended("Restricted orphan recovery", {
       agentId: agent.id,
@@ -177,7 +177,7 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
       scope: "agent",
       scopeId: agent.id,
       key: "OPENCODE_ALLOWED_AGENTS",
-      value: '["project-reviewer"]',
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
     });
     await codeLevelTriage();
     expect(await getChildTasks(parent.id)).toEqual([]);
@@ -208,7 +208,7 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
       scope: "agent",
       scopeId: agent.id,
       key: "OPENCODE_ALLOWED_AGENTS",
-      value: '["project-reviewer"]',
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
     });
     const parent = await createTaskExtended("Lead-only native recovery", {
       agentId: agent.id,
@@ -270,7 +270,7 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
       scope: "agent",
       scopeId: agent.id,
       key: "OPENCODE_ALLOWED_AGENTS",
-      value: '["project-reviewer"]',
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
     });
     const parent = await createTaskExtended("Native authorization race", {
       agentId: agent.id,

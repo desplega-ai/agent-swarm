@@ -105,7 +105,10 @@ describe("steering promotion on terminal tasks", () => {
       provider: "opencode",
     });
     const policy = { scope: "agent" as const, scopeId: worker.id, key: "OPENCODE_ALLOWED_AGENTS" };
-    await upsertSwarmConfig({ ...policy, value: '["team/reviewer"]' });
+    await upsertSwarmConfig({
+      ...policy,
+      value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+    });
     const task = await createTaskExtended("native steering parent", {
       agentId: worker.id,
       opencodeAgent: "team/reviewer",
@@ -125,7 +128,10 @@ describe("steering promotion on terminal tasks", () => {
     expect(await getSteeringMessagesForTask(task.id)).toHaveLength(1);
     expect(await getChildTasks(task.id)).toEqual([]);
     // Restoring approval permits the same-worker follow-up, not a default persona.
-    await upsertSwarmConfig({ ...policy, value: '["team/reviewer"]' });
+    await upsertSwarmConfig({
+      ...policy,
+      value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+    });
     const accepted = await requestSteering({ taskId: task.id, message: "approved follow-up" });
     expect(await getTaskById(accepted.promotedTaskId!)).toMatchObject({
       agentId: worker.id,

@@ -118,26 +118,54 @@ existing native primary/all definition in the task's working directory. It
 does not rename the Swarm worker, impersonate another agent, install profiles,
 or change the Swarm-resolved model/provider/credentials.
 
-Before use, a human administrator approves exact IDs on the target worker using
-the existing config API/dashboard configuration editor:
+Before use, an operator inspects the effective definition on the target worker,
+with the same installed SDK, config/plugins and mounted checkout used for tasks:
+
+```sh
+agent-swarm opencode-agent-fingerprint --dir /workspace/repo --agent project-reviewer
+```
+
+The command prints `{ "definition": ..., "approval": { "id": ..., "fingerprint": "sha256:..." } }`.
+Review the **whole definition**, including instructions, request settings and
+ordered permission rules. Inspection stops at native prompt preflight: no model
+inference or tools run, and it does not write an approval or call Swarm.
+Run it only with trusted project configuration/plugins: plugin activation is
+executable code and is not sandboxed by fingerprint verification.
+
+A human administrator saves the reviewed `approval` in the target worker's
+existing config API/dashboard configuration editor (substitute the actual hash):
 
 ```json
 {
   "scope": "agent",
   "scopeId": "<opencode-worker-uuid>",
   "key": "OPENCODE_ALLOWED_AGENTS",
-  "value": "[\"project-reviewer\"]",
+   "value": "[{\"id\":\"project-reviewer\",\"fingerprint\":\"sha256:<64 lowercase hex characters from inspection>\"}]",
   "exportToEnv": false
 }
 ```
 
-The list must not be secret-marked; its IDs are admission metadata, not credentials.
+The list must not be secret-marked; its approvals are admission metadata, not credentials.
 Secret-marked legacy rows fail admission until a human admin resaves them as non-secret.
 The list is human-only (admin when RBAC is enabled), agent-scoped, and never
 exported to a task environment. Agents, including the lead, cannot widen it.
 No global/repository inheritance or wildcard matching applies. Absent/empty
-means no custom selections. Approval of an ID is not proof of worker readiness:
-the repository/config/plugins must already be trusted and prepared on the worker.
+means no custom selections. Legacy ID-only arrays fail closed; inspect and
+reapprove each entry. Agents cannot update fingerprints or auto-approve edits.
+Approvals are hashes of versioned canonical JSON covering every effective native
+definition field **and resolved content** of project/global/configured instruction
+sources (`core/instructions`, `core/cwd-instructions`), not just file paths.
+Object key order is ignored; array/permission-rule/source order is preserved.
+At prompt preflight the worker refreshes authoritative approval, compares the
+resolved artifact and snapshots the definition **before inference or tool execution**.
+The assembled model/compaction context is checked again; SDK instruction-update
+notices during an attempt fail closed rather than silently changing approved
+instructions. Inspection and execution use fresh sessions. Source paths are
+included, so run inspection in the same mounted directory as execution.
+Repository edits to prompt/permissions/settings require human reapproval; no
+fallback to `swarm` or a new hash occurs. SDK/config changes can also require
+reinspection. This binds the definition, not arbitrary repository/plugin code:
+the repository/config/plugins must still be trusted and prepared on the worker.
 
 In **Tasks → Create task → Advanced settings**, select an OpenCode worker and
 fill **Native OpenCode agent**. Leave it empty for the unchanged `swarm` default.
@@ -183,7 +211,7 @@ Resume returns HTTP 409 while the native task has an active session. Pausing
 does not itself stop the host: the owning runtime/operator must stop it and
 acknowledge cleanup of that attempt before requesting Resume. Resume never
 deletes ownership to make a live attempt claimable, and boot/age cleanup retains
-paused native sessions. If stop cannot be confirmed, leave the task paused;
+running and paused native sessions. If stop cannot be confirmed, leave the task paused;
 there is no timeout-based or force-resume override.
 Queued resumes use the paused-task prompt with saved progress and do not reset
 the existing repository checkout to its default branch.
