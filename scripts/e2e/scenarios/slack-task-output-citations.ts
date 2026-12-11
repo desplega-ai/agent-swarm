@@ -102,12 +102,12 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       expected: [`<${ref}|[1]> Release evidence`],
     },
     {
-      // A citation with `verifies` needs no marker; the caption counts it as checked.
+      // A citation with `verifies` needs no marker; the caption keeps its check, linked to the proof.
       name: "verified",
       citations: [citation, { index: 2, kind: "url", ref, verifies: "release page loads 200" }],
       count: 2,
       summary: "Release fixed (verified).",
-      expected: ["✓ 1 checked"],
+      expected: [`<${ref}|✓> release page loads 200`],
     },
   ];
 
