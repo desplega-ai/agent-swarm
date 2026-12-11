@@ -129,6 +129,7 @@ export function verifiedChecks(citations: readonly TaskCitation[]): VerifiedChec
 
 interface HastNode {
   tagName?: string;
+  value?: string;
   properties?: Record<string, unknown>;
   children?: HastNode[];
 }
@@ -137,13 +138,15 @@ interface HastNode {
  * Rehype plugin: renames each `[✓](#verified-N)` link that
  * `renderTaskCitations(..., inlineVerified)` writes to `verified-check`, which
  * `verifiedCheckComponents` draws. Add it after Streamdown's own plugins.
+ * The text must be exactly ✓, so an author's own `#verified-N` link stays a link.
  */
 export function rehypeVerifiedChecks() {
   return (tree: HastNode) => {
     const walk = (node: HastNode) => {
       for (const child of node.children ?? []) {
         const href = child.tagName === "a" ? child.properties?.href : undefined;
-        if (typeof href === "string" && VERIFIED_CHECK_HREF.test(href))
+        const text = child.children?.length === 1 ? child.children[0]?.value : undefined;
+        if (typeof href === "string" && VERIFIED_CHECK_HREF.test(href) && text === "✓")
           child.tagName = "verified-check";
         else walk(child);
       }

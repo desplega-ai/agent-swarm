@@ -123,6 +123,28 @@ describe("inline verified check", () => {
     expect(html).not.toContain("[1]");
     expect(html).not.toContain("#verified");
   });
+
+  test("an author's own #verified-N link stays a link", () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <Streamdown
+          components={verifiedCheckComponents(proofs)}
+          rehypePlugins={[...Object.values(defaultRehypePlugins), rehypeVerifiedChecks]}
+        >
+          {renderTaskCitations(
+            "Read [the verified section](#verified-1). Deployed [citation:1].",
+            proofs,
+            "markdown",
+            false,
+            true,
+          )}
+        </Streamdown>
+      </TooltipProvider>,
+    );
+    // Streamdown draws a link as its own link control.
+    expect(html).toMatch(/data-streamdown="link"[^>]*>the verified section</);
+    expect(html.match(/aria-label="Verified: release page loads 200"/g)).toHaveLength(1);
+  });
 });
 
 describe("TaskVerifiedChecks", () => {
