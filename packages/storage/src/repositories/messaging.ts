@@ -413,13 +413,19 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
   }
 
   private mentions(agentId: string): SqlQuery {
-    // Mentions match the agent id in any letter case, on both engines.
+    // Mentions match the agent id in any letter case, on both engines. The id
+    // goes into the LIKE pattern unescaped, so `_` and `%` in it are wildcards.
+    const like = sql`CAST(m.mentions AS text)`;
+    const pattern = sql`${`%"${agentId}"%`}`;
+    // Containment agrees with that LIKE only for an id with no LIKE wildcard
+    // and nothing JSON escapes; any other id keeps the LIKE match.
+    const containable = !/[%_]/.test(agentId) && JSON.stringify(agentId) === `"${agentId}"`;
     return sql`${dialectFragment((d) =>
-      d.name === "postgres"
+      d.name === "postgres" && containable
         ? // Containment on the lowercased array: idx_channel_messages_mentions_ci
           // (migration 443) indexes this exact expression, so keep the two in step.
           sql`lower(m.mentions::text)::jsonb @> jsonb_build_array(lower(${agentId}::text))`
-        : d.likeAsciiCi(sql`m.mentions`, sql`${`%"${agentId}"%`}`),
+        : d.likeAsciiCi(like, pattern),
     )}`;
   }
 

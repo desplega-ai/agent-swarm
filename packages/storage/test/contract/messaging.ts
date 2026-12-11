@@ -224,6 +224,44 @@ export function messagingContract(engine: ContractEngine): void {
       expect((await repo.countUnreadInbox("a1")).mentionsCount).toBe(3);
     });
 
+    test("mentions keep the LIKE wildcard match for ids with _ or %", async () => {
+      await addAgent("a_1");
+      await addAgent("a%1");
+      await repo.insertChannel({
+        id: "c1",
+        name: "c",
+        description: null,
+        type: "public",
+        createdBy: null,
+        participants: "[]",
+        createdAt: T0,
+      });
+      const msg = (id: string, mentions: string) =>
+        repo.insertChannelMessage({
+          id,
+          channelId: "c1",
+          agentId: null,
+          content: id,
+          replyToId: null,
+          mentions,
+          createdAt: T0,
+        });
+      await msg("one", '["aX1"]');
+      await msg("two", '["aXY1"]');
+      await msg("miss", '["ab"]');
+      // `_` matches exactly one character: aX1 counts, aXY1 and ab do not.
+      expect(await repo.countChannelMentions("c1", "a_1", null)).toBe(1);
+      expect(ids(await repo.listMentionMessages("A_1", {}))).toEqual(["one"]);
+      expect((await repo.countUnreadInbox("a_1")).mentionsCount).toBe(1);
+      // `%` matches any run of characters: aX1 and aXY1 count, ab does not.
+      expect(await repo.countChannelMentions("c1", "a%1", null)).toBe(2);
+      expect(ids(await repo.listMentionMessages("a%1", {})).sort()).toEqual(["one", "two"]);
+      expect(await repo.listUnreadChannelMentions("a%1")).toEqual([
+        { channelId: "c1", lastReadAt: null, count: 2 },
+      ]);
+      expect(await repo.countChannelMentions("c1", "b%", null)).toBe(0);
+    });
+
     test("channel read state: claims are exclusive until released", async () => {
       await addAgent("a1");
       await repo.insertChannel({
