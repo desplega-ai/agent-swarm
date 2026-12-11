@@ -203,6 +203,39 @@ On boot, the worker fetches and resets clean default-branch checkouts it finds i
 the workspace instead of cloning again. A clone interrupted mid-way is moved aside
 to `<repo>.incomplete-<timestamp>` and cloned again.
 
+## Workload identity
+
+A pool can name the workload identity its runtimes run as, so pools on one controller
+can hold different cloud roles. It is unset by default: runtimes use the controller's
+default.
+
+```bash
+curl -s -X PATCH "$API/api/runtime-pools/$POOL" \
+  -H "Authorization: Bearer $AGENT_SWARM_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"identity":"research-agents"}'
+```
+
+| Kind | Support |
+|---|---|
+| `k8s` | Yes. The supervisor sets the pod's `spec.serviceAccountName` to it, in place of the controller's `K8S_SERVICE_ACCOUNT`. The account must exist in the controller's namespace, and the name must be a valid ServiceAccount name (a DNS subdomain). |
+| `docker`, `e2b`, `boxd`, `static` | No |
+
+The field sets the ServiceAccount and nothing else. Cloud roles come from bindings you
+configure in the cluster and your cloud account, such as EKS Pod Identity, GKE Workload
+Identity or Azure Workload Identity. Setting the field does not create or imply them.
+
+The API answers `400` for an identity on an unsupported kind, or for a name Kubernetes
+would reject; the pool keeps its previous identity. Send `null` to go back to the
+controller's default. The change applies to runtimes started after it, except that a
+supervisor sweep already under way can still start its runtimes on the previous identity,
+as it does for `env` and `image`.
+
+Only operators and users with `runtime_pool.write` can set the field. Placing an agent in
+a pool is a separate permission, `runtime_pool.bind`, which leads also hold. A lead can
+create an agent in an existing pool (`POST /api/runtime-pools/{id}/agents`) or move an
+agent to one (`PUT /api/agents/{id}/runtime-pool`), and that agent's runtimes then run
+under the pool's identity.
+
 ## Push and poll delivery
 
 Push workers dial `/api/realtime`. They need no inbound port.

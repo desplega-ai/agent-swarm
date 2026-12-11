@@ -269,6 +269,7 @@ export async function provisionRuntime(
       resources: pool.resources ?? undefined,
       ...(cache ? { cache } : {}),
       ...(workspace ? { workspace } : {}),
+      ...(pool.identity ? { identity: pool.identity } : {}),
       labels: {
         [RUNTIME_LABELS.runtimeId]: runtimeId,
         [RUNTIME_LABELS.poolId]: pool.id,
