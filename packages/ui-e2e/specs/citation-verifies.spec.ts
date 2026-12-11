@@ -17,6 +17,7 @@ import { expect, test } from "../fixtures";
 const EVIDENCE = "https://evidence.example.com/checks/run-1";
 const EVIDENCE_2 = "https://evidence.example.com/checks/ci-2";
 const CLAIM = "release page loads 200 at abc123";
+const CLAIM_2 = "PR is still open and conflict-free";
 const CITATION = {
   index: 1,
   kind: "url",
@@ -28,6 +29,15 @@ const CITATION = {
 };
 // A second proof of the same claim.
 const SECOND = { ...CITATION, index: 2, ref: EVIDENCE_2, label: "CI run", resolvedUrl: EVIDENCE_2 };
+// A second, distinct claim.
+const OTHER_CLAIM = {
+  ...CITATION,
+  index: 2,
+  ref: EVIDENCE_2,
+  label: "PR status",
+  resolvedUrl: EVIDENCE_2,
+  verifies: CLAIM_2,
+};
 
 interface SwarmTarget {
   apiUrl: string;
@@ -202,6 +212,73 @@ test.describe("desktop", () => {
     const popup = page.waitForEvent("popup");
     await page.keyboard.press("Enter");
     expect((await popup).url()).toBe(EVIDENCE_2);
+    await clean.assertClean();
+  });
+
+  test("multiple claims collapse into one footer popover while inline checks stay per-claim", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const id = await finishedSession(
+      api,
+      swarm,
+      seed!.user.id,
+      "Release fixed [citation:1]. Still open [citation:2].",
+    );
+    await injectVerification(page, id, [CITATION, OTHER_CLAIM]);
+    await page.goto(`/sessions/${id}`);
+
+    const reply = page.locator('[data-slot="swarm-reply"]');
+    await expect(reply).toContainText("Release fixed");
+
+    // Inline checks stay one per claim and show only their own claim on hover.
+    const text = reply.locator("[data-outcome-text]");
+    const firstInline = text.getByLabel(`Verified: ${CLAIM}`);
+    const secondInline = text.getByLabel(`Verified: ${CLAIM_2}`);
+    await expect(firstInline).toHaveCount(1);
+    await expect(secondInline).toHaveCount(1);
+    await firstInline.hover();
+    const inlineTip = page.getByRole("tooltip").filter({ hasText: CLAIM });
+    await expect(inlineTip).toBeVisible();
+    await expect(inlineTip).not.toContainText(CLAIM_2);
+    await page.mouse.move(0, 0);
+
+    // The footer collapses both claims into one button whose popover lists every claim.
+    const footerChecks = reply.locator('[data-slot="verified-checks"]');
+    const check = footerChecks.getByRole("button", { name: "Verified: 2 claims" });
+    await expect(footerChecks.locator("a, button")).toHaveCount(1);
+    await expect(check).toBeVisible();
+
+    await expect(async () => {
+      await reply.getByRole("button", { name: "Copy message" }).focus();
+      await page.keyboard.press("Tab");
+      await expect(check).toBeFocused({ timeout: 1000 });
+    }).toPass();
+    const tooltip = page.getByRole("tooltip").filter({ hasText: "Verified (2)" });
+    await expect(tooltip).toContainText(CLAIM);
+    await expect(tooltip).toContainText(CLAIM_2);
+
+    const list = page.getByRole("dialog", { name: "Verified: 2 claims" });
+    await page.keyboard.press("Enter");
+    await expect(list).toBeVisible();
+    await expect(list).toContainText(CLAIM);
+    await expect(list).toContainText(CLAIM_2);
+
+    await page.keyboard.press("Tab");
+    await expect(list.getByRole("link", { name: "Release check ↗" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(list.getByRole("link", { name: "PR status ↗" })).toBeFocused();
+    const popup = page.waitForEvent("popup");
+    await page.keyboard.press("Enter");
+    expect((await popup).url()).toBe(EVIDENCE_2);
+    await page.bringToFront();
+
+    await page.keyboard.press("Escape");
+    await expect(list).toBeHidden();
+    await expect(check).toBeFocused();
     await clean.assertClean();
   });
 
