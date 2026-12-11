@@ -58,7 +58,7 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       name: "valid",
       citations: [citation],
       count: 1,
-      expected: [`<${ref}|[1]>`, `Sources: <${ref}|[1]> Release evidence`],
+      expected: [`<${ref}|[1]>`, `<${ref}|[1]> Release evidence`],
     },
     { name: "invalid", citations: [{ ...citation, index: 0 }], count: 0 },
     {
@@ -72,15 +72,15 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       count: 1,
       // A negated done claim needs no verification.
       summary: "Release fixed, not yet verified (github-url).",
-      expected: [`<${pr}|[1]>`, `Sources: <${pr}|[1]> Catalog install`],
+      expected: [`<${pr}|[1]>`, `<${pr}|[1]> Catalog install`],
     },
     {
       name: "general",
       citations: [citation, background],
       count: 2,
       expected: [
-        `Sources: <${ref}|[1]> Release evidence`,
-        `General sources: <${ref}|[2]> Background`,
+        `<${ref}|[1]> Release evidence`,
+        `📚 <${ref}|Background>`,
       ],
     },
     {
@@ -89,8 +89,8 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       count: 2,
       refusedWith: "Citation 2 is not referenced in the output",
       expected: [
-        `Sources: <${ref}|[1]> Release evidence`,
-        `General sources: <${ref}|[2]> Background`,
+        `<${ref}|[1]> Release evidence`,
+        `📚 <${ref}|Background>`,
       ],
     },
     {
@@ -99,15 +99,15 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       count: 1,
       summary: "Release fixed (bare claim).",
       refusedWith: "with no verification",
-      expected: [`Sources: <${ref}|[1]> Release evidence`],
+      expected: [`<${ref}|[1]> Release evidence`],
     },
     {
-      // A citation with `verifies` needs no marker and renders with a check mark.
+      // A citation with `verifies` needs no marker; the caption counts it as checked.
       name: "verified",
       citations: [citation, { index: 2, kind: "url", ref, verifies: "release page loads 200" }],
       count: 2,
       summary: "Release fixed (verified).",
-      expected: [`General sources: <${ref}|[2]> ✓ release page loads 200`],
+      expected: ["✓ 1 checked"],
     },
   ];
 
@@ -190,7 +190,7 @@ async function verificationsOn(ctx: ScenarioContext): Promise<void> {
       }
     } else {
       expect(!rendered.includes("[1]"), "Ignored citation must not leave a numeric marker");
-      expect(!rendered.includes("Sources:"), "Ignored batch rendered a source list");
+      expect(!rendered.includes("Release evidence"), "Ignored batch rendered a source list");
       expect(!rendered.includes(ref), "Ignored batch rendered a citation URL");
     }
     await waitForReaction(ctx, message.ts, "white_check_mark");

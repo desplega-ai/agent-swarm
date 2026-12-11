@@ -137,6 +137,17 @@ function stripCitationMarkers(text: string, keep: (index: number) => boolean): s
   );
 }
 
+function citationUrl(citation: TaskCitation | undefined): string | null {
+  return citation?.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
+}
+
+/** `text` linked to `url` (plain without one); `text` is already escaped. */
+function citationLink(url: string | null, text: string, format: "slack" | "markdown"): string {
+  if (!url) return text;
+  const destination = url.replace(/[<>|()\\]/g, encodeURIComponent);
+  return format === "slack" ? `<${destination}|${text}>` : `[${text}](${destination})`;
+}
+
 function citationMarker(
   index: number,
   valid: readonly TaskCitation[],
@@ -144,10 +155,11 @@ function citationMarker(
 ): string {
   const citation = valid.find((entry) => entry.index === index);
   if (!citation) return "";
-  const url = citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
-  if (!url) return `[${index}]`;
-  const destination = url.replace(/[<>|()\\]/g, encodeURIComponent);
-  return format === "slack" ? `<${destination}|[${index}]>` : `[[${index}]](${destination})`;
+  return citationLink(citationUrl(citation), `[${index}]`, format);
+}
+
+function slackEscape(label: string): string {
+  return label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 /** The http(s) links of the citations that render, in index order. */
@@ -156,7 +168,7 @@ export function taskCitationUrls(citations: readonly TaskCitation[]): string[] {
     .filter(isRenderableCitation)
     .sort((a, b) => a.index - b.index)
     .flatMap((citation) => {
-      const url = citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
+      const url = citationUrl(citation);
       return url ? [url] : [];
     });
 }
@@ -196,9 +208,7 @@ export function taskCitationSourceGroups(
           .replace(/\s+/g, " ")
           .trim();
         const escaped =
-          format === "slack"
-            ? label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-            : label.replace(/[\\`*_{}[\]()<>!#|]/g, "\\$&");
+          format === "slack" ? slackEscape(label) : label.replace(/[\\`*_{}[\]()<>!#|]/g, "\\$&");
         const markers = (merged?.citations ?? [citation]).map((entry) =>
           citationMarker(entry.index, valid, format),
         );
@@ -206,6 +216,39 @@ export function taskCitationSourceGroups(
       }),
     }))
     .filter((group) => group.items.length > 0);
+}
+
+/**
+ * Slack's single caption line for a reply's citations. With `inlineVerified`,
+ * the verifications the text draws as inline checks collapse into one
+ * `✓ N checked` count; every other renderable citation follows, cited ones as
+ * `[N] label` and then general ones as `📚 label`. A citation whose link
+ * `skipUrl` accepts (the body already links it) is left out.
+ */
+export function taskCitationCaptionItems(
+  referenceText: string,
+  citations: readonly TaskCitation[],
+  inlineVerified: boolean,
+  skipUrl: (url: string) => boolean = () => false,
+): string[] {
+  const valid = citations.filter(isRenderableCitation);
+  const verifications = inlineVerified ? taskVerifications(valid) : [];
+  const proofs = new Set(verifications.flatMap((entry) => entry.citations));
+  const items = taskCitationSourceCitations(referenceText, citations).flatMap((group) =>
+    group.citations.flatMap((citation) => {
+      const url = citationUrl(citation);
+      if (proofs.has(citation) || (url && skipUrl(url))) return [];
+      const label = slackEscape((citation.label || citation.kind).replace(/\s+/g, " ").trim());
+      return [
+        group.heading === "Sources"
+          ? `${citationMarker(citation.index, valid, "slack")} ${label}`
+          : `📚 ${citationLink(url, label, "slack")}`,
+      ];
+    }),
+  );
+  if (verifications.length === 0) return items;
+  const sources = proofs.size > verifications.length ? ` (${proofs.size} sources)` : "";
+  return [`✓ ${verifications.length} checked${sources}`, ...items];
 }
 
 export interface TaskVerification {
@@ -260,33 +303,41 @@ export function renderTaskCitations(
   format: "slack" | "markdown" = "slack",
   appendSources = true,
   /**
-   * Markdown only: a verification's marker becomes `[✓](#verified-N)`, for a UI
-   * that draws it as a check (`VERIFIED_CHECK_HREF`). A claim gets one check, at
-   * its first marker in the text; its later markers, any proof's, are removed.
+   * A verification's marker becomes a check. Markdown writes `[✓](#verified-N)`,
+   * for a UI that draws it (`VERIFIED_CHECK_HREF`); Slack writes a `✓` linked to
+   * the proof (plain when no proof has a link). A claim gets one check, at its
+   * first marker in the text; its later markers, any proof's, are removed.
    */
   inlineVerified = false,
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  const claimOf = new Map<number, string>();
-  if (inlineVerified && format === "markdown") {
+  const claimOf = new Map<number, TaskVerification>();
+  if (inlineVerified) {
     for (const verification of taskVerifications(valid))
-      for (const entry of verification.citations) claimOf.set(entry.index, verification.claim);
+      for (const entry of verification.citations) claimOf.set(entry.index, verification);
   }
   const drawn = new Set<string>();
   const stripped = stripCitationMarkers(text, (index) => {
     if (!valid.some((entry) => entry.index === index)) return false;
-    const claim = claimOf.get(index);
+    const claim = claimOf.get(index)?.claim;
     if (claim === undefined) return true;
     if (drawn.has(claim)) return false;
     drawn.add(claim);
     return true;
   });
   // Every claim marker left is its claim's first, so each draws the check.
-  const body = stripped.replace(CITATION_MARKER, (_, index) =>
-    claimOf.has(Number(index))
-      ? `[✓](#verified-${index})`
-      : citationMarker(Number(index), valid, format),
-  );
+  const body = stripped.replace(CITATION_MARKER, (_, raw: string) => {
+    const index = Number(raw);
+    const verification = claimOf.get(index);
+    if (!verification) return citationMarker(index, valid, format);
+    if (format === "markdown") return `[✓](#verified-${index})`;
+    const own = citationUrl(valid.find((entry) => entry.index === index));
+    return citationLink(
+      own ?? verification.citations.map(citationUrl).find(Boolean) ?? null,
+      "✓",
+      "slack",
+    );
+  });
   const sources = appendSources ? renderTaskCitationSources(text, valid, format) : "";
   return sources ? `${body}\n\n${sources}` : body;
 }

@@ -28,11 +28,12 @@ import { withAutoJoin } from "@/slack/channel-join";
 import { isSlackReplyFooterEnabled } from "@/slack/config";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { getAgentDisplayName, getAgentSlackIcon, markdownToSlack } from "@/slack/responses";
+import { linkKey, outputLinks } from "@/slack/reviewed-deliverables";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import {
   renderTaskCitations,
   stripInvalidTaskCitations,
-  taskCitationSourceGroups,
+  taskCitationCaptionItems,
 } from "@/utils/task-citations";
 
 export const registerSlackReplyTool = (server: McpServer) => {
@@ -157,10 +158,12 @@ export const registerSlackReplyTool = (server: McpServer) => {
 
       try {
         const citations = taskId ? await getTaskCitations(taskId) : [];
+        // The verified check rides with the footer: footer off, no check on Slack.
+        const inlineVerified = isSlackReplyFooterEnabled();
         // Sources go in a caption under the reply, never in the body or the
         // notification text.
         const slackMessage = message
-          ? renderTaskCitations(markdownToSlack(message), citations, "slack", false)
+          ? renderTaskCitations(markdownToSlack(message), citations, "slack", false, inlineVerified)
           : "";
         const customBlocks = cardSlack?.blocks ?? blocks;
         const renderedBlocks = customBlocks?.map((block) =>
@@ -169,7 +172,16 @@ export const registerSlackReplyTool = (server: McpServer) => {
               key === "text" && typeof value === "string"
                 ? stripInvalidTaskCitations(value, citations)
                 : value?.type === "mrkdwn" && typeof value.text === "string"
-                  ? { ...value, text: renderTaskCitations(value.text, citations, "slack", false) }
+                  ? {
+                      ...value,
+                      text: renderTaskCitations(
+                        value.text,
+                        citations,
+                        "slack",
+                        false,
+                        inlineVerified,
+                      ),
+                    }
                   : value,
             ),
           ),
@@ -179,23 +191,19 @@ export const registerSlackReplyTool = (server: McpServer) => {
           ...(cardSlack && slackMessage ? buildMrkdwnSectionBlocks(slackMessage) : []),
           ...(renderedBlocks ?? buildMrkdwnSectionBlocks(slackMessage)),
         ];
-        for (const group of taskCitationSourceGroups(
-          cardSlack
-            ? `${message ?? ""}\n${JSON.stringify(cardSlack.blocks)}`
-            : blocks
-              ? JSON.stringify(blocks)
-              : (message ?? ""),
-          citations,
-          "slack",
-          // The verified check rides with the footer: footer off, no check on Slack.
-          isSlackReplyFooterEnabled(),
-        )) {
-          const caption = buildCaptionBlock(group.items, {
-            heading: group.heading,
-            ...(taskId ? { moreUrl: getTaskUrl(taskId) } : {}),
-          });
-          if (caption) messageBlocks.push(caption);
-        }
+        const referenceText = cardSlack
+          ? `${message ?? ""}\n${JSON.stringify(cardSlack.blocks)}`
+          : blocks
+            ? JSON.stringify(blocks)
+            : (message ?? "");
+        const inlineKeys = new Set(outputLinks(referenceText).map(linkKey));
+        const caption = buildCaptionBlock(
+          taskCitationCaptionItems(referenceText, citations, inlineVerified, (url) =>
+            inlineKeys.has(linkKey(url)),
+          ),
+          taskId ? { moreUrl: getTaskUrl(taskId) } : {},
+        );
+        if (caption) messageBlocks.push(caption);
         if (messageBlocks.length > 50)
           return toolErr("At most 50 blocks are allowed including citation sources.");
         if (

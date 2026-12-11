@@ -61,7 +61,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
 import {
   renderTaskCitations,
-  taskCitationSourceGroups,
+  taskCitationCaptionItems,
   taskCitationUrls,
 } from "../utils/task-citations";
 import { TASK_UI_SPEC_UPDATED_EVENT } from "../utils/task-ui-spec";
@@ -1755,24 +1755,23 @@ function withUiSpecFallbackText(
 }
 
 /**
- * Secondary metadata for an outcome card, as captions (`context` blocks)
- * under the answer: cited sources, general sources, then "Links:" with the
+ * Secondary metadata for an outcome card, as one caption (`context` block)
+ * under the answer: the `✓ N checked` count, the other sources, then the
  * primary attachment and a Lead review's worker deliverables. `content` is
  * the unrendered answer, whose `[citation:N]` markers decide which sources
- * count as cited. A URL shows once: a link in the answer or in a source is
- * not listed under "Links:" again.
+ * count as cited. A URL shows once: a link the answer already carries is
+ * left out of the caption, and a source's link is not listed again.
  */
 async function outcomeCaptionBlocks(task: AgentTask, content: string): Promise<unknown[]> {
   const moreUrl = getTaskUrl(task.id);
   const citations = await getTaskCitations(task.id);
+  const inline = outputLinks(content);
+  const inlineKeys = new Set(inline.map(linkKey));
   // The verified check rides with the footer: footer off, no check on Slack.
-  const sources = taskCitationSourceGroups(
-    content,
-    citations,
-    "slack",
-    isSlackReplyFooterEnabled(),
-  ).map((group) => buildCaptionBlock(group.items, { heading: group.heading, moreUrl }));
-  const seen = [...outputLinks(content), ...taskCitationUrls(citations)];
+  const sources = taskCitationCaptionItems(content, citations, isSlackReplyFooterEnabled(), (url) =>
+    inlineKeys.has(linkKey(url)),
+  );
+  const seen = [...inline, ...taskCitationUrls(citations)];
   const attachments = await getSlackOutputAttachments(task.id);
   const primary = attachments.find((item) => item.isPrimary) ?? attachments[0];
   const ownUrl = primary ? taskAttachmentDisplayUrl(primary) : undefined;
@@ -1794,10 +1793,8 @@ async function outcomeCaptionBlocks(task: AgentTask, content: string): Promise<u
     const more = `+${reviewed.omitted} more`;
     items.push(reviewed.moreUrl ? `<${reviewed.moreUrl}|${more}>` : more);
   }
-  return [
-    ...sources,
-    items.length > 0 ? buildCaptionBlock(items, { heading: "Links" }) : undefined,
-  ].filter(Boolean);
+  const caption = buildCaptionBlock([...sources, ...items], { moreUrl });
+  return caption ? [caption] : [];
 }
 
 type MarkdownFence = { character: "`" | "~"; length: number };
@@ -1851,7 +1848,13 @@ function safeMarkdownBoundary(markdown: string, maxLength: number): number {
 /** The answer as Markdown, with citation markers resolved and no sources appended. */
 async function outcomePresentation(task: AgentTask, content: string): Promise<string> {
   const body = normalizeV2Text(
-    renderTaskCitations(linkifyBareUrls(content), await getTaskCitations(task.id), "slack", false),
+    renderTaskCitations(
+      linkifyBareUrls(content),
+      await getTaskCitations(task.id),
+      "slack",
+      false,
+      isSlackReplyFooterEnabled(),
+    ),
   );
   if (body.length <= MAX_OUTCOME_MARKDOWN_LENGTH) return body;
 
