@@ -598,6 +598,9 @@ export class OpencodeSession implements ProviderSession {
   private aborted = false;
   private completed = false;
   private terminalCandidate = false;
+  // Prompt admission invalidates a candidate, but only execution events make
+  // an idle root active. Non-resuming notes must not be queued while idle.
+  private rootActive = false;
   private lifecycleGeneration = 0;
   private checkingLifecycle = false;
   private lifecycleCheckRequested = false;
@@ -642,7 +645,7 @@ export class OpencodeSession implements ProviderSession {
     this.observeContextBound = createContextBoundNote({
       threshold: contextBoundNoteThreshold(swarm.env ?? process.env),
       model: () => this.model,
-      canDeliver: () => !this.completed && !this.aborted && !this.terminalCandidate,
+      canDeliver: () => !this.completed && !this.aborted && this.rootActive,
       // A steer is promoted at the next step boundary mid-work; `resume: false`
       // leaves an idle session idle. Same route as OpenCode's own Plan reminder.
       inject: (note) =>
@@ -730,6 +733,7 @@ export class OpencodeSession implements ProviderSession {
         owner === this._sessionId &&
         (ev.type === "session.execution.started" || ev.type === "session.step.started")
       ) {
+        this.rootActive = true;
         this.terminalCandidate = false;
         this.rootExecution++;
         this.snapshot?.abort(new Error("root execution resumed"));
@@ -834,6 +838,7 @@ export class OpencodeSession implements ProviderSession {
         break;
 
       case "session.execution.succeeded":
+        this.rootActive = false;
         this.terminalCandidate = true;
         this.requestLifecycleCheck();
         break;

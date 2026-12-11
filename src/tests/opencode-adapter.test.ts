@@ -10,6 +10,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { OpenCodeEvent } from "@opencode/sdk";
 import { normalizeSessionLogs, type SessionLogRecord } from "../../apps/ui/src/logs-parser";
+import * as contextBoundPrompts from "../prompts/context-bound-note";
 import { renderContextBoundNote } from "../prompts/context-bound-note";
 import {
   _setOpencodeSdkLoaderForTests,
@@ -1372,6 +1373,7 @@ describe("OpencodeSession — context-bound note", () => {
 
   test("steers the note once at the threshold, not again on a larger step", async () => {
     const { session, host } = await startSession([], boundConfig("1000"));
+    session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
     // 600 input + 300 cache read + 100 cache write = 1,000 (output does not count).
     session.handleOpencodeEvent(step(SESSION_ID, 500, 300, 100));
     session.handleOpencodeEvent(step(SESSION_ID, 600, 300, 100));
@@ -1400,24 +1402,58 @@ describe("OpencodeSession — context-bound note", () => {
     await session.waitForCompletion();
   });
 
-  test("a context note rendered after root idle does not leave a non-resuming inbox item", async () => {
+  test.each([
+    "none",
+    "rejected",
+    "accepted",
+  ])("a late context note stays blocked while idle steering admission is %s", async (admissionOutcome) => {
     const f = await startSession([], boundConfig("1000"));
     await waitFor(() => f.host.prompts.length === 1);
     const held = deferred<void>();
+    const rendered = deferred<string>();
+    const admission = deferred<void>();
+    const render = spyOn(contextBoundPrompts, "renderContextBoundNote").mockImplementation(
+      () => rendered.promise,
+    );
     const read = spyOn(f.host.experimental.session, "wait").mockImplementation(() => held.promise);
     spyOn(f.host.sessions, "synthetic").mockImplementation(async () => {
       f.host.inboxes.set(SESSION_ID, [{ id: "late-note" }]);
       return {};
     });
+    let delivery: ReturnType<OpencodeSession["deliverSteering"]> | undefined;
     try {
+      f.session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
       f.session.handleOpencodeEvent(step(SESSION_ID, 5000));
       f.session.handleOpencodeEvent(succeeded);
-      await Bun.sleep(20); // Let async note rendering finish while the idle read is held.
+      if (admissionOutcome !== "none") {
+        spyOn(f.host.sessions, "prompt").mockImplementation(async () => {
+          await admission.promise;
+          if (admissionOutcome === "rejected") throw new Error("synthetic admission rejected");
+          return {};
+        });
+        delivery = f.session.deliverSteering({ mode: "queue", text: "also review" });
+      }
+      rendered.resolve("late context note");
+      await rendered.promise;
+      expect(render).toHaveBeenCalledTimes(1);
       expect(f.host.inboxes.get(SESSION_ID) ?? []).toEqual([]);
+      admission.resolve();
+      if (delivery) {
+        expect((await delivery).delivered).toBe(admissionOutcome === "accepted");
+      }
+      if (admissionOutcome === "accepted") {
+        // Admission alone must not make an idle root active.
+        f.session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
+        f.session.handleOpencodeEvent(succeeded);
+      }
       held.resolve();
       expect((await f.session.waitForCompletion()).isError).toBe(false);
     } finally {
+      rendered.resolve("");
+      admission.resolve();
       held.resolve();
+      await delivery;
+      render.mockRestore();
       read.mockRestore();
       await f.session.abort();
     }
@@ -1425,6 +1461,7 @@ describe("OpencodeSession — context-bound note", () => {
 
   test("no-op below the threshold and for a child session's steps", async () => {
     const { session, host } = await startSession([], boundConfig("1000"));
+    session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
     session.handleOpencodeEvent(step(SESSION_ID, 999));
     session.handleOpencodeEvent(step("ses_child", 50_000));
     await Bun.sleep(20);
@@ -1437,6 +1474,7 @@ describe("OpencodeSession — context-bound note", () => {
     const { session, host } = await startSession([], boundConfig("1000"), {
       syntheticError: new Error("synthetic refused"),
     });
+    session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
     session.handleOpencodeEvent(step(SESSION_ID, 5_000));
     await waitFor(() => host.synthetics.length > 0);
     session.handleOpencodeEvent(succeeded);
