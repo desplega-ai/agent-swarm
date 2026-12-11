@@ -280,6 +280,28 @@ describe("done claims and verification claims", () => {
     ).toBe("```\n[citation:2]\n```\n`[citation:1]` up [✓](#verified-1).");
   });
 
+  test("a quoted ``` inside a fence does not close it, so the next paragraph's marker draws the check", () => {
+    const sample =
+      '```js\nconst fence = "```";\nconst cite = "[citation:1]";\n```\n\nUp [citation:2].';
+    expect(renderTaskCitations(sample, sameClaim, "slack", false, true)).toBe(
+      '```js\nconst fence = "```";\nconst cite = "[citation:1]";\n```\n\nUp <https://ci.example.com/|✓>.',
+    );
+    // Only a line of the opening char, at least as long, closes a fence; ~~~ and an unclosed fence too.
+    expect(
+      renderTaskCitations(
+        "````\n```\n[citation:2]\n````\n~~~\n[citation:2]",
+        sameClaim,
+        "slack",
+        false,
+        true,
+      ),
+    ).toBe("````\n```\n[citation:2]\n````\n~~~\n[citation:2]");
+    // A one-line ```code``` is an inline span, not a fence opener.
+    expect(
+      renderTaskCitations("```[citation:1]``` up [citation:2].", sameClaim, "slack", false, true),
+    ).toBe("```[citation:1]``` up <https://ci.example.com/|✓>.");
+  });
+
   test("only checks still in the shown text count as drawn", () => {
     const drawn = new Map([
       ["a", "<https://a.example.com/|✓>"],

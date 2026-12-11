@@ -8,7 +8,7 @@ import {
   isAgentFsProxyEnabled,
 } from "../utils/constants";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
-import { CODE_PATTERN } from "../utils/task-citations";
+import { replaceCode } from "../utils/task-citations";
 import { getTaskUrl } from "./blocks";
 import { getChannelExternality } from "./external-channel";
 import { getSlackOutputAttachments } from "./task-attachments";
@@ -80,11 +80,7 @@ const CITATION_LINK = /<[^<>|\s]+\|(?:\[\d+\]|✓)>/g;
  * source keeps its caption entry.
  */
 export function clickableLinks(text: string): string[] {
-  return outputLinks(
-    text
-      .replace(CODE_PATTERN, (match) => (match.startsWith("\\") ? match : " "))
-      .replace(CITATION_LINK, " "),
-  );
+  return outputLinks(replaceCode(text, () => " ").replace(CITATION_LINK, " "));
 }
 
 /**

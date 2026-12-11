@@ -15,18 +15,60 @@ export interface TaskCitation {
 
 const CITATION_MARKER = /\[citation:(\d+)\]/g;
 
-// Code, which Slack and Markdown show verbatim and never link, and the escapes
-// before it, which keep a backslashed backtick from opening a span (as in the
-// Slack LINKIFY_PATTERN).
-export const CODE_PATTERN = new RegExp(
+// Inline code, which Slack and Markdown show verbatim and never link, and the
+// escapes before it, which keep a backslashed backtick from opening a span (as
+// in the Slack LINKIFY_PATTERN).
+const INLINE_CODE_PATTERN = new RegExp(
   [
     String.raw`\\[\s\S]`,
-    "```[\\s\\S]*?(?:```|$)",
-    "~~~[\\s\\S]*?(?:~~~|$)",
     String.raw`(?<!\`)(\`+)(?!\`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!\`)\1(?!\`)`,
   ].join("|"),
   "g",
 );
+// A CommonMark fence opener: up to 3 spaces, then 3+ backticks (no backtick in
+// the info string, so a one-line ```code``` stays an inline span) or 3+ tildes.
+const FENCE_OPEN = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
+
+/**
+ * `text` with each code segment (fenced block or inline span) passed through
+ * `replace`. Fences are scanned by line, so a quoted ``` inside a block never
+ * closes it: only a line of the opening char, at least as long, closes it.
+ */
+export function replaceCode(text: string, replace: (code: string) => string): string {
+  const inline = (prose: string) =>
+    prose.replace(INLINE_CODE_PATTERN, (match) =>
+      match.startsWith("\\") ? match : replace(match),
+    );
+  let out = "";
+  let prose = "";
+  let block = "";
+  let close: RegExp | null = null;
+  for (const line of text.split(/(?<=\n)/)) {
+    const body = line.replace(/\r?\n$/, "");
+    if (close) {
+      if (!close.test(body)) {
+        block += line;
+        continue;
+      }
+      out += replace(block + body) + line.slice(body.length);
+      block = "";
+      close = null;
+      continue;
+    }
+    const open = FENCE_OPEN.exec(body);
+    if (!open) {
+      prose += line;
+      continue;
+    }
+    const fence = (open[1] ?? open[2]) as string;
+    out += inline(prose);
+    prose = "";
+    block = line;
+    close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`);
+  }
+  // An unclosed fence runs to the end of the text.
+  return out + inline(prose) + (block ? replace(block) : "");
+}
 // A marker inside code, set aside while the markers outside code render.
 const CODE_MARKER = "\uE000citation:";
 
@@ -35,9 +77,7 @@ const CODE_MARKER = "\uE000citation:";
  * verbatim and never links, so a marker there draws no check and stays as written.
  */
 function setAsideCodeMarkers(text: string): string {
-  return text.replace(CODE_PATTERN, (match) =>
-    match.startsWith("\\") ? match : match.replaceAll("[citation:", CODE_MARKER),
-  );
+  return replaceCode(text, (code) => code.replaceAll("[citation:", CODE_MARKER));
 }
 
 /**
