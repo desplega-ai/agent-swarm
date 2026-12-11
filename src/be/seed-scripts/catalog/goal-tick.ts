@@ -787,10 +787,8 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     }
     return res;
   }
-  // A goal PR is ready to merge when its newest review verdict approves the current head
-  // (a GitHub APPROVED state, or a bot review whose body starts "**Approve**", since the
-  // bot cannot approve its own PR), it leaves the judge (frozen checks dir, harness
-  // workflows) untouched, the latest run of every workflow on the head finished green
+  // A goal PR is ready to merge when its newest review verdict approves the current head,
+  // it leaves the judge (frozen checks dir, harness workflows) untouched, the latest run of every workflow on the head finished green
   // except the goal's judge workflow (it fails until the whole goal is met), and GitHub
   // reports it mergeable.
   // shortcut: CI read from Actions runs because the script token cannot read check-runs (403); upgrade when it gets checks:read.
@@ -800,10 +798,14 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     if (pr.state !== "open") return { ok: false, why: `${p} ${pr.state}` };
     const head = String(pr.head?.sha ?? "");
     const reviews: any[] = await gh(`/repos/${repo}/pulls/${n}/reviews?per_page=100`);
-    const verdict = (rv: any) => rv.state === "APPROVED" || /^\s*\*\*Approve\*\*/.test(rv.body ?? "") ? "approve"
+    // Gate rows are app data and review bodies are free text, so the merge decision is a person's
+    // GitHub APPROVED review: a human with write access who is not the PR author. A bot "**Approve**" body never counts.
+    const author = String(pr.user?.login ?? "");
+    const approves = (rv: any) => rv.state === "APPROVED" && rv.user?.type === "User" && !!rv.user?.login && rv.user.login !== author && ["OWNER", "MEMBER", "COLLABORATOR"].includes(rv.author_association);
+    const verdict = (rv: any) => approves(rv) ? "approve"
       : rv.state === "CHANGES_REQUESTED" || /^\s*\*\*Changes needed\*\*/i.test(rv.body ?? "") ? "changes" : null;
     const last = reviews.filter((rv) => verdict(rv)).sort((x, y) => String(x.submitted_at).localeCompare(String(y.submitted_at))).pop();
-    if (!last || verdict(last) !== "approve") return { ok: false, head, why: `${p} not approved` };
+    if (!last || verdict(last) !== "approve") return { ok: false, head, why: `${p} not approved by a person other than its author` };
     if (last.commit_id !== head) return { ok: false, head, why: `${p} approved at ${String(last.commit_id).slice(0, 7)}, head ${head.slice(0, 7)}` };
     const sa = spec(g).args ?? {};
     const frozen = String(sa.frozenPath ?? "checks").replace(/\/+$/, "") + "/";

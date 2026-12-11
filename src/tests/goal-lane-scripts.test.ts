@@ -52,6 +52,7 @@ function fakeSwarm(
   const sql: string[] = [];
   const triggers: Row[] = [];
   const slack: Row[] = [];
+  const tasks: Row[] = [];
   let n = 0;
   const table = (model: string) => (tables[model] ??= []);
   const swarm: Record<string, (args: never) => Promise<unknown>> = {
@@ -114,6 +115,8 @@ function fakeSwarm(
       if (/FROM approval_requests/i.test(args.sql))
         return answer(["id", "status", "resolvedBy"], [["req-1", "pending", null]]);
       if (/^select 1 as one$/i.test(args.sql)) return answer(["one"], [[1]]);
+      if (/FROM agent_tasks/i.test(args.sql)) return answer(["id", "status"], []);
+      if (/FROM agents/i.test(args.sql)) return answer(["id"], [[LEAD]]);
       return answer(["value"], [[5]]);
     },
     async script_run(args: { name: string; scope: string; args: never }) {
@@ -126,7 +129,8 @@ function fakeSwarm(
       triggers.push(args);
       return ok({ runId: "run-1" });
     },
-    async task_send() {
+    async task_send(args: Row) {
+      tasks.push(args);
       return ok({ task: { id: "task-1" } });
     },
   } as never;
@@ -143,7 +147,7 @@ function fakeSwarm(
       },
     },
   } as never;
-  return { ctx, tables, scriptRuns, sql, triggers, slack };
+  return { ctx, tables, scriptRuns, sql, triggers, slack, tasks };
 }
 
 const activeGoal = (extra: Row): Row => ({
@@ -395,5 +399,93 @@ describe("goal-tick only runs checks the operator allowed", () => {
     const on = await tick(goal, { sqlChecks: "on" });
     expect(on.sql.some((s) => s.includes("FROM users"))).toBe(true);
     expect(on.tables.goal[0]!.lastVerdict).toBe("met");
+  });
+});
+
+describe("goal-tick routes a gate merge only on a person's approval", () => {
+  const HEAD = "a".repeat(40);
+  const bot = { login: "desplega-bot", type: "User" };
+  const gate: Row = {
+    id: HITL,
+    goalId: GOAL,
+    kind: "gate",
+    question: "Merge desplega-ai/demo#7?",
+    status: "open",
+  };
+  async function run(reviews: Row[]) {
+    const real = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => {
+      const path = String(url).replace("https://api.github.com", "");
+      const body = path.endsWith("/pulls/7")
+        ? {
+            state: "open",
+            merged: false,
+            head: { sha: HEAD },
+            user: bot,
+            mergeable: true,
+            mergeable_state: "clean",
+          }
+        : path.includes("/reviews")
+          ? reviews
+          : path.includes("/files")
+            ? [{ filename: "src/app.ts" }]
+            : {
+                workflow_runs: [
+                  {
+                    workflow_id: 1,
+                    name: "CI",
+                    status: "completed",
+                    conclusion: "success",
+                    created_at: "2026-12-01",
+                  },
+                ],
+              };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const f = fakeSwarm({ goals: [waitingGoal()], hitls: [gate] });
+      const out = (await goalTick({ lane: { appId: APP } }, f.ctx)) as { gates: Row[] };
+      return { tasks: f.tasks, gate: out.gates[0]! };
+    } finally {
+      globalThis.fetch = real;
+    }
+  }
+
+  test("a self-authored approval or an **Approve** body routes no merge", async () => {
+    const { tasks, gate: g } = await run([
+      {
+        state: "COMMENTED",
+        body: "**Approve** at aaaaaaa",
+        user: bot,
+        author_association: "MEMBER",
+        commit_id: HEAD,
+        submitted_at: "2026-12-02",
+      },
+      {
+        state: "APPROVED",
+        body: "",
+        user: bot,
+        author_association: "MEMBER",
+        commit_id: HEAD,
+        submitted_at: "2026-12-03",
+      },
+    ]);
+    expect(tasks).toEqual([]);
+    expect(g.reason).toContain("not approved by a person other than its author");
+  });
+
+  test("an APPROVED review from a collaborator who is not the author routes one merge task", async () => {
+    const { tasks, gate: g } = await run([
+      {
+        state: "APPROVED",
+        body: "",
+        user: { login: "taras", type: "User" },
+        author_association: "MEMBER",
+        commit_id: HEAD,
+        submitted_at: "2026-12-02",
+      },
+    ]);
+    expect(tasks).toHaveLength(1);
+    expect(g.reason).toContain("routed merge task");
   });
 });
