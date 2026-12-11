@@ -320,10 +320,14 @@ describe("channel @mention lookup [postgres]", () => {
     `'["a10"]'`,
     `'["xa1"]'`,
     `'["a1x", "A"]'`,
+    // A quote inside a value opens a match: `"q\"a1"` holds `"a1"`.
+    `'["q\\"a1"]'`,
+    `'["a1\\"x", "y\\\\"]'`,
+    `'["b\\\\\\"A1"]'`,
     `'[]'`,
     "NULL",
   ];
-  const AGENTS = ["a1", "A1", "a0", "a10", "a", "1", "xa1", "missing"];
+  const AGENTS = ["a1", "A1", "a0", "a10", "a", "1", "xa1", "x", "q", ", ", "missing"];
 
   beforeAll(async () => {
     await db.run(`

@@ -262,6 +262,46 @@ export function messagingContract(engine: ContractEngine): void {
       expect(await repo.countChannelMentions("c1", "b%", null)).toBe(0);
     });
 
+    test("mentions match an id after an escaped quote in a stored value", async () => {
+      await addAgent("a1");
+      await repo.insertChannel({
+        id: "c1",
+        name: "c",
+        description: null,
+        type: "public",
+        createdBy: null,
+        participants: "[]",
+        createdAt: T0,
+      });
+      const msg = (id: string, mentions: string[]) =>
+        repo.insertChannelMessage({
+          id,
+          channelId: "c1",
+          agentId: null,
+          content: id,
+          replyToId: null,
+          mentions: JSON.stringify(mentions),
+          createdAt: T0,
+        });
+      // The match is `"a1"` in the JSON text, and a quote inside a value opens it too.
+      await msg("tail", ['q"a1']);
+      await msg("upper", ['"A1']);
+      await msg("slash", ["b\\", "a1"]);
+      await msg("slashquote", ['b\\"a1']);
+      await msg("head", ['a1"x']);
+      await msg("wrapped", ['x"a1"']);
+      await msg("longer", ['q"a10']);
+      const hits = ["slash", "slashquote", "tail", "upper"];
+      expect(ids(await repo.listMentionMessages("a1", {})).sort()).toEqual(hits);
+      expect(ids(await repo.listMentionMessages("A1", {})).sort()).toEqual(hits);
+      expect(await repo.countChannelMentions("c1", "a1", null)).toBe(4);
+      expect(await repo.listUnreadChannelMentions("a1")).toEqual([
+        { channelId: "c1", lastReadAt: null, count: 4 },
+      ]);
+      expect((await repo.countUnreadInbox("a1")).mentionsCount).toBe(4);
+      expect(await repo.countChannelMentions("c1", "x", null)).toBe(1);
+    });
+
     test("channel read state: claims are exclusive until released", async () => {
       await addAgent("a1");
       await repo.insertChannel({

@@ -1,6 +1,6 @@
 import { jsonText, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { dialectFragment, EMPTY, type SqlQuery, sql, sqlList, sqlWhere } from "../sql";
+import { dialectFragment, EMPTY, SqlQuery, sql, sqlList, sqlWhere } from "../sql";
 import type { TaskRow } from "./tasks";
 
 /**
@@ -259,6 +259,13 @@ export interface MessagingRepository {
   ): Promise<InboxItemStateRow | null>;
 }
 
+/**
+ * A Postgres regex literal for a JSON string's opening quote through its last
+ * escaped quote (`"q\"` in `"q\"a1"`). Inline, not a bind: migration 443
+ * indexes the expression that holds it.
+ */
+const ESCAPED_QUOTE_PREFIX = new SqlQuery([String.raw`'"(?:[^"\\]|\\.)*\\"'`], []);
+
 export abstract class BaseMessagingRepository implements MessagingRepository {
   constructor(protected readonly db: SqlExecutor) {}
 
@@ -417,14 +424,17 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
     // goes into the LIKE pattern unescaped, so `_` and `%` in it are wildcards.
     const like = sql`CAST(m.mentions AS text)`;
     const pattern = sql`${`%"${agentId}"%`}`;
-    // Containment agrees with that LIKE only for an id with no LIKE wildcard
-    // and nothing JSON escapes; any other id keeps the LIKE match.
-    const containable = !/[%_]/.test(agentId) && JSON.stringify(agentId) === `"${agentId}"`;
+    // The LIKE also matches an element that ends in `"<id>`: its escaped quote
+    // opens the match. The containment drops each element up to its last
+    // escaped quote, so it agrees with the LIKE for an id with no LIKE wildcard,
+    // no comma (the `", "` between elements) and nothing JSON escapes. Any
+    // other id keeps the LIKE match.
+    const containable = !/[%_,]/.test(agentId) && JSON.stringify(agentId) === `"${agentId}"`;
     return sql`${dialectFragment((d) =>
       d.name === "postgres" && containable
-        ? // Containment on the lowercased array: idx_channel_messages_mentions_ci
-          // (migration 443) indexes this exact expression, so keep the two in step.
-          sql`lower(m.mentions::text)::jsonb @> jsonb_build_array(lower(${agentId}::text))`
+        ? // idx_channel_messages_mentions_ci (migration 443) indexes this exact
+          // expression, so keep the two in step.
+          sql`lower(regexp_replace(m.mentions::text, ${ESCAPED_QUOTE_PREFIX}, '"', 'g'))::jsonb @> jsonb_build_array(lower(${agentId}::text))`
         : d.likeAsciiCi(like, pattern),
     )}`;
   }

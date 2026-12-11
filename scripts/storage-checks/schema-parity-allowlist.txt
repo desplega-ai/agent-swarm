@@ -62,4 +62,4 @@ index:idx_inbox_item_state_user_type_item -- GET /api/sessions inbox read state,
 index:idx_session_tokens_active_hash -- findSessionTokenByHash: unrevoked tokens only, partial index
 index:idx_agent_memory_search_cover -- memory search filter columns, covering (index-only probes)
 index:idx_agent_tasks_review_ids -- memory search review-task exclusion, jsonb containment partial index
-index:idx_channel_messages_mentions_ci -- channel @mention lookup: GIN containment on the lowercased mentions array (migration 443)
+index:idx_channel_messages_mentions_ci -- channel @mention lookup: GIN containment on the lowercased mentions array, cut after escaped quotes (migration 443)
