@@ -741,10 +741,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.5.28
-ARG AGY_BUILD=5974023193100288
-ARG AGY_SHA512_AMD64=011437903a2f6ecd91e7ad84730a8601429ae143efdbd3ffe1878147674bd5d083a692d6af5324dd85bb81806d7e78deacf0b97b2cb24e5a75711699597ebc11
-ARG AGY_SHA512_ARM64=1e38c0ebd06af60180a5966bbae154679b96dd1532cb90e2ca812ca4b8f0ade8cee7d2fc81a8038424beadd3f557bfdc9b7f69db9ba9fe62806b169326f98d16
+ARG AGY_VERSION=1.5.29
+ARG AGY_BUILD=4984632496750592
+ARG AGY_SHA512_AMD64=c1a8daa2fba8a7e03d2281c524bf48ff8f76d83d8f91b8dda24d9638b913eed3c98a83bc7b2d3e46ca285ce908bc363ac0d04332a37b53ffa24bab989f892c26
+ARG AGY_SHA512_ARM64=040fbdca9f8baac95744e03d5861229745861d694ef59c5c52d24b9fc430e31f99f3a355debac8692dde8a9f260e2a85842c9611d0df4dc52cf92149b3ec1b3b
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -815,8 +815,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.2.3-alpha.4
-ARG DSH_SHA512=de4194bf3b48d7a916466d1384bb1c5a7c07e5f3d125e376234023b9efa18930593cdb6d72d52e5bae273f73691cf10b0030fc3991bce9eeaa8b206f2a4a0894
+ARG DSH_VERSION=0.3.0-alpha.1
+ARG DSH_SHA512=a8fd9cfce986ee57034a8acb1047a04a93a6a07a9d18c45d863015ef605e5b7d9ef2ee6123674788ed87cba2f649a853b2f553e102bac7dbe65abba25268fdee
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796961643-g2f103c
-ARG AMP_SHA512_AMD64=9f389288e290020db40f12a4a1ae60c2ebfd944cad22d79154983bb0c8d2cf4d6472571283dec854097c98a115ee702984ab15fdc17558a57f15e57e98ffca1c
-ARG AMP_SHA512_ARM64=edec2a361a0f98ff7335f8de8f5706b769d4edd9b44a111d2845a44cad05ca40e385a5608b7c00ab900c9926bbbc1b22505f1d8f657b193bcb7699d3a0456eaf
+ARG AMP_VERSION=0.0.1796990453-gb372fb
+ARG AMP_SHA512_AMD64=ff2adbe0e3e77f69c293358c1c8e85f1b038e3b7d7b47a863b9ceafd7a4f9cf315c3995f729a004d48a00e7a4d492f62a245c67d90fa8cc8dc8114f017eb7b42
+ARG AMP_SHA512_ARM64=4e276a8a821da9373fa37c0ea2eb84caa06263d498fabae7ea015bc93f3c87e057abba1b222034cb846a68c28ad255c92af45b17f6d895d15a96297ffaa4027d
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
