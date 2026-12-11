@@ -44,6 +44,7 @@ import {
   WORKSPACE_DIR,
 } from "../utils/profile-paths";
 import { scrubSecrets } from "../utils/secret-scrubber";
+import { isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
 import { contextBoundNoteThreshold, injectClaimedContextBoundNote } from "./context-bound-note";
 import { claimHookThrottle } from "./hook-throttle";
 import {
@@ -242,22 +243,11 @@ interface TaskFileData {
  * has `success: false` and does not match.
  */
 function closedOwnTask(msg: HookMessage, ownTaskId: string | undefined): boolean {
-  if (!ownTaskId || msg.agent_id || msg.tool_input?.taskId !== ownTaskId) return false;
-  const tool = msg.tool_name ?? "";
-  const status = msg.tool_input?.status;
-  const closes =
-    tool.endsWith("defer-task") ||
-    (tool.endsWith("store-progress") && (status === "completed" || status === "failed"));
-  if (!closes) return false;
-  let response: unknown = msg.tool_response;
-  if (typeof response === "string") {
-    try {
-      response = JSON.parse(response);
-    } catch {
-      return false;
-    }
-  }
-  return (response as { success?: unknown } | null)?.success === true;
+  return (
+    !msg.agent_id &&
+    isTaskClosingCall(msg.tool_name, msg.tool_input, ownTaskId) &&
+    swarmToolSucceeded(msg.tool_response, ownTaskId)
+  );
 }
 
 /**

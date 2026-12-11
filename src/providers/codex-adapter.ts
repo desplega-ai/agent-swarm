@@ -74,6 +74,7 @@ import {
 } from "../utils/provider-account-telemetry";
 import { type RuntimeCatalog, runtimeCatalogModel } from "../utils/runtime-model-catalog";
 import { scrubJson, scrubSecrets } from "../utils/secret-scrubber";
+import { isTaskClosingCall, swarmToolSucceeded } from "../utils/task-close";
 import { recoverLegacyCodexAgentsMd } from "./codex-agents-md";
 import {
   CodexAppServer,
@@ -1102,6 +1103,8 @@ export class CodexSession implements ProviderSession {
   private readonly completionPromise: Promise<ProviderResult>;
   private resolveCompletion!: (result: ProviderResult) => void;
   private abortController: AbortController | null = null;
+  /** The session's own task is closed and the turn was interrupted on purpose. */
+  private taskClosed = false;
   private abortReason = "cancelled";
   private readonly queuedPrompts: Array<{
     text: string;
@@ -1226,6 +1229,23 @@ export class CodexSession implements ProviderSession {
 
   emitTransportStderr(line: string): void {
     this.emit({ type: "raw_stderr", content: `${line}\n` });
+  }
+
+  /**
+   * The task is closed, so the rest of this turn would only restate the stored
+   * output. Interrupt the turn; `run` then settles it as a normal completion,
+   * with the cost report and the session summary. Codex ignores `continue: false`
+   * from a PostToolUse hook for an MCP tool (0.177.1), so the stop is here.
+   */
+  private endTurnAfterTaskClose(): void {
+    this.taskClosed = true;
+    this.acceptsSteering = false;
+    this.thread.interrupt().catch((error) => {
+      this.emit({
+        type: "raw_stderr",
+        content: `[codex] Failed to end the turn after the task closed: ${String(error)}\n`,
+      });
+    });
   }
 
   async abort(reason?: string): Promise<void> {
@@ -1514,6 +1534,14 @@ export class CodexSession implements ProviderSession {
           this.transcript.push(
             `Tool[${this.toolNameForItem(item)}] completed: ${this.shortenItemResult(item)}`,
           );
+          if (
+            item.type === "mcp_tool_call" &&
+            !this.taskClosed &&
+            isTaskClosingCall(item.tool, item.arguments, this.config.taskId) &&
+            swarmToolSucceeded(item.result, this.config.taskId)
+          ) {
+            this.endTurnAfterTaskClose();
+          }
           break;
         }
         switch (item.type) {
@@ -1867,7 +1895,9 @@ export class CodexSession implements ProviderSession {
       }
 
       this.acceptsSteering = false;
-      if (this.aborted || sawTurnInterrupted) {
+      // An interrupt this adapter sent after the task closed is a normal end.
+      const closedCleanly = sawTurnInterrupted && this.taskClosed && !this.aborted;
+      if (this.aborted || (sawTurnInterrupted && !closedCleanly)) {
         const cost = this.buildCostData(this.accumulatedUsage, true);
         this.emit({ type: "result", cost, isError: true, errorCategory: "cancelled" });
         this.settle({
@@ -1880,7 +1910,7 @@ export class CodexSession implements ProviderSession {
         return;
       }
 
-      const isError = Boolean(terminalError) || !sawTurnCompleted;
+      const isError = Boolean(terminalError) || !(sawTurnCompleted || closedCleanly);
       const cost = this.buildCostData(this.accumulatedUsage, isError);
       this.emit({
         type: "result",
