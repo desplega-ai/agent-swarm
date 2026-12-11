@@ -4,11 +4,12 @@
  * chip for the repo's real, long-merged PR #1.
  *
  * One rule, on the cached link state: the target merged or closed more than
- * 30 days ago, and its line either describes planned work or shares no
+ * 30 days ago, and its sentence either describes planned work or shares no
  * meaningful word with the target's title. Fresh, open and `unknown` targets
  * never flag, so recent status replies and swarms without a VCS token stay quiet.
  */
-import { getGitHubHost } from "../utils/github-host";
+import { isGitHubUrl } from "../utils/github-host";
+import { getCurrentRequestAuth } from "../utils/request-auth-context";
 import {
   admitVcsLinkLookups,
   getVcsLinkStates,
@@ -46,7 +47,8 @@ export function vcsRefFromUrl(raw: string): VcsLinkRef | null {
   if (!url) return null;
   const host = url.host.toLowerCase();
   const path = url.pathname;
-  if (host === "github.com" || host === "www.github.com" || host === getGitHubHost()) {
+  // The configured host only: on GitHub Enterprise a github.com link is not ours to read.
+  if (isGitHubUrl(url.href)) {
     const [owner, repo, section, id] = path.split("/").filter(Boolean);
     if (
       !owner ||
@@ -85,6 +87,11 @@ export function vcsRefFromUrl(raw: string): VcsLinkRef | null {
   return null;
 }
 
+/** The sentences of a line: a link is judged by its own sentence, not its neighbours. */
+function sentences(line: string): string[] {
+  return line.split(/(?<=[.!?])\s+(?=\S)/);
+}
+
 /** Crude stem, so "citations" meets "citation" and "rendered" meets "render". */
 function stem(word: string): string {
   return word.replace(/(?:ies|es|s|ed|ing)$/, "") || word;
@@ -106,7 +113,7 @@ function sharesWord(a: Set<string>, b: Set<string>): boolean {
   return false;
 }
 
-/** Why a link on `line` does not match its target, or null when it plausibly does. */
+/** Why a link in `line` (its sentence) does not match its target, or null when it plausibly does. */
 export function mismatchReason(line: string, target: VcsLinkState, now: number): string | null {
   if (target.state !== "merged" && target.state !== "closed") return null;
   if (!target.title || !target.closedAt) return null;
@@ -132,19 +139,23 @@ export async function vcsLinkMismatchWarnings(
   caller: string,
   opts: { lookup?: typeof lookupVcsLinkState; now?: number; timeoutMs?: number } = {},
 ): Promise<string[]> {
-  const links = new Map<string, { url: string; ref: VcsLinkRef; line: string }>();
-  for (const line of text.split("\n")) {
-    for (const raw of line.match(URL_RE) ?? []) {
-      const url = raw.replace(/[.,;:!?]+$/, "");
-      const ref = vcsRefFromUrl(url);
-      const key = ref && `${ref.provider}|${ref.repo}|${ref.kind}|${ref.number}`;
-      if (key && !links.has(key) && links.size < MAX_LINKS) links.set(key, { url, ref, line });
-    }
-  }
-  if (links.size === 0) return [];
-  const items = [...links.values()];
-  const refs = items.map((item) => item.ref);
   try {
+    // Task tokens may not read anything on the swarm's VCS tokens, cached titles included
+    // (the /api/vcs/link-states route refuses them the same way).
+    const auth = getCurrentRequestAuth();
+    if (auth?.kind === "agent" && auth.tokenKind === "task") return [];
+    const links = new Map<string, { url: string; ref: VcsLinkRef; line: string }>();
+    for (const line of text.split("\n").flatMap(sentences)) {
+      for (const raw of line.match(URL_RE) ?? []) {
+        const url = raw.replace(/[.,;:!?]+$/, "");
+        const ref = vcsRefFromUrl(url);
+        const key = ref && `${ref.provider}|${ref.repo}|${ref.kind}|${ref.number}`;
+        if (key && !links.has(key) && links.size < MAX_LINKS) links.set(key, { url, ref, line });
+      }
+    }
+    if (links.size === 0) return [];
+    const items = [...links.values()];
+    const refs = items.map((item) => item.ref);
     if (!admitVcsLinkLookups(caller, refs)) return [];
     const timeout = new Promise<null>((resolve) =>
       setTimeout(resolve, opts.timeoutMs ?? TIMEOUT_MS, null).unref?.(),

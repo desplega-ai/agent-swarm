@@ -1,6 +1,30 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
+import { rm } from "node:fs/promises";
+import { IncomingMessage } from "node:http";
+import { Socket } from "node:net";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { closeDb, createAgent, createTaskExtended, initDb, startTask } from "../be/db";
+import { chatSdkContextKey } from "../tasks/context-key";
+import { registerChatReplyTool } from "../tools/chat-reply";
+import { registerStoreProgressTool } from "../tools/store-progress";
+import { setRequestAuth } from "../utils/request-auth-context";
 import { mismatchReason, vcsLinkMismatchWarnings, vcsRefFromUrl } from "../vcs/link-mismatch";
-import { clearVcsLinkStateCache, type VcsLinkRef, type VcsLinkState } from "../vcs/link-state";
+import {
+  clearVcsLinkStateCache,
+  getVcsLinkStates,
+  type VcsLinkRef,
+  type VcsLinkState,
+} from "../vcs/link-state";
+import { startTelegramHarness, type TelegramHarness } from "./chat-sdk-harness";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
 const PR = (n: number) => `https://github.com/desplega-ai/agent-swarm/pull/${n}`;
@@ -97,11 +121,165 @@ describe("vcsLinkMismatchWarnings", () => {
   });
 
   test("a slow provider answers no warnings instead of holding the reply", async () => {
-    const never = () => new Promise<VcsLinkState | null>(() => {});
+    let release = () => {};
+    const slow = () =>
+      new Promise<VcsLinkState | null>((resolve) => {
+        release = () => resolve(null);
+      });
     const text = `[#1](${PR(1)}) guard the outbound reply paths against mismatched links`;
-    expect(
-      await vcsLinkMismatchWarnings(text, "agent:a", { lookup: never, now: NOW, timeoutMs: 10 }),
-    ).toEqual([]);
+    try {
+      expect(
+        await vcsLinkMismatchWarnings(text, "agent:a", { lookup: slow, now: NOW, timeoutMs: 10 }),
+      ).toEqual([]);
+    } finally {
+      // The lookup holds a shared provider slot until it settles: give it back.
+      release();
+    }
+  });
+
+  test("a correct link is judged by its own sentence, not the next one", async () => {
+    const text = `[PR #4145](${PR(4145)}) renders citations in mirrored Sessions replies. A follow-up is planned.`;
+    const warnings = await vcsLinkMismatchWarnings(text, "agent:a", {
+      lookup: lookupOf({
+        4145: {
+          kind: "pull",
+          state: "merged",
+          ci: "unknown",
+          title: "fix(slack): render citations in mirrored Sessions replies",
+          closedAt: "2026-10-01T00:00:00Z",
+        },
+      }),
+      now: NOW,
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  test("an ACP task token reads no VCS metadata, cached titles included", async () => {
+    const text = `- [#1](${PR(1)}) guard the outbound reply paths against mismatched links`;
+    // A mismatched title already sits in the cache.
+    await getVcsLinkStates([vcsRefFromUrl(PR(1))!], lookupOf({ 1: PR1 }));
+    let lookups = 0;
+    const lookup = async () => {
+      lookups++;
+      return PR1;
+    };
+    const req = new IncomingMessage(new Socket());
+    setRequestAuth(req, {
+      kind: "agent",
+      tokenKind: "task",
+      agentId: "agent-1",
+      taskId: "task-1",
+      runtimeId: null,
+      tokenId: "token-1",
+      expiresAt: new Date(NOW + 60_000).toISOString(),
+    });
+    try {
+      expect(await vcsLinkMismatchWarnings(text, "agent:agent-1", { lookup, now: NOW })).toEqual(
+        [],
+      );
+      clearVcsLinkStateCache();
+      expect(await vcsLinkMismatchWarnings(text, "agent:agent-1", { lookup, now: NOW })).toEqual(
+        [],
+      );
+      expect(lookups).toBe(0);
+    } finally {
+      setRequestAuth(req, null);
+    }
+    // Control: the same reply under an ordinary credential warns.
+    expect(await vcsLinkMismatchWarnings(text, "agent:agent-1", { lookup, now: NOW })).toHaveLength(
+      1,
+    );
+  });
+
+  test("an invalid GitHub host config never rejects, for ordinary links or GitHub ones", async () => {
+    const saved = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = "not a url";
+    try {
+      const text = [
+        "See https://docs.agent-swarm.dev/docs/guides/repo-merge-policy for the rules.",
+        `- [#1](${PR(1)}) guard the outbound reply paths against mismatched links`,
+      ].join("\n");
+      const warnings = await vcsLinkMismatchWarnings(text, "agent:a", {
+        lookup: lookupOf({ 1: PR1 }),
+        now: NOW,
+      });
+      expect(warnings).toHaveLength(1);
+    } finally {
+      if (saved === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = saved;
+    }
+  });
+});
+
+describe("a link warning on the wire keeps the tool's receipt", () => {
+  const dbPath = `/tmp/test-vcs-link-mismatch-${crypto.randomUUID()}.sqlite`;
+  const text = `- [#1](${PR(1)}) guard the outbound reply paths against mismatched links`;
+  let agentId: string;
+  let harness: TelegramHarness;
+  let server: McpServer;
+
+  type Wire = {
+    content: Array<{ type: string; text: string }>;
+    structuredContent: { success: boolean; [key: string]: unknown };
+  };
+  const call = (name: string, args: unknown, headers: Record<string, string>) =>
+    (
+      server as unknown as {
+        _registeredTools: Record<string, { handler: (a: unknown, m: unknown) => Promise<Wire> }>;
+      }
+    )._registeredTools[name]!.handler(args, { sessionId: "s", requestInfo: { headers } });
+  // The old, unrelated PR #1 sits in the cache, so the tools make no provider read.
+  const seedPr1 = () => getVcsLinkStates([vcsRefFromUrl(PR(1))!], lookupOf({ 1: PR1 }));
+
+  beforeAll(async () => {
+    initDb(dbPath);
+    agentId = (await createAgent({ name: "Link warning test", isLead: false, status: "busy" })).id;
+    harness = await startTelegramHarness();
+    server = new McpServer({ name: "link-warning-wire", version: "1" });
+    registerChatReplyTool(server);
+    registerStoreProgressTool(server);
+  });
+  afterAll(async () => {
+    await harness.stop();
+    closeDb();
+    await Promise.all(["", "-wal", "-shm"].map((suffix) => rm(dbPath + suffix, { force: true })));
+  });
+
+  test("chat-reply: the text channel carries the warning and the message id", async () => {
+    const task = await createTaskExtended("a chat task with a stale link", {
+      agentId,
+      source: "chat",
+      contextKey: chatSdkContextKey("telegram:991109"),
+    });
+    await seedPr1();
+    const result = await call(
+      "chat-reply",
+      { text },
+      { "x-agent-id": agentId, "x-source-task-id": task.id },
+    );
+    expect(result.structuredContent.success).toBe(true);
+    const messageId = result.structuredContent.messageId;
+    expect(typeof messageId).toBe("string");
+    const wire = result.content[0]!.text;
+    expect(wire).toContain(`Link check: ${PR(1)}`);
+    expect(wire).toContain(`"messageId": "${messageId}"`);
+    expect(wire).toContain('"threadId": "telegram:991109"');
+  });
+
+  test("store-progress: the text channel carries the warning and the task status", async () => {
+    const task = await createTaskExtended("Link warning receipt", { agentId, source: "system" });
+    await startTask(task.id);
+    await seedPr1();
+    const result = await call(
+      "store-progress",
+      { taskId: task.id, status: "completed", output: text },
+      { "x-agent-id": agentId },
+    );
+    expect(result.structuredContent.success).toBe(true);
+    const wire = result.content[0]!.text;
+    expect(wire).toContain(`Link check: ${PR(1)}`);
+    expect(wire).toContain(`"id": "${task.id}"`);
+    expect(wire).toContain('"status": "completed"');
   });
 });
 
@@ -145,5 +323,22 @@ describe("vcsRefFromUrl", () => {
     "https://example.com/acme/app/pull/1",
   ])("%s is not a PR or issue", (url) => {
     expect(vcsRefFromUrl(url)).toBeNull();
+  });
+
+  test("on GitHub Enterprise, public github.com links are not read; the GHES host is", () => {
+    const saved = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = "https://ghe.corp";
+    try {
+      expect(vcsRefFromUrl(PR(1))).toBeNull();
+      expect(vcsRefFromUrl("https://ghe.corp/acme/app/pull/2")).toEqual({
+        provider: "github",
+        repo: "acme/app",
+        kind: "pull",
+        number: 2,
+      });
+    } finally {
+      if (saved === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = saved;
+    }
   });
 });

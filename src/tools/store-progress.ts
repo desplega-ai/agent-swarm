@@ -40,7 +40,13 @@ import {
   getTaskOutputValidationError,
   guardTerminalTaskResultWrite,
 } from "@/tasks/terminal-result-guard";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  detailsWithData,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import {
   AgentTaskStatusSchema,
   type AttachmentInput,
@@ -975,7 +981,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
           : []),
       ];
       return success
-        ? toolOk(message, { data, details: warnings.length ? warnings.join("\n") : undefined })
+        ? toolOk(message, { data, details: detailsWithData(data, warnings) })
         : toolErr(message, { data });
     },
   );

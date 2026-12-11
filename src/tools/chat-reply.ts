@@ -11,7 +11,13 @@ import {
 import { resolveChatAttachmentRefs } from "@/integrations/chat-sdk/outbound-files";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
 import { chatAttachmentsSchema } from "@/tools/chat-access";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  detailsWithData,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { LINK_WRITING_RULE, vcsLinkMismatchWarnings } from "@/vcs/link-mismatch";
 
 export const registerChatReplyTool = (server: McpServer) => {
@@ -91,19 +97,16 @@ export const registerChatReplyTool = (server: McpServer) => {
           // Same anchor as the final answer: the message that started this task.
           replyToMessageId: task.mentionMessageId,
         });
-        const warnings = await linkWarnings;
+        const receipt = {
+          ...data,
+          messageId: sent.messageIds.at(-1),
+          adapter: sent.adapter,
+          threadId: sent.threadId,
+          unsentFiles: sent.unsentFiles,
+        };
         return toolOk(
           `Posted to ${thread.adapter} thread ${sent.threadId}.${unsentFilesSummary(sent.unsentFiles)}`,
-          {
-            ...(warnings.length ? { details: warnings.join("\n") } : {}),
-            data: {
-              ...data,
-              messageId: sent.messageIds.at(-1),
-              adapter: sent.adapter,
-              threadId: sent.threadId,
-              unsentFiles: sent.unsentFiles,
-            },
-          },
+          { details: detailsWithData(receipt, await linkWarnings), data: receipt },
         );
       } catch (error) {
         const message = errorMessage(error);
