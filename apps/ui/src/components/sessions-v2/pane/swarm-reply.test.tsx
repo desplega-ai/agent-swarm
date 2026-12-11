@@ -25,6 +25,7 @@ mock.module("@/components/shared/task-citation-sources", () =>
   require("../../shared/task-citation-sources"),
 );
 mock.module("@/lib/json-render/tip", () => require("../../../lib/json-render/tip"));
+mock.module("@/components/ui/popover", () => require("../../ui/popover"));
 mock.module("@/components/shared/relative-time", () => ({ RelativeTime: () => null }));
 mock.module("@/components/shared/status-badge", () => ({ StatusBadge: () => null }));
 mock.module("@/components/ui/button", () => ({
