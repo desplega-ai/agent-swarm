@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { runClaudeManagedSetupFlow } from "../commands/claude-managed-setup";
 import { runCodexLogin } from "../commands/codex-login";
-import { prepareUiDev, UsageError } from "../commands/ui-dev";
+import { createUiDevProxy, prepareUiDev, UsageError } from "../commands/ui-dev";
 import { runWorkerToken } from "../commands/worker-token";
 import { storeAntigravityOAuth } from "../providers/antigravity-oauth/storage";
 import {
@@ -19,9 +19,27 @@ import { API_HEADERS_ENV } from "../utils/swarm-api-fetch";
 
 // A quote and a slash: the server's JSON body escapes the quote, a URL encodes both.
 const DUMMY = 'dummy-proxy-"value"/1';
-const HEADERS = JSON.stringify({ "x-idp-token": DUMMY });
+// A Bearer credential: a proxy can echo it normalized, or only its token.
+const TOKEN = "Dummy7QxToken9";
+const BEARER = `Bearer ${TOKEN}`;
+const HEADERS = JSON.stringify({ "x-idp-token": DUMMY, "x-idp-authorization": BEARER });
 
-type Mode = "ok" | "redirect" | "unauthorized" | "reflect";
+/** Echo forms a proxy can use that substring redaction of the configured value misses. */
+const ECHO_FORMS = {
+  // Header name and value with changed case and whitespace.
+  normalized: (token: string, bearer: string) =>
+    `X-IDP-TOKEN: ${token.toUpperCase()} x-idp-authorization:  ${bearer.toLowerCase().replace(" ", "   ")}`,
+  // Only the token of the Bearer value.
+  "token-only": (_token: string, bearer: string) => `invalid token ${bearer.split(" ")[1]}`,
+  // The token split, with other text in between.
+  split: (_token: string, bearer: string) => {
+    const value = bearer.split(" ")[1] ?? "";
+    return `token starts <b>${value.slice(0, 7)}</b> and ends <b>${value.slice(7)}</b>`;
+  },
+} as const;
+type EchoForm = keyof typeof ECHO_FORMS;
+
+type Mode = "ok" | "redirect" | "unauthorized" | "reflect" | `echo-${EchoForm}`;
 let mode: Mode = "ok";
 const requests: { method: string; path: string }[] = [];
 let server: ReturnType<typeof Bun.serve>;
@@ -47,6 +65,13 @@ beforeAll(() => {
       }
       if (mode === "unauthorized" && req.method === "GET") {
         return Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      if (mode.startsWith("echo-")) {
+        const echo = ECHO_FORMS[mode.slice(5) as EchoForm](
+          token,
+          req.headers.get("x-idp-authorization") ?? "",
+        );
+        return Response.json({ error: `proxy rejected the request: ${echo}` }, { status: 403 });
       }
       if (mode === "reflect") {
         const body = {
@@ -90,6 +115,22 @@ function expectNoDummy(text: string) {
   expect(text).not.toContain(DUMMY);
   expect(text).not.toContain(JSON.stringify(DUMMY).slice(1, -1));
   expect(text).not.toContain(encodeURIComponent(DUMMY));
+}
+
+/** Every form of the Bearer credential: raw, case, token-only, encoded, and token halves. */
+function expectNoCredential(text: string) {
+  expectNoDummy(text);
+  const lower = text.toLowerCase();
+  for (const form of [
+    BEARER,
+    TOKEN,
+    encodeURIComponent(BEARER),
+    DUMMY.toLowerCase(),
+    TOKEN.slice(0, 7),
+    TOKEN.slice(7),
+  ]) {
+    expect(lower).not.toContain(form.toLowerCase());
+  }
 }
 
 async function messageOf(promise: Promise<unknown>): Promise<string> {
@@ -289,5 +330,159 @@ describe("upstream error bodies that quote the proxy header", () => {
     const message = await messageOf(storeAntigravityOAuth(apiUrl, "k", creds as never, 0));
     expect(message).toContain("HTTP 403");
     expectNoDummy(message);
+  });
+});
+
+/** Each path that shows an upstream error, run against one echoing proxy mode. */
+const ERROR_PATHS: Record<string, () => Promise<string>> = {
+  "worker-token agent lookup": async () => {
+    const out: string[] = [];
+    const code = await runWorkerToken(["create", "--name", "w1", "--api-url", apiUrl], {
+      env: process.env,
+      stdout: (line) => out.push(line),
+      stderr: (line) => out.push(line),
+    });
+    expect(code).toBe(1);
+    return out.join("\n");
+  },
+  "worker-token token request": async () => {
+    const out: string[] = [];
+    const code = await runWorkerToken(["rotate", "--agent-id", "a1", "--api-url", apiUrl], {
+      env: process.env,
+      stdout: (line) => out.push(line),
+      stderr: (line) => out.push(line),
+    });
+    expect(code).toBe(1);
+    return out.join("\n");
+  },
+  "codex credential store": () => messageOf(storeCodexOAuth(apiUrl, "k", codexCreds, 0)),
+  "codex refreshed-credential store": () =>
+    messageOf(storeRefreshedCodexOAuth(apiUrl, "k", codexCreds, 0, "owner")),
+  "codex quarantine": () => messageOf(quarantineCodexOAuthSlot(apiUrl, "k", 0, "owner")),
+  "antigravity credential store": () =>
+    messageOf(
+      storeAntigravityOAuth(
+        apiUrl,
+        "k",
+        {
+          token: { access_token: "at", refresh_token: "rt", expiry: "2099-01-01T00:00:00Z" },
+        } as never,
+        0,
+      ),
+    ),
+  "claude-managed-setup config write": () =>
+    messageOf(
+      runClaudeManagedSetupFlow(
+        {
+          apiUrl,
+          apiKey: "k",
+          anthropicApiKey: "ak",
+          mcpBaseUrl: "http://127.0.0.1:1",
+          agentModel: "claude-sonnet-4-5",
+          force: true,
+          disableMcp: true,
+        },
+        {
+          client: {
+            beta: {
+              environments: { create: async () => ({ id: "env-1" }) },
+              skills: { list: async function* () {} },
+              agents: { create: async () => ({ id: "agent-1" }) },
+            },
+          } as never,
+          loadSkills: async () => [],
+          loadSeededSkills: async () => [],
+          // The reads pass; the write that stores the IDs gets the echoing proxy.
+          log: () => {
+            if (mode === "ok") mode = pendingEcho;
+          },
+        },
+      ),
+    ),
+};
+let pendingEcho: Mode = "ok";
+
+describe("status-only errors when the extra headers were sent", () => {
+  for (const form of Object.keys(ECHO_FORMS) as EchoForm[]) {
+    for (const [path, run] of Object.entries(ERROR_PATHS)) {
+      test(`${path}: a proxy echo (${form}) shows only the status`, async () => {
+        pendingEcho = `echo-${form}`;
+        if (!path.startsWith("claude-managed-setup")) mode = pendingEcho;
+        const output = await run();
+        expect(output).toContain("403");
+        expectNoCredential(output);
+      });
+    }
+  }
+});
+
+describe("variable not set: upstream errors are shown as before", () => {
+  test("worker-token prints the API error message", async () => {
+    delete process.env[API_HEADERS_ENV];
+    mode = "unauthorized";
+    const out: string[] = [];
+    const code = await runWorkerToken(["create", "--name", "w1", "--api-url", apiUrl], {
+      env: {},
+      stdout: (line) => out.push(line),
+      stderr: (line) => out.push(line),
+    });
+    expect(code).toBe(1);
+    expect(out.join("\n")).toBe("Listing agents failed (401): unauthorized");
+  });
+
+  test("a store error keeps the upstream body", async () => {
+    delete process.env[API_HEADERS_ENV];
+    mode = "echo-token-only";
+    const message = await messageOf(storeCodexOAuth(apiUrl, "k", codexCreds, 0));
+    // No credential was sent, so the proxy has nothing to echo: the body is the API's own.
+    expect(message).toBe(
+      'Failed to store codex_oauth_0 config: HTTP 403 {"error":"proxy rejected the request: invalid token undefined"}',
+    );
+  });
+});
+
+describe("ui-dev browser proxy", () => {
+  const port = 5999;
+  function proxy(env: Record<string, string | undefined>) {
+    return createUiDevProxy({ apiUrl, uiUrl: "http://127.0.0.1:1", port, config: {}, env });
+  }
+  const browserRequest = (path: string) =>
+    new Request(`http://127.0.0.1:${port}${path}`, {
+      headers: { host: `127.0.0.1:${port}`, authorization: "Bearer k" },
+    });
+
+  for (const form of Object.keys(ECHO_FORMS) as EchoForm[]) {
+    test(`an API error with a proxy echo (${form}) reaches the browser as status only`, async () => {
+      mode = `echo-${form}`;
+      const res = await proxy(process.env)(browserRequest("/api/agents"));
+      expect(res.status).toBe(403);
+      const text = await res.text();
+      expectNoCredential(text);
+      expectNoCredential(JSON.stringify([...res.headers]));
+    });
+  }
+
+  test("a proxy redirect reaches the browser as status only, without its Location", async () => {
+    mode = "redirect";
+    const res = await proxy(process.env)(browserRequest("/api/agents"));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  test("a success answer is passed on unchanged", async () => {
+    const res = await proxy(process.env)(browserRequest("/api/agents"));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
+
+  test("variable not set: the API error and the redirect pass through as before", async () => {
+    mode = "unauthorized";
+    const res = await proxy({})(browserRequest("/api/agents"));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "unauthorized" });
+    mode = "redirect";
+    const redirect = await proxy({})(browserRequest("/api/agents"));
+    expect(redirect.status).toBe(302);
+    expect(redirect.headers.get("location")).toBe("/login");
   });
 });

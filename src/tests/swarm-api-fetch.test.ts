@@ -256,8 +256,12 @@ describe("swarmApiFetch against a local server", () => {
           });
         }
         if (path === "/reflect") {
-          return new Response(`proxy rejected x-idp-token=${req.headers.get("x-idp-token")}`, {
+          const token = req.headers.get("x-idp-token") ?? "";
+          // A proxy can echo the header in the body, the reason phrase and a response header.
+          return new Response(`proxy rejected X-IDP-TOKEN: ${token.toUpperCase()}`, {
             status: 403,
+            statusText: `Forbidden ${token}`,
+            headers: { "x-proxy-echo": token, "www-authenticate": `Bearer error="${token}"` },
           });
         }
         return Response.json({ ok: true });
@@ -320,13 +324,25 @@ describe("swarmApiFetch against a local server", () => {
     expect(seen).toEqual([{ path: "/redirect", token: SECRET, auth: "Bearer k" }]);
   });
 
-  test("an error body that quotes a configured value comes back without it", async () => {
+  test("an error answer keeps only the status: no body, reason phrase or header", async () => {
     const apiUrl = `http://127.0.0.1:${api.port}`;
     const res = await swarmApiFetch(apiUrl, `${apiUrl}/reflect`, {}, { [API_HEADERS_ENV]: VALID });
     expect(res.status).toBe(403);
+    expect(res.statusText).toBe("");
+    expect([...res.headers.keys()]).toEqual(["content-type"]);
     const text = await res.text();
-    expect(text).toContain("proxy rejected x-idp-token=[hidden]");
-    expect(text).not.toContain(SECRET);
+    expect(text).toBe(`response body hidden because ${API_HEADERS_ENV} is set`);
+    for (const form of [SECRET, SECRET.toLowerCase(), SECRET.toUpperCase()]) {
+      expect(text).not.toContain(form);
+    }
+  });
+
+  test("without the variable an error answer is passed on unchanged", async () => {
+    const apiUrl = `http://127.0.0.1:${api.port}`;
+    const res = await swarmApiFetch(apiUrl, `${apiUrl}/reflect`, {}, {});
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe("proxy rejected X-IDP-TOKEN: ");
+    expect(res.headers.get("x-proxy-echo")).toBe("");
   });
 
   test("a success body is not changed", async () => {

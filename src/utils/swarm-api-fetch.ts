@@ -18,8 +18,11 @@
  *     into an ApiProxyRedirectError: the API never redirects, so a 3xx means
  *     the identity proxy refused the request. A caller must not read it as
  *     "not found" and then write.
- *   - An error body from such a request comes back with every configured value
- *     replaced by "[hidden]", because a proxy can quote the header it refused.
+ *   - An error answer to such a request keeps only its status. The body, the
+ *     reason phrase and the response headers are dropped, because a proxy can
+ *     echo the header it refused in any form (changed case or whitespace, only
+ *     the token of a Bearer value, split into parts). No text filter can find
+ *     every form, so no upstream text is shown.
  */
 
 type EnvLike = Record<string, string | undefined>;
@@ -48,7 +51,9 @@ const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 // Anything else (a control character, or a character above U+00FF) makes
 // header construction fail later, after the browser login of some commands.
 const FIELD_VALUE = /^[\t\x20-\x7e\x80-\xff]*$/;
-const HIDDEN = "[hidden]";
+
+/** The body of an error answer to a request that carried the extra headers. */
+export const PROXY_ERROR_BODY = `response body hidden because ${API_HEADERS_ENV} is set`;
 
 export class ApiHeadersError extends Error {
   constructor(reason: string) {
@@ -163,22 +168,21 @@ export function withApiHeaders(
 }
 
 /**
- * Replace every configured header value in `text` with "[hidden]": the raw value,
- * its JSON-string form and its URL-encoded form.
+ * A status-only copy of an error answer: the same status, a fixed body, no
+ * reason phrase and no upstream header. Drains the upstream body.
  */
-export function hideApiHeaderValues(text: string, env: EnvLike = process.env): string {
-  const forms = readApiHeaders(env)
-    .flatMap(([, value]) => [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)])
-    .filter((form) => form.length > 0)
-    // Longest first, so a form that contains another is replaced whole.
-    .sort((a, b) => b.length - a.length);
-  return forms.reduce((out, form) => out.split(form).join(HIDDEN), text);
+export async function statusOnlyResponse(res: Response): Promise<Response> {
+  await res.body?.cancel().catch(() => {});
+  return new Response(PROXY_ERROR_BODY, {
+    status: res.status,
+    headers: { "content-type": "text/plain; charset=utf-8" },
+  });
 }
 
 /**
  * `fetch` for a swarm API request, with the optional extra headers. When the
- * request carries them, a 3xx answer throws ApiProxyRedirectError, and an error
- * body comes back with the configured values hidden.
+ * request carries them, a 3xx answer throws ApiProxyRedirectError, and any other
+ * error answer comes back status-only (see statusOnlyResponse).
  */
 export async function swarmApiFetch(
   apiUrl: string,
@@ -195,9 +199,5 @@ export async function swarmApiFetch(
     throw new ApiProxyRedirectError(res.status);
   }
   if (res.ok) return res;
-  const text = hideApiHeaderValues(await res.text().catch(() => ""), env);
-  const headers = new Headers(res.headers);
-  headers.delete("content-length");
-  headers.delete("content-encoding");
-  return new Response(text, { status: res.status, statusText: res.statusText, headers });
+  return statusOnlyResponse(res);
 }

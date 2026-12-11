@@ -16,7 +16,12 @@
 import { parseArgs } from "node:util";
 import { getApiKey } from "../utils/api-key";
 import { DEFAULT_APP_URL, getAppUrl } from "../utils/constants";
-import { ApiProxyRedirectError, swarmApiFetch, withApiHeaders } from "../utils/swarm-api-fetch";
+import {
+  ApiProxyRedirectError,
+  statusOnlyResponse,
+  swarmApiFetch,
+  withApiHeaders,
+} from "../utils/swarm-api-fetch";
 
 export class UsageError extends Error {}
 
@@ -299,26 +304,24 @@ export function createUiDevProxy(opts: {
       headers.delete("cookie");
     }
     let res: Response;
+    let extraHeadersSent = false;
     try {
       const target = `${toApi ? apiUrl : uiUrl}${url.pathname}${url.search}`;
-      res = await fetchImpl(
-        target,
-        withApiHeaders(
-          apiUrl,
-          target,
-          {
-            method: req.method,
-            headers,
-            body:
-              req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
-            redirect: "manual",
-          },
-          env,
-        ),
-      );
+      const init: RequestInit = {
+        method: req.method,
+        headers,
+        body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+        redirect: "manual",
+      };
+      const sent = withApiHeaders(apiUrl, target, init, env);
+      extraHeadersSent = sent !== init;
+      res = await fetchImpl(target, sent);
     } catch (error) {
       return new Response(`ui-dev: upstream unreachable: ${String(error)}`, { status: 502 });
     }
+    // A proxy can echo its credential in the body, reason phrase, headers or a redirect
+    // Location: the browser gets only the status of such an answer.
+    if (extraHeadersSent && !res.ok) return statusOnlyResponse(res);
     const resHeaders = withoutHopHeaders(res.headers);
     if (!toApi) withoutCorsHeaders(resHeaders);
     if (!toApi && (res.headers.get("content-type") ?? "").includes("text/html")) {

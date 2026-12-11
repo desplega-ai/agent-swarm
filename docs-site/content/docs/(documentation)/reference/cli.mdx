@@ -406,6 +406,7 @@ When the swarm API sits behind an identity proxy (for example Cloudflare Access,
 
 - The CLI sends the headers only to the `--api-url` origin (scheme, host and port), and does not follow a redirect on those requests.
 - When the variable is not set or blank, requests do not change.
+- When the variable is set, an error answer shows only its HTTP status. The CLI and the `ui-dev` browser proxy never show the response body, because a proxy can echo the header it refused.
 - An invalid value (not JSON, not an object, a non-string value, an invalid header name) stops the command with an error. The error never shows the value.
 - A header the CLI sets itself (`Authorization`, `Content-Type`, `X-Swarm-User-Id`, `Cookie`, `Host`, `Content-Length`) cannot be replaced. The command stops with an error instead.
 
