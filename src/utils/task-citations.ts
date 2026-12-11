@@ -15,6 +15,31 @@ export interface TaskCitation {
 
 const CITATION_MARKER = /\[citation:(\d+)\]/g;
 
+// Code, which Slack and Markdown show verbatim and never link, and the escapes
+// before it, which keep a backslashed backtick from opening a span (as in the
+// Slack LINKIFY_PATTERN).
+export const CODE_PATTERN = new RegExp(
+  [
+    String.raw`\\[\s\S]`,
+    "```[\\s\\S]*?(?:```|$)",
+    "~~~[\\s\\S]*?(?:~~~|$)",
+    String.raw`(?<!\`)(\`+)(?!\`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!\`)\1(?!\`)`,
+  ].join("|"),
+  "g",
+);
+// A marker inside code, set aside while the markers outside code render.
+const CODE_MARKER = "\uE000citation:";
+
+/**
+ * `text` with each marker inside code set aside as `CODE_MARKER`: code is shown
+ * verbatim and never links, so a marker there draws no check and stays as written.
+ */
+function setAsideCodeMarkers(text: string): string {
+  return text.replace(CODE_PATTERN, (match) =>
+    match.startsWith("\\") ? match : match.replaceAll("[citation:", CODE_MARKER),
+  );
+}
+
 /**
  * The claim a citation verifies, whitespace-collapsed, or null. A blank
  * `verifies` is absent: it proves nothing.
@@ -345,6 +370,7 @@ export function renderTaskCitations(
    * for a UI that draws it (`VERIFIED_CHECK_HREF`); Slack writes a `✓` linked to
    * the proof (plain when no proof has a link). A claim gets one check, at its
    * first marker in the text; its later markers, any proof's, are removed.
+   * A marker inside code is left as written and draws nothing.
    */
   inlineVerified = false,
   /**
@@ -362,7 +388,7 @@ export function renderTaskCitations(
       for (const entry of verification.citations) claimOf.set(entry.index, verification);
   }
   const drawn = new Set<string>();
-  const stripped = stripCitationMarkers(text, (index) => {
+  const stripped = stripCitationMarkers(setAsideCodeMarkers(text), (index) => {
     if (!valid.some((entry) => entry.index === index)) return false;
     const claim = claimOf.get(index)?.claim;
     if (claim === undefined) return true;
@@ -387,8 +413,9 @@ export function renderTaskCitations(
     drawnChecks.set(verification.claim, check);
     return check;
   });
+  const shown = body.replaceAll(CODE_MARKER, "[citation:");
   const sources = appendSources ? renderTaskCitationSources(text, valid, format) : "";
-  return sources ? `${body}\n\n${sources}` : body;
+  return sources ? `${shown}\n\n${sources}` : shown;
 }
 
 export function taskCitationWarnings(text: string, citations: readonly TaskCitation[]): string[] {

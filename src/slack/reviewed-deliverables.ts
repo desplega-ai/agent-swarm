@@ -8,6 +8,7 @@ import {
   isAgentFsProxyEnabled,
 } from "../utils/constants";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
+import { CODE_PATTERN } from "../utils/task-citations";
 import { getTaskUrl } from "./blocks";
 import { getChannelExternality } from "./external-channel";
 import { getSlackOutputAttachments } from "./task-attachments";
@@ -70,17 +71,6 @@ export function outputLinks(text: string): string[] {
   );
 }
 
-// Code, which Slack shows as text and never links, and the escapes before it,
-// which keep a backslashed backtick from opening a span (as in LINKIFY_PATTERN).
-const CODE_PATTERN = new RegExp(
-  [
-    String.raw`\\[\s\S]`,
-    "```[\\s\\S]*?(?:```|$)",
-    "~~~[\\s\\S]*?(?:~~~|$)",
-    String.raw`(?<!\`)(\`+)(?!\`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!\`)\1(?!\`)`,
-  ].join("|"),
-  "g",
-);
 // The links `renderTaskCitations` writes into Slack text: a `[N]` marker or a ✓ check.
 const CITATION_LINK = /<[^<>|\s]+\|(?:\[\d+\]|✓)>/g;
 

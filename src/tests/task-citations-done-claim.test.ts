@@ -255,6 +255,31 @@ describe("done claims and verification claims", () => {
     ]);
   });
 
+  test("a marker in code stays as written and leaves the claim's check to prose or the caption", () => {
+    const drawn = new Map<string, string>();
+    const render = (text: string) =>
+      renderTaskCitations(text, sameClaim, "slack", false, true, drawn);
+    // Code only: nothing drawn, so the caption carries the claim's linked check.
+    expect(render("Cite with `[citation:1]`.")).toBe("Cite with `[citation:1]`.");
+    expect(drawn.size).toBe(0);
+    expect(taskCitationCaptionItems("", sameClaim, true, undefined, new Set(drawn.keys()))).toEqual(
+      ["<https://example.com/|✓> page loads 200"],
+    );
+    // Code in one section, prose in the next: the prose draws the clickable check.
+    expect(render("Up [citation:2].")).toBe("Up <https://ci.example.com/|✓>.");
+    expect([...drawn.keys()]).toEqual(["page loads 200"]);
+    // In one text, and in fences and Markdown, code never consumes the check.
+    expect(
+      renderTaskCitations(
+        "```\n[citation:2]\n```\n`[citation:1]` up [citation:1].",
+        sameClaim,
+        "markdown",
+        false,
+        true,
+      ),
+    ).toBe("```\n[citation:2]\n```\n`[citation:1]` up [✓](#verified-1).");
+  });
+
   test("only checks still in the shown text count as drawn", () => {
     const drawn = new Map([
       ["a", "<https://a.example.com/|✓>"],
