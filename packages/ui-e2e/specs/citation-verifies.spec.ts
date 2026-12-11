@@ -17,6 +17,7 @@ import { expect, test } from "../fixtures";
 const EVIDENCE = "https://evidence.example.com/checks/run-1";
 const EVIDENCE_2 = "https://evidence.example.com/checks/ci-2";
 const CLAIM = "release page loads 200 at abc123";
+const CLAIM_2 = "PR is still open and conflict-free";
 const CITATION = {
   index: 1,
   kind: "url",
@@ -28,6 +29,15 @@ const CITATION = {
 };
 // A second proof of the same claim.
 const SECOND = { ...CITATION, index: 2, ref: EVIDENCE_2, label: "CI run", resolvedUrl: EVIDENCE_2 };
+// A second, distinct claim.
+const OTHER_CLAIM = {
+  ...CITATION,
+  index: 2,
+  ref: EVIDENCE_2,
+  label: "PR status",
+  resolvedUrl: EVIDENCE_2,
+  verifies: CLAIM_2,
+};
 
 interface SwarmTarget {
   apiUrl: string;
@@ -71,7 +81,9 @@ async function finishedSession(
 async function injectVerification(
   page: Page,
   taskId: string,
-  citations: readonly (typeof CITATION)[] = [CITATION],
+  citations: readonly (Omit<typeof CITATION, "resolvedUrl"> & {
+    resolvedUrl: string | null;
+  })[] = [CITATION],
 ): Promise<void> {
   // A session read can sit under another id than the task: match every session
   // read and decorate the task wherever it appears.
@@ -205,6 +217,73 @@ test.describe("desktop", () => {
     await clean.assertClean();
   });
 
+  test("multiple claims collapse into one footer popover while inline checks stay per-claim", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const id = await finishedSession(
+      api,
+      swarm,
+      seed!.user.id,
+      "Release fixed [citation:1]. Still open [citation:2].",
+    );
+    await injectVerification(page, id, [CITATION, OTHER_CLAIM]);
+    await page.goto(`/sessions/${id}`);
+
+    const reply = page.locator('[data-slot="swarm-reply"]');
+    await expect(reply).toContainText("Release fixed");
+
+    // Inline checks stay one per claim and show only their own claim on hover.
+    const text = reply.locator("[data-outcome-text]");
+    const firstInline = text.getByLabel(`Verified: ${CLAIM}`);
+    const secondInline = text.getByLabel(`Verified: ${CLAIM_2}`);
+    await expect(firstInline).toHaveCount(1);
+    await expect(secondInline).toHaveCount(1);
+    await firstInline.hover();
+    const inlineTip = page.getByRole("tooltip").filter({ hasText: CLAIM });
+    await expect(inlineTip).toBeVisible();
+    await expect(inlineTip).not.toContainText(CLAIM_2);
+    await page.mouse.move(0, 0);
+
+    // The footer collapses both claims into one button whose popover lists every claim.
+    const footerChecks = reply.locator('[data-slot="verified-checks"]');
+    const check = footerChecks.getByRole("button", { name: "Verified: 2 claims" });
+    await expect(footerChecks.locator("a, button")).toHaveCount(1);
+    await expect(check).toBeVisible();
+
+    await expect(async () => {
+      await reply.getByRole("button", { name: "Copy message" }).focus();
+      await page.keyboard.press("Tab");
+      await expect(check).toBeFocused({ timeout: 1000 });
+    }).toPass();
+    const tooltip = page.getByRole("tooltip").filter({ hasText: "Verified (2)" });
+    await expect(tooltip).toContainText(CLAIM);
+    await expect(tooltip).toContainText(CLAIM_2);
+
+    const list = page.getByRole("dialog", { name: "Verified: 2 claims" });
+    await page.keyboard.press("Enter");
+    await expect(list).toBeVisible();
+    await expect(list).toContainText(CLAIM);
+    await expect(list).toContainText(CLAIM_2);
+
+    await page.keyboard.press("Tab");
+    await expect(list.getByRole("link", { name: "Release check ↗" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(list.getByRole("link", { name: "PR status ↗" })).toBeFocused();
+    const popup = page.waitForEvent("popup");
+    await page.keyboard.press("Enter");
+    expect((await popup).url()).toBe(EVIDENCE_2);
+    await page.bringToFront();
+
+    await page.keyboard.press("Escape");
+    await expect(list).toBeHidden();
+    await expect(check).toBeFocused();
+    await clean.assertClean();
+  });
+
   test("the task page puts the check beside Copy answer", async ({
     page,
     api,
@@ -259,6 +338,176 @@ test.describe("phone", () => {
     const popup = page.waitForEvent("popup");
     await tooltip.getByRole("link", { name: "Release check ↗" }).tap();
     expect((await popup).url()).toBe(EVIDENCE);
+    await clean.assertClean();
+  });
+
+  test("tapping a 20-claim grouped footer check opens a scrollable popover whose first and last sources activate on touch", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const claims = Array.from({ length: 20 }, (_, i) => {
+      const n = i + 1;
+      const url = `https://evidence.example.com/checks/claim-${n}`;
+      return {
+        index: n,
+        kind: "url" as const,
+        ref: url,
+        label: `Source ${n}`,
+        resolvedUrl: url,
+        verified: "unchecked" as const,
+        verifies: `distinct claim ${n} holds`,
+      };
+    });
+    const output = claims.map((c) => `Check ${c.index} passed [citation:${c.index}].`).join(" ");
+    const id = await finishedSession(api, swarm, seed!.user.id, output);
+    await injectVerification(page, id, claims);
+    await page.goto(`/sessions/${id}`);
+
+    const reply = page.locator('[data-slot="swarm-reply"]');
+    await expect(reply).toContainText("Check 20 passed");
+
+    // Inline checks stay one per claim and tapping one still opens only its own single-claim tooltip.
+    const text = reply.locator("[data-outcome-text]");
+    await expect(text.locator("a, button")).toHaveCount(20);
+    const firstInline = text.getByLabel("Verified: distinct claim 1 holds");
+    await expect(firstInline).toHaveCount(1);
+    await firstInline.tap();
+    const inlineTip = page.getByRole("tooltip").filter({ hasText: "distinct claim 1 holds" });
+    await expect(inlineTip).toBeVisible();
+    await expect(inlineTip).not.toContainText("distinct claim 2 holds");
+    await reply.getByText("Check 2 passed").tap();
+    await expect(inlineTip).toBeHidden();
+
+    // Footer collapses all 20 claims into one button.
+    const footerChecks = reply.locator('[data-slot="verified-checks"]');
+    const check = footerChecks.getByRole("button", { name: "Verified: 20 claims" });
+    await expect(footerChecks.locator("a, button")).toHaveCount(1);
+    await expect(check).toBeVisible();
+
+    // Tapping opens the scrollable popover inside the viewport (not the unscrollable tooltip).
+    await check.tap();
+    const list = page.getByRole("dialog", { name: "Verified: 20 claims" });
+    await expect(list).toBeVisible();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+    const viewport = page.viewportSize()!;
+    const listBox = (await list.boundingBox())!;
+    expect(listBox.y).toBeGreaterThanOrEqual(0);
+    expect(listBox.y + listBox.height).toBeLessThanOrEqual(viewport.height);
+    const scrollable = await list.evaluate((el) => el.scrollHeight > el.clientHeight);
+    expect(scrollable).toBe(true);
+
+    // Reach and activate the first source at the top end.
+    const firstLink = list.getByRole("link", { name: "Source 1 ↗" });
+    const firstBox = (await firstLink.boundingBox())!;
+    expect(firstBox.y).toBeGreaterThanOrEqual(Math.max(0, listBox.y));
+    expect(firstBox.y + firstBox.height).toBeLessThanOrEqual(
+      Math.min(viewport.height, listBox.y + listBox.height),
+    );
+    const firstPopup = page.waitForEvent("popup");
+    await firstLink.tap();
+    expect((await firstPopup).url()).toBe(claims[0]!.resolvedUrl);
+    await page.bringToFront();
+
+    // Scroll to the bottom end and reach/activate the 20th source.
+    if (!(await list.isVisible())) await check.tap();
+    await expect(list).toBeVisible();
+    const scrolled = await list.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    expect(scrolled).toBeGreaterThan(0);
+
+    const lastLink = list.getByRole("link", { name: "Source 20 ↗" });
+    const currentListBox = (await list.boundingBox())!;
+    const lastBox = (await lastLink.boundingBox())!;
+    expect(lastBox.y).toBeGreaterThanOrEqual(Math.max(0, currentListBox.y));
+    expect(lastBox.y + lastBox.height).toBeLessThanOrEqual(
+      Math.min(viewport.height, currentListBox.y + currentListBox.height),
+    );
+    const lastPopup = page.waitForEvent("popup");
+    await lastLink.tap();
+    expect((await lastPopup).url()).toBe(claims[19]!.resolvedUrl);
+    await page.bringToFront();
+
+    // Tapping outside closes the popover and does not leave a stray tooltip open.
+    const outsideY = currentListBox.y > 20 ? 10 : viewport.height - 10;
+    await page.touchscreen.tap(10, outsideY);
+    await expect(list).toBeHidden();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await clean.assertClean();
+  });
+
+  test("tapping a single claim with 35 linkless sources and one URL opens a scrollable popover with the link in the viewport", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const mixed = [
+      ...Array.from({ length: 35 }, (_, i) => ({
+        index: i + 1,
+        kind: "memory",
+        ref: `mem-${i + 1}`,
+        label: `Note ${i + 1}`,
+        resolvedUrl: null,
+        verified: "unchecked",
+        verifies: CLAIM,
+      })),
+      {
+        index: 36,
+        kind: "url",
+        ref: EVIDENCE,
+        label: "Final proof",
+        resolvedUrl: EVIDENCE,
+        verified: "unchecked",
+        verifies: CLAIM,
+      },
+    ];
+    const id = await finishedSession(api, swarm, seed!.user.id, "Release fixed [citation:1].");
+    await injectVerification(page, id, mixed);
+    await page.goto(`/sessions/${id}`);
+
+    const reply = page.locator('[data-slot="swarm-reply"]');
+    await expect(reply).toContainText("Release fixed");
+
+    const check = reply
+      .locator('[data-slot="verified-checks"]')
+      .getByRole("button", { name: `Verified: ${CLAIM}` });
+    await expect(check).toBeVisible();
+
+    await check.tap();
+    const list = page.getByRole("dialog", { name: `Verified: ${CLAIM}` });
+    await expect(list).toBeVisible();
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+
+    const viewport = page.viewportSize()!;
+    const listBox = (await list.boundingBox())!;
+    expect(listBox.y).toBeGreaterThanOrEqual(0);
+    expect(listBox.y + listBox.height).toBeLessThanOrEqual(viewport.height);
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+
+    const scrolled = await list.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+      return el.scrollTop;
+    });
+    expect(scrolled).toBeGreaterThan(0);
+
+    const link = list.getByRole("link", { name: "Final proof ↗" });
+    const currentListBox = (await list.boundingBox())!;
+    const linkBox = (await link.boundingBox())!;
+    expect(linkBox.y).toBeGreaterThanOrEqual(Math.max(0, currentListBox.y));
+    expect(linkBox.y + linkBox.height).toBeLessThanOrEqual(
+      Math.min(viewport.height, currentListBox.y + currentListBox.height),
+    );
+    const popup = page.waitForEvent("popup");
+    await link.tap();
+    expect((await popup).url()).toBe(EVIDENCE);
+    await page.bringToFront();
     await clean.assertClean();
   });
 });

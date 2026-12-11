@@ -14,8 +14,21 @@ import { readableSessionSql } from "./tasks";
 export const AGENT_STATUSES = ["idle", "busy", "offline", "waiting_for_credentials"] as const;
 export type AgentStatus = (typeof AGENT_STATUSES)[number];
 
-/** The columns a per-request auth check reads. */
-export type AgentHeaderRow = Pick<AgentRow, "id" | "name" | "isLead" | "status" | "role">;
+/** Inline non-markdown columns read by hot auth, poll, ping, and capacity paths. */
+export type AgentHeaderRow = Pick<
+  AgentRow,
+  | "id"
+  | "name"
+  | "isLead"
+  | "status"
+  | "role"
+  | "capabilities"
+  | "maxTasks"
+  | "emptyPollCount"
+  | "provider"
+  | "harness_provider"
+  | "lastUpdatedAt"
+>;
 
 export type AgentRow = {
   id: string;
@@ -478,7 +491,7 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
 
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null> {
     return this.db.get<AgentHeaderRow>(
-      sql`SELECT id, name, "isLead", status, role FROM agents WHERE id = ${id}`,
+      sql`SELECT id, name, "isLead", status, role, capabilities, "maxTasks", "emptyPollCount", provider, harness_provider, "lastUpdatedAt" FROM agents WHERE id = ${id}`,
     );
   }
 

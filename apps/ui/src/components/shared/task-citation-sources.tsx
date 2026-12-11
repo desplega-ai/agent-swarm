@@ -1,5 +1,5 @@
 import { CircleCheck } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTapToggle } from "@/lib/json-render/tip";
@@ -78,9 +78,10 @@ function Source({ citation }: { citation: TaskCitation }) {
 }
 
 /**
- * A green check per verified claim, for the reply's action row (beside Copy).
- * Citations proving the same claim share one check. Only renderable citations
- * count, so a dropped one adds no check. Null when there is no verification.
+ * A green check for verified claims, for the reply's action row (beside Copy).
+ * Citations proving the same claim merge; when a task has 2+ claims they share
+ * one check whose tooltip and popover list every claim. Only renderable
+ * citations count, so a dropped one adds no check. Null when unverified.
  */
 export function TaskVerifiedChecks({
   citations,
@@ -96,9 +97,7 @@ export function TaskVerifiedChecks({
       data-slot="verified-checks"
       className={cn("-my-1 inline-flex shrink-0 items-center", className)}
     >
-      {checks.map((check) => (
-        <VerifiedCheck key={check.index} check={check} />
-      ))}
+      <VerifiedCheck checks={checks} />
     </span>
   );
 }
@@ -160,7 +159,7 @@ export function verifiedCheckComponents(citations: readonly TaskCitation[]) {
       const verification = taskVerifications(citations).find((entry) =>
         entry.citations.some((citation) => citation.index === index),
       );
-      return verification ? <VerifiedCheck check={checkData(verification)} inline /> : null;
+      return verification ? <VerifiedCheck checks={[checkData(verification)]} inline /> : null;
     },
   };
 }
@@ -173,46 +172,77 @@ const CHECK_CLASS =
 const INLINE_CHECK_CLASS =
   "ml-0.5 inline-flex size-4 items-center justify-center rounded-sm align-[-0.15em] text-status-success-solid no-underline outline-none transition-colors hover:bg-accent dark:hover:bg-accent/50 focus-visible:ring-1 focus-visible:ring-ring hit-area [--hit-size:44px]";
 
-function VerifiedCheck({ check, inline = false }: { check: VerifiedCheckData; inline?: boolean }) {
+function VerifiedCheck({
+  checks,
+  inline = false,
+}: {
+  checks: readonly VerifiedCheckData[];
+  inline?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [listOpen, setListOpen] = useState(false);
+  const closedByPointerRef = useRef(false);
   const tap = useTapToggle(open, setOpen, () => true);
-  const label = `Verified: ${check.claim}`;
-  const linked = check.sources.filter((source) => source.href);
+  const first = checks[0];
+  if (!first) return null;
+  const multi = checks.length > 1;
+  const label = multi ? `Verified: ${checks.length} claims` : `Verified: ${first.claim}`;
   const className = inline ? INLINE_CHECK_CLASS : CHECK_CLASS;
   const icon = <CircleCheck className={inline ? "size-3" : "size-3.5"} aria-hidden />;
+  const details = <ChecksDetails checks={checks} />;
   // The tooltip is portaled and closes on blur, so Tab never reaches its source links.
-  // One linked source: the check is itself that link, and Enter follows it. Several: the
-  // check is a button whose Enter (or click) opens the same list in a popover that takes
-  // focus, so Tab reaches every source. A tap only toggles the tooltip (useTapToggle).
-  if (linked.length > 1) {
+  // One claim with one linked source: the check is itself that link, Enter follows it, and a
+  // touch tap toggles the tooltip (useTapToggle) instead of navigating away immediately.
+  // Multiple claims or multiple sources (mixed linkless + URL included): the check is a button
+  // whose Enter, click, or touch tap opens the scrollable list in a popover that takes focus and
+  // fits the viewport.
+  if (multi || first.sources.length > 1) {
     return (
       <Popover
         open={listOpen}
         onOpenChange={(next) => {
           setListOpen(next);
-          if (next) setOpen(false);
+          if (next) {
+            setOpen(false);
+            closedByPointerRef.current = false;
+          }
         }}
       >
         <Tooltip open={open && !listOpen} onOpenChange={setOpen}>
-          <TooltipTrigger asChild {...tap}>
+          <TooltipTrigger asChild>
             <PopoverTrigger asChild>
               <button type="button" aria-label={label} className={className}>
                 {icon}
               </button>
             </PopoverTrigger>
           </TooltipTrigger>
-          <TooltipContent className="max-w-xs text-left">
-            <CheckDetails check={check} />
+          <TooltipContent collisionPadding={8} className="max-w-xs text-left">
+            <div className="max-h-[min(20rem,var(--radix-tooltip-content-available-height))] overflow-y-auto">
+              {details}
+            </div>
           </TooltipContent>
         </Tooltip>
-        <PopoverContent aria-label={label} className="w-auto max-w-xs p-3 text-xs">
-          <CheckDetails check={check} />
+        <PopoverContent
+          align="start"
+          collisionPadding={8}
+          aria-label={label}
+          className="max-h-[min(20rem,var(--radix-popover-content-available-height))] w-auto max-w-[min(20rem,var(--radix-popover-content-available-width))] overflow-y-auto overscroll-contain p-3 text-xs"
+          onPointerDownOutside={() => {
+            closedByPointerRef.current = true;
+          }}
+          onCloseAutoFocus={(event) => {
+            if (closedByPointerRef.current) {
+              event.preventDefault();
+              closedByPointerRef.current = false;
+            }
+          }}
+        >
+          {details}
         </PopoverContent>
       </Popover>
     );
   }
-  const href = linked[0]?.href ?? null;
+  const href = first.sources[0]?.href ?? null;
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild {...tap}>
@@ -232,18 +262,37 @@ function VerifiedCheck({ check, inline = false }: { check: VerifiedCheckData; in
           </button>
         )}
       </TooltipTrigger>
-      <TooltipContent className="max-w-xs text-left">
-        <CheckDetails check={check} />
-      </TooltipContent>
+      <TooltipContent className="max-w-xs text-left">{details}</TooltipContent>
     </Tooltip>
   );
 }
 
+/** One claim, or a separated list of claims, shared by the tooltip and popover. */
+function ChecksDetails({ checks }: { checks: readonly VerifiedCheckData[] }) {
+  if (checks.length === 1) return <CheckDetails check={checks[0]} />;
+  return (
+    <div className="space-y-2">
+      <p className="font-medium">Verified ({checks.length})</p>
+      {checks.map((check, i) => (
+        <div key={check.claim} className={i > 0 ? "border-t border-current/15 pt-2" : undefined}>
+          <CheckDetails check={check} showHeading={false} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** The claim and its sources, shared by the check's tooltip and its sources popover. */
-function CheckDetails({ check }: { check: VerifiedCheckData }) {
+function CheckDetails({
+  check,
+  showHeading = true,
+}: {
+  check: VerifiedCheckData;
+  showHeading?: boolean;
+}) {
   return (
     <>
-      <p className="font-medium">Verified</p>
+      {showHeading && <p className="font-medium">Verified</p>}
       <p className="break-words">{check.claim}</p>
       {check.sources.map((source) =>
         source.href ? (

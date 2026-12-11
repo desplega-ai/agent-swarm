@@ -15,6 +15,71 @@ export interface TaskCitation {
 
 const CITATION_MARKER = /\[citation:(\d+)\]/g;
 
+// Inline code, which Slack and Markdown show verbatim and never link, and the
+// escapes before it, which keep a backslashed backtick from opening a span (as
+// in the Slack LINKIFY_PATTERN).
+const INLINE_CODE_PATTERN = new RegExp(
+  [
+    String.raw`\\[\s\S]`,
+    String.raw`(?<!\`)(\`+)(?!\`)(?:(?!\r?\n[ \t]*\r?\n)[\s\S])*?(?<!\`)\1(?!\`)`,
+  ].join("|"),
+  "g",
+);
+// A CommonMark fence opener: up to 3 spaces, then 3+ backticks (no backtick in
+// the info string, so a one-line ```code``` stays an inline span) or 3+ tildes.
+const FENCE_OPEN = /^ {0,3}(?:(`{3,})[^`]*|(~{3,}).*)$/;
+
+/**
+ * `text` with each code segment (fenced block or inline span) passed through
+ * `replace`. Fences are scanned by line, so a quoted ``` inside a block never
+ * closes it: only a line of the opening char, at least as long, closes it.
+ */
+export function replaceCode(text: string, replace: (code: string) => string): string {
+  const inline = (prose: string) =>
+    prose.replace(INLINE_CODE_PATTERN, (match) =>
+      match.startsWith("\\") ? match : replace(match),
+    );
+  let out = "";
+  let prose = "";
+  let block = "";
+  let close: RegExp | null = null;
+  for (const line of text.split(/(?<=\n)/)) {
+    const body = line.replace(/\r?\n$/, "");
+    if (close) {
+      if (!close.test(body)) {
+        block += line;
+        continue;
+      }
+      out += replace(block + body) + line.slice(body.length);
+      block = "";
+      close = null;
+      continue;
+    }
+    const open = FENCE_OPEN.exec(body);
+    if (!open) {
+      prose += line;
+      continue;
+    }
+    const fence = (open[1] ?? open[2]) as string;
+    out += inline(prose);
+    prose = "";
+    block = line;
+    close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \\t]*$`);
+  }
+  // An unclosed fence runs to the end of the text.
+  return out + inline(prose) + (block ? replace(block) : "");
+}
+// A marker inside code, set aside while the markers outside code render.
+const CODE_MARKER = "\uE000citation:";
+
+/**
+ * `text` with each marker inside code set aside as `CODE_MARKER`: code is shown
+ * verbatim and never links, so a marker there draws no check and stays as written.
+ */
+function setAsideCodeMarkers(text: string): string {
+  return replaceCode(text, (code) => code.replaceAll("[citation:", CODE_MARKER));
+}
+
 /**
  * The claim a citation verifies, whitespace-collapsed, or null. A blank
  * `verifies` is absent: it proves nothing.
@@ -137,6 +202,22 @@ function stripCitationMarkers(text: string, keep: (index: number) => boolean): s
   );
 }
 
+function citationUrl(citation: TaskCitation | undefined): string | null {
+  return citation?.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
+}
+
+/** `text` linked to `url` (plain without one); `text` is already escaped. */
+function citationLink(url: string | null, text: string, format: "slack" | "markdown"): string {
+  if (!url) return text;
+  // encodeURIComponent leaves `(` and `)` as they are, and a Markdown destination ends
+  // at the first unbalanced `)`, so Markdown gets them as %28/%29. mrkdwn keeps them.
+  const destination = url.replace(
+    format === "slack" ? /[<>|\\]/g : /[<>|()\\]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return format === "slack" ? `<${destination}|${text}>` : `[${text}](${destination})`;
+}
+
 function citationMarker(
   index: number,
   valid: readonly TaskCitation[],
@@ -144,10 +225,11 @@ function citationMarker(
 ): string {
   const citation = valid.find((entry) => entry.index === index);
   if (!citation) return "";
-  const url = citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
-  if (!url) return `[${index}]`;
-  const destination = url.replace(/[<>|()\\]/g, encodeURIComponent);
-  return format === "slack" ? `<${destination}|[${index}]>` : `[[${index}]](${destination})`;
+  return citationLink(citationUrl(citation), `[${index}]`, format);
+}
+
+function slackEscape(label: string): string {
+  return label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
 /** The http(s) links of the citations that render, in index order. */
@@ -156,7 +238,7 @@ export function taskCitationUrls(citations: readonly TaskCitation[]): string[] {
     .filter(isRenderableCitation)
     .sort((a, b) => a.index - b.index)
     .flatMap((citation) => {
-      const url = citation.resolvedUrl ? citationHttpUrl(citation.resolvedUrl) : null;
+      const url = citationUrl(citation);
       return url ? [url] : [];
     });
 }
@@ -196,9 +278,7 @@ export function taskCitationSourceGroups(
           .replace(/\s+/g, " ")
           .trim();
         const escaped =
-          format === "slack"
-            ? label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-            : label.replace(/[\\`*_{}[\]()<>!#|]/g, "\\$&");
+          format === "slack" ? slackEscape(label) : label.replace(/[\\`*_{}[\]()<>!#|]/g, "\\$&");
         const markers = (merged?.citations ?? [citation]).map((entry) =>
           citationMarker(entry.index, valid, format),
         );
@@ -206,6 +286,77 @@ export function taskCitationSourceGroups(
       }),
     }))
     .filter((group) => group.items.length > 0);
+}
+
+/**
+ * Slack's single caption line for a reply's citations. With `inlineVerified`,
+ * the claims the visible text draws as inline checks (`drawnClaims`, filled by
+ * `renderTaskCitations`) collapse into one `✓ N checked` count; a claim with no
+ * visible check gets its own check here, linked to its first linked proof, so
+ * every verification keeps a clickable proof. Every other renderable citation
+ * follows, cited ones as `[N] label` and then general ones as `📚 label`. A
+ * citation whose link `skipUrl` accepts (the body already links it) is left out.
+ * Without `drawnClaims`, a claim counts as drawn when `referenceText` cites it.
+ */
+export function taskCitationCaptionItems(
+  referenceText: string,
+  citations: readonly TaskCitation[],
+  inlineVerified: boolean,
+  skipUrl: (url: string) => boolean = () => false,
+  drawnClaims?: ReadonlySet<string>,
+): string[] {
+  const valid = citations.filter(isRenderableCitation);
+  const verifications = inlineVerified ? taskVerifications(valid) : [];
+  const used = citedIndices(referenceText);
+  const drawn = verifications.filter((verification) =>
+    drawnClaims
+      ? drawnClaims.has(verification.claim)
+      : verification.citations.some((entry) => used.has(entry.index)),
+  );
+  const undrawn = verifications
+    .filter((verification) => !drawn.includes(verification))
+    .map(
+      (verification) =>
+        `${citationLink(verification.citations.map(citationUrl).find(Boolean) ?? null, "✓", "slack")} ${slackEscape(verification.claim)}`,
+    );
+  const proofs = new Set(verifications.flatMap((entry) => entry.citations));
+  const items = taskCitationSourceCitations(referenceText, citations).flatMap((group) =>
+    group.citations.flatMap((citation) => {
+      const url = citationUrl(citation);
+      if (proofs.has(citation) || (url && skipUrl(url))) return [];
+      const label = slackEscape((citation.label || citation.kind).replace(/\s+/g, " ").trim());
+      return [
+        group.heading === "Sources"
+          ? `${citationMarker(citation.index, valid, "slack")} ${label}`
+          : `📚 ${citationLink(url, label, "slack")}`,
+      ];
+    }),
+  );
+  if (drawn.length === 0) return [...undrawn, ...items];
+  const drawnProofs = drawn.reduce((total, entry) => total + entry.citations.length, 0);
+  const sources = drawnProofs > drawn.length ? ` (${drawnProofs} sources)` : "";
+  return [`✓ ${drawn.length} checked${sources}`, ...undrawn, ...items];
+}
+
+/**
+ * The claims of `drawn` whose check is still in `visibleText`, a prefix of the
+ * text `renderTaskCitations` filled `drawn` from (say, cut to a length cap).
+ * Checks appear in the order they were drawn, so each is looked for after the
+ * previous one.
+ */
+export function visibleCheckClaims(
+  visibleText: string,
+  drawn: ReadonlyMap<string, string>,
+): Set<string> {
+  const visible = new Set<string>();
+  let from = 0;
+  for (const [claim, check] of drawn) {
+    const at = visibleText.indexOf(check, from);
+    if (at < 0) break;
+    visible.add(claim);
+    from = at + check.length;
+  }
+  return visible;
 }
 
 export interface TaskVerification {
@@ -257,38 +408,64 @@ export function renderTaskCitationSources(
 export function renderTaskCitations(
   text: string,
   citations: readonly TaskCitation[],
-  format: "slack" | "markdown" = "slack",
+  /**
+   * `slack-markdown` is Markdown for Slack's `markdown` block: standard links,
+   * and each check links to its proof as in `slack` (no UI to draw a fragment).
+   */
+  format: "slack" | "markdown" | "slack-markdown" = "slack",
   appendSources = true,
   /**
-   * Markdown only: a verification's marker becomes `[✓](#verified-N)`, for a UI
-   * that draws it as a check (`VERIFIED_CHECK_HREF`). A claim gets one check, at
-   * its first marker in the text; its later markers, any proof's, are removed.
+   * A verification's marker becomes a check. Markdown writes `[✓](#verified-N)`,
+   * for a UI that draws it (`VERIFIED_CHECK_HREF`); Slack writes a `✓` linked to
+   * the proof (plain when no proof has a link). A claim gets one check, at its
+   * first marker in the text; its later markers, any proof's, are removed.
+   * A marker inside code is left as written and draws nothing.
    */
   inlineVerified = false,
+  /**
+   * Claims already drawn as a check, mapped to the check written for each, in
+   * drawing order. Pass one map to every text of one visible reply (a message
+   * and its card blocks), so a claim gets one check across all of them; this
+   * call adds the checks it draws.
+   */
+  drawnChecks: Map<string, string> = new Map(),
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  const claimOf = new Map<number, string>();
-  if (inlineVerified && format === "markdown") {
+  const linkFormat = format === "slack" ? "slack" : "markdown";
+  const claimOf = new Map<number, TaskVerification>();
+  if (inlineVerified) {
     for (const verification of taskVerifications(valid))
-      for (const entry of verification.citations) claimOf.set(entry.index, verification.claim);
+      for (const entry of verification.citations) claimOf.set(entry.index, verification);
   }
   const drawn = new Set<string>();
-  const stripped = stripCitationMarkers(text, (index) => {
+  const stripped = stripCitationMarkers(setAsideCodeMarkers(text), (index) => {
     if (!valid.some((entry) => entry.index === index)) return false;
-    const claim = claimOf.get(index);
+    const claim = claimOf.get(index)?.claim;
     if (claim === undefined) return true;
-    if (drawn.has(claim)) return false;
+    if (drawn.has(claim) || drawnChecks.has(claim)) return false;
     drawn.add(claim);
     return true;
   });
   // Every claim marker left is its claim's first, so each draws the check.
-  const body = stripped.replace(CITATION_MARKER, (_, index) =>
-    claimOf.has(Number(index))
-      ? `[✓](#verified-${index})`
-      : citationMarker(Number(index), valid, format),
-  );
-  const sources = appendSources ? renderTaskCitationSources(text, valid, format) : "";
-  return sources ? `${body}\n\n${sources}` : body;
+  const body = stripped.replace(CITATION_MARKER, (_, raw: string) => {
+    const index = Number(raw);
+    const verification = claimOf.get(index);
+    if (!verification) return citationMarker(index, valid, linkFormat);
+    const own = citationUrl(valid.find((entry) => entry.index === index));
+    const check =
+      format === "markdown"
+        ? `[✓](#verified-${index})`
+        : citationLink(
+            own ?? verification.citations.map(citationUrl).find(Boolean) ?? null,
+            "✓",
+            linkFormat,
+          );
+    drawnChecks.set(verification.claim, check);
+    return check;
+  });
+  const shown = body.replaceAll(CODE_MARKER, "[citation:");
+  const sources = appendSources ? renderTaskCitationSources(text, valid, linkFormat) : "";
+  return sources ? `${shown}\n\n${sources}` : shown;
 }
 
 export function taskCitationWarnings(text: string, citations: readonly TaskCitation[]): string[] {
