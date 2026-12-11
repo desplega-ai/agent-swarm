@@ -984,6 +984,26 @@ const deploymentMemoryRaters = process.env.MEMORY_RATERS;
  */
 const rowOverriddenBootEnv = new Map<string, string | undefined>();
 
+let deploymentEnv: Record<string, string | undefined> = {};
+
+/**
+ * The entrypoint's deployment values (`swarm_save_deployment_env`), moved out
+ * of process.env into this module, so no child process inherits them, not
+ * even under their SWARM_DEPLOYMENT_* names. Only fetchAgentFsDrive reads them.
+ */
+export function takeDeploymentEnv(): Record<string, string | undefined> {
+  const keys = process.env.SWARM_DEPLOYMENT_KEYS;
+  if (keys === undefined) return deploymentEnv;
+  deploymentEnv = {};
+  for (const key of keys.split(/\s+/).filter(Boolean)) {
+    deploymentEnv[key] = process.env[`SWARM_DEPLOYMENT_${key}`];
+    delete process.env[`SWARM_DEPLOYMENT_${key}`];
+  }
+  delete process.env.SWARM_DEPLOYMENT_KEYS;
+  return deploymentEnv;
+}
+takeDeploymentEnv();
+
 let lastWithheldEnvKeys = "";
 
 /** Names only, and only when the set changes, so per-spawn reloads stay quiet. */
@@ -1032,6 +1052,7 @@ export async function fetchResolvedEnv(
     resolvedProfile?: string;
   },
 ): Promise<ResolvedEnvResult> {
+  if (baseEnv === process.env) takeDeploymentEnv();
   const env: Record<string, string | undefined> = { ...baseEnv };
   // Codex OAuth rows carry refresh tokens; keep them out of every env this
   // loader builds, even when an older entrypoint exported them at boot.
@@ -1213,6 +1234,58 @@ export async function fetchResolvedEnv(
   });
 
   return { env, credentialEnv, credentialSelections, resolvedProvider, scriptsOnlyConfigValue };
+}
+
+/**
+ * The agent-fs org and drive ids a task's prompt renders into its file-link
+ * line: the resolved config rows (agent > repo > global) over the container
+ * env, as `spawnProviderProcess` resolves them. Read per task before the
+ * system prompt is built, which happens before that spawn-time resolution. A
+ * cleared row falls back to the deployment env, never to an earlier task's id
+ * or to the entrypoint's boot copy of a row (`swarm_save_deployment_env`). A
+ * row with exportToEnv=false keeps the id out, deployment value included, as
+ * the spawn keeps it out of the harness env.
+ */
+export async function fetchAgentFsDrive(
+  apiUrl: string,
+  apiKey: string,
+  agentId: string,
+  repoId?: string,
+): Promise<{ orgId?: string; driveId?: string }> {
+  const keys = ["AGENT_FS_DEFAULT_ORG_ID", "AGENT_FS_DEFAULT_DRIVE_ID"];
+  // No answer from the API keeps the current env, boot copy included.
+  const values: Record<string, string | undefined> = Object.fromEntries(
+    keys.map((key) => [key, process.env[key]]),
+  );
+  const deployment = takeDeploymentEnv();
+  try {
+    const headers: Record<string, string> = { "X-Agent-ID": agentId };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    const url = `${apiUrl}/api/config/resolved?agentId=${encodeURIComponent(agentId)}${repoId ? `&repoId=${encodeURIComponent(repoId)}` : ""}`;
+    const response = apiUrl ? await fetch(url, { headers }) : null;
+    if (response?.ok) {
+      const data = (await response.json()) as {
+        configs?: { key: string; value: string; exportToEnv?: boolean }[];
+      };
+      for (const key of keys) {
+        if (key in deployment) values[key] = deployment[key];
+      }
+      for (const config of data.configs ?? []) {
+        if (!keys.includes(config.key)) continue;
+        if (config.exportToEnv === false) values[config.key] = undefined;
+        // A secret row reads masked here; its boot copy is the best value left.
+        else
+          values[config.key] =
+            config.value === MASKED_SECRET_VALUE ? process.env[config.key] : config.value;
+      }
+    }
+  } catch (error) {
+    console.warn(`[agent-fs] Could not fetch the drive ids, using the current env: ${error}`);
+  }
+  return {
+    orgId: values.AGENT_FS_DEFAULT_ORG_ID?.trim() || undefined,
+    driveId: values.AGENT_FS_DEFAULT_DRIVE_ID?.trim() || undefined,
+  };
 }
 
 /**
@@ -2923,7 +2996,7 @@ export async function buildResumePrompt(
       progress: task.progress,
       completion_instructions: completionInstructions,
     });
-    return result.text;
+    return `${result.text}${await resumeGuidanceSection()}`;
   }
 
   const result = await resolveTemplateAsync("task.resumption.no_progress", {
@@ -2933,7 +3006,7 @@ export async function buildResumePrompt(
     attachments_section: attachmentsSection,
     completion_instructions: completionInstructions,
   });
-  return result.text;
+  return `${result.text}${await resumeGuidanceSection()}`;
 }
 
 /** Setup signal handlers for graceful shutdown */
@@ -4088,13 +4161,18 @@ interface Trigger {
     notes?: string;
     /** Structured communication preferences from `users.metadata.comms`. */
     comms?: { tone?: string; language?: string; verbosity?: string };
+    /** RBAC role names. Absent when RBAC is off; empty when the person holds none. */
+    accessRoles?: string[];
+    /** The roles are assigned, but the person cannot sign in. */
+    accessInactive?: boolean;
   };
   /** One-shot setup nudge for the lead (server-picked open checklist item). */
   checklistNudge?: ChecklistNudge;
   /** The lead task is a person's ask: point at the `workflow-suggestion` skill. */
   workflowSuggest?: boolean;
-  /** People in a multi-person Slack thread (server: `buildTaskThreadParticipants`). */
+  /** People in a multi-person Slack thread or a shared session (server: `buildTaskThreadParticipants`). */
   threadParticipants?: {
+    source?: "slack" | "session";
     total: number;
     more: number;
     people: Array<{
@@ -4105,7 +4183,17 @@ interface Trigger {
       asked?: boolean;
       language?: string;
       verbosity?: string;
+      /** RBAC role names. Absent when RBAC is off; empty for an untrusted person. */
+      roles?: string[];
+      /** The roles are assigned, but the person cannot sign in. */
+      inactive?: boolean;
+      /** What the person may do in a shared session. `none`: a sender with no access now. */
+      access?: "owner" | "write" | "read" | "none";
     }>;
+    /** A shared session open to every user, past the listed people. */
+    everyone?: "read" | "write";
+    /** The text after `Common access: `. Absent when RBAC is off. */
+    commonAccess?: string;
     starterProfile?: NonNullable<Trigger["requestedBy"]>;
   };
   // Phase 4 — budget_refused fields. The server emits this envelope from
@@ -4188,10 +4276,10 @@ async function buildUseCasePrompt(role: string, key: string | undefined): Promis
   return result.skipped ? "" : result.text.trim();
 }
 
-/** Comms and notes lines of a profile block, or undefined when it has nothing to say. */
+/** Access, comms and notes lines of a profile block, or undefined when it has nothing to say. */
 function profileSections(
   profile: RequesterProfile | undefined,
-): { role: string; comms: string; notes: string } | undefined {
+): { role: string; access: string; comms: string; notes: string } | undefined {
   const comms = profile?.comms;
   const commsParts = [
     comms?.tone ? `tone: ${comms.tone}` : undefined,
@@ -4199,10 +4287,14 @@ function profileSections(
     comms?.verbosity ? `verbosity: ${comms.verbosity}` : undefined,
   ].filter((part): part is string => Boolean(part));
   const title = profile?.title ?? profile?.role;
-  if (!title && !profile?.notes && commsParts.length === 0) return undefined;
+  const accessRoles = profile?.accessRoles;
+  if (!title && !profile?.notes && commsParts.length === 0 && !accessRoles) return undefined;
   const notes = profile?.notes?.trim();
   return {
     role: title ? ` (${title})` : "",
+    access: accessRoles
+      ? `\nAccess roles: ${accessRoles.join(", ") || "none"}${profile?.accessInactive ? " (cannot sign in)" : ""}.`
+      : "",
     comms:
       commsParts.length > 0 ? `\nTheir communication preferences: ${commsParts.join(", ")}.` : "",
     notes: notes ? `\nTheir stated notes for how you should respond and act:\n${notes}` : "",
@@ -4219,6 +4311,7 @@ export async function buildRequesterProfilePrompt(
     requester_name: requestedBy?.name ?? "",
     requester_role_suffix: sections.role,
     requester_thread_suffix: inThread ? ", who sent the newest message in this thread" : "",
+    requester_access_section: sections.access,
     requester_comms_section: sections.comms,
     requester_notes_section: sections.notes,
   });
@@ -4234,6 +4327,7 @@ export async function buildThreadStarterProfilePrompt(
   const result = await resolveTemplateAsync("task.thread.starter_profile", {
     starter_name: starter.name,
     starter_role_suffix: sections.role,
+    starter_access_section: sections.access,
     starter_comms_section: sections.comms,
     starter_notes_section: sections.notes,
   });
@@ -4258,6 +4352,13 @@ export async function buildThreadParticipantsPrompt(
       person.newest ? "newest sender" : undefined,
       person.starter ? "started this work" : undefined,
       !person.newest && !person.starter && person.asked ? "asked in this batch" : undefined,
+      person.access === "owner"
+        ? "owner"
+        : person.access === "none"
+          ? "no access to this session now"
+          : person.access
+            ? `can ${person.access}`
+            : undefined,
     ].filter(Boolean);
     const notes = [
       person.language ? `language: ${person.language}` : undefined,
@@ -4271,14 +4372,30 @@ export async function buildThreadParticipantsPrompt(
           : !untrusted && notes.length > 0
             ? `${notes.join("; ")}.`
             : "no saved preferences.";
-    return roles.length > 0
-      ? `- ${person.label}: ${roles.join(", ")}. ${profile[0]!.toUpperCase()}${profile.slice(1)}`
-      : `- ${person.label}: ${profile}`;
+    // The first sentence keeps its case; each later one starts with a capital.
+    const sentences = [
+      roles.length > 0 ? `${roles.join(", ")}.` : undefined,
+      !person.roles
+        ? undefined
+        : person.roles.length > 0
+          ? `roles: ${person.roles.join(", ")}${person.inactive ? " (cannot sign in)" : ""}.`
+          : "no roles.",
+      profile,
+    ].filter((sentence): sentence is string => Boolean(sentence));
+    const text = sentences
+      .map((sentence, index) =>
+        index === 0 ? sentence : `${sentence[0]!.toUpperCase()}${sentence.slice(1)}`,
+      )
+      .join(" ");
+    return `- ${person.label}: ${text}`;
   });
+  if (thread.everyone) lines.push(`- Every user: can ${thread.everyone}.`);
   if (thread.more > 0) lines.push(`- <${thread.more} more...>`);
   const result = await resolveTemplateAsync("task.thread.participants", {
+    conversation_label: thread.source === "session" ? "This shared session" : "This Slack thread",
     participant_count: String(thread.total),
     participant_lines: lines.join("\n"),
+    common_access_line: thread.commonAccess ? `\nCommon access: ${thread.commonAccess}.` : "",
   });
   if (result.skipped) return "";
   if (!thread.people.some((person) => person.trust !== "internal")) return result.text.trim();
@@ -4286,15 +4403,28 @@ export async function buildThreadParticipantsPrompt(
   return untrusted.skipped ? result.text.trim() : `${result.text.trim()}\n${untrusted.text.trim()}`;
 }
 
+/** One note on how to read access roles; the lead also gets a pointer to `user-roles`. */
+async function buildAccessNotePrompt(role: string | undefined): Promise<string> {
+  const result = await resolveTemplateAsync("task.access.note", {
+    access_detail_clause:
+      role === "lead"
+        ? ' For what the roles of these people permit, call `user-roles` with `action: "task"`.'
+        : "",
+  });
+  return result.skipped ? "" : result.text.trim();
+}
+
 /**
  * Requester-side blocks of the task prompt: the Requester Profile (or the
- * untrusted-requester block), the thread starter's profile, and the
- * participants list. Without thread participants this is the Requester
- * Profile alone, unchanged.
+ * untrusted-requester block), the thread starter's profile, the participants
+ * list, and the access note when any block lists access roles. Without thread
+ * participants and with RBAC off this is the Requester Profile alone,
+ * unchanged.
  */
 export async function buildRequesterPrompts(
   requestedBy: RequesterProfile | undefined,
   thread: ThreadParticipants | undefined,
+  role?: string,
 ): Promise<string[]> {
   const newest = thread?.people.find((person) => person.newest);
   const untrustedRequester = !!newest && newest.trust !== "internal";
@@ -4309,7 +4439,12 @@ export async function buildRequesterPrompts(
         starterProfile: !!starterProfile,
       })
     : "";
-  return [head, starterProfile, participants];
+  const listsAccess =
+    (!untrustedRequester && !!head && !!requestedBy?.accessRoles) ||
+    (!!starterProfile && !!thread?.starterProfile?.accessRoles) ||
+    (!!participants && !!thread?.people.some((person) => person.roles));
+  const accessNote = listsAccess ? await buildAccessNotePrompt(role) : "";
+  return [head, starterProfile, participants, accessNote];
 }
 
 /**
@@ -4363,9 +4498,14 @@ export async function buildTaskSessionPrompts(input: {
       ...basePromptArgs,
       repoContext: context.repoContext,
       slackContext: context.slackContext,
+      taskType: context.taskType,
     }),
     await buildUseCasePrompt(basePromptArgs.role, context.taskKey),
-    ...(await buildRequesterPrompts(context.requestedBy, context.threadParticipants)),
+    ...(await buildRequesterPrompts(
+      context.requestedBy,
+      context.threadParticipants,
+      basePromptArgs.role,
+    )),
     await buildChecklistNudgePrompt(context.checklistNudge),
     await buildWorkflowSuggestPrompt(context.workflowSuggest),
     context.cwdWarning?.trim(),
@@ -4704,6 +4844,11 @@ async function buildTaskOutputInstructions(
   return result.text;
 }
 
+/** The resume rules, for the prompt of a resume task only. */
+async function resumeGuidanceSection(): Promise<string> {
+  return `\n\n${(await resolveTemplateAsync("task.resumption.guidance", {})).text}`;
+}
+
 /** Build prompt based on trigger type. Exported for unit testing. */
 export async function buildPromptForTrigger(
   trigger: Trigger,
@@ -4745,7 +4890,9 @@ export async function buildPromptForTrigger(
         attachments_section: attachmentsSection,
         output_instructions: outputInstructions,
       });
-      return result.text;
+      return taskObj?.taskType === "resume"
+        ? `${result.text}${await resumeGuidanceSection()}`
+        : result.text;
     }
 
     case "task_offered": {
@@ -8456,8 +8603,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         }
 
         let resumeRepoContext: RepoContext | undefined;
+        let resumeRepoId: string | undefined;
         if (task.vcsRepo && apiUrl) {
           const repoConfig = await fetchRepoConfig(apiUrl, apiKey, task.vcsRepo);
+          resumeRepoId = repoConfig?.id;
           const effectiveConfig = repoConfig ?? {
             url: task.vcsRepo,
             name: task.vcsRepo.split("/").pop() || task.vcsRepo,
@@ -8495,7 +8644,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
           const resumeSession = await prepareTaskSession(
             {
-              basePromptArgs: basePromptArgs(adapter, profile),
+              basePromptArgs: {
+                ...basePromptArgs(adapter, profile),
+                agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, resumeRepoId),
+              },
               additionalSystemPrompt,
               taskPrompt: resumePrompt,
               memoryChars: resumeMemoryChars,
@@ -8509,6 +8661,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                   : undefined,
                 requestedBy: task.requestedBy,
                 taskKey: task.key,
+                taskType: (task as { taskType?: string }).taskType,
                 threadParticipants: task.threadParticipants,
                 cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
               },
@@ -9225,7 +9378,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           try {
             const taskSession = await prepareTaskSession(
               {
-                basePromptArgs: basePromptArgs(adapter, profile),
+                basePromptArgs: {
+                  ...basePromptArgs(adapter, profile),
+                  agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, repoConfig?.id),
+                },
                 additionalSystemPrompt,
                 taskPrompt: triggerPrompt,
                 memoryChars: taskMemoryChars,
@@ -9236,6 +9392,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                   checklistNudge: trigger.checklistNudge,
                   workflowSuggest: trigger.workflowSuggest,
                   taskKey: (trigger.task as { key?: string } | undefined)?.key,
+                  taskType: (trigger.task as { taskType?: string } | undefined)?.taskType,
                   threadParticipants: trigger.threadParticipants,
                   cwdWarning,
                 },

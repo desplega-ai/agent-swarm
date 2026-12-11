@@ -26,7 +26,7 @@
  * Finished tasks do not poll their steering history.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useSteeringEnabled } from "@/api/hooks/use-stats";
 import { useTask, useTaskSessionLogs, useTaskSteeringMessages } from "@/api/hooks/use-tasks";
@@ -82,6 +82,8 @@ export interface ChainOfThoughtProps {
    * says why the next one started.
    */
   earlier?: AgentTask[];
+  /** Extra step(s) shown at the top of the open fold (e.g. resolved deferrals). */
+  before?: ReactNode;
   /** Rendered inside another task's fold: no fold of its own, every row shown. */
   embedded?: boolean;
   className?: string;
@@ -92,6 +94,7 @@ export function ChainOfThought({
   status,
   task: known,
   earlier = [],
+  before,
   embedded = false,
   className,
 }: ChainOfThoughtProps) {
@@ -190,7 +193,12 @@ export function ChainOfThought({
           : null
       }
       earlier={
-        task && earlier.length > 0 ? <EarlierTries tries={earlier} last={task} /> : undefined
+        before || (task && earlier.length > 0) ? (
+          <>
+            {before}
+            {task && earlier.length > 0 ? <EarlierTries tries={earlier} last={task} /> : null}
+          </>
+        ) : undefined
       }
     />
   );

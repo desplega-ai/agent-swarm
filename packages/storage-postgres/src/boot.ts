@@ -75,6 +75,9 @@ export const PROCESS_LOCK_KEY = 7_365_420_302n;
 /** Key of the write fence of that lock (owner-fence.ts). */
 export const OWNER_FENCE_KEY = PROCESS_LOCK_KEY + 1n;
 
+/** Delay between two tries of a new owner to take the write fence. */
+const FENCE_DRAIN_POLL_MS = 25;
+
 export type ProcessLockOptions = {
   /** How long a second process waits for the lock before it gives up. */
   waitMs: number;
@@ -166,10 +169,39 @@ export async function acquireProcessLock(
         lockPid = Number(rows[0].pid);
         lockBackendStart = String(rows[0].backend_start ?? "");
         // Drain the write fence (owner-fence.ts): wait for every write
-        // transaction a previous owner started, then let the fence go. A
-        // transaction it starts from now on sees that it lost the lock.
-        await conn.unsafe("SELECT pg_advisory_lock($1)", [OWNER_FENCE_KEY]);
-        await conn.unsafe("SELECT pg_advisory_unlock($1)", [OWNER_FENCE_KEY]);
+        // transaction and in-flight CONCURRENTLY index statement a previous
+        // owner started, then let the fence go. A transaction it starts from
+        // now on sees that it lost the lock. Tried, never waited on: a
+        // waiting statement holds a snapshot, and CREATE INDEX CONCURRENTLY
+        // waits for older snapshots while its session holds the fence, so a
+        // blocking wait here would deadlock with the build.
+        for (let waiting = false; ; waiting = true) {
+          const [fence] = await conn.unsafe("SELECT pg_try_advisory_lock($1) AS locked", [
+            OWNER_FENCE_KEY,
+          ]);
+          if (fence?.locked === true) break;
+          if (!waiting) {
+            console.log(
+              "[storage] waiting for the previous API process's in-flight writes and index builds to finish",
+            );
+          }
+          await Bun.sleep(FENCE_DRAIN_POLL_MS);
+        }
+        // The pool reconnects by itself: a poll can run on a new session that
+        // never held the process lock. Release the fence and check, in one
+        // statement, that this is still the session that took the lock.
+        const [owner] = (await conn.unsafe(
+          `SELECT pg_advisory_unlock($1) AS unlocked, pg_backend_pid() AS pid, EXISTS (
+             SELECT 1 FROM pg_locks
+              WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+                AND ((classid::bigint << 32) | objid::bigint) = $2) AS held`,
+          [OWNER_FENCE_KEY, PROCESS_LOCK_KEY],
+        )) as { pid: number; held: boolean }[];
+        if (Number(owner?.pid) !== lockPid || owner?.held !== true) {
+          throw new Error(
+            `[storage] the lock session ended while waiting for the write fence (backend ${lockPid}, now ${owner?.pid}): not starting without the one-process lock`,
+          );
+        }
         break;
       }
       const waited = Date.now() - started;

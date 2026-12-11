@@ -1,4 +1,5 @@
 import { ExternalLink } from "lucide-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { AgentTask } from "@/api/types";
 import { ChainOfThought } from "@/components/sessions/chain-of-thought";
@@ -7,6 +8,7 @@ import { MessageCopyButton, messageActionClass } from "@/components/shared/messa
 import { RelativeTime } from "@/components/shared/relative-time";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { TaskPromptAttachments } from "@/components/shared/task-attachments-section";
+import { TaskVerifiedChecks } from "@/components/shared/task-citation-sources";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { formatRelative } from "@/lib/relative-time";
@@ -55,11 +57,19 @@ export function MessageTime({ at, focusable = true }: { at: string; focusable?: 
  * "Worked for", as a worker step does, then the text (`TaskOutcome`, without
  * its hover Copy), the files the agent attached (a link the text already
  * names is left out; other links read as chips), then a footer with the time, an always-visible Copy of the
- * same text, and a link to the task. A failed or cancelled one keeps the
+ * same text, a green check per verification, and a link to the task. A failed or cancelled one keeps the
  * tinted frame. `earlier` holds the tries a deploy or a crash cut before
  * `task` took the work over: they fold under the same "Worked for".
  */
-export function SwarmReply({ task, earlier }: { task: AgentTask; earlier?: AgentTask[] }) {
+export function SwarmReply({
+  task,
+  earlier,
+  waits,
+}: {
+  task: AgentTask;
+  earlier?: AgentTask[];
+  waits?: ReactNode;
+}) {
   const files = (
     <TaskPromptAttachments
       taskId={task.id}
@@ -73,7 +83,7 @@ export function SwarmReply({ task, earlier }: { task: AgentTask; earlier?: Agent
     return (
       <div className="flex min-w-0 flex-col gap-1.5">
         {/* The row lets the session poll, not a per-task poll, notice a queued task start. */}
-        <ChainOfThought taskId={task.id} status={task.status} task={task} />
+        <ChainOfThought taskId={task.id} status={task.status} task={task} before={waits} />
         {files}
       </div>
     );
@@ -81,7 +91,13 @@ export function SwarmReply({ task, earlier }: { task: AgentTask; earlier?: Agent
   const copyText = outcomeCopyText(task);
   return (
     <div data-slot="swarm-reply" className="flex min-w-0 flex-col gap-1.5">
-      <ChainOfThought taskId={task.id} status={task.status} task={task} earlier={earlier} />
+      <ChainOfThought
+        taskId={task.id}
+        status={task.status}
+        task={task}
+        earlier={earlier}
+        before={waits}
+      />
       <TaskOutcome task={task} hideCopy />
       {files}
       <div className="flex min-h-4 items-center gap-1.5 text-muted-foreground">
@@ -90,6 +106,9 @@ export function SwarmReply({ task, earlier }: { task: AgentTask; earlier?: Agent
           <StatusBadge status={task.status} />
         ) : null}
         {copyText ? <MessageCopyButton text={copyText} /> : null}
+        {task.status === "completed" && task.output ? (
+          <TaskVerifiedChecks text={task.output} citations={task.citations ?? []} />
+        ) : null}
         <MessageTaskLink taskId={task.id} />
       </div>
     </div>

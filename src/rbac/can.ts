@@ -27,7 +27,12 @@ export function clearAuditSink(): void {
   auditSink = null;
 }
 
-export function can(check: RbacCheck): RbacDecision {
+/**
+ * The decision `can()` returns, without the audit row. For a capability probe
+ * whose deny refuses nothing (the caller falls back to a narrower view), so the
+ * audit log keeps only decisions that gate access.
+ */
+export function decide(check: RbacCheck): RbacDecision {
   const rule = LEGACY_POLICY[check.verb];
   let decision: RbacDecision;
 
@@ -51,6 +56,11 @@ export function can(check: RbacCheck): RbacDecision {
       ? { allow: true }
       : { allow: false, reason: rule.denyReason, missing: check.verb };
   }
+  return decision;
+}
+
+export function can(check: RbacCheck): RbacDecision {
+  const decision = decide(check);
 
   if (auditSink) {
     try {

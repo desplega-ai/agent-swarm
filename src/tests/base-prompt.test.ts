@@ -39,6 +39,8 @@ const ENV_KEYS = [
   "AGENT_FS_LINK_TARGET",
   "AGENT_FS_LIVE_URL",
   "AGENT_FS_PUBLIC_URL",
+  "AGENT_FS_DEFAULT_ORG_ID",
+  "AGENT_FS_DEFAULT_DRIVE_ID",
   "APP_URL",
   "DASHBOARD_URL",
   "SCRIPTS_ONLY_MCP",
@@ -259,6 +261,15 @@ describe("getBasePrompt: outputs section", () => {
     // No APP_URL: the default live host.
     expect(result).toContain(linkLine("https://live.agent-fs.dev"));
     expect(result).not.toContain(NO_AGENT_FS_LINE);
+  });
+
+  test("renders the default org and drive ids into the file link line", async () => {
+    process.env.AGENT_FS_API_URL = "http://localhost:8787";
+    process.env.AGENT_FS_DEFAULT_ORG_ID = "org-1";
+    process.env.AGENT_FS_DEFAULT_DRIVE_ID = "drive-1";
+    const result = await getBasePrompt({ ...minimalArgs, traits: localTraits });
+    expect(result).toContain("`https://live.agent-fs.dev/file/~/org-1/drive-1/<path>`");
+    expect(result).not.toContain("<org>/<drive>");
   });
 
   test("uses the no_agent_fs variant when AGENT_FS_API_URL is unset", async () => {
@@ -482,6 +493,7 @@ describe("getTaskContextPrompt: repository section", () => {
   test("full guidelines render PR checks, merge policy, and review guidance", async () => {
     const result = await getTaskContextPrompt({
       ...minimalArgs,
+      taskType: "review",
       repoContext: {
         clonePath: CLONE_PATH,
         guidelines: {
@@ -500,6 +512,25 @@ describe("getTaskContextPrompt: repository section", () => {
     expect(result).toContain("CI green");
     expect(result).toContain("Flag any new env var without docs");
     expect(result).toContain("Never push code with failing checks.");
+
+    // A task that is not a review gets a pointer, not the list.
+    const coder = await getTaskContextPrompt({
+      ...minimalArgs,
+      taskType: "feature",
+      repoContext: {
+        clonePath: CLONE_PATH,
+        guidelines: {
+          prChecks: ["bun run lint"],
+          mergeChecks: [],
+          review: ["Flag any new env var without docs"],
+        },
+      },
+    });
+    expect(coder).not.toContain("Flag any new env var without docs");
+    expect(coder).toContain(
+      "**Review Guidance:** read this repo's `guidelines.review` with `get-repos`",
+    );
+    expect(coder).toContain("`bun run lint`");
   });
 
   test("allowMerge true renders the merge policy even with empty arrays", async () => {
@@ -593,9 +624,11 @@ describe("getBasePrompt: size budget", () => {
   // +200 for the chat-card outputs line (~190 chars).
   // +300 for the rich-card line in the communication block (~220 chars).
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
-  test("a fresh claude worker stays under 7,400 characters", async () => {
+  // +100 for the done-claim verification line (~95 chars).
+  // +350 for the three rules that left the work-on-task skill (~330 chars); the task message lost ~2,870.
+  test("a fresh claude worker stays under 7,850 characters", async () => {
     const result = await getBasePrompt({ ...minimalArgs, name: "Ada", traits: localTraits });
-    expect(result.length).toBeLessThan(7_400);
+    expect(result.length).toBeLessThan(7_850);
   });
 
   // The lead ceiling includes the swarm-docs pointer (~190 chars), which renders
@@ -604,14 +637,15 @@ describe("getBasePrompt: size budget", () => {
   // communication block (~220 chars).
   // +250 for the chat-card outputs line (~190 chars).
   // +1,000 for the Rich cards section, on by default since UI_SPEC_ENABLED defaults to true (~980 chars).
-  test("a fresh claude lead stays under 8,750 characters", async () => {
+  // +450 for the four rules that left the work-on-task skill (~430 chars, with the four endings).
+  test("a fresh claude lead stays under 9,200 characters", async () => {
     const result = await getBasePrompt({
       ...minimalArgs,
       role: "lead",
       name: "Cora",
       traits: localTraits,
     });
-    expect(result.length).toBeLessThan(8_750);
+    expect(result.length).toBeLessThan(9_200);
   });
 
   test("Picateclas spawn-OOM hardening: the kitchen sink stays below MAX_ARG_STRLEN", async () => {

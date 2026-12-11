@@ -1,6 +1,6 @@
 import { AgentFsProvider } from "./agent-fs-provider";
 import { LocalFsProvider } from "./local-fs-provider";
-import type { FileStorageProvider } from "./provider";
+import { type FileStorageProvider, FilesError } from "./provider";
 
 let memoizedProvider: FileStorageProvider | null = null;
 
@@ -12,11 +12,14 @@ export function getFileStorageProvider(): FileStorageProvider {
 }
 
 export function selectProvider(): FileStorageProvider {
-  if (
-    process.env.AGENT_FS_API_URL &&
-    (process.env.API_AGENT_FS_API_KEY || process.env.AGENT_FS_API_KEY)
-  ) {
-    return new AgentFsProvider();
+  if (process.env.AGENT_FS_API_URL) {
+    // The constructor owns the required-env check (URL, key, org, drive); a half-hydrated
+    // env falls back to local-fs instead of throwing on every fs route.
+    try {
+      return new AgentFsProvider();
+    } catch (error) {
+      if (!(error instanceof FilesError)) throw error;
+    }
   }
   return new LocalFsProvider();
 }

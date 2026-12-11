@@ -57,17 +57,46 @@ async function delegation(
   const task = asRecord(sent.data.task);
   const firstId = String(task.id);
   expect(UUID.test(firstId), "send-task returned a task without a UUID");
+  // The model wrote the task in the arguments: the result carries the routing outcome only.
   expect(
-    task.agentId === assigneeId &&
-      task.creatorAgentId === creatorId &&
-      task.status === "pending" &&
-      task.source === "mcp" &&
-      task.priority === 70 &&
-      task.routingReason === "skill" &&
-      task.routingSource === "declared",
-    `send-task created an unexpected task: ${JSON.stringify(task)}`,
+    task.agentId === assigneeId && task.status === "pending" && task.routingReason === "skill",
+    `send-task returned an unexpected task: ${JSON.stringify(task)}`,
+  );
+  expect(
+    !("task" in task) && !("details" in sent.data) && !sent.text.includes("Audit the billing"),
+    `send-task echoed the task text: ${sent.text.slice(0, 300)}`,
+  );
+  expect(sent.text.includes(firstId), "send-task text channel does not carry the task id");
+  const created = await readTask(ctx, firstId);
+  expect(
+    created.creatorAgentId === creatorId &&
+      created.source === "mcp" &&
+      created.priority === 70 &&
+      created.routingSource === "declared",
+    `send-task created an unexpected task: ${JSON.stringify(created)}`,
   );
   expect(sent.message.includes(firstId), "send-task message does not name the task");
+  // A script reads the result as data, so the MCP bridge (call origin script-sdk) keeps the row.
+  const bridged = await ctx.api("POST", "/api/mcp-bridge", {
+    agentId: creatorId,
+    body: {
+      tool: "send-task",
+      args: {
+        agentId: assigneeId,
+        routingReason: "skill",
+        routingNote: "The assignee owns this follow-up work",
+        task: `Bridged follow-up ${ctx.nonce}`,
+      },
+    },
+  });
+  expectStatus(bridged, [200], "bridge send-task");
+  const bridgedTask = asRecord(asRecord(bridged.json).task);
+  expect(
+    bridgedTask.task === `Bridged follow-up ${ctx.nonce}` &&
+      bridgedTask.creatorAgentId === creatorId,
+    `a script call lost the full task row: ${JSON.stringify(bridged.json).slice(0, 300)}`,
+  );
+  await cancelQuietly(ctx, String(bridgedTask.id));
   const stored = ctx.db.get<{ creatorAgentId: string; taskType: string; tags: string }>(
     sql`SELECT "creatorAgentId", "taskType", tags FROM agent_tasks WHERE id = ${firstId}`,
   );
@@ -190,6 +219,12 @@ async function delegation(
 
   // get-task-details: any agent reads any task, logs included.
   const user = await createUser(ctx, "task-details");
+  const notes = `Prefers short answers ${ctx.nonce}`;
+  expectStatus(
+    await ctx.api("PATCH", `/api/users/${user}`, { body: { notes } }),
+    [200],
+    "set requester notes",
+  );
   const requested = await ctx.api("POST", "/api/tasks", {
     body: {
       task: `Draft the quarterly letter ${ctx.nonce}`,
@@ -210,6 +245,19 @@ async function delegation(
   expect(
     asRecord(details.data.requestedBy).name === `Core task-details ${ctx.nonce}`,
     "get-task-details lost the requesting user",
+  );
+  // Name and title by default; the profile (email, notes, comms) on request.
+  expect(
+    !("notes" in asRecord(details.data.requestedBy)) && !("details" in details.data),
+    `get-task-details default is not slim: ${JSON.stringify(details.data.requestedBy)}`,
+  );
+  const profile = await expectToolOk(bystander, "get-task-details", {
+    taskId: requestedId,
+    include: ["requester"],
+  });
+  expect(
+    asRecord(profile.data.requestedBy).notes === notes,
+    `include ["requester"] did not return the profile: ${JSON.stringify(profile.data.requestedBy)}`,
   );
   expect(
     asRecords(details.data, "logs").some((log) => log.eventType === "task_created"),

@@ -4,7 +4,6 @@ import {
   isFirstWorkflowPreflightFailureToday,
   preflightAutomation,
   recordWorkflowPreflightFailure,
-  renderAutomationTokens,
   workflowPreflightInput,
 } from "../be/automation-preflight";
 import {
@@ -66,6 +65,7 @@ import { validateJsonSchema } from "./json-schema-validator";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
+import { renderWorkflowParams } from "./run-definition";
 import { decideWorkflowRunPrincipal } from "./run-principal";
 import { recordSettledScriptStep } from "./script-step-runs";
 import {
@@ -161,8 +161,8 @@ export async function startWorkflowExecution(
   registry: ExecutorRegistry,
   options: WorkflowExecutionOptions = {},
 ): Promise<string> {
-  // The run pins the definition exactly as the caller read it, before token
-  // rendering: resume paths read the pin back raw, as they read the live row.
+  // Pin the raw definition and its params so later walks can render the same
+  // execution view even if the live workflow changes while the run is waiting.
   const pinSource = workflow;
   const preflight = preflightAutomation(
     workflowPreflightInput(workflow),
@@ -204,7 +204,7 @@ export async function startWorkflowExecution(
     // Templates can consume install params outside the graph definition (most
     // importantly workflow.input). Render the complete runtime snapshot once;
     // exact-token values retain their JSON type, including COMPETITORS arrays.
-    workflow = renderAutomationTokens(workflow, workflow.params ?? {});
+    workflow = renderWorkflowParams(workflow);
 
     // Validate trigger data against triggerSchema (before any DB writes)
     if (workflow.triggerSchema) {

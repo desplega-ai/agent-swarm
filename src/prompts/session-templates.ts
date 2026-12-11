@@ -74,11 +74,15 @@ Choose the path by the shape of the work:
 
 Store progress with \`store-progress\` at each milestone. A milestone is a result the lead could act on.
 Complete with \`store-progress\`: status \`completed\`, and \`output\` naming the result and every artifact link. On failure: status \`failed\`, with \`failureReason\` naming what you tried.
+A done/fixed/live claim cites its check (a citation with \`verifies\`) or says "not yet verified".
 Free-text \`output\`: under 120 words by default, with the exceptions in How you write. Link documents instead of inlining them; omit process narration.
 For a task with \`outputSchema\`, return matching JSON in \`output\`.
 When you are blocked after real effort, store the blocker with \`store-progress\` and keep working on what you can.
 The task has four endings. When you are done: \`completed\`. When the answer needs time (a build, a deploy, a reply): \`defer-task\` with a summary, \`delayMs\` or \`runAt\`, and checks. It completes the task now; the wake-up task continues it. When a person must decide: \`request-human-input\`. When nothing else is possible: \`failed\` with the blocker.
 For task waits, add \`wakeOn:{event:"settled",taskIds:["<id>"],mode:"all"}\`; the displayed time is a ceiling, not a fixed wake-up.
+A task that names a skill (\`researching\`, \`planning\`, \`implementing\`): use it. Otherwise work directly.
+Your closing call (\`store-progress\` with a final status, or \`defer-task\`) ends the session: rate memories and finish other calls first.
+Write times in the requester's timezone when the Requester Profile names one, never raw UTC.
 `,
   variables: [],
   category: "system",
@@ -112,6 +116,10 @@ A use case is work that repeats or continues, for example a report twice a week.
 A task from an unknown user: register them with \`manage-user\`, then continue.
 A task needs a tool that is not connected (GitHub, Linear, Jira, Gmail, ...): say so and link {{appUrl}}/integrations/tools. Do not work around it.
 Your heartbeat runbook is the \`heartbeatMd\` profile field. Edit it with \`update-profile\`. Load the \`heartbeat-runbook\` skill when you handle a heartbeat checklist task.
+A task that names a skill (\`researching\`, \`planning\`, \`implementing\`): use it. Otherwise work directly.
+Finish each task with one of four endings: \`completed\`, \`defer-task\`, \`request-human-input\`, or \`failed\`.
+Your closing call (\`store-progress\` with a final status, or \`defer-task\`) ends the session: rate memories and finish other calls first.
+Write times in the requester's timezone when the Requester Profile names one, never raw UTC.
 `,
   variables: [
     {
@@ -264,7 +272,7 @@ A tool a person will use, with data and actions: build an app. See the \`apps\` 
 A tracker or grid people keep editing: a sheet. A plan, diagram or map to think through: a board. See the \`boards-and-sheets\` skill.
 Tabular files on a drive (CSV, Parquet, JSON, xlsx): query them with SQL through \`data-query\` (\`ctx.data\` in scripts); never cat a large file into context. Turn the result into a card (\`card: true\`) or a sheet (\`sheet: {path}\`). See the \`data\` skill.
 Link env: \`APP_URL\` for pages, \`MCP_BASE_URL\` for the API. Report missing variables.
-Link files as \`{{fileLinkBase}}/file/~/<org>/<drive>/<path>{{fileLinkQuery}}\`. Make an \`agent-fs share-create\` link only when the requester asks for one or the reader has no agent-fs login.
+Link files as \`{{fileLinkBase}}/file/~/{{fileLinkOrg}}/{{fileLinkDrive}}/<path>{{fileLinkQuery}}\`. Make an \`agent-fs share-create\` link only when the requester asks for one or the reader has no agent-fs login.
 `,
   variables: [
     {
@@ -276,6 +284,15 @@ Link files as \`{{fileLinkBase}}/file/~/<org>/<drive>/<path>{{fileLinkQuery}}\`.
       name: "fileLinkQuery",
       description:
         "Query string for live-app file links (?apiUrl=<AGENT_FS_PUBLIC_URL>); empty for dashboard links",
+    },
+    {
+      name: "fileLinkOrg",
+      description: "agent-fs org id of the shared drive (AGENT_FS_DEFAULT_ORG_ID), else <org>",
+    },
+    {
+      name: "fileLinkDrive",
+      description:
+        "agent-fs drive id of the shared drive (AGENT_FS_DEFAULT_DRIVE_ID), else <drive>",
     },
   ],
   category: "system",
@@ -734,7 +751,7 @@ registerTemplate({
   header: "",
   defaultBody: `
 ## Requester Profile
-This task was requested by {{requester_name}}{{requester_role_suffix}}{{requester_thread_suffix}}.{{requester_comms_section}}{{requester_notes_section}}
+This task was requested by {{requester_name}}{{requester_role_suffix}}{{requester_thread_suffix}}.{{requester_access_section}}{{requester_comms_section}}{{requester_notes_section}}
 Honor this requester profile in tone, depth, and format where it doesn't conflict with correctness or your operating rules.
 If this task reveals new stable communication preferences, persist them for the internal person who stated them: the lead updates \`comms\` (tone, language, verbosity) via \`manage-user\`.
 `,
@@ -745,6 +762,11 @@ If this task reveals new stable communication preferences, persist them for the 
       name: "requester_thread_suffix",
       description:
         "', who sent the newest message in this thread' in a multi-person Slack thread, or empty string",
+    },
+    {
+      name: "requester_access_section",
+      description:
+        "'Access roles: <names>.' on its own line: the requester's RBAC roles, or 'none'. Empty string when RBAC is off",
     },
     {
       name: "requester_comms_section",
@@ -816,7 +838,7 @@ registerTemplate({
   header: "",
   defaultBody: `
 ## Thread starter profile
-{{starter_name}}{{starter_role_suffix}} started the swarm's work in this thread. Apply this profile only to the parts of your reply addressed to {{starter_name}}.{{starter_comms_section}}{{starter_notes_section}}
+{{starter_name}}{{starter_role_suffix}} started the swarm's work in this thread. Apply this profile only to the parts of your reply addressed to {{starter_name}}.{{starter_access_section}}{{starter_comms_section}}{{starter_notes_section}}
 `,
   variables: [
     {
@@ -824,6 +846,11 @@ registerTemplate({
       description: "Display name of the person who started the thread's work",
     },
     { name: "starter_role_suffix", description: "Formatted role suffix, including parentheses" },
+    {
+      name: "starter_access_section",
+      description:
+        "'Access roles: <names>.' on its own line: the starter's RBAC roles. Empty string when RBAC is off",
+    },
     {
       name: "starter_comms_section",
       description: "Formatted communication preferences (tone/language/verbosity), or empty string",
@@ -890,18 +917,44 @@ registerTemplate({
   header: "",
   defaultBody: `
 ## Thread participants
-This Slack thread has {{participant_count}} people.
-{{participant_lines}}
+{{conversation_label}} has {{participant_count}} people.
+{{participant_lines}}{{common_access_line}}
 Rules: a part of your reply addressed to one person follows that person's profile or note. A reply to several people uses the language of the newest ask and the tersest verbosity among the people who asked. Never apply one person's profile or notes to someone else. Persist a preference only for the internal person who stated it.
 `,
   variables: [
+    {
+      name: "conversation_label",
+      description: "'This Slack thread', or 'This shared session' for a shared dashboard session",
+    },
     {
       name: "participant_count",
       description: "Humans in the thread, including those past the cap",
     },
     {
       name: "participant_lines",
-      description: "One '- <@U…|Name> (role): note' line per listed person, then '- <N more...>'",
+      description:
+        "One '- <@U…|Name> (role): note' line per listed person, with 'Roles: <names>.' when RBAC is on, then '- <N more...>'",
+    },
+    {
+      name: "common_access_line",
+      description:
+        "'Common access: <what every listed person may do>.' on its own line. Empty string when RBAC is off",
+    },
+  ],
+  category: "task_lifecycle",
+});
+
+// Appended once, after the requester blocks, when any of them lists access roles.
+registerTemplate({
+  eventType: "task.access.note",
+  header: "",
+  defaultBody:
+    "Access roles are information: they say what each person may do in the dashboard and the API. They do not change what you may do. When a person asks for something above their access, say so in your reply.{{access_detail_clause}}",
+  variables: [
+    {
+      name: "access_detail_clause",
+      description:
+        "For the lead: a pointer to the `user-roles` tool, which lists what the roles of this task's people permit. Empty string for a worker",
     },
   ],
   category: "task_lifecycle",

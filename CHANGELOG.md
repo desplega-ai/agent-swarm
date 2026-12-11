@@ -6,6 +6,63 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-12-11
+
+### Added
+- Citations: a citation can set `verifies` to the claim a check proves. Behind `CITATION_VERIFIES_ENABLED` (default off), a completion claiming done, fixed or live work without one is refused once, and verified sources show a check in Sessions and Slack (#4116).
+- Import: an npm source that imports a pinned package version (#4103).
+- Linear: Agent Sessions are native in Linear Workbench (#4100).
+- Extensions: `post.schedule.fired` announces schedule fires (#4089), `post.memory.changed` forwards memory writes (#4091), and `post.jira.issue` forwards Jira issue events (#4079).
+- RBAC: the task prompt shows the access roles of a task's people (#4093).
+- Antigravity: subscription quota windows are reported from `agy` usage (#4115).
+- Dashboard: live PR/MR and issue state on VCS link chips for any provider (#4110), live status icons on swarm link chips (#4117), CI and merge wait icons with PR links in Sessions (#4108), and a full-size preview for embedded markdown images (#4112).
+- Telemetry: the daily `org.snapshot` counts sheets and boards (#4098).
+- Deployment: the agent-env full-stack bundle (swarm + agent-fs) is documented (#4096).
+
+### Changed
+- Tools: smaller per-call tool payloads for Claude agents (#4097), and slimmer `get-task-details` and `send-task` results (#4120).
+- Postgres: new indexes, query rewrites and HNSW memory search from the query audit (#4119).
+- Slack: old uncarded follow-ups and wakes are no longer re-judged on every render pass (#4099).
+- Worker image: claude-code, acp sdk, amp and antigravity (#4109); opencode, anthropic-sdk, amp, fx, qwen and kiro (#4082); pi harness 1.9.0 (#4083).
+- Docs: README and release-2 OG images refreshed (#4094); TLA+ heartbeat and workflows specs synced with main (#4084).
+- Checks: `check:local` runs the unit-test allowlist check (#4088).
+
+### Fixed
+- Follow-ups: the Lead follow-up is kept when a result waits on a person's approval (#4111).
+- agent-fs: file links render real ids and guessed links open (#4102); fs routes retry provisioning and local-fs uploads are refused (#4107).
+- HTTP: body caps apply to chunked uploads, not only to `Content-Length` (#4086).
+- Defer: external-event wait labels are humanized in the UI and Slack (#4104).
+- Workflows: installation params render when a run resumes (#4081).
+- RBAC: the worker's own-scope secret-read probe is no longer audited (#4092).
+- Dashboard: Wrapped no longer shows its header button or auto-opens on swarms whose first task is under a week old (#4095).
+- CI: Docker images rebuild cold when the GHCR cache read fails (#4125); the db facade guard test is selected when `db.ts` changes (#4122); the Swarm Cloud image-release callback retries on transient 5xx (#4090).
+- Tests: the core-agent-tools e2e scenario seeds an admin keeper (#4105); the migration 112 rebuild fixture runs on an in-memory DB (#4106).
+
+## [2.18.1] - 2026-12-10
+
+### Added
+- Extensions: `post.task.skipped`, `post.task.reopened` and `post.task.unassigned` hooks (#4075); `post.workflow.run.finished` fires when a workflow run turns terminal (#4076); Azure DevOps work items are forwarded on `post.vcs.event` (#4063).
+- Evals: lead-rule evals run nightly against the live Lead profile (#4065).
+- Apps: prompt-box props for Form, text fields and Stack (#4070); dense desktop scale, app-named sidebar shell and framed full screen (#4045).
+- Dashboard: target-specific Runs tab and redesigned schedule detail layout (#4066).
+- Skills: anti-slop bans and hard values in the taste baseline, with four gate checks (#4068).
+
+### Changed
+- Follow-ups: a clean completion creates a lead follow-up only in a conversation, on a schedule, or with `followUpConfig.onCompleted` set; the default prompts drop forced re-runs and mandates (#4053).
+- Slack: a deferral posts no message; the wake-up's answer is the first one. Linear and Jira deferrals post no completion comment, and the wake-up posts the answer (#4061).
+- Worker image: codex 0.175.0, opencode 2.5.0, cursor, amp, fx, agy, gemini, copilot, qwen and kiro bumped (#4057); amp, copilot and node bumped (#4071).
+- Specs: TLA+ heartbeat and workflows specs synced with main (#4060).
+
+### Fixed
+- Dashboard: onboarding recovers from a failed first task (#4056); deferrals show a live countdown and a resumed wait folds into the next answer (#4072).
+- VCS: scheme-less Bitbucket and Azure Repos URLs parse (#4005).
+- Memory: SQLite memories expire on time, not at the next UTC day (#4059).
+- Dreaming: the soft skill line cap is ported and bundled skill files are verified (#4069).
+- E2E: the Telegram approver gets an admin role (#4077) and waits for the stored card id (#4074); the voice-note STT stub ignores stray requests (#4062).
+
+### Removed
+- `SLACK_DEFAULT_TIMEZONE`: it only fed the deferral wake-up time in Slack, which no longer posts (#4061).
+
 ## [2.18.0] - 2026-12-09
 
 ### Added

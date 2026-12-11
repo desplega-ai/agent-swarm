@@ -37,7 +37,17 @@ const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60_000;
 /** Identity kinds that get their own `users_linked_*` counter. Every other kind sums into `users_linked_other`. */
 const NAMED_LINK_KINDS = ["slack", "github", "gitlab", "linear", "jira"] as const;
 
-/** Read-only aggregates over the user, token, identity, task and agent tables. */
+/** Snapshot fields newer than the receiver's catalog may be. */
+const OBJECT_COUNT_KEYS = [
+  "sheets_total",
+  "sheets_created_7d",
+  "sheets_edited_7d",
+  "boards_total",
+  "boards_created_7d",
+  "boards_edited_7d",
+] as const satisfies readonly (keyof OrgSnapshot)[];
+
+/** Read-only aggregates over the user, token, identity, task, agent and primitive-object tables. */
 async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
   const users = getStorage().repos.users;
   const linked = (kind: string) => users.countActiveUsersLinked(kind);
@@ -55,6 +65,8 @@ async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
     other,
     usersActive7d,
     agentsTotal,
+    sheets,
+    boards,
   ] = await Promise.all([
     users.countUsersByStatus("active"),
     users.countUsersByStatus("suspended"),
@@ -68,6 +80,8 @@ async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
     users.countActiveUsersLinkedOutside(NAMED_LINK_KINDS),
     getStorage().repos.tasks.countDistinctRequestersSince(since),
     getStorage().repos.agents.countAllAgents(),
+    getStorage().repos.pages.countObjectsActivity("sheet", since),
+    getStorage().repos.pages.countObjectsActivity("board", since),
   ]);
   return {
     users_total: usersTotal,
@@ -82,6 +96,12 @@ async function collectOrgSnapshot(now = Date.now()): Promise<OrgSnapshot> {
     users_linked_other: other,
     users_active_7d: usersActive7d,
     agents_total: agentsTotal,
+    sheets_total: sheets.total,
+    sheets_created_7d: sheets.created,
+    sheets_edited_7d: sheets.edited,
+    boards_total: boards.total,
+    boards_created_7d: boards.created,
+    boards_edited_7d: boards.edited,
   };
 }
 
@@ -113,7 +133,10 @@ export function emitOrgSnapshotIfDue(deps: SnapshotDeps): Promise<boolean> {
       // Record first: a crash between the two steps loses one snapshot, where the
       // other order would send a second one on every restart loop.
       await deps.setConfig(LAST_SNAPSHOT_KEY, new Date(now).toISOString());
-      telemetry.org("snapshot", snapshot);
+      // shortcut: a proxy still on the old catalog rejects the whole event, so
+      // it gets resent without the object counts. Drop `retryWithout` once
+      // every receiver accepts them.
+      telemetry.org("snapshot", snapshot, { retryWithout: OBJECT_COUNT_KEYS });
       return true;
     } catch (err) {
       console.error(

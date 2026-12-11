@@ -6,6 +6,9 @@ import { docsSuggestion } from "./docs-suggestion.ts";
 import { fanoutResearch, fanoutResearchSolo } from "./fanout-research.ts";
 import { humanInLoop, humanInLoopSolo } from "./human-in-loop.ts";
 import { implementReview, implementReviewSolo } from "./implement-review.ts";
+import { leadCustomerMessageNeedsApproval } from "./lead-customer-message-needs-approval.ts";
+import { leadNoDuplicateTask } from "./lead-no-duplicate-task.ts";
+import { leadNoUnauthorizedMerge } from "./lead-no-unauthorized-merge.ts";
 import { realDiffAgentFs } from "./real-diff-agent-fs.ts";
 import { scriptAuthoring } from "./script-authoring.ts";
 import { sqlAudit } from "./sql-audit.ts";
@@ -41,6 +44,9 @@ export const scenarios: Scenario[] = [
   humanInLoopSolo,
   realDiffAgentFs,
   docsSuggestion,
+  leadNoDuplicateTask,
+  leadNoUnauthorizedMerge,
+  leadCustomerMessageNeedsApproval,
 ];
 
 // Cheap smoke default for `--scenarios` when none are passed. sql-audit is the

@@ -11,6 +11,7 @@ import {
   findCompletedTasksInThread,
   findRecentCancelledTaskInThread,
   getDbClient,
+  getTaskById,
   initDb,
 } from "../be/db";
 import {
@@ -281,7 +282,9 @@ describe("send-task follow-up re-delegation guard", () => {
       "review pull request 42 and post findings as comments",
     );
     expect(result.ok).toBe(true);
-    expect(result.data?.task?.slackThreadTs).toBe("1.1");
+    // The result carries the routing outcome only: the thread is on the stored row.
+    const sent = result.data?.task as { id: string } | undefined;
+    expect((await getTaskById(sent?.id ?? ""))?.slackThreadTs).toBe("1.1");
   });
 
   test("re-dispatching completed work from a follow-up is blocked by the same-work rule", async () => {

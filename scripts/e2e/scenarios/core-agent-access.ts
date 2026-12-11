@@ -392,6 +392,63 @@ async function sessionTokens(ctx: ScenarioContext): Promise<void> {
   expect(UUID.test(taskId), "Task id is not a UUID");
 }
 
+/**
+ * A runtime token's own-scope config read and poll log no config.read.secrets deny:
+ * the read still returns the agent's secrets, so the deny refused nothing. Pooled
+ * runtimes repeat both every 30 s. A refused read is still audited (the control).
+ */
+async function runtimeSecretProbeAudit(ctx: ScenarioContext): Promise<void> {
+  const agentId = await registerWorker(ctx, "secret-probe");
+  const key = `E2E_PROBE_SECRET_${ctx.nonce.toUpperCase()}`;
+  const value = `probe-value-${ctx.nonce}`;
+  let response = await ctx.api("PUT", "/api/config", {
+    body: { key, value, scope: "agent", scopeId: agentId, isSecret: true },
+  });
+  expectStatus(response, [200], "store the agent-scoped secret");
+  const configId = String(asRecord(response.json).id);
+  response = await ctx.api("POST", "/api/sessions/tokens", {
+    body: { agentId, runtimeId: `probe-runtime-${ctx.nonce}` },
+  });
+  expectStatus(response, [200], "mint runtime token");
+  const token = String(asRecord(response.json).plaintext);
+  const tokenId = String(asRecord(response.json).tokenId);
+  const denies = () =>
+    Number(
+      ctx.db.get<{ n: number | string }>(
+        sql`SELECT COUNT(*) AS n FROM permission_audit WHERE "principalId" = ${agentId}
+            AND verb = 'config.read.secrets' AND decision = 'deny'`,
+      )?.n ?? 0,
+    );
+
+  // What the runner's env reload sends: the worker gets its own secret unmasked.
+  response = await ctx.api(
+    "GET",
+    `/api/config/resolved?agentId=${agentId}&includeSecrets=true&key=${key}`,
+    { apiKey: token },
+  );
+  expectStatus(response, [200], "own-scope resolved read with a runtime token");
+  expect(
+    asRecords(response.json, "configs").some((row) => row.key === key && row.value === value),
+    "Runtime token no longer reads its own secret",
+  );
+  expectStatus(await ctx.api("GET", "/api/poll", { apiKey: token }), [200], "runtime poll");
+
+  // Control: a list read is not own-scope, so it is refused, masked and audited.
+  response = await ctx.api("GET", `/api/config?key=${key}&includeSecrets=true`, {
+    apiKey: token,
+  });
+  expectStatus(response, [200], "list read with a runtime token");
+  expect(!response.text.includes(value), "List read revealed the secret");
+  expect(
+    await pollUntil(() => denies() >= 1, 10_000),
+    "The refused list read was not audited",
+  );
+  expect(denies() === 1, `Own-scope read or poll logged ${denies() - 1} extra deny row(s)`);
+
+  expectStatus(await ctx.api("DELETE", `/api/sessions/tokens/${tokenId}`), [204], "revoke");
+  expectStatus(await ctx.api("DELETE", `/api/config/${configId}`), [200, 204], "delete secret");
+}
+
 export const coreAgentAccess: Scenario = {
   name: "core-agent-access",
   order: 205,
@@ -399,5 +456,6 @@ export const coreAgentAccess: Scenario = {
     await credentialStatus(ctx);
     await workerTokens(ctx);
     await sessionTokens(ctx);
+    await runtimeSecretProbeAudit(ctx);
   },
 };

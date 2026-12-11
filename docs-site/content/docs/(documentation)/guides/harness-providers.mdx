@@ -259,7 +259,7 @@ Local CLI adapters start each harness in a dedicated POSIX process group. Normal
 
 ### Task tool preloading
 
-With the default `TASK_TOOL_PRELOAD_ENABLED=true`, new agent MCP sessions preload available core
+With the default `TASK_TOOL_PRELOAD_ENABLED=true`, new agent MCP sessions preload the frequently used core
 tools and any additional tools selected by task type or schedule. The API marks each preloaded tool
 with Claude's `anthropic/alwaysLoad` metadata. A matching task manifest also adds the MCP instruction
 to call available tools directly. This does
@@ -543,7 +543,7 @@ ampcode.com Settings → Security; see [Provider Auth: Amp](/docs/guides/provide
 in the worker environment or agent-scoped config. The adapter runs
 Amp's CLI in execute mode, `amp -x --stream-json --stream-json-input`, with the
 prompt as the first stdin message. The full worker image pins the CLI
-(`@ampcode/cli@0.0.1796788838-g1aacbc`, SHA-512 verified, auto-update off); the
+(`@ampcode/cli@0.0.1796961643-g2f103c`, SHA-512 verified, auto-update off); the
 slim image does not include it. `AMP_BINARY` selects another trusted executable.
 Amp's licence is proprietary ([terms](https://ampcode.com/terms)): confirm it
 before publishing an image that contains the binary.
@@ -887,7 +887,9 @@ Per-task context is appended to the **task prompt** (the first user turn), after
 | Template `system.agent.scripts_only_mode.slack` | `## Slack (scripts-only)` | Worker, scripts-only, Slack-originated task |
 | Template `system.agent.repository` (per-task pieces interpolated) | `## Repository` | Task has a repo. Clone sentence + `get-repos` pointer, repo `CLAUDE.md` inlined for opencode only (12k cap), auto-stashes, guidelines, `code-quality` skill pointer |
 | `task.use_case` | `## Use case` | Lead only. The task `key` is a use-case group key (not a namespace root, a `task:`/resource leaf, or a source key such as `shared/slack/...`), the same rule `create-schedule` and `create-page` use to inherit it |
-| `task.requester.profile` | `## Requester Profile` | Requester has a title, notes, or comms |
+| `task.requester.profile` | `## Requester Profile` | Requester has a title, notes, or comms. With RBAC on: every known requester, with their access roles |
+| `task.thread.participants` | `## Thread participants` | A Slack thread with two or more people or an untrusted person. With RBAC on: also a shared dashboard session, and each line lists that person's roles |
+| `task.access.note` | One paragraph, no heading | A block above lists access roles. The lead also gets a pointer to `user-roles` |
 | `task.checklist.nudge` | `## Setup suggestion` | Lead only. The poll trigger carries `checklistNudge`: a human-sourced task (`ui`, `slack`, `chat`, `comb`) with a known requester who has an open, never-nudged checklist item. Sent once per item |
 | cwd warning | `Note: The task requested working directory ...` | Task `dir` does not exist |
 

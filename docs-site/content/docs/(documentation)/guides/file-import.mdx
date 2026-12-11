@@ -1,11 +1,11 @@
 ---
 title: File import
-description: Import workflows, skills, scripts and agent instructions from a mounted package at API boot.
+description: Import workflows, skills, scripts and agent instructions from a mounted package or a pinned npm version at API boot.
 ---
 
 The file importer loads a versioned package of workflows, skills, scripts and agent instructions when the API starts.
-Mount the package, point the API at it, and restart to deploy a new release.
-Git, release selection and restarts stay with your deployment tooling.
+Mount the package (or pin an npm version), point the API at it, and restart to deploy a new release.
+Release selection and restarts stay with your deployment tooling.
 
 With no import configured, boot is unchanged.
 
@@ -25,11 +25,45 @@ Set one of these on the API server. A global `swarm_config` row with the same ke
 | Field | Meaning |
 |---|---|
 | `id` | Lowercase slug. The source owns every resource it imports under this id. Do not rename it. |
-| `type` | `dir`. Only directory sources exist today. |
+| `type` | `dir`, or `npm` for a published package (see [npm sources](#npm-sources)). |
 | `path` | Absolute path of the package root. The importer only reads it, so mount it read-only. Every file it reads must resolve inside this root; a symlink that points outside rejects the package. |
 | `onConflict` | `noop` (default) or `overwrite`. See [Conflicts and edits](#conflicts-and-edits). |
 
 JSON Schema for this value: `templates/import/sources.schema.json`.
+
+### npm sources
+
+An `npm` source imports one exact version of a package from the public npm registry or a private one:
+
+```json
+[{ "id": "team-skills", "type": "npm", "package": "@acme/team-skills", "version": "0.3.0", "onConflict": "overwrite" }]
+```
+
+| Field | Meaning |
+|---|---|
+| `package` | Package name, scoped or not. |
+| `version` | Exact version, such as `0.3.0` or `1.0.0-rc.1`. A range or dist-tag (`^0.3.0`, `latest`) fails config validation. |
+| `registry` | Optional registry base URL, default `https://registry.npmjs.org`. It can carry a path, for example `https://npm.pkg.github.com` or `https://repo.acme.dev/api/npm/npm-private/`. |
+| `tokenEnv` | Optional name of the env var on the API server that holds the registry token. Never the token itself: this config is plain text, so an inline `token` field or credentials in `registry` fail validation. Allowed only when the sources come from the deployment env, never from a `swarm_config` row. |
+
+At boot the API reads the package's registry metadata, downloads the tarball, checks it against `dist.integrity` (sha512), and extracts it to `import-cache/npm/` under the data dir (`SWARM_DATA_DIR`, by default the database folder).
+The package root is the tarball's top folder (`package/`). From there the import works like a `dir` source: a root `swarm-import.yaml` or the directory convention.
+
+- Nothing from the package runs: no `npm install`, no lifecycle scripts.
+- Only regular files are extracted. Symlinks and hard links are skipped, and an entry path that leaves the package rejects the tarball.
+- A version already in the cache for that registry loads without the network. The cache is keyed by registry URL and version, so switching registries fetches again. Keep the data dir on a persistent volume.
+- If the version is not cached and the registry cannot be reached, or the tarball fails the integrity check, the source imports nothing and logs why. Boot continues, and resources from an earlier import stay as they are.
+- To upgrade, change `version` and restart. With `onConflict: overwrite` the new version updates what the old one imported.
+
+### Private registries
+
+```json
+[{ "id": "team-skills", "type": "npm", "package": "@acme/team-skills", "version": "0.3.0", "registry": "https://npm.pkg.github.com", "tokenEnv": "ACME_NPM_TOKEN" }]
+```
+
+- The API sends `Authorization: Bearer <token>` on the metadata request, and on the tarball request only when the tarball is on the registry's origin. A tarball on another host (a CDN) gets no token, and a redirect to another origin drops it.
+- If `tokenEnv` is set and that env var is unset or empty, the source imports nothing and logs which variable is missing. A version already in the cache loads without the token.
+- A 401 or 403 from the registry is logged as `registry denied access`. The token never appears in logs or errors.
 
 ## Package layout
 

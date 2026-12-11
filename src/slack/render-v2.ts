@@ -229,6 +229,22 @@ const outcomeReservedWithoutAttempt = new Set<string>();
 // Oldest first out: an evicted wake-up in a still-open thread settles once more.
 const ANSWERED_WAKES_SETTLED_MAX = 1_000;
 const answeredWakeReactionsSettled = new Set<string>();
+// Lead follow-ups and wake-ups that ended before the outcome window and have no card:
+// a render pass finds nothing to do for them, yet re-reads the task and the thread's
+// replies on every pass, a few hundred statements in a long thread. Keyed by task id,
+// valued by the lastUpdatedAt that was judged, so a reopened task is looked at again.
+// shortcut: per process and oldest first out, a restart re-checks each once; a reply that
+// lands after the verdict is not seen, upgrade to a column on the task if that matters.
+const INERT_OLD_TASKS_MAX = 5_000;
+const inertOldTasks = new Map<string, string>();
+
+function markInertOldTask(task: AgentTask): void {
+  if (inertOldTasks.size >= INERT_OLD_TASKS_MAX) {
+    const [oldest] = inertOldTasks.keys();
+    if (oldest !== undefined) inertOldTasks.delete(oldest);
+  }
+  inertOldTasks.set(task.id, task.lastUpdatedAt);
+}
 
 function outcomeDeliveryGate(taskId: string, card: SlackMessageRecord | null): boolean {
   if (card?.deliveryAbandonedAt) return false;
@@ -1749,9 +1765,13 @@ function withUiSpecFallbackText(
 async function outcomeCaptionBlocks(task: AgentTask, content: string): Promise<unknown[]> {
   const moreUrl = getTaskUrl(task.id);
   const citations = await getTaskCitations(task.id);
-  const sources = taskCitationSourceGroups(content, citations).map((group) =>
-    buildCaptionBlock(group.items, { heading: group.heading, moreUrl }),
-  );
+  // The verified check rides with the footer: footer off, no check on Slack.
+  const sources = taskCitationSourceGroups(
+    content,
+    citations,
+    "slack",
+    isSlackReplyFooterEnabled(),
+  ).map((group) => buildCaptionBlock(group.items, { heading: group.heading, moreUrl }));
   const seen = [...outputLinks(content), ...taskCitationUrls(citations)];
   const attachments = await getSlackOutputAttachments(task.id);
   const primary = attachments.find((item) => item.isPrimary) ?? attachments[0];
@@ -2978,6 +2998,10 @@ async function processSlackThread(
       await maybeRefreshReopenedOutcomeCard(task, card);
       continue;
     }
+    // A task that is not a Slack ask, has no card and ended before the window posts none now.
+    const mayBeInert =
+      !card && task.source !== "slack" && endedBefore(task, outcomeWindow.finishedAfter);
+    if (mayBeInert && inertOldTasks.get(task.id) === task.lastUpdatedAt) continue;
     if (await isAnsweredByDeferralCard(task, tasks)) continue;
     // A pending card has no bound Slack message, so its retry would create
     // the first one: it passes the same gate as a new card.
@@ -3006,10 +3030,14 @@ async function processSlackThread(
           answeredWakeReactionsSettled.add(task.id);
           await finalizeTerminalSlackReactions([task]);
         }
+        if (mayBeInert) markInertOldTask(task);
         continue;
       }
       // An in-flight card keeps its bounded retries; only a new card is refused.
-      if (!card && endedBefore(task, outcomeWindow.finishedAfter)) continue;
+      if (!card && endedBefore(task, outcomeWindow.finishedAfter)) {
+        if (mayBeInert) markInertOldTask(task);
+        continue;
+      }
       if ((!card || isPendingSlackMessage(card)) && (await cardOnlyRepeatsSlackReply(task))) {
         await settleOutcomeWithoutCard(task, "slack_reply_sent: completed card not posted");
         await finalizeTerminalSlackReactions([task]);
@@ -3350,6 +3378,7 @@ export function _resetSlackRenderV2ForTests(): void {
   outcomeDeliveryNextAttemptAt.clear();
   outcomeReservedWithoutAttempt.clear();
   answeredWakeReactionsSettled.clear();
+  inertOldTasks.clear();
   dirtyTaskIds.clear();
   dirtyThreads.clear();
   renderInFlight = null;

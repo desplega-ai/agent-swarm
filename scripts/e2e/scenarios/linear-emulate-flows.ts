@@ -9,8 +9,9 @@
 //   - inbound: delegating a Todo issue to the app user sends `AgentSessionEvent.created`;
 //     the SUT reads the issue state over GraphQL, creates a task and acknowledges the
 //     session. A Backlog issue is gated: no task, and the session ends with the reason.
-//   - outbound: completing the task ends the session with a `response` activity that
-//     carries the task output.
+//   - outbound: a progress update becomes the session plan's current step and its PR URL a
+//     session link; completing the task marks the plan done and ends the session with a
+//     `response` activity that carries the task output.
 //   - status sync: moving a tracked issue to Canceled sends `Issue.update`; the task is
 //     cancelled.
 import { createHmac } from "node:crypto";
@@ -32,7 +33,14 @@ const LINEAR_SCOPES = [
 const LOOP_PREVENTION_WINDOW_MS = 5_000;
 
 type Activity = { type: string; body: string };
-type Session = { id: string; issue: { id: string } | null; activities: { nodes: Activity[] } };
+type Session = {
+  id: string;
+  issue: { id: string } | null;
+  activities: { nodes: Activity[] };
+  plan: string | null;
+  externalLinks: { label: string; url: string }[];
+};
+type PlanStep = { content: string; status: string };
 
 function syncedTask(ctx: ScenarioContext, issueId: string) {
   return ctx.db.get<{ swarmId: string; lastSyncedAt: string }>(
@@ -129,13 +137,17 @@ export const linearEmulateFlows: Scenario = {
     };
     const sessionsFor = async (issueId: string): Promise<Session[]> => {
       const data = await graphql(
-        "query { agentSessions(first: 50) { nodes { id issue { id } activities(first: 50) { nodes { type body } } } } }",
+        "query { agentSessions(first: 50) { nodes { id issue { id } plan externalLinks { label url } activities(first: 50) { nodes { type body } } } } }",
       );
       const nodes = asRecord(data.agentSessions).nodes as Session[];
       return nodes.filter((session) => session.issue?.id === issueId);
     };
     const activitiesFor = async (issueId: string) =>
       (await sessionsFor(issueId)).flatMap((session) => session.activities.nodes);
+    const planFor = async (issueId: string): Promise<PlanStep[]> =>
+      (await sessionsFor(issueId)).flatMap((session) =>
+        session.plan ? (JSON.parse(session.plan) as { entries: PlanStep[] }).entries : [],
+      );
     const delegate = (issueId: string, delegateId: string | null) =>
       graphql(
         "mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }",
@@ -274,7 +286,7 @@ export const linearEmulateFlows: Scenario = {
       expect(syncedTask(ctx, issueIds.backlog) === null, "a Backlog issue must not create a task");
 
       // ── outbound: completing the task ends the session with the output ──
-      const output = `Fixed the login flow ${ctx.nonce}`;
+      const output = `Reworked the login flow ${ctx.nonce}`;
       await claimTask(ctx, leadId, taskId);
       const rawSyncedAt = syncedTask(ctx, issueIds.todo)!.lastSyncedAt;
       const syncedAt = Date.parse(
@@ -282,6 +294,24 @@ export const linearEmulateFlows: Scenario = {
       );
       const waitMs = syncedAt + LOOP_PREVENTION_WINDOW_MS + 250 - Date.now();
       if (waitMs > 0) await Bun.sleep(waitMs);
+      // ── Workbench: progress becomes the plan's current step; a PR URL becomes a session link ──
+      const step = "Opened https://github.com/e2e/repo/pull/7";
+      await withMcp(ctx, leadId, (lead) =>
+        expectToolOk(lead, "store-progress", { taskId, progress: step }),
+      );
+      const planned = await pollUntil(async () => {
+        const [session] = await sessionsFor(issueIds.todo);
+        return (
+          (await planFor(issueIds.todo)).some(
+            (s) => s.content === step && s.status === "inProgress",
+          ) && !!session?.externalLinks.some((link) => link.label === "e2e/repo#7")
+        );
+      }, 10_000);
+      expect(
+        planned,
+        `progress never reached the session plan and links: ${JSON.stringify(await sessionsFor(issueIds.todo))}`,
+      );
+
       await withMcp(ctx, leadId, (lead) =>
         expectToolOk(lead, "store-progress", { taskId, status: "completed", output }),
       );
@@ -293,6 +323,11 @@ export const linearEmulateFlows: Scenario = {
         10_000,
       );
       expect(responded, "completing the task never posted the output as a response activity");
+      const finalPlan = await planFor(issueIds.todo);
+      expect(
+        finalPlan.length > 0 && finalPlan.every((s) => s.status === "completed"),
+        `completing the task must mark every plan step completed: ${JSON.stringify(finalPlan)}`,
+      );
 
       // ── status sync: Canceled in Linear cancels the swarm task ──
       await delegate(issueIds.cancel, appUser.id);

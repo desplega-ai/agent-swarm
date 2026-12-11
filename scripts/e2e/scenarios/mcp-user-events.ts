@@ -134,7 +134,7 @@ async function settleTask(
       conn,
       "store-progress",
       outcome === "completed"
-        ? { taskId, status: "completed", output: `done ${taskId}` }
+        ? { taskId, status: "completed", output: `finished ${taskId}` }
         : { taskId, status: "failed", failureReason: `broke ${taskId}` },
     ),
   );

@@ -35,23 +35,74 @@ const PackagePathSchema = z
     "must be a relative POSIX path without empty, dot, or parent segments, at most 256 characters",
   );
 
-export const ImportSourceSchema = z
+const SourceIdSchema = SlugSchema.describe(
+  "Stable source id. Owns every resource this source imports.",
+);
+
+const OnConflictSchema = z
+  .enum(["noop", "overwrite"])
+  .default("noop")
+  .describe(
+    "`noop` keeps UI/API edits and skips resources this source does not own. `overwrite` makes the files win and adopts same-named resources.",
+  );
+
+const DirSourceSchema = z
   .object({
-    id: SlugSchema.describe("Stable source id. Owns every resource this source imports."),
-    type: z.literal("dir").describe("v1 ships the `dir` source only."),
+    id: SourceIdSchema,
+    type: z.literal("dir").describe("A package directory on the API host."),
     path: z
       .string()
       .min(1)
       .refine(isAbsolute, "must be an absolute path")
       .describe("Absolute path of the package root. Read only; mount it read-only."),
-    onConflict: z
-      .enum(["noop", "overwrite"])
-      .default("noop")
-      .describe(
-        "`noop` keeps UI/API edits and skips resources this source does not own. `overwrite` makes the files win and adopts same-named resources.",
-      ),
+    onConflict: OnConflictSchema,
   })
   .strict();
+export type DirImportSource = z.infer<typeof DirSourceSchema>;
+
+/** semver.org's grammar: no ranges, no dist-tags, no leading `v` or `=`. */
+const EXACT_SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+const NpmSourceSchema = z
+  .object({
+    id: SourceIdSchema,
+    type: z
+      .literal("npm")
+      .describe("One exact version of a package on an npm registry. Nothing in it runs."),
+    package: z
+      .string()
+      .max(214)
+      .regex(
+        /^(?:@[a-z0-9~-][a-z0-9._~-]*\/)?[a-z0-9~-][a-z0-9._~-]*$/,
+        "must be an npm package name",
+      )
+      .describe("Package name, for example `@acme/team-skills`."),
+    version: z
+      .string()
+      .regex(EXACT_SEMVER, "must be an exact version such as 1.2.3, not a range or dist-tag")
+      .describe("Exact version. Change it and restart to upgrade."),
+    registry: z
+      .url({ protocol: /^https?$/, error: "must be an http(s) URL" })
+      .refine((url) => {
+        const { username, password } = new URL(url);
+        return !username && !password;
+      }, "must not carry credentials; use tokenEnv")
+      .optional()
+      .describe("Registry base URL. Defaults to https://registry.npmjs.org."),
+    tokenEnv: z
+      .string()
+      .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name")
+      .optional()
+      .describe(
+        "Name of the env var holding the registry token, sent as a Bearer token. Never the token itself.",
+      ),
+    onConflict: OnConflictSchema,
+  })
+  .strict();
+export type NpmImportSource = z.infer<typeof NpmSourceSchema>;
+
+export const ImportSourceSchema = z.discriminatedUnion("type", [DirSourceSchema, NpmSourceSchema]);
 export type ImportSource = z.infer<typeof ImportSourceSchema>;
 
 export const ImportSourcesSchema = z.array(ImportSourceSchema).superRefine((sources, ctx) => {

@@ -1258,7 +1258,7 @@
     {
       "product": "agent-swarm",
       "event": "org.snapshot",
-      "description": "Daily per-install user and agent counts. Counts only: no names, emails or IDs.",
+      "description": "Daily per-install user, agent, sheet and board counts. Counts only: no names, emails, IDs, file names or content.",
       "since": "2026-09-30",
       "source": "api-server",
       "properties": {
@@ -1333,6 +1333,36 @@
           "required": true,
           "minimum": 0,
           "description": "Registered agents."
+        },
+        "sheets_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Live sheets. Optional: installs older than the sheets and boards counts omit it."
+        },
+        "sheets_created_7d": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Live sheets created in the last 7 days."
+        },
+        "sheets_edited_7d": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Live sheets created or changed in the last 7 days."
+        },
+        "boards_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Live boards."
+        },
+        "boards_created_7d": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Live boards created in the last 7 days."
+        },
+        "boards_edited_7d": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Live boards created or changed in the last 7 days."
         }
       }
     },

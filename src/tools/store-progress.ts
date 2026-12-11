@@ -26,6 +26,8 @@ import {
   CitationInputSchema,
   getTaskCitations,
   hasTaskCitationCheckRefusal,
+  hasTaskVerificationCheckRefusal,
+  isCitationVerifiesEnabled,
   MAX_TASK_CITATIONS,
   upsertTaskCitations,
 } from "@/be/task-citations";
@@ -39,13 +41,24 @@ import {
   guardTerminalTaskResultWrite,
 } from "@/tasks/terminal-result-guard";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
-import { AgentTaskStatusSchema, AttachmentInputSchema, isTerminalTaskStatus } from "@/types";
+import {
+  AgentTaskStatusSchema,
+  type AttachmentInput,
+  AttachmentInputSchema,
+  isTerminalTaskStatus,
+} from "@/types";
 import { TaskUiSpecInputSchema } from "@/ui-spec/schema";
 import { scriptActionIssues, scriptActionPinIssues } from "@/ui-spec/script-actions";
 import { validateTaskUiSpec } from "@/ui-spec/validate";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { scrubSecrets } from "@/utils/secret-scrubber";
-import { taskCitationIssues, taskCitationWarnings } from "@/utils/task-citations";
+import {
+  citationDropReason,
+  citationVerifies,
+  doneClaim,
+  taskCitationIssues,
+  taskCitationWarnings,
+} from "@/utils/task-citations";
 import { ensure } from "../utils/business-use";
 
 // Phase 11: the `cost` / `costData` field was removed from this tool's input
@@ -154,6 +167,32 @@ function learningSentence(result: TaskLearningResult): string {
   return `Learning not stored: ${result.error}.`;
 }
 
+/**
+ * Flat MCP input shape for attachments. Its JSON schema is about a third of the
+ * size of the discriminated union, and every API call carries it. The handler
+ * parses each item again with AttachmentInputSchema.
+ */
+const AttachmentWireSchema = z.object({
+  kind: z.enum(["agent-fs", "url", "shared-fs", "page"]),
+  name: z.string().describe("Display name"),
+  // Pointer fields belong to one kind each. AttachmentInputSchema validates them
+  // per kind in the handler and strips the ones of other kinds, as on main.
+  path: z.unknown().optional().describe("agent-fs or shared-fs path"),
+  url: z.unknown().optional().describe("url kind"),
+  pageId: z.unknown().optional().describe("page kind"),
+  orgId: z.unknown().optional().describe("agent-fs org; with driveId"),
+  driveId: z.unknown().optional(),
+  intent: z.string().optional().describe("Why it exists"),
+  description: z.string().optional(),
+  isPrimary: z.boolean().optional(),
+  mimeType: z.string().optional(),
+  sizeBytes: z.number().int().min(0).optional(),
+  sha256: z.string().optional(),
+  providerId: z.string().optional(),
+  providerKey: z.string().optional(),
+  capabilities: z.record(z.string(), z.unknown()).optional(),
+});
+
 export const registerStoreProgressTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "store-progress",
@@ -190,11 +229,11 @@ export const registerStoreProgressTool = (server: McpServer) => {
             "The reason for failure (used when failing), or the one-line reason for a skip (required with status 'skipped').",
           ),
         attachments: z
-          .array(AttachmentInputSchema)
+          .array(AttachmentWireSchema)
           .max(20)
           .optional()
           .describe(
-            "Pointer-based artifacts produced by this step — agent-fs path, URL, shared-fs path, or swarm Page. No inline file data; upload to agent-fs first and attach by path. Agent-fs pointers are verified before task state changes, using the explicit org/drive pair or the registering agent's configured defaults. May be sent on any call (progress or completion) and accumulates across calls; duplicates are de-duped by sha256 (when present) or by (kind, pointer, name).",
+            "Pointers to artifacts (no inline data: upload to agent-fs first). Accumulates across calls; de-duped by sha256 or (kind, pointer, name). agent-fs pointers are verified before the task changes.",
           ),
         citations: z
           .array(CitationInputSchema)
@@ -203,10 +242,10 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .catch([])
           .optional()
           .describe(
-            'Claim sources, upserted by index across calls. Use only for factual claims the reader cannot already see in the thread or task tree, 1-2 sources; none on delegation, routing, acks, or status replies. Reference each one in output with [citation:N], or set general: true for a source that backs the whole answer (it renders under "General sources"). ref per kind: task = task UUID; memory = memory UUID (optional quote must appear verbatim in it); github = owner/repo#N, owner/repo@<sha>, or a github.com pull, issues, or commit URL; slack = permalink or channel/ts; agent-fs = file path; page = page id; script-run = script run id; url = http(s) URL. The first completing call is refused, and the task stays in progress, if a marker has no entry, a citation fails validation, or a non-general citation is unreferenced; the response lists each problem. After one refusal, completion proceeds and those markers and sources are dropped from rendered output. At most 50 citations per call/task, refs up to 2048 characters, labels up to 200. Invalid or oversized batches are ignored; existing indices can still be updated at capacity.',
+            "Sources for factual claims the reader cannot see, 1-2, upserted by index. Reference each with [citation:N] in output, or set general: true. Set verifies to the claim a check proves (CI run, fetch, screenshot). A refused completion lists the problems.",
           ),
         uiSpec: TaskUiSpecInputSchema.optional().describe(
-          "Optional rich card for this result, rendered in the Slack outcome card, the session view and Chat SDK channels. `output` stays the prose answer. A Slack card shows only the spec of its own task. See the ui-spec skill.",
+          "Optional rich card next to output. See the ui-spec skill.",
         ),
         learning: z
           .union([
@@ -225,28 +264,26 @@ export const registerStoreProgressTool = (server: McpServer) => {
           .boolean()
           .optional()
           .describe(
-            "Opt in to task_completion memory persistence for automatic/recurring tasks. Manual tasks are persisted by default; scheduled, system, heartbeat/boot-triage, monitor, and digest tasks are skipped unless this is true.",
+            "Persist task_completion memory for automatic/recurring tasks (manual tasks persist by default).",
           ),
         chainedTaskId: z
           .uuid()
           .optional()
           .describe(
-            "With status 'completed' only: the id of a live child task you created (send-task with parentTaskId set to this task) that carries this result forward. The engine then creates no lead follow-up for this completion and logs the handoff on this task. The child must exist, have this task as parentTaskId, be created by you, and be pending, offered, reviewing, in_progress or paused. If any check fails, the normal follow-up is created and names the reason; the completion itself never fails. Ignored for every other status: a failure always wakes the lead.",
+            "With status 'completed': id of a live child task you created with parentTaskId = this task. Skips the lead follow-up; if the checks fail, the normal follow-up is made.",
           ),
         force: z
           .boolean()
           .optional()
           .describe(
-            "On an already-terminal task, overwrite explicitly provided output and/or failureReason text while preserving status and finishedAt and without replaying events, memory writes, follow-up creation, business-use ensure, or capacity updates. Differing terminal text is otherwise discarded and reported as a failure.",
+            "Overwrite output/failureReason of an already-terminal task; no side effects replay.",
           ),
         claimEpoch: z
           .number()
           .int()
           .min(0)
           .optional()
-          .describe(
-            "Claim epoch from task dispatch (or X-Task-Claim-Epoch header); rejects stale progress or settlement writes from an earlier attempt after reopen.",
-          ),
+          .describe("Claim epoch from dispatch; rejects stale writes."),
         // Phase 11: `costData` removed. The harness adapter is the sole
         // writer of `session_costs` (see POST /api/session-costs in the
         // runner). If a payload still includes the field, Zod's
@@ -261,7 +298,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         status: requestedStatus,
         output,
         failureReason,
-        attachments,
+        attachments: wireAttachments,
         citations,
         uiSpec,
         learning,
@@ -275,6 +312,19 @@ export const registerStoreProgressTool = (server: McpServer) => {
     ) => {
       if (!requestInfo.agentId) {
         return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.');
+      }
+
+      // The MCP input is a flat object for a smaller schema; the server keeps
+      // the strict per-kind rules of AttachmentInputSchema.
+      let attachments: AttachmentInput[] | undefined;
+      if (wireAttachments) {
+        const parsedAttachments = z.array(AttachmentInputSchema).safeParse(wireAttachments);
+        if (!parsedAttachments.success) {
+          return toolErr(
+            `Invalid attachments: ${z.prettifyError(parsedAttachments.error)} The task was not changed.`,
+          );
+        }
+        attachments = parsedAttachments.data;
       }
 
       const taskId = requestedTaskId ?? requestInfo.sourceTaskId;
@@ -636,15 +686,16 @@ export const registerStoreProgressTool = (server: McpServer) => {
           }
         }
 
-        // Citation accuracy: refuse the first inaccurate completion so the
-        // author fixes it while the context is fresh. Refuse at most once per
-        // task, so a citation the author cannot repair never strands the task.
+        // Citation accuracy and verification: refuse the first completion whose
+        // citations do not match the output, or whose done/fixed/live claim cites
+        // no verification, so the author fixes it while the context is fresh.
+        // Both checks report together and share one refusal per task, so a
+        // problem the author cannot repair never strands the task.
         // Progress, attachments, and citations from this call still commit.
         if (status === "completed" && existingTask.agentId === agent.id) {
-          const taskCitations = await getTaskCitations(taskId);
-          const issues = taskCitations.length
-            ? taskCitationIssues(output ?? existingTask.output ?? "", taskCitations)
-            : undefined;
+          const text = output ?? existingTask.output ?? "";
+          const taskCitations = await getTaskCitations(taskId, { withVerifies: true });
+          const issues = taskCitations.length ? taskCitationIssues(text, taskCitations) : undefined;
           const problems = issues
             ? [
                 ...issues.missingEntries.map(
@@ -659,17 +710,52 @@ export const registerStoreProgressTool = (server: McpServer) => {
                 ),
               ]
             : [];
-          if (problems.length && !(await hasTaskCitationCheckRefusal(taskId))) {
-            await createLogEntry({
-              eventType: "task_citation_check_refused",
-              agentId: agent.id,
-              taskId,
-              newValue: problems.join("\n"),
-            });
+          // A done/fixed/live claim needs a verification: a renderable citation
+          // with a non-blank `verifies`. Schema output is not prose.
+          const claim =
+            existingTask.outputSchema || !isCitationVerifiesEnabled() ? null : doneClaim(text);
+          const unverifiedClaim =
+            claim &&
+            !taskCitations.some((entry) => citationVerifies(entry) && !citationDropReason(entry))
+              ? claim
+              : null;
+          if (
+            (problems.length || unverifiedClaim) &&
+            !(await hasTaskCitationCheckRefusal(taskId)) &&
+            !(await hasTaskVerificationCheckRefusal(taskId))
+          ) {
+            if (problems.length) {
+              await createLogEntry({
+                eventType: "task_citation_check_refused",
+                agentId: agent.id,
+                taskId,
+                newValue: problems.join("\n"),
+              });
+            }
+            if (unverifiedClaim) {
+              await createLogEntry({
+                eventType: "task_verification_check_refused",
+                agentId: agent.id,
+                taskId,
+                newValue: unverifiedClaim,
+              });
+            }
+            const sections = [
+              ...(problems.length
+                ? [
+                    `Citations do not match the output. Fix these (resend citations by index to correct them):\n- ${problems.join("\n- ")}`,
+                  ]
+                : []),
+              ...(unverifiedClaim
+                ? [
+                    `The output claims "${unverifiedClaim}" with no verification. Add a citation with \`verifies\` naming the check you ran this task (CI run on the head SHA, HTTP fetch, screenshot), or write "not yet verified" instead.`,
+                  ]
+                : []),
+            ];
             return {
               success: false,
               task: existingTask,
-              message: `Completion refused: citations do not match the output. The task stays ${existingTask.status}. Fix these, then call store-progress with status "completed" again (resend citations by index to correct them):\n- ${problems.join("\n- ")}\nThis check refuses once per task; the next completion is accepted and unfixed citations are dropped or listed under "General sources".`,
+              message: `Completion refused. The task stays ${existingTask.status}. ${sections.join("\n")}\nThen call store-progress with status "completed" again. This check refuses once per task; the next completion is accepted and unfixed citations are dropped or listed under "General sources".`,
             };
           }
         }
@@ -880,7 +966,7 @@ export const registerStoreProgressTool = (server: McpServer) => {
         success && status === "completed"
           ? taskCitationWarnings(
               result.task?.output ?? output ?? "",
-              await getTaskCitations(taskId),
+              await getTaskCitations(taskId, { withVerifies: true }),
             )
           : [];
       return success

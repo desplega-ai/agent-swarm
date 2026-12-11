@@ -712,6 +712,21 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
     });
 
+    test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {
+      await seedTask(storage, { id: "deferring", status: "completed" });
+      const wait = {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.merged",
+        repo: "upstream/widget",
+        number: 7,
+      };
+      const row = await repo.setTaskDeferral("deferring", T1, T1, JSON.stringify(wait));
+      expect(JSON.parse(row!.deferredWait!)).toEqual(wait);
+      expect((await repo.findTaskById("deferring"))?.deferredWait).toBe(row!.deferredWait);
+      expect((await repo.setTaskDeferral("deferring", T1, null, null))?.deferredWait).toBeNull();
+    });
+
     test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {
       const inserted = await repo.insertTask({
         ...newTaskRow("hold-row", "depends with hold"),
@@ -1202,14 +1217,15 @@ export function tasksContract(engine: ContractEngine): void {
         resolvedUrl: "https://x",
         verified: "unchecked",
         general: false,
+        verifies: null,
       };
       await repo.upsertTaskCitation("a", c);
       await repo.upsertTaskCitation("a", { ...c, index: 1, general: true });
-      await repo.upsertTaskCitation("a", { ...c, label: "L" });
+      await repo.upsertTaskCitation("a", { ...c, label: "L", verifies: "CI green at abc123" });
       await repo.upsertTaskCitation("b", { ...c, index: 3 });
       expect(await repo.listTaskCitations("a")).toEqual([
         { ...c, index: 1, general: 1 },
-        { ...c, label: "L", general: 0 },
+        { ...c, label: "L", general: 0, verifies: "CI green at abc123" },
       ]);
       expect(
         (await repo.listTaskCitationsForTasks(["b", "a"])).map((r) => [r.taskId, r.index]),
