@@ -140,9 +140,21 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
     terms: string[],
     reader?: MemoryReadExecutor,
   ): Promise<ParsedFtsTerm[]> {
+    const resolved = new Map<string, ParsedFtsTerm | null>();
     const missing: string[] = [];
     for (const term of terms) {
-      if (!this.ftsTermCache.has(term) && !missing.includes(term)) missing.push(term);
+      if (resolved.has(term)) continue;
+      const cached = this.ftsTermCache.get(term);
+      if (cached !== undefined) {
+        // Refresh LRU position and keep a request-local copy so rollover or
+        // concurrent eviction cannot drop hits already resolved for this call.
+        this.ftsTermCache.delete(term);
+        this.ftsTermCache.set(term, cached);
+        resolved.set(term, cached);
+      } else {
+        resolved.set(term, null);
+        missing.push(term);
+      }
     }
     if (missing.length > 0) {
       // memory_fts_text + phraseto_tsquery('memory_english', ...) is IMMUTABLE:
@@ -154,28 +166,32 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
                     missing.map((t) => sql`(CAST(${t} AS text))`),
                     sql`, `,
                   )}) AS v(term)) p`);
-      if (this.ftsTermCache.size + rows.length > FTS_TERM_CACHE_MAX) {
-        this.ftsTermCache.clear();
-      }
       for (const row of rows) {
-        if (row.nodes <= 0 || !row.raw) {
-          this.ftsTermCache.set(row.term, null);
-          continue;
+        let entry: ParsedFtsTerm | null = null;
+        if (row.nodes > 0 && row.raw) {
+          const lexemes = [...row.raw.matchAll(TSQUERY_LEXEME_RE)].map((m) =>
+            m[0].slice(1, -1).replaceAll("''", "'"),
+          );
+          const isPhrase = row.nodes > 1;
+          entry = {
+            query: isPhrase ? fieldPhraseText(row.raw) : row.raw,
+            lexemes,
+            isPhrase,
+          };
         }
-        const lexemes = [...row.raw.matchAll(TSQUERY_LEXEME_RE)].map((m) =>
-          m[0].slice(1, -1).replaceAll("''", "'"),
-        );
-        const isPhrase = row.nodes > 1;
-        this.ftsTermCache.set(row.term, {
-          query: isPhrase ? fieldPhraseText(row.raw) : row.raw,
-          lexemes,
-          isPhrase,
-        });
+        resolved.set(row.term, entry);
+        this.ftsTermCache.delete(row.term);
+        while (this.ftsTermCache.size >= FTS_TERM_CACHE_MAX) {
+          const oldest = this.ftsTermCache.keys().next().value;
+          if (oldest === undefined) break;
+          this.ftsTermCache.delete(oldest);
+        }
+        this.ftsTermCache.set(row.term, entry);
       }
     }
     const dedup = new Map<string, ParsedFtsTerm>();
     for (const term of terms) {
-      const parsed = this.ftsTermCache.get(term);
+      const parsed = resolved.get(term);
       if (parsed && !dedup.has(parsed.query)) dedup.set(parsed.query, parsed);
     }
     return [...dedup.values()];
@@ -322,14 +338,28 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
          ORDER BY rank, m.id`);
     };
 
-    // Stop words and >50%-DF terms sit at the 1e-6 IDF floor. Skip them on the
-    // first pass so Postgres does not scan every row in memory_fts; any row
-    // matching a non-floor term strictly outranks floor-only rows. Fall back to
-    // the full OR query only when fewer than `limit` rows match.
+    // Stop words and >50%-DF terms sit at the 1e-6 IDF floor. Skip them in the
+    // WHERE filter on the first pass so Postgres does not scan every row in
+    // memory_fts, while still scoring candidates with every term so fast and
+    // fallback paths agree on ranking across limits. Fall back to the full OR
+    // query if fewer than `limit` rows match or a floor-only row could beat the
+    // lowest returned score.
     const nonFloor = weighted.filter((t) => t.idf > FTS_IDF_FLOOR * 10);
     if (nonFloor.length > 0 && nonFloor.length < weighted.length) {
-      const fast = await run(nonFloor, nonFloor);
-      if (fast.length >= limit) return fast;
+      const fast = await run(nonFloor, weighted);
+      const floorTerms = weighted.filter((t) => t.idf <= FTS_IDF_FLOOR * 10);
+      const floorSingles = floorTerms.filter((t) => !t.isPhrase);
+      const floorPhrases = floorTerms.filter((t) => t.isPhrase);
+      // ts_rank('{1,1,1,1}', doc, q, 1) < 1.0, so a floor-only row can score at
+      // most the floor single-tier avgIdf plus the sum of any floor phrase IDFs.
+      const maxFloorScore =
+        (floorSingles.length > 0
+          ? floorSingles.reduce((sum, t) => sum + t.idf, 0) / floorSingles.length
+          : 0) + floorPhrases.reduce((sum, p) => sum + p.idf, 0);
+      const last = fast[fast.length - 1];
+      if (fast.length >= limit && (last === undefined || -last.rank > maxFloorScore)) {
+        return fast;
+      }
     }
     return run(weighted, weighted);
   }

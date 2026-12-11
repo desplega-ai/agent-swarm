@@ -264,4 +264,158 @@ describe("memory full text [postgres]", () => {
       await repo.deleteMemoriesByIds(batchIds);
     }
   });
+
+  test("ftsTermCache rollover and concurrent eviction preserve current request terms", async () => {
+    const repo = storage.repos.memory;
+    const batchIds = ["roll-1", "roll-2", "roll-3", "roll-4"];
+    for (const id of batchIds) {
+      await insertMemory(id, "log", `needle payload ${id}`);
+      await repo.insertFtsRow(id, "log", `needle payload ${id}`);
+    }
+    try {
+      // Fresh repository instance starts with an empty ftsTermCache (capacity 4,096).
+      const isolated = createPostgresStorage(db, { vectorSearch: false, queryReader: null }).repos
+        .memory;
+
+      // Warm exactly 4,096 distinct terms including "needle".
+      const warmTerms = ["needle", ...Array.from({ length: 4095 }, (_, i) => `warmterm_${i}`)];
+      for (let i = 0; i < warmTerms.length; i += 512) {
+        await isolated.searchFtsRows(warmTerms.slice(i, i + 512), ALL, 10);
+      }
+
+      // First rollover call: "needle" is cached, "uncachedterm" forces eviction.
+      const atRollover = await isolated.searchFtsRows(["needle", "uncachedterm"], ALL, 10);
+      expect(atRollover.map((r) => r.id).sort()).toEqual(batchIds);
+
+      // Retry must agree with the rollover call.
+      const onRetry = await isolated.searchFtsRows(["needle", "uncachedterm"], ALL, 10);
+      expect(onRetry.map((r) => r.id).sort()).toEqual(batchIds);
+
+      // Concurrent eviction while a request is awaiting DB parse for an uncached term.
+      const concurrent = createPostgresStorage(db, { vectorSearch: false, queryReader: null }).repos
+        .memory;
+      for (let i = 0; i < warmTerms.length; i += 512) {
+        await concurrent.searchFtsRows(warmTerms.slice(i, i + 512), ALL, 10);
+      }
+      let releaseParse!: () => void;
+      const parseGate = new Promise<void>((resolve) => {
+        releaseParse = resolve;
+      });
+      let parseStarted!: () => void;
+      const onParseStarted = new Promise<void>((resolve) => {
+        parseStarted = resolve;
+      });
+      const pausedReader = {
+        query: async <T>(text: string, params: never[]) => {
+          if (text.includes("phraseto_tsquery")) {
+            parseStarted();
+            await parseGate;
+          }
+          return db.query<T>(text, params);
+        },
+        get: <T>(text: string, params: never[]) => db.get<T>(text, params),
+      };
+      const inFlight = concurrent.searchFtsRows(
+        ["needle", "concurrent_uncached_a"],
+        ALL,
+        10,
+        pausedReader,
+      );
+      await onParseStarted;
+      // Churn the full 4,096-entry cache while the first request is suspended,
+      // evicting "needle" from ftsTermCache even under LRU eviction.
+      const churnTerms = Array.from({ length: 4096 }, (_, i) => `churnterm_${i}`);
+      for (let i = 0; i < churnTerms.length; i += 512) {
+        await concurrent.searchFtsRows(churnTerms.slice(i, i + 512), ALL, 10);
+      }
+      releaseParse();
+      const afterConcurrentEviction = await inFlight;
+      expect(afterConcurrentEviction.map((r) => r.id).sort()).toEqual(batchIds);
+    } finally {
+      await repo.deleteMemoriesByIds(batchIds);
+    }
+  });
+
+  test("floor-term fast path keeps candidate ranking consistent across limits", async () => {
+    const repo = storage.repos.memory;
+    const batchIds: string[] = [];
+    const add = async (id: string, name: string, content: string) => {
+      batchIds.push(id);
+      await insertMemory(id, name, content);
+      await repo.insertFtsRow(id, name, content);
+    };
+    // 120 analyzed, equal-length memories: 001-008 match only "needle",
+    // 009 matches both "needle" and floor term "commonword", 010-120 match only "commonword".
+    for (let i = 1; i <= 120; i++) {
+      const id = String(i).padStart(3, "0");
+      const content =
+        i <= 8 ? "needle filler" : i === 9 ? "needle commonword" : "commonword filler";
+      await add(id, "log", content);
+    }
+    try {
+      await storage.executor.run(sql`ANALYZE memory_fts`);
+      const isolated = createPostgresStorage(db, { vectorSearch: false, queryReader: null }).repos
+        .memory;
+
+      // Warm caches.
+      await isolated.searchFtsRows(["needle", "commonword"], ALL, 4);
+
+      // Warm limit=4 takes the 1-statement fast path (WHERE filters on "needle"
+      // only) while scoring all terms so 009 ranks first.
+      const calls: { text: string; params: unknown[] }[] = [];
+      const tracingReader = {
+        query: async <T>(text: string, params: never[]) => {
+          calls.push({ text, params });
+          return db.query<T>(text, params);
+        },
+        get: async <T>(text: string, params: never[]) => {
+          calls.push({ text, params });
+          return db.get<T>(text, params);
+        },
+      };
+      const top4 = await isolated.searchFtsRows(["needle", "commonword"], ALL, 4, tracingReader);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.text).not.toContain("LATERAL");
+      // The WHERE tsquery filters on "needle" only (appears once in score and once in WHERE),
+      // while "commonword" appears only in its score tier (never combined in an OR filter).
+      expect(calls[0]?.params.filter((p) => p === "('needl')")).toHaveLength(2);
+      expect(
+        calls[0]?.params.some(
+          (p) => typeof p === "string" && p.includes("needl") && p.includes("commonword"),
+        ),
+      ).toBe(false);
+      expect(top4.map((r) => r.id)).toEqual(["009", "001", "002", "003"]);
+
+      // limit=40 falls back to the full OR query and agrees on both order and scores.
+      const top40 = await isolated.searchFtsRows(["needle", "commonword"], ALL, 40);
+      expect(top40).toHaveLength(40);
+      expect(top40.slice(0, 4).map((r) => r.id)).toEqual(["009", "001", "002", "003"]);
+      expect(top4.map((r) => r.rank)).toEqual(top40.slice(0, 4).map((r) => r.rank));
+    } finally {
+      await repo.deleteMemoriesByIds(batchIds);
+      await storage.executor.run(sql`ANALYZE memory_fts`);
+    }
+
+    // Small/un-analyzed table (< 100 rows, exact-IDF path) also stays consistent across limits.
+    const smallIds: string[] = [];
+    for (let i = 1; i <= 12; i++) {
+      const id = `small-${String(i).padStart(2, "0")}`;
+      smallIds.push(id);
+      const content =
+        i <= 3 ? "needle filler" : i === 4 ? "needle commonword" : "commonword filler";
+      await insertMemory(id, "log", content);
+      await repo.insertFtsRow(id, "log", content);
+    }
+    try {
+      const smallRepo = createPostgresStorage(db, { vectorSearch: false, queryReader: null }).repos
+        .memory;
+      const small2 = await smallRepo.searchFtsRows(["needle", "commonword"], ALL, 2);
+      const small12 = await smallRepo.searchFtsRows(["needle", "commonword"], ALL, 12);
+      expect(small2.map((r) => r.id)).toEqual(["small-04", "small-01"]);
+      expect(small12.slice(0, 2).map((r) => r.id)).toEqual(["small-04", "small-01"]);
+      expect(small2.map((r) => r.rank)).toEqual(small12.slice(0, 2).map((r) => r.rank));
+    } finally {
+      await repo.deleteMemoriesByIds(smallIds);
+    }
+  });
 });
