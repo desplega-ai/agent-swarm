@@ -179,6 +179,12 @@ native selections.
 Human dashboard/API Resume queues the native task on its original worker instead
 of claiming it; no runtime-support header is needed from the dashboard. Only a
 supporting runtime can take that queued task, even if an old runtime is also live.
+Resume returns HTTP 409 while the native task has an active session. Pausing
+does not itself stop the host: the owning runtime/operator must stop it and
+acknowledge cleanup of that attempt before requesting Resume. Resume never
+deletes ownership to make a live attempt claimable, and boot/age cleanup retains
+paused native sessions. If stop cannot be confirmed, leave the task paused;
+there is no timeout-based or force-resume override.
 Queued resumes use the paused-task prompt with saved progress and do not reset
 the existing repository checkout to its default branch.
 

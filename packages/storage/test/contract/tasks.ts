@@ -748,6 +748,60 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
       await repo.pauseTask("b");
       expect(await repo.resumePausedTask("b", "pending")).toMatchObject({ status: "pending" });
+      await seedTask(storage, {
+        id: "native-paused",
+        status: "paused",
+        opencodeAgent: "team/reviewer",
+      });
+      await storage.repos.agents.insertAgent({
+        id: "native-owner",
+        name: "native owner",
+        isLead: false,
+        status: "idle",
+        maxTasks: 1,
+        provider: null,
+        harnessProvider: null,
+      });
+      await storage.repos.agents.insertActiveSession({
+        id: "native-live",
+        agentId: "native-owner",
+        taskId: "native-paused",
+        triggerType: "task_assigned",
+        inboxMessageId: null,
+        taskDescription: null,
+        runnerSessionId: "owner-attempt",
+        runtimeInstanceId: null,
+        now: T0,
+      });
+      expect(await repo.resumePausedTask("native-paused", "pending")).toBeNull();
+      expect(await repo.resumePausedTask("native-paused")).toBeNull();
+      // Quiet or old is not proof that a host stopped, including legacy boot cleanup.
+      expect(await storage.repos.agents.deleteActiveSessionsBefore(T1)).toBe(0);
+      expect(await storage.repos.agents.deleteActiveSessionsByAgent("native-owner")).toBe(0);
+      expect((await repo.findTaskById("native-paused"))?.status).toBe("paused");
+      await storage.repos.agents.deleteActiveSessionByTask(
+        "native-paused",
+        "native-owner",
+        "owner-attempt",
+      );
+      expect(await repo.resumePausedTask("native-paused", "pending")).toMatchObject({
+        status: "pending",
+      });
+      // Ordinary legacy resumption keeps its prior active-session behavior.
+      await repo.startTask("b");
+      await repo.pauseTask("b");
+      await storage.repos.agents.insertActiveSession({
+        id: "ordinary-live",
+        agentId: "native-owner",
+        taskId: "b",
+        triggerType: "task_assigned",
+        inboxMessageId: null,
+        taskDescription: null,
+        runnerSessionId: "ordinary-attempt",
+        runtimeInstanceId: null,
+        now: T0,
+      });
+      expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
     });
 
     test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {

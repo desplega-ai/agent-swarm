@@ -13,6 +13,7 @@ const REQUESTER_SENTINEL = "RESUME_REQUESTER_SENTINEL_7f3a";
 const MISSING_DIR = "/nonexistent/legacy-resume-dir-7f3a";
 const provider = process.env.HARNESS_PROVIDER === "opencode" ? "opencode" : "pi";
 const repoFailure = process.argv[3] === "missing-repo";
+const lateSession = process.argv[3] === "late-session";
 const linked = !repoFailure && process.argv[4] === "linked";
 const native = provider === "opencode" && process.argv[5] !== "ordinary";
 const queued =
@@ -137,9 +138,21 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       trigger: { type: "task_assigned", taskId: task.id, task, requestedBy: task.requestedBy },
     });
   }
-  if (url.pathname === "/api/poll") return new Promise(() => {});
+  if (url.pathname === "/api/poll") {
+    if (lateSession) {
+      writeFileSync(join(directory, "result.json"), JSON.stringify({ sessionsCreated: 0 }));
+      process.exit(0);
+    }
+    return new Promise(() => {});
+  }
   if (url.pathname === "/api/config/resolved") return Response.json({ configs: [] });
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
+  if (lateSession && url.pathname === "/api/active-sessions") {
+    if (init?.method === "POST") return Response.json({ error: "session exists" }, { status: 409 });
+    return Response.json({
+      sessions: [{ taskId: task.id, runnerSessionId: "late-original-attempt" }],
+    });
+  }
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
   if (url.pathname === "/api/active-sessions" && init?.method === "POST") {
     lifecycle.push("registered");

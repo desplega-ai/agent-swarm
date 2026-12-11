@@ -89,6 +89,7 @@ import {
 } from "../tasks/batch-plan";
 import { chatThreadOfContextKey } from "../tasks/context-key";
 import {
+  NativeOpencodeSessionActiveError,
   TaskCreationBlockedError,
   TaskDependencyValidationError,
   TaskRoutingAuthorizationError,
@@ -1023,7 +1024,7 @@ const resumeTaskRoute = route({
   rbac: { permission: "task.action.own" },
   summary: "Resume a paused task",
   description:
-    "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly.",
+    "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly. Native resumes return 409 while an active session exists; stop its host and acknowledge session cleanup first.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
   headers: z.object({
@@ -1036,6 +1037,7 @@ const resumeTaskRoute = route({
   }),
   responses: {
     200: { description: "Task resumed", schema: TaskActionResultSchema },
+    409: { description: "Native task still has an active session; stop and clean it up first" },
     400: { description: "Task not paused" },
     403: { description: "Task belongs to another agent" },
     404: { description: "Task not found" },
@@ -3265,9 +3267,16 @@ export async function handleTasks(
       jsonError(res, nativeResumeError, 403);
       return true;
     }
-    const resumedTask = await getStorage().transaction(() =>
-      resumeTask(parsed.params.id, { queueForDispatch: humanNativeResume }),
-    );
+    let resumedTask: AgentTask | null;
+    try {
+      resumedTask = await getStorage().transaction(() =>
+        resumeTask(parsed.params.id, { queueForDispatch: humanNativeResume }),
+      );
+    } catch (error) {
+      if (!(error instanceof NativeOpencodeSessionActiveError)) throw error;
+      jsonError(res, error.message, 409);
+      return true;
+    }
     if (!resumedTask) {
       jsonError(res, "Failed to resume task", 500);
       return true;

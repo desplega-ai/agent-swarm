@@ -73,6 +73,48 @@ describe("runner legacy paused-task resume prompt", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
+  test(
+    "native paused restart refuses a delayed original attempt's session ownership",
+    async () => {
+      const directory = mkdtempSync(join(tmpdir(), "native-resume-late-session-"));
+      try {
+        const result = await runChild(
+          [
+            process.execPath,
+            join(import.meta.dir, "fixtures/runner-legacy-resume-prompt.ts"),
+            directory,
+            "late-session",
+          ],
+          {
+            cwd: directory,
+            env: {
+              PATH: process.env.PATH,
+              HOME: directory,
+              SWARM_WORKSPACE_DIR: directory,
+              AGENT_ID: "11111111-1111-4111-8111-111111111111",
+              API_KEY: "example-fixture-key",
+              MCP_BASE_URL: "http://runner.invalid",
+              HARNESS_PROVIDER: "opencode",
+              CRED_CHECK_DISABLE: "1",
+              DATABASE_PATH: ":memory:",
+              ANONYMIZED_TELEMETRY: "false",
+              STEERING_ENABLED: "false",
+            },
+          },
+        );
+        // Both outcomes exit the fixture; only the refused attempt polls without spawning.
+        expect(result.stdout).toContain("active session was not confirmed");
+        expectChildOk(result, "paused restart ownership fixture");
+        expect(
+          JSON.parse(readFileSync(join(directory, "result.json"), "utf8")).sessionsCreated,
+        ).toBe(0);
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
   test.each([
     { branch: "in-progress-feature", mode: "queued", worktree: false },
     { branch: "main", mode: "queued", worktree: false },

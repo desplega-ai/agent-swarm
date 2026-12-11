@@ -152,6 +152,15 @@ export const coreOpencodeNativeAgent: Scenario = {
         "claim retains native selector and worker identity",
       );
       const id = asString(claimed.id, "claimed id");
+      const runnerSessionId = `native-live-${ctx.nonce}`;
+      expectStatus(
+        await ctx.api("POST", "/api/active-sessions", {
+          agentId: worker,
+          body: { agentId: worker, taskId: id, triggerType: "task_assigned", runnerSessionId },
+        }),
+        [201],
+        "register the original native attempt",
+      );
       const oldAfterNew = await ctx.api("GET", "/api/poll", { agentId: worker });
       expect(
         asRecord(oldAfterNew.json).trigger === null,
@@ -196,6 +205,59 @@ export const coreOpencodeNativeAgent: Scenario = {
           (t) => asRecord(t).id === id && asRecord(t).opencodeAgent === "project-reviewer",
         ),
         "supporting runtime discovers the pinned native selector",
+      );
+      for (const caller of [{ apiKey }, {}, { agentId: worker, headers: nativeHeaders }]) {
+        expectStatus(
+          await ctx.api("POST", `/api/tasks/${id}/resume`, caller),
+          [409],
+          "neither human nor runtime may discard the running native attempt",
+        );
+      }
+      expectStatus(
+        await ctx.api("POST", "/api/active-sessions/cleanup", {
+          agentId: worker,
+          body: { agentId: worker },
+        }),
+        [200],
+        "another runtime boots without stealing the live session",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/resume`, { apiKey }),
+        [409],
+        "multi-runtime boot cleanup cannot authorize a second native attempt",
+      );
+      expect(
+        asRecord((await ctx.api("GET", `/api/tasks/${id}`)).json).status === "paused",
+        "rejected resume leaves the native task paused",
+      );
+      expectStatus(
+        await ctx.api(
+          "DELETE",
+          `/api/active-sessions/by-task/${id}?runnerSessionId=not-the-owner`,
+          {
+            agentId: worker,
+          },
+        ),
+        [200],
+        "wrong attempt cannot acknowledge the original host stop",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/resume`, { apiKey }),
+        [409],
+        "owner retained",
+      );
+      // Stop acknowledgement: the owning runtime has terminated its host and
+      // removes only its own session. A timeout alone is not this acknowledgement.
+      expectStatus(
+        await ctx.api(
+          "DELETE",
+          `/api/active-sessions/by-task/${id}?runnerSessionId=${runnerSessionId}`,
+          {
+            agentId: worker,
+          },
+        ),
+        [200],
+        "owning runtime acknowledges stopped native host",
       );
       const humanResume = await ctx.api("POST", `/api/tasks/${id}/resume`, { apiKey });
       expectStatus(

@@ -1,6 +1,7 @@
 import pkg from "../../../../package.json";
 import { defaultAssetKey } from "../../../assets/key";
 import { sessionSourceKey } from "../../../assets/source-key";
+import { NativeOpencodeSessionActiveError } from "../../../tasks/errors";
 import type { TaskTelemetryEvent, TaskTelemetryInput } from "../../../telemetry-trigger";
 import type {
   Agent,
@@ -1158,6 +1159,9 @@ export async function resumeTask(
   const oldTask = await getTaskById(taskId);
   if (!oldTask || oldTask.status !== "paused") return null;
   if (oldTask.opencodeAgent) {
+    if (await getStorage().repos.agents.findActiveSessionByTask(taskId)) {
+      throw new NativeOpencodeSessionActiveError();
+    }
     const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
     const error = await opencodeAgentSelectionError(oldTask);
     if (error) throw new Error(error);
@@ -1167,8 +1171,14 @@ export async function resumeTask(
     taskId,
     options.queueForDispatch ? "pending" : "in_progress",
   );
+  if (
+    !row &&
+    oldTask.opencodeAgent &&
+    (await getStorage().repos.agents.findActiveSessionByTask(taskId))
+  ) {
+    throw new NativeOpencodeSessionActiveError();
+  }
   if (row && options.queueForDispatch) {
-    await getStorage().repos.agents.deleteActiveSessionByTask(taskId);
     if (row.agentId) {
       getStorage().afterCommit(() => publishWorkerNudge(row.agentId!, { kind: "work", taskId }));
     }

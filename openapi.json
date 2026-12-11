@@ -46928,7 +46928,7 @@
     "/api/tasks/{id}/resume": {
       "post": {
         "summary": "Resume a paused task",
-        "description": "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly.",
+        "description": "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly. Native resumes return 409 while an active session exists; stop its host and acknowledge session cleanup first.",
         "tags": [
           "Tasks"
         ],
@@ -47011,6 +47011,16 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Native task still has an active session; stop and clean it up first",
             "content": {
               "application/json": {
                 "schema": {

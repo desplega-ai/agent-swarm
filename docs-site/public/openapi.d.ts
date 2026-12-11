@@ -19347,7 +19347,7 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused task
-         * @description A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly.
+         * @description A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly. Native resumes return 409 while an active session exists; stop its host and acknowledge session cleanup first.
          */
         post: {
             parameters: {
@@ -19396,6 +19396,15 @@ export interface paths {
                 };
                 /** @description Task not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Native task still has an active session; stop and clean it up first */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };

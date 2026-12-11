@@ -8470,6 +8470,30 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           continue;
         }
 
+        // Reserve native ownership before repository prep or a provider spawn.
+        // A late registration from the old attempt may have won after /resume.
+        const resumeRunnerSessionId = crypto.randomUUID();
+        if (task.opencodeAgent) {
+          const registration = await claimActiveSession(apiConfig, {
+            taskId: task.id,
+            triggerType: "task_resumed",
+            taskDescription: task.task?.slice(0, 200),
+            runnerSessionId: resumeRunnerSessionId,
+          });
+          if (registration !== "confirmed") {
+            if (registration === "unconfirmed") {
+              await releaseUnconfirmedSessions(
+                apiConfig,
+                new Map([[resumeRunnerSessionId, { taskId: task.id, since: Date.now() }]]),
+              );
+            }
+            console.log(
+              `[${role}] Not resuming native task ${task.id.slice(0, 8)}: its active session was not confirmed`,
+            );
+            continue;
+          }
+        }
+
         // Build prompt with resume context + memory injection
         let resumeMemoryChars = 0;
         let resumePrompt = await buildResumePrompt(task, adapter.formatCommand.bind(adapter), {
@@ -8625,17 +8649,17 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         resumePrompt = resumeSession.prompt;
 
         // Per-task runner session ID so session logs are scoped to this task
-        const resumeRunnerSessionId = crypto.randomUUID();
 
         // Register the active session BEFORE the provider spawn so the API's
         // sweeps never see this in_progress task without a session row (see
         // the main task path for the full rationale).
-        await registerActiveSession(apiConfig, {
-          taskId: task.id,
-          triggerType: "task_resumed",
-          taskDescription: task.task?.slice(0, 200),
-          runnerSessionId: resumeRunnerSessionId,
-        });
+        if (!task.opencodeAgent)
+          await registerActiveSession(apiConfig, {
+            taskId: task.id,
+            triggerType: "task_resumed",
+            taskDescription: task.task?.slice(0, 200),
+            runnerSessionId: resumeRunnerSessionId,
+          });
 
         let runningTask: RunningTask;
         try {

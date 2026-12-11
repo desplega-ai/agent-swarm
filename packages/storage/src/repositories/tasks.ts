@@ -2597,6 +2597,9 @@ export abstract class BaseTasksRepository implements TasksRepository {
             was_paused = ${true},
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'paused'
+          AND ("opencodeAgent" IS NULL OR NOT EXISTS (
+            SELECT 1 FROM active_sessions s WHERE s."taskId" = ${id}
+          ))
         RETURNING *`);
   }
 

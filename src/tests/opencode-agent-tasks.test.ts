@@ -1,14 +1,21 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
+  cleanupAgentSessions,
+  cleanupStaleSessions,
   closeDb,
   createAgent,
   createTaskExtended,
+  deleteActiveSession,
   failTask,
+  getActiveSessionForTask,
   getDbClient,
   getPendingTaskForAgent,
   getTaskById,
   initDb,
+  insertActiveSession,
+  pauseTask,
   releaseTask,
+  resumeTask,
   startTask,
   upsertSwarmConfig,
 } from "../be/db";
@@ -88,6 +95,41 @@ test("secret-marked allowlists are rejected at write and admission boundaries", 
 test("omitted selector remains absent", async () => {
   const task = await createTaskExtended("ordinary task", { agentId: "native-worker" });
   expect((task as unknown as { opencodeAgent?: string }).opencodeAgent).toBeUndefined();
+});
+
+test("native Resume retains active attempt ownership until scoped stop cleanup", async () => {
+  const task = await createTaskExtended("native live pause", {
+    agentId: "native-worker",
+    opencodeAgent: "team/reviewer",
+  });
+  await startTask(task.id);
+  const session = await insertActiveSession({
+    agentId: "native-worker",
+    taskId: task.id,
+    triggerType: "task_assigned",
+    runnerSessionId: "still-running-native",
+  });
+  await pauseTask(task.id);
+  await getDbClient().run("UPDATE active_sessions SET lastHeartbeatAt = ? WHERE taskId = ?", [
+    "2020-01-01T00:00:00.000Z",
+    task.id,
+  ]);
+  await cleanupStaleSessions();
+  await cleanupAgentSessions("native-worker");
+  for (const queueForDispatch of [true, false]) {
+    await expect(resumeTask(task.id, { queueForDispatch })).rejects.toThrow("active session");
+    expect((await getTaskById(task.id))?.status).toBe("paused");
+    expect((await getActiveSessionForTask(task.id))?.id).toBe(session.id);
+  }
+  expect(await deleteActiveSession(task.id, "native-worker", "another-attempt")).toBe(false);
+  await expect(resumeTask(task.id, { queueForDispatch: true })).rejects.toThrow("active session");
+  // The owning runtime has stopped its host and acknowledges via scoped cleanup.
+  expect(await deleteActiveSession(task.id, "native-worker", "still-running-native")).toBe(true);
+  expect(await resumeTask(task.id, { queueForDispatch: true })).toMatchObject({
+    status: "pending",
+    agentId: "native-worker",
+    opencodeAgent: "team/reviewer",
+  });
 });
 
 test("another Swarm agent selects the prepared native agent through send-task", async () => {
