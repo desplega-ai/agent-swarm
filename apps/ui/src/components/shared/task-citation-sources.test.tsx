@@ -5,6 +5,7 @@ import type { TaskCitation } from "../../../../../src/utils/task-citations";
 // The root-level test run cannot resolve ui's `@/` alias (same pattern as client.test.tsx).
 mock.module("@/lib/utils", () => require("../../lib/utils"));
 mock.module("@/components/ui/tooltip", () => require("../ui/tooltip"));
+mock.module("@/components/ui/popover", () => require("../ui/popover"));
 mock.module("@/lib/json-render/tip", () => require("../../lib/json-render/tip"));
 
 const { rehypeVerifiedChecks, TaskCitationSources, TaskVerifiedChecks, verifiedCheckComponents } =
@@ -117,7 +118,8 @@ describe("inline verified check", () => {
       </TooltipProvider>,
     );
     expect(html.match(/aria-label="Verified: release page loads 200"/g)).toHaveLength(1);
-    expect(html).toMatch(/<a [^>]*href="https:\/\/example\.com\/release"[^>]*aria-label="Verified/);
+    // Two linked proofs: the check opens their list, so Tab can reach each one.
+    expect(html).toMatch(/<button [^>]*aria-label="Verified[^>]*aria-haspopup="dialog"/);
     expect(html).not.toContain("[1]");
     expect(html).not.toContain("#verified");
   });
@@ -139,6 +141,14 @@ describe("TaskVerifiedChecks", () => {
       /<a [^>]*href="https:\/\/example\.com\/release"[^>]*aria-label="Verified: release page loads 200"/,
     );
     expect(html).toContain('target="_blank"');
+  });
+
+  test("with several linked proofs the check is a button that opens their list", () => {
+    const html = renderChecks("Deployed.", proofs);
+    expect(html).toMatch(
+      /<button [^>]*aria-label="Verified: release page loads 200"[^>]*aria-haspopup="dialog"/,
+    );
+    expect(html).not.toMatch(/<a [^>]*aria-label="Verified/);
   });
 
   test("without evidence the check is a button", () => {

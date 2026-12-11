@@ -37,6 +37,7 @@ mock.module("@/components/shared/task-citation-sources", () =>
   require("../shared/task-citation-sources"),
 );
 mock.module("@/lib/json-render/tip", () => require("../../lib/json-render/tip"));
+mock.module("@/components/ui/popover", () => require("../ui/popover"));
 mock.module("@/components/shared/task-ui-spec-view", () => ({ TaskUiSpecView: () => null }));
 mock.module("@/components/ui/button", () => ({
   Button: ({ children }: { children?: ReactNode }) => <button type="button">{children}</button>,

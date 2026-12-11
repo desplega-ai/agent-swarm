@@ -101,4 +101,39 @@ describe("done claims and verification claims", () => {
       "Up <https://example.com/|[1]>.",
     );
   });
+
+  const sameClaim: TaskCitation[] = [
+    { ...citation, verifies: "page loads 200" },
+    {
+      ...citation,
+      index: 2,
+      ref: "https://ci.example.com/",
+      resolvedUrl: "https://ci.example.com/",
+      verifies: "page loads 200",
+    },
+  ];
+
+  test("a claim draws one inline check, at its first marker in the text", () => {
+    expect(
+      renderTaskCitations(
+        "Up [citation:2] and stable [citation:1], again [citation:1].",
+        sameClaim,
+        "markdown",
+        false,
+        true,
+      ),
+    ).toBe("Up [✓](#verified-2) and stable, again.");
+    expect(
+      renderTaskCitations("A [citation:1]. B [citation:1].", sameClaim, "markdown", false, true),
+    ).toBe("A [✓](#verified-1). B.");
+  });
+
+  test("a merged claim goes under Sources when the text cites any of its proofs", () => {
+    expect(renderTaskCitationSources("Up [citation:2].", sameClaim)).toBe(
+      "Sources: <https://example.com/|[1]> <https://ci.example.com/|[2]> ✓ page loads 200",
+    );
+    expect(renderTaskCitationSources("Up.", sameClaim)).toBe(
+      "General sources: <https://example.com/|[1]> <https://ci.example.com/|[2]> ✓ page loads 200",
+    );
+  });
 });

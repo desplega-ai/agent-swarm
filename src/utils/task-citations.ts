@@ -110,13 +110,21 @@ export function stripInvalidTaskCitations(
   citations: readonly TaskCitation[],
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  // Remove runs of invalid markers together, cleaning only the adjacent whitespace.
-  // Preserve line breaks, indentation elsewhere, and spacing around valid citations.
+  return stripCitationMarkers(text, (index) => valid.some((entry) => entry.index === index));
+}
+
+/**
+ * Removes the markers `keep` rejects. `keep` sees every marker once, in textual
+ * order, so it may keep state (the first marker of a claim, say).
+ */
+function stripCitationMarkers(text: string, keep: (index: number) => boolean): string {
+  // Remove runs of dropped markers together, cleaning only the adjacent whitespace.
+  // Preserve line breaks, indentation elsewhere, and spacing around kept citations.
   return text.replace(
     /[ \t]*\[citation:\d+\](?:[ \t]*\[citation:\d+\])*[ \t]*/g,
     (run, offset: number) => {
       const rendered = run.replace(/\[citation:(\d+)\]/g, (match: string, index: string) =>
-        valid.some((entry) => entry.index === Number(index)) ? match : "",
+        keep(Number(index)) ? match : "",
       );
       if (rendered === run) return run;
       const cleaned = rendered.replace(/[ \t]+/g, " ");
@@ -173,13 +181,17 @@ export function taskCitationSourceGroups(
 ): TaskCitationSourceGroup[] {
   const valid = citations.filter(isRenderableCitation);
   const verifications = showVerifies ? taskVerifications(valid) : [];
+  const used = citedIndices(referenceText);
   return taskCitationSourceCitations(referenceText, citations)
     .map((group) => ({
       heading: group.heading,
       items: group.citations.flatMap((citation) => {
-        // Citations proving the same claim share one `✓ claim` item, at the first one.
+        // Citations proving the same claim share one `✓ claim` item, at the first cited
+        // one (so under "Sources" when the text cites any of them), else the first.
         const merged = verifications.find((entry) => entry.citations.includes(citation));
-        if (merged && merged.citations[0] !== citation) return [];
+        const anchor =
+          merged?.citations.find((entry) => used.has(entry.index)) ?? merged?.citations[0];
+        if (merged && anchor !== citation) return [];
         const label = (merged ? `✓ ${merged.claim}` : citation.label || citation.kind)
           .replace(/\s+/g, " ")
           .trim();
@@ -249,28 +261,29 @@ export function renderTaskCitations(
   appendSources = true,
   /**
    * Markdown only: a verification's marker becomes `[✓](#verified-N)`, for a UI
-   * that draws it as a check (`VERIFIED_CHECK_HREF`). Markers of citations
-   * proving the same claim collapse into the first one's check.
+   * that draws it as a check (`VERIFIED_CHECK_HREF`). A claim gets one check, at
+   * its first marker in the text; its later markers, any proof's, are removed.
    */
   inlineVerified = false,
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  const checks = new Set<number>();
-  const collapsed = new Set<number>();
+  const claimOf = new Map<number, string>();
   if (inlineVerified && format === "markdown") {
-    const used = citedIndices(text);
-    for (const verification of taskVerifications(valid)) {
-      const [first, ...rest] = verification.citations.filter((entry) => used.has(entry.index));
-      if (first) checks.add(first.index);
-      for (const entry of rest) collapsed.add(entry.index);
-    }
+    for (const verification of taskVerifications(valid))
+      for (const entry of verification.citations) claimOf.set(entry.index, verification.claim);
   }
-  const stripped = stripInvalidTaskCitations(
-    text,
-    valid.filter((entry) => !collapsed.has(entry.index)),
-  );
+  const drawn = new Set<string>();
+  const stripped = stripCitationMarkers(text, (index) => {
+    if (!valid.some((entry) => entry.index === index)) return false;
+    const claim = claimOf.get(index);
+    if (claim === undefined) return true;
+    if (drawn.has(claim)) return false;
+    drawn.add(claim);
+    return true;
+  });
+  // Every claim marker left is its claim's first, so each draws the check.
   const body = stripped.replace(CITATION_MARKER, (_, index) =>
-    checks.has(Number(index))
+    claimOf.has(Number(index))
       ? `[✓](#verified-${index})`
       : citationMarker(Number(index), valid, format),
   );

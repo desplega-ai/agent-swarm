@@ -1,5 +1,6 @@
 import { CircleCheck } from "lucide-react";
 import { Fragment, useState } from "react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useTapToggle } from "@/lib/json-render/tip";
 import { cn } from "@/lib/utils";
@@ -174,15 +175,46 @@ const INLINE_CHECK_CLASS =
 
 function VerifiedCheck({ check, inline = false }: { check: VerifiedCheckData; inline?: boolean }) {
   const [open, setOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
   const tap = useTapToggle(open, setOpen, () => true);
   const label = `Verified: ${check.claim}`;
-  const href = check.sources.find((source) => source.href)?.href ?? null;
+  const linked = check.sources.filter((source) => source.href);
   const className = inline ? INLINE_CHECK_CLASS : CHECK_CLASS;
+  const icon = <CircleCheck className={inline ? "size-3" : "size-3.5"} aria-hidden />;
+  // The tooltip is portaled and closes on blur, so Tab never reaches its source links.
+  // One linked source: the check is itself that link, and Enter follows it. Several: the
+  // check is a button whose Enter (or click) opens the same list in a popover that takes
+  // focus, so Tab reaches every source. A tap only toggles the tooltip (useTapToggle).
+  if (linked.length > 1) {
+    return (
+      <Popover
+        open={listOpen}
+        onOpenChange={(next) => {
+          setListOpen(next);
+          if (next) setOpen(false);
+        }}
+      >
+        <Tooltip open={open && !listOpen} onOpenChange={setOpen}>
+          <TooltipTrigger asChild {...tap}>
+            <PopoverTrigger asChild>
+              <button type="button" aria-label={label} className={className}>
+                {icon}
+              </button>
+            </PopoverTrigger>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-xs text-left">
+            <CheckDetails check={check} />
+          </TooltipContent>
+        </Tooltip>
+        <PopoverContent aria-label={label} className="w-auto max-w-xs p-3 text-xs">
+          <CheckDetails check={check} />
+        </PopoverContent>
+      </Popover>
+    );
+  }
+  const href = linked[0]?.href ?? null;
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
-      {/* With evidence the check is itself the link (the first source's). The tooltip is
-          portaled and closes on blur, so Tab never reaches its source links; Enter on the
-          check follows the evidence instead. A tap only toggles the tooltip (useTapToggle). */}
       <TooltipTrigger asChild {...tap}>
         {href ? (
           <a
@@ -192,35 +224,44 @@ function VerifiedCheck({ check, inline = false }: { check: VerifiedCheckData; in
             aria-label={label}
             className={className}
           >
-            <CircleCheck className={inline ? "size-3" : "size-3.5"} aria-hidden />
+            {icon}
           </a>
         ) : (
           <button type="button" aria-label={label} className={className}>
-            <CircleCheck className={inline ? "size-3" : "size-3.5"} aria-hidden />
+            {icon}
           </button>
         )}
       </TooltipTrigger>
       <TooltipContent className="max-w-xs text-left">
-        <p className="font-medium">Verified</p>
-        <p className="break-words">{check.claim}</p>
-        {check.sources.map((source) =>
-          source.href ? (
-            <a
-              key={source.index}
-              href={source.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-1 block break-words opacity-80 underline underline-offset-2"
-            >
-              {source.label} ↗
-            </a>
-          ) : (
-            <p key={source.index} className="mt-1 break-words opacity-80">
-              {source.label}
-            </p>
-          ),
-        )}
+        <CheckDetails check={check} />
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/** The claim and its sources, shared by the check's tooltip and its sources popover. */
+function CheckDetails({ check }: { check: VerifiedCheckData }) {
+  return (
+    <>
+      <p className="font-medium">Verified</p>
+      <p className="break-words">{check.claim}</p>
+      {check.sources.map((source) =>
+        source.href ? (
+          <a
+            key={source.index}
+            href={source.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-1 block break-words rounded-sm opacity-80 underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          >
+            {source.label} ↗
+          </a>
+        ) : (
+          <p key={source.index} className="mt-1 break-words opacity-80">
+            {source.label}
+          </p>
+        ),
+      )}
+    </>
   );
 }
