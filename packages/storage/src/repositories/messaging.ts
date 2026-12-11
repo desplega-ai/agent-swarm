@@ -1,6 +1,6 @@
-import { jsonText, likeAsciiCi, nowIso } from "../dialect";
+import { jsonText, nowIso } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { EMPTY, type SqlQuery, sql, sqlList, sqlWhere } from "../sql";
+import { dialectFragment, EMPTY, SqlQuery, sql, sqlList, sqlWhere } from "../sql";
 import type { TaskRow } from "./tasks";
 
 /**
@@ -259,6 +259,13 @@ export interface MessagingRepository {
   ): Promise<InboxItemStateRow | null>;
 }
 
+/**
+ * A Postgres regex literal for a JSON string's opening quote through its last
+ * escaped quote (`"q\"` in `"q\"a1"`). Inline, not a bind: migration 443
+ * indexes the expression that holds it.
+ */
+const ESCAPED_QUOTE_PREFIX = new SqlQuery([String.raw`'"(?:[^"\\]|\\.)*\\"'`], []);
+
 export abstract class BaseMessagingRepository implements MessagingRepository {
   constructor(protected readonly db: SqlExecutor) {}
 
@@ -413,8 +420,23 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
   }
 
   private mentions(agentId: string): SqlQuery {
-    // CAST: the column is JSON text on SQLite (a no-op there) and jsonb elsewhere.
-    return sql`${likeAsciiCi(sql`CAST(m.mentions AS text)`, sql`${`%"${agentId}"%`}`)}`;
+    // Mentions match the agent id in any letter case, on both engines. The id
+    // goes into the LIKE pattern unescaped, so `_` and `%` in it are wildcards.
+    const like = sql`CAST(m.mentions AS text)`;
+    const pattern = sql`${`%"${agentId}"%`}`;
+    // The LIKE also matches an element that ends in `"<id>`: its escaped quote
+    // opens the match. The containment drops each element up to its last
+    // escaped quote, so it agrees with the LIKE for an id with no LIKE wildcard,
+    // no comma (the `", "` between elements) and nothing JSON escapes. Any
+    // other id keeps the LIKE match.
+    const containable = !/[%_,]/.test(agentId) && JSON.stringify(agentId) === `"${agentId}"`;
+    return sql`${dialectFragment((d) =>
+      d.name === "postgres" && containable
+        ? // idx_channel_messages_mentions_ci (migration 443) indexes this exact
+          // expression, so keep the two in step.
+          sql`lower(regexp_replace(m.mentions::text, ${ESCAPED_QUOTE_PREFIX}, '"', 'g'))::jsonb @> jsonb_build_array(lower(${agentId}::text))`
+        : d.likeAsciiCi(like, pattern),
+    )}`;
   }
 
   listMentionMessages(
@@ -469,15 +491,17 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
 
   async countUnreadInbox(agentId: string): Promise<{ unreadCount: number; mentionsCount: number }> {
     // One statement for every channel, in place of a read state and two counts per channel.
-    const row = await this.db.get<{ unreadCount: number | null; mentionsCount: number | null }>(sql`
-      SELECT
-        SUM(CASE WHEN m."agentId" IS NULL OR m."agentId" != ${agentId} THEN 1 ELSE 0 END) AS "unreadCount",
-        SUM(CASE WHEN ${this.mentions(agentId)} THEN 1 ELSE 0 END) AS "mentionsCount"
+    // The mention count is its own subquery so it reads the mentions index on Postgres.
+    const unread = sql`
       FROM channels c
       JOIN channel_messages m ON m."channelId" = c.id
       LEFT JOIN channel_read_state s ON s."agentId" = ${agentId} AND s."channelId" = c.id
       WHERE s.processing_since IS NULL
-        AND (s."lastReadAt" IS NULL OR m."createdAt" > s."lastReadAt")`);
+        AND (s."lastReadAt" IS NULL OR m."createdAt" > s."lastReadAt")`;
+    const row = await this.db.get<{ unreadCount: number | null; mentionsCount: number | null }>(sql`
+      SELECT
+        (SELECT COUNT(*) ${unread} AND (m."agentId" IS NULL OR m."agentId" != ${agentId})) AS "unreadCount",
+        (SELECT COUNT(*) ${unread} AND ${this.mentions(agentId)}) AS "mentionsCount"`);
     return {
       unreadCount: Number(row?.unreadCount ?? 0),
       mentionsCount: Number(row?.mentionsCount ?? 0),

@@ -429,6 +429,10 @@
       "description": "The real hook and codex-hook commands report native tool calls to an extension: sentinel blocked, rewritten, control passes, API down passes, no extension means no round trip",
       "scenarios": ["native-tool-hooks"]
     },
+    "work-on-task-prompt-split": {
+      "description": "The seeded work-on-task skill holds only what a manual call needs; the rules every task needs are in the worker and lead system prompts, and the resume rules are the task.resumption.guidance template",
+      "scenarios": ["knowledge-work-on-task-split"]
+    },
     "external-script-endpoint": {
       "description": "A saved script exposed as a bearer or open HTTP endpoint and invoked from outside.",
       "scenarios": ["platform-edge"]

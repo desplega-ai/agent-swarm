@@ -110,13 +110,21 @@ export function stripInvalidTaskCitations(
   citations: readonly TaskCitation[],
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  // Remove runs of invalid markers together, cleaning only the adjacent whitespace.
-  // Preserve line breaks, indentation elsewhere, and spacing around valid citations.
+  return stripCitationMarkers(text, (index) => valid.some((entry) => entry.index === index));
+}
+
+/**
+ * Removes the markers `keep` rejects. `keep` sees every marker once, in textual
+ * order, so it may keep state (the first marker of a claim, say).
+ */
+function stripCitationMarkers(text: string, keep: (index: number) => boolean): string {
+  // Remove runs of dropped markers together, cleaning only the adjacent whitespace.
+  // Preserve line breaks, indentation elsewhere, and spacing around kept citations.
   return text.replace(
     /[ \t]*\[citation:\d+\](?:[ \t]*\[citation:\d+\])*[ \t]*/g,
     (run, offset: number) => {
       const rendered = run.replace(/\[citation:(\d+)\]/g, (match: string, index: string) =>
-        valid.some((entry) => entry.index === Number(index)) ? match : "",
+        keep(Number(index)) ? match : "",
       );
       if (rendered === run) return run;
       const cleaned = rendered.replace(/[ \t]+/g, " ");
@@ -172,21 +180,53 @@ export function taskCitationSourceGroups(
   showVerifies = true,
 ): TaskCitationSourceGroup[] {
   const valid = citations.filter(isRenderableCitation);
-  return taskCitationSourceCitations(referenceText, citations).map((group) => ({
-    heading: group.heading,
-    items: group.citations.map((citation) => {
-      const verifies = showVerifies && citationVerifies(citation);
-      const label = (verifies ? `✓ ${verifies}` : citation.label || citation.kind)
-        .replace(/\s+/g, " ")
-        .trim();
-      const escaped =
-        format === "slack"
-          ? label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-          : label.replace(/[\\`*_{}[\]()<>!#|]/g, "\\$&");
-      return `${citationMarker(citation.index, valid, format)} ${escaped}`;
-    }),
-  }));
+  const verifications = showVerifies ? taskVerifications(valid) : [];
+  const used = citedIndices(referenceText);
+  return taskCitationSourceCitations(referenceText, citations)
+    .map((group) => ({
+      heading: group.heading,
+      items: group.citations.flatMap((citation) => {
+        // Citations proving the same claim share one `✓ claim` item, at the first cited
+        // one (so under "Sources" when the text cites any of them), else the first.
+        const merged = verifications.find((entry) => entry.citations.includes(citation));
+        const anchor =
+          merged?.citations.find((entry) => used.has(entry.index)) ?? merged?.citations[0];
+        if (merged && anchor !== citation) return [];
+        const label = (merged ? `✓ ${merged.claim}` : citation.label || citation.kind)
+          .replace(/\s+/g, " ")
+          .trim();
+        const escaped =
+          format === "slack"
+            ? label.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            : label.replace(/[\\`*_{}[\]()<>!#|]/g, "\\$&");
+        const markers = (merged?.citations ?? [citation]).map((entry) =>
+          citationMarker(entry.index, valid, format),
+        );
+        return [`${markers.join(" ")} ${escaped}`];
+      }),
+    }))
+    .filter((group) => group.items.length > 0);
 }
+
+export interface TaskVerification {
+  /** The claim, whitespace-collapsed (`citationVerifies`). */
+  claim: string;
+  /** The renderable citations proving it, in index order. */
+  citations: TaskCitation[];
+}
+
+/** The renderable verifications, one per claim: citations proving the same claim merge. */
+export function taskVerifications(citations: readonly TaskCitation[]): TaskVerification[] {
+  const byClaim = new Map<string, TaskCitation[]>();
+  for (const citation of citations.filter(isRenderableCitation).sort((a, b) => a.index - b.index)) {
+    const claim = citationVerifies(citation);
+    if (claim) byClaim.set(claim, [...(byClaim.get(claim) ?? []), citation]);
+  }
+  return [...byClaim].map(([claim, proofs]) => ({ claim, citations: proofs }));
+}
+
+/** The in-text link `renderTaskCitations` writes for a verification when `inlineVerified` is on. */
+export const VERIFIED_CHECK_HREF = /^#(?:user-content-)?verified-(\d+)$/;
 
 /** The renderable citations of `taskCitationSourceGroups`, unformatted, for a UI that draws them. */
 export function taskCitationSourceCitations(
@@ -219,11 +259,33 @@ export function renderTaskCitations(
   citations: readonly TaskCitation[],
   format: "slack" | "markdown" = "slack",
   appendSources = true,
+  /**
+   * Markdown only: a verification's marker becomes `[✓](#verified-N)`, for a UI
+   * that draws it as a check (`VERIFIED_CHECK_HREF`). A claim gets one check, at
+   * its first marker in the text; its later markers, any proof's, are removed.
+   */
+  inlineVerified = false,
 ): string {
   const valid = citations.filter(isRenderableCitation);
-  const stripped = stripInvalidTaskCitations(text, valid);
+  const claimOf = new Map<number, string>();
+  if (inlineVerified && format === "markdown") {
+    for (const verification of taskVerifications(valid))
+      for (const entry of verification.citations) claimOf.set(entry.index, verification.claim);
+  }
+  const drawn = new Set<string>();
+  const stripped = stripCitationMarkers(text, (index) => {
+    if (!valid.some((entry) => entry.index === index)) return false;
+    const claim = claimOf.get(index);
+    if (claim === undefined) return true;
+    if (drawn.has(claim)) return false;
+    drawn.add(claim);
+    return true;
+  });
+  // Every claim marker left is its claim's first, so each draws the check.
   const body = stripped.replace(CITATION_MARKER, (_, index) =>
-    citationMarker(Number(index), valid, format),
+    claimOf.has(Number(index))
+      ? `[✓](#verified-${index})`
+      : citationMarker(Number(index), valid, format),
   );
   const sources = appendSources ? renderTaskCitationSources(text, valid, format) : "";
   return sources ? `${body}\n\n${sources}` : body;

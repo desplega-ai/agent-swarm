@@ -12,6 +12,7 @@ A new install starts with retention on. On the boot that creates the database, t
 | `AGENT_LOG_RETENTION_DAYS` | 90 | Task and agent history older than 90 days |
 | `CONTEXT_VERSIONS_KEEP_LATEST` | 100 | Profile versions beyond the newest 100 per agent and field |
 | `WORKFLOW_RUNS_RETENTION_DAYS` | 30 | Terminal workflow run trees finished more than 30 days ago, with their steps and unreferenced snapshots |
+| `SESSION_TOKENS_RETENTION_DAYS` | 7 | Session tokens revoked or expired more than 7 days ago |
 
 The same boot also stores `WORKTREE_REAPER_MODE=on`, which is not a retention key (see [worktree-reaper.md](./worktree-reaper.md)).
 
@@ -34,6 +35,7 @@ Database retention permanently deletes rows. Unsetting a retention key stops fut
 - `context_versions` deletion removes older profile history (SOUL, IDENTITY, TOOLS, CLAUDE.md, setup script, HEARTBEAT). The oldest surviving version's `previousVersionId` becomes `NULL`, and `context-diff` on it reports `predecessorPruned` instead of a diff. Rolling a field back past the kept window is no longer possible.
 - `script_runs` deletion removes finished script runs: their stored source, args, output and error, plus their `script_run_journal` rows. Old run links and `get-script-run` return 404, list totals shrink, and audit scripts that read `script_runs` directly see only the kept window.
 - `workflow_runs` deletion removes terminal run history, steps, approvals and wait states. Old run links return 404, history totals shrink, and expired runs cannot be retried. Tasks survive with their run/step links cleared. Human-free classification updates in bounded batches; usage reports can lag until the reclassification queue drains. Accepted trigger keys still replay their original run ID; they never execute again, even when that ID now returns 404.
+- `session_tokens` deletion removes dead credentials: tokens revoked or expired before the window. Auth already rejects them, and no read lists them. A request with a deleted token gets the same 401 as before. Revoking a deleted token through `DELETE /api/sessions/tokens/{tokenId}` returns 403 instead of 204.
 
 ## Scope and safety boundary
 
@@ -47,6 +49,7 @@ The server sweeps only this closed code-reviewed list:
 | `context_versions` | keep latest | `CONTEXT_VERSIONS_KEEP_LATEST` | Profile versions beyond the newest N per agent and field |
 | `script_runs` | age, finished runs only | `SCRIPT_RUNS_RETENTION_DAYS` | Finished script runs and their journal |
 | `workflow_runs` | age, expired terminal trees | `WORKFLOW_RUNS_RETENTION_DAYS` | Terminal runs, steps, approvals, waits and their unreferenced definition snapshots |
+| `session_tokens` | days since revoked or expired | `SESSION_TOKENS_RETENTION_DAYS` | Revoked and expired session tokens |
 
 Table and column names never come from configuration. An operator can set a retention value only. An unset key disables that table's sweep.
 
@@ -57,6 +60,7 @@ orphan snapshots are not swept. Snapshot age alone never makes a snapshot eligib
 
 - **age**: the value is whole days from 1 through 1,000,000. Rows older than the horizon are deleted, oldest first. Use at least seven days unless you have verified that a shorter window is suitable for your deployment.
 - **keep latest**: the value is a count from 1 through 1,000,000. Within each `(agentId, field)`, only the newest N rows by `version` are kept. Age plays no part, so the only version of a rarely edited field is never deleted. The floor of 1 means the newest version of every field always survives, so the next edit still numbers itself from it. Each sweep deletes the deepest history first, so an interrupted sweep leaves every field's surviving versions contiguous. A version can be hundreds of KB, so this table's batches start at 50 rows and never exceed 100.
+- **days since revoked or expired** (`session_tokens`): the value is whole days. A token whose `revokedAt` or `expiresAt` is older than the horizon is eligible, except an expired, unrevoked runtime token whose runtime row still exists: runtime rotation reads it. Child task tokens never outlive their parent token, so no live child loses its parent. Batches carry no order; on Postgres each batch reads the table sequentially and stops at the batch limit.
 - **age, finished runs only** (`script_runs`): the value is whole days, measured on `startedAt`. Only rows whose `status` is `completed`, `failed`, `cancelled` or `aborted_limit` are eligible. A `running` or `paused` run is never deleted, however old, so the supervisor can still resume it. A run with an `idempotencyKey` is never deleted either, so a retried launch with the same key still gets its 409 instead of running twice. Workflow runs store `startedAt` as `YYYY-MM-DD HH:MM:SS` and inline runs as ISO strings, so the cutoff uses the space-separated form: a space-format row is compared exactly, and an ISO row dated on the cutoff's own day is kept until the next day's ticks, never deleted early. `script_run_journal` rows leave with their run through `ON DELETE CASCADE`, looked up on `idx_srj_runId`. Rows average about 30 KB and reach about 1.3 MB, so batches start at 100 rows and never exceed 500.
 
   Pick a horizon no shorter than the longest reader you rely on. The server itself needs no history: the supervisor reads only live runs, and citations check a run once, at write time. Saved scripts that query `script_runs` through `db-query` are another matter: the seeded `compound-insights` script looks back 3 days by default, but your own audit or reporting scripts may read weeks or months of past runs. Search your catalog for `script_runs` and check each window before you enable the sweep.

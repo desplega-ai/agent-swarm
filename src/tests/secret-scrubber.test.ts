@@ -87,7 +87,7 @@ describe("scrubSecrets — env-based replacement", () => {
       version: SCRUBBER_RULES_VERSION,
       keyVars: [...openAICompatibleKeyVars()].sort(),
     }).toEqual({
-      version: 16,
+      version: 17,
       keyVars: [
         "AI_GATEWAY_API_KEY",
         "HELMCODE_API_KEY",
@@ -351,6 +351,30 @@ describe("registerVolatileSecret", () => {
     registerEnvSecrets({ HELMCODE_API_NAN: ` ${fromMap} ` });
     expect(scrubSecrets(`key: ${fromEnv}`)).toBe("key: [REDACTED:PADDED_API_KEY]");
     expect(scrubSecrets(`key: ${fromMap}`)).toBe("key: [REDACTED:HELMCODE_API_NAN]");
+  });
+
+  test("a longer secret matching across two copies of its prefix leaves none of either", () => {
+    const short = "1".repeat(12);
+    registerVolatileSecret(`${short}1`, "runtime:long");
+    registerVolatileSecret(short, "runtime:short");
+    // The longer value matches at 0 and eats the first char of the second copy.
+    const out = scrubSecrets(`id=${short}${short}.`);
+    expect(out).not.toContain("1");
+    expect(out).toBe("id=[REDACTED:runtime:long].");
+    // Values that only touch keep one marker each.
+    registerVolatileSecret("W3yH6jB1cF5dX0aZ", "runtime:next");
+    expect(scrubSecrets(`${short}W3yH6jB1cF5dX0aZ`)).toBe(
+      "[REDACTED:runtime:short][REDACTED:runtime:next]",
+    );
+  });
+
+  test("two secrets that overlap by a suffix and a prefix leave no tail of either", () => {
+    registerVolatileSecret("Qz7kP2mX9vR4tL8n", "runtime:head");
+    registerVolatileSecret("tL8nW3yH6jB1cF5d", "runtime:tail");
+    // The first value ends where the second begins; a left-to-right replace leaked the tail.
+    expect(scrubSecrets("pre Qz7kP2mX9vR4tL8nW3yH6jB1cF5d post")).toBe(
+      "pre [REDACTED:runtime:head] post",
+    );
   });
 
   test("unregister removes all forms of only the named volatile secret", () => {

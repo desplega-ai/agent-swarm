@@ -11,7 +11,7 @@ import { renderTaskCitations } from "../../../../../src/utils/task-citations";
 import { ExternalLink } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Streamdown } from "streamdown";
+import { defaultRehypePlugins, Streamdown } from "streamdown";
 import "streamdown/styles.css";
 import { useSessionCosts } from "@/api/hooks/use-costs";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
@@ -23,7 +23,12 @@ import { JsonTree } from "@/components/shared/json-tree";
 import { ShowMore } from "@/components/shared/show-more";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { TaskAttachmentsSection } from "@/components/shared/task-attachments-section";
-import { TaskCitationSources, TaskVerifiedChecks } from "@/components/shared/task-citation-sources";
+import {
+  rehypeVerifiedChecks,
+  TaskCitationSources,
+  TaskVerifiedChecks,
+  verifiedCheckComponents,
+} from "@/components/shared/task-citation-sources";
 import { TaskTranscript } from "@/components/shared/transcript/task-transcript";
 import { buildTranscriptRows } from "@/components/shared/transcript/transcript-rows";
 import { Button } from "@/components/ui/button";
@@ -48,6 +53,9 @@ export interface TaskDetailSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
+
+// Streamdown's own plugins, then the one that turns verification markers into checks.
+const OUTCOME_REHYPE_PLUGINS = [...Object.values(defaultRehypePlugins), rehypeVerifiedChecks];
 
 const usdFormatter = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -75,6 +83,9 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
     enabled: open,
   });
 
+  const citations = task?.citations;
+  const checkComponents = useMemo(() => verifiedCheckComponents(citations ?? []), [citations]);
+
   const totalCost = costs?.reduce((sum, c) => sum + c.totalCostUsd, 0) ?? 0;
   const totalSessions = costs?.length ?? 0;
   const outputJson = task?.status === "completed" ? parseJsonOutput(task.output) : null;
@@ -89,24 +100,21 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
       ) : (
         <ShowMore>
           <div className="text-sm leading-relaxed text-foreground/90 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full">
-            <Streamdown>
+            <Streamdown components={checkComponents} rehypePlugins={OUTCOME_REHYPE_PLUGINS}>
               {renderTaskCitations(
                 normalizeNewlines(output),
                 task?.citations ?? [],
                 "markdown",
                 false,
+                true,
               )}
             </Streamdown>
-            <TaskCitationSources text={output} citations={task?.citations ?? []} />
+            <TaskCitationSources text={output} citations={task?.citations ?? []} inlineVerified />
           </div>
         </ShowMore>
       )}
       {outputJson ? null : (
-        <TaskVerifiedChecks
-          text={output}
-          citations={task?.citations ?? []}
-          className="mt-1.5 -ml-1"
-        />
+        <TaskVerifiedChecks citations={task?.citations ?? []} className="mt-1.5 -ml-1" />
       )}
     </div>
   ) : reason ? (

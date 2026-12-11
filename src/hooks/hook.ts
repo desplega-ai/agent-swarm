@@ -616,11 +616,19 @@ export async function handleHook(): Promise<void> {
     }
   };
 
-  const getAgentInfo = async (): Promise<AgentWithInbox | undefined> => {
+  const getAgentInfo = async (opts?: {
+    includeInbox?: boolean;
+    headerOnly?: boolean;
+  }): Promise<AgentWithInbox | undefined> => {
     if (!mcpConfig) return;
 
+    const params = new URLSearchParams();
+    if (opts?.includeInbox !== false) params.set("include", "inbox");
+    if (opts?.headerOnly) params.set("fields", "header");
+    const qs = params.toString();
+
     try {
-      const resp = await fetch(`${getBaseUrl()}/me?include=inbox`, {
+      const resp = await fetch(`${getBaseUrl()}/me${qs ? `?${qs}` : ""}`, {
         method: "GET",
         headers: mcpConfig.headers,
       });
@@ -993,7 +1001,7 @@ export async function handleHook(): Promise<void> {
   const checkShouldBlockPolling = async (): Promise<boolean> => {
     if (!mcpConfig) return false;
     try {
-      const resp = await fetch(`${getBaseUrl()}/me`, {
+      const resp = await fetch(`${getBaseUrl()}/me?fields=header`, {
         method: "GET",
         headers: mcpConfig.headers,
       });
@@ -1092,12 +1100,18 @@ export async function handleHook(): Promise<void> {
   // non-tool events shows that status, so those events keep the order. Tool
   // events print no status line and only read `busy`, which ping never sets,
   // so they issue both requests together and save one round trip per call.
+  // Only SessionStart materializes CLAUDE.md; other events need only header fields
+  // (and tool events skip the inbox summary too because they print no status line).
+  const needsProfile = msg.hook_event_name === "SessionStart";
   let agentInfo: AgentWithInbox | undefined;
   if (isToolEvent) {
-    [, agentInfo] = await Promise.all([ping(), getAgentInfo()]);
+    [, agentInfo] = await Promise.all([
+      ping(),
+      getAgentInfo({ includeInbox: false, headerOnly: true }),
+    ]);
   } else {
     await ping();
-    agentInfo = await getAgentInfo();
+    agentInfo = await getAgentInfo({ includeInbox: true, headerOnly: !needsProfile });
   }
 
   // A block must be the only stdout of the event, so a cancelled task is

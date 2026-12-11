@@ -20,7 +20,7 @@ import {
   getRecentlyCancelledTaskIdsForAgent,
   getRecentlyCancelledTasksForAgent,
   getTaskById,
-  shouldBlockPolling,
+  MAX_EMPTY_POLLS,
   updateAgentStatus,
 } from "../be/db";
 import {
@@ -692,6 +692,33 @@ export async function handleCore(
       return true;
     }
 
+    const queryParams = parseQueryParams(req.url || "");
+    const includeInbox = queryParams.get("include") === "inbox";
+    const fieldsHeader = queryParams.get("fields") === "header";
+
+    if (fieldsHeader) {
+      const agent = await getAgentHeader(myAgentId);
+      if (!agent) {
+        res.writeHead(404, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Agent not found" }));
+        return true;
+      }
+
+      const headerResponse = {
+        ...agent,
+        shouldBlockPolling: (agent.emptyPollCount ?? 0) >= MAX_EMPTY_POLLS,
+      };
+      if (includeInbox) {
+        const inbox = await getInboxSummary(myAgentId);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ...headerResponse, inbox }));
+        return true;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(headerResponse));
+      return true;
+    }
+
     const agent = await getAgentById(myAgentId);
 
     if (!agent) {
@@ -700,13 +727,10 @@ export async function handleCore(
       return true;
     }
 
-    // Check for ?include=inbox query param
-    const includeInbox = parseQueryParams(req.url || "").get("include") === "inbox";
-
     // Add capacity info and polling limit check to agent response
     const agentResponse = {
       ...(await agentWithCapacity(agent)),
-      shouldBlockPolling: await shouldBlockPolling(myAgentId),
+      shouldBlockPolling: (agent.emptyPollCount ?? 0) >= MAX_EMPTY_POLLS,
     };
 
     if (includeInbox) {
@@ -806,7 +830,7 @@ export async function handleCore(
     let found: boolean;
     try {
       found = await getStorage().transaction(async () => {
-        const agent = await getAgentById(myAgentId);
+        const agent = await getAgentHeader(myAgentId);
 
         if (!agent) {
           return false;
@@ -837,8 +861,10 @@ export async function handleCore(
 
         // An unchanged status only bumps `lastUpdatedAt`: no re-read, no agent_log row,
         // and no write at all while the last bump is still fresh.
-        if (status !== agent.status || !isFreshPing(agent.lastUpdatedAt)) {
-          await updateAgentStatus(agent.id, status, { previous: agent });
+        if (status !== agent.status) {
+          await updateAgentStatus(agent.id, status);
+        } else if (!isFreshPing(agent.lastUpdatedAt)) {
+          await getStorage().repos.agents.touchAgentUpdatedAt(agent.id);
         }
 
         return true;
@@ -893,7 +919,7 @@ export async function handleCore(
     if (!parsed) return true;
 
     const found = await getStorage().transaction(async () => {
-      const agent = await getAgentById(myAgentId);
+      const agent = await getAgentHeader(myAgentId);
 
       if (!agent) {
         return false;
