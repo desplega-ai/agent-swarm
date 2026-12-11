@@ -683,8 +683,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "424_runs_schedule_id.sql");
       // 430 backfills agent_tasks from scheduled_tasks, which this fixture does not create.
       markMigrationApplied(database, "430_task_deferred_wait.sql");
-      // 437 alters pages, which this fixture does not create (see 269).
-      markMigrationApplied(database, "437_page_kit.sql");
+      // 445 alters pages, which this fixture does not create (see 269).
+      markMigrationApplied(database, "445_page_kit.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
