@@ -1,0 +1,14 @@
+{
+  "kind": "workflow",
+  "name": "goal-ask",
+  "displayName": "Goal Ask",
+  "slug": "goal-ask",
+  "title": "Goal Ask",
+  "description": "Goals lane: one one-click approval request per goal wait, posted to the person's Slack DM. Started by goal-tick only.",
+  "version": "1.0.0",
+  "category": "workflows",
+  "placeholders": [],
+  "requires": [],
+  "runAllSeedersCandidate": true,
+  "tags": ["goals", "approval", "slack"]
+}

@@ -1,7 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, computeContentHash, initDb, listWorkflows, updateWorkflow } from "../be/db";
+import goalAskConfig from "../../templates/workflows/goal-ask/config.json" with { type: "text" };
+import goalAskContent from "../../templates/workflows/goal-ask/content.md" with { type: "text" };
+import goalDriverConfig from "../../templates/workflows/goal-driver/config.json" with {
+  type: "text",
+};
+import goalDriverContent from "../../templates/workflows/goal-driver/content.md" with {
+  type: "text",
+};
+import {
+  closeDb,
+  computeContentHash,
+  createWorkflow,
+  initDb,
+  listWorkflows,
+  updateWorkflow,
+} from "../be/db";
 import { getSeedState, runSeeder } from "../be/seed";
+import { loadSeedSchedules } from "../be/seed/schedules-seeder";
 import { recordSeedState } from "../be/seed/state-db";
 import {
   canonicalJson,
@@ -10,6 +26,11 @@ import {
   seededWorkflowState,
   type WorkflowTemplateSource,
 } from "../be/seed/workflows-seeder";
+import { SEED_SCRIPTS } from "../be/seed-scripts";
+import goalActions from "../be/seed-scripts/catalog/goal-actions";
+import goalOracle from "../be/seed-scripts/catalog/goal-oracle";
+import goalTick from "../be/seed-scripts/catalog/goal-tick";
+import { validateDefinition } from "../workflows/definition";
 import { snapshotAndUpdateWorkflow } from "../workflows/version";
 
 const TEST_DB_PATH = "./test-seed-workflows.sqlite";
@@ -304,5 +325,81 @@ describe("workflows seeder", () => {
     });
     expect(result).toMatchObject({ updated: 1, failed: [] });
     expect((await getWorkflow())?.definition.nodes[0]?.config.template).toBe("Source update.");
+  });
+});
+
+describe("goals lane templates", () => {
+  const GOAL_SOURCES: WorkflowTemplateSource[] = [
+    { config: goalAskConfig as unknown as string, content: goalAskContent as unknown as string },
+    {
+      config: goalDriverConfig as unknown as string,
+      content: goalDriverContent as unknown as string,
+    },
+  ];
+
+  test("goal-driver and goal-ask load, validate, and call seeded global scripts", () => {
+    const byName = new Map(loadSeedWorkflows().map((workflow) => [workflow.name, workflow]));
+    const seeded = new Set(SEED_SCRIPTS.map((script) => script.name));
+    for (const name of ["goal-driver", "goal-ask"]) {
+      const workflow = byName.get(name);
+      expect(workflow).toBeDefined();
+      expect(validateDefinition(workflow!.definition)).toMatchObject({ valid: true });
+    }
+    const tick = byName.get("goal-driver")!.definition.nodes[0]!;
+    expect(tick.config).toMatchObject({ scriptName: "goal-tick", scope: "global" });
+    expect(tick.config.args).toMatchObject({
+      dryRun: "{{input.dryRun}}",
+      lane: { appId: "{{input.appId}}", dmUserId: "{{input.dmUserId}}" },
+    });
+    for (const script of ["goal-tick", "goal-actions", "goal-oracle"]) {
+      expect(seeded.has(script)).toBe(true);
+    }
+    expect(loadSeedSchedules().find((s) => s.name === "goal-driver-10min")).toMatchObject({
+      enabled: false,
+      targetType: "workflow",
+      workflow: "goal-driver",
+    });
+  });
+
+  test("seeds disabled by default, even with the auto-enable switch on", async () => {
+    delete process.env.SEED_AUTOMATIONS_ENABLED;
+    const result = await runSeeder(createWorkflowsSeeder(GOAL_SOURCES), { quiet: true });
+    expect(result).toMatchObject({ created: 2, failed: [] });
+    expect(await getWorkflow("goal-driver")).toMatchObject({
+      enabled: false,
+      input: { appId: "", dmUserId: "", personUserId: "", dryRun: "off" },
+    });
+    expect(await getWorkflow("goal-ask")).toMatchObject({ enabled: false });
+  });
+
+  test("an existing goal-driver the seeder never wrote is preserved", async () => {
+    const definition = {
+      nodes: [
+        {
+          id: "tick",
+          type: "swarm-script",
+          config: { scriptName: "goal-tick", scope: "agent", args: {} },
+        },
+      ],
+      onNodeFailure: "fail" as const,
+    };
+    await createWorkflow({ name: "goal-driver", definition });
+    const result = await runSeeder(createWorkflowsSeeder(GOAL_SOURCES), { quiet: true });
+    expect(result).toMatchObject({ created: 1, skippedUserModified: 1, failed: [] });
+    expect((await getWorkflow("goal-driver"))?.definition).toEqual(definition);
+  });
+
+  test("the goals scripts refuse to run without lane.appId and touch nothing", async () => {
+    const ctx = { swarm: {} } as never;
+    for (const run of [
+      () => goalTick({}, ctx),
+      () => goalActions({ op: "pause", goalId: null }, ctx),
+      () => goalOracle({ action: "validate" }, ctx),
+    ]) {
+      expect(await run()).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("lane.appId"),
+      });
+    }
   });
 });

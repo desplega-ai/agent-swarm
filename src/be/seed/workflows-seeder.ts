@@ -34,6 +34,14 @@ import dreamingConfig from "../../../templates/workflows/dreaming/config.json" w
 import dreamingContent from "../../../templates/workflows/dreaming/content.md" with {
   type: "text",
 };
+import goalAskConfig from "../../../templates/workflows/goal-ask/config.json" with { type: "text" };
+import goalAskContent from "../../../templates/workflows/goal-ask/content.md" with { type: "text" };
+import goalDriverConfig from "../../../templates/workflows/goal-driver/config.json" with {
+  type: "text",
+};
+import goalDriverContent from "../../../templates/workflows/goal-driver/content.md" with {
+  type: "text",
+};
 import gscTopicMinerConfig from "../../../templates/workflows/gsc-topic-miner/config.json" with {
   type: "text",
 };
@@ -134,6 +142,8 @@ const BUILT_IN_WORKFLOW_SOURCES: readonly WorkflowTemplateSource[] = [
   { config: asText(competitorRadarConfig), content: asText(competitorRadarContent) },
   { config: asText(docsSiteReleasesConfig), content: asText(docsSiteReleasesContent) },
   { config: asText(dreamingConfig), content: asText(dreamingContent) },
+  { config: asText(goalAskConfig), content: asText(goalAskContent) },
+  { config: asText(goalDriverConfig), content: asText(goalDriverContent) },
   { config: asText(gscTopicMinerConfig), content: asText(gscTopicMinerContent) },
   { config: asText(linearDrainLoopConfig), content: asText(linearDrainLoopContent) },
   { config: asText(llmSafeReleaseContextConfig), content: asText(llmSafeReleaseContextContent) },
