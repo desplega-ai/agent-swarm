@@ -48,6 +48,7 @@ import {
 } from "../utils/profile-paths";
 import { snapshotCatalogRows } from "../utils/runtime-model-catalog";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
+import { isTaskClosingCall } from "../utils/task-close";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
 import { OpenRouterBilling } from "./opencode-billing";
 import {
@@ -605,6 +606,8 @@ export class OpencodeSession implements ProviderSession {
   };
   private steps = 0;
   private toolNames = new Map<string, string>();
+  /** A closing call for this session's own task succeeded; the session stops when its step ends. */
+  private taskClosed = false;
   // Assistant text by message, in part order; the runner keeps the last emit.
   private textByMessage = new Map<string, string[]>();
   private transcript: string[] = [];
@@ -753,6 +756,7 @@ export class OpencodeSession implements ProviderSession {
           result,
           isError,
         });
+        if (!isError && this.closedOwnTask(ev.data)) this.taskClosed = true;
         break;
       }
 
@@ -795,6 +799,8 @@ export class OpencodeSession implements ProviderSession {
 
       case "session.usage.updated":
         this.usage = { cost: ev.data.cost, tokens: ev.data.tokens };
+        // The step that closed the task has reported its usage: stop before the next one.
+        if (this.taskClosed) this.endAfterTaskClose();
         break;
 
       case "session.execution.succeeded":
@@ -842,6 +848,40 @@ export class OpencodeSession implements ProviderSession {
     ) {
       void autoIndexMemoryFile(this.swarm, path);
     }
+  }
+
+  /**
+   * True when a tool result holds a successful closing call for this session's
+   * own task. OpenCode reaches swarm tools through its `execute` tool, which
+   * lists the swarm calls of a script in `metadata.toolCalls`, each with a
+   * status. `session.tool.success` alone proves nothing: a refused swarm call
+   * arrives as a success with an error text.
+   */
+  private closedOwnTask(data: { metadata?: unknown }): boolean {
+    const calls = (data.metadata as { toolCalls?: unknown } | undefined)?.toolCalls;
+    if (!Array.isArray(calls)) return false;
+    return calls.some((call: { tool?: unknown; status?: unknown; input?: unknown }) => {
+      return (
+        call?.status === "completed" &&
+        typeof call.tool === "string" &&
+        isTaskClosingCall(call.tool, call.input, this.swarm.taskId)
+      );
+    });
+  }
+
+  /**
+   * The task is closed, so the next step would only restate the stored output.
+   * Settle the session as a normal completion (cost report and session-end
+   * work), then interrupt the run.
+   */
+  private endAfterTaskClose(): void {
+    if (this.aborted || this.completed) return;
+    void this.finish(async () => {
+      const cost = await this.buildCostData(false);
+      this.emit({ type: "result", cost, isError: false });
+      return { exitCode: 0, sessionId: this._sessionId, cost, isError: false };
+    });
+    void this.host.sessions.interrupt({ sessionID: this._sessionId }).catch(() => {});
   }
 
   /** Settle the session as failed; also used when the event stream dies. */
