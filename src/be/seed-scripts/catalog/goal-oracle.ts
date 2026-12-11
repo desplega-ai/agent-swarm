@@ -136,7 +136,11 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
   }
   async function readFile(path: string): Promise<{ text: string; sha256: string; json: any }> {
     if (!AFS) throw new Error(`ORACLE_UNREADABLE: agent-fs not configured (lane.agentFs*), cannot read ${path}`);
-    const p = path.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+    const segs = path.split("/").filter(Boolean);
+    // oracleRef.path is app-writable: keep it inside the lane drive (same rule as normalizeStoredKey in src/fs/provider.ts).
+    const bad = (s: string) => { let d = s; try { d = decodeURIComponent(s); } catch { /* literal */ } return d === "." || d === ".." || d.includes("/") || d.includes("\\") || d.includes("\0"); };
+    if (!segs.length || segs.some(bad)) throw new Error(`ORACLE_UNREADABLE: oracle path must be a file path inside the lane drive, got ${JSON.stringify(path).slice(0, 120)}`);
+    const p = segs.map(encodeURIComponent).join("/");
     const r = await ctx.stdlib.fetch(AFS + p + "/raw", { headers: { Authorization: "Bearer [REDACTED:AGENT_FS_API_KEY]", Accept: "application/octet-stream" } });
     if (!r.ok) throw new Error(`ORACLE_UNREADABLE: agent-fs ${r.status} on ${path}`);
     const text = await r.text();

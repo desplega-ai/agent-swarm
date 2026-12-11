@@ -489,3 +489,53 @@ describe("goal-tick routes a gate merge only on a person's approval", () => {
     expect(g.reason).toContain("routed merge task");
   });
 });
+
+describe("goal-oracle keeps file oracles inside the lane drive", () => {
+  const lane = {
+    appId: APP,
+    agentFsLiveUrl: "https://fs.example",
+    agentFsOrgId: "org",
+    agentFsDriveId: "drive",
+  };
+  function oracleCtx() {
+    const urls: string[] = [];
+    const ctx = {
+      swarm: {},
+      stdlib: {
+        async fetch(url: string) {
+          urls.push(url);
+          return { ok: true, status: 200, text: async () => "{}" };
+        },
+      },
+    } as never;
+    return { ctx, urls };
+  }
+
+  for (const path of ["../other/files/secret", "a/./b", "%2e%2e/x", "..%2fx", "a\\..\\b"]) {
+    test(`refuses ${path} before any fetch`, async () => {
+      const { ctx, urls } = oracleCtx();
+      await expect(goalOracle({ action: "validate", path, lane } as never, ctx)).rejects.toThrow(
+        "ORACLE_UNREADABLE",
+      );
+      const out = await goalOracle(
+        {
+          action: "evaluate",
+          lane,
+          goal: { id: GOAL, oracleRef: { path, sha256: "x" } },
+          check: {},
+        } as never,
+        ctx,
+      );
+      expect(out).toMatchObject({ verdict: "error" });
+      expect(urls).toEqual([]);
+    });
+  }
+
+  test("a plain drive path is fetched under the drive prefix", async () => {
+    const { ctx, urls } = oracleCtx();
+    await goalOracle({ action: "validate", path: "/goals/my oracle.json", lane } as never, ctx);
+    expect(urls).toEqual([
+      "https://fs.example/orgs/org/drives/drive/files/goals/my%20oracle.json/raw",
+    ]);
+  });
+});
