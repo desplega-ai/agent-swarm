@@ -299,6 +299,37 @@ describe("TaskVerifiedChecks", () => {
     ).not.toBeNull();
     expect(document.querySelector('[role="tooltip"]')).toBeNull();
 
+    // Single claim with 35 linkless sources and one URL: touch tap opens the scrollable popover.
+    const mixedSources: TaskCitation[] = [
+      ...Array.from({ length: 35 }, (_, i) => ({
+        ...base,
+        index: i + 1,
+        kind: "memory" as const,
+        ref: `m${i + 1}`,
+        label: `Note ${i + 1}`,
+        resolvedUrl: null,
+        verifies: "release page loads 200",
+      })),
+      { ...base, index: 36, label: "Final proof", verifies: "release page loads 200" },
+    ];
+    const mixedHost = await mount(mixedSources);
+    const mixedTrigger = mixedHost.querySelector<HTMLButtonElement>(
+      'button[aria-label="Verified: release page loads 200"]',
+    );
+    expect(mixedTrigger).not.toBeNull();
+    expect(mixedHost.querySelector('a[aria-label="Verified: release page loads 200"]')).toBeNull();
+    expect(await touchTap(mixedTrigger!)).toBe(false);
+    const mixedDialog = document.querySelector<HTMLElement>(
+      '[role="dialog"][aria-label="Verified: release page loads 200"]',
+    );
+    expect(mixedDialog).not.toBeNull();
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    expect(mixedDialog?.className).toContain("overflow-y-auto");
+    expect(mixedDialog?.textContent).toContain("Note 1");
+    expect(mixedDialog?.textContent).toContain("Note 35");
+    const mixedLink = mixedDialog?.querySelector<HTMLAnchorElement>("a");
+    expect(mixedLink?.getAttribute("href")).toBe("https://example.com/release");
+
     // Single claim with one linked proof: touch tap prevents link navigation and opens tooltip.
     const singleHost = await mount([{ ...base, verifies: "release page loads 200" }]);
     const singleTrigger = singleHost.querySelector<HTMLAnchorElement>(
@@ -332,6 +363,16 @@ describe("TaskVerifiedChecks", () => {
       { ...base, kind: "memory", ref: "m1", resolvedUrl: null, verifies: "ran locally" },
     ]);
     expect(html).toMatch(/<button[^>]*aria-label="Verified: ran locally"/);
+  });
+
+  test("one claim with multiple linkless sources opens a popover button", () => {
+    const html = renderChecks("Ran it.", [
+      { ...base, kind: "memory", ref: "m1", resolvedUrl: null, verifies: "ran locally" },
+      { ...base, index: 2, kind: "memory", ref: "m2", resolvedUrl: null, verifies: "ran locally" },
+    ]);
+    expect(html).toMatch(
+      /<button [^>]*aria-label="Verified: ran locally"[^>]*aria-haspopup="dialog"/,
+    );
   });
 
   test("no verification, or only a dropped one, draws nothing", () => {

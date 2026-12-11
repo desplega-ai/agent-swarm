@@ -187,16 +187,16 @@ function VerifiedCheck({
   if (!first) return null;
   const multi = checks.length > 1;
   const label = multi ? `Verified: ${checks.length} claims` : `Verified: ${first.claim}`;
-  const linked = first.sources.filter((source) => source.href);
   const className = inline ? INLINE_CHECK_CLASS : CHECK_CLASS;
   const icon = <CircleCheck className={inline ? "size-3" : "size-3.5"} aria-hidden />;
   const details = <ChecksDetails checks={checks} />;
   // The tooltip is portaled and closes on blur, so Tab never reaches its source links.
   // One claim with one linked source: the check is itself that link, Enter follows it, and a
   // touch tap toggles the tooltip (useTapToggle) instead of navigating away immediately.
-  // Multiple claims or several linked sources: the check is a button whose Enter, click, or
-  // touch tap opens the scrollable list in a popover that takes focus and fits the viewport.
-  if (multi || linked.length > 1) {
+  // Multiple claims or multiple sources (mixed linkless + URL included): the check is a button
+  // whose Enter, click, or touch tap opens the scrollable list in a popover that takes focus and
+  // fits the viewport.
+  if (multi || first.sources.length > 1) {
     return (
       <Popover
         open={listOpen}
@@ -242,7 +242,7 @@ function VerifiedCheck({
       </Popover>
     );
   }
-  const href = linked[0]?.href ?? null;
+  const href = first.sources[0]?.href ?? null;
   return (
     <Tooltip open={open} onOpenChange={setOpen}>
       <TooltipTrigger asChild {...tap}>
