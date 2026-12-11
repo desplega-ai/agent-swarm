@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- Database retention: `SESSION_TOKENS_RETENTION_DAYS` deletes session tokens revoked or expired more than that many days ago, in bounded batches on the hourly retention sweep. New installs start at 7 days; existing installs are off until set.
+
 ## [2.19.0] - 2026-12-11
 
 ### Added

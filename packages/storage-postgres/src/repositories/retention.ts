@@ -77,6 +77,16 @@ function ranked(sweep: KeepLatestSweep): SqlQuery {
   return sql`SELECT "_rowid" AS rid, ROW_NUMBER() OVER (PARTITION BY ${columnList(sweep.partitionBy)} ORDER BY ${sqlIdent(sweep.rankBy)} DESC) AS rn FROM ${sqlIdent(sweep.table)}`;
 }
 
+/**
+ * A session token revoked, or expired, before the cutoff. An expired,
+ * unrevoked runtime token stays while its runtime row exists: runtime
+ * rotation (listRotatingRuntimeIds) reads it.
+ */
+function deadSessionToken(cutoff: string): SqlQuery {
+  return sql`("revokedAt" < ${cutoff} OR ("expiresAt" < ${cutoff} AND ("runtimeId" IS NULL
+    OR NOT EXISTS (SELECT 1 FROM runtime_instances r WHERE r.id = session_tokens."runtimeId"))))`;
+}
+
 export class PostgresRetentionRepository extends BaseRetentionRepository {
   async countBacklog(sweep: RetentionSweep): Promise<number> {
     let query: SqlQuery;
@@ -84,6 +94,8 @@ export class PostgresRetentionRepository extends BaseRetentionRepository {
       query = sql`SELECT COUNT(*) AS n FROM workflow_runs r WHERE ${workflowRunEligible(sweep.cutoff, sweep.maxDepth)}`;
     } else if (sweep.policy === "keepLatest") {
       query = sql`SELECT COUNT(*) AS n FROM (${ranked(sweep)}) ranked WHERE rn > ${sweep.keep}`;
+    } else if (sweep.policy === "sessionTokens") {
+      query = sql`SELECT COUNT(*) AS n FROM session_tokens WHERE ${deadSessionToken(sweep.cutoff)}`;
     } else {
       query = sql`SELECT COUNT(*) AS n FROM ${sqlIdent(sweep.table)} WHERE ${ageWhere(sweep)}`;
     }
@@ -97,6 +109,11 @@ export class PostgresRetentionRepository extends BaseRetentionRepository {
   ): Promise<{ changes: number; executionMs: number }> {
     if (sweep.policy === "workflowRuns") {
       throw new Error("workflow runs retire through deleteWorkflowRuns, in one transaction");
+    }
+    if (sweep.policy === "sessionTokens") {
+      return await this.db.runTimed(sql`DELETE FROM session_tokens WHERE "_rowid" IN (
+         SELECT "_rowid" FROM session_tokens WHERE ${deadSessionToken(sweep.cutoff)} LIMIT ${limit}
+       )`);
     }
     const table = sqlIdent(sweep.table);
     if (sweep.policy === "keepLatest") {
