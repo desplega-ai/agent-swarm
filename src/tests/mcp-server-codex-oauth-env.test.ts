@@ -65,6 +65,15 @@ beforeAll(async () => {
     value: fakeCodexBlob(1),
     isSecret: true,
   });
+  await upsertSwarmConfig({
+    scope: "global",
+    key: "grok_oauth_0",
+    value: JSON.stringify({
+      access_token: "fake-grok-access",
+      refresh_token: `${FAKE_REFRESH}-grok`,
+    }),
+    isSecret: true,
+  });
   // Positive control: an ordinary secret on the same server still resolves.
   await upsertSwarmConfig({
     scope: "global",
@@ -121,12 +130,13 @@ async function resolvedEnvFor(envConfigKeys: unknown): Promise<Record<string, st
   return match!.resolvedEnv ?? {};
 }
 
-describe("resolveSecrets never resolves codex_oauth rows into stdio env", () => {
+describe("resolveSecrets never resolves OAuth pool rows into stdio env", () => {
   test("array form drops codex_oauth keys and keeps ordinary keys", async () => {
     const env = await resolvedEnvFor([
       "codex_oauth",
       "codex_oauth_0",
       "codex_oauth_1",
+      "grok_oauth_0",
       "PLAIN_TOKEN",
       "codex_oauth_note",
     ]);
@@ -139,6 +149,7 @@ describe("resolveSecrets never resolves codex_oauth rows into stdio env", () => 
       LEGACY_BLOB: "codex_oauth",
       // Destination named like an innocent var, source is a pool slot.
       OPENAI_API_KEY: "codex_oauth_1",
+      GROK_BLOB: "grok_oauth_0",
       PLAIN: "PLAIN_TOKEN",
     });
     expect(env).toEqual({ PLAIN: "plain-value" });

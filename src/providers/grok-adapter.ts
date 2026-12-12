@@ -10,6 +10,14 @@ import {
 import { registerVolatileSecret } from "../utils/secret-scrubber";
 import { ACPAdapter } from "./acp-adapter";
 import { grokTargetProfile, isGrokOpenRouterModel } from "./acp-targets";
+import {
+  deriveGrokKeySuffix,
+  readGrokAuthJson,
+  registerGrokCredentialSecrets,
+  writeGrokAuthJson,
+} from "./grok-oauth/auth-json";
+import { hasGrokOAuthPoolSlots } from "./grok-oauth/env-keys";
+import { loadGrokOAuth, persistGrokOAuthAfterSession } from "./grok-oauth/storage";
 import type {
   CredStatus,
   ProviderAdapter,
@@ -24,19 +32,30 @@ import type {
  * injection, permissions, event translation and cost all come from
  * {@link ACPAdapter}. This adapter adds the per-session `GROK_HOME`.
  *
- * Auth is `XAI_API_KEY` for xAI models, or `OPENROUTER_API_KEY` for an
- * `openrouter/<id>` model, which runs as an OpenAI-compatible BYOK model. A
- * SuperGrok OAuth pool needs the CLI's `auth.json` refresh behaviour measured
- * first (issue #1952 follow-up).
+ * Auth is `XAI_API_KEY` for xAI models, `OPENROUTER_API_KEY` for an
+ * `openrouter/<id>` model (an OpenAI-compatible BYOK model), or a SuperGrok
+ * OAuth slot (`grok_oauth_<n>`) whose `auth.json` the adapter materialises
+ * into the per-session `GROK_HOME`.
  */
 export function checkGrokCredentials(env: Record<string, string | undefined>): CredStatus {
-  return env.XAI_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim()
-    ? { ready: true, missing: [], satisfiedBy: "env" }
-    : {
-        ready: false,
-        missing: ["XAI_API_KEY", "OPENROUTER_API_KEY"],
-        hint: "Set XAI_API_KEY (console.x.ai) or OPENROUTER_API_KEY (openrouter/<id> models) for grok.",
-      };
+  if (env.XAI_API_KEY?.trim() || env.OPENROUTER_API_KEY?.trim()) {
+    return { ready: true, missing: [], satisfiedBy: "env" };
+  }
+  // Pool credentials stay out of env; the config loader records only their
+  // count. The runner materialises auth.json per task from the pool.
+  if (hasGrokOAuthPoolSlots(env)) {
+    return {
+      ready: true,
+      missing: [],
+      satisfiedBy: "side-effect-pending",
+      hint: "Grok OAuth credential pool configured; runner will materialise auth.json per-task.",
+    };
+  }
+  return {
+    ready: false,
+    missing: ["XAI_API_KEY", "OPENROUTER_API_KEY", "GROK_OAUTH"],
+    hint: "Set XAI_API_KEY (console.x.ai), OPENROUTER_API_KEY (openrouter/<id> models), or run `agent-swarm grok-login` for SuperGrok OAuth.",
+  };
 }
 
 /**
@@ -155,16 +174,39 @@ export class GrokAdapter implements ProviderAdapter {
     const config = { ...sessionConfig, model: normalizeGrokModel(sessionConfig.model) };
     const env = { ...process.env, ...config.env };
     const customModel = grokOpenRouterModel(config.model, env);
+
+    // A SuperGrok OAuth pool slot is used when no XAI_API_KEY is set for an
+    // xAI model. The slot's auth.json is materialised into this session's
+    // GROK_HOME; XAI_API_KEY is unset so no side model bills an API key.
+    let oauthAuth = null as Awaited<ReturnType<typeof loadGrokOAuth>>;
+    let oauthSlot: number | undefined;
+    if (!customModel && !env.XAI_API_KEY?.trim() && config.grokSlot !== undefined) {
+      oauthSlot = config.grokSlot;
+      oauthAuth = await loadGrokOAuth(config.apiUrl, config.apiKey, oauthSlot);
+      if (!oauthAuth) {
+        throw new Error(
+          `[auth-error] Grok OAuth slot ${oauthSlot} is no longer available in the config store`,
+        );
+      }
+      const suffix = deriveGrokKeySuffix(oauthAuth, oauthSlot);
+      if (config.grokKeySuffix && config.grokKeySuffix !== suffix) {
+        throw new Error(
+          `[auth-error] Grok OAuth slot ${oauthSlot} account changed before session start (expected ${config.grokKeySuffix}, found ${suffix})`,
+        );
+      }
+      registerGrokCredentialSecrets(oauthAuth);
+    }
+
     const keyName = customModel ? "OPENROUTER_API_KEY" : "XAI_API_KEY";
     const apiKey = env[keyName]?.trim();
-    if (!apiKey) {
+    if (!oauthAuth && !apiKey) {
       throw new Error(
         customModel
           ? `grok requires OPENROUTER_API_KEY for ${customModel.id}`
-          : "grok requires XAI_API_KEY",
+          : "grok requires XAI_API_KEY or a grok_oauth pool slot",
       );
     }
-    registerVolatileSecret(apiKey, keyName);
+    if (apiKey) registerVolatileSecret(apiKey, keyName);
 
     // A fresh GROK_HOME per session: no shared auth.json, sessions or leader
     // socket between tasks, and the config below applies to this run only.
@@ -178,12 +220,35 @@ export class GrokAdapter implements ProviderAdapter {
       await Bun.write(join(grokHome, "requirements.toml"), GROK_REQUIREMENTS_TOML, {
         mode: 0o600,
       });
-      const session = await this.acp.createSession({
-        ...config,
-        env: { ...config.env, [keyName]: apiKey, GROK_HOME: grokHome },
-      });
+      if (oauthAuth) await writeGrokAuthJson(grokHome, oauthAuth);
+
+      const sessionEnv: Record<string, string> = { ...config.env, GROK_HOME: grokHome };
+      if (oauthAuth) {
+        // OAuth wins for this session: the CLI must read auth.json, not a key.
+        delete sessionEnv.XAI_API_KEY;
+      } else {
+        sessionEnv[keyName] = apiKey!;
+      }
+      const session = await this.acp.createSession({ ...config, env: sessionEnv });
+      const initialAuth = oauthAuth;
       void session
         .waitForCompletion()
+        .then(async () => {
+          if (oauthSlot === undefined || !initialAuth) return;
+          const currentAuth = await readGrokAuthJson(grokHome);
+          await persistGrokOAuthAfterSession(
+            config.apiUrl,
+            config.apiKey,
+            oauthSlot,
+            initialAuth,
+            currentAuth,
+          );
+        })
+        .catch((err) => {
+          console.error(
+            `[grok-oauth] Refresh write-back failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+          );
+        })
         .finally(() => rm(grokHome, { recursive: true, force: true }));
       return session;
     } catch (error) {

@@ -212,6 +212,15 @@ export interface ProviderSessionConfig {
    */
   antigravityKeySuffix?: string;
   /**
+   * Grok OAuth pool slot selected for this task. When set (and no
+   * `XAI_API_KEY` is present), the Grok adapter materialises that slot's
+   * `auth.json` into the per-session `GROK_HOME` and writes a refreshed
+   * payload back to the same slot under its refresh lock.
+   */
+  grokSlot?: number;
+  /** Expected key suffix of the Grok account selected for `grokSlot`. */
+  grokKeySuffix?: string;
+  /**
    * Resolved reasoning/effort level for this session (task field, when one
    * exists, → agent-scoped `REASONING_EFFORT_OVERRIDE` → undefined). Resolved
    * independently of `model`/`modelTier` in the runner — see

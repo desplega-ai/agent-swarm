@@ -109,6 +109,7 @@ import { handleCodexOAuthAccounts } from "./codex-oauth-accounts";
 import { handleCodexOAuthDevice } from "./codex-oauth-device";
 import { handleCodexOAuthKeepWarm } from "./codex-oauth-keep-warm";
 import { handleCodexOAuthSlots } from "./codex-oauth-slots";
+import { handleGrokOAuthSlots } from "./grok-oauth-slots";
 import { handleComb } from "./comb";
 import { handleConfig } from "./config";
 import { handleContext } from "./context";
@@ -426,6 +427,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleCodexOAuthDevice(req, res, pathSegments, queryParams),
         () => handleCodexOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleCodexOAuthSlots(req, res, pathSegments, queryParams),
+        () => handleGrokOAuthSlots(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAuth(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleActiveSessions(req, res, pathSegments, queryParams, myAgentId),

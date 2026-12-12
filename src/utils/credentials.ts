@@ -154,6 +154,7 @@ export function deriveProviderFromKeyType(keyType: string): string {
     case "CURSOR_API_KEY":
       return "cursor";
     case "XAI_API_KEY":
+    case "GROK_OAUTH":
       return "grok";
     case "ANTIGRAVITY_OAUTH":
     case "GEMINI_API_KEY":

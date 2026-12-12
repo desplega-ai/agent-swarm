@@ -97,8 +97,21 @@ elif [ "$HARNESS_PROVIDER" = "amp" ]; then
         echo "Warning: amp provider has no credentials yet (AMP_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
     fi
 elif [ "$HARNESS_PROVIDER" = "grok" ]; then
-    if [ -z "$XAI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
-        echo "Warning: grok provider has no credentials yet (XAI_API_KEY or OPENROUTER_API_KEY). Worker will park in credential-wait until creds appear in swarm_config."
+    # SuperGrok OAuth slots (grok_oauth_*) stay in the config store and are
+    # materialised into an isolated per-session GROK_HOME by GrokAdapter, so a
+    # boot-time file is not needed: only report whether the pool is there.
+    HAS_GROK_CONFIG_SLOT=""
+    if [ -n "$API_KEY" ] && [ -n "$MCP_URL" ]; then
+        HAS_GROK_CONFIG_SLOT=$(curl -sf -H "Authorization: Bearer ${API_KEY}" \
+            "${MCP_URL}/api/config/resolved?includeSecrets=true" \
+            2>/dev/null | jq -r '
+              [.configs[] | select((.key == "grok_oauth" or (.key | test("^grok_oauth_[0-9]+$"))) and ((.value // "") | length > 0))] | if length > 0 then "yes" else empty end
+            ' 2>/dev/null || true)
+    fi
+    if [ -n "$HAS_GROK_CONFIG_SLOT" ] && [ -z "$XAI_API_KEY" ]; then
+        echo "[entrypoint] Restored grok OAuth credential pool from swarm_config"
+    elif [ -z "$XAI_API_KEY" ] && [ -z "$OPENROUTER_API_KEY" ]; then
+        echo "Warning: grok provider has no credentials yet (XAI_API_KEY, OPENROUTER_API_KEY, or grok_oauth in swarm_config). Worker will park in credential-wait until creds appear."
     fi
 elif [ "$HARNESS_PROVIDER" = "fx" ]; then
     # fx reaches models through OpenRouter (openrouter/<vendor>/<id>), OpenAI
@@ -416,7 +429,7 @@ echo "=========================="
 #   - rows with exportToEnv=false: they stay server-side (connections, script
 #     credential bindings). An API without the field exports everything.
 swarm_config_env_lines() {
-    jq -r '.configs[] | select((.key | test("^(codex|antigravity)_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) | select(.exportToEnv != false) | "\(.key)=" + (.value | @sh)' "$1"
+    jq -r '.configs[] | select((.key | test("^(codex|antigravity|grok)_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$")) | select(.exportToEnv != false) | "\(.key)=" + (.value | @sh)' "$1"
 }
 
 # Names of exportToEnv=false rows, so a copy in the container env is dropped too.
@@ -450,7 +463,7 @@ if [ -n "$AGENT_ID" ]; then
         CONFIG_COUNT=$(jq '.configs | length' /tmp/swarm_config.json 2>/dev/null || echo "0")
         if [ "$CONFIG_COUNT" -gt 0 ]; then
             echo "Found $CONFIG_COUNT config entries, exporting as env vars..."
-            SKIPPED_NONIDENT=$(jq -r '.configs[] | select((.key | test("^(codex|antigravity)_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$") | not) | .key' /tmp/swarm_config.json 2>/dev/null || true)
+            SKIPPED_NONIDENT=$(jq -r '.configs[] | select((.key | test("^(codex|antigravity|grok)_oauth(_[0-9]+)?$") | not) and .key != "HARNESS_PROVIDER" and .key != "CLAUDE_TRANSPORT") | select(.key | test("^[A-Za-z_][A-Za-z0-9_]*$") | not) | .key' /tmp/swarm_config.json 2>/dev/null || true)
             if [ -n "$SKIPPED_NONIDENT" ]; then
                 echo "[entrypoint] debug: skipping non-identifier config keys (not valid POSIX shell variable names, still available via headerConfigKeys): $(echo "$SKIPPED_NONIDENT" | tr '\n' ' ')"
             fi

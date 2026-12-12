@@ -347,6 +347,21 @@ const COMMAND_HELP: Record<
       `  ${binName} codex-login --api-url https://swarm.example.com --api-key <api-key>`,
     ].join("\n"),
   },
+  "grok-login": {
+    usage: `${binName} grok-login [options]`,
+    description:
+      "Authenticate a SuperGrok subscription with the Grok CLI device-code flow.\nRuns `grok login --device-auth` in a temporary GROK_HOME, then stores the resulting auth.json as a global grok_oauth_<slot> for deployed workers.",
+    options: [
+      "  --api-url <url>    Swarm API URL (default: MCP_BASE_URL or http://localhost:3013)",
+      "  --api-key <key>    Swarm API key (default: AGENT_SWARM_API_KEY or API_KEY, falling back to 123123)",
+      "  --slot <n>         Target pool slot (0-100; default: next free slot)",
+      "  -h, --help         Show this help",
+    ].join("\n"),
+    examples: [
+      `  ${binName} grok-login`,
+      `  ${binName} grok-login --api-url https://swarm.example.com --slot 2`,
+    ].join("\n"),
+  },
   "antigravity-login": {
     usage: `${binName} antigravity-login [options]`,
     description:
@@ -504,6 +519,7 @@ function printHelp(command?: string) {
     ["db-copy", "Copy a SQLite database into an empty Postgres database"],
     ["docs", "Open documentation (--open to launch in browser)"],
     ["codex-login", "Authenticate Codex via ChatGPT OAuth"],
+    ["grok-login", "Authenticate SuperGrok via the Grok CLI device flow"],
     ["antigravity-login", "Authenticate Google Antigravity via OAuth"],
     ["claude-managed-setup", "Bootstrap Anthropic Managed Agents (agent + env + skills)"],
     ["worker-token", "Mint, rotate, or revoke an agent-bound worker token"],
@@ -863,6 +879,9 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
   const { runCodexLogin } = await import("./commands/codex-login");
   const codexLoginArgs = process.argv.slice(process.argv.indexOf("codex-login") + 1);
   await runCodexLogin(codexLoginArgs);
+} else if (args.command === "grok-login") {
+  const { runGrokLogin } = await import("./commands/grok-login");
+  await runGrokLogin(process.argv.slice(process.argv.indexOf("grok-login") + 1));
 } else if (args.command === "antigravity-login") {
   const { runAntigravityLogin } = await import("./commands/antigravity-login");
   const agyLoginArgs = process.argv.slice(process.argv.indexOf("antigravity-login") + 1);

@@ -3,6 +3,7 @@ import {
   insertSessionCost,
   rowToSessionCost,
 } from "./db/session-costs";
+import { isGrokOAuthConfigKey } from "../providers/grok-oauth/env-keys";
 
 export {
   type CreateSessionCostInput,
@@ -5293,7 +5294,8 @@ export async function getInjectableGlobalConfigs(): Promise<SwarmConfig[]> {
         !isInternalConfigKey(row.key) &&
         !isApiProcessControlEnvKey(row.key) &&
         !invalidConfigKeyError(row.key) &&
-        !/^(?:codex|antigravity)_oauth(?:_\d+)?$/.test(row.key),
+        !/^(?:codex|antigravity)_oauth(?:_\d+)?$/.test(row.key) &&
+        !isGrokOAuthConfigKey(row.key),
     )
     .map(rowToSwarmConfig);
 }
