@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { NetworkError } from "@chat-adapter/shared";
-import { createRocketChatAdapter } from "../integrations/chat-sdk/rocketchat/index";
+import { NetworkError, ValidationError } from "@chat-adapter/shared";
+import {
+  createRocketChatAdapter,
+  type RocketChatRawMessage,
+} from "../integrations/chat-sdk/rocketchat/index";
 
 const WEBHOOK_TOKEN = "rc-outgoing-webhook-token";
 
@@ -22,6 +25,69 @@ function webhook(token: string | undefined): Request {
 }
 
 describe("in-repo Rocket.Chat adapter", () => {
+  for (const tmid of [undefined, "existing-root"]) {
+    test(`normalizes ${tmid ? "nested" : "top-level"} messages without changing raw data or room identity`, () => {
+      const adapter = adapterFor("http://localhost");
+      const raw = {
+        roomId: "room",
+        message: {
+          _id: "ask",
+          rid: "room",
+          msg: "@swarm help",
+          ts: "1700000000000",
+          u: { _id: "human", username: "tester" },
+          ...(tmid ? { tmid } : {}),
+        },
+      };
+      const message = adapter.parseMessage(raw);
+      expect(message.threadId).toBe(`rocketchat:room:${tmid ?? "ask"}`);
+      expect(adapter.channelIdFromThreadId(message.threadId)).toBe("rocketchat:room");
+      expect(message.id).toBe("ask");
+      expect(message.raw).toBe(raw);
+      expect(message.raw.message.tmid).toBe(tmid);
+    });
+  }
+
+  test("root normalization keeps rooms distinct, including parsed history messages", () => {
+    const adapter = adapterFor("http://localhost");
+    for (const roomId of ["room-a", "room-b"]) {
+      const message = adapter.parseMessage({
+        roomId,
+        message: {
+          _id: "same-root",
+          rid: roomId,
+          msg: "request",
+          ts: "1700000000000",
+          u: { _id: "human", username: "tester" },
+        },
+      });
+      expect(message.threadId).toBe(`rocketchat:${roomId}:same-root`);
+      expect(adapter.channelIdFromThreadId(message.threadId)).toBe(`rocketchat:${roomId}`);
+    }
+  });
+
+  test("an absent or malformed inbound anchor is rejected instead of becoming a room target", () => {
+    const adapter = adapterFor("http://localhost");
+    for (const anchor of [undefined, "", "bad:anchor", 42]) {
+      for (const nested of [false, true]) {
+        const raw = {
+          roomId: "room",
+          message: {
+            _id: nested ? "valid-message" : anchor,
+            rid: "room",
+            msg: "@swarm help",
+            ts: "1700000000000",
+            u: { _id: "human", username: "tester" },
+            ...(nested ? { tmid: anchor } : {}),
+          },
+        } as unknown as RocketChatRawMessage;
+        // No tmid means a root message; a valid _id remains its anchor.
+        if (nested && anchor === undefined) continue;
+        expect(() => adapter.parseMessage(raw)).toThrow(ValidationError);
+      }
+    }
+  });
+
   test("an unanswered reaction is aborted without retrying the write", async () => {
     const original = globalThis.fetch;
     let attempts = 0;
