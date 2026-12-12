@@ -10,6 +10,7 @@
  */
 
 import { scrubSecrets } from "../../utils/secret-scrubber.js";
+import { swarmApiFetch } from "../../utils/swarm-api-fetch.js";
 import { deriveCodexKeySuffix } from "./auth-json.js";
 import { redactTokens, refreshAccessToken } from "./flow.js";
 import type { CodexOAuthCredentials } from "./types.js";
@@ -143,14 +144,18 @@ async function acquireCodexRefreshLock(
   slot: number,
 ): Promise<string | null> {
   const key = codexOAuthKeyForSlot(slot);
-  const res = await fetch(`${apiUrl}/api/oauth/refresh-locks/${encodeURIComponent(key)}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
+  const res = await swarmApiFetch(
+    apiUrl,
+    `${apiUrl}/api/oauth/refresh-locks/${encodeURIComponent(key)}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({ ttlMs: REFRESH_LOCK_TTL_MS }),
     },
-    body: JSON.stringify({ ttlMs: REFRESH_LOCK_TTL_MS }),
-  });
+  );
 
   if (res.status === 409) return null;
   if (!res.ok) {
@@ -173,7 +178,7 @@ async function releaseCodexRefreshLock(
 ): Promise<void> {
   const key = codexOAuthKeyForSlot(slot);
   try {
-    await fetch(`${apiUrl}/api/oauth/refresh-locks/${encodeURIComponent(key)}`, {
+    await swarmApiFetch(apiUrl, `${apiUrl}/api/oauth/refresh-locks/${encodeURIComponent(key)}`, {
       method: "DELETE",
       headers: {
         "Content-Type": "application/json",
@@ -218,7 +223,7 @@ export async function loadAllCodexOAuthSlots(
 ): Promise<Array<{ slot: number; creds: CodexOAuthCredentials }>> {
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/config/resolved?includeSecrets=true`, {
+    res = await swarmApiFetch(apiUrl, `${apiUrl}/api/config/resolved?includeSecrets=true`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
   } catch (err) {
@@ -277,7 +282,7 @@ export async function storeCodexOAuth(
   const redact = (text: string) => redactTokens(text, [creds.access, creds.refresh]);
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/config`, {
+    res = await swarmApiFetch(apiUrl, `${apiUrl}/api/config`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
@@ -320,7 +325,7 @@ export async function storeRefreshedCodexOAuth(
   const redact = (text: string) => redactTokens(text, [creds.access, creds.refresh]);
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/codex-oauth/slots/${slot}/credentials`, {
+    res = await swarmApiFetch(apiUrl, `${apiUrl}/api/codex-oauth/slots/${slot}/credentials`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
@@ -350,7 +355,7 @@ export async function quarantineCodexOAuthSlot(
   slot: number,
   lockOwner: string,
 ): Promise<void> {
-  const res = await fetch(`${apiUrl}/api/codex-oauth/slots/${slot}/credentials`, {
+  const res = await swarmApiFetch(apiUrl, `${apiUrl}/api/codex-oauth/slots/${slot}/credentials`, {
     method: "DELETE",
     headers: {
       "Content-Type": "application/json",
@@ -375,7 +380,7 @@ export async function loadCodexOAuth(
 
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/config/resolved?includeSecrets=true`, {
+    res = await swarmApiFetch(apiUrl, `${apiUrl}/api/config/resolved?includeSecrets=true`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
   } catch {
@@ -410,7 +415,7 @@ export async function loadCodexOAuth(
 export async function deleteCodexOAuth(apiUrl: string, apiKey: string, slot = 0): Promise<void> {
   const key = codexOAuthKeyForSlot(slot);
 
-  const res = await fetch(`${apiUrl}/api/config/resolved?includeSecrets=true`, {
+  const res = await swarmApiFetch(apiUrl, `${apiUrl}/api/config/resolved?includeSecrets=true`, {
     headers: { Authorization: `Bearer ${apiKey}` },
   });
 
@@ -420,7 +425,7 @@ export async function deleteCodexOAuth(apiUrl: string, apiKey: string, slot = 0)
   const entry = data.configs?.find((c) => c.key === key);
   if (!entry) return;
 
-  await fetch(`${apiUrl}/api/config/${entry.id}`, {
+  await swarmApiFetch(apiUrl, `${apiUrl}/api/config/${entry.id}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${apiKey}` },
   });

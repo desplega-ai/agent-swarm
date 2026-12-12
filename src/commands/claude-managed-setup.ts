@@ -37,6 +37,7 @@ import { buildSkillContent, type SkillTemplateConfig } from "../be/seed-skills/r
 import { DEFAULT_MODEL_TIER_MAP } from "../types";
 import { getApiKey } from "../utils/api-key";
 import { selectCredential } from "../utils/credentials";
+import { swarmApiFetch } from "../utils/swarm-api-fetch";
 import { promptHiddenInput } from "./codex-login.js";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -169,11 +170,13 @@ async function fetchConfigByKey(
   // The list endpoint doesn't filter by key server-side, but the resolved
   // endpoint returns merged global+agent+repo entries, which is what the
   // worker entrypoint also uses. We filter client-side.
-  const res = await fetch(
+  const res = await swarmApiFetch(
+    apiUrl,
     `${apiUrl}/api/config/resolved?includeSecrets=true&key=${encodeURIComponent(key)}`,
     { headers: { Authorization: `Bearer ${apiKey}` } },
   );
-  if (!res.ok) return null;
+  // A failed read must abort: "not found" here creates a second environment and agent.
+  if (!res.ok) throw new Error(`Failed to read config ${key}: HTTP ${res.status}`);
 
   const data = (await res.json()) as { configs?: SwarmConfigEntry[] };
   const entry = data.configs?.find((c) => c.key === key);
@@ -185,7 +188,7 @@ async function upsertConfig(
   apiKey: string,
   entry: { key: string; value: string; isSecret?: boolean; description?: string },
 ): Promise<void> {
-  const res = await fetch(`${apiUrl}/api/config`, {
+  const res = await swarmApiFetch(apiUrl, `${apiUrl}/api/config`, {
     method: "PUT",
     headers: apiHeaders(apiKey),
     body: JSON.stringify({

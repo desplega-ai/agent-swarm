@@ -8,6 +8,7 @@
  * everything else goes to stderr.
  */
 import { getApiKey } from "../utils/api-key";
+import { swarmApiFetch } from "../utils/swarm-api-fetch";
 
 type Action = "create" | "rotate" | "revoke";
 
@@ -82,7 +83,7 @@ async function readError(res: Response): Promise<string> {
 /** Runs the command. Returns the process exit code. */
 export async function runWorkerToken(args: string[], deps: Deps = {}): Promise<number> {
   const env = deps.env ?? process.env;
-  const doFetch = deps.fetch ?? fetch;
+  const rawFetch = deps.fetch ?? fetch;
   const stdout = deps.stdout ?? ((line: string) => console.log(line));
   const stderr = deps.stderr ?? ((line: string) => console.error(line));
   const parsed = parseWorkerTokenArgs(args);
@@ -96,6 +97,8 @@ export async function runWorkerToken(args: string[], deps: Deps = {}): Promise<n
   }
 
   const apiUrl = (parsed.apiUrl ?? env.MCP_BASE_URL ?? "http://localhost:3013").replace(/\/+$/, "");
+  const doFetch = (url: string, init: RequestInit) =>
+    swarmApiFetch(apiUrl, url, init, env, rawFetch);
   const apiKey = parsed.apiKey ?? (getApiKey(env) || "123123");
   const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
