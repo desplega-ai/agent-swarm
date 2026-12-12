@@ -581,33 +581,25 @@ async function walkGraphOwned(
     return;
   }
 
-  // Also reconstruct active edges from "waiting" steps. A waiting step
-  // means the node was reached (its predecessor completed and routed to it),
-  // so its structural outgoing edges are active paths that convergence
-  // nodes must wait for. Without this, fan-out convergence gates fire
-  // prematurely — e.g. if 1-of-3 parallel tasks completes, the merge node
-  // would see only 1 active predecessor and trigger immediately.
-  for (const step of allSteps) {
-    if (step.status !== "waiting") continue;
-    const successors = getSuccessors(def, step.nodeId);
-    for (const succ of successors) {
-      activeEdges.add(`${step.nodeId}→${succ.id}`);
-    }
-  }
+  const incoming = unconditionalPredecessors(def);
+  const initialLatest = latestStepByNode(allSteps);
+  const awaited = awaitedNodeIds(def, initialLatest, activeEdges);
 
-  const awaited = awaitedNodeIds(allSteps, activeEdges);
+  const initial = new Map(startNodes.map((node) => [node.id, node]));
+  for (const node of findDeferredJoins(def, allSteps)) initial.set(node.id, node);
 
   // Seed with start nodes whose predecessors are all completed (convergence gate).
   // For entry nodes (no predecessors), skip if already completed — these are
   // re-walk/recovery scenarios where memoization should apply.
   // For non-entry nodes, allow re-execution even if completed — these are loop
   // targets from port-based routing that need new iterations.
-  let pendingNodes = startNodes.filter((n) => {
+  let pendingNodes = [...initial.values()].filter((n) => {
     const preds = getAllPredecessors(def, n.id);
     if (preds.length === 0) {
       // True entry node — skip if already completed (memoization on re-walk)
       return !completedNodeIds.has(n.id);
     }
+    if (preds.length > 1 && hasPendingBranch(incoming, n.id, initialLatest, awaited)) return false;
     // Non-entry node — allow through even if completed (loop target).
     // Check predecessors are ready.
     const activePreds = preds.filter(
@@ -648,6 +640,7 @@ async function walkGraphOwned(
 
     // Collect successors and check for errors/pauses
     const nextBatch = new Map<string, WorkflowNode>();
+    let branchHalted = false;
 
     for (let i = 0; i < results.length; i++) {
       const result = results[i]!;
@@ -657,6 +650,7 @@ async function walkGraphOwned(
         // node's successors but continue processing other branches.
         const currentRun = await getWorkflowRun(runId);
         if (currentRun?.status === "failed") return;
+        branchHalted = true;
         continue;
       }
       // A waiting step pauses only its own branch. Its siblings' successors
@@ -683,13 +677,20 @@ async function walkGraphOwned(
     // activeEdges, so re-read the steps: a live predecessor holds the join,
     // and one that completed elsewhere is rehydrated for the join's inputs.
     const readyNext: WorkflowNode[] = [];
-    const batchSteps = nextBatch.size > 0 ? await getWorkflowRunStepsByRunId(runId) : [];
-    const batchAwaited = awaitedNodeIds(batchSteps, activeEdges);
+    const batchSteps =
+      nextBatch.size > 0 || branchHalted ? await getWorkflowRunStepsByRunId(runId) : [];
     const batchLatest = latestStepByNode(batchSteps);
+    const batchAwaited = awaitedNodeIds(def, batchLatest, activeEdges);
+    if (branchHalted) {
+      for (const node of findDeferredJoins(def, batchSteps)) nextBatch.set(node.id, node);
+    }
     for (const [nodeId, node] of nextBatch) {
       if (executedInThisWalk.has(nodeId)) continue; // Already done in this walk
 
       const allPreds = getAllPredecessors(def, nodeId);
+      if (allPreds.length > 1 && hasPendingBranch(incoming, nodeId, batchLatest, batchAwaited)) {
+        continue;
+      }
       for (const predId of allPreds) {
         if (completedNodeIds.has(predId)) continue;
         const latest = batchLatest.get(predId);
@@ -805,12 +806,23 @@ function latestStepByNode(steps: WorkflowRunStep[]): Map<string, WorkflowRunStep
  * `pending` row a user retry leaves behind are ignored because only the
  * latest step counts.
  */
-function awaitedNodeIds(steps: WorkflowRunStep[], activeEdges: Set<string>): Set<string> {
-  const latest = latestStepByNode(steps);
+function awaitedNodeIds(
+  def: WorkflowDefinition,
+  latest: Map<string, WorkflowRunStep>,
+  activeEdges: Set<string>,
+): Set<string> {
   const awaited = new Set<string>();
   for (const [nodeId, step] of latest) {
     if (step.status === "running" || step.status === "waiting" || isRetryPending(step)) {
       awaited.add(nodeId);
+    }
+  }
+  // Until a waiting step chooses a port, any of its targets can feed
+  // the join. Keep them out of activeEdges so a skipped port drops out.
+  for (const { id, next } of def.nodes) {
+    if (!next || latest.get(id)?.status !== "waiting") continue;
+    for (const target of getNextTargets(next)) {
+      if (!latest.has(target)) awaited.add(target);
     }
   }
   for (const edge of activeEdges) {
@@ -818,6 +830,67 @@ function awaitedNodeIds(steps: WorkflowRunStep[], activeEdges: Set<string>): Set
     if (!latest.has(target)) awaited.add(target);
   }
   return awaited;
+}
+
+/**
+ * A port choice or a mustPass halt can end a branch without routing to
+ * the join. Recheck joins another branch reached, never a claimed step.
+ */
+export function findDeferredJoins(
+  def: WorkflowDefinition,
+  steps: WorkflowRunStep[],
+): WorkflowNode[] {
+  const latest = latestStepByNode(steps);
+  const reached = new Set<string>();
+  for (const { id, next } of def.nodes) {
+    const step = latest.get(id);
+    if (!next || step?.status !== "completed") continue;
+    if (getNextTargets(next).every((target) => latest.has(target))) continue;
+    for (const target of getSuccessors(def, id, step.nextPort)) {
+      if (!latest.has(target.id)) reached.add(target.id);
+    }
+  }
+  return def.nodes.filter(
+    (node) => reached.has(node.id) && getAllPredecessors(def, node.id).length > 1,
+  );
+}
+
+function unconditionalPredecessors(def: WorkflowDefinition): Map<string, string[]> {
+  const incoming = new Map<string, string[]>();
+  for (const { id, next } of def.nodes) {
+    if (typeof next !== "string" && !Array.isArray(next)) continue;
+    for (const target of getNextTargets(next)) {
+      const sources = incoming.get(target) ?? [];
+      sources.push(id);
+      incoming.set(target, sources);
+    }
+  }
+  return incoming;
+}
+
+/** Walk back through unstarted steps, stopping at the join itself on a loop. */
+function hasPendingBranch(
+  incoming: Map<string, string[]>,
+  joinId: string,
+  latest: Map<string, WorkflowRunStep>,
+  awaited: Set<string>,
+): boolean {
+  const upstream = new Set([joinId]);
+  for (const target of upstream) {
+    for (const id of incoming.get(target) ?? []) {
+      if (upstream.has(id)) continue;
+      if (awaited.has(id)) return true;
+      const step = latest.get(id);
+      if (!step) {
+        upstream.add(id);
+        continue;
+      }
+      // A sibling walker may have completed this step without yet starting
+      // its successor. That edge is missing from this walk's activeEdges.
+      if (target !== joinId && step.status === "completed") return true;
+    }
+  }
+  return false;
 }
 
 /** True while some node's latest step is still executing. */

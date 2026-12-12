@@ -23,6 +23,8 @@ import {
   type ExecutorResult,
 } from "../workflows/executors/base";
 import { ForeachExecutor } from "../workflows/executors/foreach";
+import { HumanInTheLoopExecutor } from "../workflows/executors/human-in-the-loop";
+import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
 import { setupWorkflowResumeListener } from "../workflows/resume";
@@ -91,9 +93,9 @@ afterAll(async () => {
 
 /**
  * `sweep` fans out to `quick` and `park`; `quick` routes to `after`. With
- * `join`, `park` routes to `after` too, so `after` has both as predecessors.
+ * `join`, `park` routes to `after` too, optionally through extra record steps.
  */
-function definition(parker: Parker, join: boolean): WorkflowDefinition {
+function definition(parker: Parker, join: boolean, ...via: string[]): WorkflowDefinition {
   const park: WorkflowNode =
     parker === "agent-task"
       ? { id: "park", type: "agent-task", config: { agentId, template: "Fix it" } }
@@ -113,10 +115,19 @@ function definition(parker: Parker, join: boolean): WorkflowDefinition {
     nodes: [
       { id: "sweep", type: "record", config: {}, next: ["quick", "park"] },
       { id: "quick", type: "record", config: {}, next: "after" },
-      { ...park, ...(join ? { next: "after" } : {}) },
+      { ...park, ...(join ? { next: via[0] ?? "after" } : {}) },
+      ...via.map((id, i) => ({ id, type: "record", config: {}, next: via[i + 1] ?? "after" })),
       { id: "after", type: "record", config: {} },
     ],
   };
+}
+
+function twoWaiters(...via: string[]) {
+  const def = definition("agent-task", true, ...via);
+  const quick = def.nodes.find((node) => node.id === "quick")!;
+  quick.type = "agent-task";
+  quick.config = { agentId, template: "Quick task" };
+  return { def, park: def.nodes.find((node) => node.id === "park")! };
 }
 
 function harness() {
@@ -129,6 +140,8 @@ function harness() {
   const registry = new ExecutorRegistry();
   registry.register(new ForeachExecutor(deps));
   registry.register(new AgentTaskExecutor(deps));
+  registry.register(new HumanInTheLoopExecutor(deps));
+  registry.register(new PropertyMatchExecutor(deps));
   registry.register(new RecordExecutor(deps));
   setupWorkflowResumeListener(bus, registry);
   return { bus, registry };
@@ -151,6 +164,14 @@ async function stepsOf(runId: string, nodeId: string) {
 }
 
 const runStatus = async (runId: string) => (await getWorkflowRun(runId))?.status;
+
+/** Miss the completion event and let the sweep resume the task. */
+async function recoverTask(runId: string, nodeId: string, registry: ExecutorRegistry) {
+  const [step] = await stepsOf(runId, nodeId);
+  const task = await getTaskByWorkflowRunStepId(step!.id);
+  await completeTask(task!.id, "done");
+  await recoverIncompleteRuns(registry);
+}
 
 /** Complete every task the run dispatched, through the live resume listener. */
 async function completeDispatchedTasks(runId: string, bus: InProcessEventBus): Promise<number> {
@@ -214,6 +235,106 @@ describe("a node parks next to a completed sibling in one batch", () => {
       expect((await stepsOf(runId, "after")).map((step) => step.status)).toEqual(["completed"]);
     });
   }
+
+  test("a join behind an intermediate step waits for both inputs and runs once on resume", async () => {
+    const { bus, registry, runId } = await start(definition("agent-task", true, "prepare"), []);
+    expect(await runStatus(runId)).toBe("waiting");
+    const beforeResume = executions(runId, "after");
+    await recoverIncompleteRuns(registry);
+    const afterSweep = executions(runId, "after");
+
+    expect(await completeDispatchedTasks(runId, bus)).toBe(1);
+    await waitFor(async () => (await runStatus(runId)) === "completed");
+    await recoverIncompleteRuns(registry);
+    expect([beforeResume, afterSweep, executions(runId, "after")]).toEqual([0, 0, 1]);
+    expect((await stepsOf(runId, "after"))[0]?.input).toMatchObject({
+      quick: { node: "quick" },
+      prepare: { node: "prepare" },
+    });
+  });
+
+  test("recovering a task waits for the other task's default port and unstarted steps", async () => {
+    const { def, park } = twoWaiters("prepare", "finish");
+    park.next = { default: "prepare" };
+    const { registry, runId } = await start(def, []);
+
+    await recoverTask(runId, "quick", registry);
+    expect(executions(runId, "after")).toBe(0);
+    await recoverTask(runId, "park", registry);
+    expect(executions(runId, "after")).toBe(1);
+    expect(await runStatus(runId)).toBe("completed");
+  });
+
+  for (const [route, delivery] of [
+    ["rejoin", "recovery"],
+    ["leaf", "recovery"],
+    ["unmapped", "recovery"],
+    ["unmapped", "event"],
+  ] as const) {
+    test(`a join waits for approval and ignores the unselected port (${route} rejection, ${delivery})`, async () => {
+      const { def, park } = twoWaiters("prepare", "finish");
+      park.type = "human-in-the-loop";
+      park.config = {
+        title: "Review",
+        questions: [{ id: "q1", type: "approval", label: "Approve?" }],
+        approvers: { policy: "any" },
+      };
+      park.next = { approved: "prepare" };
+      if (route !== "unmapped") {
+        park.next.rejected = "reject";
+        def.nodes.push({
+          id: "reject",
+          type: "record",
+          config: {},
+          next: route === "rejoin" ? "after" : undefined,
+        });
+      }
+      const { bus, registry, runId } = await start(def, []);
+      await recoverTask(runId, "quick", registry);
+      const beforeAnswer = executions(runId, "after");
+      const [step] = await stepsOf(runId, "park");
+      const request = await db.getApprovalRequestByStepId(step!.id);
+      await db.resolveApprovalRequest(request!.id, { status: "rejected" });
+      if (delivery === "event") {
+        bus.emit("approval.resolved", {
+          requestId: request!.id,
+          status: "rejected",
+          workflowRunId: runId,
+          workflowRunStepId: step!.id,
+        });
+        await waitFor(async () => (await runStatus(runId)) === "completed");
+      } else {
+        await recoverIncompleteRuns(registry);
+      }
+      expect([beforeAnswer, executions(runId, "after")]).toEqual([0, 1]);
+      expect(executions(runId, "prepare")).toBe(0);
+      expect(executions(runId, "finish")).toBe(0);
+      expect(executions(runId, "reject")).toBe(route === "unmapped" ? 0 : 1);
+      expect(await runStatus(runId)).toBe("completed");
+    });
+  }
+
+  test("a validation halt releases the successful branch's deferred join", async () => {
+    const def = definition("agent-task", true, "prepare", "finish");
+    def.nodes.find((node) => node.id === "prepare")!.validation = {
+      executor: "property-match",
+      config: { conditions: [{ field: "prepare.node", op: "eq", value: "invalid" }] },
+      mustPass: true,
+    };
+    const { registry, runId } = await start(def, []);
+    expect(executions(runId, "after")).toBe(0);
+    await recoverTask(runId, "park", registry);
+    expect((await getWorkflowRun(runId))?.error).toContain("Partial failure");
+    expect(executions(runId, "finish")).toBe(0);
+    expect(executions(runId, "after")).toBe(1);
+  });
+
+  test("a longer synchronous branch supplies its last output before the join", async () => {
+    const { runId } = await start(definition("foreach", true, "prepare", "finish"), []);
+    expect(await runStatus(runId)).toBe("completed");
+    expect(executions(runId, "after")).toBe(1);
+    expect((await stepsOf(runId, "after"))[0]?.input).toMatchObject({ finish: { node: "finish" } });
+  });
 
   test("the task completing while the successor still executes finalizes the run once", async () => {
     const entered = Promise.withResolvers<string>();
