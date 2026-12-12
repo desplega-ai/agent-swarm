@@ -873,6 +873,10 @@
       "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
       "scenarios": ["core-task-reopen-and-hold"]
     },
+    "task-native-opencode-selection": {
+      "description": "Human-admin approved native OpenCode IDs persist through REST/MCP creation, poll and same-worker reopen without changing Swarm identity; unapproved and unsupported selections fail",
+      "scenarios": ["core-opencode-native-agent"]
+    },
     "task-dependencies": {
       "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",
       "scenarios": ["core-task-dependencies"]

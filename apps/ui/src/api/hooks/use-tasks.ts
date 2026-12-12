@@ -197,6 +197,7 @@ export function useRequestComposition(taskId: string, opts: RequestCompositionQu
 }
 
 interface CreateTaskInput {
+  opencodeAgent?: string;
   task: string;
   key?: string;
   agentId?: string;
@@ -362,6 +363,7 @@ function optimisticCreatedTask(input: CreateTaskInput): TaskWithLogs {
     model: input.model,
     modelTier: input.modelTier as TaskWithLogs["modelTier"],
     effort: input.effort as TaskWithLogs["effort"],
+    opencodeAgent: input.opencodeAgent,
     parentTaskId: input.parentTaskId,
     requestedByUserId: input.requestedByUserId,
     contextKey: input.contextKey,

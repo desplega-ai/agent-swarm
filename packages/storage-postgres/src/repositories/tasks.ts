@@ -60,7 +60,7 @@ export const LIST_COLUMNS: Record<TaskListFields, string> = {
     agent_tasks."offeredTo", agent_tasks."acceptedAt", agent_tasks."parentTaskId",
     agent_tasks."scheduleId", agent_tasks.model, agent_tasks."modelTier",
     agent_tasks."resolvedModel", agent_tasks."modelSource", agent_tasks."modelAlias", agent_tasks.effort,
-    agent_tasks."resolvedEffort", agent_tasks.profile, agent_tasks."resolvedProfile",
+    agent_tasks."resolvedEffort", agent_tasks."opencodeAgent", agent_tasks.profile, agent_tasks."resolvedProfile",
     agent_tasks."modelGroup",
     agent_tasks.provider, agent_tasks."requestedByUserId", agent_tasks.progress,
     agent_tasks."createdAt", agent_tasks."lastUpdatedAt", agent_tasks."finishedAt",
@@ -559,6 +559,7 @@ export class PostgresTasksRepository extends BaseTasksRepository {
     const result = await this.db.run(sql`
       UPDATE agent_tasks SET "agentId" = NULL, status = 'unassigned', "lastUpdatedAt" = ${now}
       WHERE id = ${taskId} AND status = 'pending' AND "agentId" = ${agentId} AND pool_wake_at IS NULL
+        AND "opencodeAgent" IS NULL
         AND COALESCE(routing_reason, '') != 'human_pinned'`);
     return result.changes;
   }

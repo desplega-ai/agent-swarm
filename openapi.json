@@ -439,6 +439,11 @@
           "claudeSessionId": {
             "type": "string"
           },
+          "opencodeAgent": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
           "model": {
             "type": "string"
           },
@@ -43764,6 +43769,11 @@
                                   "ultra"
                                 ]
                               },
+                              "opencodeAgent": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 256
+                              },
                               "resolvedModel": {
                                 "type": "string"
                               },
@@ -44146,6 +44156,11 @@
                       "max"
                     ]
                   },
+                  "opencodeAgent": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
                   "profile": {
                     "type": "string",
                     "minLength": 1
@@ -44306,6 +44321,10 @@
                     "items": {
                       "type": "object",
                       "properties": {
+                        "opencodeAgent": {
+                          "type": "string",
+                          "description": "Unsupported for batch creation; use single-task POST /api/tasks or send-task. Any supplied value is rejected."
+                        },
                         "key": {
                           "type": "string",
                           "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$",
@@ -46110,6 +46129,11 @@
                               "ultra"
                             ]
                           },
+                          "opencodeAgent": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
                           "resolvedModel": {
                             "type": "string"
                           },
@@ -46575,6 +46599,21 @@
             "bearerAuth": []
           }
         ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "description": "This restarting runtime supports worker-local native OpenCode agent selection."
+            },
+            "required": false,
+            "description": "This restarting runtime supports worker-local native OpenCode agent selection.",
+            "name": "X-OpenCode-Agent-Selection",
+            "in": "header"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Paused task list",
@@ -46889,6 +46928,7 @@
     "/api/tasks/{id}/resume": {
       "post": {
         "summary": "Resume a paused task",
+        "description": "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly. Native resumes return 409 while an active session exists; stop its host and acknowledge session cleanup first.",
         "tags": [
           "Tasks"
         ],
@@ -46908,6 +46948,19 @@
             "required": true,
             "name": "id",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "description": "Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch."
+            },
+            "required": false,
+            "description": "Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch.",
+            "name": "X-OpenCode-Agent-Selection",
+            "in": "header"
           }
         ],
         "responses": {
@@ -46958,6 +47011,16 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Native task still has an active session; stop and clean it up first",
             "content": {
               "application/json": {
                 "schema": {
@@ -50057,6 +50120,19 @@
             "required": false,
             "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to poll for work when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise.",
             "name": "X-Runtime-Instance-ID",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ],
+              "description": "This claiming runtime supports worker-local native OpenCode agent selection."
+            },
+            "required": false,
+            "description": "This claiming runtime supports worker-local native OpenCode agent selection.",
+            "name": "X-OpenCode-Agent-Selection",
             "in": "header"
           },
           {
@@ -65615,6 +65691,11 @@
                                       "smart",
                                       "ultra"
                                     ]
+                                  },
+                                  "opencodeAgent": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 256
                                   },
                                   "effort": {
                                     "type": "string",

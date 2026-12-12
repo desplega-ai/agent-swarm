@@ -4,7 +4,14 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import { closeDb, createAgent, createSwarmRepo, getTaskById, initDb } from "../be/db";
+import {
+  closeDb,
+  createAgent,
+  createSwarmRepo,
+  getTaskById,
+  initDb,
+  upsertSwarmConfig,
+} from "../be/db";
 import { vcsRepoId } from "../be/model-profile-check";
 import { handleTasks } from "../http/tasks";
 import { setRequestAuth } from "../utils/request-auth-context";
@@ -21,12 +28,27 @@ async function removeDbFiles(path: string): Promise<void> {
 let server: Server;
 let baseUrl = "";
 let leadId = "";
+let nativeWorkerId = "";
 const repoIds: Record<string, string> = {};
 
 beforeAll(async () => {
   await removeDbFiles(TEST_DB_PATH);
   initDb(TEST_DB_PATH);
   leadId = (await createAgent({ name: "vcs-repo-lead", isLead: true, status: "idle" })).id;
+  nativeWorkerId = (
+    await createAgent({
+      name: "native-worker",
+      isLead: false,
+      provider: "opencode",
+      status: "idle",
+    })
+  ).id;
+  await upsertSwarmConfig({
+    scope: "agent",
+    scopeId: nativeWorkerId,
+    key: "OPENCODE_ALLOWED_AGENTS",
+    value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+  });
   await createSwarmRepo({ url: "https://github.com/acme/widgets.git", name: "widgets" });
   await createSwarmRepo({ url: "git@gitlab.com:team/sub/tools.git", name: "tools" });
   // A display name that is not the URL's last segment, an unrelated repo that takes
@@ -76,6 +98,21 @@ async function createTask(body: Record<string, unknown>) {
 }
 
 describe("POST /api/tasks vcsRepo", () => {
+  test("explicit approved native selection persists, while denied and harness mismatch requests fail", async () => {
+    const accepted = await createTask({
+      agentId: nativeWorkerId,
+      opencodeAgent: "project-reviewer",
+    });
+    expect(accepted.status).toBe(201);
+    expect(accepted.body.opencodeAgent).toBe("project-reviewer");
+    expect((await getTaskById(accepted.body.id))?.opencodeAgent).toBe("project-reviewer");
+    expect(
+      (await createTask({ agentId: nativeWorkerId, opencodeAgent: "unapproved" })).status,
+    ).toBe(403);
+    expect((await createTask({ opencodeAgent: "project-reviewer" })).status).toBe(403);
+    expect((await createTask({ agentId: nativeWorkerId, opencodeAgent: null })).status).toBe(400);
+    expect((await createTask({ agentId: nativeWorkerId, opencodeAgent: " " })).status).toBe(400);
+  });
   test("a registered repo by shorthand or URL is stored as its URL", async () => {
     for (const [input, stored] of [
       ["acme/widgets", "https://github.com/acme/widgets"],

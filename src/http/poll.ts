@@ -200,6 +200,10 @@ const pollTriggers = route({
   tags: ["Poll"],
   auth: { apiKey: true, agentId: true },
   headers: runtimeInstanceHeader("poll for work").extend({
+    "X-OpenCode-Agent-Selection": z
+      .literal("1")
+      .optional()
+      .describe("This claiming runtime supports worker-local native OpenCode agent selection."),
     "X-Model-Tier-Overrides": z
       .string()
       .optional()
@@ -499,7 +503,9 @@ export async function handlePoll(
         if (await hasCapacity(myAgentId)) {
           // The probe also escalates when only an affinity-skip log row is due.
           const pendingProbe = probe ? { skipLogDue: false } : undefined;
-          const pendingTask = await getPendingTaskForAgent(myAgentId, pendingProbe);
+          const pendingTask = await getPendingTaskForAgent(myAgentId, pendingProbe, {
+            nativeOpencodeAgent: req.headers["x-opencode-agent-selection"] === "1",
+          });
           if (pendingProbe && (pendingTask || pendingProbe.skipLogDue)) return NEEDS_WRITE;
           if (pendingTask) {
             // READ COMMITTED: lock the task, then confirm it is still this agent's

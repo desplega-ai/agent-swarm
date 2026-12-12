@@ -14,6 +14,7 @@
  * every reader treats a stored true as false.
  */
 export const ENV_EXPORT_RESTRICTED_KEYS: ReadonlySet<string> = new Set([
+  "OPENCODE_ALLOWED_AGENTS",
   "SLACK_APP_TOKEN",
   "SLACK_SIGNING_SECRET",
   "GITHUB_APP_PRIVATE_KEY",

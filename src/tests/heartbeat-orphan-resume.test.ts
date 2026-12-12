@@ -6,18 +6,21 @@
  * means the trace was model drift, not a bug.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
+import * as db from "../be/db";
 import {
   closeDb,
   createAgent,
   createTaskExtended,
+  getAgentById,
   getChildTasks,
   getDbClient,
   getTaskById,
   initDb,
   startTask,
   supersedeTask,
+  upsertSwarmConfig,
 } from "../be/db";
 import {
   codeLevelTriage,
@@ -128,5 +131,168 @@ describe("Heartbeat orphaned supersede repair (TLA+ counterexample)", () => {
     const after = await getTaskById(dependent.id);
     expect(after?.status).toBe("failed");
     expect(after?.failureReason).toContain("was superseded");
+  });
+
+  test("revoked native recovery is skipped and orphan repair still settles dependencies", async () => {
+    const agent = await createAgent({
+      name: "native-orphan-worker",
+      provider: "opencode",
+      isLead: false,
+      status: "idle",
+    });
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+    });
+    const parent = await createTaskExtended("Restricted orphan recovery", {
+      agentId: agent.id,
+      opencodeAgent: "project-reviewer",
+    });
+    const dependent = await createTaskExtended("Waits on restricted recovery", {
+      dependsOn: [parent.id],
+    });
+    await startTask(parent.id);
+    await supersedeTask(parent.id, { reason: "crash_recovery", resumeTaskId: null });
+    await getDbClient().run("UPDATE agent_tasks SET finishedAt = ? WHERE id = ?", [
+      new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      parent.id,
+    ]);
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: "[]",
+    });
+    await expect(
+      createResumeFollowUp({ parentId: parent.id, reason: "crash_recovery" }),
+    ).resolves.toEqual({ kind: "skipped", reason: "native_agent_policy_denied" });
+    await expect(codeLevelTriage()).resolves.toBeDefined();
+    expect(await getChildTasks(parent.id)).toHaveLength(0);
+    expect((await getTaskById(dependent.id))?.status).toBe("failed");
+    await expect(codeLevelTriage()).resolves.toBeDefined();
+    expect((await getTaskById(parent.id))?.failureReason).toBe("native_agent_policy_denied");
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+    });
+    await codeLevelTriage();
+    expect(await getChildTasks(parent.id)).toEqual([]);
+    expect((await getTaskById(dependent.id))?.status).toBe("failed");
+    await expect(
+      createResumeFollowUp({ parentId: parent.id, reason: "crash_recovery" }),
+    ).resolves.toEqual({
+      kind: "skipped",
+      reason: "native_agent_policy_denied",
+    });
+  });
+
+  test.each([
+    "demoted",
+    "capability_lost",
+  ])("native recovery skips an unauthorized %s pin without interrupting heartbeat", async (change) => {
+    const agent = await createAgent({
+      name: "native-recovery-lead",
+      provider: "opencode",
+      isLead: true,
+      status: "idle",
+    });
+    await getDbClient().run("UPDATE agents SET capabilities = ? WHERE id = ?", [
+      JSON.stringify(["review"]),
+      agent.id,
+    ]);
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+    });
+    const parent = await createTaskExtended("Lead-only native recovery", {
+      agentId: agent.id,
+      opencodeAgent: "project-reviewer",
+      routingAffinity: { leadOnly: true, capabilities: ["review"] },
+    });
+    const dependent = await createTaskExtended("Dependent on authorized native work", {
+      dependsOn: [parent.id],
+    });
+    await startTask(parent.id);
+    await supersedeTask(parent.id, { reason: "crash_recovery", resumeTaskId: null });
+    await getDbClient().run("UPDATE agent_tasks SET finishedAt = ? WHERE id = ?", [
+      new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      parent.id,
+    ]);
+    if (change === "demoted")
+      await getDbClient().run("UPDATE agents SET isLead = 0 WHERE id = ?", [agent.id]);
+    else await getDbClient().run("UPDATE agents SET capabilities = '[]' WHERE id = ?", [agent.id]);
+    await createAgent({ name: "other-lead", provider: "opencode", isLead: true, status: "idle" });
+    // This health repair happens after orphan recovery and proves the sweep did not abort.
+    const unrelated = await createAgent({ name: "health-sentinel", isLead: false, status: "busy" });
+    await expect(
+      createResumeFollowUp({ parentId: parent.id, reason: "crash_recovery" }),
+    ).resolves.toEqual({
+      kind: "skipped",
+      reason: "native_agent_routing_denied",
+    });
+    const findings = await codeLevelTriage();
+    expect(findings.workerHealthFixes).toContainEqual({
+      agentId: unrelated.id,
+      oldStatus: "busy",
+      newStatus: "idle",
+    });
+    expect((await getAgentById(unrelated.id))?.status).toBe("idle");
+    expect((await getTaskById(dependent.id))?.status).toBe("failed");
+    expect(await getChildTasks(parent.id)).toEqual([]);
+    await expect(codeLevelTriage()).resolves.toBeDefined();
+    expect((await getTaskById(parent.id))?.failureReason).toBe("native_agent_routing_denied");
+    if (change === "demoted")
+      await getDbClient().run("UPDATE agents SET isLead = 1 WHERE id = ?", [agent.id]);
+    else
+      await getDbClient().run("UPDATE agents SET capabilities = ? WHERE id = ?", [
+        JSON.stringify(["review"]),
+        agent.id,
+      ]);
+    await codeLevelTriage();
+    expect(await getChildTasks(parent.id)).toEqual([]);
+    expect((await getTaskById(dependent.id))?.status).toBe("failed");
+  });
+
+  test("native recovery skips authorization lost between pin validation and creation", async () => {
+    const agent = await createAgent({
+      name: "native-recovery-race",
+      provider: "opencode",
+      isLead: true,
+      status: "idle",
+    });
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: agent.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: JSON.stringify([{ id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+    });
+    const parent = await createTaskExtended("Native authorization race", {
+      agentId: agent.id,
+      opencodeAgent: "project-reviewer",
+      routingAffinity: { leadOnly: true, capabilities: [] },
+    });
+    const original = db.buildRoutingAffinityFromAgent;
+    const revoke = spyOn(db, "buildRoutingAffinityFromAgent").mockImplementation(async (id) => {
+      await getDbClient().run("UPDATE agents SET isLead = 0 WHERE id = ?", [id]);
+      return original(id);
+    });
+    try {
+      await expect(
+        createResumeFollowUp({ parentId: parent.id, reason: "crash_recovery" }),
+      ).resolves.toEqual({
+        kind: "skipped",
+        reason: "native_agent_routing_denied",
+      });
+      expect(revoke).toHaveBeenCalled();
+      expect(await getChildTasks(parent.id)).toEqual([]);
+    } finally {
+      revoke.mockRestore();
+    }
   });
 });

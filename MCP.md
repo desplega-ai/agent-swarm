@@ -350,6 +350,7 @@ Sends a task to a specific agent, creates an unassigned task for the pool, or of
 | `modelTier` | `smol \| regular \| smart \| ultra` | No | - | Deprecated: pass modelGroup "<tier>" (the tier's group) or profile "<harness>-<tier>" (same model) instead. Portable model tier for this task: 'smol', 'regular', 'smart', or 'ultra'. Resolved at claim time through the model group named after the tier, else the seeded <harness>-<tier> profile of the assignee's harness. Legacy model shortnames map as haiku→smol, sonnet→regular, opus→smart, fable→ultra. |
 | `allowCustomModel` | `boolean` | No | - | Accept a model id the catalog does not list. |
 | `effort` | `off \| low \| medium \| high \| xhigh \| max` | No | - | Reasoning effort; default is the assignee's. |
+| `opencodeAgent` | `unknown` | No | - | Exact prepared native OpenCode agent ID approved for the explicitly assigned worker. Omit for the legacy swarm agent. Does not change Swarm identity or model. |
 | `profile` | `string` | No | - | Model profile (list-model-profiles). Exclusive with model; effort wins. |
 | `modelGroup` | `string` | No | - | Model group name: ordered profiles, first runnable member wins. Exclusive with model and profile. |
 | `allowDuplicate` | `boolean` | No | false | If true, skip duplicate detection and create the task even if a similar one exists. Does not bypass the follow-up re-delegation guard; see allowRedelegation. |
@@ -590,6 +591,7 @@ Perform task pool operations: create unassigned tasks, claim/release tasks from 
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
+| `opencodeAgent` | `string` | No | - | - |
 | `action` | `create \| claim \| release \| accept \| reject \| to_backlog \| from_backlog \| reopen` | Yes | - | The action to perform: 'create' creates an unassigned task, 'claim' takes a task from pool, 'release' returns task to pool, 'accept' accepts offered task, 'reject' declines offered task, 'to_backlog' moves task to backlog, 'from_backlog' moves task from backlog to pool, 'reopen' transitions a failed non-workflow task back to pending or unassigned in place. |
 | `task` | `string` | No | - | Task description (required for 'create'). |
 | `key` | `unknown` | No | - | Logical namespace for a created task. Default: the Slack or chat source key of the task (for example shared/slack/<channel>/thread:<ts>/), else shared/task:<id>/. |

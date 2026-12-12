@@ -4,6 +4,7 @@
 
 import { normalizeAssetKey } from "./assets/key";
 import { isSafeBundlePath } from "./extensions/bundle-path";
+import { OpencodeAgentIdSchema } from "./tasks/opencode-agent";
 import { THEME_IMPORT_FORMATS } from "./themes/import";
 import { MAX_PROFILE_FILE_LENGTH } from "./utils/constants";
 import { z } from "./utils/zod-openapi";
@@ -1102,6 +1103,7 @@ export const AgentTaskSchema = z
     // parentTaskId (context continuity), this is where the dispatch happened.
     dispatchedByTaskId: z.string().optional(),
     claudeSessionId: z.string().optional(),
+    opencodeAgent: OpencodeAgentIdSchema.optional(),
 
     // Model selection (optional — provider-specific; can be "opus", "gpt-4o",
     // "openrouter/openai/gpt-5-nano", etc. depending on HARNESS_PROVIDER).
@@ -1220,6 +1222,7 @@ export const AgentTaskSchema = z
 // site. Deliberately NOT an `.openapi()` component: it is an internal write
 // contract, not a response shape.
 export const CreateTaskOptionsSchema = z.object({
+  opencodeAgent: OpencodeAgentIdSchema.optional(),
   key: z.string().min(1).optional(),
   agentId: z.string().nullable().optional(),
   creatorAgentId: z.string().optional(),
@@ -3830,6 +3833,7 @@ export type AgentTaskSummary = Pick<
   | "scheduleId"
   | "model"
   | "modelTier"
+  | "opencodeAgent"
   | "resolvedModel"
   | "modelSource"
   | "modelAlias"

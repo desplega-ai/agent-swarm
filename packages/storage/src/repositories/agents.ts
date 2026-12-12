@@ -955,13 +955,19 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
   }
 
   async deleteActiveSessionsByAgent(agentId: string): Promise<number> {
-    return (await this.db.run(sql`DELETE FROM active_sessions WHERE "agentId" = ${agentId}`))
-      .changes;
+    return (
+      await this.db.run(sql`DELETE FROM active_sessions WHERE "agentId" = ${agentId}
+      AND NOT EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = active_sessions."taskId"
+        AND t.status IN ('in_progress', 'paused') AND t."opencodeAgent" IS NOT NULL)`)
+    ).changes;
   }
 
   async deleteActiveSessionsBefore(cutoff: string): Promise<number> {
-    return (await this.db.run(sql`DELETE FROM active_sessions WHERE "lastHeartbeatAt" < ${cutoff}`))
-      .changes;
+    return (
+      await this.db.run(sql`DELETE FROM active_sessions WHERE "lastHeartbeatAt" < ${cutoff}
+      AND NOT EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = active_sessions."taskId"
+        AND t.status IN ('in_progress', 'paused') AND t."opencodeAgent" IS NOT NULL)`)
+    ).changes;
   }
 
   async heartbeatActiveSession(

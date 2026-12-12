@@ -63,6 +63,7 @@ import {
 import { reopenTask } from "../be/db/tasks/reopen";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
 import { explicitModelErrorForAgent } from "../be/model-validation";
+import { opencodeAgentSelectionError } from "../be/opencode-agent-policy";
 import { getUserGrant } from "../be/rbac-roles";
 import { hasSessionAccess, type SessionAccess } from "../be/session-shares";
 import {
@@ -89,10 +90,12 @@ import {
 } from "../tasks/batch-plan";
 import { chatThreadOfContextKey } from "../tasks/context-key";
 import {
+  NativeOpencodeSessionActiveError,
   TaskCreationBlockedError,
   TaskDependencyValidationError,
   TaskRoutingAuthorizationError,
 } from "../tasks/errors";
+import { OpencodeAgentIdSchema } from "../tasks/opencode-agent";
 import { prepareTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
 import { slackChannelFromContextKey } from "../tasks/slack-routing";
 import { finalizeSkippedTaskReaction, skipReasonFrom } from "../tasks/task-skip";
@@ -200,6 +203,7 @@ const AgentTaskSummarySchema = AgentTaskSchema.pick({
   scheduleId: true,
   model: true,
   modelTier: true,
+  opencodeAgent: true,
   resolvedModel: true,
   modelSource: true,
   modelAlias: true,
@@ -506,6 +510,7 @@ const createTask = route({
        */
       allowCustomModel: z.boolean().optional(),
       effort: ReasoningEffortSchema.optional(),
+      opencodeAgent: OpencodeAgentIdSchema.optional(),
       /** Model profile name, applied at claim. Exclusive with `model` and `modelTier`. */
       profile: z.string().trim().min(1).optional(),
       /** Model group name, resolved per agent at claim. Exclusive with `model`, `modelTier` and `profile`. */
@@ -968,6 +973,12 @@ const listPausedTasks = route({
   summary: "Get paused tasks for this agent",
   tags: ["Tasks"],
   auth: { apiKey: true, agentId: true },
+  headers: z.object({
+    "X-OpenCode-Agent-Selection": z
+      .literal("1")
+      .optional()
+      .describe("This restarting runtime supports worker-local native OpenCode agent selection."),
+  }),
   responses: {
     200: {
       description: "Paused task list",
@@ -1013,10 +1024,21 @@ const resumeTaskRoute = route({
   session: { taskParam: "id" },
   rbac: { permission: "task.action.own" },
   summary: "Resume a paused task",
+  description:
+    "A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly. Native resumes return 409 while an active session exists; stop its host and acknowledge session cleanup first.",
   tags: ["Tasks"],
   params: z.object({ id: z.string() }),
+  headers: z.object({
+    "X-OpenCode-Agent-Selection": z
+      .literal("1")
+      .optional()
+      .describe(
+        "Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch.",
+      ),
+  }),
   responses: {
     200: { description: "Task resumed", schema: TaskActionResultSchema },
+    409: { description: "Native task still has an active session; stop and clean it up first" },
     400: { description: "Task not paused" },
     403: { description: "Task belongs to another agent" },
     404: { description: "Task not found" },
@@ -1962,6 +1984,15 @@ export async function handleTasks(
     }
     // The task's repo (else the parent's, inherited in createTaskExtended) is the one
     // the worker loads config from, so the profile check judges the same pool.
+    const nativeError = await opencodeAgentSelectionError({
+      opencodeAgent: parsed.body.opencodeAgent,
+      agentId: parsed.body.agentId,
+      offeredTo: parsed.body.offeredTo,
+    });
+    if (nativeError) {
+      jsonError(res, nativeError, 403);
+      return true;
+    }
     const profileError = await taskProfileError({
       profile: parsed.body.profile,
       modelGroup: parsed.body.modelGroup,
@@ -2037,6 +2068,7 @@ export async function handleTasks(
             modelTier: parsed.body.modelTier,
           }),
           effort: parsed.body.effort,
+          opencodeAgent: parsed.body.opencodeAgent,
           profile: parsed.body.profile,
           modelGroup: parsed.body.modelGroup,
           ...(parsed.body.continueModelGroup && parentTask
@@ -2977,6 +3009,9 @@ export async function handleTasks(
     );
     const tasks = await Promise.all(
       pausedTasks.map(async (task) => {
+        if (task.opencodeAgent && req.headers["x-opencode-agent-selection"] !== "1") {
+          return null;
+        }
         const requestedBy = await buildTaskRequestedBy(task);
         const threadParticipants = await buildTaskThreadParticipants(task);
         const profile = task.resolvedProfile
@@ -3217,7 +3252,32 @@ export async function handleTasks(
       return true;
     }
 
-    const resumedTask = await resumeTask(parsed.params.id);
+    const principal = await resolveTaskWritePrincipal(req, myAgentId);
+    const humanNativeResume =
+      Boolean(task.opencodeAgent) && (principal.kind === "user" || principal.kind === "operator");
+    if (
+      task.opencodeAgent &&
+      !humanNativeResume &&
+      req.headers["x-opencode-agent-selection"] !== "1"
+    ) {
+      jsonError(res, "Native OpenCode resumption requires selector support from this runtime", 403);
+      return true;
+    }
+    const nativeResumeError = await opencodeAgentSelectionError(task);
+    if (nativeResumeError) {
+      jsonError(res, nativeResumeError, 403);
+      return true;
+    }
+    let resumedTask: AgentTask | null;
+    try {
+      resumedTask = await getStorage().transaction(() =>
+        resumeTask(parsed.params.id, { queueForDispatch: humanNativeResume }),
+      );
+    } catch (error) {
+      if (!(error instanceof NativeOpencodeSessionActiveError)) throw error;
+      jsonError(res, error.message, 409);
+      return true;
+    }
     if (!resumedTask) {
       jsonError(res, "Failed to resume task", 500);
       return true;
@@ -3302,6 +3362,16 @@ export async function handleTasks(
         return true;
       }
       fallback = { profile: pick.profile, hop: pick.hop };
+      if (task.opencodeAgent && pick.hop.crossHarness) {
+        supersedeTaskRoute.respond(res, 200, {
+          success: true,
+          kind: "noFallback",
+          task,
+          resumeTaskId: null,
+          failureReason: "Native OpenCode selection cannot fall back to another harness",
+        });
+        return true;
+      }
       if (pick.hop.from === pick.profile) {
         console.log(
           `[Supersede] Task ${task.id.slice(0, 8)} hit ${pick.hop.errorClass} on ${pick.profile} (key ...${task.credentialKeySuffix ?? "?"}); retrying the profile on another key`,

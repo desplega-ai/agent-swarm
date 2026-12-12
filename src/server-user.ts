@@ -56,6 +56,10 @@ type UserToolAdmissionConfig = {
 
 export const userSendTaskInputSchema = z
   .object({
+    opencodeAgent: z
+      .string()
+      .refine(() => false, "Native OpenCode selection is unsupported on user-to-lead MCP ingress")
+      .optional(),
     task: z.string().min(1).describe("The task description to send."),
     taskType: z
       .string()

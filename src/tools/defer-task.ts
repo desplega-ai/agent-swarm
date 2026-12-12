@@ -268,6 +268,11 @@ export const registerDeferTaskTool = (server: McpServer) => {
       }
 
       const task = await getTaskById(taskId);
+      if (task?.opencodeAgent) {
+        return toolErr(
+          "Native OpenCode tasks cannot use scheduled defer-task continuation in this slice; use a same-worker retry or resume.",
+        );
+      }
       if (!task) {
         return toolErr(`Task with ID "${taskId}" not found.`);
       }

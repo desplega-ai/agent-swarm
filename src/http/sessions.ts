@@ -127,6 +127,7 @@ const AgentTaskSummarySchema = AgentTaskSchema.pick({
   scheduleId: true,
   model: true,
   modelTier: true,
+  opencodeAgent: true,
   effort: true,
   provider: true,
   requestedByUserId: true,

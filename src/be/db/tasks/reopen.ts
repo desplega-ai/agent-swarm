@@ -166,6 +166,14 @@ export async function reopenTask(
     }
 
     const now = new Date().toISOString();
+    if (oldTask.opencodeAgent) {
+      const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
+      const error =
+        opts.unassign || nextAgentId !== oldTask.agentId
+          ? "Native OpenCode tasks cannot be unassigned or moved to another worker in this slice"
+          : await opencodeAgentSelectionError({ ...oldTask, agentId: nextAgentId });
+      if (error) return { ok: false, code: "invalid_options", message: error };
+    }
     const row = await repo.reopenFailedTask(id, {
       status: nextStatus,
       agentId: nextAgentId,

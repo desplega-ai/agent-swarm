@@ -17616,6 +17616,7 @@ export interface paths {
                                 model?: string;
                                 /** @enum {string} */
                                 modelTier?: "smol" | "regular" | "smart" | "ultra";
+                                opencodeAgent?: string;
                                 resolvedModel?: string;
                                 modelSource?: string;
                                 modelAlias?: string;
@@ -17728,6 +17729,7 @@ export interface paths {
                         allowCustomModel?: boolean;
                         /** @enum {string} */
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
+                        opencodeAgent?: string;
                         profile?: string;
                         modelGroup?: string;
                         /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
@@ -17837,6 +17839,8 @@ export interface paths {
                     "application/json": {
                         /** @description Ordered list of task specs forming a DAG (1-50 tasks). */
                         tasks: {
+                            /** @description Unsupported for batch creation; use single-task POST /api/tasks or send-task. Any supplied value is rejected. */
+                            opencodeAgent?: string;
                             /** @description Optional symbolic local key within this plan (e.g. 'fix', 'review'). Unique within the plan and referenced by sibling tasks via dependsOn: [{ key }]. Distinct from assetKey (AgentTask.key). */
                             key?: string;
                             /** @description The task description. */
@@ -18917,6 +18921,7 @@ export interface paths {
                                 model?: string;
                                 /** @enum {string} */
                                 modelTier?: "smol" | "regular" | "smart" | "ultra";
+                                opencodeAgent?: string;
                                 resolvedModel?: string;
                                 modelSource?: string;
                                 modelAlias?: string;
@@ -19172,7 +19177,10 @@ export interface paths {
         get: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description This restarting runtime supports worker-local native OpenCode agent selection. */
+                    "X-OpenCode-Agent-Selection"?: "1";
+                };
                 path?: never;
                 cookie?: never;
             };
@@ -19337,11 +19345,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume a paused task */
+        /**
+         * Resume a paused task
+         * @description A human resuming a native OpenCode task queues it on its original worker; only a supporting runtime may claim it. Runtime resumes require selector support and start execution directly. Native resumes return 409 while an active session exists; stop its host and acknowledge session cleanup first.
+         */
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header?: {
+                    /** @description Required for a runtime to resume a native OpenCode task; human requests queue it for dispatch. */
+                    "X-OpenCode-Agent-Selection"?: "1";
+                };
                 path: {
                     id: string;
                 };
@@ -19382,6 +19396,15 @@ export interface paths {
                 };
                 /** @description Task not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Native task still has an active session; stop and clean it up first */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -21271,6 +21294,8 @@ export interface paths {
                 header?: {
                     /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to poll for work when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
                     "X-Runtime-Instance-ID"?: string;
+                    /** @description This claiming runtime supports worker-local native OpenCode agent selection. */
+                    "X-OpenCode-Agent-Selection"?: "1";
                     /** @description URL-encoded JSON {provider: {tier: model}} of the worker's MODEL_TIER_* env overrides. Stored on the agent row and applied at claim time (modelSource=worker-env). */
                     "X-Model-Tier-Overrides"?: string;
                 };
@@ -25630,6 +25655,7 @@ export interface paths {
                                     model?: string;
                                     /** @enum {string} */
                                     modelTier?: "smol" | "regular" | "smart" | "ultra";
+                                    opencodeAgent?: string;
                                     /** @enum {string} */
                                     effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
                                     /** @enum {string} */
@@ -34891,6 +34917,7 @@ export interface components {
             parentTaskId?: string;
             dispatchedByTaskId?: string;
             claudeSessionId?: string;
+            opencodeAgent?: string;
             model?: string;
             /** @enum {string} */
             modelTier?: "smol" | "regular" | "smart" | "ultra";

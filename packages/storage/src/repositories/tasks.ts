@@ -144,6 +144,7 @@ export type TaskRow = {
   claudeSessionId: string | null;
   model: string | null;
   modelTier: string | null;
+  opencodeAgent?: string | null;
   effort: string | null;
   resolvedEffort?: string | null;
   resolvedModel?: string | null;
@@ -432,6 +433,7 @@ export type TaskSlimListRow = Pick<
   | "scheduleId"
   | "model"
   | "modelTier"
+  | "opencodeAgent"
   | "resolvedModel"
   | "modelSource"
   | "modelAlias"
@@ -728,6 +730,7 @@ export type NewTaskRow = {
   dispatchedByTaskId: string | null;
   model: string | null;
   modelTier: string | null;
+  opencodeAgent?: string | null;
   effort: string | null;
   profile: string | null;
   modelGroup: string | null;
@@ -1103,8 +1106,13 @@ export interface TasksRepository {
   ): Promise<{ id: string; agentId: string | null }[]>;
   /** `in_progress` to `paused` (sets `was_paused`). */
   pauseTask(id: string): Promise<TaskRow | null>;
-  /** `paused` to `in_progress`. */
-  resumePausedTask(id: string): Promise<TaskRow | null>;
+  /** `paused` to runtime execution, or pending dispatch for a human resume. */
+  resumePausedTask(id: string, status?: "pending" | "in_progress"): Promise<TaskRow | null>;
+  /** Persist the terminal native recovery decision before settling dependencies. */
+  denyNativeRecovery(
+    id: string,
+    reason: "native_agent_policy_denied" | "native_agent_routing_denied",
+  ): Promise<TaskRow | null>;
   /** The agent's paused tasks, oldest first (ties: insertion order). */
   listPausedTasksForAgent(
     agentId: string,
@@ -1871,6 +1879,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         WHERE t.status = 'superseded'
           AND t."workflowRunStepId" IS NULL
           AND t."failureReason" IS DISTINCT FROM ${workflowReason}
+          AND (t."opencodeAgent" IS NULL OR COALESCE(t."failureReason", '') NOT IN
+            ('native_agent_policy_denied', 'native_agent_routing_denied'))
           AND t."finishedAt" < ${finishedBefore}
           AND t."finishedAt" > ${finishedAfter}
           AND NOT EXISTS (
@@ -2577,14 +2587,32 @@ export abstract class BaseTasksRepository implements TasksRepository {
         RETURNING *`);
   }
 
-  resumePausedTask(id: string): Promise<TaskRow | null> {
+  resumePausedTask(
+    id: string,
+    status: "pending" | "in_progress" = "in_progress",
+  ): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
-        SET status = 'in_progress',
+        SET status = ${status},
             was_paused = ${true},
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'paused'
+          AND ("opencodeAgent" IS NULL OR NOT EXISTS (
+            SELECT 1 FROM active_sessions s WHERE s."taskId" = ${id}
+          ))
         RETURNING *`);
+  }
+
+  denyNativeRecovery(
+    id: string,
+    reason: "native_agent_policy_denied" | "native_agent_routing_denied",
+  ): Promise<TaskRow | null> {
+    return this.db.get<TaskRow>(sql`
+      UPDATE agent_tasks SET "failureReason" = ${reason}
+      WHERE id = ${id} AND status = 'superseded' AND "opencodeAgent" IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM agent_tasks c
+          WHERE c."parentTaskId" = ${id} AND c."taskType" = 'resume')
+      RETURNING *`);
   }
 
   listPausedTasksForAgent(
@@ -3462,7 +3490,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         "vcsInstallationId", "vcsNodeId",
         "agentmailInboxId", "agentmailMessageId", "agentmailThreadId",
         "mentionMessageId", "mentionChannelId", dir, "parentTaskId", "dispatchedByTaskId", model,
-        "modelTier", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
+        "modelTier", "opencodeAgent", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
         "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", "requestedByUserId",
         "requestedByUserIdInherited", "contextKey", "routingAffinity", "swarmVersion", "createdAt",
         "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId"
@@ -3476,7 +3504,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.vcsAuthor}, ${r.vcsUrl}, ${r.vcsInstallationId}, ${r.vcsNodeId},
         ${r.agentmailInboxId}, ${r.agentmailMessageId}, ${r.agentmailThreadId},
         ${r.mentionMessageId}, ${r.mentionChannelId}, ${r.dir}, ${r.parentTaskId},
-        ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.effort}, ${r.profile},
+        ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.opencodeAgent ?? null}, ${r.effort}, ${r.profile},
         ${r.modelGroup}, ${jsonText(r.fallbackHops)}, ${r.scheduleId},
         ${r.workflowRunId}, ${r.workflowRunStepId}, ${jsonText(r.outputSchema)}, ${jsonText(r.followUpConfig)},
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},

@@ -332,6 +332,14 @@ const COMMAND_HELP: Record<
     examples: `  ${binName} rbac bootstrap\n  ${binName} rbac match-titles`,
   },
   "db-copy": dbCopyHelp(binName ?? "agent-swarm"),
+  "opencode-agent-fingerprint": {
+    usage: "opencode-agent-fingerprint --dir <checkout> --agent <id>",
+    description:
+      "Inspect a repository-local native agent and print its approval fingerprint (no inference or approval write). Run only with trusted project config/plugins.",
+    options:
+      "--dir <checkout>  Native project directory\n--agent <id>      Exact native primary agent ID",
+    examples: "opencode-agent-fingerprint --dir /workspace/repo --agent team/reviewer",
+  },
   "codex-login": {
     usage: `${binName} codex-login [options]`,
     description:
@@ -502,6 +510,7 @@ function printHelp(command?: string) {
     ["scripts", "Reusable scripts maintenance"],
     ["rbac", "RBAC role management (bootstrap, match-titles)"],
     ["db-copy", "Copy a SQLite database into an empty Postgres database"],
+    ["opencode-agent-fingerprint", "Inspect a native agent definition for administrator approval"],
     ["docs", "Open documentation (--open to launch in browser)"],
     ["codex-login", "Authenticate Codex via ChatGPT OAuth"],
     ["antigravity-login", "Authenticate Google Antigravity via OAuth"],
@@ -873,6 +882,16 @@ if (args.showHelp || args.command === "help" || args.command === undefined) {
     const message = error instanceof Error ? error.message : String(error);
     const url = process.env.DATABASE_URL?.trim();
     console.error(scrubSecrets(url ? message.replaceAll(url, "[REDACTED:DATABASE_URL]") : message));
+    process.exitCode = 1;
+  }
+} else if (args.command === "opencode-agent-fingerprint") {
+  const { opencodeAgentFingerprintCommand } = await import("./commands/opencode-agent-fingerprint");
+  try {
+    await opencodeAgentFingerprintCommand(
+      process.argv.slice(process.argv.indexOf(args.command) + 1),
+    );
+  } catch (error) {
+    console.error(scrubSecrets(error instanceof Error ? error.message : String(error)));
     process.exitCode = 1;
   }
 } else if (args.command === "db-copy") {

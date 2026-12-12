@@ -1,4 +1,4 @@
-import { existsSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { chatgptSubscriptionModel, chatgptSubscriptionTrait } from "@desplega/model-catalog";
 import { deriveDefaultRoute } from "@desplega/model-routing";
@@ -81,6 +81,7 @@ import { WorkerRealtimeClient } from "../realtime/worker-client";
 import { resumedTaskModelSelection, type TaskModelPinFields } from "../tasks/model-pin.ts";
 import { initTelemetry, telemetry } from "../telemetry.ts";
 import { mapTriggerSurface } from "../telemetry-context.ts";
+import type { AgentTask } from "../types";
 import {
   type DeliveryMode,
   isTerminalTaskStatus,
@@ -175,6 +176,7 @@ import {
   retryBootStep,
 } from "./credential-wait.ts";
 import { refreshIdentityIfChanged } from "./identity-refresh.ts";
+import { authorizeNativeOpencodeAgent } from "./opencode-agent-admission";
 import {
   bootIdentityBaselines,
   fetchProfileSyncRejectionBanner,
@@ -432,9 +434,11 @@ const ACTIVE_PARENT_STATUSES = new Set<string>(["pending", "in_progress", "offer
  * fetchProviderSessionInfo below).
  */
 export async function isFirstKickoffTask(
-  task?: { taskType?: string; parentTaskId?: string } | null,
+  task?: { taskType?: string; parentTaskId?: string; wasPaused?: boolean } | null,
   fetchParentTaskStatus?: (parentTaskId: string) => Promise<string | null | undefined>,
 ): Promise<boolean> {
+  // Human resumes re-enter dispatch as task_assigned, without a resume taskType.
+  if (task?.wasPaused) return false;
   if (task?.taskType && CONTINUATION_TASK_TYPES.has(task.taskType)) return false;
   if (task?.parentTaskId && fetchParentTaskStatus) {
     const parentStatus = await fetchParentTaskStatus(task.parentTaskId);
@@ -2870,7 +2874,10 @@ async function pauseTaskViaAPI(config: ApiConfig, role: string, taskId: string):
 }
 
 /** Fetch paused tasks from API for this agent */
-export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
+export async function getPausedTasksFromAPI(
+  config: ApiConfig,
+  harnessProvider?: ProviderName,
+): Promise<
   Array<{
     id: string;
     task: string;
@@ -2880,6 +2887,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
     claudeSessionId?: string;
     provider?: ProviderName;
     providerMeta?: Record<string, unknown>;
+    opencodeAgent?: string;
     parentTaskId?: string;
     dir?: string;
     vcsRepo?: string;
@@ -2899,6 +2907,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
 > {
   const headers: Record<string, string> = {
     "X-Agent-ID": config.agentId,
+    ...(harnessProvider === "opencode" ? { "X-OpenCode-Agent-Selection": "1" } : {}),
   };
   if (config.apiKey) {
     headers.Authorization = `Bearer ${config.apiKey}`;
@@ -2925,6 +2934,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
         claudeSessionId?: string;
         provider?: ProviderName;
         providerMeta?: Record<string, unknown>;
+        opencodeAgent?: string;
         parentTaskId?: string;
         dir?: string;
         vcsRepo?: string;
@@ -2947,10 +2957,15 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
 }
 
 /** Resume a task via API (marks as in_progress) */
-async function resumeTaskViaAPI(config: ApiConfig, taskId: string): Promise<boolean> {
+async function resumeTaskViaAPI(
+  config: ApiConfig,
+  taskId: string,
+  harnessProvider?: ProviderName,
+): Promise<boolean> {
   const headers: Record<string, string> = {
     "X-Agent-ID": config.agentId,
     "Content-Type": "application/json",
+    ...(harnessProvider === "opencode" ? { "X-OpenCode-Agent-Selection": "1" } : {}),
   };
   if (config.apiKey) {
     headers.Authorization = `Bearer ${config.apiKey}`;
@@ -4744,6 +4759,9 @@ async function pollForTriggerOnce(opts: PollOptions): Promise<Trigger | null> {
   }
   injectTraceContext(headers);
   if (opts.harnessProvider) {
+    if (opts.harnessProvider === "opencode") {
+      headers["X-OpenCode-Agent-Selection"] = "1";
+    }
     headers["X-Model-Tier-Overrides"] = encodeURIComponent(
       JSON.stringify(workerModelTierOverrides(opts.harnessProvider)),
     );
@@ -4828,6 +4846,9 @@ export async function buildPromptForTrigger(
   const hasMcp = options?.hasMcp !== false;
   switch (trigger.type) {
     case "task_assigned": {
+      const taskObj = trigger.task as (AgentTask & { attachments?: unknown[] }) | undefined;
+      if (taskObj?.wasPaused) return buildResumePrompt(taskObj, fmt, options);
+
       // Use the work-on-task command with task ID and description
       const taskDesc =
         trigger.task && typeof trigger.task === "object" && "task" in trigger.task
@@ -4837,7 +4858,6 @@ export async function buildPromptForTrigger(
 
       // Build output instructions — use outputSchema if present, otherwise generic.
       // Skip store-progress references for providers without MCP (e.g. Devin).
-      const taskObj = trigger.task as Record<string, unknown> | undefined;
       const outputInstructions = await buildTaskOutputInstructions(taskObj?.outputSchema, hasMcp);
 
       // Include requesting user info if available from the poll trigger
@@ -5332,6 +5352,10 @@ export async function spawnProviderProcess(
     prompt: string;
     logFile: string;
     systemPrompt?: string;
+    opencodeAgent?: string;
+    requestedTaskDir?: string;
+    /** Checkout returned by repository preparation, not the worker's fallback cwd. */
+    preparedRepoDir?: string;
     additionalArgs?: string[];
     role: string;
     apiUrl: string;
@@ -5610,6 +5634,20 @@ export async function spawnProviderProcess(
   const skillInvokes = createSkillInvokeTracker();
 
   const config: ProviderSessionConfig = {
+    opencodeAgent: opts.opencodeAgent,
+    ...(opts.opencodeAgent
+      ? {
+          authorizeOpencodeAgent: async () => {
+            if (adapter.name !== "opencode")
+              throw new Error("Native OpenCode selection cannot run on another harness");
+            return authorizeNativeOpencodeAgent({
+              ...opts,
+              taskId: effectiveTaskId,
+              opencodeAgent: opts.opencodeAgent!,
+            });
+          },
+        }
+      : {}),
     prompt: opts.prompt,
     systemPrompt: opts.systemPrompt || "",
     model,
@@ -5642,6 +5680,37 @@ export async function spawnProviderProcess(
     onPromptSkill: skillInvokes.promptSkill,
     outputSchema: opts.outputSchema,
   };
+  if (opts.opencodeAgent) {
+    if (adapter.name !== "opencode")
+      throw new Error("Native OpenCode selection cannot run on another harness");
+    // Explicit task directories take priority. Otherwise a repository task must
+    // discover its native definition in a usable prepared checkout, never cwd.
+    const needsRepo = Boolean(opts.vcsRepo && !opts.requestedTaskDir);
+    const expectedDir = opts.requestedTaskDir || opts.preparedRepoDir;
+    let checkoutMatches = !needsRepo;
+    if (needsRepo && expectedDir) {
+      try {
+        const root =
+          await Bun.$`env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_PREFIX git -C ${expectedDir} rev-parse --show-toplevel`.quiet();
+        // Git handles both .git directories and linked-worktree .git files.
+        // Canonical paths also account for symlinked workspace directories.
+        checkoutMatches = realpathSync(root.text().trim()) === realpathSync(expectedDir);
+      } catch {
+        // Missing/partial checkouts cannot authorize fallback discovery.
+        checkoutMatches = false;
+      }
+    }
+    if (
+      (opts.requestedTaskDir || needsRepo) &&
+      (!expectedDir ||
+        !existsSync(expectedDir) ||
+        !statSync(expectedDir).isDirectory() ||
+        config.cwd !== expectedDir ||
+        !checkoutMatches)
+    ) {
+      throw new Error("Native OpenCode task directory is unavailable; refusing fallback discovery");
+    }
+  }
 
   // Both new and resumed tasks reach this boundary with the current harness
   // and resolved env. The caller fails the task and removes its active session
@@ -8366,6 +8435,10 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     );
   }
 
+  // Claims never started whose row may exist or commit late, by runnerSessionId.
+  // Shared by boot resumption and normal polling: a lost acknowledgement may
+  // commit late, so ownership cleanup must survive the boot phase.
+  const unconfirmedSessions = new Map<string, { taskId: string; since: number }>();
   // ========== Resume paused tasks with PRIORITY ==========
   // LEGACY SAFETY NET — kept for tasks that were paused by older worker
   // builds during partial-deploy windows (when the API server already
@@ -8378,7 +8451,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // for one full quarter.
   try {
     console.log(`[${role}] Checking for paused tasks to resume...`);
-    const pausedTasks = await getPausedTasksFromAPI(apiConfig);
+    const pausedTasks = await getPausedTasksFromAPI(apiConfig, state.harnessProvider);
 
     if (pausedTasks.length > 0) {
       console.log(`[${role}] Found ${pausedTasks.length} paused task(s) to resume`);
@@ -8403,10 +8476,34 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         );
 
         // Resume the task via API (marks as in_progress)
-        const resumed = await resumeTaskViaAPI(apiConfig, task.id);
+        const resumed = await resumeTaskViaAPI(apiConfig, task.id, state.harnessProvider);
         if (!resumed) {
           console.warn(`[${role}] Failed to resume task ${task.id.slice(0, 8)} via API, skipping`);
           continue;
+        }
+
+        // Reserve native ownership before repository prep or a provider spawn.
+        // A late registration from the old attempt may have won after /resume.
+        const resumeRunnerSessionId = crypto.randomUUID();
+        if (task.opencodeAgent) {
+          const registration = await claimActiveSession(apiConfig, {
+            taskId: task.id,
+            triggerType: "task_resumed",
+            taskDescription: task.task?.slice(0, 200),
+            runnerSessionId: resumeRunnerSessionId,
+          });
+          if (registration !== "confirmed") {
+            if (registration === "unconfirmed") {
+              unconfirmedSessions.set(resumeRunnerSessionId, {
+                taskId: task.id,
+                since: Date.now(),
+              });
+            }
+            console.log(
+              `[${role}] Not resuming native task ${task.id.slice(0, 8)}: its active session was not confirmed`,
+            );
+            continue;
+          }
         }
 
         // Build prompt with resume context + memory injection
@@ -8565,17 +8662,17 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
         resumePrompt = resumeSession.prompt;
 
         // Per-task runner session ID so session logs are scoped to this task
-        const resumeRunnerSessionId = crypto.randomUUID();
 
         // Register the active session BEFORE the provider spawn so the API's
         // sweeps never see this in_progress task without a session row (see
         // the main task path for the full rationale).
-        await registerActiveSession(apiConfig, {
-          taskId: task.id,
-          triggerType: "task_resumed",
-          taskDescription: task.task?.slice(0, 200),
-          runnerSessionId: resumeRunnerSessionId,
-        });
+        if (!task.opencodeAgent)
+          await registerActiveSession(apiConfig, {
+            taskId: task.id,
+            triggerType: "task_resumed",
+            taskDescription: task.task?.slice(0, 200),
+            runnerSessionId: resumeRunnerSessionId,
+          });
 
         let runningTask: RunningTask;
         try {
@@ -8597,6 +8694,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               runnerSessionId: resumeRunnerSessionId,
               iteration,
               taskId: task.id,
+              opencodeAgent: task.opencodeAgent,
+              requestedTaskDir: task.dir,
+              preparedRepoDir: resumeRepoContext?.clonePath,
               // Only the task's own pin carries over. `model` and the claim
               // record describe the run before the pause; without a pin the
               // resumed run resolves from the agent's current config.
@@ -8683,8 +8783,6 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   const taskReconcileIntervalMs = resolveTaskReconcileIntervalMs();
   const terminalTaskGraceMs = resolveTerminalTaskGraceMs();
   const prepLocks = createKeyedQueue();
-  /** Claims never started whose session row may exist or commit late, by runnerSessionId. */
-  const unconfirmedSessions = new Map<string, { taskId: string; since: number }>();
   // A throw in background prep fails only its own task; the loop keeps polling.
   const failTaskPrep = async (
     taskId: string | undefined,
@@ -9046,7 +9144,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               ? (trigger.task as { task: string; id?: string; contextKey?: string })
               : null;
           const taskObj = trigger.task as
-            | { parentTaskId?: string; taskType?: string; source?: string }
+            | { parentTaskId?: string; taskType?: string; source?: string; wasPaused?: boolean }
             | undefined;
           const isResumeTask = taskObj?.taskType === "resume";
           // A Sessions message to the Lead reads against the session's last Lead
@@ -9094,8 +9192,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             // First kickoff = a genuinely new root task: not a continuation
             // task-type, and not parent-linked to a still-active task (Slack
             // follow-ups / sibling-awareness wire parentTaskId with no
-            // reserved taskType). See isFirstKickoffTask() for the full
-            // reasoning and CONTINUATION_TASK_TYPES for the denylist.
+            // reserved taskType), and never a previously paused task. See
+            // isFirstKickoffTask() and CONTINUATION_TASK_TYPES for the denylist.
             taskVcsRepo && apiUrl
               ? isFirstKickoffTask(taskObj, (parentTaskId) =>
                   fetchTaskStatus(apiUrl, apiKey, parentTaskId),
@@ -9371,6 +9469,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                     runnerSessionId: taskRunnerSessionId,
                     iteration,
                     taskId: trigger.taskId,
+                    opencodeAgent: (trigger.task as AgentTask | undefined)?.opencodeAgent,
+                    requestedTaskDir: (trigger.task as AgentTask | undefined)?.dir,
+                    preparedRepoDir: currentRepoContext?.clonePath,
                     triggerSurface: trigger.triggerSurface,
                     requestedByUserId: trigger.requestedBy?.id,
                     model: taskModel,

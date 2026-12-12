@@ -280,6 +280,42 @@ export function tasksContract(engine: ContractEngine): void {
       await sup("s5", "2026-11-21T09:50:00.000Z");
       await seedTask(storage, { id: "s5r", parentTaskId: "s5", taskType: "resume" });
       await sup("old", "2026-11-01T00:00:00.000Z");
+      await sup("denied", T0, {
+        opencodeAgent: "reviewer",
+        failureReason: "native_agent_policy_denied",
+      });
+      await sup("routing-denied", T0, {
+        opencodeAgent: "reviewer",
+        failureReason: "native_agent_routing_denied",
+      });
+      expect(
+        ids(await repo.listSupersededWithoutResume(T1, "2026-11-20T00:00:00.000Z", "wf")),
+      ).toEqual(["s2", "s1"]);
+      await sup("native-to-deny", T0, { opencodeAgent: "reviewer" });
+      expect(
+        await repo.denyNativeRecovery("native-to-deny", "native_agent_policy_denied"),
+      ).toMatchObject({
+        status: "superseded",
+        failureReason: "native_agent_policy_denied",
+      });
+      expect(await repo.denyNativeRecovery("s1", "native_agent_policy_denied")).toBeNull();
+      await seedTask(storage, {
+        id: "native-active",
+        opencodeAgent: "reviewer",
+        status: "in_progress",
+      });
+      expect(
+        await repo.denyNativeRecovery("native-active", "native_agent_routing_denied"),
+      ).toBeNull();
+      await sup("native-resumed", T0, { opencodeAgent: "reviewer" });
+      await seedTask(storage, {
+        id: "existing-resume",
+        parentTaskId: "native-resumed",
+        taskType: "resume",
+      });
+      expect(
+        await repo.denyNativeRecovery("native-resumed", "native_agent_routing_denied"),
+      ).toBeNull();
       expect(
         ids(await repo.listSupersededWithoutResume(T1, "2026-11-20T00:00:00.000Z", "wf")),
       ).toEqual(["s2", "s1"]);
@@ -710,6 +746,112 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.pauseTask("b")).toMatchObject({ status: "paused", was_paused: 1 });
       expect(await repo.pauseTask("b")).toBeNull();
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
+      await repo.pauseTask("b");
+      expect(await repo.resumePausedTask("b", "pending")).toMatchObject({ status: "pending" });
+      await seedTask(storage, {
+        id: "native-paused",
+        status: "paused",
+        opencodeAgent: "team/reviewer",
+      });
+      await storage.repos.agents.insertAgent({
+        id: "native-owner",
+        name: "native owner",
+        isLead: false,
+        status: "idle",
+        maxTasks: 1,
+        provider: null,
+        harnessProvider: null,
+      });
+      await storage.repos.agents.insertActiveSession({
+        id: "native-live",
+        agentId: "native-owner",
+        taskId: "native-paused",
+        triggerType: "task_assigned",
+        inboxMessageId: null,
+        taskDescription: null,
+        runnerSessionId: "owner-attempt",
+        runtimeInstanceId: null,
+        now: T0,
+      });
+      expect(await repo.resumePausedTask("native-paused", "pending")).toBeNull();
+      expect(await repo.resumePausedTask("native-paused")).toBeNull();
+      // Quiet or old is not proof that a host stopped, including legacy boot cleanup.
+      expect(await storage.repos.agents.deleteActiveSessionsBefore(T1)).toBe(0);
+      expect(await storage.repos.agents.deleteActiveSessionsByAgent("native-owner")).toBe(0);
+      expect((await repo.findTaskById("native-paused"))?.status).toBe("paused");
+      await storage.repos.agents.deleteActiveSessionByTask(
+        "native-paused",
+        "native-owner",
+        "owner-attempt",
+      );
+      expect(await repo.resumePausedTask("native-paused", "pending")).toMatchObject({
+        status: "pending",
+      });
+      // Ordinary legacy resumption keeps its prior active-session behavior.
+      await repo.startTask("b");
+      await repo.pauseTask("b");
+      await storage.repos.agents.insertActiveSession({
+        id: "ordinary-live",
+        agentId: "native-owner",
+        taskId: "b",
+        triggerType: "task_assigned",
+        inboxMessageId: null,
+        taskDescription: null,
+        runnerSessionId: "ordinary-attempt",
+        runtimeInstanceId: null,
+        now: T0,
+      });
+      expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
+    });
+
+    test.each([
+      "stale",
+      "boot",
+    ] as const)("%s cleanup retains native ownership, not ordinary sessions", async (cleanup) => {
+      const agents = storage.repos.agents;
+      await agents.insertAgent({
+        id: "cleanup-owner",
+        name: "cleanup owner",
+        isLead: false,
+        status: "idle",
+        maxTasks: 1,
+        provider: null,
+        harnessProvider: null,
+      });
+      for (const [id, status, opencodeAgent] of [
+        ["native-running", "in_progress", "team/reviewer"],
+        ["native-paused", "paused", "team/reviewer"],
+        ["native-finished", "completed", "team/reviewer"],
+        ["ordinary-running", "in_progress", null],
+        ["ordinary-paused", "paused", null],
+      ] as const) {
+        await seedTask(storage, { id, status, opencodeAgent });
+        await agents.insertActiveSession({
+          id: `${id}-session`,
+          agentId: "cleanup-owner",
+          taskId: id,
+          triggerType: "task_assigned",
+          inboxMessageId: null,
+          taskDescription: null,
+          runnerSessionId: `${id}-attempt`,
+          runtimeInstanceId: null,
+          now: T0,
+        });
+      }
+      expect(
+        cleanup === "stale"
+          ? await agents.deleteActiveSessionsBefore(T1)
+          : await agents.deleteActiveSessionsByAgent("cleanup-owner"),
+      ).toBe(3);
+      for (const id of ["native-running", "native-paused"]) {
+        expect(await agents.findActiveSessionByTask(id)).toMatchObject({
+          id: `${id}-session`,
+          runnerSessionId: `${id}-attempt`,
+        });
+      }
+      for (const id of ["native-finished", "ordinary-running", "ordinary-paused"]) {
+        expect(await agents.findActiveSessionByTask(id)).toBeNull();
+      }
     });
 
     test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {
@@ -1274,6 +1416,18 @@ export function tasksContract(engine: ContractEngine): void {
         status: "unassigned",
         agentId: null,
         lastUpdatedAt: T1,
+      });
+      await seedTask(storage, {
+        id: "native",
+        agentId: "ag",
+        opencodeAgent: "team/reviewer",
+        routing_reason: "skill",
+      });
+      expect(await repo.releasePendingPoolTask("native", "ag", T1)).toBe(0);
+      expect(await repo.findTaskById("native")).toMatchObject({
+        status: "pending",
+        agentId: "ag",
+        opencodeAgent: "team/reviewer",
       });
     });
 

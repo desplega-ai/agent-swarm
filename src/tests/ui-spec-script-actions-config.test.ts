@@ -101,6 +101,53 @@ describe("UI_SPEC_SCRIPT_ACTIONS value", () => {
 });
 
 describe("PUT and DELETE /api/config", () => {
+  test("native OpenCode policy reuses human-admin gates and enforces agent scope", async () => {
+    const write = (headers: Record<string, string>, scope = "agent") =>
+      fetch(`${baseUrl}/api/config`, {
+        method: "PUT",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({
+          scope,
+          scopeId: scope === "global" ? undefined : LEAD_ID,
+          key: "OPENCODE_ALLOWED_AGENTS",
+          value: JSON.stringify([
+            { id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` },
+          ]),
+        }),
+      });
+    expect((await write({})).status).toBe(403);
+    expect((await write({ "X-Agent-ID": LEAD_ID })).status).toBe(403);
+    expect((await write({ "x-test-user-id": plainUserId })).status).toBe(403);
+    expect((await write({ "x-test-user-id": adminId, "x-test-page": "1" })).status).toBe(403);
+    expect((await write({ "x-test-user-id": adminId }, "global")).status).toBe(400);
+    const secretPolicy = await fetch(`${baseUrl}/api/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "x-test-user-id": adminId },
+      body: JSON.stringify({
+        scope: "agent",
+        scopeId: LEAD_ID,
+        key: "OPENCODE_ALLOWED_AGENTS",
+        value: JSON.stringify([
+          { id: "project-reviewer", fingerprint: `sha256:${"a".repeat(64)}` },
+        ]),
+        isSecret: true,
+      }),
+    });
+    expect(secretPolicy.status).toBe(400);
+    expect(await secretPolicy.text()).toContain("must not be secret");
+    const allowed = await write({ "x-test-user-id": adminId });
+    expect(allowed.status).toBe(200);
+    const row = (await allowed.json()) as { id: string };
+    expect((await fetch(`${baseUrl}/api/config/${row.id}`, { method: "DELETE" })).status).toBe(403);
+    expect(
+      (
+        await fetch(`${baseUrl}/api/config/${row.id}`, {
+          method: "DELETE",
+          headers: { "x-test-user-id": adminId },
+        })
+      ).status,
+    ).toBe(200);
+  });
   test("the operator key is refused, even naming the lead", async () => {
     for (const headers of [{}, { "X-Agent-ID": LEAD_ID }]) {
       const response = await put(headers);

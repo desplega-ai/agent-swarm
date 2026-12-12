@@ -60,6 +60,7 @@ export interface paths {
                         allowCustomModel?: boolean;
                         /** @enum {string} */
                         effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max";
+                        opencodeAgent?: string;
                         profile?: string;
                         modelGroup?: string;
                         /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
@@ -714,6 +715,7 @@ export interface components {
             parentTaskId?: string;
             dispatchedByTaskId?: string;
             claudeSessionId?: string;
+            opencodeAgent?: string;
             model?: string;
             /** @enum {string} */
             modelTier?: "smol" | "regular" | "smart" | "ultra";

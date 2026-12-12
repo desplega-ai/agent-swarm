@@ -24,7 +24,7 @@ import type { ProviderResult, ProviderSession } from "../providers/types";
 import { API_DRAINING_HEADER } from "../utils/api-drain";
 import { listenOnFreePort } from "./test-net";
 
-type Recorded = { method: string; path: string; body: string };
+type Recorded = { method: string; path: string; body: string; nativeSelection?: string };
 type Reply = { status: number; body: unknown };
 
 let api: Server;
@@ -50,7 +50,12 @@ beforeAll(async () => {
     req.on("data", (chunk) => chunks.push(chunk));
     req.on("end", () => {
       const path = new URL(req.url || "/", "http://localhost").pathname;
-      requests.push({ method: req.method ?? "", path, body: Buffer.concat(chunks).toString() });
+      requests.push({
+        method: req.method ?? "",
+        path,
+        body: Buffer.concat(chunks).toString(),
+        nativeSelection: req.headers["x-opencode-agent-selection"] as string | undefined,
+      });
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (stub.draining) headers[API_DRAINING_HEADER] = "1";
       if (path === "/ping") {
@@ -173,6 +178,16 @@ describe("pollForTrigger", () => {
     pollInterval: 2000,
     pollTimeout: 5000,
     ...extra,
+  });
+
+  test("only the updated OpenCode runner advertises native selection on its own poll", async () => {
+    stub.draining = true;
+    await pollForTrigger(opts({ harnessProvider: "opencode" }));
+    await pollForTrigger(opts({ harnessProvider: "claude" }));
+    expect(requests.filter((r) => r.path === "/api/poll").map((r) => r.nativeSelection)).toEqual([
+      "1",
+      undefined,
+    ]);
   });
 
   test("a draining answer ends the poll window early and reports the signal", async () => {

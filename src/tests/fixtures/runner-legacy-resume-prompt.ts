@@ -1,6 +1,6 @@
 /**
- * Runs the real runner boot in a child process up to the legacy paused-task
- * resume, and records the prompts the provider receives for that session.
+ * Runs the real runner through boot or queued dispatch, and records the
+ * prompts the provider receives for the paused-task resume (or fresh control).
  */
 import { mock } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -11,6 +11,49 @@ const directory = process.argv[2]!;
 const pausedTaskId = "44444444-4444-4444-8444-444444444444";
 const REQUESTER_SENTINEL = "RESUME_REQUESTER_SENTINEL_7f3a";
 const MISSING_DIR = "/nonexistent/legacy-resume-dir-7f3a";
+const provider = process.env.HARNESS_PROVIDER === "opencode" ? "opencode" : "pi";
+const repoFailure = process.argv[3] === "missing-repo";
+const lateSession = process.argv[3] === "late-session";
+const unconfirmed = process.argv[3] === "unconfirmed-session";
+let registeredRunner: string | undefined;
+let polling = false;
+let cleanupDeleted = false;
+const linked = !repoFailure && process.argv[4] === "linked";
+const native = provider === "opencode" && process.argv[5] !== "ordinary";
+const queued =
+  process.argv[3] === "queued" ||
+  process.argv[3] === "fresh" ||
+  (repoFailure && process.argv[4] === "dispatch");
+const wasPaused = process.argv[3] !== "fresh";
+const requestHeaders: Record<string, string | null> = {};
+const lifecycle: string[] = [];
+let failure: Record<string, unknown> | undefined;
+const task = {
+  id: pausedTaskId,
+  task: "Resume the paused fixture task",
+  status: queued ? "in_progress" : "paused",
+  wasPaused,
+  progress: "SAVED_PROGRESS_SENTINEL_7f3a",
+  dir: repoFailure
+    ? process.argv[5] === "explicit"
+      ? directory
+      : undefined
+    : queued || linked
+      ? undefined
+      : native
+        ? directory
+        : MISSING_DIR,
+  ...(queued || repoFailure || linked ? { vcsRepo: join(directory, "remote.git") } : {}),
+  ...(native ? { opencodeAgent: "team/reviewer" } : {}),
+  attachments: [],
+  requestedBy: {
+    id: "user-1",
+    name: "Fixture Requester",
+    email: "requester@example.com",
+    role: "CTO",
+    notes: REQUESTER_SENTINEL,
+  },
+};
 
 const resolver = await import("../../prompts/resolver");
 mock.module("../../prompts/resolver", () => ({
@@ -44,7 +87,7 @@ mock.module("../../utils/credentials", () => ({
 mock.module("../../providers/index", () => ({
   async createProviderAdapter() {
     return {
-      name: "pi",
+      name: provider,
       traits: { hasMcp: true, hasLocalEnvironment: true, nativeSkillDiscovery: false },
       formatCommand(name: string, args: string) {
         return `/${name} ${args}`;
@@ -56,6 +99,10 @@ mock.module("../../providers/index", () => ({
             taskId: config.taskId,
             prompt: config.prompt,
             systemPrompt: config.systemPrompt,
+            opencodeAgent: config.opencodeAgent,
+            cwd: config.cwd,
+            sessionsCreated: 1,
+            requestHeaders,
           }),
         );
         // runAgent runs forever; the first spawn is the resumed task.
@@ -67,35 +114,104 @@ mock.module("../../providers/index", () => ({
 
 // All requests terminate here. The paused-tasks endpoint carries the
 // requester projection the API attaches, as on a task_assigned trigger.
-globalThis.fetch = (async (input: string | URL | Request) => {
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : input.toString());
+  if (url.pathname === "/api/paused-tasks" || url.pathname.endsWith("/resume")) {
+    requestHeaders[url.pathname] = new Headers(init?.headers).get("X-OpenCode-Agent-Selection");
+  }
   if (url.pathname === "/me") {
     return Response.json({ name: "Fixture agent", soulMd: "Fixture soul" });
   }
   if (url.pathname === "/api/paused-tasks") {
+    return Response.json({ tasks: queued ? [] : [task] });
+  }
+  if (url.pathname === "/api/repos") {
     return Response.json({
-      tasks: [
+      repos: [
         {
-          id: pausedTaskId,
-          task: "Resume the paused fixture task",
-          status: "paused",
-          dir: MISSING_DIR,
-          attachments: [],
-          requestedBy: {
-            id: "user-1",
-            name: "Fixture Requester",
-            email: "requester@example.com",
-            role: "CTO",
-            notes: REQUESTER_SENTINEL,
-          },
+          url: task.vcsRepo,
+          name: "fixture",
+          clonePath: join(directory, linked ? "linked" : "clone"),
+          defaultBranch: "main",
         },
       ],
     });
   }
-  if (url.pathname === "/api/poll") return new Promise(() => {});
+  if (url.pathname === "/api/poll" && queued) {
+    return Response.json({
+      trigger: { type: "task_assigned", taskId: task.id, task, requestedBy: task.requestedBy },
+    });
+  }
+  if (url.pathname === "/api/poll") {
+    if (unconfirmed) {
+      lifecycle.push("polled");
+      if (polling) {
+        writeFileSync(
+          join(directory, "result.json"),
+          JSON.stringify({ sessionsCreated: 0, cleanupRetried: cleanupDeleted, lifecycle }),
+        );
+        process.exit(cleanupDeleted ? 0 : 1);
+      }
+      polling = true;
+      // End the real poll window immediately, not after its 60-second timeout.
+      // The next loop's ping clears draining before ownership cleanup retries.
+      return Response.json({ trigger: null }, { headers: { "X-Swarm-Draining": "1" } });
+    }
+    if (lateSession) {
+      writeFileSync(join(directory, "result.json"), JSON.stringify({ sessionsCreated: 0 }));
+      process.exit(0);
+    }
+    return new Promise(() => {});
+  }
   if (url.pathname === "/api/config/resolved") return Response.json({ configs: [] });
   if (url.pathname === "/api/agents") return Response.json({ enabledCapabilities: [] });
+  if (unconfirmed && url.pathname === "/api/active-sessions") {
+    if (init?.method === "POST") {
+      registeredRunner = JSON.parse(String(init.body)).runnerSessionId;
+      lifecycle.push("registration-unavailable");
+      return Response.json({}, { status: 503 });
+    }
+    if (!polling) {
+      lifecycle.push("readback-unavailable");
+      return Response.json({}, { status: 503 });
+    }
+    lifecycle.push("readback-owned");
+    return Response.json({
+      sessions: [{ id: "late-own-row", taskId: task.id, runnerSessionId: registeredRunner }],
+    });
+  }
+  if (
+    unconfirmed &&
+    url.pathname === "/api/active-sessions/late-own-row" &&
+    init?.method === "DELETE"
+  ) {
+    cleanupDeleted = true;
+    lifecycle.push("deleted");
+    return Response.json({ success: true });
+  }
+  if (lateSession && url.pathname === "/api/active-sessions") {
+    if (init?.method === "POST") return Response.json({ error: "session exists" }, { status: 409 });
+    return Response.json({
+      sessions: [{ taskId: task.id, runnerSessionId: "late-original-attempt" }],
+    });
+  }
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
+  if (url.pathname === "/api/active-sessions" && init?.method === "POST") {
+    lifecycle.push("registered");
+  }
+  if (url.pathname === `/api/tasks/${task.id}/finish`) {
+    lifecycle.push("failed");
+    failure = JSON.parse(String(init?.body));
+    return Response.json({ task: { status: "failed" } });
+  }
+  if (url.pathname === `/api/active-sessions/by-task/${task.id}` && init?.method === "DELETE") {
+    lifecycle.push("removed");
+    writeFileSync(
+      join(directory, "result.json"),
+      JSON.stringify({ sessionsCreated: 0, lifecycle, failure }),
+    );
+    process.exit(0);
+  }
   if (url.pathname.startsWith("/api/tasks/")) {
     return Response.json({ success: true, task: { id: pausedTaskId, status: "in_progress" } });
   }

@@ -1,6 +1,7 @@
 import pkg from "../../../../package.json";
 import { defaultAssetKey } from "../../../assets/key";
 import { sessionSourceKey } from "../../../assets/source-key";
+import { NativeOpencodeSessionActiveError } from "../../../tasks/errors";
 import type { TaskTelemetryEvent, TaskTelemetryInput } from "../../../telemetry-trigger";
 import type {
   Agent,
@@ -171,6 +172,7 @@ async function logAffinityDispatchSkip(
 export async function getPendingTaskForAgent(
   agentId: string,
   probe?: PendingTaskProbe,
+  runtime: { nativeOpencodeAgent?: boolean } = {},
 ): Promise<AgentTask | null> {
   // Get all pending tasks for this agent, ordered by priority (desc) then creation time (asc)
   const rows = await tasksRepo().listPendingTasksForAgent(agentId);
@@ -180,6 +182,15 @@ export async function getPendingTaskForAgent(
 
   for (const row of rows) {
     const task = rowToAgentTask(row);
+    if (task.opencodeAgent) {
+      // Support belongs to this claiming process, not the shared agent identity.
+      // Legacy MCP polling has no native-selector execution contract.
+      if (!runtime.nativeOpencodeAgent) continue;
+      const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
+      // Revoking one selection must not prevent unrelated queued work from
+      // dispatching. Keep the task pending for operator correction/reopen.
+      if (await opencodeAgentSelectionError(task)) continue;
+    }
     // `task.agentId` (the WHERE clause above) is a direct-assignment decision
     // already made by the task's creator — `createTaskExtended` enforces a
     // caller-declared requirement at creation time (see
@@ -296,6 +307,11 @@ export async function assignUnassignedTaskPending(
 export async function startTask(taskId: string): Promise<AgentTask | null> {
   const oldTask = await getTaskById(taskId);
   if (!oldTask) return null;
+  if (oldTask.opencodeAgent) {
+    const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
+    const error = await opencodeAgentSelectionError(oldTask);
+    if (error) throw new Error(error);
+  }
 
   // Guard: never revive tasks that are already in a terminal state
   if (isTerminalTaskStatus(oldTask.status)) {
@@ -1134,14 +1150,39 @@ export async function pauseTask(id: string): Promise<AgentTask | null> {
 }
 
 /**
- * Resume a paused task - transitions it back to in_progress.
- * Called when worker restarts and picks up paused work.
+ * Runtime resume starts execution; a human native resume only queues dispatch.
  */
-export async function resumeTask(taskId: string): Promise<AgentTask | null> {
+export async function resumeTask(
+  taskId: string,
+  options: { queueForDispatch?: boolean } = {},
+): Promise<AgentTask | null> {
   const oldTask = await getTaskById(taskId);
   if (!oldTask || oldTask.status !== "paused") return null;
+  if (oldTask.opencodeAgent) {
+    if (await getStorage().repos.agents.findActiveSessionByTask(taskId)) {
+      throw new NativeOpencodeSessionActiveError();
+    }
+    const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
+    const error = await opencodeAgentSelectionError(oldTask);
+    if (error) throw new Error(error);
+  }
 
-  const row = await tasksRepo().resumePausedTask(taskId);
+  const row = await tasksRepo().resumePausedTask(
+    taskId,
+    options.queueForDispatch ? "pending" : "in_progress",
+  );
+  if (
+    !row &&
+    oldTask.opencodeAgent &&
+    (await getStorage().repos.agents.findActiveSessionByTask(taskId))
+  ) {
+    throw new NativeOpencodeSessionActiveError();
+  }
+  if (row && options.queueForDispatch) {
+    if (row.agentId) {
+      getStorage().afterCommit(() => publishWorkerNudge(row.agentId!, { kind: "work", taskId }));
+    }
+  }
 
   if (row && oldTask) {
     try {
@@ -1150,7 +1191,7 @@ export async function resumeTask(taskId: string): Promise<AgentTask | null> {
         taskId,
         agentId: row.agentId ?? undefined,
         oldValue: "paused",
-        newValue: "in_progress",
+        newValue: row.status,
         metadata: { resumed: true },
       });
     } catch {}

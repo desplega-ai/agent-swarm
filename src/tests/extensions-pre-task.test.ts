@@ -18,6 +18,7 @@ import {
   getTaskByWorkflowRunStepId,
   initDb,
   startTask,
+  upsertSwarmConfig,
 } from "../be/db";
 import * as dbClient from "../be/db-client";
 import type { InstallExtensionArgs as ExtensionInstallBody } from "../be/extensions/db";
@@ -646,6 +647,57 @@ export default extension;
     expect(await listExtensionRuns(invalid.id)).toMatchObject([
       { event: "pre.task.create", action: "error" },
     ]);
+  });
+
+  test.each([
+    "agentId",
+    "offeredTo",
+  ])("native worker pin survives a hook rewrite of %s in REST and MCP", async (field) => {
+    const workers = await Promise.all(
+      ["a", "b"].map((name) =>
+        createAgent({
+          name: `native-${name}`,
+          isLead: false,
+          status: "idle",
+          provider: "opencode",
+        }),
+      ),
+    );
+    for (const worker of workers)
+      await upsertSwarmConfig({
+        scope: "agent",
+        scopeId: worker.id,
+        key: "OPENCODE_ALLOWED_AGENTS",
+        value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+      });
+    const caller = await createAgent({ name: "coordinator", isLead: true, status: "idle" });
+    await installSource(
+      "retarget-native",
+      `export default (api) => {
+      api.on("pre.task.create", () => ({ action: "modify", data: ${JSON.stringify({ [field]: workers[1]!.id })} }));
+    };`,
+    );
+    const input = {
+      ...sendTaskArgs("native pinned review"),
+      agentId: workers[0]!.id,
+      routingReason: "skill",
+      routingNote: "Selected worker-local reviewer",
+      opencodeAgent: "team/reviewer",
+    };
+    const rest = await postTask(input);
+    expect(rest.status).toBe(422);
+    expect(String(rest.body.error)).toContain("native OpenCode worker");
+    const server = new McpServer({ name: "native-hook", version: "1.0.0" });
+    registerSendTaskTool(server);
+    const mcp = await registeredSendTask(server).handler(input, {
+      sessionId: "native-hook",
+      requestInfo: { headers: { "x-agent-id": caller.id } },
+    });
+    expect(mcp.isError).toBe(true);
+    expect(JSON.stringify(mcp)).toContain("native OpenCode worker");
+    expect(
+      await getDbClient().get<{ count: number }>("SELECT COUNT(*) AS count FROM agent_tasks"),
+    ).toEqual({ count: 0 });
   });
 
   test("a hook that rewrites the model or assignee into a harness mismatch is blocked", async () => {

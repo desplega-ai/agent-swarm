@@ -14,6 +14,7 @@ import {
   getTaskById,
   hasNonTerminalRerouteDecisionChild,
   isAgentEligibleForTask,
+  settleSupersededTaskDependents,
 } from "../be/db";
 import { getModelProfileByName, hasUnreadableCredentialAllowlist } from "../be/db/model-profiles";
 import { repointTrackerSyncBySwarmId } from "../be/db-queries/tracker";
@@ -28,6 +29,7 @@ import { isAgentReachable } from "../be/runtime-pools/reachability";
 import { hasPoolWorkerFor } from "../be/runtime-pools/routing";
 import { getSessionRoot } from "../be/session-shares";
 import { carryUnhandledSteering } from "../be/steering";
+import { getStorage } from "../be/storage";
 import { dispatchPre } from "../extensions/dispatcher";
 import { resolveTemplate } from "../prompts/resolver";
 import {
@@ -53,6 +55,7 @@ import { isEnvFlagEnabled } from "../utils/env-flag";
 import { modelFamilyOf, windowForModelFamily } from "../utils/model-rate-limit-windows";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
 import { chatThreadOfContextKey } from "./context-key";
+import { NativeOpencodePolicyError, TaskRoutingAuthorizationError } from "./errors";
 import {
   isFollowUpGateEnforced,
   readFollowUpGateConfig,
@@ -1180,7 +1183,14 @@ async function findOnContinuationChain<T>(
 export type CreateResumeFollowUpResult =
   | { kind: "created"; task: AgentTask }
   | { kind: "workflow-skip"; stepId: string }
-  | { kind: "skipped"; reason: "parent_not_found" | "lead_not_found" };
+  | {
+      kind: "skipped";
+      reason:
+        | "parent_not_found"
+        | "lead_not_found"
+        | "native_agent_routing_denied"
+        | "native_agent_policy_denied";
+    };
 
 /**
  * Create a "resume" follow-up task for a parent that is being superseded
@@ -1224,8 +1234,36 @@ export async function createResumeFollowUp(args: {
    */
   fallback?: { profile: string; hop: FallbackHop };
 }): Promise<CreateResumeFollowUpResult> {
+  if (!(await getTaskById(args.parentId))?.opencodeAgent) {
+    return createResumeFollowUpLocked(args);
+  }
+  // Serialize recovery/denial for this parent across sweep and HTTP callers.
+  return getStorage().transaction(async () => {
+    await getStorage().repos.tasks.lockTask(args.parentId);
+    return createResumeFollowUpLocked(args);
+  });
+}
+
+async function createResumeFollowUpLocked(
+  args: Parameters<typeof createResumeFollowUp>[0],
+): Promise<CreateResumeFollowUpResult> {
   const parent = await getTaskById(args.parentId);
   if (!parent) return { kind: "skipped", reason: "parent_not_found" };
+  const skipNativeRecovery = async (
+    reason: "native_agent_policy_denied" | "native_agent_routing_denied",
+  ): Promise<CreateResumeFollowUpResult> => {
+    if (await getStorage().repos.tasks.denyNativeRecovery(parent.id, reason)) {
+      await settleSupersededTaskDependents(parent.id, null);
+    }
+    return { kind: "skipped", reason };
+  };
+  if (
+    parent.opencodeAgent &&
+    (parent.failureReason === "native_agent_policy_denied" ||
+      parent.failureReason === "native_agent_routing_denied")
+  ) {
+    return { kind: "skipped", reason: parent.failureReason };
+  }
 
   // Workflow carve-out — let the engine's retry policy handle recovery.
   if (parent.workflowRunStepId) {
@@ -1306,6 +1344,18 @@ export async function createResumeFollowUp(args: {
   }
 
   const parentDesc = parent.task.slice(0, 200);
+  if (parent.opencodeAgent) {
+    if (crossHarness || !parent.agentId) return skipNativeRecovery("native_agent_routing_denied");
+    if (leadOnly) {
+      const source = await getAgentById(parent.agentId);
+      if (!source || !isAgentEligibleForTask(source, parent)) {
+        return skipNativeRecovery("native_agent_routing_denied");
+      }
+    }
+    // Prepared native profiles are worker-local; recovery waits for that worker
+    // instead of turning an execution-policy selection into pool work.
+    preferredAgentId = parent.agentId;
+  }
   const followUpDescription = [
     "Resume interrupted task.",
     "",
@@ -1374,27 +1424,42 @@ export async function createResumeFollowUp(args: {
       ? // Unknown only if the history changed since the hop was picked: keep the snapshot gate.
         ((await crossHarnessAffinity(parent)) ?? sourceAffinity)
       : sourceAffinity;
-  const created = await createTaskExtended(followUpDescription, {
-    agentId: preferredAgentId,
-    routingReason:
-      preferredAgentId === undefined
-        ? undefined
-        : preferredAgentId === parent.agentId
-          ? "continuity"
-          : "reroute_fault",
-    routingSource: preferredAgentId === undefined ? undefined : "engine_default",
-    creatorAgentId: parent.creatorAgentId,
-    source: "system",
-    taskType: "resume",
-    tags,
-    priority,
-    parentTaskId: parent.id,
-    // Same work, new session: the creator's onCompleted/onFailed must still
-    // fire when this resume finishes.
-    inheritParentFollowUpConfig: true,
-    routingAffinity,
-    ...resumeModelSelection(parent, args.fallback),
-  });
+  const created = await getStorage()
+    .transaction(() =>
+      createTaskExtended(followUpDescription, {
+        ...(parent.opencodeAgent ? { opencodeAgent: parent.opencodeAgent } : {}),
+        agentId: preferredAgentId,
+        routingReason:
+          preferredAgentId === undefined
+            ? undefined
+            : preferredAgentId === parent.agentId
+              ? "continuity"
+              : "reroute_fault",
+        routingSource: preferredAgentId === undefined ? undefined : "engine_default",
+        creatorAgentId: parent.creatorAgentId,
+        source: "system",
+        taskType: "resume",
+        tags,
+        priority,
+        parentTaskId: parent.id,
+        // Same work, new session: the creator's onCompleted/onFailed must still
+        // fire when this resume finishes.
+        inheritParentFollowUpConfig: true,
+        routingAffinity,
+        ...resumeModelSelection(parent, args.fallback),
+      }),
+    )
+    .catch((error: unknown) => {
+      if (error instanceof NativeOpencodePolicyError) {
+        return skipNativeRecovery("native_agent_policy_denied");
+      }
+      // Recheck at creation too: authorization may change after the pin read.
+      if (parent.opencodeAgent && error instanceof TaskRoutingAuthorizationError) {
+        return skipNativeRecovery("native_agent_routing_denied");
+      }
+      throw error;
+    });
+  if ("kind" in created) return created;
   // The resume continues the work, so it takes over unaccepted steering.
   await carryUnhandledSteering(parent.id, created.id);
 

@@ -26,6 +26,18 @@ src/commands/credential-wait.ts  # worker runtime helper imported by the runner
 src/commands/entrypoint-api-readiness.ts  # worker runtime helper run by the container entrypoint
 src/commands/entrypoint-mcp-config.ts  # worker runtime helper run by the container entrypoint
 src/commands/identity-refresh.ts  # worker runtime helper imported by the runner
+src/commands/opencode-agent-admission.ts  # worker pre-discovery HTTP snapshot and stale claim epoch checks; the black-box API runner does not execute worker adapters
+src/tests/opencode-agent-policy.test.ts  # bounded native-ID and allowlist parser corpus (Unicode, nested IDs, malformed inputs); HTTP authorization is covered by core-opencode-native-agent
+src/tests/opencode-agent-tasks.test.ts  # storage-boundary direct calls and policy revocation between create/start need in-process control; REST and MCP behavior is covered by core-opencode-native-agent
+src/tests/heartbeat-reboot-live.test.ts  # reboot recovery requires backdated task/session clocks and an offline worker; regression checks native selector cannot escape onto the legacy pool path
+src/tests/heartbeat-orphan-resume.test.ts  # orphan recovery requires a superseded task backdated past the heartbeat repair threshold; checks revoked native policy does not abort recurring sweeps
+src/tests/heartbeat-reroute-decision.test.ts  # native retry reaper regression needs createdAt backdated beyond the ten-minute grace while the worker is offline; API writes cannot set these clocks
+src/tests/runtime-pool-routing.test.ts  # native stranded-release regression controls multi-runtime/pool environment and live-runtime absence in-process; both storage CAS predicates also run in shared engine contracts
+src/tests/extensions-pre-task.test.ts  # worker-local native pin regression installs synthetic routing hook source through the in-process extension loader; public install accepts only catalog bundles
+src/tests/steering-promotion.test.ts  # inspects rolled-back message rows and forces policy revocation between queued steering and terminal promotion in the existing transition fixture
+src/tests/runner-api-drain.test.ts  # runner poll-header handshake is observed at a loopback stub; API-only scenarios do not start a claiming worker process
+src/tests/create-task-vcs-repo.test.ts  # existing handler fixture pins registered repository resolution and native ingress validation; public native selection is covered by core-opencode-native-agent
+src/tests/ui-spec-script-actions-config.test.ts  # existing injected-auth fixture covers page-principal and HITL config writers absent from operator-only scenario clients; native REST/MCP gates are also covered by core-opencode-native-agent
 src/commands/profile-sync.ts  # worker runtime helper imported by the runner
 src/commands/profile-sync-audit.ts  # worker runtime helper imported by the runner
 src/commands/provider-credentials.ts  # worker runtime helper imported by the runner

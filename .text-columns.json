@@ -433,6 +433,9 @@
     "effort": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
+    "opencodeAgent": {
+      "exempt": "identifier"
+    },
     "routingAffinity": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },

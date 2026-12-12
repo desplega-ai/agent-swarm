@@ -1085,6 +1085,10 @@ export async function runRebootSweep(): Promise<void> {
             const leadOnly = task.routingAffinity?.leadOnly === true;
             const authorization = await resolveLeadOnlyRecoveryAssignment(task, sourceCandidate);
             if (leadOnly) preferredAgentId = authorization.agentId;
+            // Native definitions are worker-local, not a portable pool persona.
+            // Preserve the explicit assignee even when it is offline/full; the
+            // creation boundary rechecks its harness and trusted policy.
+            if (task.opencodeAgent) preferredAgentId = task.agentId;
 
             const tags = ["reboot-retry", "auto-generated"];
             if (preferredAgentId !== undefined) tags.push(REBOOT_RETRY_PIN_TAG);
@@ -1099,6 +1103,7 @@ export async function runRebootSweep(): Promise<void> {
               : sourceAffinity;
 
             const retryTask = await createTaskExtended(task.task, {
+              opencodeAgent: task.opencodeAgent,
               parentTaskId: task.id,
               agentId: preferredAgentId,
               routingReason:
@@ -1278,6 +1283,8 @@ async function escalateUnreclaimedResumes(findings: HeartbeatFindings): Promise<
   const hasLead = lead != null && (await isAgentReachable(lead));
 
   for (const resume of stale) {
+    // A worker-local native definition cannot be re-delegated by the Lead.
+    if (resume.opencodeAgent) continue;
     if (!resume.parentTaskId) continue; // Defensive — resumes always have a parent.
 
     // Budget guard: a resume already at the generation cap must NOT spawn another

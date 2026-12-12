@@ -140,6 +140,7 @@ export async function applyPreTaskCreate(
   // The last extension that rewrote `model` or `agentId`. The final pair is re-checked
   // against the assignee's harness, because the caller validated the pre-hook pair only.
   let modelEditor: { id: string; name: string } | undefined;
+  let nativeRoutingEditor: { id: string; name: string } | undefined;
   const result = await dispatchPre(
     "pre.task.create",
     {
@@ -174,6 +175,13 @@ export async function applyPreTaskCreate(
 
         const { description: _description, ...optionChanges } = filtered;
         CreateTaskOptionsSchema.parse({ ...currentOptions, ...optionChanges });
+        if (
+          args.options.opencodeAgent &&
+          (("agentId" in optionChanges && optionChanges.agentId !== args.options.agentId) ||
+            ("offeredTo" in optionChanges && optionChanges.offeredTo !== undefined))
+        ) {
+          nativeRoutingEditor = { id: extension.id, name: extension.name };
+        }
         if ("model" in optionChanges || "agentId" in optionChanges) {
           modelEditor = { id: extension.id, name: extension.name };
         }
@@ -184,6 +192,12 @@ export async function applyPreTaskCreate(
 
   if (result.action === "block") {
     return blocked(result.reason, result.extension);
+  }
+  if (nativeRoutingEditor) {
+    return blocked(
+      "A pre.task.create extension cannot change the selected native OpenCode worker or turn its task into an offer.",
+      nativeRoutingEditor,
+    );
   }
   if (result.action === "continue") {
     return { kind: "proceed", description: args.description, options: args.options };
