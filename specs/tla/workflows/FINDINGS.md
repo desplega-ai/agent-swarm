@@ -1543,3 +1543,19 @@ verdicts and distinct-state counts (for example `Probe-child-run.cfg` 7,825,516,
 `Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285). The same eleven test
 files: 156 pass / 0 fail / 0 `test.failing`; #4081's new `workflow-definition-pinning-recovery`
 file: 9 pass / 0 fail.
+
+## Sync with #4137 (`main` @ `4a9daf8e3`)
+
+#4137 swaps the full agent read for a narrow agent-header read in `claimTask`, `claimOfferedTask`
+and `getUnassignedTaskIdsForAgent` (`src/be/db.ts`) and in `getPendingTaskForAgent` and
+`assignUnassignedTaskPending` (`db/tasks/write.ts`). Those are agent-eligibility checks on the task
+claim and routing paths, outside every workflow guard, ordering and write path the model encodes,
+so the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every `db.ts` line (+1 from the
+import); the `db/tasks/write.ts` edits replace lines one for one, so `skipTask` keeps its lines.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 47 configs keep their
+verdicts and distinct-state counts (for example `Probe-child-run.cfg` 7,825,516,
+`Probe-join-retry.cfg` 3,014,429, `Probe-checkpoint-throw.cfg` 1,569,285). The same eleven test
+files: 156 pass / 0 fail / 0 `test.failing`; `workflow-definition-pinning-recovery`: 9 pass / 0
+fail.
