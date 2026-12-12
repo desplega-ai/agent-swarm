@@ -175,20 +175,30 @@ export async function checkpointPortStepAndResolveSuccessors(
     }
     await checkpointStep(runId, stepId, nodeId, { output, nextPort }, ctx);
     await updateWorkflowRun(runId, { status: "running" });
-    const successors = getSuccessors(def, nodeId, nextPort);
-    // A missing port may release a sibling's join. Hand it to the same
-    // claimed walk so a concurrent finalizer cannot drop it.
-    if (!successors.length && def.nodes.find((node) => node.id === nodeId)?.next) {
-      successors.push(...findDeferredJoins(def, await getWorkflowRunStepsByRunId(runId)));
-    }
     return {
       claimed: true,
       foreachChild: false,
       joined: true,
-      successors,
+      successors: await getResumeSuccessors(def, runId, nodeId, nextPort),
       runFailed: false,
     };
   });
+}
+
+/**
+ * Resolve routes inside the claim that checkpoints a resume or retry.
+ * An unmapped port may release a sibling's join. Include it in the claim
+ * so a concurrent finalizer cannot drop it before the walk starts.
+ */
+export async function getResumeSuccessors(
+  def: WorkflowDefinition,
+  runId: string,
+  nodeId: string,
+  nextPort?: string,
+): Promise<WorkflowNode[]> {
+  const successors = getSuccessors(def, nodeId, nextPort);
+  if (successors.length || !def.nodes.find((node) => node.id === nodeId)?.next) return successors;
+  return findDeferredJoins(def, await getWorkflowRunStepsByRunId(runId));
 }
 
 /**

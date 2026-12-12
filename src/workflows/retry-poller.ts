@@ -14,7 +14,7 @@ import {
   checkpointStepFailure,
   checkpointStepWaiting,
 } from "./checkpoint";
-import { getSuccessors, resolveValidationPort } from "./definition";
+import { resolveValidationPort } from "./definition";
 import {
   failRunOnUnreadableReplay,
   holdWorkflowRun,
@@ -25,11 +25,13 @@ import type { AsyncExecutorResult } from "./executors/base";
 import type { ExecutorRegistry } from "./executors/registry";
 import { FOREACH_ITEMS_WAIT_FOR, parkAndDriveForeach, runForeachDrive } from "./foreach-driver";
 import { resolveForeachParent } from "./foreach-join";
+import { getSecretInputKeys } from "./input";
 import { runWithNodeDeadline } from "./node-timeout";
 import { getRenderedRunWorkflow } from "./run-definition";
 import { recordSettledScriptStep, type ScriptStepAttempt } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
-import { hasOwedSuccessors } from "./successor-routing";
+import { claimAndOweWalk, hasOwedSuccessors, type SuccessorWalkDebt } from "./successor-routing";
+import { getResumeSuccessors } from "./task-step-routing";
 import { runStepValidation, validateOutputSchema } from "./validation";
 
 let pollerTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -52,6 +54,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
 
       for (const step of retryableSteps) {
         let release: (() => void) | undefined;
+        let successorDebt: SuccessorWalkDebt | undefined;
         let scriptAttempt: ScriptStepAttempt | undefined;
         try {
           const run = await getWorkflowRun(step.runId);
@@ -273,27 +276,49 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
               // with `next: { pass, fail }` does not dead-end on "success".
               result.nextPort = resolveValidationPort(node.next, result.nextPort, validationPassed);
 
-              // Validation passed (or no validation) — checkpoint and continue
-              if (!(await checkpointStep(run.id, step.id, step.nodeId, result, ctx, { fence }))) {
-                continue;
-              }
+              // A sibling may have parked the run while the retry was queued.
+              // Revive it and reserve the walk in the same fenced checkpoint.
+              const route = await claimAndOweWalk(run.id, async () => {
+                const nextCtx = { ...ctx };
+                const claimed = await checkpointStep(
+                  run.id,
+                  step.id,
+                  step.nodeId,
+                  result,
+                  nextCtx,
+                  { fence },
+                );
+                if (claimed && node.next) await updateWorkflowRun(run.id, { status: "running" });
+                const successors =
+                  claimed && node.next
+                    ? await getResumeSuccessors(
+                        workflow.definition,
+                        run.id,
+                        step.nodeId,
+                        result.nextPort,
+                      )
+                    : [];
+                return { claimed, runFailed: false, successors, ctx: nextCtx };
+              });
+              if (!route.claimed) continue;
+              successorDebt = route.successorDebt;
 
               // Record the attempt before walking on: the walk can run for long.
               if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
               scriptAttempt = undefined;
-              // Even an unmapped port can release a sibling's deferred join.
               if (node.next) {
-                const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
                 await walkGraph(
                   workflow.definition,
                   run.id,
-                  ctx,
-                  successors,
+                  route.ctx,
+                  route.successors,
                   registry,
                   workflow.id,
+                  getSecretInputKeys(workflow.input),
+                  { successorDebt },
                 );
               } else {
-                await completeRunIfSettled(run.id, ctx);
+                await completeRunIfSettled(run.id, route.ctx);
               }
             }
           } catch (err) {
@@ -309,6 +334,8 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           if (await failRunOnUnreadableReplay(step.runId, err, step.id)) continue;
           console.error(`[workflows] Retry failed for step ${step.id}:`, err);
         } finally {
+          // Also release if recording the attempt or handing off to the walk threw.
+          successorDebt?.release();
           // Every other settle of a swarm-script attempt, after its write.
           if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
           release?.();

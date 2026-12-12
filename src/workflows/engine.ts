@@ -794,8 +794,7 @@ function hasPendingBranch(
   latest: Map<string, WorkflowRunStep>,
   reached: Set<string>,
 ): boolean {
-  // A path through the join's unstarted successors can only come back on
-  // a later iteration. Stop at steps with activity in the current run.
+  // Track potential back edges through the join's unstarted successors.
   const downstream = new Set([joinId]);
   for (const id of downstream) {
     const next = nodes.get(id)?.next;
@@ -810,11 +809,13 @@ function hasPendingBranch(
   const upstream = new Set([joinId]);
   for (const target of upstream) {
     for (const id of incoming.get(target) ?? []) {
-      if (upstream.has(id) || downstream.has(id)) continue;
+      if (upstream.has(id)) continue;
       const step = latest.get(id);
       if (!step) {
+        // A branch can already have entered the loop from outside. Its
+        // selected target is due now, even if a back edge also reaches it.
         if (reached.has(id)) return true;
-        upstream.add(id);
+        if (!downstream.has(id)) upstream.add(id);
       } else if (step.status === "running" || step.status === "waiting" || isRetryPending(step)) {
         return true;
       }
@@ -932,9 +933,19 @@ async function executeStep(
     // predecessor completions (two branch completions both walking the join,
     // or a user retry reaching a branch the live walk is running). The
     // row-count key below is always new, so only this read, inside the insert
-    // transaction, stops a second execution. Foreach re-enters its own
-    // non-terminal row below and keeps that path.
-    if (node.type !== "foreach") {
+    // transaction, stops a second execution.
+    let reusableForeachStep: WorkflowRunStep | undefined;
+    if (node.type === "foreach") {
+      // Foreach cannot loop. Only an unfinished parent without a live
+      // owner needs to be re-entered to drive its remaining items.
+      const current = await getLatestStepForNode(runId, node.id);
+      if (current && (current.status === "completed" || executingSteps.has(current.id))) {
+        return { current };
+      }
+      if (current && !FOREACH_TERMINAL_STEP_STATUSES.has(current.status)) {
+        reusableForeachStep = current;
+      }
+    } else {
       const current = await getCurrentStepForNode(runId, node.id, getAllPredecessors(def, node.id));
       // A `running` row this process is not executing was orphaned by a
       // crash; recovery must be able to run the node again.
@@ -982,12 +993,6 @@ async function executeStep(
     // references) don't leak through `get-workflow-run` or any other reader of
     // the `workflow_run_steps` table. The live `ctx` is untouched — executors
     // still see real values.
-    const latestForeachStep =
-      node.type === "foreach" ? await getLatestStepForNode(runId, node.id) : undefined;
-    const reusableForeachStep =
-      latestForeachStep && !FOREACH_TERMINAL_STEP_STATUSES.has(latestForeachStep.status)
-        ? latestForeachStep
-        : undefined;
     const stepId = reusableForeachStep?.id ?? crypto.randomUUID();
     if (!reusableForeachStep) {
       await createWorkflowRunStep({

@@ -14,7 +14,7 @@ import {
 } from "../be/db";
 import { isInTransaction } from "../be/db-client";
 import type { WorkflowDefinition, WorkflowNode } from "../types";
-import { startWorkflowExecution, walkGraph } from "../workflows/engine";
+import * as engine from "../workflows/engine";
 import { InProcessEventBus } from "../workflows/event-bus";
 import { AgentTaskExecutor } from "../workflows/executors/agent-task";
 import {
@@ -27,8 +27,9 @@ import { HumanInTheLoopExecutor } from "../workflows/executors/human-in-the-loop
 import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
-import { setupWorkflowResumeListener } from "../workflows/resume";
+import { finalizeOrWait, setupWorkflowResumeListener } from "../workflows/resume";
 import { startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
+import { hasOwedSuccessors } from "../workflows/successor-routing";
 import { completeTaskStepAndResolveSuccessors } from "../workflows/task-step-routing";
 import { interpolate } from "../workflows/template";
 
@@ -163,7 +164,7 @@ async function start(def: WorkflowDefinition, items: Array<{ id: string }>, h = 
     name: `parallel-park-${crypto.randomUUID()}`,
     definition: def,
   });
-  const runId = await startWorkflowExecution(workflow, { items }, h.registry);
+  const runId = await engine.startWorkflowExecution(workflow, { items }, h.registry);
   return { ...h, runId };
 }
 
@@ -182,6 +183,22 @@ async function recoverTask(runId: string, nodeId: string, registry: ExecutorRegi
   const task = await getTaskByWorkflowRunStepId(step!.id);
   await completeTask(task!.id, "done");
   await recoverIncompleteRuns(registry);
+}
+
+/** Split the live task handler at the checkpoint so a test can order sibling walks. */
+async function claimTask(def: WorkflowDefinition, runId: string, nodeId: string) {
+  const [step] = await stepsOf(runId, nodeId);
+  const task = await getTaskByWorkflowRunStepId(step!.id);
+  await completeTask(task!.id, nodeId);
+  const ctx = (await getWorkflowRun(runId))!.context as Record<string, unknown>;
+  const { successors, successorDebt } = await completeTaskStepAndResolveSuccessors(
+    def,
+    runId,
+    step!,
+    { taskId: task!.id, taskOutput: nodeId },
+    ctx,
+  );
+  return { ctx, successors, successorDebt };
 }
 
 /** Complete every task the run dispatched, through the live resume listener. */
@@ -352,32 +369,70 @@ describe("a node parks next to a completed sibling in one batch", () => {
     });
   }
 
-  test("a retried condition releases the deferred join on an unmapped port", async () => {
+  test.each([
+    "no sibling",
+    "leaf before polling",
+    "leaf during handoff",
+  ])("an unmapped retry releases the join (%s)", async (timing) => {
     const { def, match } = conditionalJoin("after", "skip");
     match.retry = { strategy: "static", maxRetries: 1, baseDelayMs: 1, maxDelayMs: 1 };
+    if (timing !== "no sibling") {
+      def.nodes[0]!.next = ["quick", "park", "other"];
+      def.nodes.push({ id: "other", type: "agent-task", config: { agentId, template: "Other" } });
+    }
     const { registry, runId } = await start(def, []);
     const first = spyOn(registry.get("property-match"), "run").mockResolvedValueOnce({
       status: "failed",
       error: "Retry this condition",
     });
+    async function finishLeaf() {
+      await claimTask(def, runId, "other");
+      await finalizeOrWait(runId);
+    }
+
+    let restoreWalk: (() => void) | undefined;
     try {
       await recoverTask(runId, "park", registry);
       expect(executions(runId, "after")).toBe(0);
+      if (timing === "leaf before polling") {
+        await finishLeaf();
+        expect(await runStatus(runId)).toBe("waiting");
+      } else if (timing === "leaf during handoff") {
+        const walk = engine.walkGraph;
+        const spy = spyOn(engine, "walkGraph").mockImplementationOnce(async (...args) => {
+          await finishLeaf();
+          return walk(...args);
+        });
+        restoreWalk = () => spy.mockRestore();
+      }
       startRetryPoller(registry, 10);
-      await waitFor(async () => (await runStatus(runId)) === "completed");
+      await waitFor(
+        async () =>
+          (await stepsOf(runId, "match"))[0]?.status === "completed" &&
+          !engine.isWorkflowRunActive(runId),
+      );
     } finally {
       stopRetryPoller();
+      restoreWalk?.();
       first.mockRestore();
     }
+    if (timing !== "no sibling")
+      expect((await stepsOf(runId, "other"))[0]?.status).toBe("completed");
+    expect(hasOwedSuccessors(runId)).toBe(false);
+    expect(await runStatus(runId)).toBe("completed");
     expect((await stepsOf(runId, "match"))[0]?.nextPort).toBe("false");
     expect(executions(runId, "after")).toBe(1);
   });
 
-  test("a loop entry does not wait for a parallel branch joining inside the loop", async () => {
+  test.each([
+    "A",
+    "Q",
+  ])("the join inside a loop waits for both inputs (start via %s)", async (entry) => {
     const { registry, runId } = await start(
       {
         nodes: [
-          { id: "start", type: "record", config: {}, next: ["A", "B"] },
+          { id: "start", type: "record", config: {}, next: [entry, "B"] },
+          ...(entry === "Q" ? [{ id: "Q", type: "record", config: {}, next: "A" }] : []),
           {
             id: "A",
             type: "property-match",
@@ -405,29 +460,43 @@ describe("a node parks next to a completed sibling in one batch", () => {
     expect(await runStatus(runId)).toBe("completed");
   });
 
-  test("a sibling resuming across a checkpoint sees both inputs when it claims the join", async () => {
+  test.each([
+    "record",
+    "foreach",
+  ])("overlapping resumes claim the %s join once with both inputs", async (join) => {
     const def = definition("agent-task", true);
     def.nodes[0]!.next = ["quick", "park", "other"];
     def.nodes.push(
-      { id: "other", type: "agent-task", config: { agentId, template: "Other" }, next: "leaf" },
+      {
+        id: "other",
+        type: "agent-task",
+        config: { agentId, template: "Other" },
+        next: join === "foreach" ? "choose" : "leaf",
+      },
       { id: "leaf", type: "record", config: {} },
     );
-    const { registry, runId } = await start(def, []);
-    const steps = await getWorkflowRunStepsByRunId(runId);
-    async function claim(nodeId: string) {
-      const step = steps.find((s) => s.nodeId === nodeId)!;
-      const task = await getTaskByWorkflowRunStepId(step.id);
-      await completeTask(task!.id, nodeId);
-      const ctx = (await getWorkflowRun(runId))!.context as Record<string, unknown>;
-      const { successors, successorDebt } = await completeTaskStepAndResolveSuccessors(
-        def,
-        runId,
-        step,
-        { taskId: task!.id, taskOutput: nodeId },
-        ctx,
+    if (join === "foreach") {
+      const after = def.nodes.find((node) => node.id === "after")!;
+      after.type = "foreach";
+      after.config = { over: [{ id: "one" }], itemKey: "id", body: { type: "record", config: {} } };
+      after.next = "notify";
+      def.nodes.push(
+        {
+          id: "choose",
+          type: "property-match",
+          config: { conditions: [{ field: "other.taskOutput", op: "exists" }] },
+          next: { true: "leaf" },
+        },
+        { id: "notify", type: "record", config: {} },
       );
+    }
+    const { registry, runId } = await start(def, []);
+    async function claim(nodeId: string) {
+      const { ctx, successors, successorDebt } = await claimTask(def, runId, nodeId);
       return () =>
-        walkGraph(def, runId, ctx, successors, registry, undefined, undefined, { successorDebt });
+        engine.walkGraph(def, runId, ctx, successors, registry, undefined, undefined, {
+          successorDebt,
+        });
     }
 
     // Commit park just as other reads the steps for its convergence check.
@@ -435,7 +504,9 @@ describe("a node parks next to a completed sibling in one batch", () => {
     const walkOther = await claim("other");
     let walkPark: (() => Promise<void>) | undefined;
     const readSteps = db.getWorkflowRunStepsByRunId;
-    const spy = spyOn(db, "getWorkflowRunStepsByRunId").mockImplementationOnce(async (id) => {
+    const spy = spyOn(db, "getWorkflowRunStepsByRunId");
+    if (join === "foreach") spy.mockImplementationOnce(readSteps);
+    spy.mockImplementationOnce(async (id) => {
       walkPark = await claim("park");
       return readSteps(id);
     });
@@ -447,7 +518,13 @@ describe("a node parks next to a completed sibling in one batch", () => {
     expect(executions(runId, "leaf")).toBe(1);
     if (!walkPark) throw new Error("The sibling never read the convergence snapshot");
     await walkPark();
-    expect(executions(runId, "after")).toBe(1);
+    if (join === "foreach") {
+      expect(executions(runId, "notify")).toBe(1);
+      expect(executions(runId, "after#one")).toBe(1);
+    } else {
+      expect(executions(runId, "after")).toBe(1);
+    }
+    expect(await stepsOf(runId, "after")).toHaveLength(1);
     expect((await stepsOf(runId, "after"))[0]?.input).toMatchObject({
       quick: { node: "quick" },
       park: { taskOutput: "park" },
