@@ -6591,6 +6591,8 @@ export async function getCurrentStepForNode(
 ): Promise<WorkflowRunStep | null> {
   const workflows = getStorage().repos.workflows;
   const row = await workflows.lastInsertedStepForNode(runId, nodeId);
+  // A queued retry still owns this step until the poller claims it.
+  if (row?.status === "failed" && row.nextRetryAt != null) return rowToWorkflowRunStep(row);
   if (!row || !["running", "waiting", "completed"].includes(row.status)) return null;
   if (predecessorIds.length > 0) {
     if (await workflows.hasCompletedStepInsertedAfter(runId, predecessorIds, row.id)) return null;

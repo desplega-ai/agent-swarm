@@ -427,19 +427,24 @@ describe("a node parks next to a completed sibling in one batch", () => {
   test.each([
     "A",
     "Q",
+    "parked Q",
   ])("the join inside a loop waits for both inputs (start via %s)", async (entry) => {
+    const branch =
+      entry === "parked Q"
+        ? { type: "agent-task", config: { agentId, template: "Wait" } }
+        : { type: "record", config: {} };
     const { registry, runId } = await start(
       {
         nodes: [
-          { id: "start", type: "record", config: {}, next: [entry, "B"] },
-          ...(entry === "Q" ? [{ id: "Q", type: "record", config: {}, next: "A" }] : []),
+          { id: "start", type: "record", config: {}, next: [entry === "A" ? "A" : "Q", "B"] },
+          ...(entry === "A" ? [] : [{ id: "Q", ...branch, next: "A" }]),
           {
             id: "A",
             type: "property-match",
             config: { conditions: [{ field: "D.taskOutput", op: "exists" }] },
             next: { false: "C", true: "exit" },
           },
-          { id: "B", type: "record", config: {}, next: "C" },
+          { id: "B", ...branch, next: "C" },
           { id: "C", type: "record", config: {}, next: "D" },
           { id: "D", type: "agent-task", config: { agentId, template: "Loop once" }, next: "A" },
           { id: "exit", type: "record", config: {} },
@@ -448,10 +453,16 @@ describe("a node parks next to a completed sibling in one batch", () => {
       [],
     );
 
+    if (entry === "parked Q") {
+      await recoverTask(runId, "B", registry);
+      expect(await stepsOf(runId, "C")).toHaveLength(0);
+      expect(await stepsOf(runId, "D")).toHaveLength(0);
+      await recoverTask(runId, "Q", registry);
+    }
     expect(await runStatus(runId)).toBe("waiting");
     expect((await stepsOf(runId, "C"))[0]?.input).toMatchObject({
       A: { passed: false },
-      B: { node: "B" },
+      B: entry === "parked Q" ? { taskOutput: "done" } : { node: "B" },
     });
     await recoverTask(runId, "D", registry);
     expect((await stepsOf(runId, "A")).map((step) => step.nextPort)).toEqual(["false", "true"]);
@@ -461,9 +472,11 @@ describe("a node parks next to a completed sibling in one batch", () => {
   });
 
   test.each([
-    "record",
-    "foreach",
-  ])("overlapping resumes claim the %s join once with both inputs", async (join) => {
+    ["record", false],
+    ["foreach", false],
+    ["record", true],
+    ["foreach", true],
+  ] as const)("overlapping resumes claim %s once (retry %j)", async (join, retry) => {
     const def = definition("agent-task", true);
     def.nodes[0]!.next = ["quick", "park", "other"];
     def.nodes.push(
@@ -475,8 +488,9 @@ describe("a node parks next to a completed sibling in one batch", () => {
       },
       { id: "leaf", type: "record", config: {} },
     );
+    const after = def.nodes.find((node) => node.id === "after")!;
+    if (retry) after.retry = { strategy: "static", maxRetries: 1, baseDelayMs: 10, maxDelayMs: 10 };
     if (join === "foreach") {
-      const after = def.nodes.find((node) => node.id === "after")!;
       after.type = "foreach";
       after.config = { over: [{ id: "one" }], itemKey: "id", body: { type: "record", config: {} } };
       after.next = "notify";
@@ -502,6 +516,13 @@ describe("a node parks next to a completed sibling in one batch", () => {
     // Commit park just as other reads the steps for its convergence check.
     // Keep park's own walk on hold until other has routed leaf.
     const walkOther = await claim("other");
+    const executor = registry.get(join);
+    const run = executor.run.bind(executor);
+    const failure = retry
+      ? spyOn(executor, "run").mockImplementation(async (input) =>
+          input.meta.nodeId === "after" ? { status: "failed", error: "Retry join" } : run(input),
+        )
+      : undefined;
     let walkPark: (() => Promise<void>) | undefined;
     const readSteps = db.getWorkflowRunStepsByRunId;
     const spy = spyOn(db, "getWorkflowRunStepsByRunId");
@@ -513,11 +534,21 @@ describe("a node parks next to a completed sibling in one batch", () => {
     try {
       await walkOther();
     } finally {
+      failure?.mockRestore();
       spy.mockRestore();
     }
     expect(executions(runId, "leaf")).toBe(1);
     if (!walkPark) throw new Error("The sibling never read the convergence snapshot");
     await walkPark();
+    if (retry) {
+      expect((await stepsOf(runId, "after")).map((s) => s.status)).toEqual(["failed"]);
+      startRetryPoller(registry, 10);
+      try {
+        await waitFor(async () => (await runStatus(runId)) === "completed");
+      } finally {
+        stopRetryPoller();
+      }
+    }
     if (join === "foreach") {
       expect(executions(runId, "notify")).toBe(1);
       expect(executions(runId, "after#one")).toBe(1);

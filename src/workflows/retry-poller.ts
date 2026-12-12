@@ -288,7 +288,6 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   nextCtx,
                   { fence },
                 );
-                if (claimed && node.next) await updateWorkflowRun(run.id, { status: "running" });
                 const successors =
                   claimed && node.next
                     ? await getResumeSuccessors(
@@ -298,6 +297,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                         result.nextPort,
                       )
                     : [];
+                if (successors.length) await updateWorkflowRun(run.id, { status: "running" });
                 return { claimed, runFailed: false, successors, ctx: nextCtx };
               });
               if (!route.claimed) continue;
@@ -306,7 +306,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
               // Record the attempt before walking on: the walk can run for long.
               if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
               scriptAttempt = undefined;
-              if (node.next) {
+              if (route.successors.length) {
                 await walkGraph(
                   workflow.definition,
                   run.id,

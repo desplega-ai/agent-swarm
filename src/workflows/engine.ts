@@ -809,13 +809,13 @@ function hasPendingBranch(
   const upstream = new Set([joinId]);
   for (const target of upstream) {
     for (const id of incoming.get(target) ?? []) {
-      if (upstream.has(id)) continue;
+      // Check a loop predecessor's external inputs, but don't follow
+      // the loop back through the join's own unstarted successors.
+      if (upstream.has(id) || (target !== joinId && downstream.has(id))) continue;
       const step = latest.get(id);
       if (!step) {
-        // A branch can already have entered the loop from outside. Its
-        // selected target is due now, even if a back edge also reaches it.
         if (reached.has(id)) return true;
-        if (!downstream.has(id)) upstream.add(id);
+        upstream.add(id);
       } else if (step.status === "running" || step.status === "waiting" || isRetryPending(step)) {
         return true;
       }
@@ -939,6 +939,7 @@ async function executeStep(
       // Foreach cannot loop. Only an unfinished parent without a live
       // owner needs to be re-entered to drive its remaining items.
       const current = await getLatestStepForNode(runId, node.id);
+      if (current && isRetryPending(current)) return { current };
       if (current && (current.status === "completed" || executingSteps.has(current.id))) {
         return { current };
       }
