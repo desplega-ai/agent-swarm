@@ -121,7 +121,7 @@ const createSchedule = route({
     name: z.string().min(1),
     description: z.string().optional(),
     cronExpression: z.string().optional(),
-    intervalMs: z.number().int().optional(),
+    intervalMs: z.number().int().positive().optional(),
     taskTemplate: z.string().min(1).optional(),
     taskType: z.string().optional(),
     tags: z.array(z.string()).optional(),
@@ -145,7 +145,7 @@ const createSchedule = route({
     params: z.record(z.string(), z.unknown()).optional(),
     requiredParams: z.array(z.string()).optional(),
     requires: z.array(AutomationIntegrationIdSchema).optional(),
-    delayMs: z.number().int().optional(),
+    delayMs: z.number().int().positive().optional(),
     runAt: z.string().optional(),
   }),
   responses: {
