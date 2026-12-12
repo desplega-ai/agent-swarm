@@ -2,7 +2,11 @@
 
 Goals lane. Each run calls the `goal-tick` script once over the Goals app: it runs the check of every active, cooldown or holding goal that is due, settles the work tasks of the last iteration, and dispatches the next one. When a goal stops (out of tries or budget, stuck, a gated step, a manual check) it asks a person.
 
-The `goal-driver-10min` schedule starts a run every 10 minutes. Both seed **off**: set `appId`, then enable the workflow and the schedule.
+The `goal-driver-10min` schedule starts a run every 10 minutes. Both seed **off**: enable the workflow, `goal-ask` and the schedule.
+
+The Goals app seeds with them, empty: the `goal`, `goal_event` and `hitl` tables the scripts read and write, the board, the goal page and the needs-a-human tab. `appId` defaults to it. It has no rows and no sync source, so it creates nothing and runs nothing until a goal is added and the lane is on. A new goal starts paused unless it is created with `start`. If an app named Goals already exists, the seeder leaves it alone and creates no second one: point `appId` at yours.
+
+The app's buttons run `goal-actions` and `goal-tick` as the script's owning agent. The seeded scripts are global and have no owner, so on a fresh install the buttons answer `no owning agent to run as`. Until then, create and answer goals by running `goal-actions` with `lane.appId` (an agent's `script-run`). As a button, a script takes the app id from the app and ignores any `lane` in the button input, so a button never turns on `checkScripts` or `sqlChecks`.
 
 How a person is asked:
 
@@ -16,7 +20,7 @@ Inputs:
 
 | Input | Default | Effect |
 | --- | --- | --- |
-| `appId` | empty | The Goals app holding the `goal`, `goal_event` and `hitl` rows. Required: empty makes each run a no-op that returns `lane.appId missing`. |
+| `appId` | the seeded Goals app | The Goals app holding the `goal`, `goal_event` and `hitl` rows. Empty makes each run a no-op that returns `lane.appId missing`. |
 | `appUrl` | empty | Dashboard base URL for links in Slack messages and requests. Empty = no links; messages name the goal page and Approval requests instead. |
 | `dmUserId` | empty | Slack user id that gets the questions in a bot DM (needs the `SLACK_BOT_TOKEN` config). Empty = no DM. |
 | `personUserId` | empty | Swarm user id that answers one-click requests. Empty = plain DMs, no request. |
@@ -28,10 +32,10 @@ Inputs:
 ```json
 {
   "name": "goal-driver",
-  "description": "Goals lane: one goal-tick run over the Goals app. Seeded off; set appId first.",
+  "description": "Goals lane: one goal-tick run over the Goals app. Seeded off.",
   "enabled": false,
   "input": {
-    "appId": "",
+    "appId": "b5fc52e0-6ac0-4b05-837f-44a91b43ec49",
     "appUrl": "",
     "dmUserId": "",
     "personUserId": "",

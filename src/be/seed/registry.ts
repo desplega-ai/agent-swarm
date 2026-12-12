@@ -9,6 +9,7 @@
 import { scriptsSeeder } from "../seed-scripts";
 import { skillsSeeder } from "../seed-skills";
 import { agentFsProvisionSeeder } from "./agent-fs-provision";
+import { appsSeeder } from "./apps-seeder";
 import { runSeeders } from "./runner";
 import { createSchedulesSeeder } from "./schedules-seeder";
 import {
@@ -30,6 +31,8 @@ export function buildSeeders(env: NodeJS.ProcessEnv = process.env): Seeder[] {
   if (isSeedScriptsEnabled(env)) seeders.push(scriptsSeeder);
   if (isSeedSkillsEnabled(env)) seeders.push(skillsSeeder);
   if (isSeedWorkflowsEnabled(env)) seeders.push(workflowsSeeder);
+  // Apps belong to a workflow lane (the Goals app to goal-driver) and wire seeded scripts, so they seed after both.
+  if (isSeedWorkflowsEnabled(env)) seeders.push(appsSeeder);
   if (isSeedSchedulesEnabled(env)) seeders.push(createSchedulesSeeder(undefined, env));
   return seeders;
 }

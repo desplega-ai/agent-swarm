@@ -24,6 +24,8 @@ export const argsSchema = z.object({
   dryRun: z.any().optional(),
   // Install settings from the goal-driver workflow inputs (goal-tick passes them on); appId is the Goals app.
   lane: z.object({ appId: z.string() }).passthrough().optional(),
+  // Set by the app action runner (never by the caller) when a Goals app button runs this script.
+  app: z.object({ id: z.string() }).passthrough().optional(),
 });
 
 // Set from args.lane at the start of each run (every run evaluates the module afresh).
@@ -55,6 +57,8 @@ function capLabel(forever: boolean, maxIterations: number): string {
 
 export default async function (args: z.infer<typeof argsSchema> | undefined, ctx: ScriptContext) {
   const a: any = args ?? {};
+  // As an app action the caller's input may carry a lane of its own: only the runner-set app.id counts.
+  if (a.app?.id) a.lane = { appId: String(a.app.id) };
   if (!a.lane?.appId) return { ok: false, error: "lane.appId missing: pass the Goals app id (the goal-driver workflow's appId input)" };
   APP = a.lane.appId;
   const sw: any = ctx.swarm;

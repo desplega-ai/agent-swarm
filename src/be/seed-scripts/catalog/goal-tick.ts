@@ -46,6 +46,8 @@ export const argsSchema = z.object({
     // "on" allows checkKind sql (one SELECT run with goal-tick's db_query access). Default off.
     sqlChecks: z.union([z.boolean(), z.string()]).optional(),
   }).optional(),
+  // Set by the app action runner (never by the caller) when a Goals app button runs this script.
+  app: z.object({ id: z.string() }).passthrough().optional(),
 });
 
 // Set from args.lane at the start of each run (every run evaluates the module afresh).
@@ -368,7 +370,9 @@ function stars(s: string): string {
 
 export default async function (args: z.infer<typeof argsSchema> | undefined, ctx: ScriptContext) {
   const a = args ?? {};
-  const lane = a.lane;
+  // As an app action (Run tick now, Check now) the caller's input may carry a lane that turns on
+  // check scripts or SQL checks: only the runner-set app.id counts, with every lane option off.
+  const lane: typeof a.lane = a.app?.id ? { appId: String(a.app.id) } : a.lane;
   if (!lane?.appId) return { ok: false, error: "lane.appId missing: set the goal-driver workflow's appId input to the Goals app id" };
   APP = lane.appId;
   const appUrl = String(lane.appUrl ?? "").trim().replace(/\/+$/, "");

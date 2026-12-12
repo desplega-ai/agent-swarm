@@ -9,6 +9,14 @@ import goalDriverContent from "../../templates/workflows/goal-driver/content.md"
   type: "text",
 };
 import {
+  createAppRow,
+  getAppRow,
+  listAllAppRowsForMigrationUnlocked,
+  listAppRows,
+  patchAppRow,
+} from "../apps/row-store";
+import { createApp, getApp } from "../apps/store";
+import {
   closeDb,
   computeContentHash,
   createWorkflow,
@@ -16,7 +24,9 @@ import {
   listWorkflows,
   updateWorkflow,
 } from "../be/db";
+import { getScriptById } from "../be/scripts/db";
 import { getSeedState, runSeeder } from "../be/seed";
+import { createAppsSeeder, GOALS_APP_ID } from "../be/seed/apps-seeder";
 import { loadSeedSchedules } from "../be/seed/schedules-seeder";
 import { recordSeedState } from "../be/seed/state-db";
 import {
@@ -26,7 +36,7 @@ import {
   seededWorkflowState,
   type WorkflowTemplateSource,
 } from "../be/seed/workflows-seeder";
-import { SEED_SCRIPTS } from "../be/seed-scripts";
+import { SEED_SCRIPTS, scriptsSeeder } from "../be/seed-scripts";
 import goalActions from "../be/seed-scripts/catalog/goal-actions";
 import goalOracle from "../be/seed-scripts/catalog/goal-oracle";
 import goalTick from "../be/seed-scripts/catalog/goal-tick";
@@ -367,7 +377,7 @@ describe("goals lane templates", () => {
     expect(result).toMatchObject({ created: 2, failed: [] });
     expect(await getWorkflow("goal-driver")).toMatchObject({
       enabled: false,
-      input: { appId: "", dmUserId: "", personUserId: "", dryRun: "off" },
+      input: { appId: GOALS_APP_ID, dmUserId: "", personUserId: "", dryRun: "off" },
     });
     expect(await getWorkflow("goal-ask")).toMatchObject({ enabled: false });
   });
@@ -401,5 +411,151 @@ describe("goals lane templates", () => {
         error: expect.stringContaining("lane.appId"),
       });
     }
+  });
+});
+
+describe("seeded Goals app", () => {
+  /** Seed only the Goals scripts: the app seeder wires them by name. */
+  async function seedGoalScripts(): Promise<void> {
+    const goalOnly = {
+      ...scriptsSeeder,
+      items: () => scriptsSeeder.items().filter((item) => item.key.startsWith("goal-")),
+    };
+    const result = await runSeeder(goalOnly, { quiet: true, scriptEmbeddingMode: "skip" });
+    expect(result).toMatchObject({ created: 3, failed: [] });
+  }
+
+  /** ctx.swarm over the real app row store, so every write is checked against the seeded definition. */
+  function storeCtx() {
+    const ok = (data: unknown) => ({ success: true, status: 200, data: { success: true, data } });
+    const refused = (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      return { success: false, status: 200, data: { success: false, message }, message };
+    };
+    const model = async (appId: string, name: string) =>
+      (await getApp(appId))!.definition.models[name]!;
+    type Args = { appId: string; model: string; rowId: string; values: Record<string, unknown> };
+    const swarm = {
+      async app_row_create(a: Args) {
+        try {
+          return ok({
+            row: await createAppRow(a.appId, a.model, await model(a.appId, a.model), a.values),
+          });
+        } catch (error) {
+          return refused(error);
+        }
+      },
+      async app_row_get(a: Args) {
+        const row = await getAppRow(a.appId, a.model, a.rowId);
+        return row ? ok({ row }) : refused("Row not found.");
+      },
+      async app_rows_list(a: Args & { equals?: Record<string, string | number | boolean> }) {
+        const equals = Object.entries(a.equals ?? {}).map(([column, value]) => ({ column, value }));
+        const rows = await listAppRows(a.appId, a.model, equals);
+        return ok({ rows, total: rows.length });
+      },
+      async app_row_patch(a: Args) {
+        try {
+          const row = await patchAppRow(
+            a.appId,
+            a.model,
+            await model(a.appId, a.model),
+            a.rowId,
+            a.values,
+          );
+          return row ? ok({ row }) : refused("Row not found.");
+        } catch (error) {
+          return refused(error);
+        }
+      },
+      async script_run(a: { name: string; args: never }) {
+        if (a.name !== "goal-oracle") return refused(`unexpected script ${a.name}`);
+        return { success: true, status: 200, data: { result: await goalOracle(a.args, ctx) } };
+      },
+    };
+    const ctx = { swarm } as never;
+    return ctx;
+  }
+
+  test("a fresh install gets an empty Goals app with the models the scripts use, wired to the seeded scripts", async () => {
+    await seedGoalScripts();
+    expect(await runSeeder(createAppsSeeder(), { quiet: true })).toMatchObject({
+      created: 1,
+      failed: [],
+    });
+    const app = await getApp(GOALS_APP_ID);
+    expect(app?.name).toBe("Goals");
+
+    const used = new Set<string>();
+    for (const script of SEED_SCRIPTS.filter((s) => s.name.startsWith("goal-"))) {
+      for (const m of script.source.matchAll(/model: "(\w+)"|rows\("(\w+)"/g))
+        used.add(m[1] ?? m[2]!);
+    }
+    expect([...used].sort()).toEqual(["goal", "goal_event", "hitl"]);
+    for (const name of used) {
+      expect(app!.definition.models[name]).toBeDefined();
+      expect(await listAllAppRowsForMigrationUnlocked(GOALS_APP_ID, name)).toEqual([]);
+    }
+
+    const seededIds = new Set(
+      SEED_SCRIPTS.filter((s) => s.name.startsWith("goal-")).map((s) => s.name),
+    );
+    for (const action of Object.values(app!.definition.actions ?? {})) {
+      if (action.kind !== "script") continue;
+      expect(seededIds.has((await getScriptById(action.scriptId))!.name)).toBe(true);
+    }
+
+    expect(await runSeeder(createAppsSeeder(), { quiet: true })).toMatchObject({
+      created: 0,
+      skippedUnchanged: 1,
+      failed: [],
+    });
+  });
+
+  test("a user app with the same name is left alone and no second app is created", async () => {
+    await seedGoalScripts();
+    await createApp({ name: "Goals", definition: { models: {} } as never });
+    expect(await runSeeder(createAppsSeeder(), { quiet: true })).toMatchObject({
+      created: 0,
+      failed: [],
+    });
+    expect(await getApp(GOALS_APP_ID)).toBeNull();
+  });
+
+  test("without the seeded scripts the app is not seeded", async () => {
+    expect(await runSeeder(createAppsSeeder(), { quiet: true })).toMatchObject({
+      created: 0,
+      failed: [],
+    });
+    expect(await getApp(GOALS_APP_ID)).toBeNull();
+  });
+
+  test("an app action writes a valid goal to the seeded app, and a dryRun tick over it returns ok", async () => {
+    await seedGoalScripts();
+    await runSeeder(createAppsSeeder(), { quiet: true });
+    const ctx = storeCtx();
+
+    // As an app action: the runner sets app.id; a caller-supplied lane is ignored.
+    const created = (await goalActions(
+      {
+        op: "create",
+        values: {
+          title: "Keep p95 under 300ms",
+          objective: "p95 latency under 300ms",
+          start: true,
+        },
+        app: { id: GOALS_APP_ID },
+        lane: { appId: "not-the-goals-app" },
+      },
+      ctx,
+    )) as { ok?: boolean };
+    expect(created).toMatchObject({ ok: true });
+    const goals = await listAllAppRowsForMigrationUnlocked(GOALS_APP_ID, "goal");
+    expect(goals).toHaveLength(1);
+
+    const tick = await goalTick({ dryRun: true, lane: { appId: GOALS_APP_ID } }, ctx);
+    expect(tick).toMatchObject({ ok: true, dryRun: true, processed: 1 });
+    expect((tick as { results: Array<{ action: string }> }).results[0]!.action).not.toBe("error");
+    expect(await listAllAppRowsForMigrationUnlocked(GOALS_APP_ID, "hitl")).toEqual([]);
   });
 });
