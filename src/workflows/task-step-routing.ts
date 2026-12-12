@@ -4,6 +4,7 @@ import {
   getTaskByWorkflowRunStepId,
   getWorkflowRun,
   getWorkflowRunStep,
+  getWorkflowRunStepsByRunId,
   markWorkflowStepTaskSuperseded,
   updateWorkflowRun,
   updateWorkflowRunStep,
@@ -20,6 +21,7 @@ import {
 } from "../types";
 import { checkpointStep, checkpointStepFailure } from "./checkpoint";
 import { getSuccessors } from "./definition";
+import { findDeferredJoins } from "./engine";
 import type { ExecutorRegistry } from "./executors/registry";
 import { resolveStepNode } from "./foreach-body";
 import { type ForeachSettleResult, resolveForeachParent, settleForeachChild } from "./foreach-join";
@@ -173,11 +175,17 @@ export async function checkpointPortStepAndResolveSuccessors(
     }
     await checkpointStep(runId, stepId, nodeId, { output, nextPort }, ctx);
     await updateWorkflowRun(runId, { status: "running" });
+    const successors = getSuccessors(def, nodeId, nextPort);
+    // A missing port may release a sibling's join. Hand it to the same
+    // claimed walk so a concurrent finalizer cannot drop it.
+    if (!successors.length && def.nodes.find((node) => node.id === nodeId)?.next) {
+      successors.push(...findDeferredJoins(def, await getWorkflowRunStepsByRunId(runId)));
+    }
     return {
       claimed: true,
       foreachChild: false,
       joined: true,
-      successors: getSuccessors(def, nodeId, nextPort),
+      successors,
       runFailed: false,
     };
   });
