@@ -530,6 +530,25 @@ describe("seeded Goals app", () => {
     expect(await getApp(GOALS_APP_ID)).toBeNull();
   });
 
+  test("a partial install missing goal-oracle (run by goal-actions, not an app action) seeds no app", async () => {
+    const noOracle = {
+      ...scriptsSeeder,
+      items: () =>
+        scriptsSeeder
+          .items()
+          .filter((item) => item.key.startsWith("goal-") && item.key !== "goal-oracle"),
+    };
+    expect(await runSeeder(noOracle, { quiet: true, scriptEmbeddingMode: "skip" })).toMatchObject({
+      created: 2,
+      failed: [],
+    });
+    expect(await runSeeder(createAppsSeeder(), { quiet: true })).toMatchObject({
+      created: 0,
+      failed: [],
+    });
+    expect(await getApp(GOALS_APP_ID)).toBeNull();
+  });
+
   test("an app action writes a valid goal to the seeded app, and a dryRun tick over it returns ok", async () => {
     await seedGoalScripts();
     await runSeeder(createAppsSeeder(), { quiet: true });

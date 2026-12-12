@@ -32,6 +32,25 @@ function scriptNames(definition: Record<string, unknown>): string[] {
   return [...new Set(actions.filter((a) => a.kind === "script").map((a) => String(a.scriptId)))];
 }
 
+/**
+ * True when every named global script exists, and so does every global script they
+ * run by literal name (goal-actions runs goal-oracle), so a partial install seeds no app.
+ */
+async function scriptsResolve(names: string[]): Promise<boolean> {
+  const queue = [...names];
+  const seen = new Set<string>();
+  while (queue.length) {
+    const name = queue.pop()!;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const script = await getScript({ name, scope: "global", scopeId: null });
+    if (!script) return false;
+    for (const m of script.source.matchAll(/script_run\(\{\s*name:\s*"([^"]+)"/g))
+      queue.push(m[1]!);
+  }
+  return true;
+}
+
 export function createAppsSeeder(
   bundles: readonly string[] = BUILT_IN_APP_BUNDLES,
 ): Seeder<AppSeedItem> {
@@ -43,11 +62,7 @@ export function createAppsSeeder(
       const items: AppSeedItem[] = [];
       for (const bundle of parsed) {
         // The app wires seeded global scripts; with SEED_SCRIPTS_ENABLED off they may be absent.
-        const names = scriptNames(bundle.app.definition);
-        const scripts = await Promise.all(
-          names.map((name) => getScript({ name, scope: "global", scopeId: null })),
-        );
-        if (scripts.some((script) => !script)) continue;
+        if (!(await scriptsResolve(scriptNames(bundle.app.definition)))) continue;
         items.push({
           key: bundle.app.name,
           contentHash: computeContentHash(canonicalJson(bundle.app)),

@@ -811,6 +811,9 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     const last = reviews.filter((rv) => verdict(rv)).sort((x, y) => String(x.submitted_at).localeCompare(String(y.submitted_at))).pop();
     if (!last || verdict(last) !== "approve") return { ok: false, head, why: `${p} not approved by a person other than its author` };
     if (last.commit_id !== head) return { ok: false, head, why: `${p} approved at ${String(last.commit_id).slice(0, 7)}, head ${head.slice(0, 7)}` };
+    // author_association COLLABORATOR includes read and triage roles: the approver needs verified write access (maintain maps to write here).
+    const perm = await gh(`/repos/${repo}/collaborators/${encodeURIComponent(last.user.login)}/permission`).catch(() => null);
+    if (!["admin", "write"].includes(perm?.permission)) return { ok: false, head, why: `${p} approver ${last.user.login} has no verified write access (${perm?.permission ?? "lookup failed"})` };
     const sa = spec(g).args ?? {};
     const frozen = String(sa.frozenPath ?? "checks").replace(/\/+$/, "") + "/";
     const judgeWf = String(sa.workflowFile ?? "");

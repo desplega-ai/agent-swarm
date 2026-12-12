@@ -412,10 +412,18 @@ describe("goal-tick routes a gate merge only on a person's approval", () => {
     question: "Merge desplega-ai/demo#7?",
     status: "open",
   };
-  async function run(reviews: Row[]) {
+  // permissions: login -> collaborator permission; a login without one gets a 404 lookup.
+  async function run(reviews: Row[], permissions: Record<string, string> = {}) {
     const real = globalThis.fetch;
     globalThis.fetch = (async (url: string) => {
       const path = String(url).replace("https://api.github.com", "");
+      const login = path.match(/\/collaborators\/([^/]+)\/permission$/)?.[1];
+      if (login !== undefined) {
+        const permission = permissions[decodeURIComponent(login)];
+        return permission
+          ? new Response(JSON.stringify({ permission }), { status: 200 })
+          : new Response("{}", { status: 404 });
+      }
       const body = path.endsWith("/pulls/7")
         ? {
             state: "open",
@@ -474,19 +482,27 @@ describe("goal-tick routes a gate merge only on a person's approval", () => {
     expect(g.reason).toContain("not approved by a person other than its author");
   });
 
-  test("an APPROVED review from a collaborator who is not the author routes one merge task", async () => {
-    const { tasks, gate: g } = await run([
-      {
-        state: "APPROVED",
-        body: "",
-        user: { login: "taras", type: "User" },
-        author_association: "MEMBER",
-        commit_id: HEAD,
-        submitted_at: "2026-12-02",
-      },
-    ]);
+  const approval = (association: string) => ({
+    state: "APPROVED",
+    body: "",
+    user: { login: "taras", type: "User" },
+    author_association: association,
+    commit_id: HEAD,
+    submitted_at: "2026-12-02",
+  });
+
+  test("an APPROVED review from a non-author with verified write access routes one merge task", async () => {
+    const { tasks, gate: g } = await run([approval("MEMBER")], { taras: "write" });
     expect(tasks).toHaveLength(1);
     expect(g.reason).toContain("routed merge task");
+  });
+
+  test("a COLLABORATOR approval without verified write access routes no merge", async () => {
+    for (const permissions of [{}, { taras: "read" }]) {
+      const { tasks, gate: g } = await run([approval("COLLABORATOR")], permissions);
+      expect(tasks).toEqual([]);
+      expect(g.reason).toContain("has no verified write access");
+    }
   });
 });
 
