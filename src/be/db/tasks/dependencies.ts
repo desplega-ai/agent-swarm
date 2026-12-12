@@ -21,13 +21,19 @@ export const MAX_DEPENDENCY_GRAPH_DEPTH = 50;
 /** Maximum total transitive prerequisite nodes walked during validation. */
 export const MAX_DEPENDENCY_GRAPH_NODES = 500;
 
+export const UNUSABLE_DEPENDENCY_STATUSES: ReadonlySet<string> = new Set([
+  "failed",
+  "cancelled",
+  "superseded",
+]);
+
 /**
  * Validates `dependsOn` prerequisites for a task being created (or updated):
  * 1. Enforces a maximum unique prerequisite count (`MAX_TASK_DEPENDS_ON`).
  * 2. Rejects self-dependencies.
  * 3. Locks direct prerequisites in stable ID order (`FOR UPDATE` on Postgres)
- *    through the caller's transaction so concurrent fail/cancel cannot race the insert.
- * 4. Rejects unknown / nonexistent and already-failed or cancelled prerequisites.
+ *    through the caller's transaction so concurrent status changes cannot race the insert.
+ * 4. Rejects missing, failed, cancelled or superseded prerequisites.
  * 5. Loads the transitive prerequisite subgraph via batched level-by-level queries
  *    bounded by `MAX_DEPENDENCY_GRAPH_DEPTH` and `MAX_DEPENDENCY_GRAPH_NODES`,
  *    then rejects dependency cycles via in-memory 3-color DFS.
@@ -63,7 +69,7 @@ export async function validateTaskDependencies(
     if (!depRow) {
       throw new TaskDependencyValidationError(`Dependency task "${depId}" not found.`);
     }
-    if (depRow.status === "failed" || depRow.status === "cancelled") {
+    if (UNUSABLE_DEPENDENCY_STATUSES.has(depRow.status)) {
       throw new TaskDependencyValidationError(`Cannot depend on ${depRow.status} task "${depId}".`);
     }
     adjacency.set(depId, parseDependsOn(depRow.dependsOn));
