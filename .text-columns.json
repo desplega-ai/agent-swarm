@@ -4203,6 +4203,9 @@
     "workspace": {
       "exempt": "JSON workspace mount path, slot count and size"
     },
+    "identity": {
+      "exempt": "workload identity name, a provider account reference"
+    },
     "resolved_image": {
       "exempt": "provider artifact reference"
     },

@@ -601,6 +601,10 @@
       "description": "Runtime pools, controllers and the worker socket under MULTI_RUNTIME_ENABLED=false",
       "scenarios": ["runtime-pools", "platformb-runtime"]
     },
+    "runtime-pool-identity": {
+      "description": "A pool's identity reaches its Kubernetes pods in place of K8S_SERVICE_ACCOUNT, is refused without the workloadIdentity trait or with a name Kubernetes would reject, and is set and cleared over HTTP",
+      "scenarios": ["runtime-pool-identity"]
+    },
     "script-apis": {
       "description": "A saved script is published as a public endpoint, called with its bearer secret, rotated, disabled and deleted.",
       "scenarios": ["script-apis"]
