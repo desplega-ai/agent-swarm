@@ -41,7 +41,9 @@ export const workflowSchedules: Scenario = {
       );
 
       // ── create: validation ──────────────────────────────────────────────────
-      const base = { name: name("bad"), cronExpression: YEARLY, taskTemplate: "x" };
+      const task = { name: name("bad"), taskTemplate: "x" };
+      const base = { ...task, cronExpression: YEARLY };
+      const oneTime = { ...task, scheduleType: "one_time" };
       expectStatus(
         await ctx.api("POST", "/api/schedules", { apiKey: null, body: base }),
         [401],
@@ -50,6 +52,16 @@ export const workflowSchedules: Scenario = {
       const invalid: Array<[string, Record<string, unknown>, number, string]> = [
         ["no name", { cronExpression: YEARLY, taskTemplate: "x" }, 400, ""],
         ["a malformed cron expression", { ...base, cronExpression: "not a cron" }, 400, "cron"],
+        ["a negative interval", { ...task, intervalMs: -1 }, 400, "intervalMs"],
+        ["a negative delay", { ...oneTime, delayMs: -1 }, 400, "delayMs"],
+        // A second valid timing distinguishes zero from an omitted duration.
+        ["a zero interval with a cron", { ...base, intervalMs: 0 }, 400, "intervalMs"],
+        [
+          "a zero delay with a future runAt",
+          { ...oneTime, delayMs: 0, runAt: new Date(Date.now() + HOUR_MS).toISOString() },
+          400,
+          "delayMs",
+        ],
         [
           "an agent-task without a template",
           { name: name("bad"), cronExpression: YEARLY },
@@ -139,6 +151,11 @@ export const workflowSchedules: Scenario = {
           );
         }
       }
+
+      expect(
+        !ctx.db.get(sql`SELECT id FROM scheduled_tasks WHERE name = ${task.name}`),
+        "rejected schedule requests leave no row behind",
+      );
 
       // ── create: workflow, agent-task and one-time targets ────────────────────
       const createdFlow = await ctx.api("POST", "/api/schedules", {
