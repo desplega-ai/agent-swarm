@@ -8,8 +8,12 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { OpenCodeEvent } from "@opencode/sdk";
 import { normalizeSessionLogs, type SessionLogRecord } from "../../apps/ui/src/logs-parser";
+import { getBasePrompt } from "../prompts/base-prompt";
 import { renderContextBoundNote } from "../prompts/context-bound-note";
 import {
   _setOpencodeSdkLoaderForTests,
@@ -234,6 +238,78 @@ afterEach(() => {
 });
 
 describe("OpencodeAdapter — host and config wiring", () => {
+  test("sends the snapshot read paths to OpenCode without discovering the shared CLAUDE.md", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "opencode-instructions-"));
+    try {
+      const instructionFiles = {
+        claudeMdPath: join(directory, "CLAUDE.md"),
+        toolsMdPath: join(directory, "TOOLS.md"),
+      };
+      const claudeMd = `Notes B: read /workspace/TOOLS.md\n${"b".repeat(22_000)}\nFull notes B`;
+      await writeFile(instructionFiles.claudeMdPath, claudeMd);
+      await writeFile(instructionFiles.toolsMdPath, "Tools B");
+      const systemPrompt = await getBasePrompt({
+        role: "worker",
+        agentId: "agent-1",
+        provider: "opencode",
+        traits: new OpencodeAdapter().traits,
+        claudeMd,
+        instructionFiles,
+      });
+      const { host } = await runSession(
+        [succeeded],
+        testConfig({ systemPrompt, instructionFiles }),
+      );
+      const prompt: string = configOf(host).agent.swarm.prompt;
+      expect(prompt).toContain("Notes B");
+      expect(prompt).not.toContain("Full notes B");
+      expect(prompt).not.toContain("/workspace/CLAUDE.md");
+      expect(prompt).not.toContain("/workspace/TOOLS.md");
+      const notesPath = prompt.match(/\[\.\.\.truncated, see (.*?) for full content\]/)?.[1];
+      const toolsPath = prompt.match(/`([^`]*\/TOOLS\.md)` holds your environment notes/)?.[1];
+      expect(notesPath).toBe(instructionFiles.claudeMdPath);
+      expect(toolsPath).toBe(instructionFiles.toolsMdPath);
+      expect(await readFile(notesPath!, "utf8")).toBe(claudeMd);
+      expect(await readFile(toolsPath!, "utf8")).toBe("Tools B");
+      expect(host.created).toEqual([{ location: { directory: testConfig().cwd }, agent: "swarm" }]);
+      for (const hook of ["context", "compaction"]) {
+        const event = {
+          sessionID: "ses_native_child",
+          agent: "general",
+          system: [
+            {
+              type: "text",
+              text: "Instructions from: /workspace/CLAUDE.md\nSTALE_PROFILE",
+              metadata: {
+                experimental: {
+                  instructions: [
+                    {
+                      key: "core/instructions",
+                      text: "Instructions from: /workspace/CLAUDE.md\nSTALE_PROFILE",
+                    },
+                    {
+                      key: "core/cwd-instructions",
+                      text: "Instructions from: /repo/CLAUDE.md\nPROJECT_RULES",
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+          messages: [],
+        };
+        await host.sessionHooks[hook]?.fn(event);
+        const context = event.system.map((part) => part.text).join("\n");
+        expect(context).toContain(instructionFiles.claudeMdPath);
+        expect(context).toContain(instructionFiles.toolsMdPath);
+        expect(context).toContain("PROJECT_RULES");
+        expect(context).not.toContain("STALE_PROFILE");
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
   test("passes the per-task config as content and the swarm plugin as an object", async () => {
     const { host } = await runSession([succeeded], testConfig({ contextKey: "ctx-1" }));
     const config = configOf(host);

@@ -12,11 +12,16 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OpenCode, type OpenCodeEvent } from "@opencode/sdk";
-import { applyProviderKeySplice, type OpencodeConfig } from "../providers/opencode-adapter";
+import {
+  _setOpencodeSdkLoaderForTests,
+  applyProviderKeySplice,
+  OpencodeAdapter,
+  type OpencodeConfig,
+} from "../providers/opencode-adapter";
 
 const TEST_TIMEOUT_MS = 60_000;
 
@@ -24,6 +29,8 @@ const PICKED = "sk-helmcode-picked-live-0123456789";
 const POOL_IN_PROCESS_ENV = "sk-helmcode-wrong-aaaaaaaaaa,sk-helmcode-wrong-bbbbbbbbbb";
 
 type SeenRequest = { path: string; authorization: string | null; model?: string };
+const instructionRequests: string[] = [];
+let instructionReadPaths: string[] | undefined;
 
 let server: ReturnType<typeof Bun.serve>;
 let directory: string;
@@ -31,7 +38,7 @@ const seen: SeenRequest[] = [];
 let prevHelmcodeKey: string | undefined;
 
 /** One streamed (or plain) assistant turn that says "pong". */
-function completion(model: string, stream: boolean): Response {
+function completion(model: string, stream: boolean, readPaths?: string[]): Response {
   const base = { id: "chatcmpl-test", created: 0, model };
   const usage = { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 };
   if (!stream) {
@@ -50,11 +57,25 @@ function completion(model: string, stream: boolean): Response {
   }
   const chunk = (body: Record<string, unknown>) =>
     `data: ${JSON.stringify({ ...base, object: "chat.completion.chunk", ...body })}\n\n`;
+  const delta = readPaths
+    ? {
+        role: "assistant",
+        tool_calls: readPaths.map((path, index) => ({
+          index,
+          id: `call_test_${index}`,
+          type: "function",
+          function: { name: "read", arguments: JSON.stringify({ path }) },
+        })),
+      }
+    : { role: "assistant", content: "pong" };
   const sse =
     chunk({
-      choices: [{ index: 0, delta: { role: "assistant", content: "pong" }, finish_reason: null }],
+      choices: [{ index: 0, delta, finish_reason: null }],
     }) +
-    chunk({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage }) +
+    chunk({
+      choices: [{ index: 0, delta: {}, finish_reason: readPaths ? "tool_calls" : "stop" }],
+      usage,
+    }) +
     "data: [DONE]\n\n";
   return new Response(sse, { headers: { "content-type": "text/event-stream" } });
 }
@@ -71,8 +92,36 @@ beforeAll(() => {
         authorization: req.headers.get("authorization"),
         model: body?.model,
       });
+      if (url.pathname === "/mcp" && req.method === "POST") {
+        if (body.method === "initialize")
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              protocolVersion: body.params.protocolVersion,
+              serverInfo: { name: "swarm", version: "1" },
+              capabilities: { tools: {} },
+            },
+          });
+        if (body.method === "tools/list")
+          return Response.json({
+            jsonrpc: "2.0",
+            id: body.id,
+            result: { tools: [{ name: "store-progress", inputSchema: { type: "object" } }] },
+          });
+        return new Response(null, { status: 202 });
+      }
       if (url.pathname.endsWith("/chat/completions")) {
-        return completion(String(body?.model ?? ""), body?.stream === true);
+        const messages = JSON.stringify(body.messages);
+        instructionRequests.push(messages);
+        return completion(
+          String(body?.model ?? ""),
+          body?.stream === true,
+          instructionRequests.length === 1 &&
+            instructionReadPaths?.every((path) => messages.includes(path))
+            ? instructionReadPaths
+            : undefined,
+        );
       }
       return new Response("not found", { status: 404 });
     },
@@ -116,6 +165,109 @@ async function runOnePrompt(config: OpencodeConfig): Promise<string> {
 }
 
 describe("provider key splice through the real OpenCode host", () => {
+  test.each(["swarm", "general"])(
+    "%s keeps native repo CLAUDE.md with session instruction copies and an explicit cwd",
+    async (agent) => {
+      const repo = join(directory, `instructions-repo-${agent}`);
+      const snapshot = join(directory, `instructions-snapshot-${agent}`);
+      mkdirSync(repo);
+      mkdirSync(snapshot);
+      writeFileSync(join(repo, "CLAUDE.md"), "PROJECT_CLAUDE_CANARY");
+      const claudeMdPath = join(snapshot, "CLAUDE.md");
+      const toolsMdPath = join(snapshot, "TOOLS.md");
+      writeFileSync(claudeMdPath, "FRESH_CLAUDE_CANARY");
+      writeFileSync(toolsMdPath, "FRESH_TOOLS_CANARY");
+      const previous = process.env.SKIP_SESSION_SUMMARY;
+      const previousHome = process.env.OPENCODE_TEST_HOME;
+      process.env.OPENCODE_TEST_HOME = directory;
+      mkdirSync(join(directory, ".claude"), { recursive: true });
+      const stalePath = join(directory, ".claude", "CLAUDE.md");
+      writeFileSync(stalePath, "STALE_PROFILE_CANARY");
+      process.env.SKIP_SESSION_SUMMARY = "1";
+      const url = `http://127.0.0.1:${server.port}`;
+      instructionRequests.length = 0;
+      instructionReadPaths = [claudeMdPath, toolsMdPath];
+      _setOpencodeSdkLoaderForTests(async () => ({
+        sdk: {
+          OpenCode: {
+            async create(options) {
+              const config = JSON.parse(options?.config?.content ?? "{}");
+              const host = await OpenCode.create({
+                ...options,
+                config: {
+                  directory: snapshot,
+                  content: JSON.stringify({ ...config, instructions: [stalePath] }),
+                },
+                models: { fetch: false },
+                fetch: Object.assign(
+                  (input: RequestInfo | URL, init?: RequestInit) => {
+                    const target = new URL(input instanceof Request ? input.url : String(input));
+                    if (target.origin === url) return fetch(input, init);
+                    return Promise.resolve(new Response("disabled in test", { status: 404 }));
+                  },
+                  { preconnect() {} },
+                ),
+              });
+              return {
+                ...host,
+                sessions: {
+                  ...host.sessions,
+                  async create(input) {
+                    const parent = await host.sessions.create(input);
+                    if (agent === "swarm") return parent;
+                    // A real native child shares the task host but not the
+                    // primary-only swarm agent prompt.
+                    return host.sessions.create({ ...input, parentID: parent.id, agent });
+                  },
+                },
+              };
+            },
+          },
+        } as typeof import("@opencode/sdk"),
+      }));
+      try {
+        const adapter = new OpencodeAdapter();
+        const session = await adapter.createSession({
+          apiUrl: url,
+          apiKey: "example-test-key",
+          agentId: "11111111-1111-4111-8111-111111111111",
+          taskId: "22222222-2222-4222-8222-222222222222",
+          role: "worker",
+          cwd: repo,
+          logFile: join(directory, "instruction-test.jsonl"),
+          model: "helmcode/glm5.3",
+          env: { HELMCODE_API_KEY: PICKED, HELMCODE_BASE_URL: `${url}/v1` },
+          systemPrompt: `Read ${claudeMdPath} and ${toolsMdPath}.`,
+          prompt: "say pong",
+          instructionFiles: { claudeMdPath, toolsMdPath },
+        });
+        const result = await session.waitForCompletion();
+        expect(result.failureReason).toBeUndefined();
+        expect(result.exitCode).toBe(0);
+        expect(instructionRequests[0]).toContain(claudeMdPath);
+        expect(instructionRequests[0]).toContain(toolsMdPath);
+        const requests = instructionRequests.join("\n");
+        for (const expected of [
+          "PROJECT_CLAUDE_CANARY",
+          "FRESH_CLAUDE_CANARY",
+          "FRESH_TOOLS_CANARY",
+          `Working directory: ${repo}`,
+        ]) {
+          expect(requests.includes(expected)).toBe(true);
+        }
+        expect(requests.includes("STALE_PROFILE_CANARY")).toBe(false);
+      } finally {
+        _setOpencodeSdkLoaderForTests(null);
+        instructionReadPaths = undefined;
+        if (previousHome === undefined) delete process.env.OPENCODE_TEST_HOME;
+        else process.env.OPENCODE_TEST_HOME = previousHome;
+        if (previous === undefined) delete process.env.SKIP_SESSION_SUMMARY;
+        else process.env.SKIP_SESSION_SUMMARY = previous;
+      }
+    },
+    TEST_TIMEOUT_MS,
+  );
+
   test(
     "sends the picked key and the bare model id to the provider's baseURL",
     async () => {
