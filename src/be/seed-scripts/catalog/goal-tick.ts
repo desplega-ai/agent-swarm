@@ -687,6 +687,9 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
         if (req.status === "approved") {
           const run: any = un(await sw.workflow_getRun({ id: na.runId }));
           const value = run?.run?.context?.ask?.responses?.pick ?? null;
+          // The request turns approved before the workflow resumes and writes the pick: keep the ask
+          // pending until the pick is readable, and give up only once the run ended without one.
+          if (typeof value !== "string" && !RUN_TERMINAL.includes(run?.run?.status)) { r.action = "answer not readable yet"; continue; }
           if (closed) {
             // v21: a late stop or pause still applies (it only stops spending); a late met gets a DM saying why not.
             const verb = typeof value === "string" ? value.split(":")[0] : "";
@@ -801,7 +804,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     const pr = await gh(`/repos/${repo}/pulls/${n}`);
     if (pr.state !== "open") return { ok: false, why: `${p} ${pr.state}` };
     const head = String(pr.head?.sha ?? "");
-    const reviews: any[] = await gh(`/repos/${repo}/pulls/${n}/reviews?per_page=100`);
+    const reviews: any[] = await ghAll(`/repos/${repo}/pulls/${n}/reviews`);
     // Gate rows are app data and review bodies are free text, so the merge decision is a person's
     // GitHub APPROVED review: a human with write access who is not the PR author. A bot "**Approve**" body never counts.
     const author = String(pr.user?.login ?? "");
@@ -817,10 +820,10 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     const sa = spec(g).args ?? {};
     const frozen = String(sa.frozenPath ?? "checks").replace(/\/+$/, "") + "/";
     const judgeWf = String(sa.workflowFile ?? "");
-    const files: any[] = await gh(`/repos/${repo}/pulls/${n}/files?per_page=100`);
+    const files: any[] = await ghAll(`/repos/${repo}/pulls/${n}/files`);
     const judgeEdit = files.map((f) => String(f.filename)).find((f) => f.startsWith(frozen) || /^\.github\/workflows\/[^/]*harness[^/]*\.ya?ml$/.test(f));
     if (judgeEdit) return { ok: false, head, why: `${p} edits the judge (${judgeEdit})` };
-    const runs: any[] = (await gh(`/repos/${repo}/actions/runs?head_sha=${head}&per_page=100`)).workflow_runs ?? [];
+    const runs: any[] = await ghAll(`/repos/${repo}/actions/runs?head_sha=${head}`, "workflow_runs");
     const latest = new Map<string, any>();
     for (const w of runs) {
       if (judgeWf && String(w.path ?? "").endsWith(`/${judgeWf}`)) continue;
@@ -991,6 +994,19 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     const r = await fetch("https://api.github.com" + path, { headers: { Authorization: "Bearer [REDACTED:GITHUB_TOKEN]", "User-Agent": "goal-tick", Accept: "application/vnd.github+json" } });
     if (!r.ok) throw new Error(`GitHub ${r.status} on ${path}`);
     return r.json();
+  }
+  // Every page of a GitHub list (key: the array field of an object response). A list past 10 pages
+  // throws, so a gate never decides on a partial read: the caller's error leaves the gate open.
+  async function ghAll(path: string, key?: string): Promise<any[]> {
+    const out: any[] = [];
+    for (let page = 1; page <= 10; page++) {
+      const body = await gh(`${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+      const items = key ? body?.[key] : body;
+      if (!Array.isArray(items)) throw new Error(`GitHub ${path} page ${page} returned no list`);
+      out.push(...items);
+      if (items.length < 100) return out;
+    }
+    throw new Error(`GitHub ${path} has more than 10 pages; not read in full`);
   }
   async function checkPr(g: any, s: any): Promise<Verdict> {
     const repo = String(s.repo ?? "");
@@ -1175,12 +1191,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
   async function dispatch(g: any): Promise<{ taskIds: string[]; runId: string | null }> {
     if (dry) { writes.push({ goalId: g.id, dispatch: g.workMode }); return { taskIds: [], runId: null }; }
     if (g.workMode === "task") return { taskIds: [await send(g, brief(g, ""))], runId: null };
-    if (g.workMode === "rpi") {
-      const r1 = await send(g, "Use the `researching` skill.\n\n" + brief(g, "Phase 1/3 research: find out what the next step toward the objective needs. Put findings (or an agent-fs doc link) in your output."));
-      const r2 = await send(g, "Use the `planning` skill.\n\n" + brief(g, `Phase 2/3 planning: read the research output (get-task-details ${r1}) and write a concrete plan for ONE PR.`), [r1]);
-      const r3 = await send(g, "Use the `implementing` skill.\n\n" + brief(g, `Phase 3/3 implementing: implement the plan from task ${r2} (get-task-details). Open one PR, do not merge. Put the PR URL in your output.`), [r2]);
-      return { taskIds: [r1, r2, r3], runId: null };
-    }
+    if (g.workMode === "rpi") return { taskIds: await rpi(g, []), runId: null };
     if (g.workMode === "workflow") {
       if (!g.workflowId) throw new Error("workMode workflow needs workflowId");
       const r: any = un(await sw.workflow_trigger({ id: g.workflowId, wait: false, triggerData: { goalId: g.id, title: g.title, objective: g.objective, lastReason: g.lastReason ?? "", iteration: num(g.iterations, 0) + 1, brief: brief(g, ""), avoidAgentIds: jsv(g.routing)?.avoidAgentIds ?? [] } }));
@@ -1189,6 +1200,21 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
       return { taskIds: [], runId };
     }
     return { taskIds: [], runId: null };
+  }
+  // The three rpi phases after the ones already sent (have). Each sent id is saved on the row before
+  // the next send, so a failed send leaves a partial inflightTaskIds that the next tick resumes.
+  async function rpi(g: any, have: string[]): Promise<string[]> {
+    const ids = [...have];
+    const phases = [
+      () => "Use the `researching` skill.\n\n" + brief(g, "Phase 1/3 research: find out what the next step toward the objective needs. Put findings (or an agent-fs doc link) in your output."),
+      () => "Use the `planning` skill.\n\n" + brief(g, `Phase 2/3 planning: read the research output (get-task-details ${ids[0]}) and write a concrete plan for ONE PR.`),
+      () => "Use the `implementing` skill.\n\n" + brief(g, `Phase 3/3 implementing: implement the plan from task ${ids[1]} (get-task-details). Open one PR, do not merge. Put the PR URL in your output.`),
+    ];
+    for (let i = ids.length; i < phases.length; i++) {
+      ids.push(await send(g, phases[i]!(), i ? [ids[i - 1]!] : undefined));
+      if (i < phases.length - 1) await patch(g, { inflightTaskIds: [...ids] });
+    }
+    return ids;
   }
   // A graceful-shutdown resume marks a task superseded and continues it as a child
   // (parentTaskId = old id, created after the supersede). Follow that chain to the
@@ -1385,7 +1411,17 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     // iterCap is the app's display cap (N/5 or N/∞); keep it in sync with forever/maxIterations.
     if (g.iterCap !== capLabel(g)) g = await patch(g, { iterCap: capLabel(g) });
 
-    if (arr(g.inflightTaskIds).length || g.inflightRunId) {
+    // An rpi dispatch cut between phases (a failed send) left 1-2 saved ids and no counted iteration:
+    // send only the missing phases and count the iteration now, so research never runs twice.
+    const have = arr(g.inflightTaskIds);
+    if (g.workMode === "rpi" && !g.inflightRunId && have.length > 0 && have.length < 3) {
+      if (dry) { writes.push({ goalId: g.id, dispatch: "rpi", resume: have }); return { id: g.id, action: "dispatch", resumed: have }; }
+      const ids = await rpi(g, have);
+      g = await patch(g, { iterations: num(g.iterations, 0) + 1, inflightTaskIds: ids, inflightRunId: "", status: "active", nextCheckAt: null, ...clr(g) });
+      await event(g, "dispatch", { reason: `rpi iteration ${g.iterations}/${capLabel(g)} resumed at phase ${have.length + 1}/3: ${ids.join(", ")}`.slice(0, 500), taskId: ids[ids.length - 1] ?? null, runId: null });
+      return { id: g.id, action: "dispatch", resumed: have, taskIds: ids, runId: null };
+    }
+    if (have.length || g.inflightRunId) {
       const s = await settlement(g);
       if (!s.settled) return { id: g.id, action: "skip", reason: "work in flight" };
       const spent = Math.round((num(g.spentUsd, 0) + s.costUsd) * 10000) / 10000;

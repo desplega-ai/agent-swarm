@@ -9,6 +9,7 @@ const WORKER = "22222222-2222-4222-8222-222222222222";
 const GOAL = "33333333-3333-4333-8333-333333333333";
 const HITL = "44444444-4444-4444-8444-444444444444";
 const GONE = "55555555-5555-4555-8555-555555555555";
+const taskId = (i: number) => `66666666-6666-4666-8666-${String(i).padStart(12, "0")}`;
 
 type Row = Record<string, unknown>;
 type Script = { id: string; name: string; scope: "agent" | "global"; scopeId: string | null };
@@ -40,6 +41,13 @@ function fakeSwarm(
     scripts?: Script[];
     getFails?: boolean;
     listRefused?: string[];
+    /** 1-based task_send calls that fail. */
+    sendFails?: number[];
+    /** The approval request row and the goal-ask run, read at call time so a test can move them between ticks. */
+    approval?: { status: string; resolvedBy: string | null };
+    run?: Row;
+    /** Every sent task reads as completed, at $1 each. */
+    tasksDone?: boolean;
   } = {},
 ) {
   const tables: Record<string, Row[]> = {
@@ -54,6 +62,7 @@ function fakeSwarm(
   const slack: Row[] = [];
   const tasks: Row[] = [];
   let n = 0;
+  let sends = 0;
   const table = (model: string) => (tables[model] ??= []);
   const swarm: Record<string, (args: never) => Promise<unknown>> = {
     async app_row_get(args: { model: string; rowId: string }) {
@@ -112,8 +121,16 @@ function fakeSwarm(
         );
       }
       if (/FROM workflows/i.test(args.sql)) return answer(["id"], [["wf-goal-ask"]]);
-      if (/FROM approval_requests/i.test(args.sql))
-        return answer(["id", "status", "resolvedBy"], [["req-1", "pending", null]]);
+      if (/FROM approval_requests/i.test(args.sql)) {
+        const a = opts.approval ?? { status: "pending", resolvedBy: null };
+        return answer(["id", "status", "resolvedBy"], [["req-1", a.status, a.resolvedBy]]);
+      }
+      if (/FROM session_costs/i.test(args.sql)) return answer(["usd"], [[p.length]]);
+      if (opts.tasksDone && /FROM agent_tasks WHERE id IN/i.test(args.sql))
+        return answer(
+          ["id", "agentId", "status", "finishedAt", "output", "failureReason"],
+          p.map((id) => [id, WORKER, "completed", "2026-12-01T00:00:00.000Z", "done", null]),
+        );
       if (/^select 1 as one$/i.test(args.sql)) return answer(["one"], [[1]]);
       if (/FROM agent_tasks/i.test(args.sql)) return answer(["id", "status"], []);
       if (/FROM agents/i.test(args.sql)) return answer(["id"], [[LEAD]]);
@@ -129,9 +146,13 @@ function fakeSwarm(
       triggers.push(args);
       return ok({ runId: "run-1" });
     },
+    async workflow_getRun() {
+      return ok({ run: opts.run ?? null, steps: [] });
+    },
     async task_send(args: Row) {
+      if (opts.sendFails?.includes(++sends)) return refused("send failed");
       tasks.push(args);
-      return ok({ task: { id: "task-1" } });
+      return ok({ task: { id: taskId(tasks.length) } });
     },
   } as never;
   const ctx = {
@@ -412,8 +433,20 @@ describe("goal-tick routes a gate merge only on a person's approval", () => {
     question: "Merge desplega-ai/demo#7?",
     status: "open",
   };
+  const green = (id: number): Row => ({
+    workflow_id: id,
+    name: `CI ${id}`,
+    status: "completed",
+    conclusion: "success",
+    created_at: "2026-12-01",
+  });
   // permissions: login -> collaborator permission; a login without one gets a 404 lookup.
-  async function run(reviews: Row[], permissions: Record<string, string> = {}) {
+  // Lists are served 100 per page, like GitHub.
+  async function run(
+    reviews: Row[],
+    permissions: Record<string, string> = {},
+    lists: { files?: Row[]; runs?: Row[] } = {},
+  ) {
     const real = globalThis.fetch;
     globalThis.fetch = (async (url: string) => {
       const path = String(url).replace("https://api.github.com", "");
@@ -424,6 +457,10 @@ describe("goal-tick routes a gate merge only on a person's approval", () => {
           ? new Response(JSON.stringify({ permission }), { status: 200 })
           : new Response("{}", { status: 404 });
       }
+      const page = (all: Row[]) => {
+        const p = Number(path.match(/[?&]page=(\d+)/)?.[1] ?? 1);
+        return all.slice((p - 1) * 100, p * 100);
+      };
       const body = path.endsWith("/pulls/7")
         ? {
             state: "open",
@@ -434,20 +471,10 @@ describe("goal-tick routes a gate merge only on a person's approval", () => {
             mergeable_state: "clean",
           }
         : path.includes("/reviews")
-          ? reviews
+          ? page(reviews)
           : path.includes("/files")
-            ? [{ filename: "src/app.ts" }]
-            : {
-                workflow_runs: [
-                  {
-                    workflow_id: 1,
-                    name: "CI",
-                    status: "completed",
-                    conclusion: "success",
-                    created_at: "2026-12-01",
-                  },
-                ],
-              };
+            ? page(lists.files ?? [{ filename: "src/app.ts" }])
+            : { workflow_runs: page(lists.runs ?? [green(1)]) };
       return new Response(JSON.stringify(body), { status: 200 });
     }) as typeof fetch;
     try {
@@ -497,12 +524,156 @@ describe("goal-tick routes a gate merge only on a person's approval", () => {
     expect(g.reason).toContain("routed merge task");
   });
 
+  // Blockers past GitHub's first page of 100: each case alone must route no merge.
+  const filler = Array.from({ length: 99 }, (_, i) => ({
+    state: "COMMENTED",
+    body: "note",
+    user: { login: `u${i}`, type: "User" },
+    author_association: "MEMBER",
+    commit_id: HEAD,
+    submitted_at: "2026-12-01",
+  }));
+  const write = { taras: "write" };
+  const pageTwo = [
+    {
+      name: "a change request",
+      reviews: () => [
+        ...filler,
+        approval("MEMBER"),
+        { ...approval("MEMBER"), state: "CHANGES_REQUESTED", submitted_at: "2026-12-03" },
+      ],
+      lists: {},
+      why: "not approved",
+    },
+    {
+      name: "a frozen file",
+      reviews: () => [...filler, approval("MEMBER")],
+      lists: {
+        files: [
+          ...Array.from({ length: 100 }, (_, i) => ({ filename: `src/f${i}.ts` })),
+          { filename: "checks/judge.ts" },
+        ],
+      },
+      why: "edits the judge (checks/judge.ts)",
+    },
+    {
+      name: "a failed workflow",
+      reviews: () => [approval("MEMBER")],
+      lists: {
+        runs: [
+          ...Array.from({ length: 100 }, (_, i) => green(i + 1)),
+          { ...green(101), conclusion: "failure" },
+        ],
+      },
+      why: "1 failed",
+    },
+  ];
+  for (const c of pageTwo) {
+    test(`${c.name} on page two routes no merge`, async () => {
+      const { tasks, gate: g } = await run(c.reviews(), write, c.lists);
+      expect(tasks).toEqual([]);
+      expect(g.reason).toContain(c.why);
+    });
+  }
+
+  test("a list past 10 pages is not read in full and leaves the gate open", async () => {
+    const { tasks, gate: g } = await run([approval("MEMBER")], write, {
+      files: Array.from({ length: 1001 }, (_, i) => ({ filename: `src/g${i}.ts` })),
+    });
+    expect(tasks).toEqual([]);
+    expect(g).toMatchObject({
+      action: "error",
+      reason: expect.stringContaining("more than 10 pages"),
+    });
+  });
+
   test("a COLLABORATOR approval without verified write access routes no merge", async () => {
     for (const permissions of [{}, { taras: "read" }]) {
       const { tasks, gate: g } = await run([approval("COLLABORATOR")], permissions);
       expect(tasks).toEqual([]);
       expect(g.reason).toContain("has no verified write access");
     }
+  });
+});
+
+type FakeOpts = NonNullable<Parameters<typeof fakeSwarm>[0]>;
+
+describe("goal-tick resumes an rpi dispatch cut between phases", () => {
+  test("a failed planning send never sends research twice, and research is counted once", async () => {
+    const opts: FakeOpts = {
+      goals: [
+        activeGoal({
+          workMode: "rpi",
+          maxIterations: 1,
+          iterCap: "1",
+          checkKind: "script",
+          checkSpec: { scriptName: "goal-check-p95" },
+        }),
+      ],
+      scripts: [{ id: "check", name: "goal-check-p95", scope: "global", scopeId: null }],
+      sendFails: [2],
+    };
+    const f = fakeSwarm(opts);
+    const tick = () => goalTick({ lane: { appId: APP } }, f.ctx);
+    const research = () => f.tasks.filter((t) => String(t.task).includes("Phase 1/3 research"));
+    await tick(); // research sent, the planning send fails
+    expect(f.tasks).toHaveLength(1);
+    expect(f.tables.goal[0]).toMatchObject({ iterations: 0, inflightTaskIds: [taskId(1)] });
+    await tick(); // planning and implementing resume after the saved research task
+    expect(research()).toHaveLength(1);
+    expect(f.tasks).toHaveLength(3);
+    expect(f.tasks[1]!.dependsOn).toEqual([taskId(1)]);
+    expect(String(f.tasks[1]!.task)).toContain(`get-task-details ${taskId(1)}`);
+    expect(f.tables.goal[0]).toMatchObject({
+      iterations: 1,
+      inflightTaskIds: [taskId(1), taskId(2), taskId(3)],
+    });
+    opts.tasksDone = true;
+    await tick(); // settles at $1 per task, then maxIterations=1 is used up
+    expect(research()).toHaveLength(1);
+    expect(f.tasks).toHaveLength(3);
+    expect(f.tables.goal[0]!.spentUsd).toBe(3);
+  });
+});
+
+describe("goal-tick keeps an approved ask pending until its pick is readable", () => {
+  const ask = {
+    key: `hitl:${HITL}`,
+    state: "pending",
+    tries: 1,
+    at: "2026-12-01T00:00:00.000Z",
+    runId: "run-1",
+    requestId: "req-1",
+    question: { options: [{ value: "stop", label: "Stop it" }] },
+  };
+  const setup = (run: Row) => {
+    const opts: FakeOpts = {
+      goals: [waitingGoal({ needsKey: `hitl:${HITL}`, nativeAsk: ask })],
+      hitls: [openHitl(GOAL)],
+      approval: { status: "approved", resolvedBy: "p".repeat(32) },
+      run,
+    };
+    const f = fakeSwarm(opts);
+    const tick = async () =>
+      ((await goalTick({ lane: { appId: APP } }, f.ctx)) as { requests: Row[] }).requests;
+    return { opts, f, tick };
+  };
+
+  test("a tick before the workflow resumes keeps the ask; the next tick applies the stop", async () => {
+    const { opts, f, tick } = setup({ status: "waiting", context: {} });
+    expect(await tick()).toEqual([expect.objectContaining({ action: "answer not readable yet" })]);
+    expect(f.tables.goal[0]!.nativeAsk).toMatchObject({ state: "pending" });
+    expect(f.scriptRuns.map((r) => r.name)).not.toContain("goal-actions");
+    opts.run = { status: "running", context: { ask: { responses: { pick: "stop" } } } };
+    expect(await tick()).toEqual([expect.objectContaining({ action: "answered" })]);
+    expect(f.tables.goal[0]!.nativeAsk).toMatchObject({ state: "answered", value: "stop" });
+    expect(f.scriptRuns).toContainEqual({ name: "goal-actions", scope: "global" });
+  });
+
+  test("a run that ended without a readable pick closes the ask as failed", async () => {
+    const { f, tick } = setup({ status: "completed", context: {} });
+    expect(await tick()).toEqual([expect.objectContaining({ action: "failed" })]);
+    expect(f.tables.goal[0]!.nativeAsk).toMatchObject({ state: "failed" });
   });
 });
 
