@@ -6,6 +6,7 @@ import {
   type TaskBatchIdempotencyEntry,
   type TaskIdempotencyClaim,
 } from "../be/db/task-idempotency";
+import { UNUSABLE_DEPENDENCY_STATUSES } from "../be/db/tasks/dependencies";
 import { isLinearTrackerContextKey } from "../be/db/tasks/read";
 import { IdempotencyKeyTakenError } from "../be/db/workflow-idempotency";
 import { getStorage } from "../be/storage";
@@ -456,8 +457,6 @@ function formatCycleTrace(
     .map(label)
     .join(" -> ");
 }
-
-const UNUSABLE_DEPENDENCY_STATUSES = new Set(["failed", "cancelled", "superseded"]);
 
 /**
  * Validate that every external UUID in `externalDepIds` exists, is not already
