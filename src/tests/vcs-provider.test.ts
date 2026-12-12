@@ -31,6 +31,18 @@ describe("detectVcsProvider", () => {
     expect(detectVcsProvider("desplega-ai/agent-swarm")).toBe("github");
   });
 
+  test("detects scheme-less host/owner/repo URLs", () => {
+    expect(detectVcsProvider("github.com/acme/repo")).toBe("github");
+    expect(detectVcsProvider("gitlab.com/acme/repo")).toBe("gitlab");
+    expect(detectVcsProvider("acme/repo")).toBe("github");
+    expect(detectVcsProvider("example.com/github.com/acme")).toBeNull();
+  });
+
+  test("detects scheme-less self-managed GitLab hosts", () => {
+    process.env.GITLAB_URL = "https://code.acme.io:8443/gitlab/";
+    expect(detectVcsProvider("code.acme.io/group/project")).toBe("gitlab");
+  });
+
   test.each([
     ["https://github.com/acme/gitlab.client", "github"],
     ["gitlab.team/widgets", "github"],
