@@ -52824,7 +52824,8 @@
                     "type": "string"
                   },
                   "intervalMs": {
-                    "type": "integer"
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   },
                   "taskTemplate": {
                     "type": "string",
@@ -52926,7 +52927,8 @@
                     }
                   },
                   "delayMs": {
-                    "type": "integer"
+                    "type": "integer",
+                    "exclusiveMinimum": 0
                   },
                   "runAt": {
                     "type": "string"
