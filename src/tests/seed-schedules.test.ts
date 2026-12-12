@@ -143,9 +143,9 @@ describe("schedules seeder", () => {
     await runSeeder(createWorkflowsSeeder(), { quiet: true });
     await seedUpdateCheckScript();
     const result = await runSeeder(createSchedulesSeeder(), { quiet: true });
-    expect(result).toMatchObject({ created: 11, failed: [] });
+    expect(result).toMatchObject({ created: 12, failed: [] });
     const schedules = await getScheduledTasks();
-    expect(schedules).toHaveLength(11);
+    expect(schedules).toHaveLength(12);
     expect(schedules.every((schedule) => schedule.enabled === false)).toBe(true);
   });
 

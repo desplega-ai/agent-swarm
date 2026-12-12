@@ -35,6 +35,12 @@ import dreamingDailyConfig from "../../../templates/schedules/dreaming-daily/con
 import dreamingDailyContent from "../../../templates/schedules/dreaming-daily/content.md" with {
   type: "text",
 };
+import goalDriver10minConfig from "../../../templates/schedules/goal-driver-10min/config.json" with {
+  type: "text",
+};
+import goalDriver10minContent from "../../../templates/schedules/goal-driver-10min/content.md" with {
+  type: "text",
+};
 import gtmWeeklyReviewConfig from "../../../templates/schedules/gtm-weekly-review/config.json" with {
   type: "text",
 };
@@ -152,6 +158,7 @@ const BUILT_IN_SCHEDULE_SOURCES: readonly ScheduleTemplateSource[] = [
     content: asText(dailySwarmUpdateCheckContent),
   },
   { config: asText(dreamingDailyConfig), content: asText(dreamingDailyContent) },
+  { config: asText(goalDriver10minConfig), content: asText(goalDriver10minContent) },
   { config: asText(gtmWeeklyReviewConfig), content: asText(gtmWeeklyReviewContent) },
   {
     config: asText(weeklyCodeHealthReportsConfig),

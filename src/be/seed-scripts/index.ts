@@ -47,6 +47,9 @@ import fetchReadableSrc from "./catalog/fetch-readable.ts" with { type: "text" }
 import getChildOutputsSrc from "./catalog/get-child-outputs.ts" with { type: "text" };
 import ghPrSnapshotSrc from "./catalog/gh-pr-snapshot.ts" with { type: "text" };
 import githubIssuesPullSrc from "./catalog/github-issues-pull.ts" with { type: "text" };
+import goalActionsSrc from "./catalog/goal-actions.ts" with { type: "text" };
+import goalOracleSrc from "./catalog/goal-oracle.ts" with { type: "text" };
+import goalTickSrc from "./catalog/goal-tick.ts" with { type: "text" };
 import groupCountSrc from "./catalog/group-count.ts" with { type: "text" };
 import heartbeatJevGateSrc from "./catalog/heartbeat-jev-gate.ts" with { type: "text" };
 import jsonQuerySrc from "./catalog/json-query.ts" with { type: "text" };
@@ -429,6 +432,28 @@ export const SEED_SCRIPTS: SeedScript[] = [
       "Dreaming verify: checks synthesis claims against real writes, flags unclaimed writes and silent refusals, checks survival of earlier changes, writes the run ledger.",
     intent: "Verify that what dreaming said it changed is what actually changed.",
     source: asText(dreamingVerifySrc),
+  },
+  {
+    name: "goal-tick",
+    description:
+      "Goals lane tick: checks every due goal in the Goals app, settles finished work, dispatches the next iteration, and asks a person through one-click requests (goal-ask) or a bot DM when a goal stops. Args: lane (appId, Slack DM user, answering person, agent-fs), dryRun, goalId.",
+    intent:
+      "Drive goals toward their objectives on a schedule: the goal-driver workflow runs it every 10 minutes.",
+    source: asText(goalTickSrc),
+  },
+  {
+    name: "goal-actions",
+    description:
+      "Goals lane actions: create, update, pause, resume, cancel, answer, sign and rebase-oracle on one goal of the Goals app (lane.appId).",
+    intent: "Apply a person's or the tick's decision to a goal.",
+    source: asText(goalActionsSrc),
+  },
+  {
+    name: "goal-oracle",
+    description:
+      "Goals lane oracle: validate, pin, evaluate and verifySignature for a goal's fixed acceptance list (inline, or a file on agent-fs).",
+    intent: "Decide whether a goal is met item by item against a pinned acceptance list.",
+    source: asText(goalOracleSrc),
   },
   {
     name: "procmem-mine",

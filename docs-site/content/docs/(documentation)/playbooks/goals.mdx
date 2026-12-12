@@ -179,6 +179,8 @@ Lessons from running them:
 
 ## Build it in your swarm
 
+A new install already ships this loop, seeded off: the Goals app, the `goal-tick`, `goal-actions` and `goal-oracle` scripts, the `goal-driver` workflow and its 10-minute schedule. Turn them on from the workflow and schedule pages. The steps below build it by hand.
+
 1. **App.** Create a [Swarm App](/docs/apps/build-an-app) with three tables: goals (the fields above plus status, iteration, spend, next check, episode), events (goal, kind, verdict, reason, score, time) and questions (goal, why, question, answer). Add a board, a goal page with its event timeline, and a needs-a-human tab.
 2. **Checks.** Write one script per metric that returns `{met, reason, score, evidenceOk}`. Store API keys as [script connections](/docs/guides/script-connections) or config, never in the script.
 3. **Tick.** Write the `goal-tick` script: for each due goal, settle finished work (read its cost), run the check, write an event, then mark met, hold, open a question, or dispatch. Tag every dispatched task with the goal id and turn off lead follow-ups.
@@ -199,7 +201,7 @@ Lessons from running them:
 | Runaway spend | Per-episode budget, max iterations and a weekly cap. Over any limit, a person decides. |
 | Work that does not converge | The same reason three checks running asks a person; a forever goal backs off a period instead. |
 | A fix that does not stick | Three reopens in seven days asks a person. |
-| Merges, public posts, payments | Never automatic. The worker ends with `GATED:` and the goal waits, unless the requester listed the action under approved actions. Merges always wait. |
+| Merges, public posts, payments | Never automatic. The worker ends with `GATED:` and the goal waits, unless the requester listed the action under approved actions. Merges always wait for a person: the tick asks the lead to merge only after a GitHub approval on the current head from a repo member other than the PR author. |
 | Noise for the team | Iteration tasks never wake the lead or post to chat. A person hears about a goal only when it needs a decision. |
 
 ## Related

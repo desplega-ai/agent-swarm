@@ -44,6 +44,13 @@ async function seedUpdateCheckTarget(): Promise<void> {
   });
 }
 
+/** Stand-ins for the seeded workflows that workflow-target schedules resolve by name. */
+async function seedScheduleTargetWorkflows(): Promise<void> {
+  for (const name of ["dreaming", "goal-driver"]) {
+    await createWorkflow({ name, definition: { nodes: [] } });
+  }
+}
+
 async function removeDbFiles(): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
     try {
@@ -90,7 +97,7 @@ describe("seeder registry", () => {
     }
   });
 
-  test("seeds all 22 automation templates on a fresh database and re-runs as a no-op", async () => {
+  test("seeds all 25 automation templates on a fresh database and re-runs as a no-op", async () => {
     expect(await listWorkflows()).toHaveLength(0);
     expect(await getScheduledTasks()).toHaveLength(0);
 
@@ -107,8 +114,8 @@ describe("seeder registry", () => {
     const scheduleResult = await runSeeder(schedulesSeeder, { quiet: true });
 
     expect(scriptResult.failed).toEqual([]);
-    expect(workflowResult).toMatchObject({ created: 11, failed: [] });
-    expect(scheduleResult).toMatchObject({ created: 11, failed: [] });
+    expect(workflowResult).toMatchObject({ created: 13, failed: [] });
+    expect(scheduleResult).toMatchObject({ created: 12, failed: [] });
     expect(await getScheduledTaskByName("daily-swarm-update-check")).toMatchObject({
       targetType: "script",
       scriptName: "swarm-update-check",
@@ -123,17 +130,17 @@ describe("seeder registry", () => {
     expect(await runSeeder(workflowsSeeder, { quiet: true })).toMatchObject({
       created: 0,
       updated: 0,
-      skippedUnchanged: 11,
+      skippedUnchanged: 13,
       failed: [],
     });
     expect(await runSeeder(schedulesSeeder, { quiet: true })).toMatchObject({
       created: 0,
       updated: 0,
-      skippedUnchanged: 11,
+      skippedUnchanged: 12,
       failed: [],
     });
-    expect(await listWorkflows()).toHaveLength(11);
-    expect(await getScheduledTasks()).toHaveLength(11);
+    expect(await listWorkflows()).toHaveLength(13);
+    expect(await getScheduledTasks()).toHaveLength(12);
   }, 60_000);
 
   test.each([
@@ -199,26 +206,29 @@ describe("seeder registry", () => {
     const scriptsOff = disabledKeys.includes("SEED_SCRIPTS_ENABLED");
     const workflowsOff = disabledKeys.includes("SEED_WORKFLOWS_ENABLED");
     for (const key of disabledKeys) process.env[key] = "false";
+    const deferred = workflowsOff ? 2 : 1;
     if (!scriptsOff) await seedUpdateCheckTarget();
-    if (!workflowsOff) await createWorkflow({ name: "dreaming", definition: { nodes: [] } });
+    if (!workflowsOff) await seedScheduleTargetWorkflows();
 
     const seeder = buildSeeders().find((candidate) => candidate.kind === "schedule")!;
     expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      created: 11 - disabledKeys.length,
+      // Workflows off defers both workflow-target schedules (dreaming-daily, goal-driver-10min).
+      created: 12 - deferred,
       failed: [],
     });
     expect(await getScheduledTaskByName("daily-status-report")).not.toBeNull();
     if (scriptsOff) expect(await getScheduledTaskByName("daily-swarm-update-check")).toBeNull();
     if (workflowsOff) expect(await getScheduledTaskByName("dreaming-daily")).toBeNull();
+    if (workflowsOff) expect(await getScheduledTaskByName("goal-driver-10min")).toBeNull();
 
     // Targets may be supplied externally later. Reuse the same seeder to prove
     // availability is checked at execution, not when the registry is built.
     if (scriptsOff) await seedUpdateCheckTarget();
-    if (workflowsOff) await createWorkflow({ name: "dreaming", definition: { nodes: [] } });
+    if (workflowsOff) await seedScheduleTargetWorkflows();
     expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      created: disabledKeys.length,
+      created: deferred,
       failed: [],
     });
-    expect(await getScheduledTasks()).toHaveLength(11);
+    expect(await getScheduledTasks()).toHaveLength(12);
   });
 });
