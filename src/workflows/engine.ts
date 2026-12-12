@@ -885,8 +885,11 @@ export async function rehydrateCompletedStepOutputs(
 /** A node still to start holds its successors, but cannot wait for itself. */
 function isUnstartedSelfEdge(source: string, target: string, steps: WorkflowRunStep[]): boolean {
   if (source !== target) return false;
-  const latest = steps.findLast((step) => step.nodeId === source);
-  return !latest || latest.status === "pending";
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.nodeId === source) return step.status === "pending";
+  }
+  return true;
 }
 
 /**
