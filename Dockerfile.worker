@@ -741,10 +741,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.5.29
-ARG AGY_BUILD=4984632496750592
-ARG AGY_SHA512_AMD64=c1a8daa2fba8a7e03d2281c524bf48ff8f76d83d8f91b8dda24d9638b913eed3c98a83bc7b2d3e46ca285ce908bc363ac0d04332a37b53ffa24bab989f892c26
-ARG AGY_SHA512_ARM64=040fbdca9f8baac95744e03d5861229745861d694ef59c5c52d24b9fc430e31f99f3a355debac8692dde8a9f260e2a85842c9611d0df4dc52cf92149b3ec1b3b
+ARG AGY_VERSION=1.5.30
+ARG AGY_BUILD=6546581994995712
+ARG AGY_SHA512_AMD64=de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868
+ARG AGY_SHA512_ARM64=9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -815,8 +815,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.3.0-alpha.1
-ARG DSH_SHA512=a8fd9cfce986ee57034a8acb1047a04a93a6a07a9d18c45d863015ef605e5b7d9ef2ee6123674788ed87cba2f649a853b2f553e102bac7dbe65abba25268fdee
+ARG DSH_VERSION=0.3.0-rc.1
+ARG DSH_SHA512=a6199a7fdd5d9a89b47d0eda1e12f3dfb7d5f2397a3406e9658094777fe0f0027a89fc11be5cb96d646bf67ce0a0014f27f9f44868868091bd92c6922e658f28
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -880,8 +880,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.9), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.9
+# scripts are not needed for ACP (verified on 0.29.10), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.10
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1797048047-g7d2a6d
-ARG AMP_SHA512_AMD64=35bbaaf48528fb4fa8724e944f7d1c048525cfd27825ca607474c6635d0026704e01a843f415c2419c1bb6a76fc55682a612a8add9e443034cc243a0ca78e8f7
-ARG AMP_SHA512_ARM64=5f4f26738f4c102173ef45cfd3dd7f083a2b8b1b6f1942f06b0ec1e6336d8b6d4a8a14f2878356b8da9150985f0690a6ea87e8373d8e8b6d04b23e993504e05b
+ARG AMP_VERSION=0.0.1797076851-gf71995
+ARG AMP_SHA512_AMD64=443ac9383a2f6057ba6e6090efcd68b27cb0749443bbcdd3974fb0d9f1a85d0110f00533ac0ee86c40f6fd68d4cdf728b5b78f5d95115e1d3f0f5a60703a1c83
+ARG AMP_SHA512_ARM64=ec9a37f8c8a9a8cda76c582c7270699880364661048d8058da33fe391ab6c001a5fd1c828ce464b69f9e93a1ab8bf832b49644123ffca983af8dd286e37c8d8b
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
