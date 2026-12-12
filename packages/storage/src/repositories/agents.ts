@@ -5,7 +5,8 @@ import { readableSessionSql } from "./tasks";
 
 /**
  * Domain: agents (`agents`, `agent_log`, `agent_history`, `agent_mcp_servers`,
- * `agent_skills`, `active_sessions`, `services`, `context_versions`). Rows
+ * `agent_skills`, `active_sessions`, `profile_sync_receipts`, `services`,
+ * `context_versions`). Rows
  * come back in the SQLite value shape on every engine (flags 0/1, JSON as
  * text, timestamps as the text the column stores).
  */
@@ -142,6 +143,19 @@ export type ActiveSessionRow = {
   runtimeInstanceId: string | null;
   startedAt: string;
   lastHeartbeatAt: string;
+};
+
+export type ProfileSyncReceiptRow = {
+  id: string;
+  agentId: string;
+  taskId: string | null;
+  runtimeInstanceId: string | null;
+  status: "synced" | "failed";
+  error: string | null;
+  /** JSON text: field -> sha256 of the content the sync sent. */
+  fieldDigests: string | null;
+  profileDigest: string;
+  createdAt: string;
 };
 
 export type NewActiveSession = {
@@ -394,6 +408,15 @@ export interface AgentsRepository {
     providerSessionId: string,
     agentId?: string,
   ): Promise<number>;
+
+  // ---- profile_sync_receipts ----
+  insertProfileSyncReceipts(rows: readonly ProfileSyncReceiptRow[]): Promise<void>;
+  /** Newest first; with `taskId`, only that task's receipts. */
+  listProfileSyncReceipts(
+    agentId: string,
+    taskId: string | undefined,
+    limit: number,
+  ): Promise<ProfileSyncReceiptRow[]>;
 
   // ---- capacity and activity (reads of agent_tasks keyed by agent) ----
   /** Tasks in one of the agent's slots: its in-progress tasks and the offers it is reviewing. */
@@ -912,6 +935,32 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     field: string | undefined,
     limit: number,
   ): Promise<ContextVersionRow[]>;
+
+  // ---- profile_sync_receipts ----
+
+  async insertProfileSyncReceipts(rows: readonly ProfileSyncReceiptRow[]): Promise<void> {
+    for (const r of rows) {
+      await this.db.run(sql`
+        INSERT INTO profile_sync_receipts (
+          id, "agentId", "taskId", "runtimeInstanceId", status, error, "fieldDigests",
+          "profileDigest", "createdAt"
+        ) VALUES (
+          ${r.id}, ${r.agentId}, ${r.taskId}, ${r.runtimeInstanceId}, ${r.status}, ${r.error},
+          ${r.fieldDigests}, ${r.profileDigest}, ${r.createdAt}
+        )`);
+    }
+  }
+
+  listProfileSyncReceipts(
+    agentId: string,
+    taskId: string | undefined,
+    limit: number,
+  ): Promise<ProfileSyncReceiptRow[]> {
+    return this.db.query<ProfileSyncReceiptRow>(sql`
+      SELECT * FROM profile_sync_receipts
+       WHERE "agentId" = ${agentId} ${taskId === undefined ? EMPTY : sql`AND "taskId" = ${taskId}`}
+       ORDER BY "createdAt" DESC, id DESC LIMIT ${limit}`);
+  }
 
   // ---- active_sessions ----
 
