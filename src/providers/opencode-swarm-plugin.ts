@@ -37,7 +37,7 @@ export interface OpencodeSwarmPluginOptions {
   /** Receives the tool lister once OpenCode sets the plugin up. */
   onToolRegistry?: (listTools: OpencodeToolLister) => void;
   /** Receives every OpenRouter model response, for the billed cost. */
-  onOpenRouterResponse?: (response: Response) => void;
+  onOpenRouterResponse?: (response: Response, sessionID: string) => void;
   /**
    * Receives each primary model request's final context (system, messages,
    * tools), after this plugin's own edits. OpenCode fires `context` once per
@@ -188,7 +188,7 @@ export function createOpencodeSwarmPlugin(
         await ctx.session.hook(
           "http.response",
           (event) => {
-            onOpenRouterResponse(event.response);
+            onOpenRouterResponse(event.response, event.sessionID);
           },
           { providerID: "openrouter" },
         );

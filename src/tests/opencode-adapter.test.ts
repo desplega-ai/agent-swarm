@@ -10,6 +10,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { OpenCodeEvent } from "@opencode/sdk";
 import { normalizeSessionLogs, type SessionLogRecord } from "../../apps/ui/src/logs-parser";
+import * as contextBoundPrompts from "../prompts/context-bound-note";
 import { renderContextBoundNote } from "../prompts/context-bound-note";
 import {
   _setOpencodeSdkLoaderForTests,
@@ -54,6 +55,14 @@ const tokens = (input: number, output: number, read = 0, write = 0) => ({
 
 type FakeHost = ReturnType<typeof makeFakeHost>;
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 type McpStatus =
   | { status: "connected" | "pending" | "disabled" }
   | { status: "failed" | "needs_auth"; error: string };
@@ -77,6 +86,11 @@ type FakeHostOptions = {
  */
 function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
   const statuses = opts.mcpStatuses ?? [{ status: "connected" }];
+  const queue: Array<{ event: OpenCodeEvent; handled: ReturnType<typeof deferred<void>> }> = [];
+  const admitted = deferred<void>();
+  let wake = deferred<void>();
+  let ended = false;
+  let streamError: Error | undefined;
   let release: () => void = () => {};
   const closed = new Promise<void>((resolve) => {
     release = resolve;
@@ -89,6 +103,23 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
     interrupts: [] as unknown[],
     closeCalls: 0,
     mcpListCalls: 0,
+    jobs: [] as Array<Record<string, unknown>>,
+    inboxes: new Map<string, Array<Record<string, unknown>>>(),
+    activeSessions: {} as Record<string, { type: "running" }>,
+    lifecycleReads: [] as string[],
+    experimental: {
+      session: {
+        wait: async () => {
+          host.lifecycleReads.push("wait");
+        },
+      },
+      job: {
+        list: async () => {
+          host.lifecycleReads.push("jobs");
+          return host.jobs.slice();
+        },
+      },
+    },
     /** Session hooks the plugins registered, with their options. */
     sessionHooks: {} as Record<
       string,
@@ -104,6 +135,16 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
     tools: opts.tools ?? ["read", "swarm_store-progress"],
     responses: opts.responses ?? [],
     sessions: {
+      inbox: {
+        list: async ({ sessionID }: { sessionID: string }) => {
+          host.lifecycleReads.push(`inbox:${sessionID}`);
+          return host.inboxes.get(sessionID)?.slice() ?? [];
+        },
+      },
+      active: async () => {
+        host.lifecycleReads.push("active");
+        return { ...host.activeSessions };
+      },
       create: async (input: unknown) => {
         host.created.push(input);
         return { id: SESSION_ID };
@@ -111,6 +152,12 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
       prompt: async (input: Record<string, unknown>) => {
         if (opts.promptError) throw opts.promptError;
         host.prompts.push(input);
+        if (host.prompts.length === 1) {
+          for (const response of host.responses) {
+            await host.sessionHooks["http.response"]?.fn({ response, sessionID: SESSION_ID });
+          }
+        }
+        admitted.resolve();
         return {};
       },
       interrupt: async (input: unknown) => {
@@ -125,12 +172,40 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
     },
     events: {
       async *subscribe() {
+        if (events.length > 0) await Promise.race([admitted.promise, closed]);
+        if (ended) return;
         for (const event of events) yield event;
-        if (!opts.endStream) await closed;
+        if (opts.endStream) return;
+        while (!ended) {
+          const item = queue.shift();
+          if (!item) {
+            await Promise.race([wake.promise, closed]);
+            continue;
+          }
+          try {
+            yield item.event;
+          } finally {
+            item.handled.resolve();
+          }
+        }
+        if (streamError) throw streamError;
       },
+    },
+    push: async (event: OpenCodeEvent) => {
+      const handled = deferred<void>();
+      queue.push({ event, handled });
+      wake.resolve();
+      wake = deferred<void>();
+      await handled.promise;
+    },
+    endStream: (error?: Error) => {
+      streamError = error;
+      ended = true;
+      wake.resolve();
     },
     close: async () => {
       host.closeCalls++;
+      ended = true;
       release();
     },
   };
@@ -139,7 +214,7 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
 
 function installHost(host: FakeHost, onCreate?: (options: Record<string, unknown>) => void) {
   _setOpencodeSdkLoaderForTests(async () => ({
-    version: "2.0.28",
+    version: "2.5.1",
     sdk: {
       OpenCode: {
         create: async (options: Record<string, unknown>) => {
@@ -165,9 +240,6 @@ function installHost(host: FakeHost, onCreate?: (options: Record<string, unknown
                 },
               },
             });
-          }
-          for (const response of host.responses) {
-            await host.sessionHooks["http.response"]?.fn({ response });
           }
           return host;
         },
@@ -440,6 +512,547 @@ describe("OpencodeSession — event mapping", () => {
   });
 });
 
+describe("OpencodeSession — native background lifetime", () => {
+  const child = "ses_developer";
+  const grandchild = "ses_reviewer";
+  const job = (sessionID = SESSION_ID, childSessionID = child) => ({
+    id: `job_${childSessionID}`,
+    kind: "subagent",
+    sessionID,
+    childSessionID,
+    status: "running",
+    agent: "developer",
+    description: "synthetic background work",
+    time: { started: 0 },
+  });
+  const created = (sessionID: string, parentID: string) =>
+    ev("session.created", { sessionID, parentID });
+  const started = (sessionID = SESSION_ID) => ev("session.execution.started", { sessionID });
+  const terminal = (sessionID: string) => ev("session.execution.succeeded", { sessionID });
+  const text = (sessionID: string, value: string) =>
+    ev("session.text.ended", {
+      sessionID,
+      assistantMessageID: `message_${sessionID}`,
+      ordinal: 0,
+      text: value,
+    });
+
+  async function fixture() {
+    let hooks = 0;
+    _setOpencodeSessionHooksForTests({
+      budgetMs: 30,
+      syncIdentity: async () => {
+        hooks++;
+      },
+    });
+    const f = await startSession([], testConfig({ model: "openai/synthetic" }));
+    await waitFor(() => f.host.prompts.length === 1);
+    return { ...f, endHooks: () => hooks };
+  }
+
+  function expectPending(f: Awaited<ReturnType<typeof fixture>>) {
+    expect(f.session.isFinished).toBe(false);
+    expect(f.host.closeCalls).toBe(0);
+    expect(f.endHooks()).toBe(0);
+    expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(0);
+  }
+
+  test.each([
+    "running",
+    "completed",
+    "error",
+    "cancelled",
+  ])("root success retains a child job that is %s but not consumed", async (status) => {
+    const f = await fixture();
+    try {
+      f.host.jobs = [{ ...job(), status }];
+      await f.host.push(succeeded);
+      expectPending(f);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      expectPending(f);
+      f.host.jobs = [];
+      await f.host.push(started());
+      await f.host.push(text(SESSION_ID, "FINAL_CONSOLIDATED_RESULT"));
+      await f.host.push(succeeded);
+      expect((await f.session.waitForCompletion()).exitCode).toBe(0);
+      expect(f.emitted.filter((event) => event.type === "message").at(-1)).toMatchObject({
+        content: "FINAL_CONSOLIDATED_RESULT",
+      });
+      expect(f.host.closeCalls).toBe(1);
+    } finally {
+      await f.session.abort();
+    }
+  });
+
+  test("out-of-order parent links retain a grandchild after the child becomes idle", async () => {
+    const f = await fixture();
+    try {
+      await f.host.push(created(grandchild, child));
+      await f.host.push(created(child, SESSION_ID));
+      f.host.activeSessions[grandchild] = { type: "running" };
+      await f.host.push(succeeded);
+      expectPending(f);
+      await waitFor(() => f.host.lifecycleReads.includes(`inbox:${grandchild}`));
+      await f.host.push(terminal(child));
+      expectPending(f);
+      delete f.host.activeSessions[grandchild];
+      await f.host.push(terminal(grandchild));
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      await f.session.abort();
+    }
+  });
+
+  test("job → inbox → active handoff retains discovered sessions after jobs disappear", async () => {
+    const f = await fixture();
+    try {
+      f.host.jobs = [job()];
+      await f.host.push(succeeded);
+      expectPending(f);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      f.host.jobs = [];
+      f.host.inboxes.set(child, [{ id: "report", kind: "synthetic" }]);
+      await f.host.push(terminal(child));
+      await waitFor(() => f.host.lifecycleReads.filter((read) => read === "active").length >= 2);
+      expectPending(f);
+      expect(f.host.lifecycleReads.slice(0, 5)).toEqual([
+        "wait",
+        "jobs",
+        `inbox:${SESSION_ID}`,
+        `inbox:${child}`,
+        "active",
+      ]);
+      f.host.inboxes.set(child, []);
+      f.host.activeSessions[child] = { type: "running" };
+      await f.host.push(ev("session.inbox.delivered", { sessionID: child }));
+      await waitFor(() => f.host.lifecycleReads.filter((read) => read === "active").length >= 3);
+      expectPending(f);
+      delete f.host.activeSessions[child];
+      await f.host.push(terminal(child));
+      expect((await f.session.waitForCompletion()).exitCode).toBe(0);
+    } finally {
+      await f.session.abort();
+    }
+  });
+
+  test("root resumption invalidates an empty snapshot and checks never overlap", async () => {
+    const f = await fixture();
+    const held = deferred<Array<Record<string, unknown>>>();
+    let reads = 0;
+    const read = spyOn(f.host.experimental.job, "list").mockImplementation(async () => {
+      reads++;
+      return held.promise;
+    });
+    try {
+      await f.host.push(succeeded);
+      expectPending(f);
+      await waitFor(() => reads === 1);
+      await f.host.push(succeeded);
+      await f.host.push(started());
+      await f.host.push(text(SESSION_ID, "still working"));
+      held.resolve([]);
+      expectPending(f);
+      expect(reads).toBe(1);
+      read.mockRestore();
+      await f.host.push(succeeded);
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      held.resolve([]);
+      read.mockRestore();
+      await f.session.abort();
+    }
+  });
+
+  test("a job update uses data.info and child output, models, usage and failure stay root-only", async () => {
+    const f = await fixture();
+    try {
+      f.host.jobs = [job()];
+      await f.host.push(succeeded);
+      expectPending(f);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      f.host.jobs = [];
+      f.host.inboxes.set(SESSION_ID, [{ id: "child-report" }]);
+      await f.host.push(ev("experimental.job.updated", { info: { ...job(), status: "error" } }));
+      await waitFor(() => f.host.lifecycleReads.filter((read) => read === "active").length >= 2);
+      expectPending(f);
+      await f.host.push(text(child, "PRIVATE_CHILD_OUTPUT"));
+      await f.host.push(
+        ev("session.step.started", {
+          sessionID: child,
+          model: { providerID: "different", id: "model" },
+        }),
+      );
+      await f.host.push(
+        ev("session.usage.updated", { sessionID: child, cost: 99, tokens: tokens(99, 99) }),
+      );
+      await f.host.push(
+        ev("session.execution.failed", {
+          sessionID: child,
+          error: { message: "handled by parent" },
+        }),
+      );
+      expectPending(f);
+      f.host.inboxes.set(SESSION_ID, []);
+      await f.host.push(started());
+      await f.host.push(text(SESSION_ID, "handled child failure"));
+      await f.host.push(succeeded);
+      const result = await f.session.waitForCompletion();
+      expect(result).toMatchObject({ isError: false, cost: { totalCostUsd: 0, inputTokens: 0 } });
+      expect(JSON.stringify(f.emitted)).not.toContain("PRIVATE_CHILD_OUTPUT");
+      expect(f.emitted.filter((event) => event.type === "error")).toHaveLength(0);
+    } finally {
+      await f.session.abort();
+    }
+  });
+
+  test("unrelated sessions cannot keep the task alive or invalidate its snapshot", async () => {
+    const f = await fixture();
+    const held = deferred<void>();
+    const read = spyOn(f.host.experimental.session, "wait").mockImplementation(() => held.promise);
+    try {
+      f.host.activeSessions.ses_unrelated = { type: "running" };
+      f.host.inboxes.set("ses_unrelated", [{ id: "unrelated-report" }]);
+      await f.host.push(succeeded);
+      expectPending(f);
+      await f.host.push(created("ses_other_child", "ses_unrelated"));
+      await f.host.push(started("ses_unrelated"));
+      held.resolve();
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+      expect(f.host.lifecycleReads).not.toContain("inbox:ses_unrelated");
+      expect(f.host.lifecycleReads.filter((entry) => entry === "jobs")).toHaveLength(1);
+    } finally {
+      held.resolve();
+      read.mockRestore();
+      await f.session.abort();
+    }
+  });
+
+  test.each([
+    "missing wait",
+    "missing jobs",
+    "missing inbox",
+    "missing active",
+    "bad jobs",
+    "bad job id",
+    "bad inbox",
+    "bad active",
+    "bad active entry",
+    "rejected read",
+  ])("%s fails closed rather than reporting success", async (fault) => {
+    const f = await fixture();
+    try {
+      if (fault === "missing wait") f.host.experimental.session.wait = undefined as never;
+      if (fault === "missing jobs") f.host.experimental.job.list = undefined as never;
+      if (fault === "missing inbox") f.host.sessions.inbox.list = undefined as never;
+      if (fault === "missing active") f.host.sessions.active = undefined as never;
+      if (fault === "bad jobs")
+        spyOn(f.host.experimental.job, "list").mockResolvedValue(null as never);
+      if (fault === "bad job id") f.host.jobs = [{ ...job(), childSessionID: undefined }];
+      if (fault === "bad inbox")
+        spyOn(f.host.sessions.inbox, "list").mockResolvedValue({} as never);
+      if (fault === "bad active") spyOn(f.host.sessions, "active").mockResolvedValue([] as never);
+      if (fault === "bad active entry")
+        spyOn(f.host.sessions, "active").mockResolvedValue({ ses_other: null } as never);
+      if (fault === "rejected read")
+        spyOn(f.host.experimental.job, "list").mockRejectedValue(
+          new Error("synthetic read failure"),
+        );
+      await f.host.push(succeeded);
+      const result = await f.session.waitForCompletion();
+      expect(result.isError).toBe(true);
+      expect(result.failureReason).toContain("lifecycle");
+      expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(0);
+      expect(f.host.closeCalls).toBe(1);
+    } finally {
+      await f.session.abort();
+    }
+  });
+
+  test.each([
+    "EOF",
+    "Transport",
+  ])("%s during a pending lifecycle read fails and a late read cannot succeed", async (failure) => {
+    const f = await fixture();
+    const held = deferred<Array<Record<string, unknown>>>();
+    spyOn(f.host.experimental.job, "list").mockImplementation(() => held.promise);
+    try {
+      await f.host.push(succeeded);
+      expectPending(f);
+      f.host.endStream(
+        failure === "Transport" ? new Error("synthetic transport failure") : undefined,
+      );
+      expect((await f.session.waitForCompletion()).isError).toBe(true);
+      held.resolve([]);
+      expect(f.host.closeCalls).toBe(1);
+      expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(0);
+    } finally {
+      held.resolve([]);
+      await f.session.abort();
+    }
+  });
+
+  test.each([
+    "failed",
+    "interrupted",
+  ])("root %s supersedes a pending child tree", async (failure) => {
+    const f = await fixture();
+    try {
+      f.host.jobs = [job()];
+      await f.host.push(succeeded);
+      expectPending(f);
+      await f.host.push(
+        ev(`session.execution.${failure}`, {
+          sessionID: SESSION_ID,
+          error: { message: "root failure" },
+        }),
+      );
+      expect((await f.session.waitForCompletion()).isError).toBe(true);
+      expect(f.host.closeCalls).toBe(1);
+      expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(0);
+    } finally {
+      await f.session.abort();
+    }
+  });
+
+  test("abort does not wait forever for interrupt or a lifecycle read", async () => {
+    const f = await fixture();
+    const held = deferred<Array<Record<string, unknown>>>();
+    spyOn(f.host.experimental.job, "list").mockImplementation(() => held.promise);
+    spyOn(f.host.sessions, "interrupt").mockImplementation(() => new Promise(() => {}));
+    try {
+      await f.host.push(succeeded);
+      expectPending(f);
+      await f.session.abort();
+      expect(await f.session.waitForCompletion()).toMatchObject({
+        isError: true,
+        failureReason: "aborted",
+      });
+      held.resolve([]);
+      expect(f.host.closeCalls).toBe(1);
+      expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(0);
+    } finally {
+      held.resolve([]);
+    }
+  }, 1_000);
+
+  test("queued steering in flight blocks settlement and waits for a new root success", async () => {
+    const f = await fixture();
+    const held = deferred<Record<string, never>>();
+    spyOn(f.host.sessions, "prompt").mockImplementation(() => held.promise);
+    try {
+      const delivery = f.session.deliverSteering({ mode: "queue", text: "also review" });
+      await f.host.push(succeeded);
+      expectPending(f);
+      held.resolve({});
+      expect(await delivery).toEqual({ delivered: true, mode: "queue" });
+      expectPending(f);
+      await f.host.push(started());
+      await f.host.push(text(SESSION_ID, "review done"));
+      await f.host.push(succeeded);
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      held.resolve({});
+      await f.session.abort();
+    }
+  });
+
+  test("rejected steering does not strand a previously successful root", async () => {
+    const f = await fixture();
+    const held = deferred<Array<Record<string, unknown>>>();
+    spyOn(f.host.experimental.job, "list").mockImplementation(() => held.promise);
+    try {
+      await f.host.push(succeeded);
+      expectPending(f);
+      spyOn(f.host.sessions, "prompt").mockRejectedValue(new Error("synthetic admission failure"));
+      expect(await f.session.deliverSteering({ mode: "queue", text: "follow up" })).toMatchObject({
+        delivered: false,
+      });
+      held.resolve([]);
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      held.resolve([]);
+      await f.session.abort();
+    }
+  }, 1_000);
+
+  test("a delayed admission response does not erase success from the busy period that consumed steering", async () => {
+    const f = await fixture();
+    const admitted = deferred<Record<string, never>>();
+    spyOn(f.host.sessions, "prompt").mockImplementation(() => admitted.promise);
+    try {
+      await f.host.push(started());
+      const delivery = f.session.deliverSteering({ mode: "queue", text: "also review" });
+      // A queued prompt can be drained inside the current busy period without
+      // a new execution.started event. Its model step precedes the terminal.
+      await f.host.push(
+        ev("session.step.started", {
+          sessionID: SESSION_ID,
+          model: { providerID: "openai", id: "synthetic" },
+        }),
+      );
+      await f.host.push(text(SESSION_ID, "review complete"));
+      await f.host.push(succeeded);
+      admitted.resolve({});
+      expect(await delivery).toMatchObject({ delivered: true });
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      admitted.resolve({});
+      await f.session.abort();
+    }
+  }, 1_000);
+
+  test("native child OpenRouter responses do not contaminate root billed cost", async () => {
+    const rootResponse = new Response('{"usage":{"cost":0.25}}');
+    const childResponse = new Response('{"usage":{"cost":9}}');
+    const f = await startSession([], testConfig(), { responses: [rootResponse] });
+    try {
+      await waitFor(() => f.host.prompts.length === 1);
+      f.host.jobs = [job()];
+      await f.host.push(succeeded);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      await f.host.sessionHooks["http.response"]?.fn({
+        sessionID: child,
+        response: childResponse,
+      });
+      f.host.jobs = [];
+      await f.host.push(started());
+      await f.host.push(succeeded);
+      expect((await f.session.waitForCompletion()).cost?.totalCostUsd).toBe(0.25);
+    } finally {
+      await f.session.abort();
+    }
+  });
+
+  test("a hung lifecycle read fails within its budget and receives cancellation", async () => {
+    const f = await fixture();
+    _setOpencodeSessionHooksForTests({
+      budgetMs: 30,
+      lifecycleReadTimeoutMs: 20,
+      syncIdentity: async () => {},
+    });
+    let signal: AbortSignal | undefined;
+    spyOn(f.host.experimental.job, "list").mockImplementation((...args: unknown[]) => {
+      signal = (args[1] as { signal: AbortSignal }).signal;
+      return new Promise(() => {});
+    });
+    try {
+      await f.host.push(succeeded);
+      const result = await f.session.waitForCompletion();
+      expect(result).toMatchObject({ isError: true });
+      expect(result.failureReason).toContain("lifecycle read timed out");
+      expect(signal?.aborted).toBe(true);
+      expect(f.host.closeCalls).toBe(1);
+    } finally {
+      await f.session.abort();
+    }
+  }, 1_000);
+
+  test("root resumption cancels a stale idle wait without failing the new execution", async () => {
+    const f = await fixture();
+    _setOpencodeSessionHooksForTests({
+      budgetMs: 30,
+      lifecycleReadTimeoutMs: 50,
+      syncIdentity: async () => {},
+    });
+    let signal: AbortSignal | undefined;
+    spyOn(f.host.experimental.session, "wait").mockImplementationOnce((...args: unknown[]) => {
+      signal = (args[1] as { signal: AbortSignal }).signal;
+      return new Promise(() => {});
+    });
+    try {
+      await f.host.push(succeeded);
+      expectPending(f);
+      await f.host.push(started());
+      await f.host.push(text(SESSION_ID, "new execution finished"));
+      await f.host.push(succeeded);
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+      expect(signal?.aborted).toBe(true);
+      expect(f.host.closeCalls).toBe(1);
+    } finally {
+      await f.session.abort();
+    }
+  }, 1_000);
+
+  test("child activity during an empty snapshot invalidates it and schedules one serialized reread", async () => {
+    const f = await fixture();
+    const held = deferred<Record<string, { type: "running" }>>();
+    const read = spyOn(f.host.sessions, "active");
+    read.mockImplementationOnce(() => held.promise);
+    try {
+      await f.host.push(created(child, SESSION_ID));
+      await f.host.push(succeeded);
+      expectPending(f);
+      await waitFor(() => read.mock.calls.length === 1);
+      f.host.jobs = [job()];
+      await f.host.push(ev("experimental.job.updated", { info: job() }));
+      expect(read.mock.calls).toHaveLength(1);
+      held.resolve({});
+      await waitFor(() => read.mock.calls.length === 2);
+      expectPending(f);
+      f.host.jobs = [];
+      await f.host.push(terminal(child));
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      held.resolve({});
+      await f.session.abort();
+    }
+  });
+
+  test("a close timeout is bounded but is not reported as successful disposal", async () => {
+    const f = await fixture();
+    let disposalCompleted = false;
+    const release = deferred<void>();
+    spyOn(f.host, "close").mockImplementation(async () => {
+      f.host.closeCalls++;
+      await release.promise;
+      disposalCompleted = true;
+      f.host.endStream();
+    });
+    try {
+      await f.host.push(succeeded);
+      const result = await f.session.waitForCompletion();
+      expect(result.isError).toBe(true);
+      expect(result.failureReason).toContain("disposal not confirmed");
+      expect(disposalCompleted).toBe(false);
+      expect(f.host.closeCalls).toBe(1);
+      expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(0);
+    } finally {
+      release.resolve();
+    }
+  });
+
+  test("duplicate terminals run hooks once and never emit success before cleanup", async () => {
+    const f = await fixture();
+    const closed = deferred<void>();
+    let hooks = 0;
+    _setOpencodeSessionHooksForTests({
+      budgetMs: 1_000,
+      syncIdentity: async () => {
+        hooks++;
+      },
+    });
+    const realClose = f.host.close;
+    spyOn(f.host, "close").mockImplementation(async () => {
+      await closed.promise;
+      await realClose();
+    });
+    try {
+      await f.host.push(succeeded);
+      f.session.handleOpencodeEvent(succeeded);
+      await waitFor(() => hooks > 0);
+      expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(0);
+      closed.resolve();
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+      expect(hooks).toBe(1);
+      expect(f.host.closeCalls).toBe(1);
+      expect(f.emitted.filter((event) => event.type === "result")).toHaveLength(1);
+    } finally {
+      closed.resolve();
+      await f.session.abort();
+    }
+  });
+});
+
 describe("OpencodeSession — cost of an OpenRouter session", () => {
   // Task 06c031dd (opencode 2.0.28, openrouter/deepseek/deepseek-v4.1-flash),
   // verbatim from session_logs: a title call, then three agent steps.
@@ -664,7 +1277,7 @@ describe("OpencodeSession — session end is bounded", () => {
     const result = await session.waitForCompletion();
     expect(syncSignal?.aborted).toBe(true);
     expect(host.closeCalls).toBe(1);
-    expect(result).toMatchObject({ exitCode: 0, isError: false });
+    expect(result).toMatchObject({ exitCode: 1, isError: true, failureReason: "aborted" });
   });
 });
 
@@ -760,6 +1373,7 @@ describe("OpencodeSession — context-bound note", () => {
 
   test("steers the note once at the threshold, not again on a larger step", async () => {
     const { session, host } = await startSession([], boundConfig("1000"));
+    session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
     // 600 input + 300 cache read + 100 cache write = 1,000 (output does not count).
     session.handleOpencodeEvent(step(SESSION_ID, 500, 300, 100));
     session.handleOpencodeEvent(step(SESSION_ID, 600, 300, 100));
@@ -788,8 +1402,66 @@ describe("OpencodeSession — context-bound note", () => {
     await session.waitForCompletion();
   });
 
+  test.each([
+    "none",
+    "rejected",
+    "accepted",
+  ])("a late context note stays blocked while idle steering admission is %s", async (admissionOutcome) => {
+    const f = await startSession([], boundConfig("1000"));
+    await waitFor(() => f.host.prompts.length === 1);
+    const held = deferred<void>();
+    const rendered = deferred<string>();
+    const admission = deferred<void>();
+    const render = spyOn(contextBoundPrompts, "renderContextBoundNote").mockImplementation(
+      () => rendered.promise,
+    );
+    const read = spyOn(f.host.experimental.session, "wait").mockImplementation(() => held.promise);
+    spyOn(f.host.sessions, "synthetic").mockImplementation(async () => {
+      f.host.inboxes.set(SESSION_ID, [{ id: "late-note" }]);
+      return {};
+    });
+    let delivery: ReturnType<OpencodeSession["deliverSteering"]> | undefined;
+    try {
+      f.session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
+      f.session.handleOpencodeEvent(step(SESSION_ID, 5000));
+      f.session.handleOpencodeEvent(succeeded);
+      if (admissionOutcome !== "none") {
+        spyOn(f.host.sessions, "prompt").mockImplementation(async () => {
+          await admission.promise;
+          if (admissionOutcome === "rejected") throw new Error("synthetic admission rejected");
+          return {};
+        });
+        delivery = f.session.deliverSteering({ mode: "queue", text: "also review" });
+      }
+      rendered.resolve("late context note");
+      await rendered.promise;
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(f.host.inboxes.get(SESSION_ID) ?? []).toEqual([]);
+      admission.resolve();
+      if (delivery) {
+        expect((await delivery).delivered).toBe(admissionOutcome === "accepted");
+      }
+      if (admissionOutcome === "accepted") {
+        // Admission alone must not make an idle root active.
+        f.session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
+        f.session.handleOpencodeEvent(succeeded);
+      }
+      held.resolve();
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+    } finally {
+      rendered.resolve("");
+      admission.resolve();
+      held.resolve();
+      await delivery;
+      render.mockRestore();
+      read.mockRestore();
+      await f.session.abort();
+    }
+  });
+
   test("no-op below the threshold and for a child session's steps", async () => {
     const { session, host } = await startSession([], boundConfig("1000"));
+    session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
     session.handleOpencodeEvent(step(SESSION_ID, 999));
     session.handleOpencodeEvent(step("ses_child", 50_000));
     await Bun.sleep(20);
@@ -802,6 +1474,7 @@ describe("OpencodeSession — context-bound note", () => {
     const { session, host } = await startSession([], boundConfig("1000"), {
       syntheticError: new Error("synthetic refused"),
     });
+    session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
     session.handleOpencodeEvent(step(SESSION_ID, 5_000));
     await waitFor(() => host.synthetics.length > 0);
     session.handleOpencodeEvent(succeeded);
