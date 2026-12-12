@@ -281,8 +281,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
               // Record the attempt before walking on: the walk can run for long.
               if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
               scriptAttempt = undefined;
-              const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
-              if (successors.length > 0) {
+              // Even an unmapped port can release a sibling's deferred join.
+              if (node.next) {
+                const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
                 await walkGraph(
                   workflow.definition,
                   run.id,

@@ -14,7 +14,7 @@ import {
 } from "../be/db";
 import { isInTransaction } from "../be/db-client";
 import type { WorkflowDefinition, WorkflowNode } from "../types";
-import { startWorkflowExecution } from "../workflows/engine";
+import { startWorkflowExecution, walkGraph } from "../workflows/engine";
 import { InProcessEventBus } from "../workflows/event-bus";
 import { AgentTaskExecutor } from "../workflows/executors/agent-task";
 import {
@@ -28,6 +28,8 @@ import { PropertyMatchExecutor } from "../workflows/executors/property-match";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
 import { setupWorkflowResumeListener } from "../workflows/resume";
+import { startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
+import { completeTaskStepAndResolveSuccessors } from "../workflows/task-step-routing";
 import { interpolate } from "../workflows/template";
 
 // One batch runs `quick` and `park` side by side. `park` dispatches an agent
@@ -128,6 +130,15 @@ function twoWaiters(...via: string[]) {
   quick.type = "agent-task";
   quick.config = { agentId, template: "Quick task" };
   return { def, park: def.nodes.find((node) => node.id === "park")! };
+}
+
+function conditionalJoin(target: string, expected: string) {
+  const def = definition("agent-task", true, "match");
+  const match = def.nodes.find((node) => node.id === "match")!;
+  match.type = "property-match";
+  match.config = { conditions: [{ field: "park.taskOutput", op: "eq", value: expected }] };
+  match.next = { true: target };
+  return { def, match };
 }
 
 function harness() {
@@ -313,6 +324,136 @@ describe("a node parks next to a completed sibling in one batch", () => {
       expect(await runStatus(runId)).toBe("completed");
     });
   }
+
+  for (const route of ["leaf", "unmapped", "finish"] as const) {
+    test(`a deferred join follows the synchronous condition after resume (${route})`, async () => {
+      const { def, match } =
+        route === "finish" ? conditionalJoin("finish", "done") : conditionalJoin("after", "skip");
+      if (route === "leaf") {
+        match.next = { true: "after", false: "leaf" };
+        def.nodes.push({ id: "leaf", type: "record", config: {} });
+      }
+      if (route === "finish") {
+        def.nodes.push({ id: "finish", type: "record", config: {}, next: "after" });
+      }
+
+      const { registry, runId } = await start(def, []);
+      const beforeResume = executions(runId, "after");
+      await recoverTask(runId, "park", registry);
+      expect(await runStatus(runId)).toBe("completed");
+      expect([beforeResume, executions(runId, "after")]).toEqual([0, 1]);
+      expect(executions(runId, "leaf")).toBe(route === "leaf" ? 1 : 0);
+      if (route === "finish") {
+        expect((await stepsOf(runId, "after"))[0]?.input).toMatchObject({
+          quick: { node: "quick" },
+          finish: { node: "finish" },
+        });
+      }
+    });
+  }
+
+  test("a retried condition releases the deferred join on an unmapped port", async () => {
+    const { def, match } = conditionalJoin("after", "skip");
+    match.retry = { strategy: "static", maxRetries: 1, baseDelayMs: 1, maxDelayMs: 1 };
+    const { registry, runId } = await start(def, []);
+    const first = spyOn(registry.get("property-match"), "run").mockResolvedValueOnce({
+      status: "failed",
+      error: "Retry this condition",
+    });
+    try {
+      await recoverTask(runId, "park", registry);
+      expect(executions(runId, "after")).toBe(0);
+      startRetryPoller(registry, 10);
+      await waitFor(async () => (await runStatus(runId)) === "completed");
+    } finally {
+      stopRetryPoller();
+      first.mockRestore();
+    }
+    expect((await stepsOf(runId, "match"))[0]?.nextPort).toBe("false");
+    expect(executions(runId, "after")).toBe(1);
+  });
+
+  test("a loop entry does not wait for a parallel branch joining inside the loop", async () => {
+    const { registry, runId } = await start(
+      {
+        nodes: [
+          { id: "start", type: "record", config: {}, next: ["A", "B"] },
+          {
+            id: "A",
+            type: "property-match",
+            config: { conditions: [{ field: "D.taskOutput", op: "exists" }] },
+            next: { false: "C", true: "exit" },
+          },
+          { id: "B", type: "record", config: {}, next: "C" },
+          { id: "C", type: "record", config: {}, next: "D" },
+          { id: "D", type: "agent-task", config: { agentId, template: "Loop once" }, next: "A" },
+          { id: "exit", type: "record", config: {} },
+        ],
+      },
+      [],
+    );
+
+    expect(await runStatus(runId)).toBe("waiting");
+    expect((await stepsOf(runId, "C"))[0]?.input).toMatchObject({
+      A: { passed: false },
+      B: { node: "B" },
+    });
+    await recoverTask(runId, "D", registry);
+    expect((await stepsOf(runId, "A")).map((step) => step.nextPort)).toEqual(["false", "true"]);
+    expect(await stepsOf(runId, "D")).toHaveLength(1);
+    expect(executions(runId, "exit")).toBe(1);
+    expect(await runStatus(runId)).toBe("completed");
+  });
+
+  test("a sibling resuming across a checkpoint sees both inputs when it claims the join", async () => {
+    const def = definition("agent-task", true);
+    def.nodes[0]!.next = ["quick", "park", "other"];
+    def.nodes.push(
+      { id: "other", type: "agent-task", config: { agentId, template: "Other" }, next: "leaf" },
+      { id: "leaf", type: "record", config: {} },
+    );
+    const { registry, runId } = await start(def, []);
+    const steps = await getWorkflowRunStepsByRunId(runId);
+    async function claim(nodeId: string) {
+      const step = steps.find((s) => s.nodeId === nodeId)!;
+      const task = await getTaskByWorkflowRunStepId(step.id);
+      await completeTask(task!.id, nodeId);
+      const ctx = (await getWorkflowRun(runId))!.context as Record<string, unknown>;
+      const { successors, successorDebt } = await completeTaskStepAndResolveSuccessors(
+        def,
+        runId,
+        step,
+        { taskId: task!.id, taskOutput: nodeId },
+        ctx,
+      );
+      return () =>
+        walkGraph(def, runId, ctx, successors, registry, undefined, undefined, { successorDebt });
+    }
+
+    // Commit park just as other reads the steps for its convergence check.
+    // Keep park's own walk on hold until other has routed leaf.
+    const walkOther = await claim("other");
+    let walkPark: (() => Promise<void>) | undefined;
+    const readSteps = db.getWorkflowRunStepsByRunId;
+    const spy = spyOn(db, "getWorkflowRunStepsByRunId").mockImplementationOnce(async (id) => {
+      walkPark = await claim("park");
+      return readSteps(id);
+    });
+    try {
+      await walkOther();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(executions(runId, "leaf")).toBe(1);
+    if (!walkPark) throw new Error("The sibling never read the convergence snapshot");
+    await walkPark();
+    expect(executions(runId, "after")).toBe(1);
+    expect((await stepsOf(runId, "after"))[0]?.input).toMatchObject({
+      quick: { node: "quick" },
+      park: { taskOutput: "park" },
+    });
+    expect(await runStatus(runId)).toBe("completed");
+  });
 
   test("a validation halt releases the successful branch's deferred join", async () => {
     const def = definition("agent-task", true, "prepare", "finish");
