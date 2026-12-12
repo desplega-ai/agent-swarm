@@ -6,6 +6,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.1] - 2026-12-12
+
+### Added
+- Slack: verified checks render inline with one deduped caption line (#4139), with one check per claim across a reply and clickable proofs kept in the caption (#4141).
+- Sessions: verification citations render as an inline check (#4136).
+- Retention: the hourly sweep prunes dead session tokens through `SESSION_TOKENS_RETENTION_DAYS` (7 days on a new install) (#4135).
+
+### Changed
+- agent-fs pins bumped 0.18.48 -> 0.18.49.
+- Harnesses: Claude, Codex, pi and OpenCode sessions stop after their task closes (#4118).
+- Postgres: agent-row narrow reads on KV, poll, ping and `/me` (#4137); no per-search IDF probes and fewer FTS `ts_rank` branches (#4133); an index for the channel @mention lookup (#4134).
+- Prompts: the work-on-task turn prompt stays small (#4121).
+- agent-fs: shared provisioning is serialized through a bounded queue (#4124).
+- Worker image: pi, codex, cursor, amp, qwen, goose, kiro and anthropic-sdk (#4128); dsh, amp and antigravity (#4151).
+- Docs: prompt cache TTL and auto-compact env vars for Claude (#4150); TLA+ heartbeat and workflows specs synced with main (#4129).
+
+### Fixed
+- Replies: a warning when a reply links a PR or issue it does not mean (#4147).
+- Slack: citations render in mirrored Sessions replies (#4145).
+- Costs: a zero turn count is stored as unknown (#4144).
+- pi: the session-end handler runs in worker sessions (#4146).
+- Dashboard: multiple footer verified checks collapse into one popover (#4140) that opens on touch (#4142) and scrolls for multi-source checks (#4143).
+- Scheduler: Lord_Howe crons stay alive across the 30-minute fall-back (#4132).
+- Scrubber: a secret straddling a longer prefix-related match is redacted (#4131).
+- KV: a string page ends cleanly on a lone high surrogate (#4130).
+- Tests: the page-proxy-authed server boot retries when its port is taken (#4157).
+
 ## [2.19.0] - 2026-12-11
 
 ### Added
