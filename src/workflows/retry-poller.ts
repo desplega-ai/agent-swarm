@@ -77,10 +77,6 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           const node = workflow.definition.nodes.find((n) => n.id === step.nodeId);
           if (!node) continue;
 
-          console.log(
-            `[workflows] Retrying step ${step.nodeId} (attempt ${step.retryCount}) for run ${step.runId}`,
-          );
-
           // Own the run while this step executes, so heartbeat recovery does
           // not walk the same node alongside the retry.
           release = holdWorkflowRun(run.id);
@@ -89,6 +85,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           // the run were read outside it: a cancel committing in between must
           // win, or the step re-executes inside a cancelled run.
           if (!(await claimRetry(run.id, step.id))) continue;
+          console.log(
+            `[workflows] Retrying step ${step.nodeId} (attempt ${step.retryCount}) for run ${step.runId}`,
+          );
           // The committed claim starts a new attempt of the same row: count it as
           // a workflow step, as a first run is counted at its step insert.
           recordWorkflowStep(node.type);
@@ -334,9 +333,9 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
  * completed child as a failed item, so a stale one would count the retry's
  * success as a failure.
  *
- * A queued child never revives a failed run: its retry does not settle, so
- * something else failed the run. The queued retry is retired instead, leaving
- * the item `failed` with the cut's error for a run retry to give a new attempt.
+ * A queued child never fails its run. Preserve recovery of an older run
+ * marked failed for its sole retryable step, but never undo a terminal
+ * failure from a sibling or the run itself (such as the step limit).
  *
  * A run inside a cancelled tree is never revived: its queued retry is dropped.
  */
@@ -352,7 +351,13 @@ async function claimRetry(
       await disarmWorkflowTreeRetries([runId], new Date().toISOString());
       return false;
     }
-    if (options.requeueForeachChild && run.status === "failed") {
+    if (
+      run.status === "failed" &&
+      (options.requeueForeachChild ||
+        run.error != null ||
+        run.finishedAt != null ||
+        !(await isOnlyFailedStep(runId, stepId)))
+    ) {
       await getStorage().repos.workflows.dropStepRetry(runId, stepId, new Date().toISOString());
       return false;
     }
@@ -367,6 +372,14 @@ async function claimRetry(
     }
     return true;
   });
+}
+
+async function isOnlyFailedStep(runId: string, stepId: string): Promise<boolean> {
+  // A run retry leaves earlier failed attempts in the step history.
+  const steps = await getStorage().repos.workflows.listStepsSlim(runId);
+  const latest = new Map(steps.map((step) => [step.nodeId, step]));
+  const failed = [...latest.values()].filter((step) => step.status === "failed");
+  return failed.length === 1 && failed[0]?.id === stepId;
 }
 
 /**
