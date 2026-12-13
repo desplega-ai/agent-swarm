@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.2] - 2026-12-13
+
+### Added
+- CLI: `AGENT_SWARM_API_HEADERS` sends extra headers to the swarm API from `codex-login`, `antigravity-login`, `claude-managed-setup`, `worker-token` and `ui-dev`, so they can pass an identity proxy. Failed API reads in `codex-login` and `claude-managed-setup` now stop the command instead of reading as empty (#4149).
+
+### Changed
+- agent-fs pins bumped 0.18.49 -> 0.18.50.
+- Worker image: claude-code, codex, ACP SDK, cursor, copilot and amp (#4159); qwen, dsh, amp and antigravity (#4161). pi stays at 1.9.1.
+- Docs: TLA+ heartbeat and workflows specs synced with main (#4160).
+
+### Fixed
+- Schedules: a nonpositive interval or delay is rejected before the schedule is created (#4165).
+- Tasks: a single task creation rejects a superseded dependency (#4163).
+
 ## [2.19.1] - 2026-12-12
 
 ### Added
