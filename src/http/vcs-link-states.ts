@@ -71,6 +71,10 @@ export async function handleVcsLinkStates(
     jsonError(res, "Too many uncached VCS link lookups, retry later", 429);
     return true;
   }
-  vcsLinkStatesRoute.respond(res, 200, { states: await getVcsLinkStates(parsed.body.refs) });
+  const states = await getVcsLinkStates(parsed.body.refs);
+  // Titles stay server-side: the chips need only the state.
+  vcsLinkStatesRoute.respond(res, 200, {
+    states: states.map(({ kind, state, ci }) => ({ kind, state, ci })),
+  });
   return true;
 }

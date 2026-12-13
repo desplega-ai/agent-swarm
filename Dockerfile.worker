@@ -176,7 +176,7 @@ RUN if ! gh extension install github/gh-stack; then \
 # install.cjs copies its platform binary over the bin/claude.exe placeholder.
 # The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
 # root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
-ARG CLAUDE_CODE_VERSION=2.1.341
+ARG CLAUDE_CODE_VERSION=2.1.346
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -203,7 +203,7 @@ ENV PI_PACKAGE_DIR=/usr/lib/node_modules/@earendil-works/pi-coding-agent
 # Install Codex CLI (alternative harness, selected via HARNESS_PROVIDER=codex)
 # Pinned version must match direct @openai/codex in package.json. Enforced by
 # scripts/check-codex-default-model.sh and the CI merge gate.
-ARG CODEX_VERSION=0.177.1
+ARG CODEX_VERSION=0.177.4
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @openai/codex@${CODEX_VERSION} \
@@ -270,7 +270,7 @@ ARG SKILLS_CLI_VERSION
 # agent-fs version pins BOTH the skill source tag (here) and the CLI in
 # /opt/global-deps (below). Bump with `bun run bump:agent-fs` so the chart,
 # Compose, and docs pins move in lockstep with this ARG.
-ARG AGENT_FS_VERSION=0.18.48
+ARG AGENT_FS_VERSION=0.18.50
 RUN npx -y skills@${SKILLS_CLI_VERSION} add desplega-ai/agent-fs@v${AGENT_FS_VERSION} --skill agent-fs -g -a claude-code -y \
     && test -e /home/worker/.claude/skills/agent-fs/SKILL.md \
     && rm -rf /home/worker/.npm
@@ -741,10 +741,10 @@ RUN case "$TARGETARCH" in \
 # release tarball verified against SHA-512 from the official updater manifest.
 # Bump AGY_VERSION, AGY_BUILD, both SHA-512 pins and AGY_PINNED_VERSION in
 # src/providers/antigravity-adapter.ts together.
-ARG AGY_VERSION=1.5.28
-ARG AGY_BUILD=5974023193100288
-ARG AGY_SHA512_AMD64=011437903a2f6ecd91e7ad84730a8601429ae143efdbd3ffe1878147674bd5d083a692d6af5324dd85bb81806d7e78deacf0b97b2cb24e5a75711699597ebc11
-ARG AGY_SHA512_ARM64=1e38c0ebd06af60180a5966bbae154679b96dd1532cb90e2ca812ca4b8f0ade8cee7d2fc81a8038424beadd3f557bfdc9b7f69db9ba9fe62806b169326f98d16
+ARG AGY_VERSION=1.5.30
+ARG AGY_BUILD=6546581994995712
+ARG AGY_SHA512_AMD64=de52a594377781005cf96e28736e15f9e198abec6c473a366ada3c96072798d37a6327c8af4e6297e9bada5f3a1419c686588d85d09ac59a38335525d99dc868
+ARG AGY_SHA512_ARM64=9d8cd240217558b6bfd78d1128f61972266e2da8461f1c0a099e211042847863c50bc9873232f3927b123901585faa8513375b614cd4318817452b41562f0e83
 RUN case "$TARGETARCH" in \
       amd64) agy_dir=linux-x64; agy_file=cli_linux_x64.tar.gz; agy_sha512="$AGY_SHA512_AMD64" ;; \
       arm64) agy_dir=linux-arm; agy_file=cli_linux_arm64.tar.gz; agy_sha512="$AGY_SHA512_ARM64" ;; \
@@ -766,9 +766,9 @@ RUN case "$TARGETARCH" in \
 # pinned SHA-512 and unpack it with node's zlib instead. The adapter disables
 # the auto-updater per session (GROK_DISABLE_AUTOUPDATER). Bump GROK_VERSION
 # and both pins together.
-ARG GROK_VERSION=1.0.106
-ARG GROK_SHA512_AMD64=658c76de83f1f5689c7c167533542bbc5b7b61d11d2dccf933c5d60afca9750ab1b0e1877b3e31acf39f41726ebe8a50ce451476f34ea19816d189fc2a1d849c
-ARG GROK_SHA512_ARM64=6bda34bdbc9c6f3e29e243d4165dc87a183cacb843b45272af12685c496e1833dce877f295bcd29a1c5bd578bf4d0c37469574c029771cbd89bbdd928b601008
+ARG GROK_VERSION=1.0.112
+ARG GROK_SHA512_AMD64=f4540daba096fce2e39c0868f5727db6d2690a092e1ae23ed6ce2f2fcb68a4cd6d67d4371d59eaac4aad1ae07819379825fa83a13c03f19acbb186d435097d39
+ARG GROK_SHA512_ARM64=963dd4c73cc018eb67a6caf4b3c9ed8e0991ce5263c9de6e4d253142bc9055ce18428aef19e0258c38d987af02e4170de8263718d0d7e96755e412dd87839b68
 RUN case "$TARGETARCH" in \
       amd64) grok_platform=linux-x64; grok_sha512="$GROK_SHA512_AMD64" ;; \
       arm64) grok_platform=linux-arm64; grok_sha512="$GROK_SHA512_ARM64" ;; \
@@ -796,7 +796,7 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # carries its JS. Its native helpers (ripgrep, tree-sitter) ship in a platform
 # package the binary cannot embed, so install it here and point the SDK at it.
 # Bump CURSOR_SDK_VERSION with package.json and src/providers/cursor-adapter.ts.
-ARG CURSOR_SDK_VERSION=1.5.7
+ARG CURSOR_SDK_VERSION=1.6.0
 RUN case "$TARGETARCH" in \
       amd64) cursor_platform="linux-x64" ;; \
       arm64) cursor_platform="linux-arm64" ;; \
@@ -815,8 +815,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.2.3-alpha.4
-ARG DSH_SHA512=de4194bf3b48d7a916466d1384bb1c5a7c07e5f3d125e376234023b9efa18930593cdb6d72d52e5bae273f73691cf10b0030fc3991bce9eeaa8b206f2a4a0894
+ARG DSH_VERSION=0.3.0-rc.1
+ARG DSH_SHA512=a6199a7fdd5d9a89b47d0eda1e12f3dfb7d5f2397a3406e9658094777fe0f0027a89fc11be5cb96d646bf67ce0a0014f27f9f44868868091bd92c6922e658f28
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -869,7 +869,7 @@ RUN case "$TARGETARCH" in \
 # than the CLI, with that licence included. npm keeps LICENSE.md in the
 # package dir; the copy under /usr/share/doc makes it easy to find. The adapter
 # sets COPILOT_AUTO_UPDATE=false, so the pinned binary is the one that runs.
-ARG COPILOT_CLI_VERSION=1.0.124
+ARG COPILOT_CLI_VERSION=1.0.125
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/copilot-cli --ignore-scripts --no-audit --no-fund "@github/copilot@${COPILOT_CLI_VERSION}" \
     && ln -sf /opt/copilot-cli/node_modules/.bin/copilot /usr/local/bin/copilot \
@@ -880,8 +880,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.29.9), so none run as root.
-ARG QWEN_CODE_VERSION=0.29.9
+# scripts are not needed for ACP (verified on 0.29.10), so none run as root.
+ARG QWEN_CODE_VERSION=0.29.10
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1796961643-g2f103c
-ARG AMP_SHA512_AMD64=9f389288e290020db40f12a4a1ae60c2ebfd944cad22d79154983bb0c8d2cf4d6472571283dec854097c98a115ee702984ab15fdc17558a57f15e57e98ffca1c
-ARG AMP_SHA512_ARM64=edec2a361a0f98ff7335f8de8f5706b769d4edd9b44a111d2845a44cad05ca40e385a5608b7c00ab900c9926bbbc1b22505f1d8f657b193bcb7699d3a0456eaf
+ARG AMP_VERSION=0.0.1797163260-g3cc5a8
+ARG AMP_SHA512_AMD64=356d3872c9a7c7def51859906370bebb210dc0e4c7fc1b29ac751a8b638bc65c1ff34e373cf86023244dd7c61476a3cdd7b4a79a6dacffe7e16405f0df256877
+ARG AMP_SHA512_ARM64=1ee98f342a23cc6a2801583ce98fad75177e4c10238a0eb08239d711a4bf9a76ed49ba1824061f158819f2e5cc994ac5bae70dfcdbd9adf51d118f6cbd273197
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \

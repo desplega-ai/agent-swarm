@@ -1372,8 +1372,29 @@ export function tasksContract(engine: ContractEngine): void {
         "m3r",
       ]);
       // A deferral pending on a member hides it from the ready list.
+      expect(await repo.hasPendingDeferral("m1")).toBe(false);
       await schedule("d1", "m1", true, "deferred");
       expect(await repo.listReadyDeferredTaskWaits("wf", "m1")).toEqual([]);
+      expect(await repo.hasPendingDeferral("m1")).toBe(true);
+      // A disabled (fired or cancelled) deferral, or another schedule type, is not pending.
+      await schedule("d2", "m2", false, "deferred");
+      await schedule("x2", "m2", true, "x");
+      expect(await repo.hasPendingDeferral("m2")).toBe(false);
+      // A fired timer counts until its wake-up task exists; a failed dispatch stops counting.
+      await seedTask(storage, { id: "fired", status: "completed" });
+      await schedule("d3", "fired", false, "deferred");
+      await storage.executor.run(
+        sql`UPDATE scheduled_tasks SET "lastRunAt" = ${T1} WHERE id = 'd3'`,
+      );
+      expect(await repo.hasPendingDeferral("fired")).toBe(true);
+      await seedTask(storage, { id: "fired-wake", parentTaskId: "fired", scheduleId: "d3" });
+      expect(await repo.hasPendingDeferral("fired")).toBe(false);
+      await seedTask(storage, { id: "broken", status: "completed" });
+      await schedule("d4", "broken", false, "deferred");
+      await storage.executor.run(
+        sql`UPDATE scheduled_tasks SET "lastRunAt" = ${T1}, "lastErrorAt" = ${T1} WHERE id = 'd4'`,
+      );
+      expect(await repo.hasPendingDeferral("broken")).toBe(false);
 
       expect(await repo.claimDeferredWait("deferred_task_waits", "s1", "task.completed", T1)).toBe(
         1,

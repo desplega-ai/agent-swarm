@@ -16,6 +16,7 @@ export const CORE_TOOLS = new Set([
   "send-task", // delegate subtasks
   "get-tasks", // list/filter tasks
   "defer-task", // complete now, wake up later to continue
+  "await-tasks", // wait for delegated results, defer on timeout
 
   // Memory (used at session start)
   "memory-search", // recall relevant context

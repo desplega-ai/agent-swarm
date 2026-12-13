@@ -233,6 +233,20 @@ export const toolOk = <TData extends SwarmToolData = SwarmToolData>(
   extras: Omit<SwarmToolResult<TData>, "ok" | "message"> = {},
 ): SwarmToolResult<TData> => ({ ok: true, message, ...extras });
 
+/**
+ * `notes` as a result's `details`, after the JSON of `data`. A `details` string
+ * replaces the text channel's data fallback, so without the JSON a text-only
+ * harness would lose the receipt (ids, task status) behind a warning.
+ */
+export function detailsWithData(
+  data: SwarmToolData | undefined,
+  notes: string[],
+): string | undefined {
+  if (notes.length === 0) return undefined;
+  const json = data && Object.keys(data).length > 0 ? JSON.stringify(data, null, 2) : "";
+  return [json, notes.join("\n")].filter(Boolean).join("\n\n");
+}
+
 export const toolErr = <TData extends SwarmToolData = SwarmToolData>(
   message: string,
   extras: Omit<SwarmToolResult<TData>, "ok" | "message"> = {},
