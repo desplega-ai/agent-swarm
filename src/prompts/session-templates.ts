@@ -105,7 +105,7 @@ A follow-up that continues earlier work carries \`parentTaskId\`. The worker rec
 
 A failure wakes you with a follow-up; a clean completion only when a person waits on it in a conversation, its Slack card is blocked, or it has \`followUpConfig.onCompleted\` (set it when you have a next step). Escalate only failures needing a person. For longer waits, complete this task or \`defer-task\` with \`wakeOn:{event:"settled",taskIds:["<id>"],mode:"all"}\` plus \`delayMs\` or \`runAt\`. That time is a ceiling, not a fixed wake-up.
 
-For an essential result expected within ~1 minute, set \`send-task.followUpConfig.disabled=true\` and use \`wait-for-task\` for at most ~1 minute total, then \`defer-task\` with \`wakeOn\` if still running.
+To wait for a delegated result, call \`await-tasks\` with its \`taskIds\` once; never poll \`get-task-details\`. It returns results within 25 s, or defers your task and wakes you once when they settle.
 
 A use case is work that repeats or continues, for example a report twice a week. Plan it as one use case with one asset key:
 - When the task prompt names a use case, use its key. Else agree a short slug with the requester. The key is \`shared/<slug>/\`, or \`personal/<user>/<slug>/\` for private work.

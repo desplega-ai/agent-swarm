@@ -308,7 +308,7 @@ export const SEED_SCRIPTS: SeedScript[] = [
   {
     name: "wait-for-task",
     description:
-      "Bounded wait (max ~25s per call) for a task to reach a terminal state (completed/failed/cancelled). Returns {done, status, output}; while done=false, call it again.",
+      "Bounded wait (max ~25s per call) for a task to reach a terminal state (completed/failed/cancelled). Returns {done, status, output}. While done=false, do not chain calls: use the await-tasks tool, or defer with wakeOn settled.",
     intent:
       "Wait for / poll a subtask or delegated child task to finish and get its output, without hand-rolling sleep + get-task-details loops.",
     source: asText(waitForTaskSrc),
