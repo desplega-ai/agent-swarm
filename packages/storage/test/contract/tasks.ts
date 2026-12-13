@@ -1380,6 +1380,21 @@ export function tasksContract(engine: ContractEngine): void {
       await schedule("d2", "m2", false, "deferred");
       await schedule("x2", "m2", true, "x");
       expect(await repo.hasPendingDeferral("m2")).toBe(false);
+      // A fired timer counts until its wake-up task exists; a failed dispatch stops counting.
+      await seedTask(storage, { id: "fired", status: "completed" });
+      await schedule("d3", "fired", false, "deferred");
+      await storage.executor.run(
+        sql`UPDATE scheduled_tasks SET "lastRunAt" = ${T1} WHERE id = 'd3'`,
+      );
+      expect(await repo.hasPendingDeferral("fired")).toBe(true);
+      await seedTask(storage, { id: "fired-wake", parentTaskId: "fired", scheduleId: "d3" });
+      expect(await repo.hasPendingDeferral("fired")).toBe(false);
+      await seedTask(storage, { id: "broken", status: "completed" });
+      await schedule("d4", "broken", false, "deferred");
+      await storage.executor.run(
+        sql`UPDATE scheduled_tasks SET "lastRunAt" = ${T1}, "lastErrorAt" = ${T1} WHERE id = 'd4'`,
+      );
+      expect(await repo.hasPendingDeferral("broken")).toBe(false);
 
       expect(await repo.claimDeferredWait("deferred_task_waits", "s1", "task.completed", T1)).toBe(
         1,

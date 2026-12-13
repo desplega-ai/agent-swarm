@@ -2234,6 +2234,10 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_inline_wait_started",
   // That inline read ended (returned or deferred)
   "task_inline_wait_ended",
+  // await-tasks handed this settlement to its caller (metadata names the wait and the settlement)
+  "task_inline_wait_delivered",
+  // The awaiting call was aborted before its reply reached the caller: its holds and deliveries no longer count
+  "task_inline_wait_abandoned",
   // Shadow follow-up gate: what a verifier said about a gated run (never skips the follow-up)
   "task_follow_up_gate_shadow",
   // store-progress refused a completion once because its citations were inaccurate

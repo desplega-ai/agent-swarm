@@ -61,7 +61,7 @@ import {
 } from "./follow-up-gate";
 import { taskModelPin } from "./model-pin";
 import { createTaskWithSiblingAwareness } from "./sibling-awareness";
-import { findInlineWaiter } from "./task-waits";
+import { claimInlineFollowUpRoute } from "./task-waits";
 // Side-effect import: registers task lifecycle templates in the in-memory registry.
 import "../tools/templates";
 
@@ -980,11 +980,13 @@ export async function createWorkerTaskFollowUp(args: {
     );
     return null;
   }
-  // An await-tasks call of the same agent holds this task and returns the
-  // result itself; a follow-up would hand the Lead the same result twice.
-  const inlineWaiter =
+  // An await-tasks call of the same agent already handed this settlement to
+  // its caller, or holds the task and returns it; a follow-up would hand the
+  // Lead the same result twice. The claim records the suppression, so an
+  // aborted call recovers it.
+  const inlineRoute =
     followUpAgentId && !instructions && !chainRejection
-      ? await findInlineWaiter(task, followUpAgentId).catch((err) => {
+      ? await claimInlineFollowUpRoute(task, followUpAgentId, status).catch((err) => {
           // Fail open: a broken lookup must never drop the follow-up.
           console.warn(
             `[worker-follow-up] Inline waiter lookup failed for ${task.id.slice(0, 8)}: ${err}`,
@@ -992,22 +994,9 @@ export async function createWorkerTaskFollowUp(args: {
           return null;
         })
       : null;
-  if (inlineWaiter) {
-    try {
-      await createLogEntry({
-        eventType: "task_follow_up_suppressed",
-        taskId: task.id,
-        agentId: followUpAgentId ?? undefined,
-        metadata: {
-          reason: "inline_waiter",
-          status,
-          waiterTaskId: inlineWaiter.waiterTaskId,
-          waitId: inlineWaiter.waitId,
-        },
-      });
-    } catch {}
+  if (inlineRoute) {
     console.log(
-      `[worker-follow-up] Skipped follow-up for ${status} task ${task.id.slice(0, 8)}: inline waiter ${inlineWaiter.waiterTaskId.slice(0, 8)} reads the result`,
+      `[worker-follow-up] Skipped follow-up for ${status} task ${task.id.slice(0, 8)}: inline waiter ${inlineRoute.waiterTaskId.slice(0, 8)} ${inlineRoute.reason === "inline_delivered" ? "already returned" : "reads"} the result`,
     );
     return null;
   }

@@ -147,6 +147,38 @@ function validateBoundAgent(
   return undefined;
 }
 
+/**
+ * A client that drops a tool call's response stream (a killed harness, a
+ * closed session) sends no `notifications/cancelled`, so the call would run
+ * on for nobody. Cancel it the way that notification would: the handler's
+ * abort signal fires, and a long call such as await-tasks gives back what it
+ * held instead of returning it into a closed stream.
+ */
+function cancelToolCallsOnDisconnect(
+  res: ServerResponse,
+  transport: StreamableHTTPServerTransport,
+  body: unknown,
+): void {
+  const requestIds = (Array.isArray(body) ? body : [body]).flatMap((message) => {
+    const rpc = message as { method?: unknown; id?: unknown } | null;
+    return rpc?.method === "tools/call" &&
+      (typeof rpc.id === "string" || typeof rpc.id === "number")
+      ? [rpc.id]
+      : [];
+  });
+  if (!requestIds.length) return;
+  res.once("close", () => {
+    if (res.writableFinished) return;
+    for (const requestId of requestIds) {
+      transport.onmessage?.({
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId, reason: "client disconnected" },
+      });
+    }
+  });
+}
+
 export async function handleMcp(
   req: IncomingMessage,
   res: ServerResponse,
@@ -222,6 +254,7 @@ export async function handleMcp(
       return respondNoMcpSession(res, sessionId);
     }
 
+    cancelToolCallsOnDisconnect(res, transport, body);
     await transport.handleRequest(req, res, body);
     markMcpTransportActivity(sessionActivity, transport.sessionId);
     return true;

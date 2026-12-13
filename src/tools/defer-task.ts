@@ -29,7 +29,7 @@ import {
   reconcileDeferredTaskWaits,
 } from "@/scheduler/deferred-task-waits";
 import { runTaskTerminalEffects } from "@/tasks/task-terminal-effects";
-import { settlesForWaits } from "@/tasks/task-waits";
+import { resolveWaitMember } from "@/tasks/task-waits";
 import { getTaskOutputValidationError } from "@/tasks/terminal-result-guard";
 import { assertOwnsTask, ownerCtx } from "@/tools/task-tool-ctx";
 import {
@@ -393,34 +393,44 @@ export async function runDeferTask(
         }
       }
       // The transaction's write lock makes admission atomic with the INSERT.
-      if (watchedTaskIds.length) {
-        const existing = await tasks.findPendingTaskWaitWatching(agent.id, watchedTaskIds);
-        if (existing) {
-          throw new DeferAbortedError(
-            `Pending watcher ${existing.scheduleId} (task ${existing.parentTaskId}) already watches these tasks for this agent.`,
-          );
-        }
-      }
       const watchedAgentNames: string[] = [];
       const watchedTitles: string[] = [];
+      /** The tasks the wait watches: each watched task, or the resume or wake-up that carries its work. */
+      const memberTaskIds: string[] = [];
       for (const watchedId of watchedTaskIds) {
         if (watchedId === taskId)
           throw new DeferAbortedError("Cannot wake on the task being deferred.");
         const watched = await getTaskById(watchedId);
         if (!watched) throw new DeferAbortedError(`Watched task ${watchedId} not found.`);
-        // A superseded member waiting on its resume, or one whose own
-        // deferral has not fired, is a terminal row whose work goes on: the
-        // wait follows it to its continuation.
-        if (await settlesForWaits(watched))
+        // A superseded member, or one that deferred itself, is a terminal row
+        // whose work goes on in its resume or wake-up: the wait watches that
+        // task. Its own result is the answer when it already settled.
+        const member = await resolveWaitMember(watched);
+        if (member.current.id === taskId)
+          throw new DeferAbortedError("Cannot wake on the task being deferred.");
+        if (member.settled)
           throw new DeferAbortedError(
-            `Watched task ${watchedId} is already ${watched.status}; read its result instead of deferring.`,
+            `Watched task ${watchedId} is already ${member.status}${member.current.id !== watchedId ? ` (continued by ${member.current.id})` : ""}; read its result instead of deferring.`,
           );
+        if (!memberTaskIds.includes(member.current.id)) memberTaskIds.push(member.current.id);
         // Resolved now, not at render time: the card is baked into the
         // task's terminal output, and an agent can be renamed or removed
         // between the deferral and whoever reads the thread later.
         const watchedAgent = watched.agentId ? await getAgentById(watched.agentId) : null;
         if (watchedAgent?.name) watchedAgentNames.push(watchedAgent.name);
         if (watched.title) watchedTitles.push(watched.title);
+      }
+      // Checked on the resolved members: a wait on a task and one on its
+      // resume or wake-up watch the same work.
+      if (memberTaskIds.length) {
+        const existing = await tasks.findPendingTaskWaitWatching(agent.id, [
+          ...new Set([...watchedTaskIds, ...memberTaskIds]),
+        ]);
+        if (existing) {
+          throw new DeferAbortedError(
+            `Pending watcher ${existing.scheduleId} (task ${existing.parentTaskId}) already watches these tasks for this agent.`,
+          );
+        }
       }
       const schedule = await createScheduledTask({
         // Unique name (`getScheduledTaskByName` is a unique lookup). The UUID
@@ -476,11 +486,11 @@ export async function runDeferTask(
           mode: wakeMode,
           userId: createdBy ?? null,
         });
-        for (const watchedId of watchedTaskIds) {
-          await tasks.insertDeferredTaskWaitMember(schedule.id, watchedId, createdBy ?? null);
+        for (const memberId of memberTaskIds) {
+          await tasks.insertDeferredTaskWaitMember(schedule.id, memberId, createdBy ?? null);
         }
         getStorage().afterCommit(() => {
-          void Promise.all(watchedTaskIds.map((id) => reconcileDeferredTaskWaits(id))).catch(
+          void Promise.all(memberTaskIds.map((id) => reconcileDeferredTaskWaits(id))).catch(
             (err) => {
               console.error("[defer-task] Event wake reconciliation failed:", err);
             },

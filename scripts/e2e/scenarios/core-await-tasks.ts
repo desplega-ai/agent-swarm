@@ -307,6 +307,52 @@ async function independentFollowUp(f: Fixture): Promise<void> {
   }
 }
 
+function inlineWaitLogs(ctx: ScenarioContext, childId: string, eventType: string): number {
+  return ctx.db.query(
+    sql`SELECT id FROM agent_log WHERE "taskId" = ${childId} AND "eventType" = ${eventType}`,
+  ).length;
+}
+
+/**
+ * The Lead's session drops mid-hold: the server cancels the call, which ends its hold, so the
+ * child's result reaches the Lead as its follow-up instead of a reply nobody reads.
+ */
+async function disconnectMidHold(f: Fixture): Promise<void> {
+  const { id: callerId, lead } = await f.caller("disconnect");
+  try {
+    const childId = await f.child(callerId, "disconnect");
+    const held = callTool(lead, "await-tasks", { taskIds: [childId], waitSeconds: 20 }).catch(
+      (err: unknown) => err,
+    );
+    expect(
+      await pollUntil(() => inlineWaitLogs(f.ctx, childId, "task_inline_wait_started") > 0, 5_000),
+      "await-tasks never held the child",
+    );
+    await lead.close();
+    await held;
+    expect(
+      await pollUntil(() => inlineWaitLogs(f.ctx, childId, "task_inline_wait_ended") > 0, 5_000),
+      "The dropped call kept holding the child",
+    );
+    await f.settle(childId, "completed", `after disconnect ${f.ctx.nonce}`);
+    expect(
+      await pollUntil(() => followUps(f.ctx, childId).length === 1, 15_000),
+      "The result of a dropped call never reached the Lead",
+    );
+    expect(
+      followUps(f.ctx, childId)[0]?.agentId === f.leadId,
+      "The recovered follow-up went to another agent",
+    );
+    expect(wakeUps(f.ctx, callerId).length === 0, "A dropped call booked a wake-up");
+    expect(
+      (await readTask(f.ctx, callerId)).status === "in_progress",
+      "A dropped call ended the caller's task",
+    );
+  } finally {
+    await f.release(callerId, lead);
+  }
+}
+
 /** A child that deferred itself has not settled: the caller waits for its wake-up's result. */
 async function deferredChildIsFollowed(f: Fixture): Promise<void> {
   const { id: callerId, lead } = await f.caller("deferred-child");
@@ -408,6 +454,7 @@ export const coreAwaitTasks: Scenario = {
       await timeoutThenOneResume(f, "failed");
       await failureInline(f);
       await settleRace(f);
+      await disconnectMidHold(f);
       await deferredChildIsFollowed(f);
       await pollingRedirect(f);
     } finally {
