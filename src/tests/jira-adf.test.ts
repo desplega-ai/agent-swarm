@@ -43,6 +43,25 @@ describe("jira/adf — extractText", () => {
       ],
     };
     expect(extractText(adf)).toBe("ping @557058:xyz");
+
+    const render = (attrs: Record<string, unknown>) =>
+      extractText({
+        type: "paragraph",
+        content: [
+          { type: "text", text: "ping " },
+          { type: "mention", attrs },
+        ],
+      });
+    expect(render({ id: "557058:xyz", text: "" })).toBe("ping @557058:xyz");
+    expect(render({ id: "557058:xyz", text: "@" })).toBe("ping @557058:xyz");
+    expect(render({ id: "557058:xyz", text: "   " })).toBe("ping @557058:xyz");
+    expect(render({ id: "557058:xyz", text: " @ " })).toBe("ping @557058:xyz");
+    expect(render({ id: "557058:xyz", text: "@@" })).toBe("ping @557058:xyz");
+    expect(render({ id: "557058:abc-123", text: "@Bot User" })).toBe("ping @Bot User");
+    expect(render({ id: "557058:abc-123", text: "Bot User" })).toBe("ping @Bot User");
+    expect(render({})).toBe("ping ");
+    expect(render({ id: "", text: "" })).toBe("ping ");
+    expect(render({ id: " @ ", text: "" })).toBe("ping ");
   });
 
   test("handles bullet and ordered lists", () => {

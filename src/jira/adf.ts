@@ -59,12 +59,13 @@ export function extractText(adf: unknown): string {
       }
       case "mention": {
         const attrs = node.attrs ?? {};
-        const text = typeof attrs.text === "string" ? attrs.text : null;
-        const id = typeof attrs.id === "string" ? attrs.id : null;
-        const display = text ?? id ?? "";
-        // Atlassian mention `text` already starts with "@" sometimes; normalize
-        // to a single leading "@".
-        out.push(display.startsWith("@") ? display : `@${display}`);
+        // Atlassian mention `text` already starts with "@" sometimes, and is
+        // "" when unhydrated. Use it when it names someone, else the accountId,
+        // with a single leading "@". Emit nothing when neither does.
+        const label = (value: unknown): string =>
+          typeof value === "string" ? value.trim().replace(/^@+/, "").trim() : "";
+        const display = label(attrs.text) || label(attrs.id);
+        if (display) out.push(`@${display}`);
         return;
       }
       case "hardBreak": {
