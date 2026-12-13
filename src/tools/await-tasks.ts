@@ -1,16 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById, getTaskById } from "@/be/db";
-import {
-  abandonInlineWait,
-  endInlineWait,
-  finishInlineWait,
-  recordInlineDeliveries,
-  resolveWaitMember,
-  startInlineWait,
-  type WaitMemberState,
-} from "@/tasks/task-waits";
-import { createWorkerTaskFollowUp } from "@/tasks/worker-follow-up";
+import { resolveWaitMember, type WaitMemberState } from "@/tasks/task-waits";
 import { runDeferTask } from "@/tools/defer-task";
 import { assertOwnsTask, ownerCtx } from "@/tools/task-tool-ctx";
 import {
@@ -29,8 +20,6 @@ export const AWAIT_TASKS_DEFAULT_CEILING_MS = 2 * 60 * 60 * 1000;
 const MAX_AWAITED_TASKS = 20;
 /** A member settling between the last read and the deferral aborts it; retry on the rest. */
 const MAX_DEFER_ATTEMPTS = 3;
-/** The hold outlives the wait by this much, so a crashed call cannot hide a follow-up for long. */
-const INLINE_HOLD_SLACK_MS = 60_000;
 // shortcut: DB re-read every 500 ms, like app-action-status; switch to the task event bus if load matters.
 const POLL_INTERVAL_MS = 500;
 
@@ -158,9 +147,9 @@ function sleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
 }
 
 /**
- * `signal` aborts when the caller cancels the call or its MCP session closes.
- * An aborted call's reply reaches nobody, so it gives back every result it
- * held: the Lead follow-ups the hold suppressed are created then.
+ * `signal` aborts when the caller cancels the call or its MCP session closes:
+ * the wait stops without deferring the caller. It suppresses no Lead
+ * follow-up, so every member's result still reaches the Lead that way.
  */
 export async function awaitTasks(
   input: AwaitTasksInput,
@@ -200,176 +189,105 @@ export async function awaitTasks(
   }
 
   const startedAt = Date.now();
-  const waitId = crypto.randomUUID();
-  /** Settlements already recorded as delivered by this call. */
-  const delivered = new Set<string>();
-  let held: string[] = [];
-  const deliveredTaskIds = () => [...delivered].map((key) => key.split(":")[0]!);
-
-  const respond = (states: WaitMemberState[]) => {
-    const tasks = states.map(view);
-    const settled = states.filter((s) => s.settled).length;
-    return toolOk(
-      `${settled} of ${states.length} task(s) settled (${summarize(states)}). Their results are in tasks[]; act on them now.`,
-      {
-        data: {
-          yourAgentId: agentId,
-          done: true,
-          deferred: false,
-          mode,
-          tasks,
-          waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
-        },
-      },
-    );
-  };
-
-  /** The reply reaches nobody: end the hold and create the follow-ups it suppressed. */
-  const abandon = async (): Promise<SwarmToolResult> => {
-    const recover = await abandonInlineWait({
-      waitId,
-      agentId,
-      heldTaskIds: held,
-      deliveredTaskIds: deliveredTaskIds(),
-    });
-    for (const task of recover) {
-      if (task.status !== "completed" && task.status !== "failed") continue;
-      await createWorkerTaskFollowUp({
-        task,
-        status: task.status,
-        output: task.output ?? undefined,
-        failureReason: task.failureReason ?? undefined,
-      }).catch((err) => {
-        console.error(
-          `[await-tasks] Follow-up recovery failed for ${task.id.slice(0, 8)} after an aborted wait:`,
-          err,
-        );
-      });
-    }
-    return toolErr("await-tasks was cancelled; the results it held go to their Lead follow-ups.");
-  };
-  const deliver = async (states: WaitMemberState[]) => {
-    if (signal?.aborted) return abandon();
-    return respond(states);
-  };
-
-  /** End the hold and take the read the caller gets, recording what it hands over. */
-  const finish = () =>
-    finishInlineWait({
-      waitId,
-      waiterTaskId: callerTaskId,
-      agentId,
-      heldTaskIds: held,
-      delivered,
-      read: () => readMembers(input.taskIds),
-    });
+  const deadline = startedAt + waitMs;
+  const cancelled = () =>
+    toolErr("await-tasks was cancelled; each task's result reaches you as its Lead follow-up.");
 
   const initial = await readMembers(input.taskIds);
   if (typeof initial === "string") return toolErr(initial);
   let states: WaitMemberState[] = initial;
-  if (isDone(states, mode)) {
-    // Handed over now: a follow-up of one of these settlements still on its way would repeat it.
-    const final = await finish();
-    return deliver(typeof final === "string" ? states : final);
-  }
-
-  // Hold the open members so their Lead follow-ups do not repeat what this call returns.
-  held = [...new Set(states.filter((s) => !s.settled).map((s) => s.current.id))];
-  await startInlineWait({
-    waitId,
-    waiterTaskId: callerTaskId,
-    agentId,
-    taskIds: held,
-    until: new Date(startedAt + waitMs + INLINE_HOLD_SLACK_MS).toISOString(),
-  });
-
-  try {
-    const deadline = startedAt + waitMs;
-    while (!isDone(states, mode) && !signal?.aborted && Date.now() < deadline) {
-      await sleep(Math.min(POLL_INTERVAL_MS, deadline - Date.now()), signal);
-      if (signal?.aborted) break;
-      const next = await readMembers(input.taskIds);
-      if (typeof next === "string") break;
-      states = next;
-    }
-    if (signal?.aborted) return await abandon();
-
-    let deferError = "";
-    for (let attempt = 0; !isDone(states, mode) && attempt < MAX_DEFER_ATTEMPTS; attempt++) {
-      const open = [...new Set(states.filter((s) => !s.settled).map((s) => s.current.id))];
-      // The wake-up brief carries the settled ones. Record that before the
-      // deferral ends this task, so their follow-ups never read the hold as gone.
-      await recordInlineDeliveries({
-        waitId,
-        waiterTaskId: callerTaskId,
-        agentId,
-        states,
-        already: delivered,
-      });
-      const deferred = await runDeferTask(
-        {
-          taskId: callerTaskId,
-          delayMs: input.ceilingMs ?? AWAIT_TASKS_DEFAULT_CEILING_MS,
-          wakeOn: { event: "settled", taskIds: open, mode },
-          summary: `Waiting on ${open.length} task(s): ${summarize(states)}.`,
-          note: wakeNote(states, input.note, mode),
-          output: input.output,
-        },
-        requestInfo,
-      );
-      if (deferred.ok) {
-        // The wake-up carries the results now, aborted call or not.
-        await endInlineWait({ waitId, agentId, taskIds: held });
-        const scheduleId = deferred.data?.scheduleId;
-        const nextRunAt = deferred.data?.nextRunAt;
+  let deferError = "";
+  let deferAttempts = 0;
+  for (;;) {
+    if (signal?.aborted) return cancelled();
+    if (isDone(states, mode)) {
+      // A member can reopen while a later one is read: return a done read only when the next agrees.
+      const again = await readMembers(input.taskIds);
+      if (typeof again === "string") return toolErr(again);
+      if (signal?.aborted) return cancelled();
+      if (isDone(again, mode)) {
+        const settled = again.filter((s) => s.settled).length;
         return toolOk(
-          `Still running after ${Math.round(waitMs / 1000)} s: ${summarize(states)}. Your task ${callerTaskId} is now completed and deferred; one wake-up task resumes it when ${mode === "any" ? "one of them settles" : "they settle"} (ceiling ${String(nextRunAt)}). Stop working on this task now.`,
+          `${settled} of ${again.length} task(s) settled (${summarize(again)}). Their results are in tasks[]; act on them now.`,
           {
             data: {
               yourAgentId: agentId,
-              done: false,
-              deferred: true,
+              done: true,
+              deferred: false,
               mode,
-              tasks: states.map(view),
+              tasks: again.map(view),
               waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
-              scheduleId,
-              nextRunAt,
             },
           },
         );
       }
-      deferError = deferred.message;
-      // The deferral rolled back. A member that settled or moved to a continuation meanwhile is why: read again.
-      const next = await readMembers(input.taskIds);
-      if (typeof next === "string") break;
-      const moved = next.some(
-        (s, i) => s.settled !== states[i]?.settled || s.current.id !== states[i]?.current.id,
-      );
-      states = next;
-      if (!moved) break;
+      states = again;
     }
+    if (Date.now() < deadline) {
+      await sleep(Math.min(POLL_INTERVAL_MS, deadline - Date.now()), signal);
+      if (signal?.aborted) return cancelled();
+      const next = await readMembers(input.taskIds);
+      if (typeof next === "string") return toolErr(next);
+      states = next;
+      continue;
+    }
+    if (deferAttempts++ >= MAX_DEFER_ATTEMPTS) break;
 
-    const final = await finish();
-    if (typeof final !== "string") states = final;
-    if (signal?.aborted) return await abandon();
-    if (isDone(states, mode)) return respond(states);
-    return toolErr(
-      `Still running after ${Math.round(waitMs / 1000)} s (${summarize(states)}), and the automatic deferral failed: ${deferError}. Do not poll: end or defer your task (defer-task with wakeOn settled).`,
+    const open = [...new Set(states.filter((s) => !s.settled).map((s) => s.current.id))];
+    const deferred = await runDeferTask(
       {
-        data: {
-          yourAgentId: agentId,
-          done: false,
-          deferred: false,
-          mode,
-          tasks: states.map(view),
-          waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
-        },
+        taskId: callerTaskId,
+        delayMs: input.ceilingMs ?? AWAIT_TASKS_DEFAULT_CEILING_MS,
+        wakeOn: { event: "settled", taskIds: open, mode },
+        summary: `Waiting on ${open.length} task(s): ${summarize(states)}.`,
+        note: wakeNote(states, input.note, mode),
+        output: input.output,
       },
+      requestInfo,
     );
-  } catch (error) {
-    await abandon().catch(() => {});
-    throw error;
+    if (deferred.ok) {
+      const scheduleId = deferred.data?.scheduleId;
+      const nextRunAt = deferred.data?.nextRunAt;
+      return toolOk(
+        `Still running after ${Math.round(waitMs / 1000)} s: ${summarize(states)}. Your task ${callerTaskId} is now completed and deferred; one wake-up task resumes it when ${mode === "any" ? "one of them settles" : "they settle"} (ceiling ${String(nextRunAt)}). Stop working on this task now.`,
+        {
+          data: {
+            yourAgentId: agentId,
+            done: false,
+            deferred: true,
+            mode,
+            tasks: states.map(view),
+            waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
+            scheduleId,
+            nextRunAt,
+          },
+        },
+      );
+    }
+    deferError = deferred.message;
+    // The deferral rolled back. A member that settled or moved to a continuation meanwhile is why: read again.
+    const next = await readMembers(input.taskIds);
+    if (typeof next === "string") return toolErr(next);
+    const moved = next.some(
+      (s, i) => s.settled !== states[i]?.settled || s.current.id !== states[i]?.current.id,
+    );
+    states = next;
+    if (!moved) break;
   }
+
+  return toolErr(
+    `Still running after ${Math.round(waitMs / 1000)} s (${summarize(states)}), and the automatic deferral failed: ${deferError}. Do not poll: end or defer your task (defer-task with wakeOn settled).`,
+    {
+      data: {
+        yourAgentId: agentId,
+        done: false,
+        deferred: false,
+        mode,
+        tasks: states.map(view),
+        waitedSeconds: Math.round((Date.now() - startedAt) / 1000),
+      },
+    },
+  );
 }
 
 export const registerAwaitTasksTool = (server: McpServer) => {
@@ -378,7 +296,7 @@ export const registerAwaitTasksTool = (server: McpServer) => {
     {
       title: "Await tasks",
       annotations: { destructiveHint: false, idempotentHint: false },
-      description: `Wait for tasks whose results you need, usually children you delegated. Use it instead of polling get-task-details. Holds up to ${AWAIT_TASKS_MAX_WAIT_SECONDS} s and returns the results when they settle (all by default, or any). If they are still running then, it defers your task with a wake-up on their settlement: your task completes and one wake-up task continues it, so stop working when it says deferred. Deferred and superseded tasks are followed to the task that continues them. While a call holds, a settlement it returns creates no separate Lead follow-up for you.`,
+      description: `Wait for tasks whose results you need, usually children you delegated. Use it instead of polling get-task-details. Holds up to ${AWAIT_TASKS_MAX_WAIT_SECONDS} s and returns the results when they settle (all by default, or any). If they are still running then, it defers your task with a wake-up on their settlement: your task completes and one wake-up task continues it, so stop working when it says deferred. Deferred and superseded tasks are followed to the task that continues them. Each task's own Lead follow-up still fires, so a result you read here can reach you again that way.`,
       inputSchema: awaitTasksInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),

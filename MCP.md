@@ -1259,7 +1259,7 @@ Completes this task now with status `completed` and books a wake-up for you. Use
 
 **Await tasks**
 
-Wait for tasks whose results you need, usually children you delegated. Use it instead of polling get-task-details. Holds up to 25 s and returns the results when they settle (all by default, or any). If they are still running then, it defers your task with a wake-up on their settlement: your task completes and one wake-up task continues it, so stop working when it says deferred. Deferred and superseded tasks are followed to the task that continues them. While a call holds, a settlement it returns creates no separate Lead follow-up for you.
+Wait for tasks whose results you need, usually children you delegated. Use it instead of polling get-task-details. Holds up to 25 s and returns the results when they settle (all by default, or any). If they are still running then, it defers your task with a wake-up on their settlement: your task completes and one wake-up task continues it, so stop working when it says deferred. Deferred and superseded tasks are followed to the task that continues them. Each task's own Lead follow-up still fires, so a result you read here can reach you again that way.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|

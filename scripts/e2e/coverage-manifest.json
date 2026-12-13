@@ -886,7 +886,7 @@
       "scenarios": ["core-task-tools"]
     },
     "task-await-children": {
-      "description": "await-tasks returns a child settled during the hold with no Lead follow-up, defers the caller on timeout so one wake-up resumes it (completion or failure), never delivers twice when the child settles at the deadline, keeps the follow-up of a child it did not return, follows a deferred child to its wake-up; get-task-details redirects the third read of a running task that is not the caller's own",
+      "description": "await-tasks returns a child settled during the hold and keeps its Lead follow-up, defers the caller on timeout so one wake-up resumes it (completion or failure), never loses the result when the child settles at the deadline, keeps the follow-up of every child, stops without deferring when the session drops, follows a deferred child to its wake-up; get-task-details redirects the third read of a running task that is not the caller's own",
       "scenarios": ["core-await-tasks"]
     },
     "task-defer-wake-pr-merged": {

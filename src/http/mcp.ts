@@ -151,8 +151,8 @@ function validateBoundAgent(
  * A client that drops a tool call's response stream (a killed harness, a
  * closed session) sends no `notifications/cancelled`, so the call would run
  * on for nobody. Cancel it the way that notification would: the handler's
- * abort signal fires, and a long call such as await-tasks gives back what it
- * held instead of returning it into a closed stream.
+ * abort signal fires, and a long call such as await-tasks stops instead of
+ * deferring a caller whose session is gone.
  */
 function cancelToolCallsOnDisconnect(
   res: ServerResponse,

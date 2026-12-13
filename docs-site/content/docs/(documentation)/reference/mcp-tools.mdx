@@ -739,7 +739,7 @@ Pass `taskIds` (1 to 20), an optional `mode` (`all` by default, or `any`), `wait
 
 - If the tasks settle within the hold, it returns their status and output and the task keeps running.
 - Otherwise it defers the calling task with `defer-task` and `wakeOn: { event: "settled" }` on the open tasks, and returns `deferred: true`. One wake-up task resumes the caller when they settle, or at the ceiling. Stop working after a deferred result.
-- While a hold is live, a settling task does not create a separate lead follow-up for the waiting agent; the result arrives in the call instead.
+- Each task's own lead follow-up still fires, so a result returned here can also arrive as a follow-up. A cancelled call or a dropped session stops the wait without deferring the caller.
 
 Reading the same running task of another agent with `get-task-details` three times from one task returns a `STOP POLLING` notice that points to `await-tasks`. The read still succeeds.
 

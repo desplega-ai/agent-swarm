@@ -16,8 +16,8 @@ import {
 } from "./core-helpers";
 
 // await-tasks: a Lead waiting on delegated children. One call holds up to 25 s and returns the
-// results, or defers the caller with a settled wake-up so one wake-up task resumes it. While a call
-// holds, a settlement it returns creates no Lead follow-up; a child it did not return keeps its own.
+// results, or defers the caller with a settled wake-up so one wake-up task resumes it. It suppresses
+// no Lead follow-up: a child it returns inline still gets its own, so no result is lost.
 // get-task-details answers the third read of a running task that is not the caller's own with a
 // redirect to await-tasks, before the loop guard stops the session.
 
@@ -112,7 +112,7 @@ class Fixture {
   }
 }
 
-/** The child settles during the hold: one call returns it, the caller keeps working, no follow-up. */
+/** The child settles during the hold: one call returns it, the caller keeps working, its follow-up fires. */
 async function shortCompletion(f: Fixture): Promise<void> {
   const { id: callerId, lead } = await f.caller("short");
   try {
@@ -140,10 +140,9 @@ async function shortCompletion(f: Fixture): Promise<void> {
     );
     expect(wakeUps(f.ctx, callerId).length === 0, "An inline result booked a wake-up");
     expect(
-      suppressions(f.ctx, childId).includes("inline_waiter"),
-      `The child's follow-up was not handed to the waiter: ${JSON.stringify(suppressions(f.ctx, childId))}`,
+      await pollUntil(() => followUps(f.ctx, childId).length === 1, 15_000),
+      "A result returned inline lost its Lead follow-up",
     );
-    expect(followUps(f.ctx, childId).length === 0, "The Lead got a follow-up for a result it read");
   } finally {
     await f.release(callerId, lead);
   }
@@ -212,7 +211,7 @@ async function timeoutThenOneResume(f: Fixture, outcomeStatus: "completed" | "fa
   }
 }
 
-/** A failure during the hold is a result: returned inline with its reason, no follow-up. */
+/** A failure during the hold is a result: returned inline with its reason, and its follow-up fires. */
 async function failureInline(f: Fixture): Promise<void> {
   const { id: callerId, lead } = await f.caller("failure");
   try {
@@ -227,7 +226,10 @@ async function failureInline(f: Fixture): Promise<void> {
       member?.status === "failed" && String(member.failureReason).includes(`boom ${f.ctx.nonce}`),
       `Failure not returned: ${JSON.stringify(member)}`,
     );
-    expect(followUps(f.ctx, childId).length === 0, "A failure the waiter read also woke the Lead");
+    expect(
+      await pollUntil(() => followUps(f.ctx, childId).length === 1, 15_000),
+      "A failure returned inline lost its Lead follow-up",
+    );
   } finally {
     await f.release(callerId, lead);
   }
@@ -235,8 +237,8 @@ async function failureInline(f: Fixture): Promise<void> {
 
 /**
  * Settle race: the child settles around the end of the hold, where the call switches from
- * reading to deferring. Every timing ends with one delivery: an inline result and no wake-up,
- * or a deferral and exactly one wake-up. Never both, never neither.
+ * reading to deferring. Every timing ends with an inline result plus the child's follow-up and no
+ * wake-up, or a deferral and exactly one wake-up. Never neither.
  */
 async function settleRace(f: Fixture): Promise<void> {
   for (const delayMs of [850, 950, 1_000, 1_050, 1_150]) {
@@ -263,18 +265,18 @@ async function settleRace(f: Fixture): Promise<void> {
         );
         await Bun.sleep(1_000);
         expect(wakeUps(f.ctx, callerId).length === 0, `race ${delayMs}: inline and woken`);
+        expect(
+          await pollUntil(() => followUps(f.ctx, childId).length === 1, 15_000),
+          `race ${delayMs}: an inline result lost its follow-up`,
+        );
       }
-      expect(
-        followUps(f.ctx, childId).length === 0,
-        `race ${delayMs}: the Lead got a follow-up for a result it was handed`,
-      );
     } finally {
       await f.release(callerId, lead);
     }
   }
 }
 
-/** mode any returns on the first child; the other keeps its own follow-up. */
+/** mode any returns on the first child; both children keep their own follow-up. */
 async function independentFollowUp(f: Fixture): Promise<void> {
   const { id: callerId, lead } = await f.caller("any");
   try {
@@ -299,40 +301,38 @@ async function independentFollowUp(f: Fixture): Promise<void> {
     expect(followed, "The child the waiter did not return lost its follow-up");
     expect(
       followUps(f.ctx, second)[0]?.agentId === f.leadId,
-      "The follow-up went to another Lead; the suppression checks above read the wrong agent",
+      "The follow-up went to another Lead; the follow-up checks read the wrong agent",
     );
-    expect(followUps(f.ctx, first).length === 0, "The returned child also got a follow-up");
+    expect(followUps(f.ctx, first).length === 1, "The returned child lost its follow-up");
   } finally {
     await f.release(callerId, lead);
   }
 }
 
-function inlineWaitLogs(ctx: ScenarioContext, childId: string, eventType: string): number {
-  return ctx.db.query(
-    sql`SELECT id FROM agent_log WHERE "taskId" = ${childId} AND "eventType" = ${eventType}`,
-  ).length;
-}
-
 /**
- * The Lead's session drops mid-hold: the server cancels the call, which ends its hold, so the
- * child's result reaches the Lead as its follow-up instead of a reply nobody reads.
+ * The Lead's session drops mid-hold: the server cancels the call, so it neither defers the caller
+ * nor holds on past the drop, and the child's result reaches the Lead as its follow-up.
  */
 async function disconnectMidHold(f: Fixture): Promise<void> {
   const { id: callerId, lead } = await f.caller("disconnect");
   try {
     const childId = await f.child(callerId, "disconnect");
-    const held = callTool(lead, "await-tasks", { taskIds: [childId], waitSeconds: 20 }).catch(
+    const held = callTool(lead, "await-tasks", { taskIds: [childId], waitSeconds: 3 }).catch(
       (err: unknown) => err,
     );
-    expect(
-      await pollUntil(() => inlineWaitLogs(f.ctx, childId, "task_inline_wait_started") > 0, 5_000),
-      "await-tasks never held the child",
-    );
+    await Bun.sleep(800);
     await lead.close();
     await held;
+    // Past the 3 s hold: a call that kept running would have deferred the caller by now.
+    await Bun.sleep(3_500);
     expect(
-      await pollUntil(() => inlineWaitLogs(f.ctx, childId, "task_inline_wait_ended") > 0, 5_000),
-      "The dropped call kept holding the child",
+      f.ctx.db.query(sql`SELECT id FROM scheduled_tasks WHERE "parentTaskId" = ${callerId}`)
+        .length === 0,
+      "A dropped call deferred the caller",
+    );
+    expect(
+      (await readTask(f.ctx, callerId)).status === "in_progress",
+      "A dropped call ended the caller's task",
     );
     await f.settle(childId, "completed", `after disconnect ${f.ctx.nonce}`);
     expect(
@@ -341,12 +341,7 @@ async function disconnectMidHold(f: Fixture): Promise<void> {
     );
     expect(
       followUps(f.ctx, childId)[0]?.agentId === f.leadId,
-      "The recovered follow-up went to another agent",
-    );
-    expect(wakeUps(f.ctx, callerId).length === 0, "A dropped call booked a wake-up");
-    expect(
-      (await readTask(f.ctx, callerId)).status === "in_progress",
-      "A dropped call ended the caller's task",
+      "The follow-up went to another agent",
     );
   } finally {
     await f.release(callerId, lead);

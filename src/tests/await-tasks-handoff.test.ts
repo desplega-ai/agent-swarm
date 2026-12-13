@@ -7,7 +7,6 @@ import {
   failTask,
   getChildTasks,
   getDbClient,
-  getLogsByTaskIdAndEventType,
   getScheduledTaskById,
   getTaskById,
   initDb,
@@ -27,9 +26,8 @@ import { runDeferTask } from "../tools/defer-task";
 import type { RequestInfo } from "../tools/utils";
 import type { AgentTask } from "../types";
 
-// Deterministic handoffs between an await-tasks call and the Lead follow-ups
-// of the tasks it holds: every step below is awaited in order, no sleeps race
-// the 500 ms read loop.
+// await-tasks reads its members and returns or defers; it never suppresses a
+// member's Lead follow-up. Races are driven through the hasPendingDeferral read.
 
 let leadId: string;
 let workerId: string;
@@ -95,21 +93,6 @@ async function leadFollowUps(taskId: string) {
   return (await getChildTasks(taskId)).filter((t) => t.taskType === "follow-up");
 }
 
-async function suppressions(taskId: string) {
-  return (await getLogsByTaskIdAndEventType(taskId, "task_follow_up_suppressed")).map(
-    (log) => (JSON.parse(log.metadata ?? "{}") as { reason?: string }).reason,
-  );
-}
-
-async function holdStarted(taskId: string) {
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline) {
-    if ((await getLogsByTaskIdAndEventType(taskId, "task_inline_wait_started")).length) return;
-    await Bun.sleep(2);
-  }
-  throw new Error("await-tasks never started its hold");
-}
-
 async function waitMembers(scheduleId: string) {
   return (
     await getDbClient().query<{ taskId: string }>(
@@ -119,8 +102,8 @@ async function waitMembers(scheduleId: string) {
   ).map((row) => row.taskId);
 }
 
-describe("await-tasks: an aborted call recovers what it held (B1)", () => {
-  test("disconnect mid-hold, then the child finishes: one Lead follow-up", async () => {
+describe("await-tasks suppresses no Lead follow-up (B1, B2)", () => {
+  test("a cancelled call stops without deferring, and the child's follow-up fires", async () => {
     const caller = await activeTask(leadId);
     const child = await activeTask(workerId);
     const abort = new AbortController();
@@ -129,102 +112,65 @@ describe("await-tasks: an aborted call recovers what it held (B1)", () => {
       info(leadId, caller.id),
       abort.signal,
     );
-    await holdStarted(child.id);
+    await Bun.sleep(100);
     abort.abort();
-    // Settled inside the two seconds the old hold would still cover.
-    await followUpFor(await settle(child, "completed"), "completed");
     const outcome = await held;
-    expect(await leadFollowUps(child.id)).toHaveLength(1);
     expect(outcome.ok).toBe(false);
     expect((await getTaskById(caller.id))?.status).toBe("in_progress");
+    expect(await followUpFor(await settle(child, "completed"), "completed")).not.toBeNull();
+    expect(await leadFollowUps(child.id)).toHaveLength(1);
   });
 
-  test("an all-mode wait aborted after one failure hands that failure to the Lead", async () => {
+  test("members settled before and during the call each keep their follow-up", async () => {
     const caller = await activeTask(leadId);
-    const first = await activeTask(workerId);
-    const second = await activeTask(workerId);
-    const abort = new AbortController();
+    const early = await activeTask(workerId);
+    const failedEarly = await settle(early, "failed", "early");
+    const late = await activeTask(workerId);
     const held = awaitTasks(
-      { taskIds: [first.id, second.id], waitSeconds: 2 },
+      { taskIds: [early.id, late.id], waitSeconds: 10 },
       info(leadId, caller.id),
-      abort.signal,
     );
-    await holdStarted(second.id);
-    // The hold owns this failure while the call can still return it.
-    expect(await followUpFor(await settle(first, "failed", "boom"), "failed")).toBeNull();
-    expect(await suppressions(first.id)).toEqual(["inline_waiter"]);
-    abort.abort();
+    await Bun.sleep(100);
+    expect(await followUpFor(failedEarly, "failed")).not.toBeNull();
+    const failedLate = await settle(late, "failed", "boom");
     const outcome = await held;
-    const recovered = await leadFollowUps(first.id);
-    expect(recovered).toHaveLength(1);
-    expect(outcome.ok).toBe(false);
-    expect(recovered[0]?.agentId).toBe(leadId);
-    expect(recovered[0]?.task).toContain("boom");
-    // The other member was never returned: its own follow-up is untouched.
-    await followUpFor(await settle(second, "completed"), "completed");
-    expect(await leadFollowUps(second.id)).toHaveLength(1);
-    expect(await leadFollowUps(first.id)).toHaveLength(1);
+    expect(outcome.data?.done).toBe(true);
+    expect(await followUpFor(failedLate, "failed")).not.toBeNull();
+    expect(await leadFollowUps(early.id)).toHaveLength(1);
+    expect(await leadFollowUps(late.id)).toHaveLength(1);
   });
 });
 
-describe("await-tasks: a delivered settlement gets no second follow-up (B2)", () => {
-  test("failTask during the hold, the reply, then the follow-up: one delivery", async () => {
+describe("await-tasks all mode never returns done with an open member (B7)", () => {
+  test("a member reopened while the next one is read keeps the call waiting", async () => {
     const caller = await activeTask(leadId);
-    const child = await activeTask(workerId);
-    const held = awaitTasks({ taskIds: [child.id], waitSeconds: 10 }, info(leadId, caller.id));
-    await holdStarted(child.id);
-    const failed = await settle(child, "failed", "boom");
-    const outcome = await held;
-    expect(outcome.ok).toBe(true);
-    expect(outcome.data?.done).toBe(true);
-    // The follow-up runs only after the call returned the failure.
-    expect(await followUpFor(failed, "failed")).toBeNull();
-    expect(await suppressions(child.id)).toEqual(["inline_delivered"]);
-    expect(await leadFollowUps(child.id)).toHaveLength(0);
-  });
-
-  test("an already settled member returned at once is delivered too", async () => {
-    const caller = await activeTask(leadId);
-    const child = await activeTask(workerId);
-    const failed = await settle(child, "failed", "early");
-    const outcome = await awaitTasks({ taskIds: [child.id] }, info(leadId, caller.id));
-    expect(outcome.data?.done).toBe(true);
-    expect(await followUpFor(failed, "failed")).toBeNull();
-    expect(await leadFollowUps(child.id)).toHaveLength(0);
-  });
-
-  test("explicit instructions, independent members and reopened attempts keep their follow-ups", async () => {
-    const caller2 = await activeTask(leadId);
-    const retried = await activeTask(workerId);
-    const failedOnce = await settle(retried, "failed", "first attempt");
+    const first = await activeTask(workerId);
     const second = await activeTask(workerId);
-    const read = await awaitTasks(
-      { taskIds: [retried.id, second.id], mode: "any" },
-      info(leadId, caller2.id),
-    );
-    expect(read.data?.done).toBe(true);
-    expect(await followUpFor(failedOnce, "failed")).toBeNull();
-    // A member the call never returned keeps its follow-up.
-    await followUpFor(await settle(second, "completed"), "completed");
-    expect(await leadFollowUps(second.id)).toHaveLength(1);
-    // A reopened retry is a new settlement.
-    const reopened = await reopenTask(retried.id);
-    expect(reopened.ok).toBe(true);
-    await startTask(retried.id);
-    const failedTwice = await settle((await getTaskById(retried.id))!, "failed", "second attempt");
-    expect(await followUpFor(failedTwice, "failed")).not.toBeNull();
-    expect(await leadFollowUps(retried.id)).toHaveLength(1);
-
-    const caller3 = await activeTask(leadId);
-    const instructedNow = await activeTask(workerId, {
-      followUpConfig: { onFailed: "Escalate to the requester." },
-    });
-    const failedInstructed = await settle(instructedNow, "failed", "needs a person");
-    expect(
-      (await awaitTasks({ taskIds: [instructedNow.id] }, info(leadId, caller3.id))).data?.done,
-    ).toBe(true);
-    // Explicit instructions always reach the Lead.
-    expect(await followUpFor(failedInstructed, "failed")).not.toBeNull();
+    await settle(first, "failed", "first attempt");
+    await settle(second, "completed");
+    const repo = getStorage().repos.tasks;
+    const real = repo.hasPendingDeferral.bind(repo);
+    let reopened = false;
+    repo.hasPendingDeferral = async (taskId: string) => {
+      if (!reopened && taskId === second.id) {
+        reopened = true;
+        expect((await reopenTask(first.id)).ok).toBe(true);
+      }
+      return real(taskId);
+    };
+    try {
+      const outcome = await awaitTasks(
+        { taskIds: [first.id, second.id], waitSeconds: 0 },
+        info(leadId, caller.id),
+      );
+      expect(reopened).toBe(true);
+      expect(outcome.ok).toBe(true);
+      expect(outcome.data?.done).toBe(false);
+      expect(outcome.data?.deferred).toBe(true);
+      expect(await waitMembers(String(outcome.data?.scheduleId))).toEqual([first.id]);
+    } finally {
+      repo.hasPendingDeferral = real;
+    }
   });
 });
 
