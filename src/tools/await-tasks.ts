@@ -238,14 +238,14 @@ export async function awaitTasks(
       {
         taskId: callerTaskId,
         delayMs: input.ceilingMs ?? AWAIT_TASKS_DEFAULT_CEILING_MS,
-        wakeOn: { event: "settled", taskIds: open, mode },
+        // Every member: the deferral locks them and keeps the ones open at its locked read.
+        wakeOn: { event: "settled", taskIds: input.taskIds, mode },
         summary: `Waiting on ${open.length} task(s): ${summarize(states)}.`,
         note: wakeNote(states, input.note, mode),
         output: input.output,
       },
       requestInfo,
-      // The settled members are not watched, so the deferral rechecks them before it commits.
-      { settledTaskIds: states.filter((s) => s.settled).map((s) => s.taskId), signal },
+      { dropSettled: true, signal },
     );
     if (deferred.ok) {
       const scheduleId = deferred.data?.scheduleId;

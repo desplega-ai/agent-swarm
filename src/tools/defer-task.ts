@@ -286,8 +286,11 @@ export type DeferTaskInput = {
 };
 
 export type DeferTaskOptions = {
-  /** Tasks the caller read as settled and left out of `wakeOn`: each must still settle at commit. */
-  settledTaskIds?: string[];
+  /**
+   * `await-tasks`: with mode `all`, a member settled at the locked read leaves
+   * the wait instead of failing the call. The wait still needs one open member.
+   */
+  dropSettled?: boolean;
   /** A cancelled call rolls the deferral back instead of completing the task. */
   signal?: AbortSignal;
 };
@@ -299,7 +302,7 @@ export type DeferTaskOptions = {
 export async function runDeferTask(
   { taskId, delayMs, runAt, wakeOn, summary, output, note, checks }: DeferTaskInput,
   requestInfo: RequestInfo,
-  { settledTaskIds = [], signal }: DeferTaskOptions = {},
+  { dropSettled = false, signal }: DeferTaskOptions = {},
 ): Promise<SwarmToolResult> {
   if (!requestInfo.agentId) {
     return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
@@ -392,6 +395,11 @@ export async function runDeferTask(
     const storage = getStorage();
     const tasks = storage.repos.tasks;
     const committed = await storage.transaction(async () => {
+      // Lock every member row first, sorted so two deferrals cannot deadlock.
+      // Postgres: a reopen or settle of a member now commits before this
+      // snapshot (and the reads below see it) or waits for this COMMIT. SQLite:
+      // the write transaction already holds the database write lock.
+      for (const id of [...new Set(watchedTaskIds)].sort()) await tasks.lockTask(id);
       if (admitted) {
         const pending = await tasks.countPendingEventWaitsForAgent(agent.id);
         if (pending >= MAX_PENDING_EVENT_WAITS_PER_AGENT) {
@@ -405,6 +413,10 @@ export async function runDeferTask(
       const watchedTitles: string[] = [];
       /** The tasks the wait watches: each watched task, or the resume or wake-up that carries its work. */
       const memberTaskIds: string[] = [];
+      /** The requested ids still open at the locked read. */
+      const openWatchedIds: string[] = [];
+      /** Continuation rows the reads resolved to, outside the locked member rows. */
+      const continuationIds = new Set<string>();
       for (const watchedId of watchedTaskIds) {
         if (watchedId === taskId)
           throw new DeferAbortedError("Cannot wake on the task being deferred.");
@@ -416,10 +428,13 @@ export async function runDeferTask(
         const member = await resolveWaitMember(watched);
         if (member.current.id === taskId)
           throw new DeferAbortedError("Cannot wake on the task being deferred.");
+        if (member.current.id !== watchedId) continuationIds.add(member.current.id);
+        if (member.settled && dropSettled && wakeMode === "all") continue;
         if (member.settled)
           throw new DeferAbortedError(
             `Watched task ${watchedId} is already ${member.status}${member.current.id !== watchedId ? ` (continued by ${member.current.id})` : ""}; read its result instead of deferring.`,
           );
+        openWatchedIds.push(watchedId);
         if (!memberTaskIds.includes(member.current.id)) memberTaskIds.push(member.current.id);
         // Resolved now, not at render time: the card is baked into the
         // task's terminal output, and an agent can be renamed or removed
@@ -428,11 +443,17 @@ export async function runDeferTask(
         if (watchedAgent?.name) watchedAgentNames.push(watchedAgent.name);
         if (watched.title) watchedTitles.push(watched.title);
       }
+      // Postgres: a continuation row changed after this snapshot fails its lock
+      // with 40001, and the whole transaction runs again on fresh reads.
+      for (const id of [...continuationIds].filter((id) => !watchedTaskIds.includes(id)).sort())
+        await tasks.lockTask(id);
+      if (watchedTaskIds.length && !openWatchedIds.length)
+        throw new DeferAbortedError("Every watched task already settled; read their results.");
       // Checked on the resolved members: a wait on a task and one on its
       // resume or wake-up watch the same work.
       if (memberTaskIds.length) {
         const existing = await tasks.findPendingTaskWaitWatching(agent.id, [
-          ...new Set([...watchedTaskIds, ...memberTaskIds]),
+          ...new Set([...openWatchedIds, ...memberTaskIds]),
         ]);
         if (existing) {
           throw new DeferAbortedError(
@@ -520,7 +541,7 @@ export async function runDeferTask(
             admitted && eventWait
               ? formatEventWaitLabel(admitted.adapter.source, eventWait.event, admitted.match)
               : wakeOn
-                ? renderWaitingOn(watchedAgentNames, watchedTaskIds.length, watchedTitles)
+                ? renderWaitingOn(watchedAgentNames, openWatchedIds.length, watchedTitles)
                 : undefined,
           );
       const completed = await completeTask(taskId, terminalOutput, {
@@ -586,14 +607,7 @@ export async function runDeferTask(
         await updateAgentStatusFromCapacity(task.agentId);
       }
 
-      // Last reads before COMMIT: a task reopened since the caller's read, or a
-      // cancelled call, rolls everything above back.
-      for (const settledId of settledTaskIds) {
-        const settledTask = await getTaskById(settledId);
-        if (!settledTask || !(await resolveWaitMember(settledTask)).settled) {
-          throw new DeferAbortedError(`Task ${settledId} is no longer settled; read it again.`);
-        }
-      }
+      // A call cancelled before COMMIT rolls everything above back.
       if (signal?.aborted) {
         throw new DeferAbortedError("The call was cancelled before the deferral committed.");
       }
