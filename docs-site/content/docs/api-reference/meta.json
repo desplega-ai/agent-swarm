@@ -25,6 +25,7 @@
     "fs",
     "favorites",
     "github",
+    "grok-oauth",
     "heartbeat",
     "improvements",
     "inbox-state",

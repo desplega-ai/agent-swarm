@@ -6831,6 +6831,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/grok-oauth/slots/{slot}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Persist refreshed Grok OAuth credentials for a pool slot
+         * @description Writes the global secret grok_oauth_<slot>. The caller must hold the slot's refresh lock (lockOwner) and match the stored slot version when expectedUpdatedAt or expectedAuth is supplied. Open to registered agents so a worker can persist the auth.json it just refreshed; no other config key is writable here.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    slot: number | null;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Owner token returned by POST /api/oauth/refresh-locks/grok:<slot> */
+                        lockOwner: string;
+                        auth: {
+                            [key: string]: unknown;
+                        };
+                        /** @description Expected lastUpdatedAt of the global slot row read before refresh */
+                        expectedUpdatedAt?: string;
+                        /** @description Expected initial auth.json payload read before refresh */
+                        expectedAuth?: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Credentials stored */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            slot: number;
+                            key: string;
+                            lastUpdatedAt?: string;
+                        };
+                    };
+                };
+                /** @description Caller is not the operator or a registered agent */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Caller does not hold the slot's refresh lock, or the slot was replaced or deleted concurrently */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/grok-oauth/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Atomically allocate the next free Grok OAuth slot and store credentials
+         * @description Selects the lowest free global grok_oauth_<slot> (0..100) and stores the provided auth.json inside a single storage transaction so concurrent grok-login invocations never overwrite each other.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        auth: {
+                            [key: string]: unknown;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description Slot allocated and credentials stored */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            slot: number;
+                            key: string;
+                            lastUpdatedAt?: string;
+                        };
+                    };
+                };
+                /** @description Caller is not authorized to allocate global Grok OAuth slots */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description All Grok OAuth credential slots (0-100) are already in use */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/antigravity-oauth/auth": {
         parameters: {
             query?: never;

@@ -642,16 +642,18 @@ export async function validateProviderCredentials(
         });
       }
       case "grok": {
-        if (hasGrokOAuthPoolSlots(env)) return presenceCheckOk();
+        // Explicit API keys take precedence over OAuth pool slots at runtime,
+        // so probe them first before falling back to pool presence.
         const apiKey = env.XAI_API_KEY?.trim();
         if (apiKey) return checkEachKey("XAI_API_KEY", apiKey, checkXaiApiKey);
         const openRouterKey = env.OPENROUTER_API_KEY?.trim();
         if (openRouterKey) {
           return checkEachKey("OPENROUTER_API_KEY", openRouterKey, checkOpenRouter);
         }
+        if (hasGrokOAuthPoolSlots(env)) return presenceCheckOk();
         return {
           ok: false,
-          error: "Set XAI_API_KEY or OPENROUTER_API_KEY for grok.",
+          error: "Set XAI_API_KEY, OPENROUTER_API_KEY, or configure a Grok OAuth slot for grok.",
           latency_ms: Date.now() - startedAt,
         };
       }

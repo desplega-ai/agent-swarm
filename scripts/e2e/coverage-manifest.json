@@ -537,6 +537,10 @@
       "description": "A non-lead worker token persists and quarantines a refreshed codex_oauth_<slot> only while holding its refresh lock, and PUT /api/config still refuses it",
       "scenarios": ["platform-codex-oauth-slot-store"]
     },
+    "grok-oauth-slot-store": {
+      "description": "Operator atomic Grok slot allocation and worker lock-and-version-checked refresh writes on /api/grok-oauth/slots",
+      "scenarios": ["platform-grok-oauth-slot-store"]
+    },
     "page-publishing": {
       "description": "create page, serve public/authed/password, version history, feedback task, delete, and a dashboard launch that acts as the picked user",
       "scenarios": ["knowledge-pages", "knowledge-page-dashboard-user"]

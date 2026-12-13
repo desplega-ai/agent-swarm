@@ -21662,6 +21662,201 @@
         }
       }
     },
+    "/api/grok-oauth/slots/{slot}/credentials": {
+      "put": {
+        "summary": "Persist refreshed Grok OAuth credentials for a pool slot",
+        "description": "Writes the global secret grok_oauth_<slot>. The caller must hold the slot's refresh lock (lockOwner) and match the stored slot version when expectedUpdatedAt or expectedAuth is supplied. Open to registered agents so a worker can persist the auth.json it just refreshed; no other config key is writable here.",
+        "tags": [
+          "Grok OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 100
+            },
+            "required": false,
+            "name": "slot",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "lockOwner": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Owner token returned by POST /api/oauth/refresh-locks/grok:<slot>"
+                  },
+                  "auth": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  },
+                  "expectedUpdatedAt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Expected lastUpdatedAt of the global slot row read before refresh"
+                  },
+                  "expectedAuth": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "description": "Expected initial auth.json payload read before refresh"
+                  }
+                },
+                "required": [
+                  "lockOwner",
+                  "auth"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Credentials stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "number"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "lastUpdatedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "key"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not the operator or a registered agent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Caller does not hold the slot's refresh lock, or the slot was replaced or deleted concurrently",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/grok-oauth/slots": {
+      "post": {
+        "summary": "Atomically allocate the next free Grok OAuth slot and store credentials",
+        "description": "Selects the lowest free global grok_oauth_<slot> (0..100) and stores the provided auth.json inside a single storage transaction so concurrent grok-login invocations never overwrite each other.",
+        "tags": [
+          "Grok OAuth"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "auth": {
+                    "type": "object",
+                    "additionalProperties": {}
+                  }
+                },
+                "required": [
+                  "auth"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Slot allocated and credentials stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "slot": {
+                      "type": "number"
+                    },
+                    "key": {
+                      "type": "string"
+                    },
+                    "lastUpdatedAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "slot",
+                    "key"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller is not authorized to allocate global Grok OAuth slots",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "All Grok OAuth credential slots (0-100) are already in use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/antigravity-oauth/auth": {
       "post": {
         "summary": "Start an Antigravity Google OAuth sign-in flow",
@@ -38787,7 +38982,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^codex_oauth_(0|[1-9]\\d?|100)$"
+              "pattern": "^(codex_oauth_|grok:)(0|[1-9]\\d?|100)$"
             },
             "required": true,
             "name": "key",
@@ -38871,7 +39066,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^codex_oauth_(0|[1-9]\\d?|100)$"
+              "pattern": "^(codex_oauth_|grok:)(0|[1-9]\\d?|100)$"
             },
             "required": true,
             "name": "key",

@@ -108,4 +108,63 @@ describe("runGrokLogin", () => {
     expect(h.stored).toEqual([]);
     expect(h.logs.join("\n")).toContain("grok-login");
   });
+
+  test("B3: fails loudly when listing slots returns HTTP 503 instead of overwriting slot 0", async () => {
+    const errors: string[] = [];
+    const stored: number[] = [];
+    let exitCode: number | undefined;
+    await runGrokLogin([], {
+      resolveConfig: async () => ({ apiUrl: "http://api", apiKey: "key", slot: undefined }),
+      loadAllSlots: async (_url, _key, opts) => {
+        expect(opts?.throwOnError).toBe(true);
+        throw new Error("Failed to load Grok OAuth slots: HTTP 503");
+      },
+      runLoginCommand: async (grokHome) => {
+        await Bun.write(join(grokHome, "auth.json"), JSON.stringify(AUTH));
+        return 0;
+      },
+      store: async (_url, _key, _auth, slot) => {
+        stored.push(slot);
+      },
+      log: () => {},
+      error: (m) => errors.push(m),
+      exit: (code) => {
+        exitCode = code;
+      },
+    });
+    expect(exitCode).toBe(1);
+    expect(stored).toEqual([]);
+    expect(errors.join("\n")).toContain("503");
+  });
+
+  test("B4: removes temp GROK_HOME and auth.json in a real child process when PUT fails", async () => {
+    const script = `
+      import { join } from "node:path";
+      import { runGrokLogin } from "./src/commands/grok-login";
+      let seen = "";
+      await runGrokLogin(["--slot", "0"], {
+        resolveConfig: async () => ({ apiUrl: "http://127.0.0.1:1", apiKey: "k", slot: 0 }),
+        runLoginCommand: async (home) => {
+          seen = home;
+          await Bun.write(join(home, "auth.json"), JSON.stringify({ refresh_token: ["fixture", "rt", "1234"].join("-") }));
+          console.log("GROK_HOME=" + home);
+          return 0;
+        },
+        store: async () => {
+          throw new Error("HTTP 500 store failed");
+        },
+      });
+    `;
+    const proc = Bun.spawn(["bun", "-e", script], {
+      cwd: process.cwd(),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const stdout = await new Response(proc.stdout).text();
+    const code = await proc.exited;
+    expect(code).toBe(1);
+    const match = /GROK_HOME=(.+)/.exec(stdout);
+    expect(match).not.toBeNull();
+    expect(existsSync(match![1]!.trim())).toBe(false);
+  });
 });

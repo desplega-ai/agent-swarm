@@ -17,7 +17,7 @@ import {
   redactGrokTokens,
 } from "./auth-json";
 
-const GROK_OAUTH_KEY_LEGACY = "grok_oauth";
+export const GROK_OAUTH_KEY_LEGACY = "grok_oauth";
 export const MAX_GROK_OAUTH_SLOT = 100;
 
 /** Refresh-lock TTL/wait mirrors the Codex pool (`src/oauth/ensure-token.ts`). */
@@ -76,14 +76,22 @@ async function releaseGrokRefreshLock(
   }
 }
 
+export interface GrokOAuthSlotRecord {
+  slot: number;
+  auth: GrokAuthJson;
+  lastUpdatedAt?: string;
+}
+
 export async function loadAllGrokOAuthSlots(
   apiUrl: string,
   apiKey: string,
   options: { throwOnError?: boolean } = {},
-): Promise<Array<{ slot: number; auth: GrokAuthJson }>> {
+): Promise<GrokOAuthSlotRecord[]> {
   let res: Response;
   try {
-    res = await fetch(`${apiUrl}/api/config/resolved?includeSecrets=true`, {
+    // Always read only global rows so an agent-scoped grok_oauth_<n> row can
+    // never shadow a global pool slot or leak back into global storage on refresh.
+    res = await fetch(`${apiUrl}/api/config?scope=global&includeSecrets=true`, {
       headers: { Authorization: `Bearer ${apiKey}` },
     });
   } catch (err) {
@@ -97,29 +105,55 @@ export async function loadAllGrokOAuthSlots(
     return [];
   }
 
-  const data = (await res.json()) as { configs?: Array<{ key: string; value: string }> };
+  const data = (await res.json()) as {
+    configs?: Array<{ key: string; value: string; scope?: string; lastUpdatedAt?: string }>;
+  };
+  const globalConfigs = (data.configs ?? []).filter(
+    (entry) => entry.scope === undefined || entry.scope === "global",
+  );
   const slotPattern = /^grok_oauth_(\d+)$/;
-  const results: Array<{ slot: number; auth: GrokAuthJson }> = [];
+  const results: GrokOAuthSlotRecord[] = [];
   let hasSlot0 = false;
 
-  for (const entry of data.configs ?? []) {
+  for (const entry of globalConfigs) {
     const match = slotPattern.exec(entry.key);
     if (!match || !entry.value) continue;
     const slot = Number(match[1]);
     if (slot === 0) hasSlot0 = true;
     const auth = parseGrokAuthJson(entry.value);
-    if (auth) results.push({ slot, auth });
+    if (auth) {
+      results.push({
+        slot,
+        auth,
+        ...(entry.lastUpdatedAt ? { lastUpdatedAt: entry.lastUpdatedAt } : {}),
+      });
+    }
   }
 
   if (!hasSlot0) {
-    const legacyEntry = data.configs?.find((c) => c.key === GROK_OAUTH_KEY_LEGACY);
+    const legacyEntry = globalConfigs.find((c) => c.key === GROK_OAUTH_KEY_LEGACY);
     if (legacyEntry?.value) {
       const auth = parseGrokAuthJson(legacyEntry.value);
-      if (auth) results.push({ slot: 0, auth });
+      if (auth) {
+        results.push({
+          slot: 0,
+          auth,
+          ...(legacyEntry.lastUpdatedAt ? { lastUpdatedAt: legacyEntry.lastUpdatedAt } : {}),
+        });
+      }
     }
   }
 
   return results.sort((a, b) => a.slot - b.slot);
+}
+
+export async function loadGrokOAuthSlotRecord(
+  apiUrl: string,
+  apiKey: string,
+  slot = 0,
+): Promise<GrokOAuthSlotRecord | null> {
+  const slots = await loadAllGrokOAuthSlots(apiUrl, apiKey);
+  return slots.find((s) => s.slot === slot) ?? null;
 }
 
 export async function loadGrokOAuth(
@@ -127,8 +161,7 @@ export async function loadGrokOAuth(
   apiKey: string,
   slot = 0,
 ): Promise<GrokAuthJson | null> {
-  const slots = await loadAllGrokOAuthSlots(apiUrl, apiKey);
-  return slots.find((s) => s.slot === slot)?.auth ?? null;
+  return (await loadGrokOAuthSlotRecord(apiUrl, apiKey, slot))?.auth ?? null;
 }
 
 /** Store a fresh login (operator key, `PUT /api/config`). */
@@ -167,12 +200,38 @@ export async function storeGrokOAuth(
  * Persist a refreshed payload to one slot while holding its refresh lock.
  * Uses the agent-writable route (see `src/http/grok-oauth-slots.ts`).
  */
+/** Atomically allocate the next free global slot and store a fresh login. */
+export async function allocateAndStoreGrokOAuth(
+  apiUrl: string,
+  apiKey: string,
+  auth: GrokAuthJson,
+): Promise<{ slot: number; key: string }> {
+  const redact = (text: string) => redactGrokTokens(text, auth);
+  let res: Response;
+  try {
+    res = await fetch(`${apiUrl}/api/grok-oauth/slots`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ auth }),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to allocate grok_oauth slot: ${redact(message)}`);
+  }
+  if (!res.ok) {
+    const text = redact(await res.text().catch(() => ""));
+    throw new Error(`Failed to allocate grok_oauth slot: HTTP ${res.status} ${text}`);
+  }
+  return (await res.json()) as { slot: number; key: string };
+}
+
 export async function storeRefreshedGrokOAuth(
   apiUrl: string,
   apiKey: string,
   auth: GrokAuthJson,
   slot: number,
   lockOwner: string,
+  precondition?: { expectedUpdatedAt?: string; expectedAuth?: GrokAuthJson },
 ): Promise<void> {
   const key = grokOAuthKeyForSlot(slot);
   const redact = (text: string) => redactGrokTokens(text, auth);
@@ -181,7 +240,14 @@ export async function storeRefreshedGrokOAuth(
     res = await fetch(`${apiUrl}/api/grok-oauth/slots/${slot}/credentials`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ lockOwner, auth }),
+      body: JSON.stringify({
+        lockOwner,
+        auth,
+        ...(precondition?.expectedUpdatedAt
+          ? { expectedUpdatedAt: precondition.expectedUpdatedAt }
+          : {}),
+        ...(precondition?.expectedAuth ? { expectedAuth: precondition.expectedAuth } : {}),
+      }),
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -238,14 +304,17 @@ export async function persistGrokOAuthAfterSession(
     }
 
     try {
-      const stored = await loadGrokOAuth(apiUrl, apiKey, slot);
-      if (!stored || grokAuthJsonChanged(stored, initialAuth)) {
+      const record = await loadGrokOAuthSlotRecord(apiUrl, apiKey, slot);
+      if (!record || grokAuthJsonChanged(record.auth, initialAuth)) {
         console.log(
           `[grok-oauth] Slot ${slot} was refreshed by another session; keeping its newer credentials`,
         );
         return;
       }
-      await storeRefreshedGrokOAuth(apiUrl, apiKey, currentAuth, slot, owner);
+      await storeRefreshedGrokOAuth(apiUrl, apiKey, currentAuth, slot, owner, {
+        expectedUpdatedAt: record.lastUpdatedAt,
+        expectedAuth: initialAuth,
+      });
       console.log(
         `[grok-oauth] Persisted refreshed credentials to slot ${slot} [${deriveGrokKeySuffix(currentAuth, slot)}]`,
       );

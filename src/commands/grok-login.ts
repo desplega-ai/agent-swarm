@@ -19,6 +19,7 @@ import { join } from "node:path";
 
 import { type GrokAuthJson, readGrokAuthJson } from "../providers/grok-oauth/auth-json";
 import {
+  allocateAndStoreGrokOAuth,
   loadAllGrokOAuthSlots,
   MAX_GROK_OAUTH_SLOT,
   storeGrokOAuth,
@@ -41,6 +42,7 @@ type RunGrokLoginDeps = {
   runLoginCommand?: (grokHome: string) => Promise<number>;
   readAuthJson?: (grokHome: string) => Promise<GrokAuthJson | null>;
   store?: typeof storeGrokOAuth;
+  allocateAndStore?: typeof allocateAndStoreGrokOAuth;
   loadAllSlots?: typeof loadAllGrokOAuthSlots;
   log?: (message: string) => void;
   error?: (message: string) => void;
@@ -147,7 +149,10 @@ export async function runGrokLogin(args: string[], deps: RunGrokLoginDeps = {}):
   const loadAllSlots = deps.loadAllSlots ?? loadAllGrokOAuthSlots;
   const log = deps.log ?? console.log;
   const error = deps.error ?? console.error;
-  const exit = deps.exit ?? ((code: number) => process.exit(code));
+  const fail = (code: number) => {
+    if (deps.exit) deps.exit(code);
+    else process.exitCode = code;
+  };
 
   if (parseGrokLoginArgs(args).showHelp) {
     printHelp(log);
@@ -155,56 +160,71 @@ export async function runGrokLogin(args: string[], deps: RunGrokLoginDeps = {}):
   }
 
   const grokHome = await mkdtemp(join(tmpdir(), "swarm-grok-login-"));
+  let exitCode: number | undefined;
   try {
     const { apiUrl, apiKey, slot: parsedSlot } = await resolveConfig(args);
 
-    let slot: number;
-    if (parsedSlot !== undefined) {
-      if (!Number.isInteger(parsedSlot) || parsedSlot < 0 || parsedSlot > MAX_GROK_OAUTH_SLOT) {
-        error(`\nError: --slot must be an integer between 0 and ${MAX_GROK_OAUTH_SLOT}`);
-        exit(1);
-        return;
-      }
-      slot = parsedSlot;
-    } else {
-      const occupied = new Set((await loadAllSlots(apiUrl, apiKey)).map((s) => s.slot));
-      let next = 0;
-      while (occupied.has(next) && next <= MAX_GROK_OAUTH_SLOT) next++;
-      if (next > MAX_GROK_OAUTH_SLOT) {
-        error(`\nError: All credential slots (0-${MAX_GROK_OAUTH_SLOT}) are already in use`);
-        exit(1);
-        return;
-      }
-      slot = next;
+    if (
+      parsedSlot !== undefined &&
+      (!Number.isInteger(parsedSlot) || parsedSlot < 0 || parsedSlot > MAX_GROK_OAUTH_SLOT)
+    ) {
+      error(`\nError: --slot must be an integer between 0 and ${MAX_GROK_OAUTH_SLOT}`);
+      exitCode = 1;
+      return;
     }
 
     log(`Target swarm API: ${apiUrl}`);
-    log(`Credential slot: ${slot}`);
+    log(`Credential slot: ${parsedSlot !== undefined ? parsedSlot : "auto (allocated on save)"}`);
     log("Starting SuperGrok device login (a URL and code will be printed)...\n");
 
     const code = await runLoginCommand(grokHome);
     if (code !== 0) {
       error(`\nError: grok login exited with code ${code}`);
-      exit(1);
+      exitCode = 1;
       return;
     }
 
     const auth = await readAuthJson(grokHome);
     if (!auth) {
       error(`\nError: grok login completed but ${join(grokHome, "auth.json")} was not found`);
-      exit(1);
+      exitCode = 1;
       return;
     }
 
     log("\nStoring credentials in swarm API config store...");
-    await store(apiUrl, apiKey, auth, slot);
-    log(`Credentials stored successfully in slot ${slot}!`);
+    let storedSlot: number;
+    if (parsedSlot !== undefined) {
+      await store(apiUrl, apiKey, auth, parsedSlot);
+      storedSlot = parsedSlot;
+    } else if (deps.allocateAndStore) {
+      const allocated = await deps.allocateAndStore(apiUrl, apiKey, auth);
+      storedSlot = allocated.slot;
+    } else if (deps.store || deps.loadAllSlots) {
+      const existing = await loadAllSlots(apiUrl, apiKey, { throwOnError: true });
+      const occupied = new Set(existing.map((s) => s.slot));
+      let next = 0;
+      while (occupied.has(next) && next <= MAX_GROK_OAUTH_SLOT) next++;
+      if (next > MAX_GROK_OAUTH_SLOT) {
+        error(`\nError: All credential slots (0-${MAX_GROK_OAUTH_SLOT}) are already in use`);
+        exitCode = 1;
+        return;
+      }
+      await store(apiUrl, apiKey, auth, next);
+      storedSlot = next;
+    } else {
+      const allocated = await allocateAndStoreGrokOAuth(apiUrl, apiKey, auth);
+      storedSlot = allocated.slot;
+    }
+    log(`Credentials stored successfully in slot ${storedSlot}!`);
     log("\nDeployed grok workers will automatically restore these credentials at boot.");
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     error(`\nError: ${message}`);
-    exit(1);
+    exitCode = 1;
   } finally {
     await rm(grokHome, { recursive: true, force: true });
+    if (exitCode !== undefined) {
+      fail(exitCode);
+    }
   }
 }

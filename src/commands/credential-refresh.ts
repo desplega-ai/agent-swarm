@@ -1,3 +1,6 @@
+import { ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV } from "../providers/antigravity-oauth/env-keys";
+import { CODEX_OAUTH_POOL_SLOTS_ENV } from "../providers/codex-oauth/env-keys";
+import { GROK_OAUTH_POOL_SLOTS_ENV } from "../providers/grok-oauth/env-keys";
 import type { AgentCredStatus } from "../types";
 import { CREDENTIAL_POOL_VARS } from "../utils/credentials";
 import { scrubSecrets } from "../utils/secret-scrubber";
@@ -27,9 +30,14 @@ export interface CredentialRefreshState {
 export function credentialFingerprint(env: Record<string, string | undefined>): string {
   return Bun.hash(
     JSON.stringify(
-      [...CREDENTIAL_POOL_VARS, "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"].map(
-        (key) => env[key] ?? null,
-      ),
+      [
+        ...CREDENTIAL_POOL_VARS,
+        "ANTHROPIC_AUTH_TOKEN",
+        "ANTHROPIC_BASE_URL",
+        CODEX_OAUTH_POOL_SLOTS_ENV,
+        ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV,
+        GROK_OAUTH_POOL_SLOTS_ENV,
+      ].map((key) => env[key] ?? null),
     ),
   ).toString();
 }

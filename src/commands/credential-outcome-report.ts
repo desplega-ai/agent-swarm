@@ -8,7 +8,7 @@ import { buildFinalRateLimitWindows, classifyRateLimitOutcome } from "./rate-lim
 import { reportSeatMismatchOutcome } from "./seat-mismatch-report";
 
 /** Report a rate-limited key to the API. Bounded, never throws. */
-async function reportKeyRateLimit(
+export async function reportKeyRateLimit(
   apiUrl: string,
   apiKey: string,
   keyType: string,

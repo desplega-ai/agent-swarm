@@ -165,6 +165,7 @@ import {
 import {
   createWindowStreamReporter,
   reportCredentialOutcomeThenFinish,
+  reportKeyRateLimit,
   reportKeyRateLimitWindows,
   reportTerminalSessionWindows,
 } from "./credential-outcome-report.ts";
@@ -214,6 +215,7 @@ import {
   updateWorkerDeliveryMode,
   type WorkerRegistration,
 } from "./push-delivery";
+import { classifyRateLimitOutcome } from "./rate-limit-outcome.ts";
 import {
   type ResumeSessionCandidate,
   type ResumeSessionResolution,
@@ -1483,6 +1485,7 @@ export const RELOADABLE_ENV_KEYS: ReadonlySet<string> = new Set([
   // `checkAntigravityCredentials` read them from process.env at boot.
   CODEX_OAUTH_POOL_SLOTS_ENV,
   ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV,
+  GROK_OAUTH_POOL_SLOTS_ENV,
   // The worktree reaper reads these on every call (resolveWorktreeReaperConfig).
   "WORKTREE_REAPER_MODE",
   "WORKTREE_TTL_HOURS",
@@ -2529,6 +2532,9 @@ export async function resolveGrokOAuthCredentialInfo(
       return entry ? deriveGrokKeySuffix(entry.auth, idx) : "";
     });
     let availableIndices: number[] | undefined;
+    let spendCappedIndices: number[] | undefined;
+    let rejectedIndices: number[] | undefined;
+    let seatBlockedIndices: number[] | undefined;
     let authFailureFence: number | undefined;
     try {
       const params = new URLSearchParams({
@@ -2542,22 +2548,43 @@ export async function resolveGrokOAuthCredentialInfo(
       if (resp.ok) {
         const data = (await resp.json()) as {
           availableIndices: number[];
+          spendCappedIndices?: number[];
+          rejectedIndices?: number[];
+          seatBlockedIndices?: number[];
           authFailureFence?: number;
         };
         availableIndices = data.availableIndices;
+        spendCappedIndices = data.spendCappedIndices;
+        rejectedIndices = data.rejectedIndices;
+        seatBlockedIndices = data.seatBlockedIndices;
         authFailureFence = data.authFailureFence;
       }
     } catch {
       // Non-critical: fall through to random selection.
     }
 
+    const spendCappedSet = new Set(spendCappedIndices ?? []);
+    const uncappedSlots = allSlotIndices.filter((i) => !spendCappedSet.has(i));
+    if (spendCappedSet.size > 0 && uncappedSlots.length === 0) {
+      throw new KeySpendCapError("GROK_OAUTH");
+    }
+    const hardExcluded = new Set<number>([
+      ...spendCappedSet,
+      ...(rejectedIndices ?? []),
+      ...(seatBlockedIndices ?? []),
+    ]);
+    const allowedSlots = allSlotIndices.filter((i) => !hardExcluded.has(i));
+    if (allowedSlots.length === 0) {
+      return null;
+    }
+
     let selectedSlot: number;
-    if (availableIndices && availableIndices.length > 0) {
-      const eligible = allSlotIndices.filter((i) => availableIndices!.includes(i));
-      const pool = eligible.length > 0 ? eligible : allSlotIndices;
+    if (availableIndices !== undefined) {
+      const eligible = allowedSlots.filter((i) => availableIndices!.includes(i));
+      const pool = eligible.length > 0 ? eligible : allowedSlots;
       selectedSlot = pool[Math.floor(Math.random() * pool.length)]!;
     } else {
-      selectedSlot = allSlotIndices[Math.floor(Math.random() * allSlotIndices.length)]!;
+      selectedSlot = allowedSlots[Math.floor(Math.random() * allowedSlots.length)]!;
     }
 
     const slotEntry = slots.find((s) => s.slot === selectedSlot);
@@ -2577,6 +2604,7 @@ export async function resolveGrokOAuthCredentialInfo(
     );
     return { selection, isPoolBacked: true };
   } catch (err) {
+    if (err instanceof KeySpendCapError) throw err;
     console.warn(
       scrubSecrets(
         `[credentials] Grok OAuth pool selection failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
@@ -2767,10 +2795,23 @@ export async function createSessionReportingAuthFailure(
     return await adapter.createSession(config);
   } catch (err) {
     if (report) {
+      const failureReason = err instanceof Error ? err.message : String(err);
+      const rl = classifyRateLimitOutcome({}, failureReason, Date.now());
+      if (rl.kind === "key") {
+        await reportKeyRateLimit(
+          report.apiUrl,
+          report.apiKey,
+          report.credential.keyType,
+          report.credential.keySuffix,
+          report.credential.keyIndex,
+          rl.rateLimitedUntil,
+          rl.spendCap,
+        );
+      }
       await reportKeyCompletionOutcome({
         ...report,
         exitCode: 1,
-        failureReason: err instanceof Error ? err.message : String(err),
+        failureReason,
       });
     }
     throw err;

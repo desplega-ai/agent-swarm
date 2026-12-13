@@ -64,7 +64,7 @@ export function grokAuthTokenMaterial(auth: GrokAuthJson): string[] {
       return;
     }
     if (Array.isArray(value)) {
-      value.forEach((entry) => {
+      value.forEach((entry, index) => {
         walk(entry, `${key}[${index}]`);
       });
       return;
