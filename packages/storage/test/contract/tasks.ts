@@ -1372,8 +1372,14 @@ export function tasksContract(engine: ContractEngine): void {
         "m3r",
       ]);
       // A deferral pending on a member hides it from the ready list.
+      expect(await repo.hasPendingDeferral("m1")).toBe(false);
       await schedule("d1", "m1", true, "deferred");
       expect(await repo.listReadyDeferredTaskWaits("wf", "m1")).toEqual([]);
+      expect(await repo.hasPendingDeferral("m1")).toBe(true);
+      // A disabled (fired or cancelled) deferral, or another schedule type, is not pending.
+      await schedule("d2", "m2", false, "deferred");
+      await schedule("x2", "m2", true, "x");
+      expect(await repo.hasPendingDeferral("m2")).toBe(false);
 
       expect(await repo.claimDeferredWait("deferred_task_waits", "s1", "task.completed", T1)).toBe(
         1,

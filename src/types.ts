@@ -2230,6 +2230,10 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_deferred_wait_woke",
   // The lead follow-up was skipped because the woken waiter already carries the result
   "task_follow_up_suppressed",
+  // await-tasks holds an inline read of this task (metadata names the waiter and deadline)
+  "task_inline_wait_started",
+  // That inline read ended (returned or deferred)
+  "task_inline_wait_ended",
   // Shadow follow-up gate: what a verifier said about a gated run (never skips the follow-up)
   "task_follow_up_gate_shadow",
   // store-progress refused a completion once because its citations were inaccurate

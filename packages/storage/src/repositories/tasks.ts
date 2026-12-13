@@ -1310,6 +1310,8 @@ export interface TasksRepository {
     scheduleId: string,
     workflowReason: string,
   ): Promise<{ taskId: string; taskStatus: string | null; deferred: number }[]>;
+  /** True when `taskId` deferred itself and its wake-up schedule is still enabled. */
+  hasPendingDeferral(taskId: string): Promise<boolean>;
   /** `pending` to `fired`. Returns the changed count. */
   claimDeferredWait(
     table: DeferredWaitTable,
@@ -3082,6 +3084,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ) AS deferred
       FROM deferred_task_wait_members m LEFT JOIN agent_tasks t ON t.id = m."taskId"
       WHERE m."scheduleId" = ${scheduleId}`);
+  }
+
+  async hasPendingDeferral(taskId: string): Promise<boolean> {
+    const row = await this.db.get(sql`
+      SELECT 1 AS found FROM scheduled_tasks
+      WHERE "parentTaskId" = ${taskId} AND "taskType" = 'deferred' AND enabled = ${true}
+      LIMIT 1`);
+    return !!row;
   }
 
   async claimDeferredWait(
