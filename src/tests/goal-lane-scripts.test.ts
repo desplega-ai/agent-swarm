@@ -48,6 +48,8 @@ function fakeSwarm(
     run?: Row;
     /** Every sent task reads as completed, at $1 each. */
     tasksDone?: boolean;
+    /** The goal-ask workflow's operator-set input (default: an approver and a Slack target). */
+    askInput?: Row;
   } = {},
 ) {
   const tables: Record<string, Row[]> = {
@@ -120,7 +122,16 @@ function fakeSwarm(
           ]),
         );
       }
-      if (/FROM workflows/i.test(args.sql)) return answer(["id"], [["wf-goal-ask"]]);
+      if (/FROM workflows/i.test(args.sql))
+        return answer(
+          ["id", "input"],
+          [
+            [
+              "wf-goal-ask",
+              opts.askInput ?? { approverUserId: "p".repeat(32), slackTarget: "U123" },
+            ],
+          ],
+        );
       if (/FROM approval_requests/i.test(args.sql)) {
         const a = opts.approval ?? { status: "pending", resolvedBy: null };
         return answer(["id", "status", "resolvedBy"], [["req-1", a.status, a.resolvedBy]]);
@@ -245,6 +256,7 @@ describe("goal-tick dashboard links", () => {
     );
     expect(f.triggers).toHaveLength(1);
     const data = f.triggers[0]!.triggerData as { questions: { description: string }[] };
+    expect(Object.keys(data).sort()).toEqual(["goalId", "questions", "title"]);
     return {
       description: data.questions[0]!.description,
       askLine: String(f.tables.goal[0]!.askLine),
@@ -269,6 +281,18 @@ describe("goal-tick dashboard links", () => {
     expect(req.description).toContain(`(${base}/apps/${APP}/p/detail?goalId=${GOAL})`);
     expect(req.askLine).toContain(`(${base}/approval-requests/req-1)`);
   });
+});
+
+test("goal-ask without an operator-set approver: no request, a plain DM instead", async () => {
+  const f = fakeSwarm({
+    goals: [waitingGoal()],
+    hitls: [openHitl(GOAL)],
+    askInput: { approverUserId: "" },
+  });
+  await goalTick({ lane: { appId: APP, dmUserId: "U123", personUserId: "p".repeat(32) } }, f.ctx);
+  expect(f.triggers).toHaveLength(0);
+  expect(f.slack).toHaveLength(1);
+  expect(f.tables.goal[0]!.nativeAsk).toMatchObject({ state: "failed" });
 });
 
 describe("agent-scope checks use the execution principal", () => {

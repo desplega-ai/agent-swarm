@@ -537,9 +537,11 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     return r[0] ? { id: String(r[0].id), status: String(r[0].status), resolvedBy: r[0].resolvedBy ?? null } : null;
   }
   async function askWorkflowId(): Promise<string> {
-    const id = (await q(`SELECT id FROM workflows WHERE name = '${ASK_WF_NAME}' LIMIT 1`))[0]?.id;
-    if (!id) throw new Error(`workflow ${ASK_WF_NAME} not found`);
-    return String(id);
+    const wf = (await q(`SELECT id, input FROM workflows WHERE name = '${ASK_WF_NAME}' LIMIT 1`))[0];
+    if (!wf?.id) throw new Error(`workflow ${ASK_WF_NAME} not found`);
+    // goal-ask takes its approver and Slack target from its operator-set input, never from trigger data a caller could forge.
+    if (!jsv(wf.input)?.approverUserId) throw new Error(`workflow ${ASK_WF_NAME} has no input.approverUserId`);
+    return String(wf.id);
   }
   // Create the request through the goal-ask workflow (its HITL node posts the Slack card).
   async function nativeAsk(g: any, key: string, q: Ask | null, transition: string, opts: AskOpt[] | undefined, tries: number, again?: any): Promise<any> {
@@ -570,7 +572,7 @@ export default async function (args: z.infer<typeof argsSchema> | undefined, ctx
     g = await patch(g, { nativeAsk: { key, state: "creating", tries, at: now.toISOString() } });
     try {
       const askWf = await askWorkflowId();
-      const r: any = un(await sw.workflow_trigger({ id: askWf, wait: false, triggerData: { goalId: g.id, title: clip(`Goal: ${titleOf(g)}`, 150), questions: [question], slackTarget: DM_USER, approverUserId: PERSON } }));
+      const r: any = un(await sw.workflow_trigger({ id: askWf, wait: false, triggerData: { goalId: g.id, title: clip(`Goal: ${titleOf(g)}`, 150), questions: [question] } }));
       const runId = r?.runId ?? r?.run?.id ?? r?.id ?? null;
       if (!runId) throw new Error("workflow_trigger returned no run: " + JSON.stringify(r).slice(0, 300));
       let req = await reqOf(runId);

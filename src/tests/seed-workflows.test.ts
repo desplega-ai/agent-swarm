@@ -379,7 +379,10 @@ describe("goals lane templates", () => {
       enabled: false,
       input: { appId: GOALS_APP_ID, dmUserId: "", personUserId: "", dryRun: "off" },
     });
-    expect(await getWorkflow("goal-ask")).toMatchObject({ enabled: false });
+    expect(await getWorkflow("goal-ask")).toMatchObject({
+      enabled: false,
+      input: { approverUserId: "", slackTarget: "" },
+    });
   });
 
   test("an existing goal-driver the seeder never wrote is preserved", async () => {

@@ -10,7 +10,7 @@ The app's buttons run `goal-actions` and `goal-tick` as the script's owning agen
 
 How a person is asked:
 
-- With `personUserId` set, every wait becomes a one-click approval request through the `goal-ask` workflow. Its card goes to the `dmUserId` Slack DM.
+- With `personUserId` set, every wait becomes a one-click approval request through the `goal-ask` workflow. Set the same two ids in `goal-ask`'s own inputs (`approverUserId`, `slackTarget`): its card goes to that Slack DM, and with `approverUserId` empty the question goes out as a plain DM.
 - Without `personUserId`, the question goes out as a plain bot DM to `dmUserId`.
 - Without `dmUserId`, questions stay on the goal page in the app.
 
