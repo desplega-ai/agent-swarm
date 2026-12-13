@@ -244,6 +244,8 @@ export async function awaitTasks(
         output: input.output,
       },
       requestInfo,
+      // The settled members are not watched, so the deferral rechecks them before it commits.
+      { settledTaskIds: states.filter((s) => s.settled).map((s) => s.taskId), signal },
     );
     if (deferred.ok) {
       const scheduleId = deferred.data?.scheduleId;
@@ -264,6 +266,7 @@ export async function awaitTasks(
         },
       );
     }
+    if (signal?.aborted) return cancelled();
     deferError = deferred.message;
     // The deferral rolled back. A member that settled or moved to a continuation meanwhile is why: read again.
     const next = await readMembers(input.taskIds);

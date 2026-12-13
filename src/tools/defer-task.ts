@@ -262,7 +262,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
         nextRunAt: z.string().optional(),
       }),
     },
-    async (input, requestInfo, _meta) => runDeferTask(input, requestInfo),
+    async (input, requestInfo, meta) => runDeferTask(input, requestInfo, { signal: meta.signal }),
   );
 };
 
@@ -285,6 +285,13 @@ export type DeferTaskInput = {
   checks?: string[];
 };
 
+export type DeferTaskOptions = {
+  /** Tasks the caller read as settled and left out of `wakeOn`: each must still settle at commit. */
+  settledTaskIds?: string[];
+  /** A cancelled call rolls the deferral back instead of completing the task. */
+  signal?: AbortSignal;
+};
+
 /**
  * Complete `taskId` now and book its wake-up. The `defer-task` tool and
  * `await-tasks` (on timeout) share it, so both book through one path.
@@ -292,6 +299,7 @@ export type DeferTaskInput = {
 export async function runDeferTask(
   { taskId, delayMs, runAt, wakeOn, summary, output, note, checks }: DeferTaskInput,
   requestInfo: RequestInfo,
+  { settledTaskIds = [], signal }: DeferTaskOptions = {},
 ): Promise<SwarmToolResult> {
   if (!requestInfo.agentId) {
     return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
@@ -576,6 +584,18 @@ export async function runDeferTask(
 
       if (task.agentId) {
         await updateAgentStatusFromCapacity(task.agentId);
+      }
+
+      // Last reads before COMMIT: a task reopened since the caller's read, or a
+      // cancelled call, rolls everything above back.
+      for (const settledId of settledTaskIds) {
+        const settledTask = await getTaskById(settledId);
+        if (!settledTask || !(await resolveWaitMember(settledTask)).settled) {
+          throw new DeferAbortedError(`Task ${settledId} is no longer settled; read it again.`);
+        }
+      }
+      if (signal?.aborted) {
+        throw new DeferAbortedError("The call was cancelled before the deferral committed.");
       }
 
       return { scheduleId: schedule.id, output: terminalOutput, completed };

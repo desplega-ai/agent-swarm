@@ -174,6 +174,107 @@ describe("await-tasks all mode never returns done with an open member (B7)", () 
   });
 });
 
+describe("await-tasks deferral rechecks every member before it commits (B8)", () => {
+  /** Run `during` once, inside the deferral transaction, at its duplicate-wait read. */
+  async function duringAdmission<T>(during: () => Promise<void>, run: () => Promise<T>) {
+    const repo = getStorage().repos.tasks;
+    const real = repo.findPendingTaskWaitWatching.bind(repo);
+    let ran = false;
+    repo.findPendingTaskWaitWatching = async (...args) => {
+      if (!ran) {
+        ran = true;
+        await during();
+      }
+      return real(...args);
+    };
+    try {
+      const result = await run();
+      expect(ran).toBe(true);
+      return result;
+    } finally {
+      repo.findPendingTaskWaitWatching = real;
+    }
+  }
+
+  test("a failed member reopened during the deferral is watched with the running one", async () => {
+    const caller = await activeTask(leadId);
+    const first = await activeTask(workerId);
+    const second = await activeTask(workerId);
+    await settle(first, "failed", "first attempt");
+    // Reopen after await-tasks' last read, when the deferral first reads the caller.
+    // Outside the transaction: a reopen inside it would roll back with the deferral.
+    const repo = getStorage().repos.tasks;
+    const real = repo.findTaskById.bind(repo);
+    let callerReads = 0;
+    let reopened = false;
+    repo.findTaskById = async (id: string) => {
+      if (id === caller.id && ++callerReads === 2) {
+        reopened = (await reopenTask(first.id)).ok;
+      }
+      return real(id);
+    };
+    let outcome: Awaited<ReturnType<typeof awaitTasks>>;
+    try {
+      outcome = await awaitTasks(
+        { taskIds: [first.id, second.id], waitSeconds: 0 },
+        info(leadId, caller.id),
+      );
+    } finally {
+      repo.findTaskById = real;
+    }
+    expect(reopened).toBe(true);
+    expect(outcome.data?.deferred).toBe(true);
+    const members = await waitMembers(String(outcome.data?.scheduleId));
+    expect(members.sort()).toEqual([first.id, second.id].sort());
+    // Finishing the running member alone must not wake the caller.
+    await completeTask(second.id, "second result");
+    await reconcileDeferredTaskWaits(second.id);
+    expect((await getChildTasks(caller.id)).some((t) => t.taskType === "deferred")).toBe(false);
+  });
+
+  test("a call cancelled during the deferral leaves the caller running", async () => {
+    const caller = await activeTask(leadId);
+    const child = await activeTask(workerId);
+    const abort = new AbortController();
+    const outcome = await duringAdmission(
+      async () => abort.abort(),
+      () =>
+        awaitTasks({ taskIds: [child.id], waitSeconds: 0 }, info(leadId, caller.id), abort.signal),
+    );
+    expect(outcome.ok).toBe(false);
+    expect(outcome.message).toContain("cancelled");
+    expect((await getTaskById(caller.id))?.status).toBe("in_progress");
+    const waits = await getDbClient().query<{ id: string }>(
+      "SELECT id FROM scheduled_tasks WHERE parentTaskId = ?",
+      [caller.id],
+    );
+    expect(waits).toHaveLength(0);
+  });
+
+  test("defer-task cancelled during admission rolls back", async () => {
+    const caller = await activeTask(leadId);
+    const child = await activeTask(workerId);
+    const abort = new AbortController();
+    const outcome = await duringAdmission(
+      async () => abort.abort(),
+      () =>
+        runDeferTask(
+          {
+            taskId: caller.id,
+            delayMs: 3_600_000,
+            wakeOn: { event: "settled", taskIds: [child.id] },
+            summary: "Delegated",
+            note: "Review",
+          },
+          info(leadId, caller.id),
+          { signal: abort.signal },
+        ),
+    );
+    expect(outcome.ok).toBe(false);
+    expect((await getTaskById(caller.id))?.status).toBe("in_progress");
+  });
+});
+
 describe("await-tasks: a child timer firing during the read (B3)", () => {
   test.each([
     "before",
