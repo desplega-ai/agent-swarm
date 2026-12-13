@@ -64,7 +64,7 @@ export function escapeRegExp(value: string): string {
  * a typed mention stays plain `@name`.
  */
 function mentionPatterns(botId: string | null): RegExp[] {
-  const patterns = [new RegExp(`@${escapeRegExp(AZURE_DEVOPS_BOT_NAME)}\\b`, "gi")];
+  const patterns = [new RegExp(`@${escapeRegExp(AZURE_DEVOPS_BOT_NAME)}(?![\\w-])`, "gi")];
   if (botId) patterns.push(new RegExp(`@<${escapeRegExp(botId)}>`, "gi"));
   return patterns;
 }

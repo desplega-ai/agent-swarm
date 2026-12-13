@@ -2,7 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { unlink } from "node:fs/promises";
 import { resetAzureDevOpsBotIdCache } from "../azure-devops/api";
 import { AZURE_DEVOPS_BOT_NAME, initAzureDevOps, resetAzureDevOps } from "../azure-devops/auth";
-import { handlePullRequestCommented, handlePullRequestCreated } from "../azure-devops/handlers";
+import {
+  detectMention,
+  handlePullRequestCommented,
+  handlePullRequestCreated,
+} from "../azure-devops/handlers";
 import type { PullRequestCommentedEvent, PullRequestCreatedEvent } from "../azure-devops/types";
 import {
   closeDb,
@@ -156,6 +160,13 @@ describe("handlePullRequestCreated", () => {
   test("skips a PR without a bot mention", async () => {
     const result = await handlePullRequestCreated(makeCreatedEvent(103, " - test2\r\n"));
     expect(result.created).toBe(false);
+    // another handle that starts with the bot name and a hyphen is not a mention
+    const other = await handlePullRequestCreated(
+      makeCreatedEvent(106, `@${AZURE_DEVOPS_BOT_NAME}-two please review`),
+    );
+    expect(other.created).toBe(false);
+    expect(detectMention(`@${AZURE_DEVOPS_BOT_NAME}-two please review`, null)).toBe(false);
+    expect(detectMention(`@${AZURE_DEVOPS_BOT_NAME}, please review`, null)).toBe(true);
   });
 
   test("skips a PR opened by the bot itself", async () => {
