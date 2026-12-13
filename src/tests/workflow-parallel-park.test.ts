@@ -474,8 +474,9 @@ describe("a node parks next to a completed sibling in one batch", () => {
   test.each([
     ["record", false],
     ["foreach", false],
-    ["record", true],
-    ["foreach", true],
+    ["record", "queued"],
+    ["foreach", "queued"],
+    ["record", "running"],
   ] as const)("overlapping resumes claim %s once (retry %j)", async (join, retry) => {
     const def = definition("agent-task", true);
     def.nodes[0]!.next = ["quick", "park", "other"];
@@ -539,7 +540,13 @@ describe("a node parks next to a completed sibling in one batch", () => {
     }
     expect(executions(runId, "leaf")).toBe(1);
     if (!walkPark) throw new Error("The sibling never read the convergence snapshot");
-    await walkPark();
+    if (retry === "running") {
+      // Hold the retry inside the executor until the sibling has tried to claim it.
+      const entered = Promise.withResolvers<string>();
+      afterGate = { entered: entered.resolve, release: entered.promise.then(walkPark) };
+    } else {
+      await walkPark();
+    }
     if (retry) {
       expect((await stepsOf(runId, "after")).map((s) => s.status)).toEqual(["failed"]);
       startRetryPoller(registry, 10);
@@ -555,7 +562,7 @@ describe("a node parks next to a completed sibling in one batch", () => {
     } else {
       expect(executions(runId, "after")).toBe(1);
     }
-    expect(await stepsOf(runId, "after")).toHaveLength(1);
+    expect((await stepsOf(runId, "after")).map((s) => s.status)).toEqual(["completed"]);
     expect((await stepsOf(runId, "after"))[0]?.input).toMatchObject({
       quick: { node: "quick" },
       park: { taskOutput: "park" },

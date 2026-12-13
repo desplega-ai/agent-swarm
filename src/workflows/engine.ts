@@ -423,8 +423,8 @@ interface StepResult {
 // settles, including checkpointing and routing between executor calls.
 const activeWalks = new Map<string, number>();
 
-// Step rows an executeStep call in this process inserted and has not finished
-// yet. Process-local like activeWalks: a crash clears it, so a `running` row
+// Steps owned by a walk or the retry poller in this process.
+// Process-local like activeWalks: a crash clears it, so a `running` row
 // left behind is not mistaken for a live execution.
 const executingSteps = new Set<string>();
 
@@ -469,7 +469,7 @@ export function isWorkflowRunActive(runId: string): boolean {
   return activeWalks.has(runId);
 }
 
-/** True while an executeStep call in this process owns the step row. */
+/** True while this process owns the step row. */
 export function isStepExecuting(stepId: string): boolean {
   return executingSteps.has(stepId);
 }
@@ -479,12 +479,14 @@ export function isStepExecuting(stepId: string): boolean {
  * Recovery skips owned runs, so an executor outside walkGraph (the retry
  * poller) holds the run for as long as it executes a step.
  */
-export function holdWorkflowRun(runId: string): () => void {
+export function holdWorkflowRun(runId: string, stepId?: string): () => void {
   activeWalks.set(runId, (activeWalks.get(runId) ?? 0) + 1);
+  if (stepId) executingSteps.add(stepId);
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    if (stepId) executingSteps.delete(stepId);
     const remaining = activeWalks.get(runId)! - 1;
     if (remaining === 0) activeWalks.delete(runId);
     else activeWalks.set(runId, remaining);

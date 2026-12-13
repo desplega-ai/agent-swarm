@@ -18,6 +18,7 @@ import { resolveValidationPort } from "./definition";
 import {
   failRunOnUnreadableReplay,
   holdWorkflowRun,
+  isStepExecuting,
   scriptBodyInterpolationError,
   walkGraph,
 } from "./engine";
@@ -84,9 +85,10 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
             `[workflows] Retrying step ${step.nodeId} (attempt ${step.retryCount}) for run ${step.runId}`,
           );
 
-          // Own the run while this step executes, so heartbeat recovery does
-          // not walk the same node alongside the retry.
-          release = holdWorkflowRun(run.id);
+          // Reserve the step before the claim can publish a running row.
+          // A sibling walk would otherwise treat the retry as a crash orphan.
+          if (isStepExecuting(step.id)) continue;
+          release = holdWorkflowRun(run.id, step.id);
 
           // Claim the retry and revive the run in one transaction. The row and
           // the run were read outside it: a cancel committing in between must
