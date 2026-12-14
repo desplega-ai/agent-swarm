@@ -18931,6 +18931,7 @@ export interface paths {
                                 label?: string | null;
                                 quote?: string | null;
                                 general?: boolean;
+                                verifies?: string | null;
                                 resolvedUrl: string | null;
                                 /** @enum {string} */
                                 verified: "true" | "false" | "unchecked";
@@ -26207,6 +26208,7 @@ export interface paths {
                                     label?: string | null;
                                     quote?: string | null;
                                     general?: boolean;
+                                    verifies?: string | null;
                                     resolvedUrl: string | null;
                                     /** @enum {string} */
                                     verified: "true" | "false" | "unchecked";
@@ -26249,6 +26251,7 @@ export interface paths {
                                     label?: string | null;
                                     quote?: string | null;
                                     general?: boolean;
+                                    verifies?: string | null;
                                     resolvedUrl: string | null;
                                     /** @enum {string} */
                                     verified: "true" | "false" | "unchecked";
@@ -28598,6 +28601,23 @@ export interface paths {
                                     lastSuccessAt?: string;
                                 };
                                 scriptRuns?: {
+                                    at: string;
+                                    rowsDeleted: number;
+                                    batches: number;
+                                    durationMs: number;
+                                    dryRun: boolean;
+                                    cumulativeRowsDeleted: number;
+                                    /** @enum {string} */
+                                    outcome: "converged" | "budget_exhausted" | "error";
+                                    drained: boolean;
+                                    backlogRemaining: number;
+                                    batchSize: number;
+                                    slowestStatementMs: number;
+                                    lastError?: string;
+                                    lastErrorAt?: string;
+                                    lastSuccessAt?: string;
+                                };
+                                sessionTokens?: {
                                     at: string;
                                     rowsDeleted: number;
                                     batches: number;
@@ -35856,7 +35876,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
+            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_verification_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
             agentId?: string;
             taskId?: string;
             oldValue?: string;

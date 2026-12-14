@@ -7,6 +7,9 @@ export type PullRequestState = {
   draft: boolean;
   headSha: string;
   baseRef: string;
+  title: string;
+  /** When the PR merged or closed, ISO 8601; empty while open. */
+  closedAt: string;
 };
 
 /**
@@ -42,6 +45,9 @@ export async function fetchPullRequestState(
     draft?: boolean;
     head?: { sha?: string };
     base?: { ref?: string };
+    title?: string;
+    merged_at?: string | null;
+    closed_at?: string | null;
   }>(`/repos/${repo}/pulls/${number}`, `${repo}#${number}`);
   return {
     merged: pr.merged === true,
@@ -49,6 +55,8 @@ export async function fetchPullRequestState(
     draft: pr.draft === true,
     headSha: pr.head?.sha ?? "",
     baseRef: pr.base?.ref ?? "",
+    title: pr.title ?? "",
+    closedAt: pr.merged_at ?? pr.closed_at ?? "",
   };
 }
 

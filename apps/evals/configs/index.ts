@@ -848,6 +848,13 @@ export const configs: HarnessConfig[] = [
     provider: "codex",
     model: "gpt-6.2-astra",
   },
+  // 2026-12-14 snapshot refresh: models.dev added gpt-6.3-astra.
+  {
+    id: "codex-6.3-astra",
+    label: "Codex / gpt-6.3-astra",
+    provider: "codex",
+    model: "gpt-6.3-astra",
+  },
 ];
 
 export const DEFAULT_CONFIG_IDS = ["claude-haiku", "pi-deepseek-flash", "opencode-gemini-flash"];

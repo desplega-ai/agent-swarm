@@ -280,7 +280,10 @@ async function fetchLatestProfileSyncEventsPerField(
 
 /** Fetch every field's latest unresolved rejection before a provider session. */
 export async function fetchProfileSyncRejectionBanner(
-  config: Pick<ProfileSyncOptions, "agentId" | "apiUrl" | "apiKey" | "claudeMdPath">,
+  config: Pick<
+    ProfileSyncOptions,
+    "agentId" | "apiUrl" | "apiKey" | "claudeMdPath" | "skipInstructionMirrors"
+  >,
   fetchImpl: typeof fetch = fetch,
   readFile: FileReader = readFileIfExists,
 ): Promise<string> {
@@ -288,9 +291,11 @@ export async function fetchProfileSyncRejectionBanner(
     const responses =
       (await fetchLatestProfileSyncEventsBatched(config, fetchImpl)) ??
       (await fetchLatestProfileSyncEventsPerField(config, fetchImpl));
-    const latestEvents = responses.flatMap(({ rejection, reconciliation }) =>
-      rejection ? [{ rejection, reconciliation }] : [],
-    );
+    const latestEvents = responses.flatMap(({ rejection, reconciliation }) => {
+      const field = rejection?.data?.field;
+      if (config.skipInstructionMirrors && (field === "claudeMd" || field === "toolsMd")) return [];
+      return rejection ? [{ rejection, reconciliation }] : [];
+    });
     if (latestEvents.length === 0) return "";
 
     let profile: Record<string, unknown> | null = null;
@@ -299,6 +304,7 @@ export async function fetchProfileSyncRejectionBanner(
         Authorization: `Bearer ${config.apiKey}`,
         "X-Agent-ID": config.agentId,
       },
+      signal: AbortSignal.timeout(2_000),
     });
     if (profileResponse.ok) {
       profile = (await profileResponse.json()) as Record<string, unknown>;
@@ -310,7 +316,7 @@ export async function fetchProfileSyncRejectionBanner(
         soulMd: await readFile(SOUL_MD_PATH),
         identityMd: await readFile(IDENTITY_MD_PATH),
         claudeMd: await readFile(config.claudeMdPath),
-        toolsMd: await readFile(TOOLS_MD_PATH),
+        toolsMd: config.skipInstructionMirrors ? undefined : await readFile(TOOLS_MD_PATH),
       };
     }
 
@@ -340,7 +346,7 @@ export async function fetchProfileSyncRejectionBanner(
 
 export async function prependProfileSyncRejectionBanner(
   prompt: string,
-  config: Pick<ProfileSyncOptions, "agentId" | "apiUrl" | "apiKey" | "claudeMdPath">,
+  config: Parameters<typeof fetchProfileSyncRejectionBanner>[0],
   fetchImpl: typeof fetch = fetch,
   readFile: FileReader = readFileIfExists,
 ): Promise<{ prompt: string; injected: boolean }> {
@@ -387,10 +393,10 @@ export async function writeIdentityBaselines(baselines: IdentityBaselines): Prom
 
 /**
  * The baselines the runner records at boot: the hash of each DB value the
- * workspace file now derives from. An empty HEARTBEAT.md is a valid DB value
- * and is never rewritten at boot, so it is baselined too; otherwise the empty
- * file that survives a restart would count as an edit and be sent over a later
- * DB edit. The setup script is baselined from the entrypoint-composed file.
+ * workspace file now derives from. Empty instructions and HEARTBEAT.md are
+ * valid DB values and are baselined too; otherwise an unchanged empty file
+ * would count as an edit and be sent over a later DB edit. The setup script
+ * is baselined from the entrypoint-composed file.
  */
 export function bootIdentityBaselines(
   profile: {
@@ -406,11 +412,11 @@ export function bootIdentityBaselines(
   const baselines: IdentityBaselines = {};
   if (profile.soulMd) baselines.soulMd = contentSha256(profile.soulMd);
   if (profile.identityMd) baselines.identityMd = contentSha256(profile.identityMd);
-  if (profile.toolsMd) baselines.toolsMd = contentSha256(profile.toolsMd);
+  if (typeof profile.toolsMd === "string") baselines.toolsMd = contentSha256(profile.toolsMd);
   if (typeof profile.heartbeatMd === "string") {
     baselines.heartbeatMd = contentSha256(profile.heartbeatMd);
   }
-  if (profile.claudeMd) baselines.claudeMd = contentSha256(profile.claudeMd);
+  if (typeof profile.claudeMd === "string") baselines.claudeMd = contentSha256(profile.claudeMd);
   const setupContent =
     setupScriptFile === undefined ? null : extractSetupScriptContent(setupScriptFile, agentId);
   if (setupContent) baselines.setupScript = contentSha256(setupContent);
@@ -671,6 +677,8 @@ export interface ProfileSyncOptions {
   changeSource?: ProfileChangeSource;
   /** Subset of field groups to sync. Defaults to all three. */
   fields?: ProfileSyncField[];
+  /** Sessions with private instructions do not edit/sync the shared instruction mirrors. */
+  skipInstructionMirrors?: boolean;
   /**
    * Path to read the CLAUDE.md source from. Defaults to CLAUDE_MD_PATH (Claude
    * Code's personal-file path). Non-Claude local harnesses must pass
@@ -1096,7 +1104,10 @@ export async function syncProfileFilesToServer(
   opts: ProfileSyncOptions,
 ): Promise<ProfileSyncResult> {
   const changeSource = opts.changeSource ?? "session_sync";
-  const fields = opts.fields ?? ["identity", "claude", "setup"];
+  const requestedFields = opts.fields ?? ["identity", "claude", "setup"];
+  const fields = opts.skipInstructionMirrors
+    ? requestedFields.filter((field) => field !== "claude")
+    : requestedFields;
 
   const claudeMdPath = opts.claudeMdPath ?? CLAUDE_MD_PATH;
   // The personal file is rewritten together with its lineage record by the
@@ -1110,7 +1121,9 @@ export async function syncProfileFilesToServer(
   const payloads = await collectProfilePayloads(
     unlockedFields,
     changeSource,
-    io.readFile,
+    opts.skipInstructionMirrors
+      ? (path) => (path === TOOLS_MD_PATH ? Promise.resolve(undefined) : io.readFile(path))
+      : io.readFile,
     claudeMdPath,
     opts.agentId,
   );

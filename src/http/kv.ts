@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   countKv,
   deleteKv,
-  getAgentById,
+  getAgentHeader,
   getKv,
   getTaskById,
   incrKv,
@@ -355,7 +355,7 @@ async function buildAuthCtx(req: IncomingMessage): Promise<AuthCtx> {
   const pageId = singleHeader(req, "x-page-id");
   let isLead = false;
   if (callerAgentId) {
-    const agent = await getAgentById(callerAgentId);
+    const agent = await getAgentHeader(callerAgentId);
     isLead = agent?.isLead === true;
   }
   return { callerAgentId, hasPageHeader: pageId !== undefined && pageId !== "", isLead };

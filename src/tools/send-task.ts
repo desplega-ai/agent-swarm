@@ -850,18 +850,28 @@ export async function sendTaskHandler(
           assigneeId ? (await getAgentById(assigneeId))?.harnessProvider : null,
         )
       : undefined;
+  // Script and extension calls never reach a model context, so they keep the full row.
+  // A model wrote the task text in the arguments of this call: its echo, twice per
+  // result, was 77% of the result. The slim task keeps the routing outcome. With no
+  // `details`, the registrar renders `data` into the text channel.
+  const origin = ctx.kind === "owner" ? ctx.requestInfo?.callOrigin : undefined;
+  const sent = result.task;
   const data = {
     yourAgentId: creatorAgentId,
-    task: result.task,
+    task:
+      !sent || origin === "script-sdk" || origin === "extension"
+        ? sent
+        : {
+            id: sent.id,
+            agentId: sent.agentId,
+            offeredTo: sent.offeredTo,
+            status: sent.status,
+            parentTaskId: sent.parentTaskId,
+            routingReason: sent.routingReason,
+          },
     ...(modelTierDeprecated ? { modelTierDeprecated } : {}),
   };
-
-  // Text channel must carry the created task too — most harnesses never show
-  // the model structuredContent.
-  const details = result.task ? JSON.stringify(result.task, null, 2) : undefined;
-  return result.success
-    ? toolOk(result.message, { data, details })
-    : toolErr(result.message, { data, details });
+  return result.success ? toolOk(result.message, { data }) : toolErr(result.message, { data });
 }
 
 export const registerSendTaskTool = (server: McpServer) => {

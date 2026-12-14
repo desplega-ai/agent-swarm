@@ -137,7 +137,7 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smol: "gpt-6-luna",
     regular: "gpt-6.1-terra",
     smart: "gpt-6.2-sol",
-    ultra: "gpt-6.2-astra",
+    ultra: "gpt-6.3-astra",
   },
   pi: {
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
@@ -2234,6 +2234,7 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_follow_up_gate_shadow",
   // store-progress refused a completion once because its citations were inaccurate
   "task_citation_check_refused",
+  "task_verification_check_refused",
   // store-progress refused a completion once because its uiSpec was invalid
   "task_ui_spec_check_refused",
   // A card `script` action ran and failed; the old card stays

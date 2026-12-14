@@ -106,6 +106,8 @@ describe("citation persistence and completion warnings", () => {
   const dbPath = `/tmp/test-task-citations-${crypto.randomUUID()}.sqlite`;
   let agentId: string;
   beforeAll(async () => {
+    // Verifications are off by default; the refusal tests below need them on.
+    process.env.CITATION_VERIFIES_ENABLED = "true";
     initDb(dbPath);
     agentId = (
       await createAgent({
@@ -118,6 +120,7 @@ describe("citation persistence and completion warnings", () => {
     ).id;
   });
   afterAll(async () => {
+    delete process.env.CITATION_VERIFIES_ENABLED;
     closeDb();
     await Promise.all(["", "-wal", "-shm"].map((suffix) => rm(dbPath + suffix, { force: true })));
   });
@@ -228,7 +231,7 @@ describe("citation persistence and completion warnings", () => {
       const args = tool.inputSchema.parse({
         taskId: task.id,
         status: "completed",
-        output: `Done ${entries.map((entry) => `[citation:${entry.index}]`).join(" ")}`,
+        output: `Answer ${entries.map((entry) => `[citation:${entry.index}]`).join(" ")}`,
         citations,
       });
       const result = await tool.handler(args, {
@@ -271,7 +274,7 @@ describe("citation persistence and completion warnings", () => {
       tool.inputSchema.parse({
         taskId: task.id,
         status: "completed",
-        output: "Done [citation:1] [citation:51] now",
+        output: "Answer [citation:1] [citation:51] now",
         citations,
       }),
       { requestInfo: { headers: { "x-agent-id": agentId } } },
@@ -282,7 +285,7 @@ describe("citation persistence and completion warnings", () => {
     expect(stored).toEqual([]);
     const completed = await getTaskById(task.id);
     expect(completed?.status).toBe("completed");
-    expect(renderTaskCitations(completed!.output!, stored)).toBe("Done now");
+    expect(renderTaskCitations(completed!.output!, stored)).toBe("Answer now");
   });
 
   test("accumulates, upserts by index, verifies memory quotes, refuses once, then completes despite bad citations", async () => {
@@ -351,9 +354,21 @@ describe("citation persistence and completion warnings", () => {
     expect(refused.structuredContent.message).toContain(
       "Citation 4 fails validation: ref does not resolve to a link; expected an http(s) URL.",
     );
+    // The unverified "Done" claim is reported in the same refusal, not a second one.
+    expect(refused.structuredContent.message).toContain(
+      'The output claims "Done [citation:1] [citation:9]" with no verification.',
+    );
     expect((await getTaskById(task.id))?.status).toBe("in_progress");
     // The refused call still stored its citations so the author can fix them.
     expect(await getTaskCitations(task.id)).toHaveLength(4);
+    const refusedEvents = await getDbClient().query<{ eventType: string }>(
+      "SELECT eventType FROM agent_log WHERE taskId = ? AND eventType IN ('task_citation_check_refused', 'task_verification_check_refused') ORDER BY eventType",
+      [task.id],
+    );
+    expect(refusedEvents.map((row) => row.eventType)).toEqual([
+      "task_citation_check_refused",
+      "task_verification_check_refused",
+    ]);
 
     const result = await handler(completion, meta);
     expect(result.structuredContent.success).toBe(true);

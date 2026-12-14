@@ -40,6 +40,9 @@ export const platformChatSdkRocketchat: Scenario = {
       port: Number(new URL(origin).port),
       async fetch(request) {
         const path = new URL(request.url).pathname;
+        if (path === "/api/v1/rooms.info") {
+          return Response.json({ success: true, room: { _id: roomId, t: "c" } });
+        }
         if (path === "/api/v1/chat.react") {
           const body = asRecord(await request.json());
           reactions.push(body);
@@ -158,7 +161,7 @@ export const platformChatSdkRocketchat: Scenario = {
       );
       const askId = `rc-ask-${ctx.nonce}`;
       expectStatus(
-        await webhook({ message_id: askId, tmid: askId, text: `@swarm triage ${ctx.nonce}` }),
+        await webhook({ message_id: askId, text: `@swarm triage ${ctx.nonce}` }),
         [200],
         "a mention with the right token",
       );
@@ -172,7 +175,11 @@ export const platformChatSdkRocketchat: Scenario = {
       );
       expect(
         await pollUntil(
-          () => reactions.some((body) => body.messageId === askId && body.emoji === "eyes" && body.shouldReact === true),
+          () =>
+            reactions.some(
+              (body) =>
+                body.messageId === askId && body.emoji === "eyes" && body.shouldReact === true,
+            ),
           10_000,
         ),
         "The admitted mention receives its asynchronous eyes receipt",
@@ -180,15 +187,22 @@ export const platformChatSdkRocketchat: Scenario = {
       expect(
         reactions.filter((body) => body.shouldReact === true).length === 1 &&
           reactions.some(
-            (body) => body.messageId === askId && body.emoji === "eyes" && body.shouldReact === true,
+            (body) =>
+              body.messageId === askId && body.emoji === "eyes" && body.shouldReact === true,
           ),
         "Only the admitted mention gets eyes on its exact message ID",
       );
 
-      const task = ctx.db.get<{ id: string }>(
-        sql`SELECT id FROM agent_tasks WHERE "mentionMessageId" = ${askId} AND source = 'chat'`,
+      const task = ctx.db.get<{ id: string; contextKey: string; mentionChannelId: string }>(
+        sql`SELECT id, "contextKey", "mentionChannelId" FROM agent_tasks WHERE "mentionMessageId" = ${askId} AND source = 'chat'`,
       );
       expect(Boolean(task), "The lifecycle fixture has a task anchor");
+      expect(
+        task?.contextKey ===
+          `task:chat-sdk:rocketchat:${encodeURIComponent(`${roomId}:${askId}`)}` &&
+          task.mentionChannelId === `rocketchat:${roomId}`,
+        "A new root ask gets its own thread context while channel identity stays room-level",
+      );
       expectStatus(
         await ctx.api("GET", "/api/poll", { agentId: leadId }),
         [200],
@@ -205,7 +219,10 @@ export const platformChatSdkRocketchat: Scenario = {
       );
       expect(
         await pollUntil(
-          () => posts.some((post) => String(post.body.text).includes(output) && post.body.tmid === askId),
+          () =>
+            posts.some(
+              (post) => String(post.body.text).includes(output) && post.body.tmid === askId,
+            ),
           10_000,
         ),
         "The result posts without changing the persistent acceptance receipt",
@@ -227,20 +244,24 @@ export const platformChatSdkRocketchat: Scenario = {
       );
       expect(
         await pollUntil(
-          () => reactions.some(
-            (body) => body.messageId === nowId && body.emoji === "zap" && body.shouldReact === true,
-          ),
+          () =>
+            reactions.some(
+              (body) =>
+                body.messageId === nowId && body.emoji === "zap" && body.shouldReact === true,
+            ),
           10_000,
         ),
         "A subscribed plain !now follow-up gets zap, not eyes",
       );
-      expect(chatTasks(`independent ${ctx.nonce}`) === 1, "The immediate follow-up creates one task");
+      expect(
+        chatTasks(`independent ${ctx.nonce}`) === 1,
+        "The immediate follow-up creates one task",
+      );
 
       refuseMessageId = `rc-refused-${ctx.nonce}`;
       expectStatus(
         await webhook({
           message_id: refuseMessageId,
-          tmid: refuseMessageId,
           text: `@swarm reaction refused ${ctx.nonce}`,
         }),
         [200],
@@ -248,10 +269,13 @@ export const platformChatSdkRocketchat: Scenario = {
       );
       expect(
         await pollUntil(
-          () => chatTasks(`reaction refused ${ctx.nonce}`) === 1 && posts.some(
-            (post) => post.body.tmid === refuseMessageId &&
-              post.body.text === "Could not confirm the reaction. Your request was accepted.",
-          ),
+          () =>
+            chatTasks(`reaction refused ${ctx.nonce}`) === 1 &&
+            posts.some(
+              (post) =>
+                post.body.tmid === refuseMessageId &&
+                post.body.text === "Could not confirm the reaction. Your request was accepted.",
+            ),
           15_000,
         ),
         "Reaction refusal still admits the task and posts a safe warning",

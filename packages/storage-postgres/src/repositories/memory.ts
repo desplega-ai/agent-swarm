@@ -25,16 +25,12 @@ import {
  *   SQLite; the foreign key drops a row with its memory. A search never runs
  *   to_tsvector on stored text.
  * - vectors: the `memory_vec` table (pgvector, no fixed dimension, migration
- *   369), searched by exact k-NN on cosine distance, as sqlite-vec's brute force.
+ *   369), searched on cosine distance through an HNSW expression index of the
+ *   configured dimension (built at run time by PostgresMemoryIndexes).
  */
 
-/** A query term with the punctuation of the indexed text turned into spaces. */
-function ftsTermText(term: string): SqlQuery {
-  return sql`memory_fts_text(CAST(${term} AS text))`;
-}
-
-/** Each quoted lexeme of a tsquery's text form, for `regexp_replace` (a bound value). */
-const TSQUERY_LEXEME = "('(?:[^']|'')*')";
+/** Each quoted lexeme of a tsquery's text form. */
+const TSQUERY_LEXEME_RE = /'(?:[^']|'')*'/g;
 
 /**
  * A phrase query restricted to one field: every word with the name weight (B)
@@ -42,10 +38,38 @@ const TSQUERY_LEXEME = "('(?:[^']|'')*')";
  * first content word right after the last name word, so an unweighted phrase
  * would match across the boundary; FTS5 keeps a phrase inside one column.
  */
-function fieldPhrase(query: SqlQuery): SqlQuery {
-  const weighted = (weight: string) =>
-    sql`regexp_replace(${query}::text, ${TSQUERY_LEXEME}, ${`\\1:${weight}`}, 'g')`;
-  return sql`(${weighted("B")} || ' | ' || ${weighted("D")})::tsquery`;
+function fieldPhraseText(rawQuery: string): string {
+  const b = rawQuery.replace(TSQUERY_LEXEME_RE, "$&:B");
+  const d = rawQuery.replace(TSQUERY_LEXEME_RE, "$&:D");
+  return `(${b} | ${d})`;
+}
+
+type ParsedFtsTerm = {
+  query: string;
+  lexemes: string[];
+  isPhrase: boolean;
+};
+
+type WeightedFtsTerm = ParsedFtsTerm & {
+  idf: number;
+};
+
+type FtsStats = {
+  mce: Map<string, number>;
+  minFreq: number;
+  total: number;
+  expiresAt: number;
+};
+
+const FTS_TERM_CACHE_MAX = 4096;
+const FTS_STATS_TTL_MS = 60_000;
+const FTS_STATS_MIN_ROWS = 100;
+const FTS_IDF_FLOOR = 1e-6;
+const FTS_IDF_MID = 0.5;
+const FTS_IDF_RARE = 2.5;
+
+function idfFromCount(total: number, count: number): number {
+  return Math.max(Math.log((total - count + 0.5) / (count + 0.5)), FTS_IDF_FLOOR);
 }
 
 /** The float32 elements of a little-endian embedding blob. */
@@ -58,6 +82,9 @@ function float32s(bytes: Uint8Array): Float32Array {
   for (let i = 0; i < out.length; i++) out[i] = view.getFloat32(i * 4, true);
   return out;
 }
+
+/** Trusted SQL text (a dimension number), inlined so it matches the index expression. */
+const raw = (text: string) => new SqlQuery([text], []);
 
 /** A float32 blob as a pgvector value (the text form round-trips each float32 exactly). */
 function vectorValue(bytes: Uint8Array): SqlQuery {
@@ -84,25 +111,201 @@ function cosineSimilarityF32(a: Float32Array, b: Float32Array): number {
 }
 
 export class PostgresMemoryRepository extends BaseMemoryRepository {
+  private readonly ftsTermCache = new Map<string, ParsedFtsTerm | null>();
+  private ftsStatsCache: FtsStats | null = null;
+
   protected insertionOrder(): SqlQuery {
     return new SqlQuery(['"_rowid"'], []);
   }
 
   protected notReviewTaskCompletion(alias: string, rule: ReviewTaskRule): SqlQuery {
     const p = this.prefix(alias);
-    // Only string elements of an array count as tags, as SQLite's json_each
-    // over a JSON array compared with text.
+    // Containment matches a string element of an array only, as SQLite's
+    // json_each over a JSON array compared with text. The rule is inlined as
+    // literals so the planner can prove the predicate of the partial index
+    // idx_agent_tasks_review_ids (migration 435) and probe only it.
+    const literal = (value: string) => new SqlQuery([`'${value.replaceAll("'", "''")}'`], []);
+    const review = [
+      sql`rt."taskType" = ${literal(rule.taskType)}`,
+      ...rule.tags.map((tag) => sql`rt.tags @> ${literal(JSON.stringify([tag]))}::jsonb`),
+    ];
     return sql`NOT (${p}source = 'task_completion' AND EXISTS (
             SELECT 1 FROM agent_tasks rt
-            WHERE rt.id = ${p}"sourceTaskId"
-              AND (rt."taskType" = ${rule.taskType}
-                OR (jsonb_typeof(rt.tags) = 'array' AND EXISTS (
-                  SELECT 1 FROM jsonb_array_elements(rt.tags) AS tag(value)
-                  WHERE jsonb_typeof(tag.value) = 'string'
-                    AND tag.value #>> '{}' IN (${sqlList(rule.tags)}))))))`;
+            WHERE rt.id = ${p}"sourceTaskId" AND (${sqlJoin(review, sql` OR `)})))`;
   }
 
   // ---- search arms ----
+
+  private async parseFtsTerms(
+    terms: string[],
+    reader?: MemoryReadExecutor,
+  ): Promise<ParsedFtsTerm[]> {
+    const resolved = new Map<string, ParsedFtsTerm | null>();
+    const missing: string[] = [];
+    for (const term of terms) {
+      if (resolved.has(term)) continue;
+      const cached = this.ftsTermCache.get(term);
+      if (cached !== undefined) {
+        // Refresh LRU position and keep a request-local copy so rollover or
+        // concurrent eviction cannot drop hits already resolved for this call.
+        this.ftsTermCache.delete(term);
+        this.ftsTermCache.set(term, cached);
+        resolved.set(term, cached);
+      } else {
+        resolved.set(term, null);
+        missing.push(term);
+      }
+    }
+    if (missing.length > 0) {
+      // memory_fts_text + phraseto_tsquery('memory_english', ...) is IMMUTABLE:
+      // cache parsed terms so warm searches execute no parse round-trip.
+      const rows = await this.via(reader).query<{ term: string; raw: string; nodes: number }>(sql`
+        SELECT p.term, CAST(p.q AS text) AS raw, numnode(p.q) AS nodes
+          FROM (SELECT v.term, phraseto_tsquery('memory_english'::regconfig, memory_fts_text(v.term)) AS q
+                  FROM (VALUES ${sqlJoin(
+                    missing.map((t) => sql`(CAST(${t} AS text))`),
+                    sql`, `,
+                  )}) AS v(term)) p`);
+      for (const row of rows) {
+        let entry: ParsedFtsTerm | null = null;
+        if (row.nodes > 0 && row.raw) {
+          const lexemes = [...row.raw.matchAll(TSQUERY_LEXEME_RE)].map((m) =>
+            m[0].slice(1, -1).replaceAll("''", "'"),
+          );
+          const isPhrase = row.nodes > 1;
+          entry = {
+            query: isPhrase ? fieldPhraseText(row.raw) : row.raw,
+            lexemes,
+            isPhrase,
+          };
+        }
+        resolved.set(row.term, entry);
+        this.ftsTermCache.delete(row.term);
+        while (this.ftsTermCache.size >= FTS_TERM_CACHE_MAX) {
+          const oldest = this.ftsTermCache.keys().next().value;
+          if (oldest === undefined) break;
+          this.ftsTermCache.delete(oldest);
+        }
+        this.ftsTermCache.set(row.term, entry);
+      }
+    }
+    const dedup = new Map<string, ParsedFtsTerm>();
+    for (const term of terms) {
+      const parsed = resolved.get(term);
+      if (parsed && !dedup.has(parsed.query)) dedup.set(parsed.query, parsed);
+    }
+    return [...dedup.values()];
+  }
+
+  private async loadFtsStats(reader?: MemoryReadExecutor): Promise<FtsStats | null> {
+    const now = Date.now();
+    if (this.ftsStatsCache && this.ftsStatsCache.expiresAt > now) {
+      return this.ftsStatsCache;
+    }
+    const row = await this.via(reader).get<{
+      elems: string[] | null;
+      freqs: number[] | null;
+      total: number;
+    }>(sql`
+      SELECT s.most_common_elems::text::text[] AS elems,
+             s.most_common_elem_freqs AS freqs,
+             GREATEST(c.reltuples, 0)::double precision AS total
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        LEFT JOIN pg_stats s
+          ON s.schemaname = n.nspname AND s.tablename = c.relname AND s.attname = 'doc'
+       WHERE n.nspname = current_schema() AND c.relname = 'memory_fts'`);
+    if (
+      !row ||
+      !Array.isArray(row.elems) ||
+      !Array.isArray(row.freqs) ||
+      row.elems.length === 0 ||
+      row.total < FTS_STATS_MIN_ROWS
+    ) {
+      return null;
+    }
+    const mce = new Map<string, number>();
+    for (let i = 0; i < row.elems.length; i++) {
+      const freq = row.freqs[i];
+      if (typeof freq === "number") mce.set(row.elems[i] as string, freq);
+    }
+    // ts_typanalyze appends [min_freq, max_freq] after the MCE frequencies.
+    const tailMin = row.freqs[row.elems.length];
+    const minFreq =
+      typeof tailMin === "number" && tailMin > 0
+        ? tailMin
+        : Math.min(...mce.values(), 1 / row.total);
+    this.ftsStatsCache = { mce, minFreq, total: row.total, expiresAt: now + FTS_STATS_TTL_MS };
+    return this.ftsStatsCache;
+  }
+
+  private async weightFtsTerms(
+    parsed: ParsedFtsTerm[],
+    reader?: MemoryReadExecutor,
+  ): Promise<WeightedFtsTerm[]> {
+    const stats = await this.loadFtsStats(reader);
+    if (stats) {
+      const rareFreq = Math.max(stats.minFreq * 0.25, 0.5 / stats.total);
+      return parsed.map((p) => {
+        const lexFreqs = p.lexemes.map((l) => stats.mce.get(l) ?? rareFreq);
+        const freq = p.isPhrase
+          ? Math.max(
+              lexFreqs.reduce((acc, f) => acc * f, 1),
+              rareFreq,
+            )
+          : Math.min(...lexFreqs);
+        return { ...p, idf: idfFromCount(stats.total, freq * stats.total) };
+      });
+    }
+    // Small or un-analyzed table (e.g. fresh test DB): exact counts take <1 ms.
+    const rows = await this.via(reader).query<{ i: number; idf: number }>(sql`
+      WITH stats AS (SELECT CAST(COUNT(*) AS double precision) AS total FROM memory_fts)
+      SELECT v.i,
+             GREATEST(ln((s.total - d.n + 0.5) / (d.n + 0.5)), ${FTS_IDF_FLOOR}) AS idf
+        FROM (VALUES ${sqlJoin(
+          parsed.map((p, i) => sql`(${i}, CAST(${p.query} AS tsquery))`),
+          sql`, `,
+        )}) AS v(i, query)
+        CROSS JOIN stats s
+        CROSS JOIN LATERAL (SELECT CAST(COUNT(*) AS double precision) AS n
+                              FROM memory_fts a WHERE a.doc @@ v.query) d`);
+    const byIdx = new Map(rows.map((r) => [r.i, r.idf]));
+    return parsed.map((p, i) => ({ ...p, idf: byIdx.get(i) ?? FTS_IDF_FLOOR }));
+  }
+
+  private buildFtsScore(terms: WeightedFtsTerm[]): SqlQuery {
+    const tsquery = (text: string) => sql`CAST(${text} AS tsquery)`;
+    const phrases = terms.filter((t) => t.isPhrase);
+    const singles = terms.filter((t) => !t.isPhrase);
+    // Group single-word terms into IDF tiers (rare >= 2.5, mid 0.5..2.5,
+    // low 1e-5..0.5, floor <= 1e-5) so Postgres calls ts_rank 1-3 times per
+    // row instead of 12 per-term CASE branches without letting ~48%-DF words
+    // borrow the weight of ~15%-DF words.
+    const tiers = [
+      singles.filter((t) => t.idf >= FTS_IDF_RARE),
+      singles.filter((t) => t.idf >= FTS_IDF_MID && t.idf < FTS_IDF_RARE),
+      singles.filter((t) => t.idf > FTS_IDF_FLOOR * 10 && t.idf < FTS_IDF_MID),
+      singles.filter((t) => t.idf <= FTS_IDF_FLOOR * 10),
+    ].filter((tier) => tier.length > 0);
+
+    const parts: SqlQuery[] = [];
+    for (const tier of tiers) {
+      const avgIdf = tier.reduce((sum, t) => sum + t.idf, 0) / tier.length;
+      const q = tsquery(tier.map((t) => `(${t.query})`).join(" | "));
+      parts.push(sql`CAST(${avgIdf} AS double precision) * ts_rank('{1,1,1,1}', f.doc, ${q}, 1)`);
+    }
+    // A phrase scores only in a document that matches it: ts_rank gives a
+    // phrase a positive score for its individual words alone.
+    for (const p of phrases) {
+      const q = tsquery(p.query);
+      parts.push(
+        sql`CASE WHEN f.doc @@ ${q}
+              THEN CAST(${p.idf} AS double precision) * ts_rank('{1,1,1,1}', f.doc, ${q}, 1)
+              ELSE 0 END`,
+      );
+    }
+    return sqlJoin(parts, sql` + `);
+  }
 
   async searchFtsRows(
     terms: string[],
@@ -111,104 +314,108 @@ export class PostgresMemoryRepository extends BaseMemoryRepository {
     reader?: MemoryReadExecutor,
   ): Promise<(AgentMemoryRow & { rank: number })[]> {
     if (terms.length === 0) return [];
-    // FTS5's bm25() over the same statistics, so the order follows the same
-    // rules (rare terms weigh more, term frequency saturates, long documents
-    // weigh less): idf = ln((N - n + 0.5) / (n + 0.5)), floored at 1e-6, and
-    // k1 = 1.2, b = 0.75, with the average document length of the whole index.
-    // N and each n count every indexed memory, as FTS5 counts every index row.
-    // One approximation: a multi-word term's frequency is the least frequency
-    // of its words. rank is minus the score, so ascending is best first, as
-    // bm25(); the id breaks rank ties.
-    //
-    // Cost: the GIN index finds the matching documents, and one setweight and
-    // ts_filter per document keeps only the query's lexemes, so the per-row
-    // work does not grow with the document. Set operations do the rest.
-    const termRows = terms.map((term, i) => sql`(${i}, ${ftsTermText(term)})`);
-    const conditions = this.searchConditions([sql`f.doc @@ q.query`], filter, "m");
-    const float = (value: SqlQuery) => sql`CAST(${value} AS double precision)`;
-    return this.via(reader).query<AgentMemoryRow & { rank: number }>(sql`
-      WITH parsed AS (
-        SELECT v.i, phraseto_tsquery('memory_english'::regconfig, v.text) AS query,
-               tsvector_to_array(to_tsvector('memory_english'::regconfig, v.text)) AS lexemes
-          FROM (VALUES ${sqlJoin(termRows, sql`, `)}) AS v(i, text)
-      ),
-      term AS MATERIALIZED (
-        SELECT i, lexemes, numnode(query) > 1 AS phrase,
-               CASE WHEN numnode(query) > 1 THEN ${fieldPhrase(sql`query`)} ELSE query END AS query
-          FROM parsed
-         WHERE numnode(query) > 0
-      ),
-      df AS MATERIALIZED (
-        SELECT t.i, ${float(sql`(SELECT COUNT(*) FROM memory_fts a WHERE a.doc @@ t.query)`)} AS n
-          FROM term t
-      ),
-      stats AS MATERIALIZED (
-        SELECT ${float(sql`COUNT(*)`)} AS total, ${float(sql`AVG(doc_len)`)} AS avglen FROM memory_fts
-      ),
-      q AS MATERIALIZED (
-        SELECT (SELECT array_agg(DISTINCT l.lexeme) FROM term, unnest(term.lexemes) AS l(lexeme)) AS lexemes,
-               (SELECT string_agg('(' || CAST(query AS text) || ')', ' | ')::tsquery FROM term) AS query
-      ),
-      hit AS MATERIALIZED (
-        SELECT f.memory_id, f.doc_len,
-               ts_filter(setweight(f.doc, 'A', q.lexemes), '{a}') AS lexemes
-          FROM q CROSS JOIN memory_fts f JOIN agent_memory m ON m.id = f.memory_id
-         WHERE ${sqlJoin(conditions, sql` AND `)}
-      ),
-      occurrence AS (
-        SELECT h.memory_id, h.doc_len, u.lexeme, COALESCE(array_length(u.positions, 1), 1) AS f
-          FROM hit h CROSS JOIN LATERAL unnest(h.lexemes) u
-      ),
-      phrase_hit AS (
-        SELECT o.memory_id, o.doc_len, t.i, MIN(o.f) AS f, COUNT(*) AS words
-          FROM occurrence o JOIN term t ON t.phrase AND o.lexeme = ANY (t.lexemes)
-         GROUP BY o.memory_id, o.doc_len, t.i
-      ),
-      tf AS (
-        SELECT o.memory_id, o.doc_len, t.i, o.f
-          FROM occurrence o JOIN term t ON NOT t.phrase AND o.lexeme = t.lexemes[1]
-        UNION ALL
-        SELECT p.memory_id, p.doc_len, p.i, p.f
-          FROM phrase_hit p
-          JOIN term t ON t.i = p.i AND p.words = cardinality(t.lexemes)
-          JOIN memory_fts f ON f.memory_id = p.memory_id AND f.doc @@ t.query
-      ),
-      score AS (
-        SELECT tf.memory_id, SUM(
-                 GREATEST(ln((s.total - df.n + 0.5) / (df.n + 0.5)), 1e-6)
-                 * ${float(sql`tf.f`)} * 2.2
-                 / (${float(sql`tf.f`)} + 1.2 * (0.25 + 0.75 * ${float(sql`tf.doc_len`)} / s.avglen))) AS score
-          FROM tf JOIN df ON df.i = tf.i CROSS JOIN stats s
-         GROUP BY tf.memory_id
-      ),
-      top AS (
-        SELECT memory_id, score FROM score ORDER BY score DESC, memory_id LIMIT ${limit}
-      )
-      SELECT m.*, -top.score AS rank
-        FROM top JOIN agent_memory m ON m.id = top.memory_id
-       ORDER BY rank, m.id`);
+    // FTS5's bm25() rules, scored natively with pg_stats-backed IDF tiers:
+    // rare terms weigh more (idf = ln((N - n + 0.5) / (n + 0.5)), floored at
+    // 1e-6), term frequency saturates and long documents weigh less (ts_rank,
+    // normalization 1). Name and content weigh the same. rank is minus the
+    // score, so ascending is best first; the id breaks rank ties.
+    const parsed = await this.parseFtsTerms(terms, reader);
+    if (parsed.length === 0) return [];
+    const weighted = await this.weightFtsTerms(parsed, reader);
+    const tsquery = (text: string) => sql`CAST(${text} AS tsquery)`;
+    const run = (matchTerms: WeightedFtsTerm[], scoreTerms: WeightedFtsTerm[]) => {
+      const any = tsquery(matchTerms.map((p) => `(${p.query})`).join(" | "));
+      const score = this.buildFtsScore(scoreTerms);
+      const conditions = this.searchConditions([sql`f.doc @@ ${any}`], filter, "m");
+      return this.via(reader).query<AgentMemoryRow & { rank: number }>(sql`
+        SELECT m.*, -top.score AS rank
+          FROM (SELECT f.memory_id, ${score} AS score
+                  FROM memory_fts f JOIN agent_memory m ON m.id = f.memory_id
+                 WHERE ${sqlJoin(conditions, sql` AND `)}
+                 ORDER BY score DESC, f.memory_id
+                 LIMIT ${limit}) top
+          JOIN agent_memory m ON m.id = top.memory_id
+         ORDER BY rank, m.id`);
+    };
+
+    // Stop words and >50%-DF terms sit at the 1e-6 IDF floor. Skip them in the
+    // WHERE filter on the first pass so Postgres does not scan every row in
+    // memory_fts, while still scoring candidates with every term so fast and
+    // fallback paths agree on ranking across limits. Fall back to the full OR
+    // query if fewer than `limit` rows match or a floor-only row could beat the
+    // lowest returned score.
+    const nonFloor = weighted.filter((t) => t.idf > FTS_IDF_FLOOR * 10);
+    if (nonFloor.length > 0 && nonFloor.length < weighted.length) {
+      const fast = await run(nonFloor, weighted);
+      const floorTerms = weighted.filter((t) => t.idf <= FTS_IDF_FLOOR * 10);
+      const floorSingles = floorTerms.filter((t) => !t.isPhrase);
+      const floorPhrases = floorTerms.filter((t) => t.isPhrase);
+      // ts_rank('{1,1,1,1}', doc, q, 1) < 1.0, so a floor-only row can score at
+      // most the floor single-tier avgIdf plus the sum of any floor phrase IDFs.
+      const maxFloorScore =
+        (floorSingles.length > 0
+          ? floorSingles.reduce((sum, t) => sum + t.idf, 0) / floorSingles.length
+          : 0) + floorPhrases.reduce((sum, p) => sum + p.idf, 0);
+      const last = fast[fast.length - 1];
+      if (fast.length >= limit && (last === undefined || -last.rank > maxFloorScore)) {
+        return fast;
+      }
+    }
+    return run(weighted, weighted);
   }
 
-  searchVecRows(
+  async searchVecRows(
     embedding: Uint8Array,
     filter: MemorySearchFilter,
-    knn: number,
+    _knn: number,
     limit: number,
     reader?: MemoryReadExecutor,
   ): Promise<(AgentMemoryRow & { distance: number })[]> {
-    // sqlite-vec takes the k nearest memory_vec rows first, then the join and
-    // the filter drop rows: same here, exact (no ANN index).
-    const conditions = this.searchConditions([], filter, "m");
-    return this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
-      SELECT m.*, v.distance
-        FROM (SELECT memory_id, embedding <=> ${vectorValue(embedding)} AS distance
-                FROM memory_vec
-               ORDER BY distance, memory_id
-               LIMIT ${knn}) v
-        JOIN agent_memory m ON m.id = v.memory_id
-       ${conditions.length > 0 ? sql`WHERE ${sqlJoin(conditions, sql` AND `)}` : sql``}
-       ORDER BY v.distance, m.id
-       LIMIT ${limit}`);
+    // The filter runs inside the nearest-neighbour scan, so k is no ceiling:
+    // sqlite-vec takes the k nearest rows first and filters after. The first
+    // statement's distance expression is the one of the HNSW index
+    // PostgresMemoryIndexes builds for the configured dimension (iterative
+    // scan, see client.ts), so it is approximate there and exact for any other
+    // dimension. The second is always exact.
+    const dims = raw(String(float32s(embedding).length));
+    const query = vectorValue(embedding);
+    const conditions = this.searchConditions(
+      [sql`vector_dims(v.embedding) = ${dims}`],
+      filter,
+      "m",
+    );
+    // Equal distances at the cutoff keep the lowest ids. The candidates are cut
+    // on the distance alone: an index ordered by an operator gives no prefix
+    // for an Incremental Sort before PostgreSQL 17, so `ORDER BY distance, id`
+    // turns the HNSW scan into a sequential scan there. WITH TIES keeps every
+    // row tied with the last one instead, and the outer sort breaks the ties
+    // by id. The relaxed iterative scan returns rows only roughly by distance:
+    // MATERIALIZED and `distance + 0` force a real sort after it (pgvector's
+    // documented pattern for relaxed_order). The exact scan has no index to
+    // keep: it orders by id too, so its sort stays a bounded top-N.
+    const search = (distance: SqlQuery, cut: SqlQuery) =>
+      this.via(reader).query<AgentMemoryRow & { distance: number }>(sql`
+        WITH n AS MATERIALIZED (
+          SELECT v.memory_id, ${distance} AS distance
+            FROM memory_vec v JOIN agent_memory m ON m.id = v.memory_id
+           WHERE ${sqlJoin(conditions, sql` AND `)}
+           ${cut})
+        SELECT m.*, n.distance
+          FROM n JOIN agent_memory m ON m.id = n.memory_id
+         ORDER BY n.distance + 0, m.id
+         LIMIT ${limit}`);
+    const approximate = await search(
+      sql`CAST(v.embedding AS vector(${dims})) <=> ${query}`,
+      sql`ORDER BY distance FETCH FIRST ${limit} ROWS WITH TIES`,
+    );
+    if (approximate.length >= limit) return approximate;
+    // Short: a selective filter can leave the HNSW scan's candidate lists with
+    // fewer eligible rows than the limit, though more exist. The uncast
+    // expression matches no index, so this one ranks every eligible row.
+    return search(
+      sql`v.embedding <=> ${query}`,
+      sql`ORDER BY distance, v.memory_id LIMIT ${limit}`,
+    );
   }
 
   async scoreCappedRows(

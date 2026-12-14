@@ -86,7 +86,7 @@ import {
   snapshotApp,
 } from "../apps/version";
 import {
-  getAgentById,
+  getAgentHeader,
   getAppVersion,
   getAppVersions,
   getTaskById,
@@ -887,7 +887,7 @@ async function authorizeAppCaller(
   let caller: AppActionCaller;
   if (principal.kind === "operator") {
     // Page sessions never act as an agent, even if a header names one.
-    const agent = myAgentId && !auth?.page ? await getAgentById(myAgentId) : null;
+    const agent = myAgentId && !auth?.page ? await getAgentHeader(myAgentId) : null;
     actor = agent ? `agent:${agent.id}` : "operator";
     caller = agent
       ? { kind: "agent", id: agent.id, name: agent.name }
@@ -899,7 +899,7 @@ async function authorizeAppCaller(
     actor = "guest";
     caller = { kind: "guest", id: null };
   } else {
-    const agent = myAgentId ? await getAgentById(myAgentId) : null;
+    const agent = myAgentId ? await getAgentHeader(myAgentId) : null;
     actor = myAgentId ? `agent:${myAgentId}` : "agent";
     caller = { kind: "agent", id: myAgentId ?? null, name: agent?.name };
   }

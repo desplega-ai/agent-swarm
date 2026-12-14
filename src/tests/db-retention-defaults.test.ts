@@ -20,6 +20,7 @@ const DEFAULTS: Record<string, string> = {
   CONTEXT_VERSIONS_KEEP_LATEST: "100",
   SCRIPT_RUNS_RETENTION_DAYS: "30",
   WORKFLOW_RUNS_RETENTION_DAYS: "30",
+  SESSION_TOKENS_RETENTION_DAYS: "7",
   WORKTREE_REAPER_MODE: "on",
 };
 const ALL_UNSET = Object.fromEntries(KEYS.map((key) => [key, undefined]));
@@ -65,6 +66,7 @@ describe("seedDbRetentionDefaults", () => {
       CONTEXT_VERSIONS_KEEP_LATEST: "100",
       SCRIPT_RUNS_RETENTION_DAYS: "365",
       WORKFLOW_RUNS_RETENTION_DAYS: "7",
+      SESSION_TOKENS_RETENTION_DAYS: "7",
     });
   });
 
@@ -80,6 +82,7 @@ describe("seedDbRetentionDefaults", () => {
       CONTEXT_VERSIONS_KEEP_LATEST: "100",
       SCRIPT_RUNS_RETENTION_DAYS: "30",
       WORKFLOW_RUNS_RETENTION_DAYS: "30",
+      SESSION_TOKENS_RETENTION_DAYS: "7",
     });
   });
 });
