@@ -45262,6 +45262,16 @@
               }
             }
           },
+          "409": {
+            "description": "Paused native task still has active session ownership",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Requested mode unsupported by the target harness and onUnsupported=fail",
             "content": {

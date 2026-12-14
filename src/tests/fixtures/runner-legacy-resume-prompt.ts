@@ -2,7 +2,7 @@
  * Runs the real runner through boot or queued dispatch, and records the
  * prompts the provider receives for the paused-task resume (or fresh control).
  */
-import { mock } from "bun:test";
+import { mock, spyOn } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProviderSessionConfig } from "../../providers/types";
@@ -15,6 +15,7 @@ const provider = process.env.HARNESS_PROVIDER === "opencode" ? "opencode" : "pi"
 const repoFailure = process.argv[3] === "missing-repo";
 const lateSession = process.argv[3] === "late-session";
 const unconfirmed = process.argv[3] === "unconfirmed-session";
+const prepFailure = process.argv[3] === "prep-failure";
 let registeredRunner: string | undefined;
 let polling = false;
 let cleanupDeleted = false;
@@ -28,6 +29,7 @@ const wasPaused = process.argv[3] !== "fresh";
 const requestHeaders: Record<string, string | null> = {};
 const lifecycle: string[] = [];
 let failure: Record<string, unknown> | undefined;
+let cleanupRunner: string | null = null;
 const task = {
   id: pausedTaskId,
   task: "Resume the paused fixture task",
@@ -112,6 +114,16 @@ mock.module("../../providers/index", () => ({
   },
 }));
 
+if (prepFailure) {
+  const write = Bun.write.bind(Bun);
+  spyOn(Bun, "write").mockImplementation(((path, ...args) => {
+    if (typeof path === "string" && path.includes("-resume-")) {
+      throw new Error("SYNTHETIC_RESUME_PREP_WRITE_FAILURE");
+    }
+    return write(path, ...args);
+  }) as typeof Bun.write);
+}
+
 // All requests terminate here. The paused-tasks endpoint carries the
 // requester projection the API attaches, as on a task_assigned trigger.
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -157,8 +169,11 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       // The next loop's ping clears draining before ownership cleanup retries.
       return Response.json({ trigger: null }, { headers: { "X-Swarm-Draining": "1" } });
     }
-    if (lateSession) {
-      writeFileSync(join(directory, "result.json"), JSON.stringify({ sessionsCreated: 0 }));
+    if (lateSession || prepFailure) {
+      writeFileSync(
+        join(directory, "result.json"),
+        JSON.stringify({ sessionsCreated: 0, lifecycle, failure, cleanupRunner }),
+      );
       process.exit(0);
     }
     return new Promise(() => {});
@@ -197,6 +212,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (url.pathname === "/cancelled-tasks") return Response.json({ cancelled: [] });
   if (url.pathname === "/api/active-sessions" && init?.method === "POST") {
+    registeredRunner = JSON.parse(String(init.body)).runnerSessionId;
     lifecycle.push("registered");
   }
   if (url.pathname === `/api/tasks/${task.id}/finish`) {
@@ -205,10 +221,11 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return Response.json({ task: { status: "failed" } });
   }
   if (url.pathname === `/api/active-sessions/by-task/${task.id}` && init?.method === "DELETE") {
+    cleanupRunner = url.searchParams.get("runnerSessionId");
     lifecycle.push("removed");
     writeFileSync(
       join(directory, "result.json"),
-      JSON.stringify({ sessionsCreated: 0, lifecycle, failure }),
+      JSON.stringify({ sessionsCreated: 0, lifecycle, failure, cleanupRunner, registeredRunner }),
     );
     process.exit(0);
   }

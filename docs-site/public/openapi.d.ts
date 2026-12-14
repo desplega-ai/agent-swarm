@@ -18390,6 +18390,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Paused native task still has active session ownership */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Requested mode unsupported by the target harness and onUnsupported=fail */
                 422: {
                     headers: {

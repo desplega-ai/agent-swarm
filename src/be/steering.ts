@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { TaskSteerEvent } from "../extensions/contract";
-import { NativeOpencodePolicyError } from "../tasks/errors";
+import { NativeOpencodePolicyError, NativeOpencodeSessionActiveError } from "../tasks/errors";
 import {
   type Agent,
   type AgentTask,
@@ -433,7 +433,18 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
     );
   }
 
-  const activeTask = currentTask.status === "paused" ? await resumeTask(task.id) : currentTask;
+  let activeTask: AgentTask | null;
+  try {
+    activeTask =
+      currentTask.status === "paused"
+        ? await resumeTask(task.id, { queueForDispatch: Boolean(currentTask.opencodeAgent) })
+        : currentTask;
+  } catch (error) {
+    if (error instanceof NativeOpencodeSessionActiveError) {
+      throw new SteeringRequestError(error.message, 409);
+    }
+    throw error;
+  }
   if (!activeTask) {
     throw new SteeringRequestError("Failed to resume paused task", 500);
   }

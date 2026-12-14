@@ -62,6 +62,7 @@ export const coreOpencodeNativeAgent: Scenario = {
         agentId: worker,
         routingReason: "human_pinned",
         opencodeAgent: "project-reviewer",
+        requestedByUserId: userId,
       };
       await expectToolError(
         connection,
@@ -316,6 +317,47 @@ export const coreOpencodeNativeAgent: Scenario = {
         [200],
         "supporting runtime resumes native task",
       );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/pause`, { agentId: worker }),
+        [200],
+        "pause stopped native task before user steering",
+      );
+      const steer = await ctx.api("POST", `/api/tasks/${id}/steer`, {
+        apiKey,
+        body: { message: "Continue with this accepted native steering instruction", mode: "queue" },
+      });
+      expectStatus(steer, [200], "human steering queues a stopped native task");
+      expect(
+        asRecord(steer.json).outcome === "queued",
+        "native steering stays queued for dispatch",
+      );
+      expect(
+        asRecord((await ctx.api("GET", `/api/tasks/${id}`)).json).status === "pending",
+        "steering must not create phantom execution",
+      );
+      expect(
+        asRecord((await ctx.api("GET", "/api/poll", { agentId: worker })).json).trigger === null,
+        "steering must not authorize legacy runtime",
+      );
+      const steeringClaim = await ctx.api("GET", "/api/poll", {
+        agentId: worker,
+        headers: nativeHeaders,
+      });
+      expect(
+        asRecord(asRecord(steeringClaim.json).trigger).taskId === id,
+        "supporting runtime claims steered native task",
+      );
+      const steeringMessages = await ctx.api("GET", `/api/tasks/${id}/steering-messages`, {
+        agentId: worker,
+      });
+      expect(
+        (asRecord(steeringMessages.json).messages as unknown[]).some(
+          (message) =>
+            asRecord(message).id === asRecord(steer.json).steeringMessageId &&
+            asRecord(message).status === "pending",
+        ),
+        "accepted instruction is retained for the new host",
+      );
       // The same endpoints stay compatible with ordinary pre-upgrade tasks.
       expectStatus(
         await ctx.api("POST", `/api/tasks/${ordinaryId}/pause`, { agentId: worker }),
@@ -340,7 +382,7 @@ export const coreOpencodeNativeAgent: Scenario = {
           body: {
             status: "failed",
             failureReason: "synthetic retry",
-            claimEpoch: asRecord(asRecord(asRecord(operatorClaim.json).trigger).task).claimEpoch,
+            claimEpoch: asRecord(asRecord(asRecord(steeringClaim.json).trigger).task).claimEpoch,
           },
         }),
         [200],

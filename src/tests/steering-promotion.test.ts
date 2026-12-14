@@ -8,12 +8,16 @@ import {
   createAgent,
   createSteeringMessage,
   createTaskExtended,
+  deleteActiveSession,
   failTask,
   getChildTasks,
   getDbClient,
+  getPendingTaskForAgent,
   getSteeringMessagesForTask,
   getTaskById,
   initDb,
+  insertActiveSession,
+  pauseTask,
   startTask,
   upsertSwarmConfig,
 } from "../be/db";
@@ -137,6 +141,59 @@ describe("steering promotion on terminal tasks", () => {
       agentId: worker.id,
       opencodeAgent: "team/reviewer",
     });
+  });
+
+  test("steering a stopped paused native task queues same-worker dispatch, not phantom execution", async () => {
+    const worker = await createAgent({
+      name: "native paused steering",
+      isLead: false,
+      status: "idle",
+      provider: "opencode",
+    });
+    await upsertSwarmConfig({
+      scope: "agent",
+      scopeId: worker.id,
+      key: "OPENCODE_ALLOWED_AGENTS",
+      value: JSON.stringify([{ id: "team/reviewer", fingerprint: `sha256:${"a".repeat(64)}` }]),
+    });
+    const task = await createTaskExtended("paused native task", {
+      agentId: worker.id,
+      opencodeAgent: "team/reviewer",
+    });
+    await startTask(task.id);
+    await insertActiveSession({
+      agentId: worker.id,
+      taskId: task.id,
+      triggerType: "task_assigned",
+      runnerSessionId: "old-attempt",
+    });
+    await pauseTask(task.id);
+    await expect(
+      requestSteering({ taskId: task.id, message: "do not steal live ownership" }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(await getSteeringMessagesForTask(task.id)).toEqual([]);
+    await deleteActiveSession(task.id, worker.id, "old-attempt");
+    const result = await requestSteering({
+      taskId: task.id,
+      message: "continue with this instruction",
+    });
+    expect(result.outcome).toBe("queued");
+    expect(await getTaskById(task.id)).toMatchObject({
+      status: "pending",
+      agentId: worker.id,
+      opencodeAgent: "team/reviewer",
+    });
+    expect(await getPendingTaskForAgent(worker.id)).toBeNull();
+    expect(
+      await getPendingTaskForAgent(worker.id, undefined, { nativeOpencodeAgent: true }),
+    ).toMatchObject({ id: task.id });
+    expect(await getSteeringMessagesForTask(task.id)).toEqual([
+      expect.objectContaining({
+        id: result.steeringMessageId,
+        status: "pending",
+        body: "continue with this instruction",
+      }),
+    ]);
   });
 
   test("a promoted steer on a Codex agent carries no model or tier, so the claim records none and the adapter default applies", async () => {

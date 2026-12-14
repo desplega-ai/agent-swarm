@@ -8506,177 +8506,178 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
           }
         }
 
-        // Build prompt with resume context + memory injection
-        let resumeMemoryChars = 0;
-        let resumePrompt = await buildResumePrompt(task, adapter.formatCommand.bind(adapter), {
-          hasMcp: adapter.traits.hasMcp,
-        });
-
-        // Inject relevant memories for resumed tasks
-        const resumeMemoryContext = await fetchRelevantMemories(
-          apiUrl,
-          apiKey,
-          agentId,
-          task.task,
-          task.id,
-          (task as { contextKey?: string }).contextKey,
-        );
-        if (resumeMemoryContext) {
-          resumePrompt += resumeMemoryContext;
-          resumeMemoryChars = resumeMemoryContext.length;
-          console.log(`[${role}] Injected relevant memories into resumed task prompt`);
-        }
-
-        // Universal context preamble: inject for all providers when task is a follow-up.
-        // Gives non-resumable providers (opencode/pi/devin) prior-task context; also
-        // acts as a bounded safety net for resumable ones (claude/codex).
-        if (task.parentTaskId && apiUrl) {
-          const contextPreamble = await buildContextPreamble(apiUrl, apiKey, task.parentTaskId);
-          if (contextPreamble) {
-            resumePrompt = prependContextPreamble(resumePrompt, contextPreamble);
-            console.log(
-              `[${role}] Injected context preamble into resumed follow-up task prompt (parent: ${task.parentTaskId.slice(0, 8)})`,
-            );
-          }
-        }
-
-        const resumeWithSyncWarning = await prependProfileSyncRejectionBanner(resumePrompt, {
-          ...apiConfig,
-          claudeMdPath: resolveClaudeMdPath([state.harnessProvider]),
-        });
-        resumePrompt = resumeWithSyncWarning.prompt;
-        if (resumeWithSyncWarning.injected) {
-          console.warn(`[${role}] Injected persisted profile sync rejection warning`);
-        }
-
-        // Resolve provider-aware resume: prefer own session, then parent.
-        const resumeCandidates: ResumeSessionCandidate[] = [
-          {
-            source: "task",
-            taskId: task.id,
-            sessionId: task.claudeSessionId,
-            provider: task.provider,
-            providerMeta: task.providerMeta,
-          },
-        ];
-        if (task.parentTaskId) {
-          const parentSession = await fetchProviderSessionInfo(apiUrl, apiKey, task.parentTaskId);
-          if (parentSession?.sessionId) {
-            resumeCandidates.push({
-              source: "parent",
-              taskId: task.parentTaskId,
-              sessionId: parentSession.sessionId,
-              provider: parentSession.provider,
-              providerMeta: parentSession.providerMeta,
-            });
-          }
-        }
-        const resumeResolution = resolveResumeSession(state.harnessProvider, resumeCandidates);
-        logResumeResolution(role, resumeResolution);
-
-        // Spawn Claude process for resumed task
-        iteration++;
-        const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-        const logFile = `${logDir}/${timestamp}-resume-${task.id.slice(0, 8)}.jsonl`;
-
-        console.log(`\n[${role}] === Resuming paused task (iteration ${iteration}) ===`);
-        console.log(`[${role}] Logging to: ${logFile}`);
-        console.log(`[${role}] Prompt: ${scrubSecrets(resumePrompt).slice(0, 100)}...`);
-
-        const metadata = {
-          type: metadataType,
-          sessionId,
-          iteration,
-          timestamp: new Date().toISOString(),
-          prompt: scrubSecrets(resumePrompt),
-          trigger: "task_resumed",
-          resumedTaskId: task.id,
-        };
-        await Bun.write(logFile, `${JSON.stringify(metadata)}\n`);
-
-        // Resolve cwd for resumed task (mirrors normal task path: task.dir > vcsRepo clonePath)
-        let resumeCwd: string | undefined;
-        if (task.dir) {
-          try {
-            if (existsSync(task.dir) && statSync(task.dir).isDirectory()) {
-              resumeCwd = task.dir;
-            } else {
-              console.warn(
-                `[${role}] Resume task dir "${task.dir}" does not exist or is not a directory, falling back to default cwd`,
-              );
-            }
-          } catch {
-            console.warn(
-              `[${role}] Failed to check resume task dir "${task.dir}", falling back to default cwd`,
-            );
-          }
-        }
-
-        let resumeRepoContext: RepoContext | undefined;
-        let resumeRepoId: string | undefined;
-        if (task.vcsRepo && apiUrl) {
-          const repoConfig = await fetchRepoConfig(apiUrl, apiKey, task.vcsRepo);
-          resumeRepoId = repoConfig?.id;
-          const effectiveConfig = repoConfig ?? {
-            url: task.vcsRepo,
-            name: task.vcsRepo.split("/").pop() || task.vcsRepo,
-            clonePath: `/workspace/personal/repos/${task.vcsRepo.split("/").pop() || task.vcsRepo}`,
-            defaultBranch: "main",
-          };
-          // This is the paused-task-resume-after-restart path — never a first
-          // kickoff, so never force-reset the base branch here.
-          const repoContext = await ensureRepoForTask(effectiveConfig, role, false);
-          resumeRepoContext = { ...repoContext, guidelines: repoConfig?.guidelines ?? null };
-          if (!resumeCwd && repoContext?.clonePath) {
-            resumeCwd = repoContext.clonePath;
-          }
-        }
-
-        // Same split as the main task path: stable system prompt, per-task
-        // context (repository, scripts-only Slack note, requester profile,
-        // cwd warning) in the task prompt.
-        const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
-        const resumeSession = await buildTaskSessionPrompts({
-          basePromptArgs: {
-            ...basePromptArgs(),
-            agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, resumeRepoId),
-          },
-          additionalSystemPrompt,
-          taskPrompt: resumePrompt,
-          memoryChars: resumeMemoryChars,
-          context: {
-            repoContext: resumeRepoContext,
-            slackContext: resumeSlackChannelId
-              ? {
-                  channelId: resumeSlackChannelId,
-                  threadTs: (task as { slackThreadTs?: string }).slackThreadTs,
-                }
-              : undefined,
-            requestedBy: task.requestedBy,
-            taskKey: task.key,
-            taskType: (task as { taskType?: string }).taskType,
-            threadParticipants: task.threadParticipants,
-            cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
-          },
-        });
-        resumePrompt = resumeSession.prompt;
-
-        // Per-task runner session ID so session logs are scoped to this task
-
-        // Register the active session BEFORE the provider spawn so the API's
-        // sweeps never see this in_progress task without a session row (see
-        // the main task path for the full rationale).
-        if (!task.opencodeAgent)
-          await registerActiveSession(apiConfig, {
-            taskId: task.id,
-            triggerType: "task_resumed",
-            taskDescription: task.task?.slice(0, 200),
-            runnerSessionId: resumeRunnerSessionId,
+        // Every preparation operation after native ownership reservation must
+        // use the same per-attempt failure/cleanup path as provider startup.
+        try {
+          // Build prompt with resume context + memory injection
+          let resumeMemoryChars = 0;
+          let resumePrompt = await buildResumePrompt(task, adapter.formatCommand.bind(adapter), {
+            hasMcp: adapter.traits.hasMcp,
           });
 
-        let runningTask: RunningTask;
-        try {
-          runningTask = await spawnProviderProcess(
+          // Inject relevant memories for resumed tasks
+          const resumeMemoryContext = await fetchRelevantMemories(
+            apiUrl,
+            apiKey,
+            agentId,
+            task.task,
+            task.id,
+            (task as { contextKey?: string }).contextKey,
+          );
+          if (resumeMemoryContext) {
+            resumePrompt += resumeMemoryContext;
+            resumeMemoryChars = resumeMemoryContext.length;
+            console.log(`[${role}] Injected relevant memories into resumed task prompt`);
+          }
+
+          // Universal context preamble: inject for all providers when task is a follow-up.
+          // Gives non-resumable providers (opencode/pi/devin) prior-task context; also
+          // acts as a bounded safety net for resumable ones (claude/codex).
+          if (task.parentTaskId && apiUrl) {
+            const contextPreamble = await buildContextPreamble(apiUrl, apiKey, task.parentTaskId);
+            if (contextPreamble) {
+              resumePrompt = prependContextPreamble(resumePrompt, contextPreamble);
+              console.log(
+                `[${role}] Injected context preamble into resumed follow-up task prompt (parent: ${task.parentTaskId.slice(0, 8)})`,
+              );
+            }
+          }
+
+          const resumeWithSyncWarning = await prependProfileSyncRejectionBanner(resumePrompt, {
+            ...apiConfig,
+            claudeMdPath: resolveClaudeMdPath([state.harnessProvider]),
+          });
+          resumePrompt = resumeWithSyncWarning.prompt;
+          if (resumeWithSyncWarning.injected) {
+            console.warn(`[${role}] Injected persisted profile sync rejection warning`);
+          }
+
+          // Resolve provider-aware resume: prefer own session, then parent.
+          const resumeCandidates: ResumeSessionCandidate[] = [
+            {
+              source: "task",
+              taskId: task.id,
+              sessionId: task.claudeSessionId,
+              provider: task.provider,
+              providerMeta: task.providerMeta,
+            },
+          ];
+          if (task.parentTaskId) {
+            const parentSession = await fetchProviderSessionInfo(apiUrl, apiKey, task.parentTaskId);
+            if (parentSession?.sessionId) {
+              resumeCandidates.push({
+                source: "parent",
+                taskId: task.parentTaskId,
+                sessionId: parentSession.sessionId,
+                provider: parentSession.provider,
+                providerMeta: parentSession.providerMeta,
+              });
+            }
+          }
+          const resumeResolution = resolveResumeSession(state.harnessProvider, resumeCandidates);
+          logResumeResolution(role, resumeResolution);
+
+          // Spawn Claude process for resumed task
+          iteration++;
+          const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+          const logFile = `${logDir}/${timestamp}-resume-${task.id.slice(0, 8)}.jsonl`;
+
+          console.log(`\n[${role}] === Resuming paused task (iteration ${iteration}) ===`);
+          console.log(`[${role}] Logging to: ${logFile}`);
+          console.log(`[${role}] Prompt: ${scrubSecrets(resumePrompt).slice(0, 100)}...`);
+
+          const metadata = {
+            type: metadataType,
+            sessionId,
+            iteration,
+            timestamp: new Date().toISOString(),
+            prompt: scrubSecrets(resumePrompt),
+            trigger: "task_resumed",
+            resumedTaskId: task.id,
+          };
+          await Bun.write(logFile, `${JSON.stringify(metadata)}\n`);
+
+          // Resolve cwd for resumed task (mirrors normal task path: task.dir > vcsRepo clonePath)
+          let resumeCwd: string | undefined;
+          if (task.dir) {
+            try {
+              if (existsSync(task.dir) && statSync(task.dir).isDirectory()) {
+                resumeCwd = task.dir;
+              } else {
+                console.warn(
+                  `[${role}] Resume task dir "${task.dir}" does not exist or is not a directory, falling back to default cwd`,
+                );
+              }
+            } catch {
+              console.warn(
+                `[${role}] Failed to check resume task dir "${task.dir}", falling back to default cwd`,
+              );
+            }
+          }
+
+          let resumeRepoContext: RepoContext | undefined;
+          let resumeRepoId: string | undefined;
+          if (task.vcsRepo && apiUrl) {
+            const repoConfig = await fetchRepoConfig(apiUrl, apiKey, task.vcsRepo);
+            resumeRepoId = repoConfig?.id;
+            const effectiveConfig = repoConfig ?? {
+              url: task.vcsRepo,
+              name: task.vcsRepo.split("/").pop() || task.vcsRepo,
+              clonePath: `/workspace/personal/repos/${task.vcsRepo.split("/").pop() || task.vcsRepo}`,
+              defaultBranch: "main",
+            };
+            // This is the paused-task-resume-after-restart path — never a first
+            // kickoff, so never force-reset the base branch here.
+            const repoContext = await ensureRepoForTask(effectiveConfig, role, false);
+            resumeRepoContext = { ...repoContext, guidelines: repoConfig?.guidelines ?? null };
+            if (!resumeCwd && repoContext?.clonePath) {
+              resumeCwd = repoContext.clonePath;
+            }
+          }
+
+          // Same split as the main task path: stable system prompt, per-task
+          // context (repository, scripts-only Slack note, requester profile,
+          // cwd warning) in the task prompt.
+          const resumeSlackChannelId = (task as { slackChannelId?: string }).slackChannelId;
+          const resumeSession = await buildTaskSessionPrompts({
+            basePromptArgs: {
+              ...basePromptArgs(),
+              agentFsDrive: await fetchAgentFsDrive(apiUrl, apiKey, agentId, resumeRepoId),
+            },
+            additionalSystemPrompt,
+            taskPrompt: resumePrompt,
+            memoryChars: resumeMemoryChars,
+            context: {
+              repoContext: resumeRepoContext,
+              slackContext: resumeSlackChannelId
+                ? {
+                    channelId: resumeSlackChannelId,
+                    threadTs: (task as { slackThreadTs?: string }).slackThreadTs,
+                  }
+                : undefined,
+              requestedBy: task.requestedBy,
+              taskKey: task.key,
+              taskType: (task as { taskType?: string }).taskType,
+              threadParticipants: task.threadParticipants,
+              cwdWarning: missingTaskDirWarning(task.dir, resumeCwd),
+            },
+          });
+          resumePrompt = resumeSession.prompt;
+
+          // Per-task runner session ID so session logs are scoped to this task
+
+          // Register the active session BEFORE the provider spawn so the API's
+          // sweeps never see this in_progress task without a session row (see
+          // the main task path for the full rationale).
+          if (!task.opencodeAgent)
+            await registerActiveSession(apiConfig, {
+              taskId: task.id,
+              triggerType: "task_resumed",
+              taskDescription: task.task?.slice(0, 200),
+              runnerSessionId: resumeRunnerSessionId,
+            });
+
+          const runningTask = await spawnProviderProcess(
             adapter,
             {
               prompt: resumePrompt,
@@ -8716,6 +8717,12 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             },
             logDir,
           );
+          runningTask.workingDir = resumeCwd;
+          registerActiveTask(state, runningTask, role);
+          state.worktreeReaper?.observe(activeTaskRefs(state)).catch(reaperFailed);
+          console.log(
+            `[${role}] Resumed task ${task.id.slice(0, 8)} (${state.activeTasks.size}/${state.maxConcurrent} active)`,
+          );
         } catch (spawnErr) {
           const errMsg = spawnErr instanceof Error ? spawnErr.message : String(spawnErr);
           console.error(
@@ -8735,15 +8742,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
             task.claimEpoch,
           );
           await removeActiveSession(apiConfig, task.id, resumeRunnerSessionId);
-          continue;
         }
-
-        runningTask.workingDir = resumeCwd;
-        registerActiveTask(state, runningTask, role);
-        state.worktreeReaper?.observe(activeTaskRefs(state)).catch(reaperFailed);
-        console.log(
-          `[${role}] Resumed task ${task.id.slice(0, 8)} (${state.activeTasks.size}/${state.maxConcurrent} active)`,
-        );
       }
 
       console.log(`[${role}] All paused tasks resumed. Entering normal polling...`);

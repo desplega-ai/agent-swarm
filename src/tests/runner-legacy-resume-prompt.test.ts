@@ -73,7 +73,7 @@ describe("runner legacy paused-task resume prompt", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test.each(["late-session", "unconfirmed-session"])(
+  test.each(["late-session", "unconfirmed-session", "prep-failure"])(
     "native paused restart refuses unknown ownership and retains cleanup retries (%s)",
     async (scenario) => {
       const directory = mkdtempSync(join(tmpdir(), "native-resume-late-session-"));
@@ -104,10 +104,18 @@ describe("runner legacy paused-task resume prompt", () => {
           },
         );
         // Both refused and unconfirmed ownership reach polling without spawning.
-        expect(result.stdout).toContain("active session was not confirmed");
+        if (scenario !== "prep-failure")
+          expect(result.stdout).toContain("active session was not confirmed");
         expectChildOk(result, "paused restart ownership fixture");
         const ownership = JSON.parse(readFileSync(join(directory, "result.json"), "utf8"));
         expect(ownership.sessionsCreated).toBe(0);
+        if (scenario === "prep-failure") {
+          expect(ownership.lifecycle).toEqual(["registered", "failed", "removed"]);
+          expect(ownership.failure.status).toBe("failed");
+          expect(ownership.failure.failureReason).toContain("SYNTHETIC_RESUME_PREP_WRITE_FAILURE");
+          expect(ownership.cleanupRunner).toBe(ownership.registeredRunner);
+          expect(ownership.cleanupRunner).toBeTruthy();
+        }
         if (scenario === "unconfirmed-session") {
           expect(ownership.cleanupRetried).toBe(true);
           expect(ownership.lifecycle).toEqual([

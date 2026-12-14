@@ -743,6 +743,7 @@ const steerTaskRoute = route({
     },
     400: { description: "Validation error" },
     403: { description: "Caller cannot steer this task" },
+    409: { description: "Paused native task still has active session ownership" },
     404: { description: "Task not found" },
     422: {
       description: "Requested mode unsupported by the target harness and onUnsupported=fail",
