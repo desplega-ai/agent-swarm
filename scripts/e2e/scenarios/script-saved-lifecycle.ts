@@ -195,6 +195,71 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: any) {
       "type-defs must carry SwarmSdk and stdlib",
     );
 
+    // ── named default exports (function declaration & variable bindings) ──
+    for (const [suffix, variantSource, expectedArgs, expectedResult, expectedDesc] of [
+      [
+        "fn-decl",
+        `/** Greets a caller. */
+async function run(args: { who: string }): Promise<{ greeting: string }> {
+  return { greeting: args.who };
+}
+export default run;`,
+        "{ who: string }",
+        "{ greeting: string }",
+        "Greets a caller.",
+      ],
+      [
+        "const-arrow",
+        `/** Doubles a number. */
+const run = async (args: { n: number }): Promise<number> => args.n * 2;
+export default run;`,
+        "{ n: number }",
+        "number",
+        "Doubles a number.",
+      ],
+      [
+        "let-fn-expr",
+        `/** Formats a label. */
+let run = function (args: { label: string }): string {
+  return args.label;
+};
+export default run;`,
+        "{ label: string }",
+        "string",
+        "Formats a label.",
+      ],
+      [
+        "export-jsdoc",
+        `async function run(args: { who: string }): Promise<string> {
+  return args.who;
+}
+/** Documents the default export statement. */
+export default run;`,
+        "{ who: string }",
+        "string",
+        "Documents the default export statement.",
+      ],
+    ] as const) {
+      const namedScript = `${name}-${suffix}`;
+      await upsertScript(ctx, agentId, { name: namedScript, source: variantSource });
+      const namedTypes = await ctx.api("GET", `/api/scripts/${namedScript}/types`, { agentId });
+      expectStatus(namedTypes, [200], `${suffix} named default export types`);
+      expect(
+        JSON.stringify(asRecord(namedTypes.json).signature) ===
+          JSON.stringify({
+            argsType: expectedArgs,
+            resultType: expectedResult,
+            description: expectedDesc,
+          }),
+        `${suffix} signature mismatch: ${namedTypes.text}`,
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/scripts/${namedScript}?scope=agent`, { agentId }),
+        [200],
+        `delete ${suffix} script`,
+      );
+    }
+
     // ── search ──
     let found = false;
     const searched = await pollUntil(async () => {

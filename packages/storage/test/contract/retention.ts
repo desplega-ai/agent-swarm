@@ -39,6 +39,12 @@ const WORKFLOW_RUNS: RetentionSweep = {
   maxDepth: 32,
 };
 
+const SESSION_TOKENS: RetentionSweep = {
+  policy: "sessionTokens",
+  table: "session_tokens",
+  cutoff: "2026-11-05T00:00:00.000Z",
+};
+
 export function retentionContract(engine: ContractEngine): void {
   describe(`retention repository [${engine.name}]`, () => {
     let storage: Storage;
@@ -118,6 +124,43 @@ export function retentionContract(engine: ContractEngine): void {
       expect(await repo.countBacklog(SCRIPT_RUNS)).toBe(2);
       expect((await repo.deleteBatch(SCRIPT_RUNS, 10)).changes).toBe(2);
       expect(await ids("script_runs")).toEqual(["keyed", "recent", "running"]);
+    });
+
+    test("sessionTokens: deletes only tokens dead before the cutoff, at most limit per batch", async () => {
+      const DEAD = "2026-10-01T00:00:00.000Z";
+      const RECENT = "2026-11-06T00:00:00.000Z";
+      const LIVE = "2099-01-01T00:00:00.000Z";
+      const token = (id: string, expiresAt: string, revokedAt: string | null, runtimeId?: string) =>
+        storage.executor.run(sql`
+          INSERT INTO session_tokens (id, "tokenHash", "tokenPreview", "agentId", "runtimeId", "expiresAt", "revokedAt", "createdAt")
+          VALUES (${id}, ${id}, 'p', 'a1', ${runtimeId ?? null}, ${expiresAt}, ${revokedAt}, ${DEAD})`);
+      await storage.executor.run(sql`
+        INSERT INTO agents (id, name, status, "createdAt", "lastUpdatedAt")
+        VALUES ('a1', 'a1', 'offline', ${T0}, ${T0})`);
+      await storage.executor.run(
+        sql`INSERT INTO runtime_instances (id, agent_id, status) VALUES ('r-live', 'a1', 'active')`,
+      );
+      await token("expired-1", DEAD, null);
+      await token("expired-2", DEAD, null);
+      await token("revoked-live-expiry", LIVE, DEAD);
+      await token("revoked-runtime", DEAD, DEAD, "r-live");
+      await token("expired-runtime-gone", DEAD, null, "r-gone");
+      await token("expired-runtime-kept", DEAD, null, "r-live");
+      await token("revoked-recently", LIVE, RECENT);
+      await token("expired-recently", RECENT, null);
+      await token("live", LIVE, null);
+      expect(await repo.countBacklog(SESSION_TOKENS)).toBe(5);
+      const first = await repo.deleteBatch(SESSION_TOKENS, 2);
+      expect(first.changes).toBe(2);
+      expect(await repo.countBacklog(SESSION_TOKENS)).toBe(3);
+      expect((await repo.deleteBatch(SESSION_TOKENS, 10)).changes).toBe(3);
+      expect((await repo.deleteBatch(SESSION_TOKENS, 10)).changes).toBe(0);
+      expect(await ids("session_tokens")).toEqual([
+        "expired-recently",
+        "expired-runtime-kept",
+        "live",
+        "revoked-recently",
+      ]);
     });
 
     test("keepLatest: keeps the newest N per partition and deletes the deepest history first", async () => {

@@ -26,13 +26,16 @@ type TestResponse = {
   body: Record<string, unknown>;
 };
 
-async function postBatch(
+const createPaths = ["/api/tasks/batch", "/api/tasks"] as const;
+
+async function postTasks(
+  path: (typeof createPaths)[number],
   body: Record<string, unknown>,
   headers: Record<string, string> = {},
 ): Promise<TestResponse> {
   const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
   req.method = "POST";
-  req.url = "/api/tasks/batch";
+  req.url = path;
   req.headers = { "content-type": "application/json", ...headers };
   let status = 200;
   let text = "";
@@ -56,7 +59,7 @@ async function postBatch(
   } as unknown as ServerResponse;
 
   expect(
-    await handleTasks(req, res, ["api", "tasks", "batch"], new URLSearchParams(), undefined),
+    await handleTasks(req, res, path.slice(1).split("/"), new URLSearchParams(), undefined),
   ).toBe(true);
   return { status, headers: respHeaders, body: JSON.parse(text) as Record<string, unknown> };
 }
@@ -143,7 +146,7 @@ describe("batch-plan and task-idempotency hardening", () => {
       ],
     };
 
-    const created = await postBatch(body, { "idempotency-key": key });
+    const created = await postTasks("/api/tasks/batch", body, { "idempotency-key": key });
     expect(created.status).toBe(201);
     const createdTasks = created.body.tasks as Array<{ id: string }>;
     expect(createdTasks).toHaveLength(2);
@@ -151,7 +154,7 @@ describe("batch-plan and task-idempotency hardening", () => {
 
     await getDbClient().run("DELETE FROM agent_tasks WHERE id = ?", [secondId]);
 
-    const replayed = await postBatch(body, { "idempotency-key": key });
+    const replayed = await postTasks("/api/tasks/batch", body, { "idempotency-key": key });
     expect(replayed.status).toBe(410);
     expect(replayed.body.tasks).toBeUndefined();
     expect(replayed.headers["idempotent-replayed"]).toBeUndefined();
@@ -162,8 +165,8 @@ describe("batch-plan and task-idempotency hardening", () => {
     expect(row?.n).toBe(1);
   });
 
-  // B3: A task superseded >24h ago cannot be depended on in a batch plan.
-  test("rejects a superseded prerequisite older than 24 hours", async () => {
+  // B3: A task superseded over 24 hours ago is outside the heartbeat repair window.
+  test.each(createPaths)("POST %s rejects a superseded prerequisite", async (path) => {
     const oldSuperseded = await createTaskExtended("superseded prereq", {
       source: "api",
       followUpConfig: { disabled: true },
@@ -174,20 +177,14 @@ describe("batch-plan and task-idempotency hardening", () => {
       [twoDaysAgo, twoDaysAgo, oldSuperseded.id],
     );
 
-    const res = await postBatch({
-      tasks: [
-        {
-          key: "after-superseded",
-          task: "Depends on old superseded task",
-          dependsOn: [oldSuperseded.id],
-        },
-      ],
-    });
+    const dependent = { task: "Depends on old superseded task", dependsOn: [oldSuperseded.id] };
+    const res = await postTasks(path, path === "/api/tasks" ? dependent : { tasks: [dependent] });
     expect(res.status).toBe(400);
     expect(String(res.body.error)).toContain("superseded");
 
     const row = await getDbClient().get<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM agent_tasks WHERE task = 'Depends on old superseded task'",
+      "SELECT COUNT(*) AS n FROM agent_tasks WHERE task = ?",
+      [dependent.task],
     );
     expect(row?.n).toBe(0);
   });

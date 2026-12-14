@@ -2,9 +2,10 @@ import type { TaskCitationTargetKind } from "@desplega/storage";
 import * as z from "zod";
 import type { TaskAttachment } from "../types";
 import { getAppUrl } from "../utils/constants";
+import { isEnvFlagEnabled } from "../utils/env-flag";
 import { getGitHubLinkConfig } from "../utils/github-host";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
-import { citationHttpUrl, type TaskCitation } from "../utils/task-citations";
+import { citationHttpUrl, citationVerifies, type TaskCitation } from "../utils/task-citations";
 import { getStorage } from "./storage";
 
 export const MAX_TASK_CITATIONS = 50;
@@ -16,9 +17,11 @@ export const CitationInputSchema = z.object({
   label: z.string().max(200).optional(),
   quote: z.string().max(300).optional(),
   general: z.boolean().optional(),
+  verifies: z.string().max(200).optional(),
 });
 export const TaskCitationSchema = CitationInputSchema.extend({
   label: z.string().nullable().optional(),
+  verifies: z.string().nullable().optional(),
   quote: z.string().nullable().optional(),
   resolvedUrl: z.string().nullable(),
   verified: z.enum(["true", "false", "unchecked"]),
@@ -127,16 +130,42 @@ export async function upsertTaskCitations(
       resolvedUrl: buildCitationUrl(citation),
       verified,
       general: !!citation.general,
+      // A blank claim proves nothing: store it as absent.
+      verifies: citationVerifies(citation),
     });
   }
 }
 
-export async function getTaskCitations(taskId: string): Promise<TaskCitation[]> {
+/**
+ * A task's citations. `verifies` is dropped while verifications are off;
+ * `withVerifies` keeps it for the completion check, so a markerless
+ * verification is never refused as unreferenced.
+ */
+export async function getTaskCitations(
+  taskId: string,
+  { withVerifies = isCitationVerifiesEnabled() } = {},
+): Promise<TaskCitation[]> {
   const rows = (await getStorage().repos.tasks.listTaskCitations(taskId)) as (Omit<
     TaskCitation,
     "general"
   > & { general: number })[];
-  return rows.map((row) => ({ ...row, general: row.general === 1 }));
+  return rows.map((row) => fromRow(row, withVerifies));
+}
+
+/**
+ * Verifications switch (`CITATION_VERIFIES_ENABLED`, off by default while it is
+ * trialled). Off: store-progress skips the done-claim refusal and reads for
+ * display drop `verifies`, so no surface shows a check. Stored claims return when on.
+ */
+export function isCitationVerifiesEnabled(): boolean {
+  return isEnvFlagEnabled("CITATION_VERIFIES_ENABLED", false);
+}
+
+function fromRow(
+  row: Omit<TaskCitation, "general"> & { general: number },
+  withVerifies = isCitationVerifiesEnabled(),
+): TaskCitation {
+  return { ...row, general: row.general === 1, verifies: withVerifies ? row.verifies : null };
 }
 
 /** Bound-parameter chunk for `IN (...)`, well under SQLite's variable limit. */
@@ -158,7 +187,7 @@ export async function getTaskCitationsForTasks(
       "general"
     > & { general: number; taskId: string })[];
     for (const { taskId, ...row } of rows) {
-      byTask.get(taskId)?.push({ ...row, general: row.general === 1 });
+      byTask.get(taskId)?.push(fromRow(row));
     }
   }
   return byTask;
@@ -170,4 +199,9 @@ export async function getTaskCitationsForTasks(
  */
 export async function hasTaskCitationCheckRefusal(taskId: string): Promise<boolean> {
   return getStorage().repos.agents.hasTaskLogEvent(taskId, "task_citation_check_refused");
+}
+
+/** The completion verification check also refuses at most once per task. */
+export async function hasTaskVerificationCheckRefusal(taskId: string): Promise<boolean> {
+  return getStorage().repos.agents.hasTaskLogEvent(taskId, "task_verification_check_refused");
 }

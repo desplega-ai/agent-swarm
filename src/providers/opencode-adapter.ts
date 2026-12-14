@@ -7,7 +7,8 @@
  * is a plain object (`opencode-swarm-plugin.ts`) passed to `OpenCode.create`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   baseUrlOverride,
@@ -48,6 +49,7 @@ import {
 } from "../utils/profile-paths";
 import { snapshotCatalogRows } from "../utils/runtime-model-catalog";
 import { registerVolatileSecret, scrubSecrets } from "../utils/secret-scrubber";
+import { isTaskClosingCall } from "../utils/task-close";
 import { resolveSlashSkillPrompt } from "./codex-skill-resolver";
 import { OpenRouterBilling } from "./opencode-billing";
 import {
@@ -631,6 +633,8 @@ export class OpencodeSession implements ProviderSession {
   };
   private steps = 0;
   private toolNames = new Map<string, string>();
+  /** A closing call for this session's own task succeeded; the session stops when its step ends. */
+  private taskClosed = false;
   // Assistant text by message, in part order; the runner keeps the last emit.
   private textByMessage = new Map<string, string[]>();
   private transcript: string[] = [];
@@ -808,6 +812,7 @@ export class OpencodeSession implements ProviderSession {
           result,
           isError,
         });
+        if (!isError && this.closedOwnTask(ev.data)) this.taskClosed = true;
         break;
       }
 
@@ -850,6 +855,8 @@ export class OpencodeSession implements ProviderSession {
 
       case "session.usage.updated":
         this.usage = { cost: ev.data.cost, tokens: ev.data.tokens };
+        // The step that closed the task has reported its usage: stop before the next one.
+        if (this.taskClosed) this.endAfterTaskClose();
         break;
 
       case "session.execution.succeeded":
@@ -1105,8 +1112,7 @@ export class OpencodeSession implements ProviderSession {
     if (
       path === SOUL_MD_PATH ||
       path === IDENTITY_MD_PATH ||
-      path === TOOLS_MD_PATH ||
-      path === WORKSPACE_CLAUDE_MD_PATH
+      (!this.swarm.skipToolsMirror && (path === TOOLS_MD_PATH || path === WORKSPACE_CLAUDE_MD_PATH))
     ) {
       void syncIdentityFilesToServer(this.swarm, "self_edit");
     }
@@ -1116,6 +1122,40 @@ export class OpencodeSession implements ProviderSession {
     ) {
       void autoIndexMemoryFile(this.swarm, path);
     }
+  }
+
+  /**
+   * True when a tool result holds a successful closing call for this session's
+   * own task. OpenCode reaches swarm tools through its `execute` tool, which
+   * lists the swarm calls of a script in `metadata.toolCalls`, each with a
+   * status. `session.tool.success` alone proves nothing: a refused swarm call
+   * arrives as a success with an error text.
+   */
+  private closedOwnTask(data: { metadata?: unknown }): boolean {
+    const calls = (data.metadata as { toolCalls?: unknown } | undefined)?.toolCalls;
+    if (!Array.isArray(calls)) return false;
+    return calls.some((call: { tool?: unknown; status?: unknown; input?: unknown }) => {
+      return (
+        call?.status === "completed" &&
+        typeof call.tool === "string" &&
+        isTaskClosingCall(call.tool, call.input, this.swarm.taskId)
+      );
+    });
+  }
+
+  /**
+   * The task is closed, so the next step would only restate the stored output.
+   * Settle the session as a normal completion (cost report and session-end
+   * work), then interrupt the run.
+   */
+  private endAfterTaskClose(): void {
+    if (this.aborted || this.completed) return;
+    void this.finish(async () => {
+      const cost = await this.buildCostData(false);
+      this.emit({ type: "result", cost, isError: false });
+      return { exitCode: 0, sessionId: this._sessionId, cost, isError: false };
+    });
+    void this.host.sessions.interrupt({ sessionID: this._sessionId }).catch(() => {});
   }
 
   /** Settle the session as failed; also used when the event stream dies. */
@@ -1416,8 +1456,22 @@ export class OpencodeAdapter implements ProviderAdapter {
       taskId,
       isLead: config.role === "lead",
       env: config.env,
+      skipToolsMirror: !!config.instructionFiles,
     };
     const { sdk, version: opencodeVersion } = await loadOpencodeSdkImpl();
+    const ignoredInstructionPaths = config.instructionFiles
+      ? [
+          WORKSPACE_CLAUDE_MD_PATH,
+          TOOLS_MD_PATH,
+          join(process.env.OPENCODE_TEST_HOME ?? homedir(), ".claude", "CLAUDE.md"),
+        ].flatMap((path) => {
+          try {
+            return [path, realpathSync(path)];
+          } catch {
+            return [path];
+          }
+        })
+      : undefined;
     let listTools: OpencodeToolLister | undefined;
     let onContext: ((event: OpencodeRequestContext) => void) | undefined;
     const billing = config.model.startsWith("openrouter/") ? new OpenRouterBilling() : undefined;
@@ -1444,6 +1498,8 @@ export class OpencodeAdapter implements ProviderAdapter {
               : {}),
             onContext: (event) => onContext?.(event),
             mcpServers: Object.keys(mcp),
+            ignoredInstructionPaths,
+            instructionFiles: config.instructionFiles,
           }),
         ],
         log: {

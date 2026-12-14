@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import ts from "typescript";
+import "../be/db";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 // Top-level declarations that carry code, exported or not. Re-exports, imports, types and
@@ -511,6 +512,9 @@ upsertSkillFiles
 upsertSwarmConfig
 withFavoriteFlags`.split("\n");
 
+// The facade is read as text below, so `bun test --changed` (the pull-request scope) cannot see the
+// dependency: an edit to src/be/db.ts alone would skip this guard until the merge queue's full run
+// failed it. The side-effect import above puts db.ts in this file's import graph.
 test("db.ts gains no new top-level bodies; new db code lives in src/be/db/<domain>/", async () => {
   const facade = await Bun.file(new URL("../be/db.ts", import.meta.url)).text();
   const frozen = new Set(frozenFacadeBodies);

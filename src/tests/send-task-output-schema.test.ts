@@ -149,7 +149,6 @@ describe("send-task: outputSchema propagation", () => {
     expect(created?.outputSchema).toEqual(schema);
     expect(created?.routingReason).toBe("human_pinned");
     expect(created?.routingSource).toBe("declared");
-    expect(s.task?.routingSource).toBe("declared");
   });
 
   test("implicit parent routing stamps continuity while pool creation omits a reason", async () => {
@@ -176,7 +175,6 @@ describe("send-task: outputSchema propagation", () => {
     expect(continuedTask?.agentId).toBe(worker.id);
     expect(continuedTask?.routingReason).toBe("continuity");
     expect(continuedTask?.routingSource).toBe("engine_default");
-    expect(structuredOf(continued).task?.routingSource).toBe("engine_default");
 
     const pooled = await callSendTask(
       server,

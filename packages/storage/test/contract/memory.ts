@@ -648,10 +648,11 @@ export function memoryContract(engine: ContractEngine): void {
         "v1",
         "v2",
       ]);
-      // k nearest first, then the filter: theirs takes one of the two slots.
-      expect((await repo.searchVecRows(query, searchAll(), 2, 10)).map((r) => r.id)).toEqual([
-        "v1",
-      ]);
+      // SQLite: k nearest first, then the filter, so theirs takes one of the two
+      // slots. Postgres filters inside the index scan: k is no ceiling.
+      expect((await repo.searchVecRows(query, searchAll(), 2, 10)).map((r) => r.id)).toEqual(
+        engine.name === "sqlite" ? ["v1"] : ["v1", "v2", "v3", "v4", "v5"],
+      );
 
       const scored = await repo.scoreCappedRows(query, searchAll(), 10, 0.1, 10);
       expect(scored.map((r) => r.id)).toEqual(["v1", "v2", "unindexed", "v3"]);

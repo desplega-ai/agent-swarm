@@ -41,7 +41,7 @@ export function rowToSessionCost(row: SessionCostRow): SessionCost {
     reasoningOutputTokens: row.reasoningOutputTokens ?? 0,
     thinkingTokens: row.thinkingTokens ?? 0,
     durationMs: row.durationMs,
-    numTurns: row.numTurns,
+    numTurns: knownTurnCount(row.numTurns),
     model: row.model,
     isError: row.isError === 1,
     costSource: (row.costSource as SessionCostSource) ?? "harness",
@@ -52,6 +52,15 @@ export function rowToSessionCost(row: SessionCostRow): SessionCost {
     modelBreakdown,
     createdAt: row.createdAt,
   };
+}
+
+/**
+ * A turn count below 1 is not a count: a session that ends before its first
+ * turn is counted sends 0. Store and return it as unknown, because the response
+ * schema accepts only null or a count of 1 or more.
+ */
+function knownTurnCount(numTurns: number | null): number | null {
+  return numTurns !== null && numTurns >= 1 ? numTurns : null;
 }
 
 export interface CreateSessionCostInput {
@@ -139,7 +148,7 @@ export async function insertSessionCost(
       reasoningOutputTokens,
       thinkingTokens,
       durationMs: input.durationMs,
-      numTurns: input.numTurns,
+      numTurns: knownTurnCount(input.numTurns),
       // Cost rows group by the underlying model, while task configuration and
       // session logs retain the pi route used to select credentials.
       model: chatgptSubscriptionModelId(input.model)?.toLowerCase() ?? input.model,

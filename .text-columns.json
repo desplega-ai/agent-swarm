@@ -3492,6 +3492,9 @@
     "verified": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
+    "verifies": {
+      "pending": "unassigned: no batch yet scrubs this writer"
+    },
     "created_at": {
       "exempt": "timestamp"
     },

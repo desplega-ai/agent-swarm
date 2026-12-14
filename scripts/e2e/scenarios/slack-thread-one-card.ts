@@ -21,7 +21,7 @@ import {
 // - one live card for both follow-ups: the reviewer's follow-up replaces the
 //   coder's answer in the coder follow-up's card, with no time limit,
 // - "PR <url>" as "PR #42", and a review link into a PR the card already
-//   shows is not listed again under "Links:",
+//   shows is not listed again in the caption,
 // - the footers main renders: `Ns · lead · <follow-up task>` on the card and
 //   `lead · <task>` on the mirrored Sessions reply, with no worker names;
 //   the card footer links only the newest follow-up, the answer it shows,
@@ -242,10 +242,11 @@ async function expectOneCard(ctx: ScenarioContext, run: ThreadRun): Promise<Slac
   const body = JSON.stringify(threadMessages(ctx, run.threadTs));
   expect(!/PR <[^|>]+\|PR #42/.test(body), `A card reads "PR PR #42": ${body}`);
   expect(body.includes(`PR <${REPO}/pull/42|#42>`), `No "PR #42" link in the thread: ${body}`);
-  const links = contextTexts(card).filter((text) => text.startsWith("Links:"));
+  // One caption line carries the preview; the PR the answer already links stays out.
+  const links = contextTexts(card).filter((text) => text.includes("vercel.example.test"));
   expect(
-    links.length === 1 && links[0]?.includes("vercel.example.test") && !links[0]?.includes("#42"),
-    `The card's Links row repeats the PR or misses the preview: ${JSON.stringify(links)}`,
+    links.length === 1 && !links[0]?.includes("#42") && !links[0]?.includes("/pull/42"),
+    `The card's caption repeats the PR or misses the preview: ${JSON.stringify(links)}`,
   );
   return card as SlackMessage;
 }

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { getAgentById } from "../be/db";
+import { getAgentHeader } from "../be/db";
 import { getUserGrant } from "../be/rbac-roles";
 import { workerWritesRestricted } from "../be/worker-write-restriction";
 import {
@@ -55,7 +55,7 @@ async function resolveAgentPrincipal(
     if (fallback === "anonymous-agent") return { kind: "agent", agentId: "", isLead: false };
     return null;
   }
-  const agent = await getAgentById(agentId);
+  const agent = await getAgentHeader(agentId);
   if (requireRegisteredAgent && !agent) return null;
   return { kind: "agent", agentId, isLead: agent?.isLead === true };
 }
@@ -179,7 +179,7 @@ export async function writePrincipal(
   // A guest viewer stays a guest, which every check refuses.
   if (auth?.page && (auth.kind === "user" || auth.kind === "operator")) {
     const pageAgentId = auth.page.executionAgentId;
-    const pageAgent = pageAgentId ? await getAgentById(pageAgentId) : null;
+    const pageAgent = pageAgentId ? await getAgentHeader(pageAgentId) : null;
     return { kind: "agent", agentId: pageAgentId ?? "", isLead: pageAgent?.isLead === true };
   }
   return (await resolvePrincipalFromAuth(auth, agentId, {
@@ -246,7 +246,7 @@ export async function refuseAgentTokenWithout(
 ): Promise<boolean> {
   const auth = getRequestAuth(req);
   if (auth?.kind !== "agent") return false;
-  const agent = await getAgentById(auth.agentId);
+  const agent = await getAgentHeader(auth.agentId);
   const decision = can({
     principal: { kind: "agent", agentId: auth.agentId, isLead: agent?.isLead === true },
     verb,

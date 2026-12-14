@@ -777,6 +777,26 @@ function App({ args }: { args: ParsedArgs }) {
 
 const args = parseArgs(process.argv.slice(2));
 
+// Commands that send AGENT_SWARM_API_HEADERS check it up front: some of their API
+// calls catch fetch errors, and a bad value must fail loudly, not look like a network error.
+const API_HEADERS_COMMANDS = new Set([
+  "codex-login",
+  "antigravity-login",
+  "claude-managed-setup",
+  "worker-token",
+  "ui-dev",
+]);
+if (!args.showHelp && args.command && API_HEADERS_COMMANDS.has(args.command)) {
+  const { ApiHeadersError, readApiHeaders } = await import("./utils/swarm-api-fetch");
+  try {
+    readApiHeaders();
+  } catch (error) {
+    if (!(error instanceof ApiHeadersError)) throw error;
+    console.error(`${binName} ${args.command}: ${error.message}`);
+    process.exit(1);
+  }
+}
+
 // Handle non-UI commands separately (plain stdout, no Ink)
 if (args.showHelp || args.command === "help" || args.command === undefined) {
   printHelp(args.showHelp ? args.command : undefined);

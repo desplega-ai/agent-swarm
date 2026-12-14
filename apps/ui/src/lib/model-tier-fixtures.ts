@@ -11,7 +11,7 @@ const DEFAULT_TIER_VALUES: Record<string, Record<ModelTier, string>> = {
     smol: "gpt-6-luna",
     regular: "gpt-6.1-terra",
     smart: "gpt-6.2-sol",
-    ultra: "gpt-6.2-astra",
+    ultra: "gpt-6.3-astra",
   },
   pi: {
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",

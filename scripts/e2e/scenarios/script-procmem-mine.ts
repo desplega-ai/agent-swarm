@@ -30,7 +30,7 @@ function toolUseLine(steps: readonly Step[], index: number): string {
 async function completeAs(ctx: ScenarioContext, agentId: string, taskId: string) {
   await claimTask(ctx, agentId, taskId);
   await withMcp(ctx, agentId, (conn) =>
-    expectToolOk(conn, "store-progress", { taskId, status: "completed", output: "done" }),
+    expectToolOk(conn, "store-progress", { taskId, status: "completed", output: "finished" }),
   );
 }
 

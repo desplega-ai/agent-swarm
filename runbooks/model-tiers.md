@@ -23,7 +23,7 @@ Each harness/provider maps the same tier to its own concrete model:
 | --- | --- | --- | --- | --- |
 | `claude` | `haiku` | `sonnet` | `opus` | `fable` |
 | `claude-managed` | `claude-haiku-5-5` | `claude-sonnet-5-5` | `claude-opus-5-5` | `claude-fable-5-2` |
-| `codex` | `gpt-6-luna` | `gpt-6.1-terra` | `gpt-6.2-sol` | `gpt-6.2-astra` |
+| `codex` | `gpt-6-luna` | `gpt-6.1-terra` | `gpt-6.2-sol` | `gpt-6.3-astra` |
 | `pi` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | `openrouter/moonshotai/kimi-k3.1-pro` | `openrouter/anthropic/claude-opus-5.5` |
 | `dsh` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | `openrouter/deepseek/deepseek-v4.1-flash-1017` | `openrouter/moonshotai/kimi-k3.1-pro` | `openrouter/anthropic/claude-opus-5.5` |
 | `amp` | `low` | `medium` | `high` | `ultra` |

@@ -28,20 +28,21 @@ import { withAutoJoin } from "@/slack/channel-join";
 import { isSlackReplyFooterEnabled } from "@/slack/config";
 import { externalChannelToolError, getChannelBlockReason } from "@/slack/external-channel";
 import { getAgentDisplayName, getAgentSlackIcon, markdownToSlack } from "@/slack/responses";
+import { blockClickableLinks, linkKey } from "@/slack/reviewed-deliverables";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import {
   renderTaskCitations,
   stripInvalidTaskCitations,
-  taskCitationSourceGroups,
+  taskCitationCaptionItems,
 } from "@/utils/task-citations";
+import { LINK_WRITING_RULE, vcsLinkMismatchWarnings } from "@/vcs/link-mismatch";
 
 export const registerSlackReplyTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "slack-reply",
     {
       title: "Reply to Slack thread",
-      description:
-        "Send a reply to a Slack thread. Use inboxMessageId for inbox messages, or taskId for task-related threads. The engine already publishes the task tree and outcome card, so send only a distinct agent-authored message. Prefer one reply per task over several, do not post progress, receipt, or acknowledgment messages, and match its length to what the user asked for. For a structured result (key figures, a table, charts, links), send a `card` instead of hand-built `blocks`.",
+      description: `Send a reply to a Slack thread. Use inboxMessageId for inbox messages, or taskId for task-related threads. The engine already publishes the task tree and outcome card, so send only a distinct agent-authored message. Prefer one reply per task over several, do not post progress, receipt, or acknowledgment messages, and match its length to what the user asked for. For a structured result (key figures, a table, charts, links), send a \`card\` instead of hand-built \`blocks\`. ${LINK_WRITING_RULE}`,
       annotations: { openWorldHint: true },
 
       inputSchema: z.object({
@@ -155,13 +156,24 @@ export const registerSlackReplyTool = (server: McpServer) => {
         return toolErr(externalChannelToolError(slackChannelId, blockReason));
       }
 
+      // Checked alongside the send; a warning never blocks it.
+      const linkWarnings = vcsLinkMismatchWarnings(message ?? "", `agent:${agent.id}`);
       try {
         const citations = taskId ? await getTaskCitations(taskId) : [];
+        // The verified check rides with the footer: footer off, no check on Slack.
+        const inlineVerified = isSlackReplyFooterEnabled();
+        const renderSlack = (text: string, drawn?: Map<string, string>) =>
+          renderTaskCitations(text, citations, "slack", false, inlineVerified, drawn);
         // Sources go in a caption under the reply, never in the body or the
-        // notification text.
-        const slackMessage = message
-          ? renderTaskCitations(markdownToSlack(message), citations, "slack", false)
-          : "";
+        // notification text. The notification text is read without the blocks,
+        // so it draws its own checks.
+        const slackText = message ? markdownToSlack(message) : "";
+        const fallbackMessage = slackText ? renderSlack(slackText) : "";
+        // The visible reply (the message above a card, or the message alone, then
+        // the blocks) draws each claim's check once, at its first marker.
+        const drawn = new Map<string, string>();
+        const slackMessage =
+          slackText && (cardSlack || !blocks) ? renderSlack(slackText, drawn) : "";
         const customBlocks = cardSlack?.blocks ?? blocks;
         const renderedBlocks = customBlocks?.map((block) =>
           JSON.parse(
@@ -169,7 +181,7 @@ export const registerSlackReplyTool = (server: McpServer) => {
               key === "text" && typeof value === "string"
                 ? stripInvalidTaskCitations(value, citations)
                 : value?.type === "mrkdwn" && typeof value.text === "string"
-                  ? { ...value, text: renderTaskCitations(value.text, citations, "slack", false) }
+                  ? { ...value, text: renderSlack(value.text, drawn) }
                   : value,
             ),
           ),
@@ -179,20 +191,24 @@ export const registerSlackReplyTool = (server: McpServer) => {
           ...(cardSlack && slackMessage ? buildMrkdwnSectionBlocks(slackMessage) : []),
           ...(renderedBlocks ?? buildMrkdwnSectionBlocks(slackMessage)),
         ];
-        for (const group of taskCitationSourceGroups(
-          cardSlack
-            ? `${message ?? ""}\n${JSON.stringify(cardSlack.blocks)}`
-            : blocks
-              ? JSON.stringify(blocks)
-              : (message ?? ""),
-          citations,
-        )) {
-          const caption = buildCaptionBlock(group.items, {
-            heading: group.heading,
-            ...(taskId ? { moreUrl: getTaskUrl(taskId) } : {}),
-          });
-          if (caption) messageBlocks.push(caption);
-        }
+        const referenceText = cardSlack
+          ? `${message ?? ""}\n${JSON.stringify(cardSlack.blocks)}`
+          : blocks
+            ? JSON.stringify(blocks)
+            : (message ?? "");
+        // Only links a reader can click count as shown: a URL in code keeps its caption link.
+        const inlineKeys = new Set(blockClickableLinks(messageBlocks).map(linkKey));
+        const caption = buildCaptionBlock(
+          taskCitationCaptionItems(
+            referenceText,
+            citations,
+            inlineVerified,
+            (url) => inlineKeys.has(linkKey(url)),
+            new Set(drawn.keys()),
+          ),
+          taskId ? { moreUrl: getTaskUrl(taskId) } : {},
+        );
+        if (caption) messageBlocks.push(caption);
         if (messageBlocks.length > 50)
           return toolErr("At most 50 blocks are allowed including citation sources.");
         if (
@@ -218,7 +234,7 @@ export const registerSlackReplyTool = (server: McpServer) => {
           app.client.chat.postMessage({
             channel: slackChannelId,
             thread_ts: slackThreadTs,
-            text: slackFallbackText(slackMessage, cardSlack?.text), // Fallback for notifications
+            text: slackFallbackText(fallbackMessage, cardSlack?.text), // Fallback for notifications
             unfurl_links: false,
             unfurl_media: false,
             username: getAgentDisplayName(agent),
@@ -264,8 +280,10 @@ export const registerSlackReplyTool = (server: McpServer) => {
           }
         }
 
+        const warnings = await linkWarnings;
+        const details = [messageTs ? `Message timestamp: ${messageTs}` : "", ...warnings];
         return toolOk("Reply sent successfully.", {
-          details: messageTs ? `Message timestamp: ${messageTs}` : undefined,
+          details: details.filter(Boolean).join("\n") || undefined,
           data: { messageTs },
         });
       } catch (error) {
