@@ -184,7 +184,7 @@ function isServiceIPv4Number(value: number): boolean {
  * for public, link-local, unspecified, multicast and reserved addresses, and
  * for the metadata addresses in METADATA_IPV4 and METADATA_IPV6.
  */
-export function isServiceAddress(address: string): boolean {
+function isServiceAddress(address: string): boolean {
   const host = stripBrackets(address.trim().toLowerCase());
   const v4 = parseIPv4(host);
   if (v4 !== null) return isServiceIPv4Number(v4);

@@ -12,7 +12,6 @@ import {
   createGuardedFetch,
   type EgressPolicy,
   isPrivateAddress,
-  isServiceAddress,
   MAX_REPLAY_BODY_BYTES,
   parseEgressAllowlist,
   pinToAddress,
@@ -403,11 +402,21 @@ describe("allowPrivateOrigin", () => {
 
   test("an IP literal origin passes only when it is a service address", async () => {
     const { base, hops } = fakeNetwork({});
-    for (const origin of ["http://127.0.0.1:3013", "http://10.2.3.4", "http://[::1]:8080"]) {
+    const allowed = [
+      "http://127.0.0.1:3013",
+      "http://10.2.3.4",
+      "http://172.16.5.4",
+      "http://192.168.1.1",
+      "http://100.64.0.1",
+      "http://[::1]:8080",
+      "http://[fd12:3456::1]",
+      "http://[::ffff:10.0.0.1]",
+    ];
+    for (const origin of allowed) {
       const guarded = createGuardedFetch(base, {
         policy: DENY,
         resolve,
-        allowPrivateOrigin: (url) => url.origin === origin,
+        allowPrivateOrigin: (url) => url.origin === new URL(origin).origin,
       });
       expect((await guarded(`${origin}/x`)).status).toBe(200);
     }
@@ -420,15 +429,31 @@ describe("allowPrivateOrigin", () => {
       "http://100.100.100.200",
       "http://[fd20:ce::254]",
       "http://[fd00:c1::a9fe:a9fe]",
+      "http://169.254.0.1",
+      "http://169.254.170.2",
+      "http://169.254.170.23",
+      "http://169.254.0.23",
+      "http://169.254.42.42",
+      "http://192.0.0.192",
+      "http://[::ffff:169.254.169.254]",
+      "http://[::ffff:100.100.100.200]",
+      "http://[fd00:ec2::23]",
+      "http://[fd00:42::42]",
+      "http://[FD00:EC2:0:0:0:0:0:254]", // uppercase, uncompressed
+      "http://[::]",
+      "http://224.0.0.1",
+      "http://[ff02::1]",
+      "http://240.0.0.1",
+      "http://198.18.0.1",
     ]) {
       const guarded = createGuardedFetch(base, {
         policy: DENY,
         resolve,
-        allowPrivateOrigin: (url) => url.origin === origin,
+        allowPrivateOrigin: (url) => url.origin === new URL(origin).origin,
       });
       await expect(guarded(`${origin}/x`)).rejects.toThrow(/private or loopback/);
     }
-    expect(hops).toHaveLength(3);
+    expect(hops).toHaveLength(allowed.length);
   });
 
   test("a loopback name origin is resolved, checked and pinned like other names", async () => {
@@ -460,64 +485,6 @@ describe("allowPrivateOrigin", () => {
     });
     await expect(guarded(`${ORIGIN}/x`)).rejects.toThrow(/not in SCRIPT_EGRESS_ALLOWLIST/);
     expect(hops).toHaveLength(0);
-  });
-});
-
-describe("isServiceAddress", () => {
-  test("covers private, CGNAT and loopback service ranges, not link-local or metadata", () => {
-    for (const address of [
-      "10.0.0.1",
-      "172.16.5.4",
-      "192.168.1.1",
-      "100.64.0.1",
-      "127.0.0.1",
-      "::1",
-      "[::1]",
-      "fd12:3456::1",
-      "::ffff:10.0.0.1",
-    ]) {
-      expect(isServiceAddress(address)).toBe(true);
-    }
-    for (const address of [
-      "192.0.2.34",
-      "169.254.169.254",
-      "169.254.0.1",
-      "fe80::1",
-      "fd00:ec2::254",
-      "::ffff:169.254.169.254",
-      "0.0.0.0",
-      "::",
-      "224.0.0.1",
-      "ff02::1",
-      "240.0.0.1",
-      "198.18.0.1",
-      "2001:db8::1",
-      "not-an-ip",
-    ]) {
-      expect(isServiceAddress(address)).toBe(false);
-    }
-  });
-
-  test("well-known cloud metadata addresses are never service addresses", () => {
-    for (const address of [
-      "169.254.169.254", // most providers, link-local
-      "169.254.170.2", // container task metadata, link-local
-      "169.254.170.23", // pod identity agent, link-local
-      "169.254.0.23", // link-local
-      "169.254.42.42", // link-local
-      "192.0.0.192", // IETF protocol range
-      "100.100.100.200", // inside CGNAT 100.64.0.0/10
-      "::ffff:100.100.100.200",
-      "fd00:ec2::254", // inside fc00::/7
-      "[fd00:ec2::254]",
-      "fd00:ec2::23", // pod identity agent, inside fc00::/7
-      "fd20:ce::254", // inside fc00::/7
-      "fd00:42::42", // inside fc00::/7
-      "fd00:c1::a9fe:a9fe", // inside fc00::/7
-      "FD00:EC2:0:0:0:0:0:254",
-    ]) {
-      expect(isServiceAddress(address)).toBe(false);
-    }
   });
 });
 
