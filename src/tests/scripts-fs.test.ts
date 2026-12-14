@@ -520,6 +520,75 @@ describe("agent-fs credential resolution (real resolver)", () => {
   });
 });
 
+// quickjs runs ctx.fs behind the script egress guard. An agent-fs that the
+// deployment env points at a private address (here the loopback test server)
+// must stay reachable for ctx.fs under the default deny policy.
+describe("quickjs ctx.fs to a private agent-fs origin (egress guard)", () => {
+  const deny = { allowPrivate: false, allowlist: null };
+  const ENV_KEYS = [
+    "AGENT_FS_API_URL",
+    "AGENT_FS_DEFAULT_ORG_ID",
+    "AGENT_FS_DEFAULT_DRIVE_ID",
+    AGENT_FS_API_KEY_CONFIG,
+  ];
+  const savedEnv = new Map<string, string | undefined>();
+  const createdConfigIds: string[] = [];
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) savedEnv.set(key, process.env[key]);
+    process.env.AGENT_FS_API_URL = `http://127.0.0.1:${server.port}`;
+    process.env.AGENT_FS_DEFAULT_ORG_ID = ORG;
+    process.env.AGENT_FS_DEFAULT_DRIVE_ID = DRIVE;
+    delete process.env[AGENT_FS_API_KEY_CONFIG];
+  });
+
+  afterEach(async () => {
+    for (const id of createdConfigIds.splice(0)) await deleteSwarmConfig(id);
+    for (const [key, value] of savedEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  async function runAs(source: string, agentConfig: Record<string, string> = {}) {
+    const agentId = crypto.randomUUID();
+    for (const [key, value] of Object.entries({
+      [AGENT_FS_API_KEY_CONFIG]: AGENT_FS_KEY,
+      ...agentConfig,
+    })) {
+      const row = await upsertSwarmConfig({ scope: "agent", scopeId: agentId, key, value });
+      createdConfigIds.push(row.id);
+    }
+    const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
+    return new QuickJSScriptExecutor().run({
+      source,
+      args: null,
+      configPayload: {
+        system: {
+          apiKey: { value: "swarm-key", isSecret: true },
+          agentId: { value: agentId, isSecret: false },
+          mcpBaseUrl: { value: "http://localhost:3013", isSecret: false },
+        },
+        user: {},
+        egressSecrets: credentials.egressSecrets,
+        ...(credentials.agentFs ? { agentFs: credentials.agentFs } : {}),
+      },
+      resources: { ...DEFAULT_SCRIPT_RESOURCES, memoryMb: 2048, wallClockMs: 20_000 },
+      fsMode: "none",
+      network: deny,
+    });
+  }
+
+  test("ctx.fs reads the drive at the deployment's private agent-fs origin", async () => {
+    const output = await runAs(`export default async (_args, ctx) => {
+      try { return await ctx.fs.readFile("/afs/notes/seed.md"); } catch (e) { return "err:" + e.message; }
+    };`);
+    expect(output.error).toBeUndefined();
+    expect(output.result).toBe("hello from the drive\nsecond line\n");
+    expect([...seenAuth]).toEqual([`Bearer ${AGENT_FS_KEY}`]);
+  });
+});
+
 // Mirrors the Dockerfile bundle step: just-bash stays out of the harness bundle
 // and resolves from scripts-runtime/node_modules on the first ctx.fs / ctx.sh call.
 test.skipIf(SKIP_SANDBOX_SPAWN_TESTS)(
