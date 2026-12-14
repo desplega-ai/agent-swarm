@@ -106,6 +106,7 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
   // Chat SDK calls isDM synchronously during asynchronous dispatch. Keep the
   // authenticated room fact scoped to this delivery, never in a persistent cache.
   private readonly inboundRoom = new AsyncLocalStorage<{ roomId: string; isDM: boolean }>();
+  private readonly ingressChains = new Map<string, Promise<void>>();
   private generation = 0;
 
   isDM(threadId: string): boolean {
@@ -163,11 +164,13 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
 
   async initialize(chat: ChatInstance): Promise<void> {
     this.generation++;
+    this.ingressChains.clear();
     this.chat = chat;
   }
 
   async disconnect(): Promise<void> {
     this.generation++;
+    this.ingressChains.clear();
     this.chat = null;
   }
 
@@ -333,20 +336,38 @@ export class RocketChatAdapter implements Adapter<RocketChatThreadId, RocketChat
       if (!(error instanceof InvalidInboundTargetError)) throw error;
       return new Response("Invalid message target", { status: 400 });
     }
-    // Register admission before its first await: shutdown drains metadata and
-    // dispatch before flushing buffers. A spent drain budget invalidates this
-    // delivery through disconnect(), even if the transport completes later.
-    const admission = this.admitMessage(message, options);
-    options?.waitUntil?.(admission.then((result) => result.processing));
+    // Reserve the thread's turn before metadata can reorder deliveries. Include
+    // processing in the tail so async SDK identity/handlers cannot overtake it.
+    // Capture lifecycle now, not when a queued delivery eventually starts.
+    const chat = this.chat;
+    const generation = this.generation;
+    const previous = this.ingressChains.get(message.threadId) ?? Promise.resolve();
+    const admission = previous.then(() => this.admitMessage(message, chat, generation, options));
+    const completion = admission.then((result) => result.processing);
+    // A failed delivery releases its successor; the background tracker observes
+    // the original rejection, while the map stores only settled-safe tails.
+    const tail = completion.catch(() => {});
+    this.ingressChains.set(message.threadId, tail);
+    void tail.then(() => {
+      if (this.ingressChains.get(message.threadId) === tail) {
+        this.ingressChains.delete(message.threadId);
+      }
+    });
+    // Register queued work immediately: shutdown drains every reserved turn,
+    // not just the handlers that have reached processMessage already.
+    options?.waitUntil?.(completion);
     return (await admission).response;
   }
 
   private async admitMessage(
     message: Message<RocketChatRawMessage>,
+    chat: ChatInstance,
+    generation: number,
     options?: WebhookOptions,
   ): Promise<{ response: Response; processing?: Promise<void> }> {
-    const chat = this.chat;
-    const generation = this.generation;
+    if (chat !== this.chat || generation !== this.generation) {
+      return { response: new Response("Adapter unavailable", { status: 503 }) };
+    }
     const roomId = message.raw.roomId;
     let isDM: boolean | undefined;
     try {

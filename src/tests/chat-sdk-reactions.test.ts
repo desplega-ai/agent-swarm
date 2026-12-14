@@ -525,6 +525,179 @@ test("verified DM facts survive delayed identity resolution and overlapping same
   }
 });
 
+for (const delayed of ["metadata", "processing"] as const) {
+  test(`same-thread ingress preserves text order and newest anchor across delayed ${delayed}`, async () => {
+    const root = `ordered-${delayed}`;
+    await postRocketChatUpdate(
+      rocketChatUpdate(root, {
+        tmid: undefined,
+        text: `@swarm swarm#${worker.id} start`,
+      }),
+    );
+    await flushChatBuffers();
+    const [firstTask] = await tasks(root);
+    await completeTask(firstTask!.id, "Ready for follow-ups");
+    await processPendingChatRelays();
+    const original = globalThis.fetch;
+    const chat = getChatInstance("rocketchat")!;
+    const internal = chat as unknown as {
+      _identity?: (args: { message: { id: string } }) => Promise<null>;
+    };
+    const identity = internal._identity;
+    let lookups = 0;
+    globalThis.fetch = Object.assign(
+      async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (
+          new URL(String(input)).pathname === "/api/v1/rooms.info" &&
+          ++lookups === 1 &&
+          delayed === "metadata"
+        ) {
+          await Bun.sleep(200);
+        }
+        return original(input, init);
+      },
+      original,
+    );
+    internal._identity = async ({ message }) => {
+      if (delayed === "processing" && message.id === `${root}-first`) await Bun.sleep(200);
+      return null;
+    };
+    const send = (id: string, text: string) =>
+      postChatWebhook("rocketchat", JSON.stringify(rocketChatUpdate(id, { tmid: root, text })), {
+        "content-type": "application/json",
+      });
+    try {
+      const first = send(`${root}-first`, "Use the staging branch");
+      await Bun.sleep(30);
+      const second = send(`${root}-correction`, "Correction: use the release branch");
+      expect((await first).status).toBe(200);
+      expect((await second).status).toBe(200);
+      expect(await drainBackground(5_000)).toBe(true);
+      await flushChatBuffers();
+      const followUps = (await tasks(root)).filter((row) => row.id !== firstTask!.id);
+      expect(followUps).toHaveLength(1);
+      const task = (await getTaskById(followUps[0]!.id))!;
+      expect(task.task.indexOf("Use the staging branch")).toBeGreaterThanOrEqual(0);
+      expect(task.task.indexOf("Correction: use the release branch")).toBeGreaterThan(
+        task.task.indexOf("Use the staging branch"),
+      );
+      expect(task.mentionMessageId).toBe(`${root}-correction`);
+      expect(task.agentId).toBe(worker.id);
+    } finally {
+      globalThis.fetch = original;
+      internal._identity = identity;
+      await drainBackground(5_000);
+    }
+  });
+}
+
+for (const failure of ["refusal", "processing"] as const) {
+  test(`same-thread ingress continues after ${failure} and releases its chain`, async () => {
+    const chat = getChatInstance("rocketchat")!;
+    const root = `ordered-failure-${failure}`;
+    let lookups = 0;
+    harness.respond = (path) => {
+      if (path === "/api/v1/rooms.info" && ++lookups === 1 && failure === "refusal") {
+        return new Response("unavailable", { status: 503 });
+      }
+    };
+    const original = chat.processMessage.bind(chat);
+    const processing = spyOn(chat, "processMessage").mockImplementation(
+      (adapter, threadId, message, options) => {
+        if (
+          failure === "processing" &&
+          typeof message !== "function" &&
+          message.id === `${root}-first`
+        ) {
+          return Promise.reject(new Error("synthetic processing failure"));
+        }
+        return original(adapter, threadId, message, options);
+      },
+    );
+    const error = spyOn(console, "error").mockImplementation(() => {});
+    const send = (id: string, text: string) =>
+      postChatWebhook("rocketchat", JSON.stringify(rocketChatUpdate(id, { tmid: root, text })), {
+        "content-type": "application/json",
+      });
+    try {
+      const first = send(`${root}-first`, failure === "refusal" ? "plain ask" : "@swarm first");
+      const second = send(`${root}-second`, "@swarm second");
+      expect((await first).status).toBe(failure === "refusal" ? 503 : 200);
+      expect((await second).status).toBe(200);
+      expect(await drainBackground(5_000)).toBe(true);
+      await flushChatBuffers();
+      const rows = await tasks(root);
+      expect(rows).toHaveLength(1);
+      expect((await getTaskById(rows[0]!.id))?.mentionMessageId).toBe(`${root}-second`);
+      const adapter = chat.getAdapter("rocketchat") as unknown as {
+        ingressChains: Map<string, Promise<void>>;
+      };
+      expect(adapter.ingressChains.size).toBe(0);
+    } finally {
+      harness.respond = undefined;
+      processing.mockRestore();
+      error.mockRestore();
+    }
+  });
+}
+
+test("queued same-thread ingress is drained or refused after replacement without blocking other roots", async () => {
+  const original = globalThis.fetch;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let lookups = 0;
+  globalThis.fetch = Object.assign(
+    async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (new URL(String(input)).pathname === "/api/v1/rooms.info") {
+        lookups++;
+        if (lookups === 1) {
+          entered();
+          await held;
+        }
+      }
+      return original(input, init);
+    },
+    original,
+  );
+  const send = (id: string, root: string) =>
+    postChatWebhook(
+      "rocketchat",
+      JSON.stringify(rocketChatUpdate(id, { tmid: root, text: "@swarm ask" })),
+      { "content-type": "application/json" },
+    );
+  const first = send("queued-stale-first", "queued-stale-root");
+  let second: ReturnType<typeof send> | undefined;
+  try {
+    await waiting;
+    second = send("queued-stale-second", "queued-stale-root");
+    // Another root in the same room must ACK before the held lookup is released.
+    expect((await send("queued-other", "queued-other-root")).status).toBe(200);
+    await stopChatSdk(25);
+    await startChatSdk();
+    await stopChatRelayWatcher();
+    release();
+    expect((await first).status).toBe(503);
+    expect((await second).status).toBe(503);
+    expect(await drainBackground(5_000)).toBe(true);
+    await flushChatBuffers();
+    expect(await tasks("queued-stale-root")).toEqual([]);
+    expect(await tasks("queued-other-root")).toHaveLength(1);
+    // The stale queued delivery must not even start its metadata lookup.
+    expect(lookups).toBe(2);
+  } finally {
+    release();
+    await first;
+    await second;
+    globalThis.fetch = original;
+  }
+});
+
 for (const [replace, metadataOk] of [
   [false, false],
   [false, true],
@@ -591,7 +764,7 @@ for (const [replace, metadataOk] of [
   });
 }
 
-test("shutdown drains admission through delayed processing before its buffer flush", async () => {
+test("shutdown drains admission and queued same-thread delivery before its buffer flush", async () => {
   const original = globalThis.fetch;
   const chat = getChatInstance("rocketchat")!;
   type Identity = (args: { message: { id: string } }) => Promise<null>;
@@ -613,7 +786,8 @@ test("shutdown drains admission through delayed processing before its buffer flu
   const identityWaiting = new Promise<void>((resolve) => {
     identityEntered = resolve;
   });
-  internal._identity = async () => {
+  internal._identity = async ({ message }) => {
+    if (message.id === "drain-barrier") return null;
     identityEntered();
     await identity;
     return null;
@@ -621,6 +795,8 @@ test("shutdown drains admission through delayed processing before its buffer flu
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       if (new URL(String(input)).pathname !== "/api/v1/rooms.info") return original(input, init);
+      if (new URL(String(input)).searchParams.get("roomId") === "drain-barrier-room")
+        return original(input, init);
       metadataEntered();
       await metadata;
       return Response.json({ success: true, room: { _id: "room", t: "d" } });
@@ -638,21 +814,52 @@ test("shutdown drains admission through delayed processing before its buffer flu
     { "content-type": "application/json" },
   );
   let stopped: Promise<void> | undefined;
+  let queued: ReturnType<typeof postChatWebhook> | undefined;
   try {
     await metadataWaiting;
+    queued = postChatWebhook(
+      "rocketchat",
+      JSON.stringify(
+        rocketChatUpdate("drained-queued", {
+          tmid: "drained-metadata",
+          text: "and this correction",
+        }),
+      ),
+      { "content-type": "application/json" },
+    );
+    // A delivery in an independent root is an observable admission barrier:
+    // both requests above reach their adapter before shutdown begins.
+    expect(
+      (
+        await postChatWebhook(
+          "rocketchat",
+          JSON.stringify(
+            rocketChatUpdate("drain-barrier", {
+              tmid: undefined,
+              channel_id: "drain-barrier-room",
+            }),
+          ),
+          { "content-type": "application/json" },
+        )
+      ).status,
+    ).toBe(200);
     stopped = stopChatSdk();
     releaseMetadata();
     await identityWaiting;
     // HTTP ACK is not held behind identity processing, but shutdown must be.
     expect((await pending).status).toBe(200);
     releaseIdentity();
+    expect((await queued).status).toBe(200);
     await stopped;
     expect(await drainBackground(5_000)).toBe(true);
     expect(await tasks("drained-metadata")).toHaveLength(1);
+    const [task] = await tasks("drained-metadata");
+    expect((await getTaskById(task!.id))?.mentionMessageId).toBe("drained-queued");
   } finally {
     releaseMetadata();
     releaseIdentity();
     await pending;
+    await queued;
     await stopped;
     globalThis.fetch = original;
     internal._identity = previous;
