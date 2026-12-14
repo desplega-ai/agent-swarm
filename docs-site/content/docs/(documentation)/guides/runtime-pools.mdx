@@ -226,9 +226,11 @@ Identity or Azure Workload Identity. Setting the field does not create or imply 
 
 The API answers `400` for an identity on an unsupported kind, or for a name Kubernetes
 would reject; the pool keeps its previous identity. Send `null` to go back to the
-controller's default. The change applies to runtimes started after it, except that a
-supervisor sweep already under way can still start its runtimes on the previous identity,
-as it does for `env` and `image`.
+controller's default. The change applies to runtimes started after it. The supervisor reads
+the pool again just before it asks the provider for a runtime, and skips the runtime if the
+identity, kind or placement changed. An edit saved after that read can still reach the
+provider. A sweep already under way can still start runtimes with the previous `env` and
+`image`.
 
 Only operators and users with `runtime_pool.write` can set the field. Placing an agent in
 a pool is a separate permission, `runtime_pool.bind`, which leads also hold. A lead can

@@ -2,16 +2,22 @@ import { type ApiClient, asRecord, expect, expectStatus, pollUntil } from "../ht
 import type { Scenario } from "../run";
 
 type PodBody = {
-  metadata: { name: string; labels: Record<string, string> };
+  metadata: { name: string; namespace?: string; labels: Record<string, string> };
   spec: { serviceAccountName?: string };
 };
 
-/** A loopback Kubernetes API that accepts pods and records every pod the SUT creates. */
-function fakeKubernetes() {
+type ListHold = {
+  state: { held: boolean; released: boolean; aborted: boolean };
+  release: Promise<void>;
+};
+
+/** A loopback Kubernetes API for one namespace that records every pod the SUT creates. */
+function fakeKubernetes(namespace: string) {
+  const collection = `/api/v1/namespaces/${namespace}/pods`;
   const pods = new Map<string, PodBody & { metadata: { uid: string } }>();
   const created: PodBody[] = [];
   let lists = 0;
-  let hold: { from: number; release: Promise<void>; onHeld: () => void } | null = null;
+  let hold: ListHold | null = null;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -35,10 +41,15 @@ function fakeKubernetes() {
           ? Response.json({ ...pod, status: { phase: "Pending" } })
           : Response.json({}, { status: 404 });
       }
-      if (hold && ++lists >= hold.from) {
-        const { release, onHeld } = hold;
+      if (hold && req.method === "GET" && path === collection && ++lists >= 2) {
+        const { state, release } = hold;
         hold = null;
-        onHeld();
+        // Held past Bun's idle timeout, and a disconnect before release fails the scenario.
+        server.timeout(req, 0);
+        req.signal.addEventListener("abort", () => {
+          if (!state.released) state.aborted = true;
+        });
+        state.held = true;
         await release;
       }
       return Response.json({ items: [...pods.values()], metadata: {} });
@@ -50,10 +61,16 @@ function fakeKubernetes() {
    */
   function pauseList() {
     const release = Promise.withResolvers<void>();
-    const state = { held: false };
+    const state = { held: false, released: false, aborted: false };
     lists = 0;
-    hold = { from: 2, release: release.promise, onHeld: () => (state.held = true) };
-    return { state, release: () => release.resolve() };
+    hold = { state, release: release.promise };
+    return {
+      state,
+      release: () => {
+        state.released = true;
+        release.resolve();
+      },
+    };
   }
   return { server, created, pauseList };
 }
@@ -95,8 +112,9 @@ export const runtimePoolIdentity: Scenario = {
   order: 672,
   groups: ["runtime-pools"],
   async run(ctx) {
-    const kubernetes = fakeKubernetes();
-    // The listener outlives a failed SUT start unless stopped here.
+    const kubernetes = fakeKubernetes("e2e");
+    const destination = fakeKubernetes("e2e-b");
+    // The listeners outlive a failed SUT start unless stopped here.
     try {
       const sut = await ctx.startFixtureSut("base-db", {
         RUNTIME_POOLS_ENABLED: "true",
@@ -223,15 +241,38 @@ export const runtimePoolIdentity: Scenario = {
         expectStatus(read, [200], "read the patched pool");
         expect(poolOf(read).identity === "later-sa", "PATCH did not persist the identity");
 
-        // A sweep reads the pools before its pod LIST. An identity cleared while that LIST is
-        // held must not reach a pod the same sweep creates.
+        // A sweep reads the pools before its pod LIST. An identity cleared, or a placement
+        // moved, while that LIST is held must not reach a pod the same sweep creates.
         const racing = await api("POST", "/api/runtime-pools", {
           body: pool("e2e-race-identity", { identity: "cleared-sa" }),
         });
         expectStatus(racing, [200], "create pool for the identity race");
         const racingId = String(poolOf(racing).id);
+        // The same ServiceAccount name in another namespace: only the API shows the move.
+        const second = await api("POST", "/api/runtime-controllers", {
+          body: {
+            name: `e2e-k8s-b-${ctx.nonce}`,
+            kind: "k8s",
+            placement: "builtin",
+            config: {
+              K8S_API_URL: destination.server.url.origin,
+              K8S_NAMESPACE: "e2e-b",
+              K8S_SERVICE_ACCOUNT: "controller-sa",
+              WORKER_API_URL: sut.baseUrl,
+            },
+            secretConfig: { K8S_TOKEN: crypto.randomUUID() },
+          },
+        });
+        expectStatus(second, [200], "create the destination Kubernetes controller");
+        const secondId = String(asRecord(asRecord(second.json).controller).id);
+        const moving = await api("POST", "/api/runtime-pools", {
+          body: pool("e2e-race-placement", {}),
+        });
+        expectStatus(moving, [200], "create pool for the placement race");
+        const movingId = String(poolOf(moving).id);
         const list = kubernetes.pauseList();
         let racingAgent: string;
+        let movingAgent: string;
         try {
           expect(
             await pollUntil(() => list.state.held, 30_000, 50),
@@ -245,9 +286,21 @@ export const runtimePoolIdentity: Scenario = {
           expectStatus(clearedRead, [200], "read the pool while the pod LIST is held");
           expect(poolOf(clearedRead).identity === null, "PATCH null did not clear the identity");
           racingAgent = await poolAgentWithTask(api, racingId, `e2e-race-identity-${ctx.nonce}`);
+          const moved = await api("PATCH", `/api/runtime-pools/${movingId}`, {
+            body: { placements: [secondId] },
+          });
+          expectStatus(moved, [200], "move the pool while the pod LIST is held");
+          const movedRead = await api("GET", `/api/runtime-pools/${movingId}`);
+          expectStatus(movedRead, [200], "read the moved pool while the pod LIST is held");
+          expect(
+            JSON.stringify(poolOf(movedRead).placements) === JSON.stringify([secondId]),
+            "PATCH did not move the pool",
+          );
+          movingAgent = await poolAgentWithTask(api, movingId, `e2e-race-placement-${ctx.nonce}`);
         } finally {
           list.release();
         }
+        expect(!list.state.aborted, "The held pod LIST closed before its release");
         expect(
           await pollUntil(() => !!podFor(racingAgent), 30_000, 100),
           "The supervisor did not create a pod after the identity was cleared",
@@ -260,14 +313,26 @@ export const runtimePoolIdentity: Scenario = {
           podFor(racingAgent)?.spec.serviceAccountName === "controller-sa",
           `Cleared pool pod ran as ${podFor(racingAgent)?.spec.serviceAccountName}, not controller-sa`,
         );
+        const movedPod = () =>
+          destination.created.find((pod) => pod.metadata.labels["swarm.agent-id"] === movingAgent);
+        expect(
+          await pollUntil(() => !!podFor(movingAgent) || !!movedPod(), 30_000, 100),
+          "The supervisor did not create a pod after the pool moved",
+        );
+        expect(!podFor(movingAgent), "The pool's previous controller got a pod after the move");
+        expect(
+          movedPod()?.metadata.namespace === "e2e-b",
+          `Moved pool pod went to ${movedPod()?.metadata.namespace}, not e2e-b`,
+        );
         ctx.log(
-          "runtime-pool-identity: trait and name refusal, pool identity on pods, controller fallback, identity cleared mid-sweep",
+          "runtime-pool-identity: trait and name refusal, pool identity on pods, controller fallback, identity cleared and pool moved mid-sweep",
         );
       } finally {
         await sut.stop();
       }
     } finally {
       await kubernetes.server.stop(true);
+      await destination.server.stop(true);
     }
   },
 };
