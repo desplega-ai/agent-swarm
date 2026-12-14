@@ -36,14 +36,17 @@ async function agentFsGlobalConfigIds(ctx: ScenarioContext): Promise<Map<string,
  */
 function startAgentFs(ctx: ScenarioContext, key: string, org: string, drive: string) {
   const hosts: string[] = [];
+  const paths: string[] = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
       const url = new URL(request.url);
       hosts.push(request.headers.get("host") ?? "");
+      paths.push(url.pathname);
       const post = request.method === "POST";
-      if (url.pathname === "/auth/register") return Response.json({ apiKey: `af_svc_${ctx.nonce}` });
+      if (url.pathname === "/auth/register")
+        return Response.json({ apiKey: `af_svc_${ctx.nonce}` });
       if (url.pathname === "/auth/me") return Response.json({ id: "svc" });
       if (url.pathname === "/orgs") return Response.json(post ? { id: org } : { orgs: [] });
       if (url.pathname === `/orgs/${org}/drives`)
@@ -63,7 +66,13 @@ function startAgentFs(ctx: ScenarioContext, key: string, org: string, drive: str
       return Response.json({ error: "NOT_FOUND", message: `not found: ${path}` }, { status: 404 });
     },
   });
-  return { origin: `http://127.0.0.1:${server.port}`, hosts, stop: () => server.stop(true) };
+  return {
+    origin: `http://127.0.0.1:${server.port}`,
+    hosts,
+    /** Requests for drive files, not the seeder's provisioning routes. */
+    fileRequests: () => paths.filter((path) => path.includes("/files/")),
+    stop: () => server.stop(true),
+  };
 }
 
 /**
@@ -171,6 +180,82 @@ export const scriptFsPrivateAgentFs: Scenario = {
         `stored config cannot choose the trusted origin: ${String(steeredRun.result)}`,
       );
       expect(configured.hosts.length === 0, "the configured agent-fs got no request");
+    });
+  },
+};
+
+async function setGlobalConfig(ctx: ScenarioContext, key: string, value: string): Promise<void> {
+  const response = await ctx.api("PUT", "/api/config", { body: { scope: "global", key, value } });
+  expectStatus(response, [200], `set global config ${key}`);
+}
+
+const READ_SEED = `export default async (_args, ctx) => {
+  try { return await ctx.fs.readFile("/afs/notes/seed.md"); } catch (e) { return "err:" + e.message; }
+};`;
+
+/**
+ * A stored GLOBAL AGENT_FS_API_URL never becomes the trusted origin, also after a restart.
+ * The trailing slash matters: the boot seeder strips it and writes the result back to
+ * process.env, so the live value no longer equals the injected stored value. The trusted
+ * value must come from the environment the process started with, not from process.env.
+ */
+export const scriptFsStoredAgentFsUrl: Scenario = {
+  name: "script-fs-stored-agent-fs-url",
+  order: 454,
+  async run(ctx) {
+    const cleanup = new Cleanup();
+    const key = `af_own_${ctx.nonce}`;
+    const org = `org-${ctx.nonce}`;
+    const drive = `drive-${ctx.nonce}`;
+    const before = new Set((await agentFsGlobalConfigIds(ctx)).keys());
+    const deployed = startAgentFs(ctx, key, org, drive);
+    const stored = startAgentFs(ctx, key, org, drive);
+    cleanup.add("stop agent-fs stubs", () => {
+      deployed.stop();
+      stored.stop();
+    });
+    cleanup.add("drop agent-fs config and restart without it", async () => {
+      for (const [id, name] of await agentFsGlobalConfigIds(ctx)) {
+        if (before.has(id)) continue;
+        expectStatus(await ctx.api("DELETE", `/api/config/${id}`), [200], `remove ${name}`);
+      }
+      await ctx.restartSut();
+    });
+
+    await cleanup.around(async () => {
+      const agentId = await registerAgent(ctx, "stored-agent-fs");
+      for (const [name, value] of [
+        ["AGENT_FS_API_KEY", key],
+        ["AGENT_FS_DEFAULT_ORG_ID", org],
+        ["AGENT_FS_DEFAULT_DRIVE_ID", drive],
+      ] as const) {
+        const configId = await setAgentConfig(ctx, agentId, name, value);
+        cleanup.add(`remove agent ${name}`, async () => {
+          await ctx.api("DELETE", `/api/config/${configId}`);
+        });
+      }
+      await setGlobalConfig(ctx, "AGENT_FS_API_URL", `${stored.origin}/`);
+
+      for (const deployment of [undefined, deployed.origin]) {
+        const label = deployment ? "with a deployment URL" : "without a deployment URL";
+        await ctx.restartSut(deployment ? { env: { AGENT_FS_API_URL: deployment } } : undefined);
+        const run = await runScript(
+          ctx,
+          agentId,
+          { executor: "quickjs", intent: `e2e stored agent-fs ${ctx.nonce}`, source: READ_SEED },
+          `quickjs ctx.fs to a stored global agent-fs URL, ${label}`,
+        );
+        expectRunOk(run, `stored global agent-fs URL, ${label}`);
+        expect(
+          PRIVATE_REFUSAL.test(String(run.result)),
+          `stored global config cannot choose the trusted origin, ${label}: ${String(run.result)}`,
+        );
+        expect(
+          stored.fileRequests().length === 0,
+          `the stored agent-fs got no drive request, ${label}: ${JSON.stringify(stored.fileRequests())}`,
+        );
+      }
+      expect(deployed.fileRequests().length === 0, "the deployment agent-fs got no drive request");
     });
   },
 };
