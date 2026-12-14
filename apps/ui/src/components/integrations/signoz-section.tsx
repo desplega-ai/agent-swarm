@@ -8,7 +8,7 @@ import {
   useCreateMcpServer,
   useInstallMcpServer,
 } from "@/api/hooks/use-mcp-servers";
-import { useSigNozConnection } from "@/api/hooks/use-signoz";
+import { useSigNozConnection, useSigNozRegions } from "@/api/hooks/use-signoz";
 import { OAuthSection, OAuthSectionRow, OAuthStatusRow } from "@/components/shared/oauth-section";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,7 +20,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SIGNOZ_REGIONS, sigNozServer } from "@/lib/signoz";
+import { sigNozServer } from "@/lib/signoz";
 
 export function SigNozSection() {
   return (
@@ -44,8 +44,10 @@ export function SigNozSection() {
 
 function SigNozCloudSection() {
   const { server, region, status, loading, error } = useSigNozConnection();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const regions = useSigNozRegions(pickerOpen);
   const [selection, setSelection] = useState("");
-  const selectedRegion = SIGNOZ_REGIONS.find((r) => r === selection);
+  const selectedRegion = regions.find((r) => r === selection);
   const [params] = useSearchParams();
   const create = useCreateMcpServer();
   const authorize = useStartMcpOAuthConnect();
@@ -90,6 +92,9 @@ function SigNozCloudSection() {
   } else if (connected) {
     description =
       "Agents with this server installed share the SigNoz service account’s permissions.";
+  } else if (server?.installCount === 0) {
+    description =
+      "To change the region, choose Manage server → Delete, then return to SigNoz and select another region.";
   }
   return (
     <OAuthSection title="SigNoz Cloud">
@@ -119,12 +124,17 @@ function SigNozCloudSection() {
           )}
           <div className="flex flex-wrap items-center gap-2">
             {!server && (
-              <Select value={selection} onValueChange={setSelection} disabled={busy}>
+              <Select
+                value={selection}
+                onValueChange={setSelection}
+                onOpenChange={setPickerOpen}
+                disabled={busy}
+              >
                 <SelectTrigger aria-label="SigNoz Cloud region">
                   <SelectValue placeholder="Select region" />
                 </SelectTrigger>
                 <SelectContent>
-                  {SIGNOZ_REGIONS.map((r) => (
+                  {regions.map((r) => (
                     <SelectItem value={r} key={r}>
                       {r.toUpperCase()}
                     </SelectItem>
@@ -147,10 +157,25 @@ function SigNozCloudSection() {
   );
 }
 
+// These adapters load the agent's installed HTTP servers in addition to the swarm MCP.
+const installedMcpHarnesses = new Set([
+  "claude",
+  "codex",
+  "pi",
+  "opencode",
+  "antigravity",
+  "acp",
+  "fx",
+  "grok",
+]);
+
 function InstallForAgent({ serverId }: { serverId: string }) {
   const [agentId, setAgentId] = useState("");
   const agents = useAgents();
-  const installed = useAgentMcpServers(agentId);
+  const agent = agents.data?.find((a) => a.id === agentId);
+  const harness = agent?.harnessProvider ?? agent?.provider;
+  const supported = !!harness && installedMcpHarnesses.has(harness);
+  const installed = useAgentMcpServers(agentId, supported);
   const install = useInstallMcpServer();
   const existing = installed.data?.servers.find((s) => s.name === "signoz" && s.isActive);
   const error = agents.error ?? installed.error;
@@ -174,14 +199,14 @@ function InstallForAgent({ serverId }: { serverId: string }) {
         </Select>
         <Button
           size="sm"
-          disabled={!agentId || !installed.data || !!existing || !!error}
+          disabled={!supported || !installed.data || !!existing || !!error}
           status={install.isPending ? "loading" : "idle"}
           onClick={() =>
             install.mutate(
               { serverId, agentId },
               {
                 onSuccess: () =>
-                  toast.success("SigNoz installed. Start a new task to use its tools."),
+                  toast.success("SigNoz installed. Start a new task to verify the connection."),
                 onError: (err) => toast.error(err.message),
               },
             )
@@ -190,6 +215,18 @@ function InstallForAgent({ serverId }: { serverId: string }) {
           {existing?.id === serverId ? "Installed" : "Install"}
         </Button>
       </div>
+      {harness === "acp" && (
+        <p className="text-sm text-muted-foreground">
+          The ACP target must support HTTP MCP servers to use SigNoz.
+        </p>
+      )}
+      {agent && !supported && (
+        <p role="alert" className="text-sm">
+          {harness
+            ? "This agent’s harness doesn’t load installed MCP servers. Choose another agent."
+            : "This agent hasn’t reported its harness yet. Start the worker or choose another agent."}
+        </p>
+      )}
       {existing && existing.id !== serverId && (
         <p role="alert" className="text-sm">
           This agent already has a different MCP server named signoz.

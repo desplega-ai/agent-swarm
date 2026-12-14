@@ -1,10 +1,12 @@
 import type { McpServer } from "../api/types";
 import type { IntegrationStatus } from "./integrations-status";
 
-// Keep the OAuth hosts in sync with https://api.signoz.cloud/v2/regions.
-export const SIGNOZ_REGIONS = ["us", "us2", "eu", "eu2", "in", "in2"] as const;
+// Accept only one DNS label. Never use a host or URL supplied by region discovery.
+export function isSigNozRegion(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value);
+}
 
-export function sigNozServer(region: (typeof SIGNOZ_REGIONS)[number]) {
+export function sigNozServer(region: string) {
   return {
     name: "signoz",
     transport: "http",
@@ -21,7 +23,9 @@ export function findSigNozServer(servers: McpServer[]) {
 // Do not start OAuth or install a manually configured endpoint based on its name.
 export function sigNozRegion(server: McpServer) {
   if (server.transport !== "http" || server.headers || server.headerConfigKeys) return;
-  return SIGNOZ_REGIONS.find((region) => server.url === sigNozServer(region).url);
+  // A saved connection must still work if region discovery is offline.
+  const region = server.url?.split(".")[1];
+  if (isSigNozRegion(region) && server.url === sigNozServer(region).url) return region;
 }
 
 export function sigNozStatus(server: McpServer | undefined, connected: boolean): IntegrationStatus {
