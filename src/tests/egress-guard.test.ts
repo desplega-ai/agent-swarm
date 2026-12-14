@@ -153,6 +153,9 @@ const DNS: Record<string, string[]> = {
   "agent-fs.linklocal.example": ["10.0.0.9", "169.254.169.254"],
   "agent-fs.metadata6.example": ["fd00:ec2::254"],
   "agent-fs.metadata4.example": ["100.100.100.200"],
+  localhost: ["::1", "127.0.0.1"],
+  // A hosts file can point a loopback name anywhere.
+  "agent-fs.localhost": ["169.254.169.254"],
 };
 const resolve = async (host: string) => {
   const answer = DNS[host];
@@ -423,6 +426,26 @@ describe("allowPrivateOrigin", () => {
       await expect(guarded(`${origin}/x`)).rejects.toThrow(/private or loopback/);
     }
     expect(hops).toHaveLength(3);
+  });
+
+  test("a loopback name origin is resolved, checked and pinned like other names", async () => {
+    const { base, connects } = fakeNetwork({});
+    const guarded = createGuardedFetch(base, {
+      policy: DENY,
+      resolve,
+      allowPrivateOrigin: (url) => url.origin === "http://localhost:3013",
+    });
+    expect((await guarded("http://localhost:3013/x")).status).toBe(200);
+    expect(connects).toEqual([{ url: "http://127.0.0.1:3013/x", serverName: null }]);
+
+    const origin = "http://agent-fs.localhost";
+    const metadata = createGuardedFetch(base, {
+      policy: DENY,
+      resolve,
+      allowPrivateOrigin: (url) => url.origin === origin,
+    });
+    await expect(metadata(`${origin}/x`)).rejects.toThrow(/private or loopback/);
+    expect(connects).toHaveLength(1);
   });
 
   test("an allowlist still applies to the origin", async () => {
