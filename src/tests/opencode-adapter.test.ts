@@ -1382,6 +1382,7 @@ describe("OpencodeSession — context-bound note", () => {
     await Bun.sleep(20);
     expect(host.synthetics).toEqual([
       {
+        id: expect.stringMatching(/^msg_/),
         sessionID: SESSION_ID,
         text: await renderContextBoundNote(1_000, "openrouter/google/gemini-3-flash-preview"),
         delivery: "steer",
@@ -1458,6 +1459,75 @@ describe("OpencodeSession — context-bound note", () => {
       await f.session.abort();
     }
   });
+
+  test.each([
+    "none",
+    "root-user",
+    "root-synthetic",
+    "child-synthetic",
+  ])("an in-flight context note admitted after success excludes only itself, not %s", async (otherInput) => {
+    const f = await startSession([], boundConfig("1000"));
+    await waitFor(() => f.host.prompts.length === 1);
+    const injecting = deferred<void>();
+    const admit = deferred<void>();
+    const injected = deferred<void>();
+    const readFinished = deferred<void>();
+    const synthetic = spyOn(f.host.sessions, "synthetic").mockImplementation(async (input) => {
+      injecting.resolve();
+      await admit.promise;
+      f.host.inboxes.set(SESSION_ID, [
+        {
+          ...input,
+          id: input.id ?? "msg_sdk_assigned",
+          type: "synthetic",
+        },
+      ]);
+      injected.resolve();
+      return {};
+    });
+    spyOn(f.host.experimental.session, "wait").mockImplementation(() => injected.promise);
+    const active = f.host.sessions.active;
+    spyOn(f.host.sessions, "active").mockImplementation(async () => {
+      const result = await active();
+      readFinished.resolve();
+      return result;
+    });
+    try {
+      f.session.handleOpencodeEvent(ev("session.execution.started", { sessionID: SESSION_ID }));
+      f.session.handleOpencodeEvent(step(SESSION_ID, 5000));
+      await injecting.promise;
+      f.session.handleOpencodeEvent(
+        ev("session.created", { sessionID: "ses_child", parentID: SESSION_ID }),
+      );
+      f.session.handleOpencodeEvent(succeeded);
+      admit.resolve();
+      await injected.promise;
+      const ownNote = f.host.inboxes.get(SESSION_ID)![0]!;
+      if (otherInput !== "none") {
+        const owner = otherInput === "child-synthetic" ? "ses_child" : SESSION_ID;
+        f.host.inboxes.set(owner, [
+          ...(f.host.inboxes.get(owner) ?? []),
+          {
+            ...ownNote,
+            id: otherInput === "root-synthetic" ? "msg_other" : ownNote.id,
+            type: otherInput === "root-user" ? "user" : "synthetic",
+          },
+        ]);
+        await readFinished.promise;
+        expect(f.session.isFinished).toBe(false);
+        expect(f.host.closeCalls).toBe(0);
+        f.host.inboxes.set(owner, owner === SESSION_ID ? [ownNote] : []);
+        await f.host.push(ev("session.inbox.delivered", { sessionID: owner }));
+      }
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+      expect(synthetic).toHaveBeenCalledTimes(1);
+      expect(f.host.closeCalls).toBe(1);
+    } finally {
+      admit.resolve();
+      injected.resolve();
+      await f.session.abort();
+    }
+  }, 1_000);
 
   test("no-op below the threshold and for a child session's steps", async () => {
     const { session, host } = await startSession([], boundConfig("1000"));

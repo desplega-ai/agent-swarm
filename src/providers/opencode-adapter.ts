@@ -601,6 +601,7 @@ export class OpencodeSession implements ProviderSession {
   // Prompt admission invalidates a candidate, but only execution events make
   // an idle root active. Non-resuming notes must not be queued while idle.
   private rootActive = false;
+  private readonly contextBoundNoteId = `msg_${crypto.randomUUID()}`;
   private lifecycleGeneration = 0;
   private checkingLifecycle = false;
   private lifecycleCheckRequested = false;
@@ -650,6 +651,7 @@ export class OpencodeSession implements ProviderSession {
       // leaves an idle session idle. Same route as OpenCode's own Plan reminder.
       inject: (note) =>
         host.sessions.synthetic({
+          id: this.contextBoundNoteId,
           sessionID: _sessionId,
           text: note,
           delivery: "steer",
@@ -990,7 +992,16 @@ export class OpencodeSession implements ProviderSession {
         this.host.sessions.inbox.list({ sessionID }, { signal }),
       );
       if (!Array.isArray(inbox)) throw new Error("invalid session inbox response");
-      inboxPending ||= inbox.length > 0;
+      // A non-resuming reminder can finish admission after root success. It
+      // does not represent work or a child report; exclude only our exact note.
+      inboxPending ||= inbox.some(
+        (item) =>
+          !(
+            sessionID === this._sessionId &&
+            item?.type === "synthetic" &&
+            item.id === this.contextBoundNoteId
+          ),
+      );
     }
     const active = await this.readLifecycle((signal) => this.host.sessions.active({ signal }));
     if (

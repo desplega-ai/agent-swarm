@@ -10,6 +10,10 @@ import {
 import type { ProviderEvent } from "../../providers/types";
 
 const directory = process.argv[2]!;
+const lateNote = process.argv[3] === "late-note";
+const noteEntered = deferred();
+const noteAdmitted = deferred();
+let noteID: string | undefined;
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -117,7 +121,7 @@ const protocolFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
     turns.set(actor, turn + 1);
     if (actor === "developer" && turn === 0) await gate(request, leadGate.promise);
     if (actor === "reviewer") await gate(request, developerGate.promise);
-    const spawn = actor !== "reviewer" && turn === 0;
+    const spawn = !lateNote && actor !== "reviewer" && turn === 0;
     const child = actor === "lead" ? "developer" : "reviewer";
     const childDone = body.messages.some(
       (message: any) =>
@@ -147,7 +151,8 @@ const protocolFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
         }
       : {
           role: "assistant",
-          content: actor === "reviewer" || childDone ? done(actor) : "WAITING_FOR_CHILD",
+          content:
+            lateNote || actor === "reviewer" || childDone ? done(actor) : "WAITING_FOR_CHILD",
         };
     const chunk = (value: unknown, finish: string | null = null) =>
       `data: ${JSON.stringify({
@@ -156,6 +161,9 @@ const protocolFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
         created: 1,
         model: "fixture",
         choices: [{ index: 0, delta: value, finish_reason: finish }],
+        ...(lateNote
+          ? { usage: { prompt_tokens: 5000, completion_tokens: 1, total_tokens: 5001 } }
+          : {}),
       })}\n\n`;
     return new Response(
       `${chunk(delta)}${chunk({}, spawn ? "tool_calls" : "stop")}data: [DONE]\n\n`,
@@ -232,9 +240,34 @@ _setOpencodeSdkLoaderForTests(async () => ({
         const realHost = host;
         return new Proxy(realHost, {
           get(target, key) {
+            if (key === "experimental" && lateNote)
+              return {
+                ...target.experimental,
+                session: {
+                  ...target.experimental.session,
+                  wait: async (...args: Parameters<typeof target.experimental.session.wait>) => {
+                    // Hold settlement until the real non-resuming inbox write lands.
+                    await noteAdmitted.promise;
+                    return target.experimental.session.wait(...args);
+                  },
+                },
+              };
             if (key === "sessions")
               return {
                 ...target.sessions,
+                ...(lateNote
+                  ? {
+                      synthetic: async (input: Parameters<typeof target.sessions.synthetic>[0]) => {
+                        noteEntered.resolve();
+                        await firstRootTerminal.promise;
+                        await target.experimental.session.wait({ sessionID: rootID });
+                        const item = await target.sessions.synthetic(input);
+                        noteID = item.id;
+                        noteAdmitted.resolve();
+                        return item;
+                      },
+                    }
+                  : {}),
                 create: async (input: Parameters<typeof target.sessions.create>[0]) => {
                   const root = await target.sessions.create(input);
                   rootID = root.id;
@@ -261,12 +294,13 @@ _setOpencodeSdkLoaderForTests(async () => ({
                           terminalOrder.push(actor ?? "unknown");
                           if (actor === "developer") developerGate.resolve();
                           if (event.data.sessionID === rootID && ++rootTerminals === 1) {
+                            if (lateNote) await noteEntered.promise;
                             const jobs = await target.experimental.job.list({
                               sessionID: rootID,
                               descendants: true,
                             });
                             pendingAtFirstRootTerminal = jobs.length;
-                            assert.equal(jobs.length, 1);
+                            assert.equal(jobs.length, lateNote ? 0 : 1);
                           }
                         }
                         yield event;
@@ -289,8 +323,8 @@ _setOpencodeSdkLoaderForTests(async () => ({
                 closeCalls++;
                 closePromise = (async () => {
                   try {
-                    assert.equal(rootTerminals >= 2, true);
-                    assert.equal(actors.size, 3);
+                    assert.equal(rootTerminals >= (lateNote ? 1 : 2), true);
+                    assert.equal(actors.size, lateNote ? 1 : 3);
                     assert.equal(
                       (await target.experimental.job.list({ sessionID: rootID, descendants: true }))
                         .length,
@@ -299,8 +333,10 @@ _setOpencodeSdkLoaderForTests(async () => ({
                     const byActor = Object.fromEntries(
                       [...actors].map(([id, actor]) => [actor.agent, { id, ...actor }]),
                     );
-                    assert.equal(byActor.developer.parentID, rootID);
-                    assert.equal(byActor.reviewer.parentID, byActor.developer.id);
+                    if (!lateNote) {
+                      assert.equal(byActor.developer.parentID, rootID);
+                      assert.equal(byActor.reviewer.parentID, byActor.developer.id);
+                    }
                     for (const [id, { agent }] of actors) {
                       const context = await target.sessions.context({ sessionID: id });
                       const parts = context
@@ -311,9 +347,14 @@ _setOpencodeSdkLoaderForTests(async () => ({
                         `persisted ${agent} final`,
                       );
                       const tools = parts.filter((part) => part.type === "tool");
-                      assert.equal(tools.length, agent === "reviewer" ? 0 : 1);
+                      assert.equal(tools.length, lateNote || agent === "reviewer" ? 0 : 1);
                       for (const tool of tools) assert.equal(tool.state.status, "completed");
-                      assert.equal((await target.sessions.inbox.list({ sessionID: id })).length, 0);
+                      const inbox = await target.sessions.inbox.list({ sessionID: id });
+                      assert.equal(inbox.length, lateNote ? 1 : 0);
+                      if (lateNote) {
+                        assert.equal(inbox[0]!.id, noteID);
+                        assert.equal(inbox[0]!.type, "synthetic");
+                      }
                       finalActors.push(agent);
                     }
                     const active = await target.sessions.active();
@@ -351,7 +392,11 @@ try {
     cwd: join(directory, "project"),
     logFile: join(directory, "fixture.log"),
     model: "helmcode/fixture",
-    env: { HELMCODE_API_KEY: "synthetic-key", HELMCODE_BASE_URL: "http://protocol.invalid/v1" },
+    env: {
+      HELMCODE_API_KEY: "synthetic-key",
+      HELMCODE_BASE_URL: "http://protocol.invalid/v1",
+      ...(lateNote ? { CONTEXT_BOUND_NOTE_TOKENS: "1000" } : {}),
+    },
     systemPrompt: markers.lead,
     prompt: "Run the synthetic native chain",
   });
@@ -384,8 +429,10 @@ try {
     emitted.some((event) => event.type === "error"),
     false,
   );
-  assert.ok(terminalOrder.lastIndexOf("reviewer") < terminalOrder.lastIndexOf("developer"));
-  assert.ok(terminalOrder.lastIndexOf("developer") < terminalOrder.lastIndexOf("lead"));
+  if (!lateNote) {
+    assert.ok(terminalOrder.lastIndexOf("reviewer") < terminalOrder.lastIndexOf("developer"));
+    assert.ok(terminalOrder.lastIndexOf("developer") < terminalOrder.lastIndexOf("lead"));
+  }
   console.log(
     JSON.stringify({
       result: "PASS",
@@ -399,6 +446,7 @@ try {
       results: emitted.filter((event) => event.type === "result").length,
       unexpectedRequests,
       terminalOrder,
+      lateNoteAdmitted: lateNote && !!noteID,
     }),
   );
 } finally {

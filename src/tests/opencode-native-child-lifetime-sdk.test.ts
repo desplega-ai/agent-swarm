@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
-test(
-  "actual adapter keeps the real SDK alive through native developer → reviewer delivery",
-  async () => {
+test.each(["native-chain", "late-note"])(
+  "actual adapter settles the real SDK: %s",
+  async (scenario) => {
     const directory = await mkdtemp(join(tmpdir(), "opencode-native-lifetime-"));
     try {
       for (const name of ["home", "config", "data", "cache", "state", "temp", "project"]) {
@@ -20,6 +20,7 @@ test(
             "--no-env-file",
             join(import.meta.dir, "fixtures/opencode-native-child-lifetime.ts"),
             directory,
+            scenario,
           ],
           {
             env: {
@@ -43,11 +44,12 @@ test(
       }
       expect(JSON.parse(result.stdout.trim().split("\n").at(-1)!)).toMatchObject({
         result: "PASS",
-        pendingAtFirstRootTerminal: 1,
+        pendingAtFirstRootTerminal: scenario === "late-note" ? 0 : 1,
         closeCalls: 1,
         realCloseCompleted: true,
         consumerCompleted: true,
-        finalActors: ["developer", "lead", "reviewer"],
+        finalActors: scenario === "late-note" ? ["lead"] : ["developer", "lead", "reviewer"],
+        lateNoteAdmitted: scenario === "late-note",
         childOutputLeaked: false,
         results: 1,
         unexpectedRequests: 0,
