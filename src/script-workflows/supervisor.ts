@@ -78,11 +78,28 @@ export async function startScriptRunProcess(
     throw err;
   }
   managed.set(run.id, { execution });
-  await updateScriptRun(run.id, {
+  // Guarded: `start` and the credential mint above await, so a pause or cancel
+  // posted meanwhile already moved the row off `running` while this process was
+  // still spawning (`terminateScriptRunProcess` found nothing to stop). Writing
+  // `running` over that would resurrect the run, so stop the orphan instead.
+  const claimed = await updateScriptRunIfRunning(run.id, {
     status: "running",
     pid: execution.pid,
     lastHeartbeatAt: new Date().toISOString(),
   });
+  if (!claimed) {
+    managed.delete(run.id);
+    try {
+      await execution.terminate("SIGTERM");
+    } finally {
+      try {
+        await credential.release();
+      } finally {
+        await execution.cleanup();
+      }
+    }
+    return;
+  }
 
   execution.exited
     .then(async ({ exitCode, stderr, terminated }) => {
