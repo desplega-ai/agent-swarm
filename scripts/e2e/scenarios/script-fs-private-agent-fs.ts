@@ -31,12 +31,14 @@ async function agentFsGlobalConfigIds(ctx: ScenarioContext): Promise<Map<string,
 
 /**
  * A loopback agent-fs stub: the boot seeder's provisioning routes, plus one drive file.
+ * A PUT to a file keeps its bytes in memory and a later GET returns them.
  * `/hop/same/<path>` redirects within this origin; `/hop/name/<path>` sends the same
  * server under another host name, which is another origin.
  */
 function startAgentFs(ctx: ScenarioContext, key: string, org: string, drive: string) {
   const hosts: string[] = [];
   const paths: string[] = [];
+  const files = new Map<string, Uint8Array>();
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -62,6 +64,14 @@ function startAgentFs(ctx: ScenarioContext, key: string, org: string, drive: str
         const location = `http://${host}/orgs/${org}/drives/${drive}/files${hop[2]}/raw`;
         return new Response(null, { status: 302, headers: { location } });
       }
+      if (raw && request.method === "PUT") {
+        return request.arrayBuffer().then((body) => {
+          files.set(path, new Uint8Array(body));
+          return Response.json({ path });
+        });
+      }
+      const stored = raw ? files.get(path) : undefined;
+      if (stored) return new Response(stored);
       if (raw && path === "/notes/seed.md") return new Response(SEED);
       // Holds the drive request open, so a script fetch can run while it is in flight.
       if (raw && path === "/notes/slow.md") return Bun.sleep(500).then(() => new Response(SEED));
@@ -73,6 +83,11 @@ function startAgentFs(ctx: ScenarioContext, key: string, org: string, drive: str
     hosts,
     /** Requests for drive files, not the seeder's provisioning routes. */
     fileRequests: () => paths.filter((path) => path.includes("/files/")),
+    /** The bytes a PUT stored at a drive path, as UTF-8 text. */
+    written: (path: string) => {
+      const bytes = files.get(path);
+      return bytes ? new TextDecoder().decode(bytes) : undefined;
+    },
     stop: () => server.stop(true),
   };
 }
@@ -91,6 +106,7 @@ export const scriptFsPrivateAgentFs: Scenario = {
     const key = `af_own_${ctx.nonce}`;
     const org = `org-${ctx.nonce}`;
     const drive = `drive-${ctx.nonce}`;
+    const written = `written by the script ${ctx.nonce}\n`;
     const before = new Set((await agentFsGlobalConfigIds(ctx)).keys());
     const deployed = startAgentFs(ctx, key, org, drive);
     const configured = startAgentFs(ctx, key, org, drive);
@@ -140,6 +156,10 @@ export const scriptFsPrivateAgentFs: Scenario = {
   const probe = () => attempt(async () => String((await fetch("${deployed.origin}/auth/me")).status));
   return {
     drive: await attempt(() => ctx.fs.readFile("/afs/notes/seed.md")),
+    write: await attempt(async () => {
+      await ctx.fs.writeFile("/afs/notes/written.md", ${JSON.stringify(written)});
+      return ctx.fs.readFile("/afs/notes/written.md");
+    }),
     same: await attempt(() => ctx.fs.readFile("/afs/hop/same/notes/seed.md")),
     name: await attempt(() => ctx.fs.readFile("/afs/hop/name/notes/seed.md")),
     direct: await probe(),
@@ -169,6 +189,11 @@ export const scriptFsPrivateAgentFs: Scenario = {
       expectRunOk(run, "quickjs ctx.fs to the deployment's private agent-fs");
       const result = asRecord(run.result);
       expect(result.drive === SEED, `ctx.fs reads the drive: ${JSON.stringify(result)}`);
+      expect(result.write === written, `ctx.fs writes the drive: ${String(result.write)}`);
+      expect(
+        deployed.written("/notes/written.md") === written,
+        `the drive holds the written bytes: ${JSON.stringify(deployed.written("/notes/written.md"))}`,
+      );
       expect(result.same === SEED, `a same-origin redirect is followed: ${result.same}`);
       expect(
         PRIVATE_REFUSAL.test(String(result.name)),
