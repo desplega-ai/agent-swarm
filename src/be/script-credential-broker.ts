@@ -81,10 +81,11 @@ function toScriptUserConfig(configs: Awaited<ReturnType<typeof getResolvedConfig
 }
 
 /**
- * The origin of `AGENT_FS_API_URL` in the deployment environment, ignoring
- * stored config that the server copies into `process.env`. A lead agent, or a
- * script it runs, can write stored config at any scope; only the operator sets
- * the deployment environment. The quickjs egress guard trusts this origin only.
+ * The origin of `AGENT_FS_API_URL` in the environment the process started
+ * with, ignoring stored config that the server copies into `process.env` and
+ * the agent-fs seeder's write-back. A lead agent, or a script it runs, can write
+ * stored config at any scope; only the operator sets the deployment
+ * environment. The quickjs egress guard trusts this origin only.
  */
 function deploymentAgentFsOrigin(): string | undefined {
   const value = readDeploymentEnv("AGENT_FS_API_URL")?.trim();

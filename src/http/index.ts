@@ -20,6 +20,7 @@ import {
 import { startTaskSearchBackfill, stopTaskSearchBackfill } from "../be/db/tasks/search-index";
 import { startDbRetention, stopDbRetention } from "../be/db-retention";
 import { seedDbRetentionDefaults } from "../be/db-retention-defaults";
+import { startupEnvValue } from "../be/deployment-env";
 import { startEventLoopLagProbe, stopEventLoopLagProbe, withLoopPath } from "../be/event-loop-lag";
 import { startHumanFreeDrain, stopHumanFreeDrain } from "../be/human-free-drain";
 import { initMcpEventsDispatcher } from "../be/mcp-events/dispatcher";
@@ -112,7 +113,7 @@ import { handleCodexOAuthSlots } from "./codex-oauth-slots";
 import { handleComb } from "./comb";
 import { handleConfig } from "./config";
 import { handleContext } from "./context";
-import { getDeploymentEnvValue, handleCore, loadGlobalConfigsIntoEnv } from "./core";
+import { handleCore, loadGlobalConfigsIntoEnv } from "./core";
 import { handleDbQuery } from "./db-query";
 import { handleDesignSystem } from "./design-system";
 import { handleEvents } from "./events";
@@ -756,7 +757,8 @@ try {
 warnIfCorsAllowsAnyOrigin();
 // Before any embed: the provider exempts only the deployment env's base URL
 // from the SSRF check, and it fixes that choice when it builds its client.
-setDeploymentEnvReader(getDeploymentEnvValue);
+// The startup copy, not the live env: stored config and seeders write the live env.
+setDeploymentEnvReader(startupEnvValue);
 
 // Register every stored secret (config secrets of all scopes, OAuth and MCP
 // OAuth credentials, script API tokens) with the scrubber before listen, so
