@@ -815,8 +815,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.3.0-rc.1
-ARG DSH_SHA512=a6199a7fdd5d9a89b47d0eda1e12f3dfb7d5f2397a3406e9658094777fe0f0027a89fc11be5cb96d646bf67ce0a0014f27f9f44868868091bd92c6922e658f28
+ARG DSH_VERSION=0.3.0-rc.2
+ARG DSH_SHA512=049d2e22be48cca4edde780e37ac30ce5d523534e65383cc1663cede5a5ac4e1a07e4eccae4efae5789ef96a6d9a6ee52bdc1656cd34e3e8956939ae3e400cfc
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1797220838-ge3d90f
-ARG AMP_SHA512_AMD64=878a91c002fbbe3fb70fae451d8d960bd28831a585a6dac5e12f89ee0b7e97f8dc642dd42ec600c9bee3da2a9004fe6a33233a6080a8712bef3fbf321d341ca8
-ARG AMP_SHA512_ARM64=0da9b2c9d3aea0312f5dd05f764b8443e352e4fe8e4bac5790ff316f18847d27901e526f52b1c02f3dbefa9cef51f66c6403ae729f7b19fd0199b62f7ba92c94
+ARG AMP_VERSION=0.0.1797249645-g0a715d
+ARG AMP_SHA512_AMD64=1e00ce8038740e10b6db149d04fc2238c222198509e211770fe01ebd77608ee1dd21883a77d8ee0c22ad4ef5c69310ad983422511c8b2bfdf459283765c8ccd9
+ARG AMP_SHA512_ARM64=d1ea8def48203813f63898dc15beb85c38d89298a074aca09315dda57844962a4dd16fe464b7c4ec3039a80273a17f40ef36a1d7641c115138a0e3a26ddbb0de
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
