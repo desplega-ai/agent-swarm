@@ -182,6 +182,7 @@ export function scriptsApiToolResult(
   return toolOk(args.successMessage(data), {
     details: args.uncappedDetails ? successDetails : capDetails(successDetails),
     data: toolData,
+    omitStructuredDetails: true,
   });
 }
 

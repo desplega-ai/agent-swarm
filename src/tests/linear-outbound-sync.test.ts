@@ -10,7 +10,7 @@ import {
   LINEAR_BODY_MAX,
   teardownLinearOutboundSync,
 } from "../linear/outbound";
-import { taskSessionMap } from "../linear/sync";
+import { shownElicitations, taskSessionMap } from "../linear/sync";
 import {
   createStandaloneScheduleTask,
   prepareStandaloneScheduleTask,
@@ -40,6 +40,23 @@ mock.module("../linear/sync", () => ({
   postAgentSessionThought: mockPostAgentSessionThought,
   postAgentSessionAction: mockPostAgentSessionAction,
   endAgentSession: mockEndAgentSession,
+  addAgentSessionExternalUrls: () => Promise.resolve(true),
+  updateAgentSessionPlan: () => Promise.resolve(),
+  forgetShownElicitation: () => Promise.resolve(),
+  pendingSessionRequests: () => Promise.resolve([]),
+  postNextElicitation: () => Promise.resolve(),
+  sessionTasks: (sessionId: string) =>
+    [...taskSessionMap].filter(([, mapped]) => mapped === sessionId).map(([id]) => id),
+  joinSession: async (taskId: string, sessionId: string) => {
+    taskSessionMap.set(taskId, sessionId);
+  },
+  sessionForTask: async (taskId: string) => taskSessionMap.get(taskId),
+  forgetSessionTasks: async (sessionId: string) => {
+    for (const [taskId, mapped] of taskSessionMap) {
+      if (mapped === sessionId) taskSessionMap.delete(taskId);
+    }
+  },
+  shownElicitations,
   taskSessionMap,
 }));
 
@@ -255,6 +272,26 @@ describe("Linear Outbound Sync", () => {
       "Task completed.",
       "response",
     ]);
+    expect(mockCreateComment).not.toHaveBeenCalled();
+
+    const noSessionTaskId = "outbound-no-session-empty";
+    await createTrackerSync({
+      provider: "linear",
+      entityType: "task",
+      swarmId: noSessionTaskId,
+      externalId: "LIN-OUT-NO-SESSION-EMPTY",
+      syncDirection: "bidirectional",
+    });
+
+    workflowEventBus.emit("task.completed", { taskId: noSessionTaskId });
+    await waitForSwarmSync(noSessionTaskId);
+
+    expect(mockCreateComment).toHaveBeenCalledTimes(1);
+    expect((mockCreateComment.mock.calls[0] as unknown[])[0]).toEqual({
+      issueId: "LIN-OUT-NO-SESSION-EMPTY",
+      body: "Task completed.",
+    });
+    expect((await getTrackerSync("linear", "task", noSessionTaskId))!.lastSyncOrigin).toBe("swarm");
   });
 
   describe("formatLinearOutcomeBody", () => {

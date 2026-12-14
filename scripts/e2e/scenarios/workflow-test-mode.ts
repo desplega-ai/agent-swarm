@@ -1,7 +1,13 @@
 import { rm } from "node:fs/promises";
-import { expect } from "../http";
+import { expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { createWorkflow, triggerWorkflow, type WorkflowDef, waitForRun } from "./workflow-helpers";
+import {
+  createWorkflow,
+  triggerWorkflow,
+  type WorkflowDef,
+  waitForRun,
+  waitForStep,
+} from "./workflow-helpers";
 
 const FAST_RUN_LIMIT_MS = 2_000;
 const RUN_TIMEOUT_MS = 10_000;
@@ -21,7 +27,6 @@ export const workflowTestMode: Scenario = {
     const retryMarker = `/tmp/agent-swarm-test-mode-${ctx.nonce}`;
     await ctx.restartSut({ env: { AGENT_SWARM_TEST_MODE: "true" } });
     try {
-      const waitId = await createWorkflow(ctx, "wf-test-mode-wait", timeWaitDefinition());
       const retryId = await createWorkflow(
         ctx,
         "wf-test-mode-retry",
@@ -29,7 +34,7 @@ export const workflowTestMode: Scenario = {
       );
 
       // Sequential runs keep one run's work out of the other run's timing.
-      const waitElapsedMs = await measureCompletedRun(ctx, waitId);
+      const waitElapsedMs = await measurePinnedWait(ctx);
       const retryElapsedMs = await measureCompletedRun(ctx, retryId);
 
       expectFastRun(waitElapsedMs, "wait");
@@ -44,14 +49,51 @@ export const workflowTestMode: Scenario = {
   },
 };
 
-/** A 1ms wait followed by a script proves that the run resumed after the wait. */
-function timeWaitDefinition(): WorkflowDef {
-  return {
-    nodes: [
-      { id: "pause", type: "wait", config: { mode: "time", durationMs: 1 }, next: "done" },
-      { id: "done", type: "script", config: { runtime: "bash", script: "echo wait-done" } },
-    ],
-  };
+/** Edit the live duration while parked, then time the 1ms wait pinned at startup. */
+async function measurePinnedWait(ctx: ScenarioContext): Promise<number> {
+  const eventName = `e2e.release.${ctx.nonce}`;
+  const workflowId = await createWorkflow(
+    ctx,
+    "wf-test-mode-wait",
+    {
+      nodes: [
+        {
+          id: "hold",
+          type: "wait",
+          config: { mode: "event", eventName },
+          next: { event: "pause" },
+        },
+        {
+          id: "pause",
+          type: "wait",
+          config: { mode: "time", durationMs: "{{PAUSE_MS}}" },
+          next: "done",
+        },
+        { id: "done", type: "script", config: { runtime: "bash", script: "echo wait-done" } },
+      ],
+    },
+    { params: { PAUSE_MS: 1 } },
+  );
+  const { runId } = await triggerWorkflow(ctx, workflowId);
+  await waitForStep(ctx, runId, "hold", "waiting");
+  expectStatus(
+    await ctx.api("PUT", `/api/workflows/${workflowId}`, {
+      body: { params: { PAUSE_MS: 60_000 } },
+    }),
+    [200],
+    "edit the wait duration",
+  );
+
+  const startedAt = Date.now();
+  expectStatus(
+    await ctx.api("POST", `/api/workflow-runs/${runId}/events`, {
+      body: { name: eventName },
+    }),
+    [200],
+    "release the pinned run",
+  );
+  await waitForRun(ctx, runId, "completed", RUN_TIMEOUT_MS);
+  return Date.now() - startedAt;
 }
 
 /**

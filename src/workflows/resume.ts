@@ -6,7 +6,6 @@ import {
   getCompletedStepNodeIds,
   getPendingEventWaitNames,
   getPendingWaitsByEvent,
-  getRunWorkflow,
   getTaskByWorkflowRunStepId,
   getWaitStateById,
   getWorkflowRun,
@@ -66,7 +65,6 @@ import { startForeachDrive } from "./foreach-driver";
 import {
   FOREACH_TERMINAL_STEP_STATUSES,
   type ForeachChildOutcome,
-  isRetryPending,
   parseSyntheticNodeId,
   resolveForeachParent,
   settleForeachChild,
@@ -74,6 +72,7 @@ import {
 import { getSecretInputKeys } from "./input";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { findWorkflowReadinessProblems, formatReadinessProblems } from "./readiness";
+import { getRenderedRunWorkflow } from "./run-definition";
 import { hasOwedSuccessors } from "./successor-routing";
 import {
   checkpointPortStepAndResolveSuccessors,
@@ -268,7 +267,7 @@ async function resumeFromTaskCompletionUnguarded(
     return;
   }
 
-  const workflow = await getRunWorkflow(run);
+  const workflow = await getRenderedRunWorkflow(run);
   if (!workflow) return;
 
   // Checkpoint: atomic step completion + context update
@@ -384,7 +383,7 @@ async function handleTaskFailureUnguarded(
     return;
   }
 
-  const workflow = await getRunWorkflow(run);
+  const workflow = await getRenderedRunWorkflow(run);
   if (!workflow) return;
 
   if (options.retryable) {
@@ -462,7 +461,7 @@ async function recordLateForeachOutcome(
   outcome: ForeachChildOutcome,
 ): Promise<void> {
   if (run.status !== "failed") return;
-  const workflow = await getRunWorkflow(run);
+  const workflow = await getRenderedRunWorkflow(run);
   if (!workflow || !resolveForeachParent(workflow.definition, step.nodeId)) return;
   await settleForeachChild(
     workflow.definition,
@@ -520,7 +519,7 @@ export async function retryFailedRun(runId: string, registry: ExecutorRegistry):
   const run = await getWorkflowRun(runId);
   if (!run || run.status !== "failed") throw new Error("Run is not in failed state");
 
-  const workflow = await getRunWorkflow(run);
+  const workflow = await getRenderedRunWorkflow(run);
   if (!workflow) throw new Error("Workflow not found");
 
   // Find the failed step. Only the latest row per node id counts: a foreach
@@ -559,52 +558,6 @@ export async function retryFailedRun(runId: string, registry: ExecutorRegistry):
   const shouldRetryFailedNode =
     foreachParent != null || !hasStructuralPredecessor || hasActivePredecessor;
 
-  // Reset step and run. Claimed inside a transaction: two concurrent retries
-  // (HTTP route + MCP tool) both pass the guard above, and a double reset
-  // walks the same failed node twice.
-  const ctx = (run.context ?? {}) as Record<string, unknown>;
-  const attempts = await getStorage().transaction(async () => {
-    const current = await getWorkflowRun(runId);
-    if (!current || current.status !== "failed") return null;
-    // A failed run inside a cancelled tree keeps its failure; the cancel
-    // forbids starting it again.
-    const blocked = await getRunLineageBlock(runId);
-    if (blocked) throw new Error(`Retry not started, run left failed: ${blocked}`);
-    // Fan-outs with failed or cancelled items get one new attempt row per such
-    // item; completed items are never rerun. Selected from the rows as of this
-    // transaction: an in-flight sibling of a fail-fast fan-out can record its
-    // late failure while the readiness check above is awaited.
-    const currentSteps = await getWorkflowRunStepsByRunId(runId);
-    const attempts = foreachRetryAttempts(workflow.definition, [
-      ...latestStepPerNode(currentSteps).values(),
-    ]);
-    const capError = foreachRetryCapError(currentSteps.length, attempts);
-    if (capError) throw new Error(`Retry not started, run left failed: ${capError}`);
-    // An item retry still queued when the run failed gets a new attempt row
-    // below. Retire the queued one, or the poller starts the old row beside it.
-    for (const step of currentSteps) {
-      if (isRetryPending(step) && resolveForeachParent(workflow.definition, step.nodeId)) {
-        await updateWorkflowRunStep(step.id, { nextRetryAt: null });
-      }
-    }
-    // A foreach item retries as a new attempt row instead of a reset: a fresh
-    // step id is a fresh invocation identity for every body type, and the
-    // failed row stays as history.
-    if (!foreachParent) {
-      await updateWorkflowRunStep(failedStep.id, {
-        status: shouldRetryFailedNode ? "pending" : "cancelled",
-        error: shouldRetryFailedNode ? null : "Skipped on retry because its branch was not active",
-      });
-    }
-    await createForeachAttemptSteps(
-      runId,
-      attempts.flatMap((attempt) => attempt.rows),
-    );
-    await updateWorkflowRun(runId, { status: "running", error: null, context: ctx });
-    return attempts;
-  });
-  if (!attempts) throw new Error("Run is not in failed state");
-
   // Resume from the failed node — use findReadyNodes for convergence safety.
   // findReadyNodes returns every node without a completed step, including a
   // branch whose step is still running or waiting on its task. That branch is
@@ -622,6 +575,53 @@ export async function retryFailedRun(runId: string, registry: ExecutorRegistry):
     !shouldRetryFailedNode || readyNodes.some((n) => n.id === failedNode.id)
       ? readyNodes
       : [failedNode, ...readyNodes];
+
+  // Reset step and run. Claimed inside a transaction: two concurrent retries
+  // (HTTP route + MCP tool) both pass the guard above, and a double reset
+  // walks the same failed node twice.
+  const ctx = (run.context ?? {}) as Record<string, unknown>;
+  const attempts = await getStorage().transaction(async () => {
+    const current = await getWorkflowRun(runId);
+    if (!current || current.status !== "failed") return null;
+    // A failed run inside a cancelled tree keeps its failure; the cancel
+    // forbids starting it again.
+    const blocked = await getRunLineageBlock(runId);
+    if (blocked) throw new Error(`Retry not started, run left failed: ${blocked}`);
+    // Fan-outs with failed or cancelled items get one new attempt row per such
+    // item; completed items are never rerun. Selected from the rows as of this
+    // transaction: an in-flight sibling of a fail-fast fan-out can record its
+    // late failure while the readiness check above is awaited.
+    const currentSteps = await getWorkflowRunStepsByRunId(runId);
+    const latest = latestStepPerNode(currentSteps);
+    const attempts = foreachRetryAttempts(workflow.definition, [...latest.values()]);
+    const capError = foreachRetryCapError(currentSteps.length, attempts);
+    if (capError) throw new Error(`Retry not started, run left failed: ${capError}`);
+    // The retry walk and foreach driver start fresh attempts. Retire queued
+    // retries first so the poller cannot also start their old rows.
+    await disarmWorkflowTreeRetries([runId], new Date().toISOString());
+    // Reset every failed node the walk will retry. A sibling left failed
+    // would be counted as a partial failure even after its retry succeeds.
+    for (const node of nodesToRun) {
+      const step = latest.get(node.id);
+      if (step?.status === "failed") {
+        await updateWorkflowRunStep(step.id, { status: "pending", error: null });
+      }
+    }
+    if (!shouldRetryFailedNode) {
+      await updateWorkflowRunStep(failedStep.id, {
+        status: "cancelled",
+        error: "Skipped on retry because its branch was not active",
+      });
+    }
+    await createForeachAttemptSteps(
+      runId,
+      attempts.flatMap((attempt) => attempt.rows),
+    );
+    await updateWorkflowRun(runId, { status: "running", error: null, context: ctx });
+    return attempts;
+  });
+  if (!attempts) throw new Error("Run is not in failed state");
+
   const secretKeys = getSecretInputKeys(workflow.input);
   await walkGraph(workflow.definition, runId, ctx, nodesToRun, registry, workflow.id, secretKeys);
   // Another fan-out with new attempts is not on the walk (its parent step is
@@ -921,7 +921,7 @@ async function resumeFromApprovalResolutionUnguarded(
   const step = await getWorkflowRunStep(event.workflowRunStepId!);
   if (!step || step.status !== "waiting") return;
 
-  const workflow = await getRunWorkflow(run);
+  const workflow = await getRenderedRunWorkflow(run);
   if (!workflow) return;
 
   // Route on the stored request bound to this step, as the recovery sweep does.
@@ -1072,7 +1072,7 @@ async function resumeClaimedWait(
   const step = await getWorkflowRunStep(waitRow.workflowRunStepId);
   if (!step || step.status !== "waiting") return;
 
-  const workflow = await getRunWorkflow(run);
+  const workflow = await getRenderedRunWorkflow(run);
   if (!workflow) return;
 
   // 3. Pick the output port.
@@ -1087,7 +1087,7 @@ async function resumeClaimedWait(
     payload: cappedPayload === undefined ? undefined : cappedPayload,
   };
 
-  // The `waiting` checks above ran before getRunWorkflow's await. The wait-state
+  // The `waiting` checks above ran before the workflow was loaded. The wait-state
   // claim only arbitrates two resumeWaitState callers, not a user cancel
   // landing in that window (cancelWorkflowRun never touches wait_states), so
   // the authoritative claim is the in-transaction re-read of the step.
@@ -1146,7 +1146,7 @@ export async function resumeFromChildRun(
   await failClosedOnUnreadableReplay(step.runId, step.id, async () => {
     const run = await getWorkflowRun(step.runId);
     if (!run || (run.status !== "waiting" && run.status !== "running")) return;
-    const workflow = await getRunWorkflow(run);
+    const workflow = await getRenderedRunWorkflow(run);
     if (!workflow) return;
 
     const ctx = (run.context ?? {}) as Record<string, unknown>;

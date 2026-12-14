@@ -6,6 +6,7 @@ This guide covers all deployment options for Agent Swarm.
 
 - [Kubernetes and Helm](https://docs.agent-swarm.dev/docs/guides/kubernetes) — API ingress, dashboard access, and CORS diagnostics
 - [Docker Compose (Recommended)](#docker-compose-recommended)
+- [agent-env full stack](./deploy/agent-env/README.md) — API, dashboard, 2 Claude workers and agent-fs in one `agent-env up`, optionally behind a public preview
 - [Postgres storage engine (optional)](#postgres-storage-engine-optional)
 - [Docker Worker](#docker-worker)
 - [Server Deployment (systemd)](#server-deployment-systemd)
@@ -222,9 +223,9 @@ Setup, the reader role, the cutover procedure and the limits: [runbooks/postgres
 
 ### Database retention
 
-**New installs start with retention on.** On the boot that creates the database, the server stores `SESSION_LOG_RETENTION_DAYS=30`, `SCRIPT_RUNS_RETENTION_DAYS=30`, `EVENTS_RETENTION_DAYS=90`, `AGENT_LOG_RETENTION_DAYS=90`, `WORKFLOW_RUNS_RETENTION_DAYS=30` and `CONTEXT_VERSIONS_KEEP_LATEST=100` as global config rows, and rows past those limits are permanently deleted. Delete a key in Settings → Configuration to turn its sweep off; the server never stores it again. To start without a default, set the key in the environment before the first boot: `0` keeps the sweep off, and a valid value applies as is. An install that already exists is not changed on upgrade, and the next paragraph describes it.
+**New installs start with retention on.** On the boot that creates the database, the server stores `SESSION_LOG_RETENTION_DAYS=30`, `SCRIPT_RUNS_RETENTION_DAYS=30`, `EVENTS_RETENTION_DAYS=90`, `AGENT_LOG_RETENTION_DAYS=90`, `WORKFLOW_RUNS_RETENTION_DAYS=30`, `SESSION_TOKENS_RETENTION_DAYS=7` and `CONTEXT_VERSIONS_KEEP_LATEST=100` as global config rows, and rows past those limits are permanently deleted. Delete a key in Settings → Configuration to turn its sweep off; the server never stores it again. To start without a default, set the key in the environment before the first boot: `0` keeps the sweep off, and a valid value applies as is. An install that already exists is not changed on upgrade, and the next paragraph describes it.
 
-`SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` are disabled until you set them. Each `*_RETENTION_DAYS` value permanently deletes rows older than its window. `CONTEXT_VERSIONS_KEEP_LATEST` is a count, not a window: it keeps that many newest `context_versions` rows per agent and field and deletes older profile history, never the newest version. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished script runs and their journal, never a running or paused run or a run with an idempotency key. `WORKFLOW_RUNS_RETENTION_DAYS` measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. Start with `DB_RETENTION_DRY_RUN=true`, confirm the exact would-delete count through the `agentswarm.db.retention.backlog` metric and `GET /api/metrics`, then enable one table at a time.
+`SESSION_LOG_RETENTION_DAYS`, `AGENT_LOG_RETENTION_DAYS`, `EVENTS_RETENTION_DAYS`, `SCRIPT_RUNS_RETENTION_DAYS`, `WORKFLOW_RUNS_RETENTION_DAYS`, `SESSION_TOKENS_RETENTION_DAYS`, and `CONTEXT_VERSIONS_KEEP_LATEST` are disabled until you set them. Each `*_RETENTION_DAYS` value permanently deletes rows older than its window. `CONTEXT_VERSIONS_KEEP_LATEST` is a count, not a window: it keeps that many newest `context_versions` rows per agent and field and deletes older profile history, never the newest version. `SCRIPT_RUNS_RETENTION_DAYS` deletes only finished script runs and their journal, never a running or paused run or a run with an idempotency key. `WORKFLOW_RUNS_RETENTION_DAYS` measures terminal run age from completion, keeps trees with live or recent descendants, and removes steps and unreferenced snapshots with expired runs. Tasks and accepted trigger deduplication survive; old run links return 404. Its dry-run count is the currently deletable tree frontier, which grows as parents are removed. `SESSION_TOKENS_RETENTION_DAYS` deletes session tokens revoked or expired more than that many days ago; auth already rejects them. Start with `DB_RETENTION_DRY_RUN=true`, confirm the exact would-delete count through the `agentswarm.db.retention.backlog` metric and `GET /api/metrics`, then enable one table at a time.
 
 The sweep reads three tuning values on every tick: `DB_RETENTION_TICK_BUDGET_MS` (default `30000`, range `1000`–`300000`), `DB_RETENTION_CATCHUP_INTERVAL_MS` (default `60000`, range `5000`–`3600000`), and `DB_RETENTION_MAX_STATEMENT_MS` (default `250`, range `25`–`5000`). See [runbooks/db-retention.md](./runbooks/db-retention.md) before activation.
 
@@ -279,16 +280,16 @@ bun run docker:build:worker
 # Slim variant (CI/E2E)
 bun run docker:build:worker:slim
 
-# Override the pinned Claude Code version (default: 2.1.337)
+# Override the pinned Claude Code version (default: 2.1.346)
 docker build -f Dockerfile.worker --build-arg CLAUDE_CODE_VERSION=2.2.0 -t agent-swarm-worker .
 ```
 
 Current worker-image defaults in `Dockerfile.worker`:
 
-- `CLAUDE_CODE_VERSION=2.1.337`
-- `PI_CODING_AGENT_VERSION=1.8.0`
-- `CODEX_VERSION=0.175.0`
-- `OPENCODE_VERSION=2.5.0` (installs `@opencode/cli` and `@opencode/sdk`)
+- `CLAUDE_CODE_VERSION=2.1.346`
+- `PI_CODING_AGENT_VERSION=1.9.1`
+- `CODEX_VERSION=0.177.4`
+- `OPENCODE_VERSION=2.5.1` (installs `@opencode/cli` and `@opencode/sdk`)
 
 The image also sets `DISABLE_AUTOUPDATER=1` so Claude Code stays on the pinned version instead of self-updating at runtime.
 
@@ -548,7 +549,7 @@ Keep the API's `stop_grace_period` above `API_DRAIN_MAX_MS` plus the time the AP
 
 API retrieval defaults enable hybrid search and graph expansion, with `MEMORY_DEMOTION_FLOOR=0.5` demoting only memories the agents rated wrong (`1.0` disables demotion). On the API and workers, unset `MEMORY_RATERS` enables `implicit-citation,explicit-self`; set it explicitly empty to disable all raters. The `llm` rater remains opt-in. Without embedding credentials, search falls back to full-text search, then recency when full-text search is unavailable.
 
-The bundled agent-fs service uses version 0.18.48. Provisioning seeds agent display names for readable file ownership.
+The bundled agent-fs service uses version 0.18.51. Provisioning seeds agent display names for readable file ownership.
 
 ## Environment Variables
 

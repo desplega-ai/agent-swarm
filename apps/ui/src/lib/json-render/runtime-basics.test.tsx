@@ -246,3 +246,138 @@ test("a collapsible row Stack left-aligns only as a phone column and keeps its a
   expect(plain.some((c) => c.endsWith(":items-start"))).toBe(false);
   await act(async () => root.unmount());
 });
+
+test("Form.submitAlign docks the button in a last text field and rows sets its floor", async () => {
+  const Form = swarmComponents.Form as Renderable;
+  const root = mountRoot();
+  const host = document.body.lastElementChild as HTMLElement;
+  const render = (props: Record<string, unknown>) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <StateProvider store={createStateStore({})}>
+            <ActionProvider handlers={{}}>
+              <Form props={{ id: "p", onSubmit: [], ...props }} />
+            </ActionProvider>
+          </StateProvider>
+        </QueryClientProvider>,
+      ),
+    );
+  const prompt = [{ name: "idea", kind: "text", rows: 5 }];
+  await render({ fields: prompt, submitAlign: "inline" });
+  const button = host.querySelector("button[type=submit]") as HTMLElement;
+  expect(button.parentElement?.previousElementSibling?.tagName).toBe("TEXTAREA");
+  const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+  // The button sits in its own strip under the text, so scrolled text never runs beneath it.
+  expect(textarea.className).toContain("border-0");
+  expect(textarea.style.minHeight).toBe("calc(5lh + 1rem)");
+  // A last field that is not text has no box to dock in: the button sits on its own row, right.
+  await render({ fields: [...prompt, { name: "title" }], submitAlign: "inline" });
+  const row = (host.querySelector("button[type=submit]") as HTMLElement).parentElement;
+  expect(row?.className).toBe("md:col-span-2 flex justify-end");
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.minHeight).toBe(
+    "calc(5lh + 1rem + 2px)",
+  );
+  // Default: unchanged markup (left-aligned row, no style or padding on the textarea).
+  await render({ fields: [{ name: "idea", kind: "text" }] });
+  const plain = host.querySelector("textarea") as HTMLTextAreaElement;
+  expect(plain.getAttribute("style")).toBeNull();
+  expect(plain.className).not.toContain("border-0");
+  expect((host.querySelector("button[type=submit]") as HTMLElement).parentElement?.className).toBe(
+    "md:col-span-2",
+  );
+  await act(async () => root.unmount());
+});
+
+test("Stack.maxWidth caps the width and centers it; no maxWidth adds nothing", async () => {
+  const Stack = swarmComponents.Stack as (arg: {
+    props: unknown;
+    children?: ReactNode;
+  }) => ReactNode;
+  const root = mountRoot();
+  const el = async (props: Record<string, unknown>) => {
+    await act(async () => root.render(<Stack props={props}>x</Stack>));
+    return document.body.lastElementChild?.firstElementChild as HTMLElement;
+  };
+  const px = await el({ maxWidth: 720 });
+  expect(px.style.maxWidth).toBe("720px");
+  expect(px.className.split(" ")).toEqual(expect.arrayContaining(["mx-auto", "w-full"]));
+  const token = await el({ maxWidth: "2xl" });
+  expect(token.className.split(" ")).toEqual(
+    expect.arrayContaining(["mx-auto", "w-full", "max-w-2xl"]),
+  );
+  expect(token.getAttribute("style")).toBeNull();
+  const plain = await el({});
+  expect(plain.getAttribute("style")).toBeNull();
+  expect(plain.className).not.toContain("mx-auto");
+  await act(async () => root.unmount());
+});
+
+test("Form.submitOnEnter submits on Enter only; maxRows caps a text field's height", async () => {
+  const Form = swarmComponents.Form as Renderable;
+  const root = mountRoot();
+  const host = document.body.lastElementChild as HTMLElement;
+  let submits = 0;
+  const render = (props: Record<string, unknown>) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <StateProvider store={createStateStore({})}>
+            <ActionProvider handlers={{ count: async () => void submits++ }}>
+              <Form props={{ id: "p", onSubmit: [{ action: "count" }], ...props }} />
+            </ActionProvider>
+          </StateProvider>
+        </QueryClientProvider>,
+      ),
+    );
+  const press = (init: KeyboardEventInit) =>
+    act(async () => {
+      const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      host.querySelector("textarea")?.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+  await render({
+    fields: [{ name: "idea", kind: "text", rows: 2, maxRows: 8 }],
+    submitOnEnter: true,
+  });
+  const textarea = host.querySelector("textarea") as HTMLTextAreaElement;
+  expect(textarea.style.minHeight).toBe("calc(2lh + 1rem + 2px)");
+  expect(textarea.style.maxHeight).toBe("calc(8lh + 1rem + 2px)");
+  // Shift+Enter and an Enter that confirms an IME composition stay newlines.
+  expect(await press({ key: "Enter", shiftKey: true })).toBe(false);
+  expect(await press({ key: "Enter", isComposing: true })).toBe(false);
+  expect(submits).toBe(0);
+  expect(await press({ key: "Enter" })).toBe(true);
+  expect(submits).toBe(1);
+  // Enter goes through native validation like a Send click: bad input in an
+  // optional number (Chromium's `e`) blocks it instead of being dropped.
+  await render({
+    fields: [
+      { name: "budget", kind: "number" },
+      { name: "idea", kind: "text", maxRows: 1 },
+    ],
+    submitOnEnter: true,
+  });
+  const budget = host.querySelector("input") as HTMLInputElement;
+  budget.setCustomValidity("bad input");
+  expect(await press({ key: "Enter" })).toBe(true);
+  expect(submits).toBe(1);
+  budget.setCustomValidity("");
+  await press({ key: "Enter" });
+  expect(submits).toBe(2);
+  // maxRows alone bounds the Textarea's 4rem floor, so a one-line cap holds.
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.minHeight).toBe(
+    "min(4rem, calc(1lh + 1rem + 2px))",
+  );
+  // rows past the cap clamps to it.
+  await render({ fields: [{ name: "idea", kind: "text", rows: 5, maxRows: 2 }] });
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.minHeight).toBe(
+    "calc(2lh + 1rem + 2px)",
+  );
+  // Off by default: Enter is a plain newline and the box has no cap.
+  await render({ fields: [{ name: "idea", kind: "text", rows: 2 }] });
+  expect(await press({ key: "Enter" })).toBe(false);
+  expect(submits).toBe(2);
+  expect((host.querySelector("textarea") as HTMLTextAreaElement).style.maxHeight).toBe("");
+  await act(async () => root.unmount());
+});

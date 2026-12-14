@@ -1,7 +1,7 @@
 // Links in agent output that name something of this swarm: a dashboard page
 // (a task, a session, a page, ...), an agent-fs file, a GitHub PR, issue,
-// commit or repo, a GitLab MR, issue or commit, a Linear or Jira issue, or a
-// Slack message. Markdown renders them as chips
+// commit or repo, a GitLab MR, issue or commit, a Bitbucket PR, issue or
+// commit, an Azure Repos PR, a Linear or Jira issue, or a Slack message. Markdown renders them as chips
 // (`components/shared/markdown-link-chip.tsx`), and so do app link cells.
 //
 // No host is built in: a self-hosted swarm has its own URLs. The caller passes
@@ -68,7 +68,7 @@ export type SwarmLink =
   /** `path` is the decoded drive path. */
   | { type: "file"; name: string; path: string; folder: boolean; href: string }
   | { type: "share"; name: string | null; href: string }
-  /** A GitLab MR / issue / commit, a Linear or Jira issue, or a Slack message. */
+  /** A GitLab, Bitbucket or Azure Repos PR / MR / issue / commit, a Linear or Jira issue, or a Slack message. */
   | {
       type: "external";
       provider: ExternalProvider;
@@ -78,10 +78,43 @@ export type SwarmLink =
       /** The full name: `MR group/repo!12`. */
       title: string;
       href: string;
+      /** A PR/MR or issue whose live state `/api/vcs/link-states` can read. */
+      vcs?: VcsRef;
     };
 
-export type ExternalProvider = "gitlab" | "linear" | "jira" | "slack";
-export type ExternalKind = "mr" | "issue" | "commit" | "thread" | "message";
+export type ExternalProvider =
+  | "gitlab"
+  | "bitbucket"
+  | "azure-devops"
+  | "linear"
+  | "jira"
+  | "slack";
+export type ExternalKind = "mr" | "pr" | "issue" | "commit" | "thread" | "message";
+
+/**
+ * A PR/MR or issue as `POST /api/vcs/link-states` takes it. `repo`: GitHub and
+ * Bitbucket `owner/repo`, GitLab the project URL, Azure Repos the repo URL.
+ * `ref` is a GitHub `owner/repo#N`, a PR or an issue.
+ */
+export interface VcsRef {
+  provider: "github" | "gitlab" | "bitbucket" | "azure-devops";
+  repo: string;
+  kind: "pull" | "issue" | "ref";
+  number: number;
+}
+
+/** The PR/MR or issue a link names, for its live state; null for anything else. */
+export function vcsRefOf(link: SwarmLink): VcsRef | null {
+  if (link.type === "external") return link.vcs ?? null;
+  if (link.type !== "github" || link.number === null) return null;
+  if (link.kind !== "pull" && link.kind !== "issue" && link.kind !== "ref") return null;
+  return {
+    provider: "github",
+    repo: `${link.owner}/${link.repo}`,
+    kind: link.kind,
+    number: link.number,
+  };
+}
 
 function parseUrl(value: string, base?: string): URL | null {
   try {
@@ -205,7 +238,10 @@ function parseGithubUrl(
 
 const ISSUE_KEY = /^[A-Z][A-Z0-9_]{0,9}-\d{1,7}$/;
 
-/** A GitLab MR, issue or commit (its `/-/` paths, on any host), a Linear or Jira issue, or a Slack message. */
+/**
+ * A GitLab MR, issue or commit (its `/-/` paths, on any host), a Bitbucket PR,
+ * issue or commit, an Azure Repos PR, a Linear or Jira issue, or a Slack message.
+ */
 function parseExternalUrl(url: URL, href: string): SwarmLink | null {
   const host = url.hostname.toLowerCase();
   const path = url.pathname;
@@ -219,9 +255,51 @@ function parseExternalUrl(url: URL, href: string): SwarmLink | null {
       return external("gitlab", "commit", `${repo}@${sha.slice(0, 7)}`, `${project}@${sha}`, href);
     }
     if (!/^\d{1,9}$/.test(id)) return null;
+    const vcs = {
+      provider: "gitlab",
+      repo: `${url.origin}/${project}`,
+      kind: section === "issues" ? "issue" : "pull",
+      number: Number(id),
+    } as const;
     return section === "issues"
-      ? external("gitlab", "issue", `${repo}#${id}`, `Issue ${project}#${id}`, href)
-      : external("gitlab", "mr", `${repo}!${id}`, `MR ${project}!${id}`, href);
+      ? external("gitlab", "issue", `${repo}#${id}`, `Issue ${project}#${id}`, href, vcs)
+      : external("gitlab", "mr", `${repo}!${id}`, `MR ${project}!${id}`, href, vcs);
+  }
+  if (host === "bitbucket.org") {
+    const bitbucket = /^\/([^/]+)\/([^/]+)\/(pull-requests|issues|commits)\/([^/]+)/.exec(path);
+    if (!bitbucket) return null;
+    const [, workspace = "", slug = "", section, id = ""] = bitbucket;
+    const repo = decode(slug);
+    const full = `${decode(workspace)}/${repo}`;
+    if (section === "commits") {
+      if (!/^[0-9a-f]{7,40}$/i.test(id)) return null;
+      const sha = id.toLowerCase();
+      return external("bitbucket", "commit", `${repo}@${sha.slice(0, 7)}`, `${full}@${sha}`, href);
+    }
+    if (!/^\d{1,9}$/.test(id)) return null;
+    const issue = section === "issues";
+    const vcs = {
+      provider: "bitbucket",
+      repo: full,
+      kind: issue ? "issue" : "pull",
+      number: Number(id),
+    } as const;
+    return issue
+      ? external("bitbucket", "issue", `${repo}#${id}`, `Issue ${full}#${id}`, href, vcs)
+      : external("bitbucket", "pr", `${repo}#${id}`, `PR ${full}#${id}`, href, vcs);
+  }
+  if (host === "dev.azure.com" || host.endsWith(".visualstudio.com")) {
+    const azure = /^(\/.*)?\/_git\/([^/]+)\/pullrequest\/(\d{1,9})(?:\/|$)/i.exec(path);
+    if (!azure) return null;
+    const [, prefix = "", slug = "", id = ""] = azure;
+    const repo = decode(slug);
+    const vcs = {
+      provider: "azure-devops",
+      repo: `${url.origin}${prefix}/_git/${slug}`,
+      kind: "pull",
+      number: Number(id),
+    } as const;
+    return external("azure-devops", "pr", `${repo}!${id}`, `PR ${repo}!${id}`, href, vcs);
   }
   if (host === "linear.app") {
     const key = /^\/[^/]+\/issue\/([^/]+)/.exec(path)?.[1]?.toUpperCase();
@@ -253,8 +331,9 @@ function external(
   label: string,
   title: string,
   href: string,
+  vcs?: VcsRef,
 ): SwarmLink {
-  return { type: "external", provider, kind, label, title, href };
+  return { type: "external", provider, kind, label, title, href, ...(vcs ? { vcs } : {}) };
 }
 
 /**

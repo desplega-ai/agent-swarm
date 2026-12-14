@@ -57,6 +57,8 @@ export interface SwarmHooksConfig {
   agentId: string;
   taskId: string;
   isLead: boolean;
+  /** OpenCode sessions with private instructions do not sync the shared TOOLS.md. */
+  skipToolsMirror?: boolean;
   /**
    * Per-task resolved env (`ProviderSessionConfig.env`). Forwarded to the
    * session-summary path so swarm_config overlays (rotated credentials,
@@ -140,7 +142,7 @@ export async function isTaskCancelled(
 /** Check if agent should stop polling */
 export async function checkShouldBlockPolling(config: SwarmHooksConfig): Promise<boolean> {
   try {
-    const resp = await fetch(`${config.apiUrl}/me`, {
+    const resp = await fetch(`${config.apiUrl}/me?fields=header`, {
       method: "GET",
       headers: apiHeaders(config),
     });
@@ -183,7 +185,7 @@ export async function syncIdentityFilesToServer(
   const paths: Record<string, string> = {
     soulMd: SOUL_MD_PATH,
     identityMd: IDENTITY_MD_PATH,
-    toolsMd: TOOLS_MD_PATH,
+    ...(!config.skipToolsMirror && { toolsMd: TOOLS_MD_PATH }),
   };
   const baselines = await readIdentityBaselines(io.readFile);
 

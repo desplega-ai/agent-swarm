@@ -206,6 +206,10 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `${stringField(payload, "provider") ?? "?"} ${stringField(payload, "kind") ?? "?"}.${stringField(payload, "action") ?? "?"}: ${stringField(payload, "repo") ?? "?"}${typeof number === "number" ? `#${number}` : ""}`;
       break;
     }
+    // Ids only: a comment is personal content.
+    case "post.jira.issue":
+      subject = `jira ${stringField(payload, "action") ?? "?"}: ${stringField(payload, "issueKey") ?? "?"}`;
+      break;
     case "pre.credential.select": {
       agentId = stringField(payload, "agentId");
       const taskId = stringField(payload, "taskId");

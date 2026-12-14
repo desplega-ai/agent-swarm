@@ -153,8 +153,10 @@ async function callDbQueryTool(sql: string, params: unknown[] = []): Promise<DbQ
   const result = (await registered["db-query"].handler(
     { sql, params },
     { sessionId: "db-query-test", requestInfo: { headers: {} } },
-  )) as { structuredContent: DbQueryToolContent };
-  return result.structuredContent;
+  )) as { structuredContent: DbQueryToolContent; content: Array<{ text?: string }> };
+  // The success result keeps `details` on the text channel only.
+  const text = result.content.map((part) => part.text ?? "").join("\n");
+  return { ...result.structuredContent, details: text };
 }
 
 /** Env keys the flag/budget-override tests touch — reset after each so tests don't leak into each other. */

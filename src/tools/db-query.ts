@@ -84,6 +84,7 @@ export const registerDbQueryTool = (server: McpServer) => {
         return toolOk(`${result.total} row(s) in ${result.elapsed}ms`, {
           details,
           data: { ...result },
+          omitStructuredDetails: true,
         });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);

@@ -482,6 +482,37 @@ describe("clean completions", () => {
         { reason: "clean_completion", status: "completed" },
       ]);
     }
+    // Review verdicts and a PR awaiting review do not wait on a person's approval.
+    for (const output of [
+      "APPROVE at abc1234. No blocking findings; CI green.",
+      "REQUEST_CHANGES: the regression test passes without the fix.",
+      "PR opened, awaiting review.",
+      "PR opened, awaiting review of yesterday’s decision.",
+    ]) {
+      const task = await unscheduled();
+      expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).toBeNull();
+    }
+    // A negation directly before the approval phrase says nothing waits on a person.
+    for (const output of [
+      "APPROVE. No pending approval remains.",
+      "Shipped; it does not need human approval.",
+      "Done, doesn't need Eze's sign-off.",
+    ]) {
+      const task = await unscheduled();
+      const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
+      expect({ output, followUp: followUp !== null }).toEqual({ output, followUp: false });
+    }
+  });
+
+  test("accepted false wakes: a negation not directly before the phrase keeps the follow-up", async () => {
+    for (const output of [
+      "Published. No longer needs human approval.",
+      "No workflow run is awaiting approval.",
+    ]) {
+      const task = await unscheduled();
+      const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
+      expect({ output, followUp: followUp !== null }).toEqual({ output, followUp: true });
+    }
   });
 
   test("a failure, instructions, a blocked Slack card or a conversation keep the follow-up", async () => {
@@ -538,6 +569,31 @@ describe("clean completions", () => {
     ]) {
       const task = await unscheduled();
       expect(await createWorkerTaskFollowUp({ task, status: "completed", output })).not.toBeNull();
+    }
+
+    // A result waiting on a person's approval keeps it, so the Lead tells them.
+    for (const output of [
+      "Promo video rendered. Awaiting Eze's approval before publishing.",
+      "Draft ready for Eze to approve.",
+      "Needs human approval before it goes live.",
+      "Upload is pending approval.",
+      "Waiting on Taras' decision about the pricing copy.",
+      // Full and accented names, in both phrasings.
+      "Awaiting Ezequiel Cura’s approval",
+      "Awaiting José's approval before publishing.",
+      "Draft ready for José to approve",
+      "Draft ready for Taras Yarema to approve",
+      // A negated phrase does not hide a separate genuine wait.
+      "No pending approval on the PR. Awaiting Eze's approval for the video.",
+      "Published the post; no longer needs human approval. Draft ready for José to approve.",
+      // A negation of another verb or an exception still leaves the wait.
+      "Do not merge pending approval from Taras.",
+      "No blockers except pending approval from Taras.",
+      "No action taken pending approval from Taras.",
+    ]) {
+      const task = await unscheduled();
+      const followUp = await createWorkerTaskFollowUp({ task, status: "completed", output });
+      expect({ output, followUp: followUp !== null }).toEqual({ output, followUp: true });
     }
 
     const brief = await createTaskExtended("Open the PR. Lead owns every downstream step.", {

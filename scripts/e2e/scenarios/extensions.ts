@@ -266,7 +266,7 @@ export const extensions: Scenario = {
         harness: "pi",
         tool: "store-progress",
         nativeTool: "store-progress",
-        args: { taskId: toolTaskId, status: "completed", output: "done" },
+        args: { taskId: toolTaskId, status: "completed", output: "finished" },
       };
       const nativePre = await ctx.api("POST", "/api/tool-hooks", {
         agentId: toolWorkerId,
@@ -293,7 +293,7 @@ export const extensions: Scenario = {
         await workerConnection.callTool("store-progress", {
           taskId: toolTaskId,
           status: "completed",
-          output: "done",
+          output: "finished",
         }),
       );
       expect(

@@ -712,6 +712,21 @@ export function tasksContract(engine: ContractEngine): void {
       expect(await repo.resumePausedTask("b")).toMatchObject({ status: "in_progress" });
     });
 
+    test("setTaskDeferral stores the deferral's wait as a JSON document", async () => {
+      await seedTask(storage, { id: "deferring", status: "completed" });
+      const wait = {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.merged",
+        repo: "upstream/widget",
+        number: 7,
+      };
+      const row = await repo.setTaskDeferral("deferring", T1, T1, JSON.stringify(wait));
+      expect(JSON.parse(row!.deferredWait!)).toEqual(wait);
+      expect((await repo.findTaskById("deferring"))?.deferredWait).toBe(row!.deferredWait);
+      expect((await repo.setTaskDeferral("deferring", T1, null, null))?.deferredWait).toBeNull();
+    });
+
     test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {
       const inserted = await repo.insertTask({
         ...newTaskRow("hold-row", "depends with hold"),
@@ -1202,14 +1217,15 @@ export function tasksContract(engine: ContractEngine): void {
         resolvedUrl: "https://x",
         verified: "unchecked",
         general: false,
+        verifies: null,
       };
       await repo.upsertTaskCitation("a", c);
       await repo.upsertTaskCitation("a", { ...c, index: 1, general: true });
-      await repo.upsertTaskCitation("a", { ...c, label: "L" });
+      await repo.upsertTaskCitation("a", { ...c, label: "L", verifies: "CI green at abc123" });
       await repo.upsertTaskCitation("b", { ...c, index: 3 });
       expect(await repo.listTaskCitations("a")).toEqual([
         { ...c, index: 1, general: 1 },
-        { ...c, label: "L", general: 0 },
+        { ...c, label: "L", general: 0, verifies: "CI green at abc123" },
       ]);
       expect(
         (await repo.listTaskCitationsForTasks(["b", "a"])).map((r) => [r.taskId, r.index]),
@@ -1356,8 +1372,29 @@ export function tasksContract(engine: ContractEngine): void {
         "m3r",
       ]);
       // A deferral pending on a member hides it from the ready list.
+      expect(await repo.hasPendingDeferral("m1")).toBe(false);
       await schedule("d1", "m1", true, "deferred");
       expect(await repo.listReadyDeferredTaskWaits("wf", "m1")).toEqual([]);
+      expect(await repo.hasPendingDeferral("m1")).toBe(true);
+      // A disabled (fired or cancelled) deferral, or another schedule type, is not pending.
+      await schedule("d2", "m2", false, "deferred");
+      await schedule("x2", "m2", true, "x");
+      expect(await repo.hasPendingDeferral("m2")).toBe(false);
+      // A fired timer counts until its wake-up task exists; a failed dispatch stops counting.
+      await seedTask(storage, { id: "fired", status: "completed" });
+      await schedule("d3", "fired", false, "deferred");
+      await storage.executor.run(
+        sql`UPDATE scheduled_tasks SET "lastRunAt" = ${T1} WHERE id = 'd3'`,
+      );
+      expect(await repo.hasPendingDeferral("fired")).toBe(true);
+      await seedTask(storage, { id: "fired-wake", parentTaskId: "fired", scheduleId: "d3" });
+      expect(await repo.hasPendingDeferral("fired")).toBe(false);
+      await seedTask(storage, { id: "broken", status: "completed" });
+      await schedule("d4", "broken", false, "deferred");
+      await storage.executor.run(
+        sql`UPDATE scheduled_tasks SET "lastRunAt" = ${T1}, "lastErrorAt" = ${T1} WHERE id = 'd4'`,
+      );
+      expect(await repo.hasPendingDeferral("broken")).toBe(false);
 
       expect(await repo.claimDeferredWait("deferred_task_waits", "s1", "task.completed", T1)).toBe(
         1,

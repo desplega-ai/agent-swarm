@@ -174,6 +174,8 @@ export type TaskRow = {
   was_paused: number;
   deferredAt: string | null;
   deferredUntil: string | null;
+  /** The deferral's `DeferredWait` as JSON; NULL for a time-only deferral. */
+  deferredWait: string | null;
   credentialKeySuffix: string | null;
   credentialKeyType: string | null;
   requestedByUserId: string | null;
@@ -596,6 +598,7 @@ export type TaskCitationRow = {
   resolvedUrl: string | null;
   verified: string;
   general: number;
+  verifies: string | null;
 };
 
 export type DeferredTaskWaitRow = {
@@ -1078,6 +1081,7 @@ export interface TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    deferredWait: string | null,
   ): Promise<TaskRow | null>;
   /** Rewrites output and failure reason of a terminal task; no timestamp moves. */
   overwriteTerminalResultText(
@@ -1306,6 +1310,11 @@ export interface TasksRepository {
     scheduleId: string,
     workflowReason: string,
   ): Promise<{ taskId: string; taskStatus: string | null; deferred: number }[]>;
+  /**
+   * True when `taskId` deferred itself and its wake-up task does not exist yet:
+   * the timer is armed, or it fired and the wake-up is still being created.
+   */
+  hasPendingDeferral(taskId: string): Promise<boolean>;
   /** `pending` to `fired`. Returns the changed count. */
   claimDeferredWait(
     table: DeferredWaitTable,
@@ -2506,6 +2515,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
           was_paused = ${false},
           "deferredAt" = NULL,
           "deferredUntil" = NULL,
+          "deferredWait" = NULL,
           "claimEpoch" = "claimEpoch" + 1,
           "reopenCount" = "reopenCount" + 1,
           "lastUpdatedAt" = ${args.now}
@@ -2525,9 +2535,11 @@ export abstract class BaseTasksRepository implements TasksRepository {
     id: string,
     deferredAt: string,
     deferredUntil: string | null,
+    deferredWait: string | null,
   ): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "deferredAt" = ${deferredAt}, "deferredUntil" = ${deferredUntil},
+        "deferredWait" = ${jsonText(deferredWait)},
         "lastUpdatedAt" = ${nowIso}
       WHERE id = ${id} RETURNING *`);
   }
@@ -2916,19 +2928,19 @@ export abstract class BaseTasksRepository implements TasksRepository {
   ): Promise<void> {
     await this.db.run(sql`
       INSERT INTO task_citations
-      (task_id, citation_index, kind, ref, label, quote, resolved_url, verified, general)
+      (task_id, citation_index, kind, ref, label, quote, resolved_url, verified, general, verifies)
       VALUES (${taskId}, ${c.index}, ${c.kind}, ${c.ref}, ${c.label}, ${c.quote}, ${c.resolvedUrl},
-        ${c.verified}, ${c.general})
+        ${c.verified}, ${c.general}, ${c.verifies})
       ON CONFLICT(task_id, citation_index) DO UPDATE SET
         kind=excluded.kind, ref=excluded.ref, label=excluded.label, quote=excluded.quote,
         resolved_url=excluded.resolved_url, verified=excluded.verified, general=excluded.general,
-        updated_at=${nowIso}`);
+        verifies=excluded.verifies, updated_at=${nowIso}`);
   }
 
   listTaskCitations(taskId: string): Promise<TaskCitationRow[]> {
     return this.db.query<TaskCitationRow>(sql`
       SELECT citation_index AS "index", kind, ref, label, quote,
-      resolved_url AS "resolvedUrl", verified, general FROM task_citations
+      resolved_url AS "resolvedUrl", verified, general, verifies FROM task_citations
       WHERE task_id = ${taskId} ORDER BY citation_index`);
   }
 
@@ -2938,7 +2950,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
     if (taskIds.length === 0) return Promise.resolve([]);
     return this.db.query<TaskCitationRow & { taskId: string }>(sql`
       SELECT task_id AS "taskId", citation_index AS "index", kind, ref, label, quote,
-      resolved_url AS "resolvedUrl", verified, general FROM task_citations
+      resolved_url AS "resolvedUrl", verified, general, verifies FROM task_citations
       WHERE task_id IN (${sqlList(taskIds)}) ORDER BY task_id, citation_index`);
   }
 
@@ -3045,6 +3057,21 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ELSE t.status END`;
   }
 
+  /**
+   * `taskId` deferred itself and its wake-up task does not exist yet: the
+   * timer is armed, or it fired and the wake-up is still being created (a
+   * plain timer disables itself in its claim, before the wake-up is inserted).
+   * A fired timer whose dispatch failed records `lastErrorAt` and stops counting.
+   */
+  protected pendingDeferral(taskId: SqlQuery): SqlQuery {
+    return sql`EXISTS (
+      SELECT 1 FROM scheduled_tasks d
+      WHERE d."parentTaskId" = ${taskId} AND d."taskType" = 'deferred' AND (
+        d.enabled = ${true} OR (
+          d."lastRunAt" IS NOT NULL AND d."lastErrorAt" IS NULL
+          AND NOT EXISTS (SELECT 1 FROM agent_tasks c WHERE c."scheduleId" = d.id))))`;
+  }
+
   findDeferredTaskWait(scheduleId: string): Promise<DeferredTaskWaitRow | null> {
     return this.db.get<DeferredTaskWaitRow>(
       sql`SELECT * FROM deferred_task_waits WHERE "scheduleId" = ${scheduleId}`,
@@ -3069,12 +3096,17 @@ export abstract class BaseTasksRepository implements TasksRepository {
     workflowReason: string,
   ): Promise<{ taskId: string; taskStatus: string | null; deferred: number }[]> {
     return this.db.query(sql`
-      SELECT m."taskId", ${this.waitMemberStatus(workflowReason)} AS "taskStatus", EXISTS (
-          SELECT 1 FROM scheduled_tasks d
-          WHERE d."parentTaskId" = t.id AND d."taskType" = 'deferred' AND d.enabled = ${true}
-        ) AS deferred
+      SELECT m."taskId", ${this.waitMemberStatus(workflowReason)} AS "taskStatus",
+        ${this.pendingDeferral(sql`t.id`)} AS deferred
       FROM deferred_task_wait_members m LEFT JOIN agent_tasks t ON t.id = m."taskId"
       WHERE m."scheduleId" = ${scheduleId}`);
+  }
+
+  async hasPendingDeferral(taskId: string): Promise<boolean> {
+    const row = await this.db.get(
+      sql`SELECT 1 AS found WHERE ${this.pendingDeferral(sql`${taskId}`)}`,
+    );
+    return !!row;
   }
 
   async claimDeferredWait(
@@ -3126,10 +3158,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       JOIN scheduled_tasks s ON s.id = w."scheduleId"
       WHERE w.status = 'pending' AND s.enabled = ${true}
         AND ${status} IN ('completed', 'failed', 'cancelled', 'skipped')
-        AND NOT EXISTS (
-          SELECT 1 FROM scheduled_tasks d
-          WHERE d."parentTaskId" = t.id AND d."taskType" = 'deferred' AND d.enabled = ${true}
-        )
+        AND NOT ${this.pendingDeferral(sql`t.id`)}
         AND (w."eventName" = 'settled' OR w."eventName" = 'task.' || ${status})${member}`);
   }
 

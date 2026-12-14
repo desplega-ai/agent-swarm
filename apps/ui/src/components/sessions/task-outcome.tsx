@@ -6,15 +6,22 @@
  */
 
 import { Check, Copy } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useMemo } from "react";
 import { Streamdown } from "streamdown";
 import { renderTaskCitations } from "../../../../../src/utils/task-citations";
 import "streamdown/styles.css";
 import type { AgentTask } from "@/api/types";
 import { InlineIdentifierCode } from "@/components/shared/inline-identifier-code";
 import { JsonTree } from "@/components/shared/json-tree";
+import { MarkdownImage } from "@/components/shared/markdown-image";
 import { SwarmLinkChip, useSwarmLinkPlugins } from "@/components/shared/markdown-link-chip";
 import { ShowMore } from "@/components/shared/show-more";
+import {
+  rehypeVerifiedChecks,
+  TaskCitationSources,
+  TaskVerifiedChecks,
+  verifiedCheckComponents,
+} from "@/components/shared/task-citation-sources";
 import { TaskUiSpecView } from "@/components/shared/task-ui-spec-view";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -41,7 +48,10 @@ export function TaskOutcome({
 }: {
   task: AgentTask;
   fallbackLines?: string[];
-  /** Leave out the hover Copy of a completed output: the caller puts Copy elsewhere. */
+  /**
+   * Leave out the hover Copy and the verified checks of a completed output: the
+   * caller puts them in its own action row.
+   */
   hideCopy?: boolean;
   /** Clamp a long output behind "Show more" (a worker's outcome inside a turn). */
   clamp?: boolean;
@@ -63,7 +73,21 @@ export function TaskOutcome({
     return (
       <>
         <OutcomeProse
-          text={renderTaskCitations(task.output, task.citations ?? [], "markdown")}
+          text={renderTaskCitations(task.output, task.citations ?? [], "markdown", false, true)}
+          citations={task.citations}
+          copyText={outcomeCopyText(task) ?? ""}
+          sources={
+            <TaskCitationSources
+              text={task.output}
+              citations={task.citations ?? []}
+              inlineVerified
+            />
+          }
+          verified={
+            hideCopy ? null : (
+              <TaskVerifiedChecks citations={task.citations ?? []} className="mt-1.5 -ml-1" />
+            )
+          }
           hideCopy={hideCopy}
           clamp={clamp}
         />
@@ -87,8 +111,13 @@ export function TaskOutcome({
 }
 
 // Env-var names in inline code get a copy button; other inline code is unchanged.
-// Links to this swarm render as chips (`useSwarmLinkPlugins`).
-const STREAMDOWN_COMPONENTS = { inlineCode: InlineIdentifierCode, "swarm-link": SwarmLinkChip };
+// Links to this swarm render as chips (`useSwarmLinkPlugins`), and embedded
+// images open in an in-app preview dialog (`MarkdownImage`).
+const STREAMDOWN_COMPONENTS = {
+  inlineCode: InlineIdentifierCode,
+  "swarm-link": SwarmLinkChip,
+  img: MarkdownImage,
+};
 
 /**
  * Successful output — renders inline as plain prose, no border. Hover surfaces
@@ -96,31 +125,49 @@ const STREAMDOWN_COMPONENTS = { inlineCode: InlineIdentifierCode, "swarm-link": 
  */
 function OutcomeProse({
   text,
+  citations,
+  copyText,
+  sources,
+  verified,
   hideCopy,
   clamp,
 }: {
   text: string;
+  /** Draws the text's `[✓](#verified-N)` markers as checks. */
+  citations: AgentTask["citations"];
+  copyText: string;
+  /** Drawn under the text: the sources lines. */
+  sources: ReactNode;
+  /** The verified checks, under the clamp so "Show more" never hides them. */
+  verified: ReactNode;
   hideCopy: boolean;
   clamp: boolean;
 }) {
   const trimmed = text.trim();
-  const rehypePlugins = useSwarmLinkPlugins();
+  const linkPlugins = useSwarmLinkPlugins();
+  const rehypePlugins = useMemo(() => [...linkPlugins, rehypeVerifiedChecks], [linkPlugins]);
+  const components = useMemo(
+    () => ({ ...STREAMDOWN_COMPONENTS, ...verifiedCheckComponents(citations ?? []) }),
+    [citations],
+  );
   // The Sessions Cite action accepts selections inside one outcome body.
   const prose = (
     <div
       data-outcome-text=""
       className="text-sm leading-relaxed text-foreground/85 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full prose-chat"
     >
-      <Streamdown components={STREAMDOWN_COMPONENTS} rehypePlugins={rehypePlugins}>
+      <Streamdown components={components} rehypePlugins={rehypePlugins}>
         {normalizeNewlines(trimmed)}
       </Streamdown>
+      {sources}
     </div>
   );
   // The clamp wraps only the text: the absolutely positioned Copy button is
   // taller than one line, and inside `ShowMore` it would count as overflow.
   return (
-    <OutcomeCopyShell copyText={trimmed} hideCopy={hideCopy}>
+    <OutcomeCopyShell copyText={copyText} hideCopy={hideCopy}>
       {clamp ? <ShowMore>{prose}</ShowMore> : prose}
+      {verified}
     </OutcomeCopyShell>
   );
 }

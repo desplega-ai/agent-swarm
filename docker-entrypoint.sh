@@ -423,9 +423,24 @@ swarm_config_env_lines() {
 swarm_config_withheld_keys() {
     jq -r '.configs[] | select(.exportToEnv == false) | .key | select(test("^[A-Za-z_][A-Za-z0-9_]*$"))' "$1"
 }
+
+# Keys the runner resolves per task and, with no row, falls back to the
+# deployment value for (fetchAgentFsDrive). Run before sourcing the rows: it
+# keeps each deployment value (docker -e, compose) as SWARM_DEPLOYMENT_<KEY>,
+# so a deleted row falls back to it, never to this boot copy of the row.
+# SWARM_DEPLOYMENT_KEYS names the keys saved, set or not. An exportToEnv=false
+# row drops its copy below; the runner moves the rest out of its env at start.
+swarm_save_deployment_env() {
+    export SWARM_DEPLOYMENT_KEYS="AGENT_FS_DEFAULT_ORG_ID AGENT_FS_DEFAULT_DRIVE_ID"
+    for deployment_key in $SWARM_DEPLOYMENT_KEYS; do
+        eval "[ -z \"\${$deployment_key+x}\" ] || export SWARM_DEPLOYMENT_$deployment_key=\"\${$deployment_key}\""
+    done
+    unset deployment_key
+}
 # END swarm_config_env
 
 if [ -n "$AGENT_ID" ]; then
+    swarm_save_deployment_env
     echo "Fetching swarm config from API..."
     if curl -s -f -H "Authorization: Bearer ${API_KEY}" \
        -H "X-Agent-ID: ${AGENT_ID}" \
@@ -451,7 +466,7 @@ if [ -n "$AGENT_ID" ]; then
             unset SWARM_CONFIG_ENV
             WITHHELD_COUNT=0
             for withheld_key in $(swarm_config_withheld_keys /tmp/swarm_config.json 2>/dev/null || true); do
-                unset "$withheld_key"
+                unset "$withheld_key" "SWARM_DEPLOYMENT_$withheld_key"
                 WITHHELD_COUNT=$((WITHHELD_COUNT + 1))
             done
             if [ "$WITHHELD_COUNT" -gt 0 ]; then

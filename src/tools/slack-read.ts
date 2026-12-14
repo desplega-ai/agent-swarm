@@ -422,6 +422,7 @@ export const registerSlackReadTool = (server: McpServer) => {
         return toolOk(`Retrieved ${messages.length} message(s).`, {
           details: textOutput || undefined,
           data: { channelId: slackChannelId, threadTs: slackThreadTs, messages },
+          omitStructuredDetails: true,
         });
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);

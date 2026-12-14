@@ -37,7 +37,7 @@ import {
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 import { cn } from "@/lib/utils";
 import { ApprovalLine } from "./approval-line";
-import { DeferralGroup, DeferralLine } from "./deferral-line";
+import { DeferralGroup, DeferralLine, ResumedWaits } from "./deferral-line";
 import { InternalLine } from "./internal-line";
 import { PersonBubble } from "./person-bubble";
 import { SwarmReply } from "./swarm-reply";
@@ -236,12 +236,14 @@ export function TurnTimeline({
   const nameOf = (agentId: string | null) => agentName(agents, agentId);
   const blocks = useStepBlocks(rootTaskId, showHandoffs);
   const idPrefix = useId();
-  // Open work ("is working · 3m", "is queued · 3m") counts up between polls.
+  // Open work ("is working · 3m") and live waits ("~12m left") tick between polls.
   const openWork = turns.some((turn) =>
-    turn.parts.some((part) =>
-      partSteps(part).some(
-        (step) => !TERMINAL_STATUSES.has(step.tries[step.tries.length - 1].status),
-      ),
+    turn.parts.some(
+      (part) =>
+        (!part.resumed && isDeferral(shownTry(part.answer))) ||
+        partSteps(part).some(
+          (step) => !TERMINAL_STATUSES.has(step.tries[step.tries.length - 1].status),
+        ),
     ),
   );
   const now = useClock(openWork);
@@ -293,9 +295,19 @@ export function TurnTimeline({
               files={requestFiles?.(turn.person)}
             />
           ) : null}
-          {/* Waits in a row fold into one line; a part with a card, an approval, or handoffs on screen stays whole. */}
+          {/* Waits in a row fold into one line; resumed deferrals fold into the next answer's work list. */}
           {foldWaits(
-            turn.parts,
+            turn.parts.filter(
+              (part) =>
+                !(
+                  part.resumed &&
+                  (part !== turn.parts[0] || !!turn.person) &&
+                  part.workers.length === 0 &&
+                  !part.live &&
+                  !placed.get(part.id)?.length &&
+                  !(showHandoffs && part.internal.length > 0)
+                ),
+            ),
             (part) =>
               onlyWaits(part) &&
               (part !== turn.parts[0] || !!turn.person) &&
@@ -303,7 +315,12 @@ export function TurnTimeline({
               !(showHandoffs && part.internal.length > 0),
           ).map((run) =>
             run.kind === "waits" ? (
-              <DeferralGroup key={run.parts[0].id} parts={run.parts} onToggle={relayout} />
+              <DeferralGroup
+                key={run.parts[0].id}
+                parts={run.parts}
+                now={now}
+                onToggle={relayout}
+              />
             ) : (
               <PartView
                 key={run.part.id}
@@ -391,12 +408,15 @@ function PartView({
       </div>
     ) : null,
   );
+  const waitsNode = part.waits?.length ? (
+    <ResumedWaits waits={part.waits} onToggle={onStepToggle} />
+  ) : undefined;
   return (
     <div data-slot="swarm-turn" className="flex min-w-0 flex-col gap-2">
       {card ? (
         <TaskCard task={part.reply} className="pb-0" />
-      ) : (
-        <Reply step={part.answer} onToggle={onStepToggle} />
+      ) : part.resumed ? null : (
+        <Reply step={part.answer} waits={waitsNode} now={now} onToggle={onStepToggle} />
       )}
       {summary && steps.length > 1 ? (
         <div className="flex min-w-0 flex-col gap-1">
@@ -429,13 +449,24 @@ function PartView({
   );
 }
 
-/** A swarm reply, or one muted line when the reply only says the swarm waits. */
-function Reply({ step, onToggle }: { step: LeadStep; onToggle: () => void }) {
+/** A swarm reply, or one live pulsing line when the reply only says the swarm waits. */
+function Reply({
+  step,
+  waits,
+  now,
+  onToggle,
+}: {
+  step: LeadStep;
+  waits?: ReactNode;
+  now: number;
+  onToggle: () => void;
+}) {
   const task = shownTry(step);
+  const earlier = step.tries.slice(0, -1);
   return isDeferral(task) ? (
-    <DeferralLine task={task} onToggle={onToggle} />
+    <DeferralLine task={task} earlier={earlier} waits={waits} now={now} onToggle={onToggle} />
   ) : (
-    <SwarmReply task={task} earlier={step.tries.slice(0, -1)} />
+    <SwarmReply task={task} earlier={earlier} waits={waits} />
   );
 }
 

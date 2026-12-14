@@ -57,7 +57,7 @@ export const RETIRED_TIER_SEEDS: Partial<
     smol: ["gpt-5.6-luna"],
     regular: ["gpt-5.6-terra"],
     smart: ["gpt-5.6-sol", "gpt-6.1-sol"],
-    ultra: ["gpt-5.6-sol", "gpt-6-astra"],
+    ultra: ["gpt-5.6-sol", "gpt-6-astra", "gpt-6.2-astra"],
   },
   ...Object.fromEntries(
     (["pi", "opencode", "dsh", "fx"] as const).map((harness) => [

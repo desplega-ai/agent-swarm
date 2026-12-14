@@ -191,6 +191,10 @@ beforeEach(async () => {
   othersTaskId = (await createTaskExtended("not yours", { agentId: OTHER_ID })).id;
 });
 
+/** The text channel keeps `details`; the structured channel omits it on success. */
+const textOf = (result: { content: unknown }): string =>
+  (result.content as Array<{ text?: string }>).map((part) => part.text ?? "").join("\n");
+
 describe("slack-download-file", () => {
   test("attaches the file to the task the agent is working on", async () => {
     addSlackFile("F0SHOT0001", "screenshot.png", PNG);
@@ -391,7 +395,7 @@ describe("slack-read", () => {
     expect(messages[0]!.files[0]!.attachmentId).toBe(attachment!.id);
     expect(messages[0]!.files[0]!.fetchCommand).toContain(`/files/${attachment!.id}/raw`);
     expect(messages[0]!.files[0]!.localPath).toBeUndefined();
-    expect(String(result.structuredContent.details)).toContain(`Task attachment ${attachment!.id}`);
+    expect(textOf(result)).toContain(`Task attachment ${attachment!.id}`);
   });
 
   test("a file that can't be downloaded is reported per file", async () => {
@@ -408,9 +412,7 @@ describe("slack-read", () => {
     )[0]!.files;
     expect(files.find((f) => f.id === "F0GOOD0001")?.attachmentId).toBeDefined();
     expect(files.find((f) => f.id === "F0BAD00001")?.notAttached).toContain("HTTP 403");
-    expect(String(result.structuredContent.details)).toContain(
-      "[Not attached: download failed (HTTP 403)]",
-    );
+    expect(textOf(result)).toContain("[Not attached: download failed (HTTP 403)]");
     expect(await getTaskAttachments(taskId)).toHaveLength(1);
   });
 

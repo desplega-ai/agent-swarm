@@ -221,6 +221,13 @@ describe("kv MCP tools", () => {
         offset?: number;
         returned?: number;
         nextOffset?: number | null;
+        oversized?: {
+          offset: number;
+          narrowPath: string | null;
+          type: string;
+          bytes: number;
+          resumeOffset: number | null;
+        };
       };
     };
   };
@@ -333,16 +340,29 @@ describe("kv MCP tools", () => {
       meta(agentA),
     );
     const cases = [
-      { key: "dense", args: { offset: 0 }, note: "Page shrunk" },
-      { args: { path: "text" }, note: "Page shrunk" },
-      { args: { path: "text", offset: 3 }, note: "Page shrunk" },
-      { args: { path: "rows" }, note: "Page shrunk" },
-      { args: { path: longKey }, note: `narrow the path to "${longKey}.0"` },
+      { key: "dense", args: { offset: 0 }, note: "Page shrunk", oversized: false },
+      { args: { path: "text" }, note: "Page shrunk", oversized: false },
+      { args: { path: "text", offset: 3 }, note: "Page shrunk", oversized: false },
+      { args: { path: "rows" }, note: "Page shrunk", oversized: false },
+      { args: { path: longKey }, note: `narrow the path to "${longKey}.0"`, oversized: true },
     ];
-    for (const { key = "near-cap", args, note } of cases) {
+    for (const { key = "near-cap", args, note, oversized } of cases) {
       const res = (await tools.get.handler({ key, ...args }, meta(agentA))) as ViewResult;
       expect(res.structuredContent.success).toBe(true);
       expect(res.structuredContent.message).toContain(note);
+      if (oversized) {
+        expect(res.structuredContent.view?.nextOffset).toBeNull();
+        expect(res.structuredContent.view?.oversized).toMatchObject({
+          offset: 0,
+          narrowPath: `${longKey}.0`,
+          type: "object",
+          resumeOffset: null,
+        });
+        expect(res.structuredContent.message).not.toContain("resume");
+      } else {
+        expect(res.structuredContent.view?.nextOffset).toBeGreaterThan(args.offset ?? 0);
+        expect(res.structuredContent.view?.oversized).toBeUndefined();
+      }
       const bytes = channelBytes(res);
       expect(bytes.text).toBeLessThanOrEqual(MCP_RESULT_WIRE_LIMIT_BYTES);
       expect(bytes.structured).toBeLessThanOrEqual(MCP_RESULT_WIRE_LIMIT_BYTES);

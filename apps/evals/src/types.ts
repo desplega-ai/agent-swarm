@@ -361,6 +361,12 @@ export interface WorkerProfile {
   role?: string;
   description?: string;
   capabilities?: string[];
+  /**
+   * Boot with the live Lead's claudeMd/soulMd/identityMd, read from
+   * EVALS_SWARM_API_URL at seed time (src/swarm/live-lead-profile.ts). Lead only.
+   * An unset or unreadable source fails the attempt as infra.
+   */
+  liveLead?: boolean;
 }
 
 /**

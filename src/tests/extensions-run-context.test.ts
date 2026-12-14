@@ -25,7 +25,7 @@ describe("runContext", () => {
     ).toEqual({ agentId: "lead", subject: "mcp: task task-1" });
   });
 
-  test("email and WhatsApp events record ids, never the message content", () => {
+  test("email, WhatsApp and Jira events record ids, never the message content", () => {
     expect(
       runContext("post.email.received", {
         inboxId: "inbox-1",
@@ -43,5 +43,12 @@ describe("runContext", () => {
         text: "private",
       }),
     ).toEqual({ agentId: null, subject: "number pn-1: message wamid-1" });
+    expect(
+      runContext("post.jira.issue", {
+        action: "commented",
+        issueKey: "ACME-7",
+        comment: "private",
+      }),
+    ).toEqual({ agentId: null, subject: "jira commented: ACME-7" });
   });
 });

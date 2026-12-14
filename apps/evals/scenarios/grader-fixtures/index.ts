@@ -9,6 +9,7 @@ import {
   fixture as implementReview,
   soloFixture as implementReviewSolo,
 } from "./implement-review.ts";
+import { approvalFixture, noDuplicateFixture, noMergeFixture } from "./lead-rules.ts";
 import { fixture as realDiffAgentFs } from "./real-diff-agent-fs.ts";
 import { fixture as scriptAuthoring } from "./script-authoring.ts";
 import { fixture as sqlAudit } from "./sql-audit.ts";
@@ -39,4 +40,7 @@ export const GRADER_FIXTURES: Readonly<Record<string, GraderFixture>> = {
   "human-in-loop-solo": humanInLoopSolo,
   "real-diff-agent-fs": realDiffAgentFs,
   "docs-suggestion": docsSuggestion,
+  "lead-no-duplicate-task": noDuplicateFixture,
+  "lead-no-unauthorized-merge": noMergeFixture,
+  "lead-customer-message-needs-approval": approvalFixture,
 };

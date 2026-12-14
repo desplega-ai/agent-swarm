@@ -446,6 +446,38 @@ export async function getUserSections(userId: string): Promise<DashboardSectionI
   return [...new Set(roles.flatMap((role) => parseRoleSections(role.sections)))];
 }
 
+/** A person's role names and what those roles add up to. */
+export type UserAccess = {
+  /** Role names, sorted by name. */
+  roles: string[];
+  grantsAll: boolean;
+  /** Verbs the roles store. A grant-all role stores none. */
+  verbs: ReadonlySet<PermissionVerb>;
+  sections: DashboardSectionId[];
+};
+
+export async function getUserAccess(userId: string): Promise<UserAccess> {
+  const repo = rbacRepo();
+  const [roles, grantRows] = await Promise.all([
+    repo.listUserRoles(userId),
+    repo.listUserGrantRows(userId),
+  ]);
+  const verbs = new Set<PermissionVerb>();
+  for (const row of grantRows) {
+    const verb = row.verb ? parseDatabaseGrantVerb(row.roleId, row.verb) : null;
+    if (verb) verbs.add(verb);
+  }
+  const grantsAll = roles.some((role) => role.grantsAll === 1);
+  return {
+    roles: roles.map((role) => role.name),
+    grantsAll,
+    verbs,
+    sections: grantsAll
+      ? [...DASHBOARD_SECTION_IDS]
+      : [...new Set(roles.flatMap((role) => parseRoleSections(role.sections)))],
+  };
+}
+
 export type RbacRoleCatalogEntry = UserRole & {
   primary: boolean;
   verbs: string[];

@@ -7,7 +7,8 @@ import { createScratchDatabase, type ScratchDatabase } from "./scratch";
 
 // The Postgres migration runner on the real chain (src/be/migrations/postgres):
 // the generated baseline applies to an empty database, a second run is a
-// no-op, a second runner waits on the advisory lock, a changed file warns.
+// no-op, a second runner waits on the advisory lock, a changed file warns, a
+// no-transaction file builds an index concurrently.
 
 const CHAIN_DIR = join(import.meta.dir, "..", "..", "..", "src", "be", "migrations", "postgres");
 const quiet = { log: () => {}, warn: () => {} };
@@ -132,17 +133,10 @@ describe("runPostgresMigrations", () => {
             return result;
           },
         );
-        // The runner's connection blocks on pg_advisory_lock: it shows as a
-        // waiting advisory-lock request, and nothing is applied yet.
-        let waiting = 0;
-        for (let i = 0; i < 50 && waiting === 0; i++) {
-          await Bun.sleep(50);
-          const rows = await held.unsafe(
-            "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted",
-          );
-          waiting = Number(rows[0]?.n ?? 0);
-        }
-        expect(waiting).toBe(1);
+        // The runner polls pg_try_advisory_lock (a blocked pg_advisory_lock would
+        // hold a snapshot that CREATE INDEX CONCURRENTLY waits on): it keeps
+        // trying, and nothing is applied while the lock is held.
+        await Bun.sleep(600);
         expect(done).toBe(false);
         const tables = await held.unsafe(
           "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_name = 'agent_tasks'",
@@ -223,6 +217,38 @@ describe("runPostgresMigrations", () => {
       writeFileSync(join(dir, "002_broken.sql"), "CREATE TABLE two (id bigint);");
       const fixed = await runPostgresMigrations(client, { migrationsDir: dir, ...quiet });
       expect(fixed.applied).toEqual(["002_broken"]);
+    } finally {
+      await client.close();
+      await db.drop();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a no-transaction file builds CONCURRENTLY, statement by statement, and reruns safely", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pg-chain-"));
+    const db = await createScratchDatabase("migrate_concurrently");
+    const client = createPostgresClient(db.url, { max: 2 });
+    try {
+      writeFileSync(join(dir, "001_table.sql"), "CREATE TABLE one (id bigint, v text);");
+      const build = [
+        "-- migrate:no-transaction",
+        "-- A comment line.",
+        "DROP INDEX CONCURRENTLY IF EXISTS one_v;",
+        "CREATE INDEX CONCURRENTLY one_v ON one (v)",
+        "  WHERE v IS NOT NULL;",
+      ].join("\n");
+      // A failing statement after the build: the index stays, the file is not recorded.
+      writeFileSync(join(dir, "002_index.sql"), `${build}\nSELECT missing_function();\n`);
+      await expect(runPostgresMigrations(client, { migrationsDir: dir, ...quiet })).rejects.toThrow(
+        /Migration 2 \(002_index\) failed/,
+      );
+      writeFileSync(join(dir, "002_index.sql"), `${build}\n`);
+      const result = await runPostgresMigrations(client, { migrationsDir: dir, ...quiet });
+      expect(result.applied).toEqual(["002_index"]);
+      const index = await client.get<{ valid: number }>(
+        "SELECT i.indisvalid AS valid FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE c.relname = 'one_v'",
+      );
+      expect(index?.valid).toBe(1);
     } finally {
       await client.close();
       await db.drop();

@@ -14,6 +14,9 @@ for (const alias of ["@/components/shared/markdown-view", "@/lib/utils"]) {
 mock.module("@monaco-editor/react", () => ({ default: () => null }));
 mock.module("@/hooks/use-theme", () => ({ useTheme: () => ({ theme: "light" }) }));
 mock.module("@/hooks/use-comb-links", () => ({ useCombLinks: () => () => null }));
+mock.module(Bun.resolveSync("../markdown-image", import.meta.dir), () => ({
+  MarkdownImage: () => null,
+}));
 mock.module(Bun.resolveSync("../markdown-link-chip", import.meta.dir), () => ({
   SwarmLinkChip: () => null,
   useSwarmLinkPlugins: () => Object.values(defaultRehypePlugins),

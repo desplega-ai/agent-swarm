@@ -184,6 +184,17 @@ export function pagesContract(engine: ContractEngine): void {
       ).toEqual(["c"]);
       expect(await repo.countObjects(filter)).toBe(3);
       expect(await repo.countObjects({ ...filter, prefix: "x/" })).toBe(2);
+      // Boards a, b (T1), d, e (T0): every drive counts.
+      expect(await repo.countObjectsActivity("board", T1)).toEqual({
+        total: 4,
+        created: 2,
+        edited: 2,
+      });
+      expect(await repo.countObjectsActivity("chart", T0)).toEqual({
+        total: 0,
+        created: 0,
+        edited: 0,
+      });
       expect(await repo.listObjectPaths("org", "drive", "board")).toEqual([
         "x/%1.excalidraw",
         "x/2.excalidraw",
@@ -197,6 +208,12 @@ export function pagesContract(engine: ContractEngine): void {
 
       await repo.setObjectFileVersion("a", 7, T2);
       expect(await repo.findObjectById("a")).toMatchObject({ fileVersion: 7, updatedAt: T2 });
+      // An edit moves only `edited`.
+      expect(await repo.countObjectsActivity("board", T2)).toEqual({
+        total: 4,
+        created: 0,
+        edited: 1,
+      });
       await repo.setObjectEditor("a", null);
       expect((await repo.findObjectById("a"))?.updated_by).toBeNull();
     });

@@ -30,11 +30,13 @@ import { runScriptWithRunCredential } from "@/be/scripts/run-credential";
 import { seededWorkflowState } from "@/be/seed/workflows-seeder";
 import { getStorage } from "@/be/storage";
 import { SCHEDULER_INTERVAL_MS_BOUNDS } from "@/be/swarm-config-guard";
+import type { ScheduleFiredEvent } from "@/extensions/contract";
 import { telemetry } from "@/telemetry";
 import { syncAppForAgent } from "@/tools/app-sync";
 import type { AgentTask, ScheduledTask, Workflow } from "@/types";
 import { getExecutorRegistry as getWorkflowExecutorRegistry } from "@/workflows";
 import { startWorkflowExecution } from "@/workflows/engine";
+import { workflowEventBus } from "@/workflows/event-bus";
 import type { ExecutorRegistry } from "@/workflows/executors/registry";
 import { handleScheduleTrigger } from "@/workflows/triggers";
 import { computeContentHash } from "../be/db";
@@ -378,6 +380,89 @@ export async function dispatchScheduleTarget(
   }
 }
 
+type ScheduleFire = Pick<ScheduleFiredEvent, "trigger" | "scheduledFor"> & { firedAt: string };
+
+/** Announce one fire on `schedule.fired`. `row` is the stored, unrendered schedule, so no param value reaches the event. */
+function announceScheduleFire(
+  row: ScheduledTask,
+  fire: ScheduleFire,
+  result: Pick<ScheduleFiredEvent, "outcome" | "taskId" | "workflowRunIds" | "error">,
+): void {
+  // Defer-task wake-ups are excluded: they continue a task, they are not automations.
+  if (row.taskType === "deferred") return;
+  const event: ScheduleFiredEvent = {
+    schedule: {
+      id: row.id,
+      name: row.name,
+      key: row.key,
+      scheduleType: row.scheduleType,
+      targetType: row.targetType,
+      cronExpression: row.cronExpression,
+      intervalMs: row.intervalMs,
+      timezone: row.timezone,
+      workflowId: row.workflowId,
+      scriptName: row.scriptName,
+      targetAgentId: row.targetAgentId,
+      createdByAgentId: row.createdByAgentId,
+      createdByUserId: row.createdBy,
+      tags: row.tags,
+    },
+    ...fire,
+    // A claimed occurrence is unique per scheduledFor across processes. An
+    // unclaimed run-now has no occurrence, so each click gets its own id.
+    fireId: fire.scheduledFor
+      ? `${row.id}:${fire.scheduledFor}`
+      : `${row.id}:manual:${crypto.randomUUID()}`,
+    ...result,
+  };
+  try {
+    workflowEventBus.emit("schedule.fired", event);
+  } catch (error) {
+    console.error(
+      "[Scheduler] schedule.fired event not emitted:",
+      scrubSecrets(error instanceof Error ? error.message : String(error)),
+    );
+  }
+}
+
+/**
+ * A fixed, value-free diagnostic for the public event. The raw error can quote
+ * rendered params, script stderr or workflow output; it stays on the schedule
+ * row and the script/workflow run records.
+ */
+function publicFireFailure(
+  row: ScheduledTask,
+  error: unknown,
+): Pick<ScheduleFiredEvent, "outcome" | "error"> {
+  if (error instanceof AutomationNeedsSetupError) {
+    return { outcome: "needs_setup", error: "The schedule needs setup before it can run." };
+  }
+  return { outcome: "failed", error: `The ${row.targetType} target failed to dispatch.` };
+}
+
+/** Dispatch an occurrence this caller owns and announce its outcome exactly once. */
+async function dispatchAndAnnounce(
+  row: ScheduledTask,
+  schedule: ScheduledTask,
+  extraTags: string[],
+  fire: Omit<ScheduleFire, "firedAt">,
+): Promise<DispatchScheduleResult> {
+  const firedAt = new Date().toISOString();
+  let result: DispatchScheduleResult;
+  try {
+    result = await dispatchScheduleTarget(schedule, extraTags);
+  } catch (error) {
+    announceScheduleFire(row, { ...fire, firedAt }, publicFireFailure(row, error));
+    throw error;
+  }
+  announceScheduleFire(
+    row,
+    { ...fire, firedAt },
+    { outcome: "dispatched", taskId: result.task?.id, workflowRunIds: result.workflowRunIds },
+  );
+  return result;
+}
+
 /**
  * The agent a scheduled workflow run acts as: the schedule's creator, as for
  * script schedules (`targetAgentId` and trigger data are caller-chosen, so
@@ -521,7 +606,21 @@ export function calculateNextRun(schedule: ScheduledTask, fromTime: Date = new D
       currentDate: fromTime,
       tz: schedule.timezone || "UTC",
     });
-    const nextDate = interval.next();
+    let nextDate: { toISOString(): string | null };
+    try {
+      nextDate = interval.next();
+    } catch (err) {
+      // cron-parser 5.10.7 hits its loop limit near a 30-minute DST change
+      // (Australia/Lord_Howe, the day before April's fall-back), and the
+      // scheduler would count it as an error until the schedule disables.
+      // shortcut: whole-minute steps over 8 days; a seconds field or a sparser
+      // cron still throws, drop this once cron-parser stops looping.
+      const start = Math.floor(fromTime.getTime() / 60_000) * 60_000 + 60_000;
+      for (let t = start; t < start + 8 * 86_400_000; t += 60_000) {
+        if (interval.includesDate(new Date(t))) return new Date(t).toISOString();
+      }
+      throw err;
+    }
     const isoString = nextDate.toISOString();
     if (!isoString) {
       throw new Error("Failed to calculate next run time from cron expression");
@@ -564,6 +663,7 @@ export async function executeSchedule(
   let claimed: ScheduledTask | undefined;
   let triggeredWorkflows = false;
   const wasRecovered = extraTags.includes("recovered");
+  const scheduledFor = schedule.nextRunAt;
   try {
     const occurrence = await claimScheduleOccurrence(schedule, extraTags, { signal });
     if (!occurrence) return;
@@ -571,7 +671,11 @@ export async function executeSchedule(
     // The claim has committed before external workflow/script dispatch begins.
     // Never re-arm it: a target may have produced effects before reporting failure.
     ({ triggeredWorkflows } =
-      occurrence.dispatched ?? (await dispatchScheduleTarget(schedule, extraTags)));
+      occurrence.dispatched ??
+      (await dispatchAndAnnounce(claimed, schedule, extraTags, {
+        trigger: wasRecovered ? "catch-up" : "timer",
+        scheduledFor,
+      })));
 
     await updateClaimedSchedule(claimed, {
       consecutiveErrors: 0,
@@ -788,7 +892,10 @@ export async function dispatchManualSchedule(
     if (!occurrence) return null;
     if (occurrence.dispatched) return occurrence.dispatched;
     try {
-      return await dispatchScheduleTarget(schedule, tags);
+      return await dispatchAndAnnounce(occurrence.claimed, schedule, tags, {
+        trigger: "manual",
+        scheduledFor: schedule.nextRunAt,
+      });
     } catch (error) {
       // A script or workflow may already have produced effects. Keep the claim
       // and record the failure. Preflight persists its own diagnostic.
@@ -802,7 +909,7 @@ export async function dispatchManualSchedule(
       throw error;
     }
   }
-  const result = await dispatchScheduleTarget(schedule, tags);
+  const result = await dispatchAndAnnounce(schedule, schedule, tags, { trigger: "manual" });
   const now = new Date().toISOString();
   await updateScheduledTask(schedule.id, { lastRunAt: now, lastUpdatedAt: now });
   console.log(`[Scheduler] Manually executed schedule "${schedule.name}"`);

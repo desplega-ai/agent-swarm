@@ -673,12 +673,23 @@ const stackMotionClass: Record<"rise" | "fade" | "none", string | undefined> = {
   none: undefined,
 };
 
+/** `Stack.maxWidth` tokens → Tailwind container widths (24rem…42rem). */
+const stackMaxWidthClass: Record<"sm" | "md" | "lg" | "xl" | "2xl", string> = {
+  sm: "max-w-sm",
+  md: "max-w-md",
+  lg: "max-w-lg",
+  xl: "max-w-xl",
+  "2xl": "max-w-2xl",
+};
+
 function StackComponent({ props, children }: { props: StackProps; children: ReactNode }) {
   const direction = props.direction ?? "column";
   // A collapsible row is a column below its breakpoint (Split semantics).
   const collapse = direction === "row" ? props.collapseBelow : undefined;
+  const maxWidth = props.maxWidth;
   return (
     <div
+      style={typeof maxWidth === "number" ? { maxWidth } : undefined}
       className={cn(
         "flex min-w-0",
         direction === "row"
@@ -708,6 +719,8 @@ function StackComponent({ props, children }: { props: StackProps; children: Reac
         // that: THIS Stack scrolls on its own instead of leaking into a shared
         // ancestor scroll container that would drag unrelated columns along.
         props.fill ? "min-h-0 flex-1 overflow-y-auto" : undefined,
+        maxWidth !== undefined && "mx-auto w-full",
+        typeof maxWidth === "string" ? stackMaxWidthClass[maxWidth] : undefined,
       )}
     >
       {children}
@@ -2893,6 +2906,10 @@ function FormComponent({ props }: { props: FormProps }) {
   const upload = useFormFileUploader();
 
   const fields = (props.fields ?? []) as FormField[];
+  const submitAlign = props.submitAlign ?? "start";
+  // `inline` docks the button in the last field's box, which only a textarea has room for.
+  const inlineField =
+    submitAlign === "inline" && fields.at(-1)?.kind === "text" ? fields.at(-1)?.name : undefined;
   // A required file field cannot be filled without agent-fs.
   const blockedByConnection = upload === null && fields.some((f) => isFileField(f) && f.required);
   const basePath = `/forms/${props.id}`;
@@ -3030,6 +3047,13 @@ function FormComponent({ props }: { props: FormProps }) {
     }
   };
 
+  const submitButton = (
+    <Button type="submit" disabled={submitting || blockedByConnection}>
+      {submitting ? <Spinner className="size-3.5" /> : null}
+      {props.submitLabel ?? "Submit"}
+    </Button>
+  );
+
   return (
     <form
       // Two columns from 768px: short fields pair up, multi-line and file fields
@@ -3074,11 +3098,23 @@ function FormComponent({ props }: { props: FormProps }) {
                 }}
               />
             ) : kind === "text" ? (
-              <Textarea
+              <FormTextarea
                 id={inputId}
                 value={value === undefined || value === null ? "" : String(value)}
                 placeholder={field.placeholder}
-                onChange={(event) => set(`${basePath}/${field.name}`, event.target.value)}
+                rows={field.rows}
+                maxRows={field.maxRows}
+                onChange={(next) => set(`${basePath}/${field.name}`, next)}
+                onSubmitKey={
+                  props.submitOnEnter
+                    ? (form) => {
+                        // Same gate as the disabled submit button: no double submit mid-chain.
+                        // requestSubmit runs native validation first, as a Send click does.
+                        if (!submitting && !blockedByConnection) form?.requestSubmit();
+                      }
+                    : undefined
+                }
+                inlineAction={field.name === inlineField ? submitButton : undefined}
               />
             ) : kind === "boolean" ? (
               <Switch
@@ -3113,13 +3149,87 @@ function FormComponent({ props }: { props: FormProps }) {
           {validationError ?? submitError}
         </AlertCallout>
       ) : null}
-      <div className="md:col-span-2">
-        <Button type="submit" disabled={submitting || blockedByConnection}>
-          {submitting ? <Spinner className="size-3.5" /> : null}
-          {props.submitLabel ?? "Submit"}
-        </Button>
-      </div>
+      {inlineField === undefined ? (
+        <div className={cn("md:col-span-2", submitAlign !== "start" && "flex justify-end")}>
+          {submitButton}
+        </div>
+      ) : null}
     </form>
+  );
+}
+
+/**
+ * A Form `text` field. `rows` is a floor and `maxRows` a cap in lines (`lh`),
+ * since the textarea sizes to its content and scrolls past the cap;
+ * `inlineAction` docks in a strip under the text, inside the same bordered box,
+ * so scrolled text never runs under it. `onSubmitKey` makes Enter submit and
+ * Shift+Enter a new line.
+ */
+function FormTextarea({
+  id,
+  value,
+  placeholder,
+  rows,
+  maxRows,
+  onChange,
+  onSubmitKey,
+  inlineAction,
+}: {
+  id: string;
+  value: string;
+  placeholder?: string;
+  rows?: number;
+  maxRows?: number;
+  onChange: (value: string) => void;
+  onSubmitKey?: (form: HTMLFormElement | null) => void;
+  inlineAction?: ReactNode;
+}) {
+  // py-2 (1rem) of padding, plus the 2px border unless the inline wrapper draws it.
+  const chrome = inlineAction ? "1rem" : "1rem + 2px";
+  const lines = (count: number | undefined) => (count ? `calc(${count}lh + ${chrome})` : undefined);
+  const textarea = (
+    <Textarea
+      id={id}
+      value={value}
+      placeholder={placeholder}
+      // The wrapper draws the border and focus ring; a resize grip would sit over the button.
+      className={
+        inlineAction
+          ? "resize-none rounded-none border-0 bg-transparent shadow-none focus-visible:ring-0 dark:bg-transparent"
+          : undefined
+      }
+      style={
+        rows || maxRows
+          ? {
+              // min-height beats max-height in CSS, so no floor may exceed the cap:
+              // rows clamps to maxRows, and without rows the Textarea's 4rem (min-h-16) does.
+              minHeight: rows
+                ? lines(maxRows ? Math.min(rows, maxRows) : rows)
+                : `min(4rem, ${lines(maxRows)})`,
+              maxHeight: lines(maxRows),
+            }
+          : undefined
+      }
+      onChange={(event) => onChange(event.target.value)}
+      onKeyDown={
+        onSubmitKey
+          ? (event) => {
+              // keyCode 229: Safari's Enter that confirms an IME composition.
+              const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+              if (event.key !== "Enter" || event.shiftKey || composing) return;
+              event.preventDefault();
+              onSubmitKey(event.currentTarget.form);
+            }
+          : undefined
+      }
+    />
+  );
+  if (!inlineAction) return textarea;
+  return (
+    <div className="border-input focus-within:border-ring focus-within:ring-ring/60 dark:bg-input/30 rounded-md border shadow-xs transition-[color,box-shadow] focus-within:ring-2">
+      {textarea}
+      <div className="flex justify-end px-2 pb-2">{inlineAction}</div>
+    </div>
   );
 }
 

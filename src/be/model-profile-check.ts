@@ -8,7 +8,7 @@
  * reaches a row's `detail`: rows name vars and 5-character key suffixes only.
  */
 import { harnessModelMismatch, isAlias, isHarnessModelJudged } from "@desplega/model-catalog";
-import { can } from "../rbac";
+import { decide } from "../rbac";
 import type {
   Agent,
   ModelProfile,
@@ -59,10 +59,11 @@ export interface ProfileCheckOptions {
 
 /**
  * Whether a runtime-token agent's config read includes secret repo rows: only
- * with `config.read.secrets`. Other callers always get them.
+ * with `config.read.secrets`. Other callers always get them. A probe that every
+ * poll and routing pass runs, so it is not audited (`decide`, not `can`).
  */
 export function runtimeReadsRepoSecrets(agent: { id: string; isLead?: boolean }): boolean {
-  return can({
+  return decide({
     principal: { kind: "agent", agentId: agent.id, isLead: agent.isLead ?? false },
     verb: "config.read.secrets",
     resource: { kind: "none" },

@@ -44,6 +44,14 @@ export function canonicalAzureDevOpsRepoUrl(url: string): string {
     /^(?:ssh:\/\/)?[^@]+@ssh\.dev\.azure\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/,
   );
   if (ssh) return `https://dev.azure.com/${ssh[1]}/${ssh[2]}/_git/${ssh[3]}`;
+  // Legacy SSH: {org}@vs-ssh.visualstudio.com:v3/{org}/{project}/{repo}, also
+  // ssh://{org}@vs-ssh.visualstudio.com:22/v3/... Keep the visualstudio.com host family.
+  const legacySsh = trimmed.match(
+    /^(?:ssh:\/\/)?[^@]+@vs-ssh\.visualstudio\.com(?::22\/|[:/])v3\/([^/]+)\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/i,
+  );
+  if (legacySsh) {
+    return `https://${legacySsh[1]}.visualstudio.com/${legacySsh[2]}/_git/${legacySsh[3]}`;
+  }
 
   const parsed = URL.parse(
     SCHEMELESS_AZURE_DEVOPS_URL.test(trimmed) ? `https://${trimmed}` : trimmed,

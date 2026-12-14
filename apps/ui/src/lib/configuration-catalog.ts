@@ -1107,6 +1107,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}guides/deployment#database-retention`,
       },
       {
+        key: "SESSION_TOKENS_RETENTION_DAYS",
+        label: "Session token retention",
+        description:
+          "Delete session tokens revoked or expired more than this many days ago. Auth already rejects them; the window keeps recent rows for debugging a rejected request. New installs start at 7 days; reset to turn this sweep off. Existing installs: off until set.",
+        kind: "number",
+        unit: "days",
+        placeholder: "7",
+        docsUrl: `${DOCS}guides/deployment#database-retention`,
+      },
+      {
         key: "DB_RETENTION_DRY_RUN",
         label: "Database retention dry run",
         description:

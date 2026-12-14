@@ -53,6 +53,8 @@ export const BASELINE_DEPLOYMENTS: Record<string, Record<string, string>> = {
     SLACK_APP_TOKEN: "xapp-test-token",
     STEERING_ENABLED: "true",
     AGENT_FS_API_URL: "http://agent-fs.test",
+    AGENT_FS_DEFAULT_ORG_ID: "org-test",
+    AGENT_FS_DEFAULT_DRIVE_ID: "drive-test",
   },
 };
 
@@ -69,6 +71,8 @@ export const BASELINE_ENV_KEYS = [
   "AGENT_FS_LINK_TARGET",
   "AGENT_FS_LIVE_URL",
   "AGENT_FS_PUBLIC_URL",
+  "AGENT_FS_DEFAULT_ORG_ID",
+  "AGENT_FS_DEFAULT_DRIVE_ID",
   "APP_URL",
   "DASHBOARD_URL",
   "SCRIPTS_ONLY_MCP",

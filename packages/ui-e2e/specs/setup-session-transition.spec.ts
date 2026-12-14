@@ -13,6 +13,82 @@ declare global {
   }
 }
 
+test("recovers from an unsuccessful first task in setup @local", async ({
+  api,
+  page,
+  seed,
+  swarm,
+}, testInfo) => {
+  test.skip(!seed, "local seeded API required");
+  const worker = await api.post<{ id: string }>("/api/agents", {
+    name: `e2e-first-task-${crypto.randomUUID()}`,
+    harness_provider: "codex",
+    isLead: false,
+  });
+  const original = await api.post<{ id: string }>("/api/tasks", {
+    task: "Original onboarding task",
+    agentId: worker.id,
+    routingReason: "human_pinned",
+  });
+  await api.put("/api/onboarding", {
+    action: "first_task",
+    taskId: original.id,
+    method: "free_form",
+  });
+
+  await page.goto("/setup?step=first_task");
+  const sendAgain = page.getByRole("button", { name: "Send again", exact: true });
+  const skip = page.getByRole("button", { name: "Skip", exact: true });
+  await expect(page.getByRole("link", { name: "Open session" })).toBeVisible();
+  await expect(sendAgain).toHaveCount(0);
+  await expect(skip).toHaveCount(0);
+
+  const headers = {
+    Authorization: `Bearer ${swarm.apiKey}`,
+    "X-Agent-ID": worker.id,
+    "Content-Type": "application/json",
+  };
+  const claim = await fetch(`${swarm.apiUrl}/api/poll`, { headers });
+  expect(claim.ok).toBe(true);
+  const finish = await fetch(`${swarm.apiUrl}/api/tasks/${original.id}/finish`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ status: "failed", failureReason: "Synthetic onboarding failure" }),
+  });
+  expect(finish.ok).toBe(true);
+  expect(await finish.json()).toMatchObject({ task: { status: "failed" } });
+  await expect(page.getByText("FAILED", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.screenshot({ path: testInfo.outputPath("first-task-failed.png") });
+  await expect(sendAgain).toBeVisible();
+  await expect(skip).toBeEnabled();
+
+  await sendAgain.click();
+  const composer = page
+    .getByRole("textbox", { name: "Describe a goal for the swarm" })
+    .and(page.locator('[contenteditable="true"]'));
+  const task = "Replacement onboarding task";
+  await composer.fill(task);
+  await page.getByRole("button", { name: "Send task", exact: true }).click();
+  await expect(page).toHaveURL(/\/sessions\/[^/?]+/);
+  const onboarding = await api.get<{
+    state: { firstTaskId: string; steps: { first_task: { method: string } } };
+  }>("/api/onboarding");
+  const replacementId = onboarding.state.firstTaskId;
+  expect(replacementId).not.toBe(original.id);
+  expect(onboarding.state.steps.first_task.method).toBe("free_form");
+  expect(await api.get(`/api/tasks/${replacementId}`)).toMatchObject({ task, source: "ui" });
+
+  await api.post(`/api/tasks/${replacementId}/cancel`, {});
+  await page.goto("/setup?step=first_task");
+  await expect(page.getByText("CANCELLED", { exact: true })).toBeVisible();
+  await expect(sendAgain).toBeVisible();
+  await skip.click();
+  await expect(page).toHaveURL(/\/$/);
+  expect(await api.get("/api/onboarding")).toMatchObject({
+    state: { steps: { first_task: { status: "skipped" } } },
+  });
+});
+
 for (const width of [1280, 390]) {
   for (const colorScheme of ["light", "dark"] as const) {
     test.describe(`setup handoff ${width}px ${colorScheme}`, () => {

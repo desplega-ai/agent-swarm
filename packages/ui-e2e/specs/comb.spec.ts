@@ -146,6 +146,24 @@ test("Comb mints a named key per browser, then comments, replies, and resolves",
     await page.goto(`/file/~/${drive}/comb-e2e/notes.md`);
     await expect(page.getByRole("heading", { name: "E2E notes" })).toBeVisible();
 
+    // Links with guessed ids (agent output): a known alias and omitted ids
+    // replace the URL with the canonical swarm drive one; a real miss shows "File not found".
+    const notesUrl = new URL(`/file/~/${drive}/comb-e2e/notes.md`, page.url()).href;
+    for (const guessed of ["swarm/default/comb-e2e/notes.md", "comb-e2e/notes.md"]) {
+      await page.goto(`/file/~/${guessed}`);
+      await expect(page, `/file/~/${guessed} becomes the canonical URL`).toHaveURL(notesUrl);
+      await expect(page.getByRole("heading", { name: "E2E notes" })).toBeVisible();
+    }
+    await page.screenshot({ path: test.info().outputPath("guessed-link-opened.png") });
+    await page.goto("/file/~/swarm/default/comb-e2e/missing.md");
+    await expect(page.getByRole("heading", { name: "File not found" })).toBeVisible();
+    await expect(page.getByText("/comb-e2e/missing.md is not in the swarm drive")).toBeVisible();
+    await expect(page.getByText("Could not open this file")).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath("guessed-link-missing.png") });
+    await page.getByRole("link", { name: "Open Files" }).click();
+    await expect(page).toHaveURL(new URL(`/file/~/${drive}/`, page.url()).href);
+
+    await page.goto(`/file/~/${drive}/comb-e2e/notes.md`);
     await page.getByRole("button", { name: "Comment on file" }).click();
     await page.getByRole("textbox", { name: "Comment on this file" }).fill("E2E file comment");
     await page.getByRole("button", { name: "Add comment", exact: true }).click();

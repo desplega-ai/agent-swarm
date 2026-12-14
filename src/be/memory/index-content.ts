@@ -44,6 +44,12 @@ export interface IndexMemoryContentParams {
    * failing on the unique key index. A re-write may change the chunk count.
    */
   replaceExisting?: boolean;
+  /**
+   * The agent making the write, announced on `memory.*` events. It can differ
+   * from `agentId`, the owner (a lead writing a worker's memory). Left out for
+   * a write the server makes on its own: the event then names no actor.
+   */
+  actorAgentId?: string | null;
 }
 
 export interface IndexMemoryContentResult {
@@ -104,6 +110,7 @@ export async function indexMemoryContent(
         content: contentChunks[0]!.content,
         intent: "re-index memory source path",
         changedByAgentId: agentId,
+        actorAgentId: params.actorAgentId ?? null,
       });
       const embedding = await provider.embed(result.memory.content, { kind: "document" });
       if (embedding) await store.updateEmbedding(result.memory.id, embedding, provider.name);
@@ -121,9 +128,9 @@ export async function indexMemoryContent(
   }
 
   // Dedup multi-chunk or ambiguous source paths via the existing lossy path.
-  if (sourcePath && agentId) {
-    await store.deleteBySourcePath(sourcePath, agentId);
-  }
+  // The batch below is then a rewrite of that document, not a first index.
+  const replacedSourcePath =
+    sourcePath && agentId ? (await store.deleteBySourcePath(sourcePath, agentId)) > 0 : false;
 
   // Atomic batch insert: all chunks or none
   const inputs = contentChunks.map((chunk) => ({
@@ -141,13 +148,15 @@ export async function indexMemoryContent(
     intent: params.intent ?? "index memory content",
     key: rowKey,
   }));
+  const actorAgentId = params.actorAgentId ?? null;
   const memories =
     params.replaceExisting && params.key
       ? await store.replaceDocument(
           { key: params.key, scope, agentId: agentId || null, source },
           inputs,
+          { actorAgentId },
         )
-      : await store.storeBatch(inputs);
+      : await store.storeBatch(inputs, { actorAgentId, replaced: replacedSourcePath });
 
   // Resolve and store deterministic links (wikilinks, PR refs, agent-fs paths)
   if (agentId) {

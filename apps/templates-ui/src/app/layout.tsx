@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Script from "next/script";
 import { Space_Grotesk, Space_Mono } from "next/font/google";
+import { templatesOgUrl } from "@/lib/og";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({
@@ -18,6 +19,12 @@ const spaceMono = Space_Mono({
 });
 
 const siteUrl = "https://templates.agent-swarm.dev";
+const defaultDescription =
+  "Pre-configured agent templates, skills, schedules, and workflows for Agent Swarm, the open-source AI company operating system.";
+const defaultOgImage = templatesOgUrl({
+  title: "Agent Swarm Templates",
+  subtitle: "Pre-configured agents, skills, schedules, and workflows for your swarm.",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -25,8 +32,7 @@ export const metadata: Metadata = {
     default: "Agent Swarm Templates",
     template: "%s | Agent Swarm Templates",
   },
-  description:
-    "Pre-configured worker templates for your agent swarm. Browse, customize, and deploy.",
+  description: defaultDescription,
   icons: {
     icon: "/logo.png",
   },
@@ -36,16 +42,16 @@ export const metadata: Metadata = {
     url: siteUrl,
     siteName: "Agent Swarm Templates",
     title: "Agent Swarm Templates",
-    description:
-      "Pre-configured worker templates for your agent swarm. Browse, customize, and deploy.",
-    images: [{ url: "/logo.png", width: 512, height: 512, alt: "Agent Swarm" }],
+    description: defaultDescription,
+    images: [{ url: defaultOgImage, width: 1200, height: 630, alt: "Agent Swarm Templates" }],
   },
   twitter: {
-    card: "summary",
+    card: "summary_large_image",
+    site: "@agent__swarm",
+    creator: "@agent__swarm",
     title: "Agent Swarm Templates",
-    description:
-      "Pre-configured worker templates for your agent swarm. Browse, customize, and deploy.",
-    images: ["/logo.png"],
+    description: defaultDescription,
+    images: [defaultOgImage],
   },
   alternates: {
     canonical: siteUrl,

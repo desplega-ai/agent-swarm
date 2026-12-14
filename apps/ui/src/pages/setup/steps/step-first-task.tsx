@@ -8,7 +8,7 @@ import { FirstTaskComposer } from "./first-task/first-message-card";
  * composer, centered in the height under the header (a bit above the middle). The composer shows while the lead is still starting, and
  * enables once the lead is online. With no verified key it warns, not blocks.
  */
-export function StepFirstTask({ onboarding, act }: StepProps) {
+export function StepFirstTask({ onboarding, act, setContinueBlocker }: StepProps) {
   const agentsQ = useAgents();
   const readiness = leadReadiness(agentsQ.data, onboarding.signals.providers);
 
@@ -17,7 +17,12 @@ export function StepFirstTask({ onboarding, act }: StepProps) {
       {onboarding.state.firstTaskId ? null : (
         <LeadStatusLine agents={agentsQ.data} loading={agentsQ.isPending} readiness={readiness} />
       )}
-      <FirstTaskComposer onboarding={onboarding} act={act} lead={readiness.state} />
+      <FirstTaskComposer
+        onboarding={onboarding}
+        act={act}
+        lead={readiness.state}
+        setContinueBlocker={setContinueBlocker}
+      />
     </div>
   );
 }

@@ -24,3 +24,12 @@ export function resolveWrappedAccess({
   if (probe.isError) return dbQueryErrorStatus(probe.error) === 403 ? "denied" : "unavailable";
   return "loading";
 }
+
+/** Days a swarm runs before Wrapped surfaces by itself: a fresh swarm has nothing to review. */
+export const WRAPPED_MIN_SWARM_AGE_DAYS = 7;
+
+/** True when the first task (`firstTaskAt`, a db-query cell) is at least a week before `now`. */
+export function isSwarmOldEnough(firstTaskAt: unknown, now: Date): boolean {
+  const first = typeof firstTaskAt === "string" ? Date.parse(firstTaskAt) : Number.NaN;
+  return now.getTime() - first >= WRAPPED_MIN_SWARM_AGE_DAYS * 24 * 60 * 60 * 1000;
+}

@@ -8,6 +8,7 @@ import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getAppUrl } from "@/utils/constants";
+import { workflowEventBus } from "@/workflows/event-bus";
 
 const QuestionSchema = z.object({
   id: z.string().describe("Unique ID for the question (used as key in responses)"),
@@ -128,6 +129,17 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         timeoutSeconds,
         createdBy: (await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined,
       });
+
+      // Channels that can ask the question where the task came from (Linear's
+      // AgentSession elicitation) pick this up.
+      if (request.status === "pending" && request.sourceTaskId) {
+        workflowEventBus.emit("approval.created", {
+          requestId: request.id,
+          sourceTaskId: request.sourceTaskId,
+          title: request.title,
+          questions: request.questions,
+        });
+      }
 
       const appUrl = getAppUrl();
       const url = `${appUrl}/approval-requests/${request.id}`;

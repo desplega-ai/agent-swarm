@@ -624,6 +624,11 @@ export async function createApprovalFollowUpTask(
     source: "system",
     taskType: "hitl-follow-up",
     tags: ["hitl", "follow-up"],
+    // The follow-up continues the source task, which is often still live (it asked and is
+    // waiting). On a Linear tracker key that live parent would otherwise refuse its own
+    // continuation. One follow-up per request: only the call that moved the request out of
+    // `pending` (a compare-and-set in resolveApprovalRequest / respond) gets here.
+    bypassTrackerContextDedup: true,
     // Explicit Slack metadata — parentTaskId auto-inherits too,
     // but being explicit ensures the follow-up task always gets
     // the right thread context even if inheritance logic changes.

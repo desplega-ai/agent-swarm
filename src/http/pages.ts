@@ -62,6 +62,9 @@ import {
  */
 const MAX_PAGE_BODY_BYTES = 5 * 1024 * 1024;
 
+/** Per-request cap for page feedback bodies. */
+const MAX_PAGE_FEEDBACK_BYTES = 256 * 1024;
+
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
 /**
@@ -155,6 +158,7 @@ const createPageRoute = route({
     needsCredentials: z.array(z.string()).optional(),
     ...pageDesignBodyFields,
   }),
+  maxBodyBytes: MAX_PAGE_BODY_BYTES,
   responses: {
     201: {
       description: "Page created",
@@ -286,6 +290,7 @@ const updatePageRoute = route({
     needsCredentials: z.array(z.string()).nullable().optional(),
     ...pageDesignBodyFields,
   }),
+  maxBodyBytes: MAX_PAGE_BODY_BYTES,
   responses: {
     200: {
       description: "Page updated",
@@ -355,6 +360,7 @@ const pageFeedbackRoute = route({
     /** Requester hint, same rules as `POST /api/tasks` (TRUST_BODY_REQUESTED_BY_USER_ID). */
     requestedByUserId: z.string().optional(),
   }),
+  maxBodyBytes: MAX_PAGE_FEEDBACK_BYTES,
   responses: {
     201: {
       description: "Feedback task created",
@@ -375,8 +381,6 @@ const pageFeedbackRoute = route({
       "creates a lead task, same posture as POST /api/tasks; guest page sessions are refused by the page proxy",
   },
 });
-
-const MAX_PAGE_FEEDBACK_BYTES = 256 * 1024;
 
 const deletePageRoute = route({
   method: "delete",

@@ -1,15 +1,29 @@
 import type { Metadata } from "next";
 import { Header } from "@/components/header";
 import { ComposeBuilder } from "@/components/compose-builder";
+import { templatesOgUrl } from "@/lib/og";
 import { getAllTemplates } from "@/lib/templates";
+
+const description =
+  "Configure your agent swarm and generate docker-compose.yml and .env files. Select templates, set integrations, and deploy.";
+const ogImage = templatesOgUrl({
+  title: "Docker Compose Builder",
+  subtitle: "Select agent templates, configure integrations, and generate your swarm stack.",
+});
 
 export const metadata: Metadata = {
   title: "Docker Compose Builder",
-  description:
-    "Configure your agent swarm and generate docker-compose.yml and .env files. Select templates, set integrations, and deploy.",
+  description,
   openGraph: {
     title: "Docker Compose Builder | Agent Swarm Templates",
     description: "Configure your agent swarm and generate docker-compose.yml and .env files.",
+    images: [{ url: ogImage, width: 1200, height: 630, alt: "Docker Compose Builder" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Docker Compose Builder | Agent Swarm Templates",
+    description: "Configure your agent swarm and generate docker-compose.yml and .env files.",
+    images: [ogImage],
   },
 };
 

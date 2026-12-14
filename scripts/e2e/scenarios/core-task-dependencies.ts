@@ -221,7 +221,7 @@ export const coreTaskDependencies: Scenario = {
             await expectToolOk(worker, "store-progress", {
               taskId: readyPoolId,
               status: "completed",
-              output: `done ${ctx.nonce}`,
+              output: `finished ${ctx.nonce}`,
             });
             const idlePoll = await pollOnce(ctx, workerId);
             expect(
@@ -249,7 +249,7 @@ export const coreTaskDependencies: Scenario = {
             await expectToolOk(worker, "store-progress", {
               taskId: blockedPoolId,
               status: "completed",
-              output: `unblocked done ${ctx.nonce}`,
+              output: `unblocked finished ${ctx.nonce}`,
             });
 
             // 3. readyOnly SQL pagination and total count accuracy (REST + MCP get-tasks).

@@ -355,22 +355,22 @@ describe("a run finishes on the definition it started with", () => {
     await expectFollowed(runId, "A");
   });
 
-  test("the retry poller re-executes A's node config", async () => {
+  test("the retry poller re-executes A's node config with its pinned params", async () => {
     const retry = { maxRetries: 1, strategy: "static" as const, baseDelayMs: 0, maxDelayMs: 0 };
-    const gateFirst: FirstNode = (variant, successor) => ({
+    const gateFirst: FirstNode = (_variant, successor) => ({
       id: "n1",
       type: "gate",
-      config: { tag: variant },
+      config: { tag: "{{TAG}}" },
       retry,
       next: successor,
     });
-    const workflow = await makeWorkflow(twoNode("A", gateFirst));
+    const workflow = await makeWorkflow(twoNode("A", gateFirst), { params: { TAG: "A" } });
     const runId = await startWorkflowExecution(workflow, {}, registry);
     const queued = await stepFor(runId, "n1");
     expect(queued.status).toBe("failed");
     expect(queued.nextRetryAt).toBeTruthy();
 
-    await editTo(workflow.id, twoNode("B", gateFirst));
+    await editTo(workflow.id, twoNode("B", gateFirst), { params: { TAG: "B" } });
     gateOpen = true;
     startRetryPoller(registry, 10);
 
@@ -485,7 +485,16 @@ describe("which definition a run uses", () => {
     const runId = await startOnA(workflow);
     await getDbClient().run("UPDATE workflow_runs SET definitionHash = NULL WHERE id = ?", [runId]);
 
-    await editTo(workflow.id, twoNode("B", agentTaskFirst));
+    await editTo(
+      workflow.id,
+      {
+        nodes: [
+          agentTaskFirst("B", "b2"),
+          { id: "b2", type: "probe", config: { tag: "{{LIVE_TAG}}" } },
+        ],
+      },
+      { params: { LIVE_TAG: "B" } },
+    );
     await completeN1Task(runId);
 
     await waitForRunStatus(runId, "completed");

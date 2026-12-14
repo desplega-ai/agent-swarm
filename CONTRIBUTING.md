@@ -170,6 +170,8 @@ Run all checks before committing:
 bun run lint && bun run tsc:check
 ```
 
+Before you push, run `bun run check:local`: it adds the changed-file lint, drift, the unit-test allowlist (`bun run check:unit-test-allowlist`), affected tests and E2E checks that Merge Gate runs.
+
 ### Running Tests
 
 ```bash

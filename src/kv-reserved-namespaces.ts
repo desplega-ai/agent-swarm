@@ -41,6 +41,12 @@ const RESERVED_FAMILIES = new Map([
     "integration:user-enrichment",
     "namespace is reserved for integration profile enrichment; the API writes it from the provider",
   ],
+  // Linear agent sessions (src/linear/sync.ts, src/linear/oauth.ts): session members, elicitations,
+  // prompt dedupe and the bot app user id. A forged row could steer a task into another session.
+  [
+    "integration:linear",
+    "namespace is reserved for the Linear integration; it writes these rows from Linear webhooks and OAuth",
+  ],
   // Recorded results of scripts' keyed tool calls (src/be/scripts/tool-call-idempotency.ts). Private.
   [
     "tool-call-idempotency",

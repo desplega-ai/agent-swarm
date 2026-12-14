@@ -237,6 +237,22 @@ describe("finalizeSwarmToolResult", () => {
     expect(Buffer.byteLength(JSON.stringify(result), "utf8")).toBeGreaterThan(
       MCP_RESULT_WIRE_LIMIT_BYTES,
     );
+
+    // A tool-set omitStructuredDetails applies to agent calls only.
+    const rendered = { ok: true, message: "Rows.", details: "| x |", data: { rows: [[1]] } };
+    const forScript = await finalizeSwarmToolResult(
+      "db-query",
+      { ...rendered, omitStructuredDetails: true },
+      { agentId: TEST_AGENT_ID, callOrigin: "script-sdk" },
+    );
+    expect(forScript.structuredContent).toHaveProperty("details", "| x |");
+    const forAgent = await finalizeSwarmToolResult(
+      "db-query",
+      { ...rendered, omitStructuredDetails: true },
+      { agentId: TEST_AGENT_ID, callOrigin: "mcp" },
+    );
+    expect(forAgent.structuredContent).not.toHaveProperty("details");
+    expect(JSON.stringify(forAgent.content)).toContain("| x |");
   });
 
   test("oversized arrays keep a non-empty prefix and a truthful surviving count", async () => {

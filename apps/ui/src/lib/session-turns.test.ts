@@ -3,8 +3,16 @@ import type { AgentTask } from "../api/types";
 import {
   approvalsByPart,
   buildTurns,
+  deferralText,
+  eventWaitOf,
+  foldWaits,
   hasHandoffs,
+  liveDeferralLabel,
+  localClockTime,
+  onlyWaits,
   partSteps,
+  resumedWaitLabel,
+  resumedWaitsSummaryLabel,
   shownTry,
   type TurnPart,
 } from "./session-turns";
@@ -370,5 +378,398 @@ describe("personText (an app page's messages)", () => {
     const chain = [appTask("a", at(10), "hi"), appTask("b", at(5), "again", "a")];
     const { turns } = buildTurns(chain, { personText });
     expect(turns.map((turn) => turn.person?.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("deferral lifecycle: live wait, resumed, and multiple waits", () => {
+  test("negative control: a deferred turn with no resumed child stays live", () => {
+    const deferredAt = "2026-12-09T15:24:02.670Z";
+    const deferredUntil = "2026-12-09T15:36:02.670Z";
+    const root = task({
+      id: "d1",
+      source: "ui",
+      requestedByUserId: "taras",
+      createdAt: "2026-12-09T15:23:33.545Z",
+      finishedAt: deferredAt,
+      deferredAt,
+      deferredUntil,
+      output: "Waiting on Fast Coder — or today at 16:36 at the latest",
+    });
+    const { turns } = buildTurns([root]);
+    const [part] = turns[0].parts;
+    expect(part.resumed).toBeUndefined();
+    expect(part.waits).toBeUndefined();
+    expect(onlyWaits(part)).toBe(true);
+    expect(liveDeferralLabel(root, Date.parse(deferredAt))).toBe(
+      "Waiting on Fast Coder · ~12m left",
+    );
+    expect(liveDeferralLabel(root, Date.parse(deferredUntil) + 60_000)).toBe(
+      "Waiting on Fast Coder · resuming soon",
+    );
+  });
+
+  test("positive control: resumed deferral hides standalone wait and folds into next answer", () => {
+    // Mirrors Lead task 26d2ae2b -> Fast Coder 26099074 + wake-up 7a01fe1a (15:32 UTC / 16:32 CET).
+    const deferredAt = "2026-12-09T15:24:02.670Z";
+    const resumedAt = "2026-12-09T15:32:26.328Z";
+    const root = task({
+      id: "26d2ae2b",
+      source: "ui",
+      requestedByUserId: "taras",
+      createdAt: "2026-12-09T15:23:33.545Z",
+      finishedAt: deferredAt,
+      deferredAt,
+      deferredUntil: "2026-12-09T16:09:02.660Z",
+      output: "Waiting on Fast Coder — or today at 17:09 at the latest",
+    });
+    const worker = task({
+      id: "26099074",
+      agentId: "fast-coder",
+      isLeadTask: false,
+      source: "mcp",
+      parentTaskId: root.id,
+      createdAt: "2026-12-09T15:23:57.335Z",
+      finishedAt: "2026-12-09T15:32:25.942Z",
+      output: "Built Swarm Rush",
+    });
+    const wake = task({
+      id: "7a01fe1a",
+      source: "schedule",
+      taskType: "deferred",
+      parentTaskId: root.id,
+      createdAt: resumedAt,
+      finishedAt: "2026-12-09T15:36:49.882Z",
+      output: "Neon built Swarm Rush in about 8 minutes.",
+    });
+
+    const { turns } = buildTurns([root, worker, wake]);
+    expect(turns).toHaveLength(1);
+    const [deferredPart, answerPart] = turns[0].parts;
+    expect(deferredPart.resumed).toBe(true);
+    expect(onlyWaits(deferredPart)).toBe(false);
+    expect(partSteps(deferredPart)).toHaveLength(1);
+    expect(answerPart.resumed).toBeUndefined();
+    expect(answerPart.waits).toHaveLength(1);
+    expect(answerPart.waits?.[0]).toEqual({ task: root, resumedAt });
+    expect(resumedWaitLabel(answerPart.waits![0])).toBe(
+      `Waited 8m on Fast Coder (${localClockTime(deferredAt)} → ${localClockTime(resumedAt)})`,
+    );
+  });
+
+  test("an interleaved user message does not mark a deferral resumed; the wake-up does", () => {
+    const d1 = task({
+      id: "d1",
+      source: "ui",
+      requestedByUserId: "taras",
+      task: "Ask Jackknife to check this",
+      createdAt: "2026-12-09T15:22:09.000Z",
+      finishedAt: "2026-12-09T15:22:38.000Z",
+      deferredAt: "2026-12-09T15:22:38.000Z",
+      deferredUntil: "2026-12-09T15:50:37.000Z",
+      output: "Waiting on Jackknife — or today at 16:50 at the latest",
+    });
+    const userFollowUp = task({
+      id: "u2",
+      source: "ui",
+      requestedByUserId: "taras",
+      task: "Any update?",
+      parentTaskId: d1.id,
+      createdAt: "2026-12-09T15:22:43.000Z",
+      finishedAt: "2026-12-09T15:23:00.000Z",
+      output: "Got it, still waiting on Jackknife.",
+    });
+    const beforeWake = buildTurns([d1, userFollowUp]).turns;
+    expect(beforeWake[0].parts[0].resumed).toBeUndefined();
+
+    const wake = task({
+      id: "w1",
+      source: "schedule",
+      taskType: "deferred",
+      parentTaskId: d1.id,
+      createdAt: "2026-12-09T15:26:12.000Z",
+      finishedAt: "2026-12-09T15:26:40.000Z",
+      output: "Jackknife finished.",
+    });
+    const afterWake = buildTurns([d1, userFollowUp, wake]).turns;
+    expect(afterWake[0].parts[0].resumed).toBe(true);
+    expect(afterWake[1].parts[1].waits).toEqual([
+      { task: d1, resumedAt: "2026-12-09T15:26:12.000Z" },
+    ]);
+  });
+
+  test("multiple chained waits collapse into one summary on the final answer", () => {
+    const d1 = task({
+      id: "d1",
+      source: "ui",
+      requestedByUserId: "taras",
+      createdAt: "2026-12-09T14:28:00.000Z",
+      finishedAt: "2026-12-09T14:29:00.000Z",
+      deferredAt: "2026-12-09T14:29:00.000Z",
+      deferredUntil: "2026-12-09T15:29:00.000Z",
+      output: "Waiting on Picateclas — or today at 16:29 at the latest",
+    });
+    const d2 = task({
+      id: "d2",
+      source: "schedule",
+      taskType: "deferred",
+      parentTaskId: "d1",
+      createdAt: "2026-12-09T14:31:00.000Z",
+      finishedAt: "2026-12-09T14:31:30.000Z",
+      deferredAt: "2026-12-09T14:31:30.000Z",
+      deferredUntil: "2026-12-09T15:16:30.000Z",
+      output: "Waiting on Reviewer — or today at 16:16 at the latest",
+    });
+    const d3 = task({
+      id: "d3",
+      source: "schedule",
+      taskType: "deferred",
+      parentTaskId: "d2",
+      createdAt: "2026-12-09T14:35:30.000Z",
+      finishedAt: "2026-12-09T14:36:00.000Z",
+      deferredAt: "2026-12-09T14:36:00.000Z",
+      deferredUntil: "2026-12-09T15:36:00.000Z",
+      output: "Waiting on Picateclas — or today at 16:36 at the latest",
+    });
+    const finalAnswer = task({
+      id: "a1",
+      source: "schedule",
+      taskType: "deferred",
+      parentTaskId: "d3",
+      createdAt: "2026-12-09T14:41:00.000Z",
+      finishedAt: "2026-12-09T14:41:30.000Z",
+      output: "All done.",
+    });
+
+    // Mid-chain while d3 is still live: d1 and d2 are resumed, d3 is live and carries [d1, d2].
+    const mid = buildTurns([d1, d2, d3]).turns[0].parts;
+    expect(mid.map((p) => p.resumed)).toEqual([true, true, undefined]);
+    expect(mid[2].waits?.map((w) => w.task.id)).toEqual(["d1", "d2"]);
+
+    // After final answer: d1, d2, d3 are all resumed; a1 carries all 3 waits (2m + 4m + 5m = 11m).
+    const done = buildTurns([d1, d2, d3, finalAnswer]).turns[0].parts;
+    expect(done.map((p) => p.resumed)).toEqual([true, true, true, undefined]);
+    expect(done[3].waits?.map((w) => w.task.id)).toEqual(["d1", "d2", "d3"]);
+    expect(resumedWaitsSummaryLabel(done[3].waits!)).toBe("Waited 3 times · 11m total");
+  });
+
+  test("worker-assigned UI deferral: completed deferred child marks parent resumed, preserves worker, and attaches wait to worker step", () => {
+    const deferredAt = "2026-12-09T15:24:00.000Z";
+    const resumedAt = "2026-12-09T15:30:00.000Z";
+    const root = task({
+      id: "w-root",
+      source: "ui",
+      requestedByUserId: "taras",
+      agentId: "fast-coder",
+      isLeadTask: false,
+      createdAt: "2026-12-09T15:23:00.000Z",
+      finishedAt: deferredAt,
+      deferredAt,
+      deferredUntil: "2026-12-09T15:40:00.000Z",
+      output: "Waiting on CI — or today at 16:40 at the latest",
+    });
+
+    // Negative control: before wake-up arrives, parent stays live.
+    const live = buildTurns([root]).turns[0].parts;
+    expect(live).toHaveLength(1);
+    expect(live[0].resumed).toBeUndefined();
+    expect(onlyWaits(live[0])).toBe(true);
+
+    // Positive control: worker deferred child completes -> root is resumed, worker step stays and gets the wait.
+    const wake = task({
+      id: "w-wake",
+      source: "schedule",
+      taskType: "deferred",
+      agentId: "fast-coder",
+      isLeadTask: false,
+      parentTaskId: root.id,
+      createdAt: resumedAt,
+      finishedAt: "2026-12-09T15:31:00.000Z",
+      output: "CI is green and PR is updated.",
+    });
+
+    const { turns } = buildTurns([root, wake]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].parts).toHaveLength(1);
+    const [part] = turns[0].parts;
+    expect(part.resumed).toBe(true);
+    expect(part.waits).toBeUndefined();
+    expect(onlyWaits(part)).toBe(false);
+
+    const steps = partSteps(part);
+    expect(steps).toHaveLength(1);
+    expect(steps[0].agentId).toBe("fast-coder");
+    expect(steps[0].tries.map((t) => t.id)).toEqual(["w-wake"]);
+    expect(steps[0].waits).toEqual([{ task: root, resumedAt }]);
+    expect(resumedWaitLabel(steps[0].waits![0])).toBe(
+      `Waited 6m on CI (${localClockTime(deferredAt)} → ${localClockTime(resumedAt)})`,
+    );
+  });
+
+  test("worker-assigned UI deferral: chained worker deferrals and interleaved user message preserve waits", () => {
+    const root = task({
+      id: "wr1",
+      source: "ui",
+      requestedByUserId: "taras",
+      agentId: "fast-coder",
+      isLeadTask: false,
+      createdAt: "2026-12-09T14:00:00.000Z",
+      finishedAt: "2026-12-09T14:01:00.000Z",
+      deferredAt: "2026-12-09T14:01:00.000Z",
+      deferredUntil: "2026-12-09T14:30:00.000Z",
+      output: "Waiting on CI — or today at 15:30 at the latest",
+    });
+    const followUp = task({
+      id: "wu2",
+      source: "ui",
+      requestedByUserId: "taras",
+      agentId: "fast-coder",
+      isLeadTask: false,
+      parentTaskId: root.id,
+      createdAt: "2026-12-09T14:03:00.000Z",
+      finishedAt: "2026-12-09T14:03:30.000Z",
+      task: "Any update?",
+      output: "Still waiting on CI.",
+    });
+    const wake1 = task({
+      id: "ww1",
+      source: "schedule",
+      taskType: "deferred",
+      agentId: "fast-coder",
+      isLeadTask: false,
+      parentTaskId: root.id,
+      createdAt: "2026-12-09T14:05:00.000Z",
+      finishedAt: "2026-12-09T14:06:00.000Z",
+      deferredAt: "2026-12-09T14:06:00.000Z",
+      deferredUntil: "2026-12-09T14:40:00.000Z",
+      output: "Waiting on Reviewer — or today at 15:40 at the latest",
+    });
+    const wake2 = task({
+      id: "ww2",
+      source: "schedule",
+      taskType: "deferred",
+      agentId: "fast-coder",
+      isLeadTask: false,
+      parentTaskId: wake1.id,
+      createdAt: "2026-12-09T14:11:00.000Z",
+      finishedAt: "2026-12-09T14:12:00.000Z",
+      output: "Approved and ready.",
+    });
+
+    const { turns } = buildTurns([root, followUp, wake1, wake2]);
+    expect(turns).toHaveLength(2);
+    expect(turns[0].parts[0].resumed).toBe(true);
+    const steps = partSteps(turns[1].parts[0]);
+    expect(steps.map((s) => s.tries[0].id)).toEqual(["ww1", "ww2"]);
+    expect(steps[0].waits).toBeUndefined();
+    expect(steps[1].waits).toEqual([
+      { task: root, resumedAt: "2026-12-09T14:05:00.000Z" },
+      { task: wake1, resumedAt: "2026-12-09T14:11:00.000Z" },
+    ]);
+    expect(resumedWaitsSummaryLabel(steps[1].waits!)).toBe("Waited 2 times · 9m total");
+  });
+
+  test("grouped live deferrals keep historical waits on a resumed wake-up that defers again", () => {
+    const root = task({
+      id: "g-root",
+      source: "ui",
+      requestedByUserId: "taras",
+      createdAt: "2026-12-09T15:00:00.000Z",
+      finishedAt: "2026-12-09T15:01:00.000Z",
+      deferredAt: "2026-12-09T15:01:00.000Z",
+      deferredUntil: "2026-12-09T15:30:00.000Z",
+      output: "Waiting on Fast Coder — or today at 16:30 at the latest",
+    });
+    const leadFollowUp = task({
+      id: "g-fu",
+      source: "system",
+      taskType: "follow-up",
+      parentTaskId: root.id,
+      createdAt: "2026-12-09T15:02:00.000Z",
+      finishedAt: "2026-12-09T15:03:00.000Z",
+      deferredAt: "2026-12-09T15:03:00.000Z",
+      deferredUntil: "2026-12-09T15:40:00.000Z",
+      output: "Waiting on Reviewer — or today at 16:40 at the latest",
+    });
+    const wakeDefer = task({
+      id: "g-wake",
+      source: "schedule",
+      taskType: "deferred",
+      parentTaskId: root.id,
+      createdAt: "2026-12-09T15:05:00.000Z",
+      finishedAt: "2026-12-09T15:06:00.000Z",
+      deferredAt: "2026-12-09T15:06:00.000Z",
+      deferredUntil: "2026-12-09T15:50:00.000Z",
+      output: "Waiting on Builder — or today at 16:50 at the latest",
+    });
+
+    const { turns } = buildTurns([root, leadFollowUp, wakeDefer]);
+    const liveParts = turns[0].parts.filter((part) => !part.resumed);
+    const runs = foldWaits(liveParts);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].kind).toBe("waits");
+    if (runs[0].kind === "waits") {
+      expect(runs[0].parts.map((p) => p.id)).toEqual(["g-fu", "g-wake"]);
+      expect(runs[0].parts[1].waits).toEqual([
+        { task: root, resumedAt: "2026-12-09T15:05:00.000Z" },
+      ]);
+    }
+  });
+});
+
+describe("external-event waits", () => {
+  const wait = (output: string, fields: Partial<AgentTask> = {}) =>
+    task({ id: "e1", createdAt: at(5), deferredAt: at(5), output, ...fields });
+
+  const ci = "Waiting on CI on widget PR #7 — or today at 17:14 at the latest";
+
+  test("a PR wait links the wait's own repo, never the task's", () => {
+    const fork = wait(ci, {
+      vcsRepo: "fork/widget",
+      deferredWait: {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.checks_done",
+        repo: "upstream/widget",
+        number: 7,
+      },
+    });
+    expect(eventWaitOf(fork)).toEqual({ kind: "checks", number: 7, repo: "upstream/widget" });
+    const merge = wait("Waiting on widget PR #7 to merge — or today at 17:14 at the latest", {
+      deferredWait: {
+        kind: "event",
+        source: "github",
+        event: "vcs.pr.merged",
+        repo: "upstream/widget",
+        number: 7,
+      },
+    });
+    expect(eventWaitOf(merge)?.kind).toBe("merged");
+    // Another provider's event has no PR to show.
+    expect(
+      eventWaitOf(wait(ci, { deferredWait: { kind: "event", source: "linear", event: "x" } })),
+    ).toBeNull();
+  });
+
+  test("a task wait whose title reads like a CI label stays a task wait", () => {
+    expect(eventWaitOf(wait(ci, { deferredWait: { kind: "tasks" } }))).toBeNull();
+    // Deferred before the field existed: today's label alone is plain text.
+    expect(eventWaitOf(wait(ci, { vcsRepo: "upstream/widget" }))).toBeNull();
+  });
+
+  test("old raw labels read as today's and keep their owner", () => {
+    const raw = wait(
+      "Waiting on vcs.pr.checks_done on github (repo=desplega-ai/agent-swarm, number=4100) — or today at 18:13 at the latest",
+    );
+    expect(deferralText(raw.output).who).toBe("CI on agent-swarm PR #4100");
+    expect(eventWaitOf(raw)).toEqual({
+      kind: "checks",
+      number: 4100,
+      repo: "desplega-ai/agent-swarm",
+    });
+  });
+
+  test("task and time-only waits are not event waits", () => {
+    expect(eventWaitOf(wait("Waiting on Fast Coder — or today at 17:09 at the latest"))).toBeNull();
+    expect(eventWaitOf(wait("Checking back today at 17:14"))).toBeNull();
   });
 });

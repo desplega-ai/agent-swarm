@@ -8,7 +8,14 @@ import {
   sessionSourceKey,
   sourceMoveError,
 } from "../assets/source-key";
-import { closeDb, createAgent, createTask, createTaskExtended, initDb } from "../be/db";
+import {
+  closeDb,
+  createAgent,
+  createTask,
+  createTaskExtended,
+  getTaskById,
+  initDb,
+} from "../be/db";
 import { chatSdkContextKey } from "../tasks/context-key";
 import { registerSendTaskTool } from "../tools/send-task";
 
@@ -148,8 +155,11 @@ describe("session source keys at insert", () => {
     );
     expect(result.structuredContent).toMatchObject({
       success: true,
-      task: { key: slackKey, parentTaskId: root.id },
+      task: { parentTaskId: root.id },
     });
+    // The result carries the routing outcome only: the key is on the stored row.
+    const sent = result.structuredContent as { task: { id: string } };
+    expect((await getTaskById(sent.task.id))?.key).toBe(slackKey);
   });
 
   test("a child with different Slack fields keeps its parent's custom key", async () => {

@@ -1,24 +1,45 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { createServer as createHttpServer, type Server } from "node:http";
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { Readable } from "node:stream";
+import { chunkContent } from "../be/chunking";
 import {
   closeDb,
+  createAgent,
   createApprovalRequest,
   createTaskExtended,
   createWorkflow,
   createWorkflowRun,
   createWorkflowRunStep,
+  failTask,
   getDbClient,
   initDb,
+  releaseTask,
+  skipTask,
   updateWorkflowRun,
   updateWorkflowRunStep,
 } from "../be/db";
+import { reopenTask } from "../be/db/tasks/reopen";
 import { installExtension, setExtensionState } from "../be/extensions/db";
+import { indexMemoryContent } from "../be/memory/index-content";
+import { StorageMemoryStore } from "../be/memory/providers/storage-store";
+import { getStorage } from "../be/storage";
 import type { SwarmEventMap } from "../extensions/contract";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
 import { ensureExtensionAgent } from "../extensions/identity";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
-import { initExtensionPostBridge, teardownExtensionPostBridge } from "../extensions/post-bridge";
+import {
+  initExtensionPostBridge,
+  isExtensionBridgedEvent,
+  teardownExtensionPostBridge,
+} from "../extensions/post-bridge";
 import { handleApprovalRequests } from "../http/approval-requests";
+import { handleMemory } from "../http/memory";
+import { jiraWorkflowEvents } from "../jira/workflow-events";
 import { InProcessBus } from "../realtime/bus";
 import { InProcessEventBus, workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
@@ -35,6 +56,13 @@ const NEW_EVENTS = [
   "post.kapso.message",
   "post.chat.message",
   "post.vcs.event",
+  "post.task.skipped",
+  "post.task.reopened",
+  "post.task.unassigned",
+  "post.workflow.run.finished",
+  "post.jira.issue",
+  "post.memory.changed",
+  "post.schedule.fired",
 ] as const satisfies readonly (keyof SwarmEventMap)[];
 
 type Received = { extension: string; event: string; payload: unknown };
@@ -385,12 +413,17 @@ describe("extension post bridge: new events", () => {
     });
   });
 
-  describe("post.vcs.event", () => {
+  describe("post.vcs.event and task lifecycle", () => {
     // Payloads copied from the emit sites in src/http/webhooks.ts.
+    type Payload = Record<string, unknown>;
+    // A case with `drive` runs a real task write path instead of a bus emit, and returns the
+    // expected payload, or the payloads in order when it sends several; its event name is `event`.
     const cases: {
       name: string;
-      data: Record<string, unknown>;
-      expected: Record<string, unknown>;
+      event?: (typeof NEW_EVENTS)[number];
+      drive?: () => Promise<Payload | Payload[]>;
+      data?: Payload;
+      expected?: Payload;
     }[] = [
       {
         name: "github.pull_request.opened",
@@ -645,15 +678,535 @@ describe("extension post bridge: new events", () => {
       },
     ];
 
-    for (const { name, data, expected } of cases) {
-      test(`${name} dispatches one typed VcsEvent`, async () => {
+    const issue = {
+      id: "10001",
+      key: "ACME-7",
+      fields: {
+        summary: "Fix login",
+        project: { key: "ACME" },
+        labels: ["swarm"],
+        // No displayName, as when the assignee's profile hides it: the account ID names them.
+        assignee: { accountId: "acc-ada" },
+        status: { name: "In Review" },
+      },
+    };
+    const grace = { accountId: "acc-grace", displayName: "Grace" };
+    /** What handleJiraWebhook does with an authenticated delivery. */
+    const deliverJira = (body: Payload, deliveryId: string) => {
+      for (const event of jiraWorkflowEvents(body, deliveryId)) {
+        workflowEventBus.emit(event.name, event.payload);
+      }
+    };
+    const jiraBase = {
+      issueKey: "ACME-7",
+      issueId: "10001",
+      project: "ACME",
+      title: "Fix login",
+      labels: ["swarm"],
+      status: "In Review",
+      author: "Grace",
+      authorAccountId: "acc-grace",
+    };
+
+    cases.push(
+      {
+        name: "a Jira assignment",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The issue fields still name Bob: the changelog's new assignee must win.
+          const lagging = {
+            ...issue,
+            fields: { ...issue.fields, assignee: { accountId: "acc-bob", displayName: "Bob" } },
+          };
+          const assignee = { field: "assignee", from: "acc-bob", fromString: "Bob" };
+          const items = [{ ...assignee, to: "acc-ada", toString: "Ada" }];
+          deliverJira(
+            {
+              webhookEvent: "jira:issue_updated",
+              user: grace,
+              issue: lagging,
+              changelog: { items },
+            },
+            "wh-1",
+          );
+          return {
+            ...jiraBase,
+            action: "assigned",
+            assignee: "Ada",
+            assigneeAccountId: "acc-ada",
+            previousAssignee: "Bob",
+            deliveryId: "wh-1",
+          };
+        },
+      },
+      {
+        name: "a Jira transition",
+        event: "post.jira.issue",
+        drive: async () => {
+          const items = [{ field: "status", fromString: "In Progress", toString: "In Review" }];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue, changelog: { items } },
+            "wh-2",
+          );
+          return {
+            ...jiraBase,
+            action: "transitioned",
+            previousStatus: "In Progress",
+            assignee: "acc-ada",
+            assigneeAccountId: "acc-ada",
+            deliveryId: "wh-2",
+          };
+        },
+      },
+      {
+        name: "a new Jira comment",
+        event: "post.jira.issue",
+        drive: async () => {
+          const paragraph = { type: "paragraph", content: [{ type: "text", text: "Ship it" }] };
+          const body = { type: "doc", version: 1, content: [paragraph] };
+          deliverJira(
+            { webhookEvent: "comment_created", issue, comment: { id: "c-9", author: grace, body } },
+            "wh-3",
+          );
+          return {
+            ...jiraBase,
+            action: "commented",
+            assignee: "acc-ada",
+            assigneeAccountId: "acc-ada",
+            comment: "Ship it",
+            commentId: "c-9",
+            deliveryId: "wh-3",
+          };
+        },
+      },
+      {
+        name: "one Jira update that reassigns and transitions",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The issue snapshot still says Bob/Open: both events must report the changelog's result.
+          const stale = {
+            ...issue,
+            fields: {
+              ...issue.fields,
+              assignee: { accountId: "acc-bob", displayName: "Bob" },
+              status: { name: "Open" },
+            },
+          };
+          const items = [
+            {
+              field: "assignee",
+              from: "acc-bob",
+              fromString: "Bob",
+              to: "acc-ada",
+              toString: "Ada",
+            },
+            { field: "status", from: "1", fromString: "Open", to: "3", toString: "In Review" },
+          ];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue: stale, changelog: { items } },
+            "wh-both",
+          );
+          const after = {
+            ...jiraBase,
+            assignee: "Ada",
+            assigneeAccountId: "acc-ada",
+            deliveryId: "wh-both",
+          };
+          return [
+            { ...after, action: "assigned", previousAssignee: "Bob" },
+            { ...after, action: "transitioned", previousStatus: "Open" },
+          ];
+        },
+      },
+      {
+        name: "one Jira update that unassigns and transitions",
+        event: "post.jira.issue",
+        drive: async () => {
+          // The snapshot still names Bob, but the changelog clears him: no assignee is reported.
+          const stale = {
+            ...issue,
+            fields: {
+              ...issue.fields,
+              assignee: { accountId: "acc-bob", displayName: "Bob" },
+              status: { name: "Open" },
+            },
+          };
+          const items = [
+            { field: "assignee", from: "acc-bob", fromString: "Bob", to: null, toString: null },
+            { field: "status", from: "1", fromString: "Open", to: "3", toString: "In Review" },
+          ];
+          deliverJira(
+            { webhookEvent: "jira:issue_updated", user: grace, issue: stale, changelog: { items } },
+            "wh-clear",
+          );
+          return [
+            { ...jiraBase, action: "transitioned", previousStatus: "Open", deliveryId: "wh-clear" },
+          ];
+        },
+      },
+      {
+        name: "skipTask",
+        event: "post.task.skipped",
+        drive: async () => {
+          const task = await createTaskExtended("skip me", { source: "api" });
+          expect(await skipTask(task.id, "not for me")).not.toBeNull();
+          return { task: expect.objectContaining({ id: task.id }), reason: "not for me" };
+        },
+      },
+      {
+        name: "reopenTask",
+        event: "post.task.reopened",
+        drive: async () => {
+          const task = await createTaskExtended("reopen me", { source: "api" });
+          await failTask(task.id, "crashed");
+          expect((await reopenTask(task.id, { reason: "retry" })).ok).toBe(true);
+          return {
+            task: expect.objectContaining({ id: task.id, status: "unassigned" }),
+            previousStatus: "failed",
+            previousFailureReason: "crashed",
+            reason: "retry",
+          };
+        },
+      },
+      {
+        name: "releaseTask with runtime pools on",
+        event: "post.task.unassigned",
+        drive: async () => {
+          const agent = await createAgent({ name: "releaser", isLead: false, status: "idle" });
+          const task = await createTaskExtended("release me", { source: "api", agentId: agent.id });
+          const previous = process.env.RUNTIME_POOLS_ENABLED;
+          process.env.RUNTIME_POOLS_ENABLED = "true";
+          try {
+            expect(await releaseTask(task.id)).not.toBeNull();
+          } finally {
+            if (previous === undefined) delete process.env.RUNTIME_POOLS_ENABLED;
+            else process.env.RUNTIME_POOLS_ENABLED = previous;
+          }
+          return { task: expect.objectContaining({ id: task.id, status: "unassigned" }) };
+        },
+      },
+      {
+        name: "updateWorkflowRun to waiting, then completed",
+        event: "post.workflow.run.finished",
+        drive: async () => {
+          const workflow = await createWorkflow({
+            name: `post-bridge-run-finished-${crypto.randomUUID()}`,
+            definition: { nodes: [] },
+          });
+          const runId = crypto.randomUUID();
+          await createWorkflowRun({ id: runId, workflowId: workflow.id });
+          // A live status must not fire the hook; only the terminal write does.
+          await updateWorkflowRun(runId, { status: "waiting" });
+          await updateWorkflowRun(runId, { status: "completed" });
+          return { runId, workflowId: workflow.id, status: "completed" };
+        },
+      },
+      {
+        name: "memory store, edit, move and delete",
+        event: "post.memory.changed",
+        drive: async () => {
+          const store = new StorageMemoryStore();
+          const owner = await createAgent({ name: "memory-owner", isLead: false, status: "idle" });
+          const base = { agentId: owner.id, source: "manual" as const, tags: ["t"] };
+          const meta = {
+            automatic: false,
+            actorAgentId: owner.id,
+            changeId: expect.any(String),
+            at: expect.any(String),
+          };
+          // Agent scope, two chunks: one event, and no name, key or tags.
+          const chunks = await store.storeBatch(
+            [0, 1].map((chunkIndex) => ({
+              ...base,
+              scope: "agent" as const,
+              name: "private name",
+              content: `secret chunk ${chunkIndex}`,
+              key: "/private/doc",
+              chunkIndex,
+              totalChunks: 2,
+            })),
+            { actorAgentId: owner.id },
+          );
+          // A rolled-back batch and an unchanged edit announce nothing.
+          await expect(
+            store.storeBatch(
+              [{ ...base, scope: "agent", name: "n", content: "c", key: "/private/doc" }],
+              { actorAgentId: owner.id },
+            ),
+          ).rejects.toThrow();
+          const note = (
+            await store.storeBatch(
+              [{ ...base, scope: "swarm", name: "note", content: "v1", key: "/shared/note" }],
+              { actorAgentId: owner.id },
+            )
+          )[0]!;
+          await store.edit({ id: note.id, mode: "replace", content: "v1", intent: "same" });
+          const edited = await store.edit({
+            id: note.id,
+            mode: "replace",
+            content: "v2",
+            intent: "fix",
+            changedByAgentId: owner.id,
+          });
+          await store.edit({
+            id: note.id,
+            newKey: "/shared/moved",
+            mode: "replace",
+            intent: "move",
+            changedByAgentId: owner.id,
+          });
+          // The capture extension's own write does not reach it.
+          const self = listRegistered()[0]!.record.agentId!;
+          await store.storeBatch(
+            [{ ...base, agentId: self, scope: "swarm", name: "own", content: "own" }],
+            { actorAgentId: self },
+          );
+          await store.delete(chunks[1]!.id, owner.id);
+          const swarmRef = {
+            id: note.id,
+            scope: "swarm",
+            source: "manual",
+            ownerAgentId: owner.id,
+            chunks: 1,
+            name: "note",
+            tags: ["t"],
+          };
+          const privateRef = {
+            id: chunks[0]!.id,
+            scope: "agent",
+            source: "manual",
+            ownerAgentId: owner.id,
+            chunks: 2,
+          };
+          const ids = chunks.map((chunk) => chunk.id);
+          return [
+            { action: "stored", memoryIds: ids, memory: privateRef, ...meta },
+            {
+              action: "stored",
+              memoryIds: [note.id],
+              memory: {
+                ...swarmRef,
+                version: 1,
+                contentHash: note.contentHash,
+                key: "/shared/note",
+              },
+              ...meta,
+              changeId: `${note.id}:stored`,
+            },
+            {
+              action: "edited",
+              memoryIds: [note.id],
+              memory: {
+                ...swarmRef,
+                version: 2,
+                contentHash: edited.contentHash,
+                key: "/shared/note",
+              },
+              ...meta,
+              changeId: `${note.id}:v2`,
+            },
+            {
+              action: "moved",
+              memoryIds: [note.id],
+              memory: {
+                ...swarmRef,
+                version: 3,
+                contentHash: edited.contentHash,
+                key: "/shared/moved",
+              },
+              previousKey: "/shared/note",
+              ...meta,
+              changeId: `${note.id}:v3`,
+            },
+            {
+              action: "deleted",
+              memoryIds: expect.arrayContaining(ids),
+              memory: privateRef,
+              ...meta,
+              changeId: `${chunks[0]!.id}:deleted`,
+            },
+          ];
+        },
+      },
+      {
+        // The writer is not the owner: a lead indexing a worker's file over HTTP, then
+        // re-indexing it in place, as nine chunks, and back to one. A server write names no actor.
+        name: "memory writer, source-path rewrites and outer rollback",
+        event: "post.memory.changed",
+        drive: async () => {
+          const store = new StorageMemoryStore();
+          const worker = await createAgent({ name: "mem-worker", isLead: false, status: "idle" });
+          const lead = await createAgent({ name: "mem-lead", isLead: true, status: "idle" });
+          const sourcePath = "/workspace/notes/plan.md";
+          const index = async (content: string) => {
+            const body = {
+              agentId: worker.id,
+              content,
+              name: "plan",
+              scope: "agent",
+              source: "file_index",
+              sourcePath,
+            };
+            const req = Readable.from([Buffer.from(JSON.stringify(body))]) as IncomingMessage;
+            req.method = "POST";
+            req.url = "/api/memory/index";
+            req.headers = { "x-agent-id": lead.id };
+            let reply: { memoryIds: string[] } = { memoryIds: [] };
+            const res = {
+              writeHead: () => res,
+              end: (chunk: string) => {
+                reply = JSON.parse(chunk);
+                return res;
+              },
+            } as unknown as ServerResponse;
+            await handleMemory(req, res, ["api", "memory", "index"], lead.id);
+            return reply.memoryIds;
+          };
+          const one = (n: number) => `plan version ${n}, long enough to be one chunk of a file.`;
+          const nine = Array.from(
+            { length: 9 },
+            (_, i) => `## Section ${i}\n\n${`line ${i} `.repeat(230)}`,
+          ).join("\n\n");
+          expect(chunkContent(nine)).toHaveLength(9);
+
+          const first = await index(one(1));
+          const reindexed = await index(one(2));
+          const ninefold = await index(nine);
+          const back = await index(one(3));
+          // A server-generated batch, twice under one key: the second replaces the first.
+          const server = () =>
+            indexMemoryContent({
+              agentId: worker.id,
+              content: "Task: t\n\nOutput:\nserver-written completion memory",
+              name: "Task: t",
+              scope: "agent",
+              source: "task_completion",
+              key: "/task-completions/t",
+              replaceExisting: true,
+            });
+          const completion = await server();
+          const completionAgain = await server();
+          // An outer transaction that aborts after a committed-looking batch, edit and delete
+          // inside it announces none of them.
+          await expect(
+            getStorage().transaction(async () => {
+              await store.storeBatch(
+                [{ agentId: worker.id, scope: "agent", source: "manual", name: "x", content: "x" }],
+                { actorAgentId: lead.id },
+              );
+              await store.edit({
+                id: back[0]!,
+                mode: "replace",
+                content: "rolled back",
+                intent: "abort",
+                changedByAgentId: lead.id,
+              });
+              await store.delete(completionAgain.memoryIds[0]!, lead.id);
+              throw new Error("outer abort");
+            }),
+          ).rejects.toThrow("outer abort");
+
+          const ref = (id: string, chunks: number, source = "file_index") => ({
+            id,
+            scope: "agent",
+            source,
+            ownerAgentId: worker.id,
+            chunks,
+            ...(chunks === 1
+              ? { version: expect.any(Number), contentHash: expect.any(String) }
+              : {}),
+          });
+          const byLead = {
+            actorAgentId: lead.id,
+            automatic: false,
+            at: expect.any(String),
+          };
+          expect(reindexed).toEqual(first);
+          return [
+            {
+              action: "stored",
+              memoryIds: first,
+              memory: ref(first[0]!, 1),
+              ...byLead,
+              changeId: `${first[0]}:stored`,
+            },
+            {
+              action: "edited",
+              memoryIds: first,
+              memory: ref(first[0]!, 1),
+              ...byLead,
+              changeId: `${first[0]}:v2`,
+            },
+            {
+              action: "stored",
+              memoryIds: ninefold,
+              memory: ref(ninefold[0]!, 9),
+              replaced: true,
+              ...byLead,
+              changeId: `${ninefold[0]}:stored`,
+            },
+            {
+              action: "stored",
+              memoryIds: back,
+              memory: ref(back[0]!, 1),
+              replaced: true,
+              ...byLead,
+              changeId: `${back[0]}:stored`,
+            },
+            ...[completion, completionAgain].map((written, i) => ({
+              action: "stored",
+              memoryIds: written.memoryIds,
+              memory: ref(written.memoryIds[0]!, 1, "task_completion"),
+              ...(i === 1 ? { replaced: true } : {}),
+              automatic: true,
+              at: expect.any(String),
+              changeId: `${written.memoryIds[0]}:stored`,
+            })),
+          ];
+        },
+      },
+      {
+        name: "a schedule fire, skipping the extension that owns the schedule",
+        event: "post.schedule.fired",
+        drive: async () => {
+          const owner = await registerCapture("owner");
+          const fire = {
+            schedule: {
+              id: "sched-1",
+              name: "nightly",
+              key: "shared/nightly/",
+              scheduleType: "recurring",
+              targetType: "script",
+              cronExpression: "0 2 * * *",
+              timezone: "UTC",
+              scriptName: "nightly-report",
+              createdByAgentId: owner.record.agentId!,
+              tags: [],
+            },
+            trigger: "timer",
+            scheduledFor: "2026-12-10T02:00:00.000Z",
+            firedAt: "2026-12-10T02:00:01.000Z",
+            fireId: "sched-1:2026-12-10T02:00:00.000Z",
+            outcome: "dispatched",
+          };
+          workflowEventBus.emit("schedule.fired", fire);
+          return fire;
+        },
+      },
+    );
+
+    for (const { name, event = "post.vcs.event", drive, data, expected } of cases) {
+      test(`${name} dispatches typed ${event}`, async () => {
         await registerCapture("capture");
-        workflowEventBus.emit(name, data);
-        await waitForEvents(1);
+        let payload: Payload | Payload[] | undefined = expected;
+        if (drive) payload = await drive();
+        else workflowEventBus.emit(name, data);
+        const payloads = Array.isArray(payload) ? payload : [payload];
+        await waitForEvents(payloads.length);
         await settle();
-        expect(received).toEqual([
-          { extension: "capture", event: "post.vcs.event", payload: expected },
-        ]);
+        expect(received).toEqual(
+          payloads.map((p) => ({ extension: "capture", event, payload: p })),
+        );
       });
     }
 
@@ -666,6 +1219,28 @@ describe("extension post bridge: new events", () => {
       workflowEventBus.emit("githubx.pull_request.opened", { repo: "acme/api" });
       workflowEventBus.emit("github.pull_request.opened", { number: 7 });
       workflowEventBus.emit("task.created", { repo: "acme/api" });
+      // A reopen without its previous status is dropped.
+      const task = await createTaskExtended("malformed reopen", { source: "api" });
+      workflowEventBus.emit("task.reopened", { taskId: task.id, status: "pending" });
+      // A run that is still live never reaches extensions.
+      workflowEventBus.emit("workflow.run.finished", {
+        runId: "r",
+        workflowId: "w",
+        status: "running",
+      });
+      // A schedule fire without its schedule or fire id is dropped.
+      workflowEventBus.emit("schedule.fired", { fireId: "s:t", outcome: "dispatched" });
+      workflowEventBus.emit("schedule.fired", { schedule: { id: "s" }, outcome: "dispatched" });
+      // Jira: the follow-up task template, an emit without a delivery id or issue key, and an
+      // edited comment (which publishes nothing) never reach extensions.
+      expect(isExtensionBridgedEvent("jira.issue.followup")).toBe(false);
+      workflowEventBus.emit("jira.issue.followup", { issue_key: "ACME-7", delivery_id: "d" });
+      workflowEventBus.emit("jira.issue.assigned", { issue_key: "ACME-7", action: "assigned" });
+      workflowEventBus.emit("jira.issue.assigned", { delivery_id: "d", action: "assigned" });
+      deliverJira(
+        { webhookEvent: "comment_updated", issue, comment: { id: "c-9", body: "x" } },
+        "wh-4",
+      );
       // A valid event after them proves they were skipped, not still in flight.
       workflowEventBus.emit("gitlab.note.created", { repo: "acme/api", number: 4 });
       await waitForEvents(1);

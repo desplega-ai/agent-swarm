@@ -17,12 +17,14 @@ import { StatusLine } from "@/components/shared/status-icon";
 import { SuggestionChips } from "@/components/shared/suggestion-chips";
 import { Button } from "@/components/ui/button";
 import { useCurrentUser } from "@/contexts/current-user-context";
+import { useContinueBlocker } from "@/hooks/use-autosave";
 import { optionValue, SWARM_ORG_USE_CASE, storedOrgName, USE_CASES } from "@/lib/company-profile";
 import { useComposerDraft } from "@/lib/composer-drafts";
 import { cn } from "@/lib/utils";
 import type { StepProps } from "../../step-contract";
 import type { LeadReadiness } from "./agents-card";
 import { InviteTeamCard } from "./invite-team-card";
+import { canRetryFirstTask } from "./recovery";
 import { firstTaskStarters } from "./starters";
 
 type BadgeStatus = ComponentProps<typeof StatusBadge>["status"];
@@ -47,7 +49,10 @@ export function FirstTaskComposer({
   onboarding,
   act,
   lead,
-}: Pick<StepProps, "onboarding" | "act"> & { lead: LeadReadiness["state"] }) {
+  setContinueBlocker,
+}: Pick<StepProps, "onboarding" | "act" | "setContinueBlocker"> & {
+  lead: LeadReadiness["state"];
+}) {
   // An online lead with no verified key can still take the task: Bedrock,
   // Vertex and CRED_CHECK_DISABLE routes never report "verified". The status
   // line above warns instead of blocking.
@@ -67,6 +72,12 @@ export function FirstTaskComposer({
   } = useComposerDraft("setup:first-task");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [retryTaskId, setRetryTaskId] = useState<string | null>(null);
+  const firstTaskId = onboarding.state.firstTaskId;
+  const canRetry = canRetryFirstTask(onboarding);
+  const retrying = canRetry && retryTaskId === firstTaskId;
+  const showComposer = !firstTaskId || retrying;
+  useContinueBlocker(setContinueBlocker, sending ? "Sending…" : null, { busy: sending });
   // Step 2 asks for the use case; its starters replace the general ones.
   const { data: configs } = useConfigs({ scope: "global" });
   const config = (key: string) => configs?.find((entry) => entry.key === key)?.value || null;
@@ -85,8 +96,8 @@ export function FirstTaskComposer({
   // drops and comes back must not steal focus from wherever the operator is.
   const [wentLive, setWentLive] = useState(false);
   useEffect(() => {
-    if (live) setWentLive(true);
-  }, [live]);
+    if (live && showComposer) setWentLive(true);
+  }, [live, showComposer]);
 
   async function send() {
     const task = draft.trim();
@@ -121,37 +132,7 @@ export function FirstTaskComposer({
     }
   }
 
-  const firstTaskId = onboarding.state.firstTaskId;
-  if (firstTaskId) {
-    const firstTask = onboarding.signals.firstTask;
-    const done = onboarding.state.steps.first_task.status === "done";
-    return (
-      <div className="w-full space-y-3">
-        <SetupCard
-          icon={<Send className="size-4" />}
-          title="First task sent"
-          status={firstTask ? <StatusBadge status={firstTask.status as BadgeStatus} /> : null}
-          actions={
-            <Button asChild variant="outline" size="sm">
-              {/* A new tab keeps setup open in this one. */}
-              <Link
-                to={setupExitHref(taskPath(firstTaskId))}
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                {usersSupported ? "Open session" : "Open task"}
-                <ExternalLink />
-              </Link>
-            </Button>
-          }
-        />
-        {done ? <StatusLine tone="done">Setup is complete.</StatusLine> : null}
-        <InviteTeamCard />
-      </div>
-    );
-  }
-
-  return (
+  const composer = (
     // The identity card and the composer span the setup column, like the other steps.
     <div className="flex w-full flex-col items-center gap-4">
       {needsIdentity ? (
@@ -174,7 +155,7 @@ export function FirstTaskComposer({
         pendingLabel="Sending…"
         placeholder={leadReady ? "Describe a goal for the swarm" : WAITING_PLACEHOLDER}
         disabled={!live}
-        sendLabel="Send first task"
+        sendLabel={retrying ? "Send task" : "Send first task"}
         autoFocus={live && !wentLive}
         fullWidth
         className="bg-transparent p-0"
@@ -190,6 +171,42 @@ export function FirstTaskComposer({
       />
 
       <SuggestionChips suggestions={suggestions} onPick={setDraft} disabled={!live || sending} />
+    </div>
+  );
+
+  if (!firstTaskId) return composer;
+
+  const firstTask = onboarding.signals.firstTask;
+  const done = onboarding.state.steps.first_task.status === "done";
+  return (
+    <div className="w-full space-y-3">
+      <SetupCard
+        icon={<Send className="size-4" />}
+        title="First task sent"
+        status={firstTask ? <StatusBadge status={firstTask.status as BadgeStatus} /> : null}
+        actions={
+          <Button asChild variant="outline" size="sm">
+            {/* A new tab keeps setup open in this one. */}
+            <Link
+              to={setupExitHref(taskPath(firstTaskId))}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {usersSupported ? "Open session" : "Open task"}
+              <ExternalLink />
+            </Link>
+          </Button>
+        }
+      >
+        {canRetry && !retrying ? (
+          <Button size="sm" onClick={() => setRetryTaskId(firstTaskId)}>
+            Send again
+          </Button>
+        ) : null}
+      </SetupCard>
+      {retrying ? composer : null}
+      {done ? <StatusLine tone="done">Setup is complete.</StatusLine> : null}
+      <InviteTeamCard />
     </div>
   );
 }

@@ -54,7 +54,7 @@ export const registerMemoryDeleteTool = (server: McpServer) => {
         );
       }
 
-      const deleted = await store.delete(memoryId);
+      const deleted = await store.delete(memoryId, requestInfo.agentId);
 
       const message = deleted
         ? `Memory "${memoryId}" deleted.`

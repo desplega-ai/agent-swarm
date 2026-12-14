@@ -8,9 +8,11 @@
 #      apps/ui when it changed
 #   5. drift: only the generators whose inputs changed (CI's trigger filters);
 #      fails when regenerating changes a checked-in output
-#   6. test:root on the tests nearest to the change (scripts/pre-push-tests.sh
+#   6. no new unit tests outside scripts/unit-test-allowlist.txt
+#      (`bun run check:unit-test-allowlist`, as Merge Gate runs it)
+#   7. test:root on the tests nearest to the change (scripts/pre-push-tests.sh
 #      scoping; PRE_PUSH_FULL=1 runs the full suite)
-#   7. E2E Contract on the scenarios the change reaches (scripts/e2e/scope.ts);
+#   8. E2E Contract on the scenarios the change reaches (scripts/e2e/scope.ts);
 #      the full suite when the diff cannot be scoped, nothing when it reaches
 #      neither the API nor the runner. `--skip-e2e` skips it.
 #
@@ -100,10 +102,18 @@ drift() {
   fi
 }
 
+# Every step judges the diff since this merge-base. Falling back to HEAD would
+# leave committed changes out of the diff, so the checks would pass unjudged.
+if ! base=$(git merge-base origin/main HEAD 2>/dev/null); then
+  echo "[check] no merge-base with origin/main, so committed changes cannot be judged." >&2
+  echo "[check] Fetch it, then rerun: git fetch origin +refs/heads/main:refs/remotes/origin/main" >&2
+  echo "[check] (a shallow clone also needs: git fetch --unshallow origin)" >&2
+  exit 1
+fi
+
 step "bun install --frozen-lockfile"
 bun install --frozen-lockfile
 
-base=$(git merge-base origin/main HEAD 2>/dev/null || git rev-parse HEAD)
 changed=$(
   {
     git diff --name-only --diff-filter=d "$base"
@@ -162,6 +172,11 @@ if grep -q '^scripts/e2e/scenarios/' <<<"$changed"; then
   step "e2e scenario orders (vs origin/main and open PRs)"
   bun scripts/check-scenario-orders.ts --open-prs
 fi
+
+# Same rule as Merge Gate's "Check no new unit tests outside the allowlist";
+# CI diffs against the PR base, here the merge-base with origin/main.
+step "unit-test allowlist (new tests import only allowlisted code)"
+bun run check:unit-test-allowlist --base "$base"
 
 step "test:root (affected tests)"
 PRE_PUSH_TESTS_INCLUDE_WORKTREE=1 bash scripts/pre-push-tests.sh

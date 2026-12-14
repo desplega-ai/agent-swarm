@@ -4,6 +4,7 @@ import { Header } from "@/components/header";
 import { Footer } from "@/components/footer";
 import { TemplateDetail } from "@/components/template-detail";
 import { AssetDetail } from "@/components/asset-detail";
+import { templatesOgUrl } from "@/lib/og";
 import {
   getAllTemplates,
   getAllAssets,
@@ -38,37 +39,50 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   try {
     if (isAssetCategory(category)) {
       const config = getAssetConfig(category, name);
+      const ogImage = templatesOgUrl({
+        title: config.displayName,
+        subtitle: config.description,
+      });
       return {
         title: config.displayName,
         description: config.description,
         openGraph: {
-          title: `${config.displayName} — Agent Swarm Template`,
+          title: `${config.displayName} | Agent Swarm Templates`,
           description: config.description,
           url: `https://templates.agent-swarm.dev/${category}/${name}`,
+          images: [{ url: ogImage, width: 1200, height: 630, alt: config.displayName }],
         },
         twitter: {
-          card: "summary",
-          title: `${config.displayName} — Agent Swarm Template`,
+          card: "summary_large_image",
+          title: `${config.displayName} | Agent Swarm Templates`,
           description: config.description,
+          images: [ogImage],
         },
       };
     }
 
     const config = getTemplateConfig(category, name);
     const capabilities = config.agentDefaults.capabilities.join(", ");
+    const ogImage = templatesOgUrl({
+      title: config.displayName,
+      subtitle: config.description,
+      mascot: name,
+    });
 
     return {
       title: config.displayName,
       description: config.description,
       openGraph: {
-        title: `${config.displayName} — Agent Swarm Template`,
+        title: `${config.displayName} | Agent Swarm Templates`,
         description: `${config.description} Capabilities: ${capabilities}.`,
         url: `https://templates.agent-swarm.dev/${category}/${name}`,
+        images: [{ url: ogImage, width: 1200, height: 630, alt: config.displayName }],
       },
       twitter: {
-        card: "summary",
-        title: `${config.displayName} — Agent Swarm Template`,
+        card: "summary_large_image",
+        title: `${config.displayName} | Agent Swarm Templates`,
         description: config.description,
+        images: [ogImage],
       },
     };
   } catch {
@@ -115,7 +129,7 @@ export default async function TemplateDetailPage({ params }: PageProps) {
     softwareVersion: template.config.version,
     author: {
       "@type": "Organization",
-      name: "Desplega AI",
+      name: "Desplega Labs",
     },
   };
 

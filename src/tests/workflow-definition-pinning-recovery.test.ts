@@ -143,8 +143,11 @@ afterAll(async () => {
 
 // ─── Helpers ─────────────────────────────────────────────────
 
-function makeWorkflow(definition: WorkflowDefinition): Promise<Workflow> {
-  return createWorkflow({ name: `pin-recovery-${crypto.randomUUID()}`, definition });
+function makeWorkflow(
+  definition: WorkflowDefinition,
+  params?: Workflow["params"],
+): Promise<Workflow> {
+  return createWorkflow({ name: `pin-recovery-${crypto.randomUUID()}`, definition, params });
 }
 
 /** Edit through the function behind HTTP PUT and the `update-workflow` tool. */
@@ -392,8 +395,8 @@ describe("restart recovery", () => {
     nodes: [{ ...record("n1", "first"), next: successor }, record(successor, value)],
   });
 
-  test("a running run interrupted after n1 walks on A", async () => {
-    const workflow = await makeWorkflow(twoStep("a2", "A"));
+  test("a running run interrupted after n1 walks on A with its pinned params", async () => {
+    const workflow = await makeWorkflow(twoStep("a2", "{{TAG}}"), { TAG: "A" });
     // What startWorkflowExecution commits, then a crash after n1's checkpoint.
     const runId = crypto.randomUUID();
     await createWorkflowRun({

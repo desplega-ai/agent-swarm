@@ -5,6 +5,7 @@ import {
   parseSwarmLinkOrRef,
   type SwarmLink,
   type SwarmLinkOrigins,
+  vcsRefOf,
 } from "./swarm-links";
 
 const ORIGINS: SwarmLinkOrigins = {
@@ -124,5 +125,78 @@ describe("GitHub Enterprise Server web base", () => {
     expect(parse("https://github.com/o/r/pull/7", GHES)).toBeNull();
     expect(parse("https://www.github.com/o/r/pull/7", GHES)).toBeNull();
     expect(parse("https://ghe.test:8443/o/r/pull/7", GHES)).toBeNull();
+  });
+});
+
+describe("parseSwarmLink: VCS providers and their live-state refs", () => {
+  const ref = (href: string) => {
+    const link = parse(href);
+    return link && { link, vcs: vcsRefOf(link) };
+  };
+
+  test("GitHub: a PR, an issue and a shorthand ref; commits and repos have no state", () => {
+    expect(ref("https://github.com/o/r/pull/7")?.vcs).toEqual({
+      provider: "github",
+      repo: "o/r",
+      kind: "pull",
+      number: 7,
+    });
+    expect(ref("https://github.com/o/r/issues/8")?.vcs).toMatchObject({ kind: "issue", number: 8 });
+    const shorthand = parseSwarmLinkOrRef("o/r#9", ORIGINS);
+    expect(shorthand && vcsRefOf(shorthand)).toMatchObject({ kind: "ref", number: 9 });
+    expect(ref("https://github.com/o/r/commit/abcdef1")?.vcs).toBeNull();
+    expect(ref("https://github.com/o/r")?.vcs).toBeNull();
+  });
+
+  test("GitLab: an MR and an issue on any host, keyed by the project URL", () => {
+    expect(ref("https://gitlab.example.com/g/sub/app/-/merge_requests/12/diffs")).toMatchObject({
+      link: { provider: "gitlab", kind: "mr", label: "app!12" },
+      vcs: {
+        provider: "gitlab",
+        repo: "https://gitlab.example.com/g/sub/app",
+        kind: "pull",
+        number: 12,
+      },
+    });
+    expect(ref("https://gitlab.com/g/app/-/issues/3")).toMatchObject({
+      link: { kind: "issue", label: "app#3" },
+      vcs: { repo: "https://gitlab.com/g/app", kind: "issue", number: 3 },
+    });
+    expect(ref("https://gitlab.com/g/app/-/commit/abcdef12")?.vcs).toBeNull();
+  });
+
+  test("Bitbucket: a PR, an issue and a commit on bitbucket.org", () => {
+    expect(ref("https://bitbucket.org/ws/app/pull-requests/4/overview")).toMatchObject({
+      link: { provider: "bitbucket", kind: "pr", label: "app#4", title: "PR ws/app#4" },
+      vcs: { provider: "bitbucket", repo: "ws/app", kind: "pull", number: 4 },
+    });
+    expect(ref("https://bitbucket.org/ws/app/issues/5/some-title")).toMatchObject({
+      link: { kind: "issue" },
+      vcs: { kind: "issue", number: 5 },
+    });
+    expect(ref("https://bitbucket.org/ws/app/commits/abcdef12")).toMatchObject({
+      link: { kind: "commit", label: "app@abcdef1" },
+      vcs: null,
+    });
+    expect(parse("https://bitbucket.org/ws/app/src/main")).toBeNull();
+    expect(parse("https://bitbucket.org.evil.example/ws/app/pull-requests/4")).toBeNull();
+  });
+
+  test("Azure Repos: a PR on dev.azure.com and on a legacy visualstudio.com host", () => {
+    expect(ref("https://dev.azure.com/org/proj/_git/app/pullrequest/77?_a=files")).toMatchObject({
+      link: { provider: "azure-devops", kind: "pr", label: "app!77" },
+      vcs: {
+        provider: "azure-devops",
+        repo: "https://dev.azure.com/org/proj/_git/app",
+        kind: "pull",
+        number: 77,
+      },
+    });
+    expect(ref("https://acme.visualstudio.com/proj/_git/app/pullrequest/8")?.vcs).toMatchObject({
+      repo: "https://acme.visualstudio.com/proj/_git/app",
+      number: 8,
+    });
+    expect(parse("https://dev.azure.com/org/proj/_git/app")).toBeNull();
+    expect(parse("https://example.com/org/proj/_git/app/pullrequest/8")).toBeNull();
   });
 });

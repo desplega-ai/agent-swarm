@@ -4,7 +4,6 @@ import {
   isFirstWorkflowPreflightFailureToday,
   preflightAutomation,
   recordWorkflowPreflightFailure,
-  renderAutomationTokens,
   workflowPreflightInput,
 } from "../be/automation-preflight";
 import {
@@ -66,6 +65,7 @@ import { validateJsonSchema } from "./json-schema-validator";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
+import { renderWorkflowParams } from "./run-definition";
 import { decideWorkflowRunPrincipal } from "./run-principal";
 import { recordSettledScriptStep } from "./script-step-runs";
 import {
@@ -161,8 +161,8 @@ export async function startWorkflowExecution(
   registry: ExecutorRegistry,
   options: WorkflowExecutionOptions = {},
 ): Promise<string> {
-  // The run pins the definition exactly as the caller read it, before token
-  // rendering: resume paths read the pin back raw, as they read the live row.
+  // Pin the raw definition and its params so later walks can render the same
+  // execution view even if the live workflow changes while the run is waiting.
   const pinSource = workflow;
   const preflight = preflightAutomation(
     workflowPreflightInput(workflow),
@@ -204,7 +204,7 @@ export async function startWorkflowExecution(
     // Templates can consume install params outside the graph definition (most
     // importantly workflow.input). Render the complete runtime snapshot once;
     // exact-token values retain their JSON type, including COMPETITORS arrays.
-    workflow = renderAutomationTokens(workflow, workflow.params ?? {});
+    workflow = renderWorkflowParams(workflow);
 
     // Validate trigger data against triggerSchema (before any DB writes)
     if (workflow.triggerSchema) {
@@ -611,7 +611,9 @@ async function walkGraphOwned(
     // Non-entry node — allow through even if completed (loop target).
     // Check predecessors are ready.
     const activePreds = preds.filter(
-      (predId) => activeEdges.has(`${predId}→${n.id}`) || awaited.has(predId),
+      (predId) =>
+        activeEdges.has(`${predId}→${n.id}`) ||
+        (awaited.has(predId) && !isUnstartedSelfEdge(predId, n.id, allSteps)),
     );
     // If no active edges yet (first walk), check ALL structural predecessors
     const predsToCheck = activePreds.length > 0 ? activePreds : preds;
@@ -698,7 +700,9 @@ async function walkGraphOwned(
         if (latest.output !== undefined) ctx[predId] = latest.output;
       }
       const activePreds = allPreds.filter(
-        (predId) => activeEdges.has(`${predId}→${nodeId}`) || batchAwaited.has(predId),
+        (predId) =>
+          activeEdges.has(`${predId}→${nodeId}`) ||
+          (batchAwaited.has(predId) && !isUnstartedSelfEdge(predId, nodeId, batchSteps)),
       );
       // A branch pending its retry was added to completedNodeIds by this walk
       // (executeStep reports it as completed with no successors), but its
@@ -798,18 +802,22 @@ function latestStepByNode(steps: WorkflowRunStep[]): Map<string, WorkflowRunStep
 
 /**
  * Nodes a join must wait for even without an active edge to it: the node's
- * latest step is running, waiting, or failed with a retry pending, or a
+ * latest step is pending, running, waiting, or failed with a retry queued, or a
  * predecessor routed to it and it has no step yet. A terminally failed node
  * (no retry left) is not awaited, so partial failure still lets the join run.
- * An older `running` row superseded by a newer one (crash recovery) and the
- * `pending` row a user retry leaves behind are ignored because only the
- * latest step counts.
+ * A newer attempt supersedes the old running or pending row.
  */
 function awaitedNodeIds(steps: WorkflowRunStep[], activeEdges: Set<string>): Set<string> {
   const latest = latestStepByNode(steps);
   const awaited = new Set<string>();
   for (const [nodeId, step] of latest) {
-    if (step.status === "running" || step.status === "waiting" || isRetryPending(step)) {
+    // A manual retry resets the failed step to pending before its new attempt starts.
+    if (
+      step.status === "pending" ||
+      step.status === "running" ||
+      step.status === "waiting" ||
+      isRetryPending(step)
+    ) {
       awaited.add(nodeId);
     }
   }
@@ -872,6 +880,16 @@ export async function rehydrateCompletedStepOutputs(
   }
 
   return { completedNodeIds, latestSteps };
+}
+
+/** A node still to start holds its successors, but cannot wait for itself. */
+function isUnstartedSelfEdge(source: string, target: string, steps: WorkflowRunStep[]): boolean {
+  if (source !== target) return false;
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const step = steps[i];
+    if (step?.nodeId === source) return step.status === "pending";
+  }
+  return true;
 }
 
 /**
