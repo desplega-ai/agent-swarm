@@ -153,6 +153,7 @@ const DNS: Record<string, string[]> = {
   "agent-fs.linklocal.example": ["10.0.0.9", "169.254.169.254"],
   "agent-fs.metadata6.example": ["fd00:ec2::254"],
   "agent-fs.metadata4.example": ["100.100.100.200"],
+  "agent-fs.metadata6c.example": ["fd00:c1::a9fe:a9fe"],
   localhost: ["::1", "127.0.0.1"],
   // A hosts file can point a loopback name anywhere.
   "agent-fs.localhost": ["169.254.169.254"],
@@ -375,6 +376,7 @@ describe("allowPrivateOrigin", () => {
       "agent-fs.linklocal.example",
       "agent-fs.metadata6.example",
       "agent-fs.metadata4.example",
+      "agent-fs.metadata6c.example",
     ]) {
       const origin = `https://${host}`;
       const guarded = createGuardedFetch(base, {
@@ -417,6 +419,7 @@ describe("allowPrivateOrigin", () => {
       "http://[fd00:ec2::254]",
       "http://100.100.100.200",
       "http://[fd20:ce::254]",
+      "http://[fd00:c1::a9fe:a9fe]",
     ]) {
       const guarded = createGuardedFetch(base, {
         policy: DENY,
@@ -510,6 +513,7 @@ describe("isServiceAddress", () => {
       "fd00:ec2::23", // pod identity agent, inside fc00::/7
       "fd20:ce::254", // inside fc00::/7
       "fd00:42::42", // inside fc00::/7
+      "fd00:c1::a9fe:a9fe", // inside fc00::/7
       "FD00:EC2:0:0:0:0:0:254",
     ]) {
       expect(isServiceAddress(address)).toBe(false);
