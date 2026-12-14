@@ -228,6 +228,17 @@ export default run;`,
         "string",
         "Formats a label.",
       ],
+      [
+        "export-jsdoc",
+        `async function run(args: { who: string }): Promise<string> {
+  return args.who;
+}
+/** Documents the default export statement. */
+export default run;`,
+        "{ who: string }",
+        "string",
+        "Documents the default export statement.",
+      ],
     ] as const) {
       const namedScript = `${name}-${suffix}`;
       await upsertScript(ctx, agentId, { name: namedScript, source: variantSource });
