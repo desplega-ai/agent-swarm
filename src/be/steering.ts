@@ -433,47 +433,40 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
     );
   }
 
-  let activeTask: AgentTask | null;
-  try {
-    activeTask =
-      currentTask.status === "paused"
-        ? await resumeTask(task.id, { queueForDispatch: Boolean(currentTask.opencodeAgent) })
-        : currentTask;
-  } catch (error) {
-    if (error instanceof NativeOpencodeSessionActiveError) {
-      throw new SteeringRequestError(error.message, 409);
-    }
-    throw error;
-  }
-  if (!activeTask) {
-    throw new SteeringRequestError("Failed to resume paused task", 500);
-  }
-
   const body = scrubSecrets(preSteer.action === "modify" ? preSteer.data.message : args.message);
-  // A task whose session hasn't started yet can still accept queued steering:
-  // the row stays `pending` and the worker delivers it once the session is
-  // live (the dispatch poll covers every active task). Interrupting a session
-  // that doesn't exist is meaningless, so a `steer` request on a pre-start
-  // task degrades to queue (degrade, not fail — the harness does support the
-  // mode; it just isn't applicable yet).
-  const preStart =
-    activeTask.status === "unassigned" ||
-    activeTask.status === "offered" ||
-    activeTask.status === "pending";
-  // Degrade off the capability map, not off a hardcoded provider name — any
-  // provider that can't honor the requested mode downgrades to queue, and the
-  // caller is told via `degradedFrom`. (Providers with no live steering at all
-  // fall through to the promotion branch below.)
-  const degradedFrom =
-    requestedMode === "steer" &&
-    supportedModes.length > 0 &&
-    (!supportedModes.includes("steer") || preStart)
-      ? requestedMode
-      : undefined;
-  const effectiveMode: SteerMode = degradedFrom ? "queue" : requestedMode;
-
   try {
     return await getStorage().transaction(async () => {
+      // Resume and its instruction are one commit. A failed message INSERT
+      // must leave the task paused and discard its after-commit dispatch nudge.
+      const activeTask =
+        currentTask.status === "paused"
+          ? await resumeTask(task.id, { queueForDispatch: Boolean(currentTask.opencodeAgent) })
+          : currentTask;
+      if (!activeTask) {
+        throw new SteeringRequestError("Failed to resume paused task", 500);
+      }
+      // A task whose session hasn't started yet can still accept queued steering:
+      // the row stays `pending` and the worker delivers it once the session is
+      // live (the dispatch poll covers every active task). Interrupting a session
+      // that doesn't exist is meaningless, so a `steer` request on a pre-start
+      // task degrades to queue (degrade, not fail — the harness does support the
+      // mode; it just isn't applicable yet).
+      const preStart =
+        activeTask.status === "unassigned" ||
+        activeTask.status === "offered" ||
+        activeTask.status === "pending";
+      // Degrade off the capability map, not off a hardcoded provider name — any
+      // provider that can't honor the requested mode downgrades to queue, and the
+      // caller is told via `degradedFrom`. (Providers with no live steering at all
+      // fall through to the promotion branch below.)
+      const degradedFrom =
+        requestedMode === "steer" &&
+        supportedModes.length > 0 &&
+        (!supportedModes.includes("steer") || preStart)
+          ? requestedMode
+          : undefined;
+      const effectiveMode: SteerMode = degradedFrom ? "queue" : requestedMode;
+
       const steeringMessage = await createSteeringMessage({
         taskId: activeTask.id,
         body,
@@ -508,6 +501,9 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
     });
   } catch (error) {
     // The failed synchronous submission (including its message row) rolled back.
+    if (error instanceof NativeOpencodeSessionActiveError) {
+      throw new SteeringRequestError(error.message, 409);
+    }
     if (error instanceof NativeOpencodePolicyError) {
       throw new SteeringRequestError(error.message, 403);
     }

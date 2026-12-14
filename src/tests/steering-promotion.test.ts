@@ -173,6 +173,24 @@ describe("steering promotion on terminal tasks", () => {
     ).rejects.toMatchObject({ statusCode: 409 });
     expect(await getSteeringMessagesForTask(task.id)).toEqual([]);
     await deleteActiveSession(task.id, worker.id, "old-attempt");
+    const beforeRejectedSteer = await getTaskById(task.id);
+    // Exercise an actual storage failure after resume, not a validation denial
+    // that happens before any write. Neither dispatch nor its message may commit.
+    await getDbClient().run(`CREATE TEMP TRIGGER reject_native_paused_steer
+      BEFORE INSERT ON task_steering_messages
+      BEGIN SELECT RAISE(ABORT, 'synthetic steering insert failure'); END`);
+    try {
+      await expect(
+        requestSteering({ taskId: task.id, message: "must not run without this instruction" }),
+      ).rejects.toThrow("synthetic steering insert failure");
+    } finally {
+      await getDbClient().run("DROP TRIGGER reject_native_paused_steer");
+    }
+    expect(await getTaskById(task.id)).toEqual(beforeRejectedSteer);
+    expect(await getSteeringMessagesForTask(task.id)).toEqual([]);
+    expect(
+      await getPendingTaskForAgent(worker.id, undefined, { nativeOpencodeAgent: true }),
+    ).toBeNull();
     const result = await requestSteering({
       taskId: task.id,
       message: "continue with this instruction",
