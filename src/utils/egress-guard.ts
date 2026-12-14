@@ -160,12 +160,18 @@ const SERVICE_IPV4_RANGES = (
   ] as Array<[string, number]>
 ).map(([network, bits]) => ({ start: parseIPv4(network) as number, size: 2 ** (32 - bits) }));
 
-// Cloud metadata addresses inside the service ranges above or fc00::/7. The
-// other well-known ones are link-local or IETF protocol, so already refused.
+// Block list of cloud metadata addresses inside the service ranges above or
+// fc00::/7. Only the addresses listed here are refused; a block list cannot be
+// complete. Metadata addresses in link-local or IETF protocol ranges are
+// already refused by those ranges.
 const METADATA_IPV4 = new Set(["100.100.100.200"].map((address) => parseIPv4(address) as number));
-const METADATA_IPV6 = ["fd00:ec2::254", "fd00:ec2::23", "fd20:ce::254", "fd00:42::42"].map(
-  (address) => parseIPv6(address) as Uint8Array,
-);
+const METADATA_IPV6 = [
+  "fd00:ec2::254",
+  "fd00:ec2::23",
+  "fd20:ce::254",
+  "fd00:42::42",
+  "fd00:c1::a9fe:a9fe",
+].map((address) => parseIPv6(address) as Uint8Array);
 
 function isServiceIPv4Number(value: number): boolean {
   if (METADATA_IPV4.has(value)) return false;
@@ -175,8 +181,8 @@ function isServiceIPv4Number(value: number): boolean {
 /**
  * True for a private address an internal service can listen on: IPv4 private,
  * CGNAT and loopback (also IPv4-mapped), IPv6 loopback and unique local. False
- * for public, link-local, unspecified, multicast, reserved and cloud metadata
- * addresses.
+ * for public, link-local, unspecified, multicast and reserved addresses, and
+ * for the metadata addresses in METADATA_IPV4 and METADATA_IPV6.
  */
 export function isServiceAddress(address: string): boolean {
   const host = stripBrackets(address.trim().toLowerCase());
@@ -288,7 +294,8 @@ export type GuardedFetchOptions = {
    * never a suffix or a range. The exemption holds only when the IP literal
    * or EVERY resolved address is a service address (`isServiceAddress`); a
    * loopback name is resolved too. A public or mixed answer set gets the
-   * normal policy, and a link-local or metadata address stays refused.
+   * normal policy. A link-local address and the metadata addresses in
+   * METADATA_IPV4 and METADATA_IPV6 stay refused.
    */
   allowPrivateOrigin?: (url: URL) => boolean;
   /** Extra check run on every hop before the policy; throw to refuse the hop. */
