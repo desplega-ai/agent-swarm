@@ -8336,8 +8336,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     }
   }
 
-  // Write TOOLS.md to workspace (agent can edit during session)
-  if (agentToolsMd) {
+  // Empty instructions clear surviving mirrors too; a later harness may sync them.
+  if (typeof agentToolsMd === "string") {
     try {
       const backupPath = await writeProfileFileFromDb(TOOLS_MD_PATH, agentToolsMd);
       if (backupPath) console.warn(`[${role}] Archived differing TOOLS.md at ${backupPath}`);
@@ -8362,7 +8362,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
   // a live provider swap can start a non-Claude session in this container.
   // Claude sessions exclude this copy (claude-flag-settings.ts) and read
   // ~/.claude/CLAUDE.md instead.
-  if (agentClaudeMd) {
+  if (typeof agentClaudeMd === "string") {
     try {
       const backupPath = await writeProfileFileFromDb(WORKSPACE_CLAUDE_MD_PATH, agentClaudeMd);
       if (backupPath) console.warn(`[${role}] Archived differing CLAUDE.md at ${backupPath}`);

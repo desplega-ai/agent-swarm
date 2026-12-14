@@ -8,6 +8,8 @@ import type { ProviderSessionConfig } from "../../providers/types";
 const scenario = process.argv[2];
 const directory = process.argv[3]!;
 const concurrent = scenario === "concurrent";
+const harnessSwap = scenario === "empty-boot-codex";
+const emptyAtBoot = scenario === "empty-at-boot" || harnessSwap;
 const resumed = scenario.startsWith("resume-");
 const resumeFailure = scenario === "resume-start-failure" || scenario === "resume-wait-failure";
 const toolsPath = join(directory, "TOOLS.md");
@@ -18,8 +20,9 @@ const taskIds = [
   "33333333-3333-4333-8333-333333333333",
   "44444444-4444-4444-8444-444444444444",
 ];
-const taskCount = scenario === "timeout" ? 3 : scenario === "empty-at-boot" ? 1 : 2;
+const taskCount = scenario === "timeout" ? 3 : emptyAtBoot ? 1 : 2;
 const captures: string[] = [];
+const harnesses: string[] = [];
 const taskPrompts: string[] = [];
 const instructionFiles: { claudeMd: string; toolsMd: string }[] = [];
 const readPaths: { claudeMdPath: string; toolsMdPath: string }[] = [];
@@ -54,10 +57,9 @@ const changedProfile = {
   toolsMd: "Tools changed after task A",
   heartbeatMd: "",
 };
-let profile =
-  scenario === "empty-at-boot" ? { ...bootProfile, claudeMd: "", toolsMd: "" } : bootProfile;
+let profile = emptyAtBoot ? { ...bootProfile, claudeMd: "", toolsMd: "" } : bootProfile;
 const profileWrites: unknown[] = [];
-if (scenario === "empty-at-boot") {
+if (emptyAtBoot) {
   writeFileSync(claudePath, bootProfile.claudeMd);
   writeFileSync(toolsPath, bootProfile.toolsMd);
 }
@@ -75,6 +77,7 @@ function finishFixture() {
     join(directory, "result.json"),
     JSON.stringify({
       captures,
+      harnesses,
       taskPrompts,
       instructionFiles,
       readPaths,
@@ -94,6 +97,14 @@ function finishFixture() {
       firstCleanedUp,
       profile,
       profileWrites,
+      mirrorBackups: Object.fromEntries(
+        readdirSync(directory)
+          .filter((name) => /^(CLAUDE|TOOLS)\.md\.pre-boot-/.test(name))
+          .map((name) => [
+            name.split(".pre-boot-")[0],
+            readFileSync(join(directory, name), "utf8"),
+          ]),
+      ),
       snapshotDirs: readdirSync(directory).filter((name) => name.startsWith("swarm-instructions-")),
     }),
   );
@@ -133,16 +144,25 @@ mock.module("../../utils/credentials", () => ({
     return [];
   },
 }));
+if (harnessSwap) {
+  const dependencies = await import("../../providers/runtime-dependencies");
+  mock.module("../../providers/runtime-dependencies", () => ({
+    ...dependencies,
+    // The fixture uses an in-process adapter, not a Codex executable.
+    async validateProviderDependencies() {},
+  }));
+}
 
 mock.module("../../providers/index", () => ({
-  async createProviderAdapter() {
+  async createProviderAdapter(name = "opencode") {
     return {
-      name: "opencode",
+      name,
       traits: { hasMcp: true, hasLocalEnvironment: true, nativeSkillDiscovery: false },
       formatCommand(name: string, args: string) {
         return `/${name} ${args}`;
       },
       async createSession(config: ProviderSessionConfig) {
+        harnesses.push(name);
         captures.push(config.systemPrompt);
         taskPrompts.push(config.prompt);
         const notesReference = config.systemPrompt.match(
@@ -164,7 +184,7 @@ mock.module("../../providers/index", () => ({
         if (captures.length === 1) {
           baselineAtFirstSpawn = readFileSync(baselinesPath, "utf8");
           workspaceClaudeMdAtFirstSpawn = readFileSync(claudePath, "utf8");
-          if (taskCount === 1) finishFixture();
+          if (taskCount === 1 && !harnessSwap) finishFixture();
           if (scenario === "resume-start-failure") throw new Error("Fixture startup failed");
         } else if (concurrent) {
           firstFilesAfterRefresh = readInstructions(readPaths[0]!);
@@ -246,15 +266,23 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
       finishFixture();
     }
     claims++;
-    return Response.json({
-      trigger: {
-        type: "task_assigned",
-        taskId: taskIds[claims - 1],
-        task: { id: taskIds[claims - 1], task: "Exercise identity refresh" },
+    if (harnessSwap) profile = changedProfile;
+    return Response.json(
+      {
+        trigger: {
+          type: "task_assigned",
+          taskId: taskIds[claims - 1],
+          task: { id: taskIds[claims - 1], task: "Exercise identity refresh" },
+        },
       },
+      harnessSwap ? { headers: { "X-Agent-Harness-Provider": "codex" } } : undefined,
+    );
+  }
+  if (url.pathname === "/api/config/resolved") {
+    return Response.json({
+      configs: harnessSwap && claims > 0 ? [{ key: "HARNESS_PROVIDER", value: "codex" }] : [],
     });
   }
-  if (url.pathname === "/api/config/resolved") return Response.json({ configs: [] });
   if (url.pathname === "/api/events") {
     return Response.json({
       latestPerDataField: true,

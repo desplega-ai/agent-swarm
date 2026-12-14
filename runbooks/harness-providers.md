@@ -68,6 +68,9 @@ the same private read paths, including during compaction, rather than losing
 profile instructions when the shared mirrors are filtered. Changes to the copies
 are not synced; use `update-profile` for persistent edits. The worker removes the
 copies when the session ends or fails to start.
+At boot, explicitly empty instructions also clear and baseline the shared
+mirrors, archiving old content first. A later switch to a mirror-based harness
+therefore cannot sync stale boot instructions over a newer server edit.
 
 ## Worker MCP config
 

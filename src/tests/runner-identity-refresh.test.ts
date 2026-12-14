@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { contentSha256 } from "../commands/profile-sync";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 interface FixtureResult {
   captures: string[];
+  harnesses: string[];
   taskPrompts: string[];
   instructionFiles: { claudeMd: string; toolsMd: string }[];
   readPaths: { claudeMdPath: string; toolsMdPath: string }[];
@@ -26,6 +28,7 @@ interface FixtureResult {
   snapshotDirs: string[];
   profile: FixtureResult["instructionFiles"][number];
   profileWrites: unknown[];
+  mirrorBackups: Record<string, string>;
 }
 
 const notesA = `Notes before boot refresh\n${"a".repeat(22_000)}\nEnd of CLAUDE A`;
@@ -198,14 +201,30 @@ describe("runner per-task identity refresh", () => {
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
 
-  test(
-    "the first session after boot respects explicitly empty profile instructions",
-    async () => {
-      const result = await runFixture("empty-at-boot");
-      expect(result.captures[0]).not.toContain("Notes before boot refresh");
-      expect(result.instructionFiles[0]).toEqual({ claudeMd: "", toolsMd: "" });
+  test.each(["empty-at-boot", "empty-boot-codex"])(
+    "%s: cleared boot mirrors cannot overwrite a server edit after a harness switch",
+    async (scenario) => {
+      const result = await runFixture(scenario);
       expect(result.profileWrites).toEqual([]);
-      expect(result.workspaceClaudeMd).toBe(notesA);
+      expect(result.workspaceClaudeMd).toBe("");
+      expect(result.tools).toBe("");
+      expect(JSON.parse(result.baselineAtFirstSpawn)).toMatchObject({
+        claudeMd: contentSha256(""),
+        toolsMd: contentSha256(""),
+      });
+      expect(result.mirrorBackups).toEqual({
+        "CLAUDE.md": notesA,
+        "TOOLS.md": "Tools before boot refresh",
+      });
+      if (scenario === "empty-boot-codex") {
+        expect(result.harnesses).toEqual(["codex"]);
+        expect(result.firstCompleted).toBe(true);
+        expect(result.profile.claudeMd).toBe(notesB);
+        expect(result.profile.toolsMd).toBe("Tools changed after task A");
+      } else {
+        expect(result.captures[0]).not.toContain("Notes before boot refresh");
+        expect(result.instructionFiles[0]).toEqual({ claudeMd: "", toolsMd: "" });
+      }
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );

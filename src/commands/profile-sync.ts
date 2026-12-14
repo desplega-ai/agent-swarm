@@ -393,10 +393,10 @@ export async function writeIdentityBaselines(baselines: IdentityBaselines): Prom
 
 /**
  * The baselines the runner records at boot: the hash of each DB value the
- * workspace file now derives from. An empty HEARTBEAT.md is a valid DB value
- * and is never rewritten at boot, so it is baselined too; otherwise the empty
- * file that survives a restart would count as an edit and be sent over a later
- * DB edit. The setup script is baselined from the entrypoint-composed file.
+ * workspace file now derives from. Empty instructions and HEARTBEAT.md are
+ * valid DB values and are baselined too; otherwise an unchanged empty file
+ * would count as an edit and be sent over a later DB edit. The setup script
+ * is baselined from the entrypoint-composed file.
  */
 export function bootIdentityBaselines(
   profile: {
@@ -412,11 +412,11 @@ export function bootIdentityBaselines(
   const baselines: IdentityBaselines = {};
   if (profile.soulMd) baselines.soulMd = contentSha256(profile.soulMd);
   if (profile.identityMd) baselines.identityMd = contentSha256(profile.identityMd);
-  if (profile.toolsMd) baselines.toolsMd = contentSha256(profile.toolsMd);
+  if (typeof profile.toolsMd === "string") baselines.toolsMd = contentSha256(profile.toolsMd);
   if (typeof profile.heartbeatMd === "string") {
     baselines.heartbeatMd = contentSha256(profile.heartbeatMd);
   }
-  if (profile.claudeMd) baselines.claudeMd = contentSha256(profile.claudeMd);
+  if (typeof profile.claudeMd === "string") baselines.claudeMd = contentSha256(profile.claudeMd);
   const setupContent =
     setupScriptFile === undefined ? null : extractSetupScriptContent(setupScriptFile, agentId);
   if (setupContent) baselines.setupScript = contentSha256(setupContent);
