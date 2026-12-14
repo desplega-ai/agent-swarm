@@ -208,7 +208,8 @@ export async function reconcileScriptRuns(baseUrl: string): Promise<void> {
     }
     if (!current && (!run.pid || !scriptExecutor.isRunning(run.pid))) {
       startScriptRunProcess(run, baseUrl).catch(async (err) => {
-        await updateScriptRun(run.id, {
+        // Running-guarded: a pause or cancel that won during the spawn stays.
+        await updateScriptRunIfRunning(run.id, {
           status: "failed",
           pid: null,
           finishedAt: new Date().toISOString(),
