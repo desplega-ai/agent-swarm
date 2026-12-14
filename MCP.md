@@ -98,6 +98,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [list-schedules](#list-schedules)
   - [create-schedule](#create-schedule)
   - [defer-task](#defer-task)
+  - [await-tasks](#await-tasks)
   - [update-schedule](#update-schedule)
   - [patch-schedule](#patch-schedule)
   - [delete-schedule](#delete-schedule)
@@ -1248,11 +1249,26 @@ Completes this task now with status `completed` and books a wake-up for you. Use
 | `taskId` | `string` | Yes | - | The ID of the task you are working on. |
 | `delayMs` | `number` | No | - | Wake up after this many milliseconds (e.g. 1800000 for 30 min). |
 | `runAt` | `string` | No | - | Wake up at this ISO datetime (e.g. '2026-03-06T15:00:00Z'). Must be future. |
-| `wakeOn` | `object` | No | - | Wake early on a task event. Provide taskId or nonempty, unique taskIds. mode defaults to all (every member must match); any wakes on the first match. settled covers completed, failed, cancelled, or skipped. Deferred and superseded members follow their continuations; a superseded member without a resume child holds to the ceiling, except a workflow step superseded by its queued retry, which counts as failed. Any already-terminal member rejects the request; one delayMs/runAt ceiling is still required for the whole set. External events: vcs.pr.merged or vcs.pr.checks_done (every required check of the base branch ruleset finished on the PR head, any conclusion) with source "github" and match {repo (owner/name), number}. They are rejected when the event already happened, the provider cannot be read, or its integration is off; an agent holds at most 20 pending external waits. The member whose settlement wakes you creates no separate lead follow-up for your agent unless its followUpConfig sets onCompleted/onFailed; an all-mode member that settles while others are pending still does. |
+| `wakeOn` | `object` | No | - | Wake early on a task event. Provide taskId or nonempty, unique taskIds. mode defaults to all (every member must match); any wakes on the first match. settled covers completed, failed, cancelled, or skipped. Deferred and superseded members follow their continuations; a superseded member without a resume child holds to the ceiling, except a workflow step superseded by its queued retry, which counts as failed. A member that already settled rejects the request (a superseded member awaiting its resume, or one whose own deferral has not fired, has not settled); one delayMs/runAt ceiling is still required for the whole set. External events: vcs.pr.merged or vcs.pr.checks_done (every required check of the base branch ruleset finished on the PR head, any conclusion) with source "github" and match {repo (owner/name), number}. They are rejected when the event already happened, the provider cannot be read, or its integration is off; an agent holds at most 20 pending external waits. The member whose settlement wakes you creates no separate lead follow-up for your agent unless its followUpConfig sets onCompleted/onFailed; an all-mode member that settles while others are pending still does. |
 | `summary` | `string` | Yes | - | What you did so far and where things stand. Stored in the task log for tasks with an outputSchema; otherwise becomes the task's output. |
 | `output` | `string` | No | - | Required when the task has an outputSchema: a JSON string matching that schema, stored verbatim as terminal output. Ignored for tasks without an outputSchema. |
 | `note` | `string` | Yes | - | What is pending, and what to check on wake-up. |
 | `checks` | `array` | No | - | Concrete things to verify on wake-up, one per entry. |
+
+### await-tasks
+
+**Await tasks**
+
+Wait for tasks whose results you need, usually children you delegated. Use it instead of polling get-task-details. Holds up to 25 s and returns the results when they settle (all by default, or any). If they are still running then, it defers your task with a wake-up on their settlement: your task completes and one wake-up task continues it, so stop working when it says deferred. Deferred and superseded tasks are followed to the task that continues them. Each task's own Lead follow-up still fires, so a result you read here can reach you again that way.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `taskIds` | `array` | Yes | - | The tasks whose results you need, usually the children you delegated. |
+| `mode` | `all \| any` | No | - | all (default): return when every task settled. any: return on the first. |
+| `waitSeconds` | `number` | No | - | Hold the call up to this many seconds (default and max 25). |
+| `note` | `string` | No | - | What you will do with the results. On timeout it becomes the brief of your wake-up task. |
+| `ceilingMs` | `number` | No | - | On timeout, wake up after this long even if the tasks are still running (default 2 h). |
+| `output` | `string` | No | - | Only when your task has an outputSchema: the JSON its deferral stores as terminal output. |
 
 ### update-schedule
 

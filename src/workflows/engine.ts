@@ -808,6 +808,7 @@ function hasPendingBranch(
 
   // Trace all possible ports through unstarted nodes. At a completed
   // step only the selected targets in reached can keep this path alive.
+  // Start with the join visited so a self-loop never waits on its own retry.
   const upstream = new Set([joinId]);
   for (const target of upstream) {
     for (const id of incoming.get(target) ?? []) {
@@ -818,7 +819,13 @@ function hasPendingBranch(
       if (!step) {
         if (reached.has(id)) return true;
         upstream.add(id);
-      } else if (step.status === "running" || step.status === "waiting" || isRetryPending(step)) {
+      } else if (
+        // A manual retry resets a failed step to pending before the new attempt starts.
+        step.status === "pending" ||
+        step.status === "running" ||
+        step.status === "waiting" ||
+        isRetryPending(step)
+      ) {
         return true;
       }
     }

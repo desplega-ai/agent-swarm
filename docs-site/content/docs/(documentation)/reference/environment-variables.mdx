@@ -571,6 +571,12 @@ Environment variables for the [Composio](/docs/integrations/composio) Tool Route
 
 Install: `bun add -g portless`. Enable HTTPS: `portless trust && portless proxy start --https`.
 
+## CLI (API behind an identity proxy)
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `AGENT_SWARM_API_HEADERS` | unset | JSON object of header name to string value. `codex-login`, `antigravity-login`, `claude-managed-setup`, `worker-token` and `ui-dev` send these headers only to the `--api-url` origin, so the commands can pass an identity proxy (Cloudflare Access, Google IAP, Pomerium, oauth2-proxy). An invalid value, or one that overrides a header the CLI sets itself, stops the command. See [CLI: API behind an identity proxy](/docs/reference/cli#api-behind-an-identity-proxy). |
+
 ## UI Development Server
 
 | Variable | Default | Description |
