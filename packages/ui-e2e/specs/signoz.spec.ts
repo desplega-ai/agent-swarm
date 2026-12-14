@@ -160,3 +160,96 @@ test("SigNoz leaves a custom MCP server with the same name alone @local", async 
     await api.delete(`/api/mcp-servers/${server.id}`);
   }
 });
+
+test.describe("saved SigNoz Cloud server", () => {
+  const cloud = {
+    id: "cloud",
+    name: "signoz",
+    url: "https://mcp.eu.signoz.cloud/mcp",
+    scope: "swarm",
+    transport: "http",
+    isEnabled: true,
+    installCount: 0,
+  };
+
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/api/mcp-servers", (route) =>
+      route.fulfill({ json: { servers: [cloud], total: 1 } }),
+    );
+    await page.route("**/api/mcp-oauth/cloud/status", (route) =>
+      route.fulfill({ json: { authMethod: "oauth", connected: true } }),
+    );
+  });
+
+  test("warns about script connections even with no agent installs @local", async ({ page }) => {
+    const now = new Date().toISOString();
+    await page.route("**/api/mcp-servers/cloud", (route) =>
+      route.fulfill({
+        json: { ...cloud, authMethod: "static", version: 1, createdAt: now, lastUpdatedAt: now },
+      }),
+    );
+    await page.route("**/api/mcp-oauth/cloud/metadata", (route) =>
+      route.fulfill({ json: { requiresOAuth: true } }),
+    );
+    await page.route("**/api/mcp-oauth/cloud/status", (route) =>
+      route.fulfill({ json: { authMethod: "static", connected: false } }),
+    );
+    await page.route("**/api/script-connections", (route) =>
+      route.fulfill({
+        json: { connections: [{ kind: "mcp", slug: "signoz-reports", mcpServerId: cloud.id }] },
+      }),
+    );
+    await page.goto("/integrations/tools");
+    const card = page.locator('[data-integration-id="signoz"]');
+    await expect(card.getByText("1 script connection")).toBeVisible();
+    await card.getByRole("link", { name: "Manage SigNoz" }).click();
+    await expect(page.getByText(/also deletes linked script connections/)).toBeVisible();
+    await page.getByRole("link", { name: "Manage server" }).click();
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toContainText("linked script connections");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  });
+
+  for (const first of ["cloud", "private"]) {
+    test(`flags a conflicting active server with ${first} first @local`, async ({ page, api }) => {
+      const worker = await api.post<{ id: string }>("/api/agents", {
+        name: `signoz-conflict-${first}`,
+        harness_provider: "codex",
+      });
+      const servers = [
+        { ...cloud, isActive: true },
+        { id: "private", name: "signoz", scope: "agent", isActive: true },
+      ];
+      if (first === "private") servers.reverse();
+      await page.route(`**/api/agents/${worker.id}/mcp-servers`, (route) =>
+        route.fulfill({ json: { servers, total: servers.length } }),
+      );
+      await page.goto("/integrations/signoz");
+      await page.getByRole("combobox", { name: "Agent", exact: true }).click();
+      await page.getByRole("option", { name: `signoz-conflict-${first}` }).click();
+      await expect(page.getByText(/already has a different MCP server/)).toBeVisible();
+      await expect(page.getByRole("button", { name: "Install", exact: true })).toBeDisabled();
+    });
+  }
+
+  for (const endpoint of ["mcp-servers", "mcp-oauth/cloud/status"]) {
+    test(`drops Configured when refreshing ${endpoint} fails @local`, async ({ page }) => {
+      await page.clock.install();
+      await page.goto("/integrations/signoz");
+      await expect(page.getByText("Configured", { exact: true })).toBeVisible();
+      await page.route(`**/api/${endpoint}`, (route) => route.fulfill({ status: 503 }));
+      // Refetch after the dashboard's two-second stale time, keeping the cached success.
+      await page.clock.fastForward(2500);
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByText(/Failed to fetch (OAuth status|MCP servers)/)).toBeVisible({
+        timeout: 10000,
+      });
+      await expect(page.getByText("Partial", { exact: true })).toBeVisible();
+      await page.getByRole("link", { name: /All Tools/ }).click();
+      await expect(
+        page.locator('[data-integration-id="signoz"]').getByText("Partial"),
+      ).toBeVisible();
+    });
+  }
+});

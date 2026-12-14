@@ -35,11 +35,13 @@ export function useSigNozConnection(enabled = true) {
   const server = findSigNozServer(servers.data?.servers ?? []);
   const region = server && sigNozRegion(server);
   const auth = useMcpOAuthStatus(region && server?.isEnabled ? server.id : "", enabled);
+  const error = servers.error ?? auth.error;
+  const connected = !error && auth.data?.connected === true && auth.data.authMethod === "oauth";
   return {
     server,
     region,
-    status: sigNozStatus(server, auth.data?.connected === true && auth.data.authMethod === "oauth"),
+    status: sigNozStatus(server, connected),
     loading: servers.isLoading || auth.isLoading,
-    error: servers.error ?? auth.error,
+    error,
   };
 }

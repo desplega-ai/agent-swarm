@@ -94,7 +94,7 @@ function SigNozCloudSection() {
       "Agents with this server installed share the SigNoz service account’s permissions.";
   } else if (server?.installCount === 0) {
     description =
-      "To change the region, choose Manage server → Delete, then return to SigNoz and select another region.";
+      "Deleting this server also deletes linked script connections. Check them before choosing Manage server → Delete, then return here to select another region.";
   }
   return (
     <OAuthSection title="SigNoz Cloud">
@@ -177,7 +177,9 @@ function InstallForAgent({ serverId }: { serverId: string }) {
   const supported = !!harness && installedMcpHarnesses.has(harness);
   const installed = useAgentMcpServers(agentId, supported);
   const install = useInstallMcpServer();
-  const existing = installed.data?.servers.find((s) => s.name === "signoz" && s.isActive);
+  const active = installed.data?.servers.filter((s) => s.name === "signoz" && s.isActive);
+  const conflict = active?.some((s) => s.id !== serverId);
+  const installedHere = !conflict && active?.some((s) => s.id === serverId);
   const error = agents.error ?? installed.error;
   if (agents.data?.length === 0) {
     return <OAuthSectionRow>Create an agent to install SigNoz.</OAuthSectionRow>;
@@ -199,7 +201,7 @@ function InstallForAgent({ serverId }: { serverId: string }) {
         </Select>
         <Button
           size="sm"
-          disabled={!supported || !installed.data || !!existing || !!error}
+          disabled={!supported || !installed.data || conflict || installedHere || !!error}
           status={install.isPending ? "loading" : "idle"}
           onClick={() =>
             install.mutate(
@@ -212,7 +214,7 @@ function InstallForAgent({ serverId }: { serverId: string }) {
             )
           }
         >
-          {existing?.id === serverId ? "Installed" : "Install"}
+          {installedHere ? "Installed" : "Install"}
         </Button>
       </div>
       {harness === "acp" && (
@@ -227,7 +229,7 @@ function InstallForAgent({ serverId }: { serverId: string }) {
             : "This agent hasn’t reported its harness yet. Start the worker or choose another agent."}
         </p>
       )}
-      {existing && existing.id !== serverId && (
+      {conflict && (
         <p role="alert" className="text-sm">
           This agent already has a different MCP server named signoz.
         </p>
