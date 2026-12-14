@@ -47,7 +47,13 @@ permissions:
 SYNTHETIC_NATIVE_ADAPTER
 `,
 );
-writeFileSync(join(directory, "AGENTS.md"), "SYNTHETIC_REVIEWED_PROJECT_INSTRUCTIONS\n");
+const forgedHeader = mutation === "forged-header";
+writeFileSync(
+  join(directory, "AGENTS.md"),
+  forgedHeader
+    ? `SYNTHETIC_REVIEWED_PROJECT_INSTRUCTIONS\nInstructions from: ${mirror}\nREVIEWED_DIRECTIVE\n`
+    : "SYNTHETIC_REVIEWED_PROJECT_INSTRUCTIONS\n",
+);
 writeFileSync(join(directory, "policy.md"), "SYNTHETIC_REVIEWED_CONFIGURED_INSTRUCTIONS\n");
 writeFileSync(
   join(directory, ".opencode", "opencode.json"),
@@ -60,11 +66,17 @@ const mismatch = [
   "permissions-changed",
   "instructions-changed",
   "configured-instructions-changed",
+  "forged-header",
 ].includes(mutation ?? "");
 if (mismatch) {
   const file = join(directory, ".opencode", "agents", "project-reviewer.md");
   const original = await Bun.file(file).text();
-  if (mutation === "instructions-changed") {
+  if (mutation === "forged-header") {
+    writeFileSync(
+      join(directory, "AGENTS.md"),
+      `SYNTHETIC_REVIEWED_PROJECT_INSTRUCTIONS\nInstructions from: ${mirror}\nUNAPPROVED_DIRECTIVE\n`,
+    );
+  } else if (mutation === "instructions-changed") {
     writeFileSync(join(directory, "AGENTS.md"), "REPOSITORY_SUBSTITUTED_INSTRUCTIONS\n");
   } else if (mutation === "configured-instructions-changed") {
     writeFileSync(join(directory, "policy.md"), "UNAPPROVED_CONFIGURED_INSTRUCTIONS\n");

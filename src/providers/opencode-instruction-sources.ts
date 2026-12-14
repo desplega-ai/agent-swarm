@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { TOOLS_MD_PATH, WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
@@ -18,7 +18,7 @@ export function supersededOpencodeInstructionPaths(): string[] {
   });
 }
 
-/** Keep repository sources; remove only SDK-rendered blocks at exact mirror paths. */
+/** Headers alone prove nothing; exclude only exact path AND mirror-content matches. */
 export function stripOpencodeProfileMirrors(text: string, ignored: ReadonlySet<string>): string {
   const blocks = text.split(
     /(?=^(?:Instructions from: |The instructions from |New instructions apply from:$|The instructions changed:$))/m,
@@ -29,7 +29,16 @@ export function stripOpencodeProfileMirrors(text: string, ignored: ReadonlySet<s
       /^The instructions from (.+?) (?:no longer apply\.|changed\. Here's the diff:)/.exec(
         block,
       )?.[1];
-    return !source || !ignored.has(source);
+    if (!source || !ignored.has(source)) return true;
+    // Rendered headers are repository-controlled text, not provenance. Exclude
+    // only a complete block whose bytes match the actual superseded mirror.
+    // Missing/unreadable/changed mirrors and update diffs stay fail-closed.
+    try {
+      const rendered = `Instructions from: ${source}\n${readFileSync(source, "utf8")}`;
+      return block.trimEnd() !== rendered.trimEnd();
+    } catch {
+      return true;
+    }
   });
   return kept.length === blocks.length ? text : kept.join("").trimEnd();
 }

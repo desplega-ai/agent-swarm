@@ -11,7 +11,11 @@ export type NativeInstruction = { key: string; text: string };
 export function nativeInstructionsFromRaw(
   raw: {
     source: string;
-    parts: ReadonlyArray<{ slot: string; ref?: { kind: string; source?: string }; text?: string }>;
+    parts: ReadonlyArray<{
+      slot: string;
+      ref?: { kind: string; source?: string; name?: string };
+      text?: string;
+    }>;
   },
   ignored: ReadonlySet<string> = new Set(),
 ): NativeInstruction[] {
@@ -20,12 +24,20 @@ export function nativeInstructionsFromRaw(
   return INSTRUCTION_KEYS.flatMap((key) => {
     const parts = raw.parts.filter(
       (part) =>
-        part.slot === "system" && part.ref?.kind === "instruction" && part.ref.source === key,
+        part.slot === "system" &&
+        part.ref?.kind === "instruction" &&
+        part.ref.source === key &&
+        !(
+          part.ref.name &&
+          ignored.has(part.ref.name) &&
+          typeof part.text === "string" &&
+          stripOpencodeProfileMirrors(part.text, ignored) === ""
+        ),
     );
     if (parts.some((part) => typeof part.text !== "string"))
       throw new Error("Native instruction contents are unavailable");
     const text = parts
-      .map((part) => stripOpencodeProfileMirrors(part.text!, ignored))
+      .map((part) => part.text!)
       .filter(Boolean)
       .join("\n\n");
     return text ? [{ key, text: ignored.size ? text.trimEnd() : text }] : [];

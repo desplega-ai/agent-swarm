@@ -184,6 +184,9 @@ matching execution's mirror filtering; changing a shared mirror cannot change
 or invalidate the approved repository instructions. For a standalone host that
 does not use private snapshots, inspect with `--raw-instructions` instead.
 Mixed/unknown instruction updates still fail closed, even if a mirror also changed.
+Mirror exclusions require both an exact source path and matching readable mirror
+contents. A repository's literal `Instructions from:` header is not provenance;
+unverifiable blocks remain approval-bound (or refuse execution), never ignored.
 Repository edits to prompt/permissions/settings require human reapproval; no
 fallback to `swarm` or a new hash occurs. SDK/config changes can also require
 reinspection. This binds the definition, not arbitrary repository/plugin code:

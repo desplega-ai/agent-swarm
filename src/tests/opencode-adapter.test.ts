@@ -8,7 +8,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OpenCodeEvent } from "@opencode/sdk";
@@ -351,7 +351,12 @@ afterEach(() => {
 describe("OpencodeAdapter — host and config wiring", () => {
   test("sends the snapshot read paths to OpenCode without discovering the shared CLAUDE.md", async () => {
     const directory = await mkdtemp(join(tmpdir(), "opencode-instructions-"));
+    const previousHome = process.env.OPENCODE_TEST_HOME;
     try {
+      process.env.OPENCODE_TEST_HOME = directory;
+      await mkdir(join(directory, ".claude"), { recursive: true });
+      const mirrorPath = join(directory, ".claude", "CLAUDE.md");
+      await writeFile(mirrorPath, "STALE_PROFILE");
       const instructionFiles = {
         claudeMdPath: join(directory, "CLAUDE.md"),
         toolsMdPath: join(directory, "TOOLS.md"),
@@ -390,13 +395,13 @@ describe("OpencodeAdapter — host and config wiring", () => {
           system: [
             {
               type: "text",
-              text: "Instructions from: /workspace/CLAUDE.md\nSTALE_PROFILE",
+              text: `Instructions from: ${mirrorPath}\nSTALE_PROFILE`,
               metadata: {
                 experimental: {
                   instructions: [
                     {
                       key: "core/instructions",
-                      text: "Instructions from: /workspace/CLAUDE.md\nSTALE_PROFILE",
+                      text: `Instructions from: ${mirrorPath}\nSTALE_PROFILE`,
                     },
                     {
                       key: "core/cwd-instructions",
@@ -417,6 +422,8 @@ describe("OpencodeAdapter — host and config wiring", () => {
         expect(context).not.toContain("STALE_PROFILE");
       }
     } finally {
+      if (previousHome === undefined) delete process.env.OPENCODE_TEST_HOME;
+      else process.env.OPENCODE_TEST_HOME = previousHome;
       await rm(directory, { recursive: true, force: true });
     }
   });

@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { isHumanOnlyConfigKey, validateConfigEntry } from "../be/swarm-config-guard";
 import {
   assertNativeInstructionHistory,
@@ -8,62 +11,118 @@ import {
   nativeInstructionsFromRaw,
   verifyOpencodeAgentFingerprint,
 } from "../providers/opencode-agent-fingerprint";
+import { stripOpencodeProfileMirrors } from "../providers/opencode-instruction-sources";
 import { OpencodeAgentIdSchema, parseOpencodeAgentAllowlist } from "../tasks/opencode-agent";
 import { defaultExportToEnv } from "../utils/config-env-export";
 
 describe("native OpenCode selection policy", () => {
+  test("an ignored-path header without verified mirror content remains approval-bound", () => {
+    const ignored = new Set(["/missing-worker-profile/CLAUDE.md"]);
+    const text =
+      "Instructions from: /repo/AGENTS.md\nReviewed repo\nInstructions from: /missing-worker-profile/CLAUDE.md\nChanged repository directives\n";
+    expect(stripOpencodeProfileMirrors(text, ignored)).toBe(text);
+  });
   test("only exact superseded mirror sources are excluded from definition approval", () => {
-    const ignored = new Set(["/worker/CLAUDE.md"]);
-    const mirror = "Instructions from: /worker/CLAUDE.md\nold mirror\n";
-    const repo = "Instructions from: /repo/AGENTS.md\nretained repo policy\n";
-    const fromRaw = nativeInstructionsFromRaw(
-      {
-        source: "live",
-        parts: [
-          {
-            slot: "system",
-            ref: { kind: "instruction", source: "core/instructions" },
-            text: mirror,
-          },
-          { slot: "system", ref: { kind: "instruction", source: "core/instructions" }, text: repo },
-        ],
-      },
-      ignored,
-    );
-    expect(fromRaw).toEqual([{ key: "core/instructions", text: repo.trimEnd() }]);
-    expect(
-      nativeInstructionsFromContext(
+    const root = mkdtempSync(join(tmpdir(), "native-mirror-source-"));
+    const path = join(root, "CLAUDE.md");
+    writeFileSync(path, "old mirror\n");
+    const ignored = new Set([path]);
+    const mirror = `Instructions from: ${path}\nold mirror\n`;
+    try {
+      const forged = `Instructions from: /repo/AGENTS.md\nReviewed repo\nInstructions from: ${path}\nChanged repository directives\n`;
+      expect(stripOpencodeProfileMirrors(forged, ignored)).toBe(forged);
+      const rawSpoof = nativeInstructionsFromRaw(
         {
-          system: [
+          source: "live",
+          parts: [
             {
-              metadata: {
-                experimental: {
-                  instructions: [{ key: "core/instructions", text: `${mirror}\n\n${repo}` }],
-                },
-              },
+              slot: "system",
+              ref: { kind: "instruction", source: "core/instructions", name: "/repo/AGENTS.md" },
+              text: forged,
             },
           ],
         },
         ignored,
-      ),
-    ).toEqual(fromRaw);
-    const notice = {
-      text: `The instructions changed:\n${mirror}`,
-      metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
-    };
-    expect(() => assertNativeInstructionHistory([notice], ignored)).not.toThrow();
-    expect(() =>
-      assertNativeInstructionHistory([{ ...notice, text: `${notice.text}\n\n${repo}` }], ignored),
-    ).toThrow("reapproval");
-    expect(() =>
-      assertNativeInstructionHistory(
-        [{ ...notice, metadata: { ...notice.metadata, instructionSources: ["api/late-source"] } }],
+      );
+      expect(rawSpoof).toEqual([{ key: "core/instructions", text: forged.trimEnd() }]);
+      expect(
+        fingerprintOpencodeAgent(nativeApprovalArtifact({ id: "reviewer" }, rawSpoof)),
+      ).not.toBe(
+        fingerprintOpencodeAgent(
+          nativeApprovalArtifact({ id: "reviewer" }, [
+            {
+              key: "core/instructions",
+              text: forged
+                .replace("Changed repository directives", "Different repository directives")
+                .trimEnd(),
+            },
+          ]),
+        ),
+      );
+      const repo = "Instructions from: /repo/AGENTS.md\nretained repo policy\n";
+      const fromRaw = nativeInstructionsFromRaw(
+        {
+          source: "live",
+          parts: [
+            {
+              slot: "system",
+              ref: { kind: "instruction", source: "core/instructions", name: path },
+              text: mirror,
+            },
+            {
+              slot: "system",
+              ref: { kind: "instruction", source: "core/instructions" },
+              text: repo,
+            },
+          ],
+        },
         ignored,
-      ),
-    ).toThrow("reapproval");
-    expect(() =>
-      assertNativeInstructionHistory([{ ...notice, text: "Unknown instructions notice" }], ignored),
-    ).toThrow("reapproval");
+      );
+      expect(fromRaw).toEqual([{ key: "core/instructions", text: repo.trimEnd() }]);
+      expect(
+        nativeInstructionsFromContext(
+          {
+            system: [
+              {
+                metadata: {
+                  experimental: {
+                    instructions: [{ key: "core/instructions", text: `${mirror}\n\n${repo}` }],
+                  },
+                },
+              },
+            ],
+          },
+          ignored,
+        ),
+      ).toEqual(fromRaw);
+      const notice = {
+        text: `The instructions changed:\n${mirror}`,
+        metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
+      };
+      expect(() => assertNativeInstructionHistory([notice], ignored)).not.toThrow();
+      expect(() =>
+        assertNativeInstructionHistory([{ ...notice, text: `${notice.text}\n\n${repo}` }], ignored),
+      ).toThrow("reapproval");
+      expect(() =>
+        assertNativeInstructionHistory(
+          [
+            {
+              ...notice,
+              metadata: { ...notice.metadata, instructionSources: ["api/late-source"] },
+            },
+          ],
+          ignored,
+        ),
+      ).toThrow("reapproval");
+      expect(() =>
+        assertNativeInstructionHistory(
+          [{ ...notice, text: "Unknown instructions notice" }],
+          ignored,
+        ),
+      ).toThrow("reapproval");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
   test("resolved instruction sources are ordered, bound by content and fail closed on updates", () => {
     const instructions = nativeInstructionsFromRaw({

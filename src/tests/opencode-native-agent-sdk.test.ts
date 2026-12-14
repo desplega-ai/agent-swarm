@@ -132,6 +132,7 @@ test.each([
   "snapshot-permissions-changed",
   "snapshot-instructions-changed",
   "snapshot-configured-instructions-changed",
+  "snapshot-forged-header",
 ])("repo substitution after operator inspection is denied before inference (%s)", async (scenario) => {
   const result = await runProbe("prompt", false, scenario, true);
   expect(result.models).toEqual([]);
