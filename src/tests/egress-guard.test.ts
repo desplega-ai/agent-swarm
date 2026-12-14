@@ -12,6 +12,7 @@ import {
   createGuardedFetch,
   type EgressPolicy,
   isPrivateAddress,
+  isServiceAddress,
   MAX_REPLAY_BODY_BYTES,
   parseEgressAllowlist,
   pinToAddress,
@@ -146,6 +147,11 @@ const DNS: Record<string, string[]> = {
   "v6private.example": ["fd00::5"],
   "agent-fs.internal.example": ["10.0.0.5"],
   "sub.agent-fs.internal.example": ["10.0.0.6"],
+  "agent-fs.public.example": ["93.184.216.40"],
+  "agent-fs.ula.example": ["fd00::7"],
+  "agent-fs.mixed.example": ["93.184.216.41", "10.0.0.8"],
+  "agent-fs.linklocal.example": ["10.0.0.9", "169.254.169.254"],
+  "agent-fs.metadata6.example": ["fd00:ec2::254"],
 };
 const resolve = async (host: string) => {
   const answer = DNS[host];
@@ -346,6 +352,75 @@ describe("allowPrivateOrigin", () => {
     }
   });
 
+  test("a public origin gets no exemption: same result, same pinned address", async () => {
+    const origin = "https://agent-fs.public.example";
+    for (const options of [{}, { allowPrivateOrigin: (url: URL) => url.origin === origin }]) {
+      const { base, connects } = fakeNetwork({});
+      const guarded = createGuardedFetch(base, { policy: DENY, resolve, ...options });
+      expect((await guarded(`${origin}/x`)).status).toBe(200);
+      expect(connects).toEqual([
+        { url: "https://93.184.216.40/x", serverName: "agent-fs.public.example" },
+      ]);
+    }
+  });
+
+  test("a mixed, link-local or metadata answer set stays refused for the origin", async () => {
+    const { base, hops } = fakeNetwork({});
+    for (const host of [
+      "agent-fs.mixed.example",
+      "agent-fs.linklocal.example",
+      "agent-fs.metadata6.example",
+    ]) {
+      const origin = `https://${host}`;
+      const guarded = createGuardedFetch(base, {
+        policy: DENY,
+        resolve,
+        allowPrivateOrigin: (url) => url.origin === origin,
+      });
+      await expect(guarded(`${origin}/x`)).rejects.toThrow(/private or loopback/);
+    }
+    expect(hops).toHaveLength(0);
+  });
+
+  test("an IPv6 unique local answer set passes for the origin", async () => {
+    const origin = "https://agent-fs.ula.example";
+    const { base, connects } = fakeNetwork({});
+    const guarded = createGuardedFetch(base, {
+      policy: DENY,
+      resolve,
+      allowPrivateOrigin: (url) => url.origin === origin,
+    });
+    expect((await guarded(`${origin}/x`)).status).toBe(200);
+    expect(connects).toEqual([{ url: "https://[fd00::7]/x", serverName: "agent-fs.ula.example" }]);
+  });
+
+  test("an IP literal origin passes only when it is a service address", async () => {
+    const { base, hops } = fakeNetwork({});
+    for (const origin of ["http://127.0.0.1:3013", "http://10.2.3.4", "http://[::1]:8080"]) {
+      const guarded = createGuardedFetch(base, {
+        policy: DENY,
+        resolve,
+        allowPrivateOrigin: (url) => url.origin === origin,
+      });
+      expect((await guarded(`${origin}/x`)).status).toBe(200);
+    }
+    for (const origin of [
+      "http://169.254.169.254",
+      "http://[fe80::1]",
+      "http://[::ffff:a9fe:a9fe]",
+      "http://0.0.0.0",
+      "http://[fd00:ec2::254]",
+    ]) {
+      const guarded = createGuardedFetch(base, {
+        policy: DENY,
+        resolve,
+        allowPrivateOrigin: (url) => url.origin === origin,
+      });
+      await expect(guarded(`${origin}/x`)).rejects.toThrow(/private or loopback/);
+    }
+    expect(hops).toHaveLength(3);
+  });
+
   test("an allowlist still applies to the origin", async () => {
     const { base, hops } = fakeNetwork({});
     const guarded = createGuardedFetch(base, {
@@ -355,6 +430,42 @@ describe("allowPrivateOrigin", () => {
     });
     await expect(guarded(`${ORIGIN}/x`)).rejects.toThrow(/not in SCRIPT_EGRESS_ALLOWLIST/);
     expect(hops).toHaveLength(0);
+  });
+});
+
+describe("isServiceAddress", () => {
+  test("covers private, CGNAT and loopback service ranges, not link-local or metadata", () => {
+    for (const address of [
+      "10.0.0.1",
+      "172.16.5.4",
+      "192.168.1.1",
+      "100.64.0.1",
+      "127.0.0.1",
+      "::1",
+      "[::1]",
+      "fd12:3456::1",
+      "::ffff:10.0.0.1",
+    ]) {
+      expect(isServiceAddress(address)).toBe(true);
+    }
+    for (const address of [
+      "93.184.216.34",
+      "169.254.169.254",
+      "169.254.0.1",
+      "fe80::1",
+      "fd00:ec2::254",
+      "::ffff:169.254.169.254",
+      "0.0.0.0",
+      "::",
+      "224.0.0.1",
+      "ff02::1",
+      "240.0.0.1",
+      "198.18.0.1",
+      "2606:4700::1",
+      "not-an-ip",
+    ]) {
+      expect(isServiceAddress(address)).toBe(false);
+    }
   });
 });
 
