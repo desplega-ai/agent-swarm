@@ -7,6 +7,8 @@ import {
   joinKvPath,
   KV_PATH_MAX_CHARS,
   type KvView,
+  type KvViewType,
+  kvViewType,
   resolveKvTarget,
   resolveKvView,
   sliceKvTarget,
@@ -46,6 +48,26 @@ function renderKvEntry(entry: {
   return `value (${entry.valueType}): ${valueText}${expiry}`;
 }
 
+type KvOversizedEntry = {
+  offset: number;
+  narrowPath: string | null;
+  type: KvViewType;
+  bytes: number;
+  resumeOffset: number | null;
+};
+
+type KvBoundedView = KvView & {
+  oversized?: KvOversizedEntry;
+};
+
+const kvOversizedEntryOutputSchema = z.looseObject({
+  offset: z.number(),
+  narrowPath: z.string().nullable(),
+  type: z.string(),
+  bytes: z.number(),
+  resumeOffset: z.number().nullable(),
+});
+
 const kvViewOutputSchema = z.looseObject({
   path: z.string().optional(),
   type: z.string().optional(),
@@ -53,6 +75,7 @@ const kvViewOutputSchema = z.looseObject({
   offset: z.number().optional(),
   returned: z.number().optional(),
   nextOffset: z.number().nullable().optional(),
+  oversized: kvOversizedEntryOutputSchema.optional(),
 });
 
 function describeView(view: KvView): string {
@@ -85,7 +108,7 @@ function boundedView(
   const { value: _value, ...meta } = entry;
   // Strings go out JSON-encoded too: the wire composer trims `details`, which
   // would drop a slice's edge whitespace and erase a whitespace-only slice.
-  const render = (value: unknown, view: KvView) =>
+  const render = (value: unknown, view: KvBoundedView) =>
     toolOk(`Read ${describeView(view)} from "${key}" in "${namespace}".`, {
       details: JSON.stringify(value),
       data: { yourAgentId: agentId, namespace, entry: meta, view },
@@ -94,19 +117,9 @@ function boundedView(
   if (baseView.total === undefined) return render(checked.value, baseView);
 
   const offset = baseView.offset ?? 0;
-  const wanted = Math.min(args.limit ?? baseView.total, Math.max(0, baseView.total - offset));
-  const firstKey =
-    baseView.type === "array"
-      ? String(offset)
-      : baseView.type === "object"
-        ? Object.keys(target.value as object)[offset]
-        : undefined;
-  // An empty key or an over-long path cannot be passed back as `path`.
-  const firstPath =
-    firstKey === undefined || firstKey === ""
-      ? undefined
-      : `${baseView.path ? `${baseView.path}.` : ""}${joinKvPath([firstKey])}`;
-  const narrowTo = firstPath !== undefined && firstPath.length <= KV_PATH_MAX_CHARS;
+  const total = baseView.total;
+  const wanted = Math.min(args.limit ?? total, Math.max(0, total - offset));
+
   // A shrunk page carries its note, so the note is part of what gets sized.
   const page = (count: number) => {
     const sliced = sliceKvTarget(target.value, offset, count);
@@ -116,23 +129,89 @@ function boundedView(
       nextOffset: sliced?.nextOffset ?? null,
     });
     if (count >= wanted) return result;
-    const note =
-      count === 0 && narrowTo
-        ? ` The entry at offset ${offset} alone exceeds the ${MCP_RESULT_WIRE_LIMIT_BYTES}-byte cap; narrow the path to "${firstPath}".`
-        : ` Page shrunk to fit the ${MCP_RESULT_WIRE_LIMIT_BYTES}-byte cap; continue at view.nextOffset.`;
+    const note = ` Page shrunk to fit the ${MCP_RESULT_WIRE_LIMIT_BYTES}-byte cap; continue at view.nextOffset.`;
     return { ...result, message: `${result.message}${note}` };
   };
+
+  // When a single entry alone exceeds the wire cap, stop pagination (nextOffset: null)
+  // rather than pointing back to the same offset, and surface machine-readable recovery
+  // so callers can inspect the entry or resume past it without silent loss.
+  const oversizedPage = () => {
+    const sliced = sliceKvTarget(target.value, offset, 0);
+    let firstKey: string | undefined;
+    let itemValue: unknown;
+    let itemBytes: number;
+    let step = 1;
+    if (baseView.type === "array") {
+      firstKey = String(offset);
+      itemValue = (target.value as unknown[])[offset];
+      itemBytes = Buffer.byteLength(JSON.stringify(itemValue) ?? "", "utf8");
+    } else if (baseView.type === "object") {
+      firstKey = Object.keys(target.value as object)[offset];
+      itemValue =
+        firstKey === undefined ? undefined : (target.value as Record<string, unknown>)[firstKey];
+      itemBytes =
+        firstKey === undefined
+          ? 0
+          : Buffer.byteLength(JSON.stringify({ [firstKey]: itemValue }) ?? "", "utf8");
+    } else {
+      const firstUnit = sliceKvTarget(target.value, offset, 1);
+      itemValue = firstUnit?.value ?? "";
+      itemBytes = Buffer.byteLength(JSON.stringify(itemValue) ?? "", "utf8");
+      step = firstUnit?.returned || 1;
+    }
+    // An empty key or an over-long path cannot be passed back as `path`.
+    const firstPath =
+      firstKey === undefined || firstKey === ""
+        ? undefined
+        : `${baseView.path ? `${baseView.path}.` : ""}${joinKvPath([firstKey])}`;
+    const narrowPath =
+      firstPath !== undefined && firstPath.length <= KV_PATH_MAX_CHARS ? firstPath : null;
+    const resumeOffset = offset + step < total ? offset + step : null;
+    const oversized: KvOversizedEntry = {
+      offset,
+      narrowPath,
+      type: kvViewType(itemValue),
+      bytes: itemBytes,
+      resumeOffset,
+    };
+    const view: KvBoundedView = {
+      ...baseView,
+      returned: 0,
+      nextOffset: null,
+      oversized,
+    };
+    const resumeClause =
+      resumeOffset !== null ? `, or resume remaining entries at offset ${resumeOffset}` : "";
+    const withNote = (note: string) => {
+      const base = render(sliced?.value, view);
+      return { ...base, message: `${base.message}${note}` };
+    };
+    if (narrowPath !== null) {
+      const full = withNote(
+        ` The entry at offset ${offset} alone exceeds the ${MCP_RESULT_WIRE_LIMIT_BYTES}-byte cap (${itemBytes} bytes); narrow the path to "${narrowPath}"${resumeClause}.`,
+      );
+      if (swarmToolResultBytes(full) <= MCP_RESULT_WIRE_LIMIT_BYTES) return full;
+      return withNote(
+        ` The entry at offset ${offset} alone exceeds the ${MCP_RESULT_WIRE_LIMIT_BYTES}-byte cap (${itemBytes} bytes); narrow the path to view.oversized.narrowPath${resumeClause}.`,
+      );
+    }
+    return withNote(
+      ` The entry at offset ${offset} alone exceeds the ${MCP_RESULT_WIRE_LIMIT_BYTES}-byte cap (${itemBytes} bytes) and cannot be addressed by a narrower path; read it with ctx.swarm.kv_get or unbounded kv-get${resumeClause}.`,
+    );
+  };
+
   const fits = (count: number) => swarmToolResultBytes(page(count)) <= MCP_RESULT_WIRE_LIMIT_BYTES;
-  if (fits(wanted)) return page(wanted);
+  if (wanted === 0 || fits(wanted)) return page(wanted);
 
   let low = 0;
-  let high = wanted;
+  let high = wanted - 1;
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     if (fits(mid)) low = mid;
     else high = mid - 1;
   }
-  return page(low);
+  return low === 0 ? oversizedPage() : page(low);
 }
 
 export const registerKvGetTool = (server: McpServer) => {
@@ -141,7 +220,7 @@ export const registerKvGetTool = (server: McpServer) => {
     {
       title: "KV Get",
       description:
-        "Read a key from the swarm KV store. Returns the entry or null if missing/expired. Namespace defaults to your current context (Slack thread / PR / Linear issue when invoked from a task; otherwise your agent scratchpad). Without path/offset/limit the whole value comes back unbounded. With any of them you get a bounded view (≤10KB per channel): `path` is a dot path into a JSON value (string entries holding JSON, such as spilled tool results, count as JSON; numeric segments index arrays, e.g. `outcome.data.rows` or `rows.3`; escape a dot inside a key as `\\.`), and `offset`/`limit` page the array items, object keys, or string characters found there. The result's `view.nextOffset` says where the next page starts.",
+        "Read a key from the swarm KV store. Returns the entry or null if missing/expired. Namespace defaults to your current context (Slack thread / PR / Linear issue when invoked from a task; otherwise your agent scratchpad). Without path/offset/limit the whole value comes back unbounded. With any of them you get a bounded view (≤10KB per channel): `path` is a dot path into a JSON value (string entries holding JSON, such as spilled tool results, count as JSON; numeric segments index arrays, e.g. `outcome.data.rows` or `rows.3`; escape a dot inside a key as `\\.`), and `offset`/`limit` page the array items, object keys, or string characters found there. The result's `view.nextOffset` says where the next page starts, or `null` at the end or when one entry alone exceeds the cap (in that case `view.oversized` gives `narrowPath` and `resumeOffset`).",
       annotations: { readOnlyHint: true },
 
       inputSchema: z.object({
