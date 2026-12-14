@@ -147,9 +147,9 @@ const DNS: Record<string, string[]> = {
   "v6private.example": ["fd00::5"],
   "agent-fs.internal.example": ["10.0.0.5"],
   "sub.agent-fs.internal.example": ["10.0.0.6"],
-  "agent-fs.public.example": ["93.184.216.40"],
+  "agent-fs.public.example": ["203.0.113.40"],
   "agent-fs.ula.example": ["fd00::7"],
-  "agent-fs.mixed.example": ["93.184.216.41", "10.0.0.8"],
+  "agent-fs.mixed.example": ["203.0.113.41", "10.0.0.8"],
   "agent-fs.linklocal.example": ["10.0.0.9", "169.254.169.254"],
   "agent-fs.metadata6.example": ["fd00:ec2::254"],
   "agent-fs.metadata4.example": ["100.100.100.200"],
@@ -360,7 +360,7 @@ describe("allowPrivateOrigin", () => {
       const guarded = createGuardedFetch(base, { policy: DENY, resolve, ...options });
       expect((await guarded(`${origin}/x`)).status).toBe(200);
       expect(connects).toEqual([
-        { url: "https://93.184.216.40/x", serverName: "agent-fs.public.example" },
+        { url: "https://203.0.113.40/x", serverName: "agent-fs.public.example" },
       ]);
     }
   });
@@ -453,7 +453,7 @@ describe("isServiceAddress", () => {
       expect(isServiceAddress(address)).toBe(true);
     }
     for (const address of [
-      "93.184.216.34",
+      "192.0.2.34",
       "169.254.169.254",
       "169.254.0.1",
       "fe80::1",
@@ -465,7 +465,7 @@ describe("isServiceAddress", () => {
       "ff02::1",
       "240.0.0.1",
       "198.18.0.1",
-      "2606:4700::1",
+      "2001:db8::1",
       "not-an-ip",
     ]) {
       expect(isServiceAddress(address)).toBe(false);
