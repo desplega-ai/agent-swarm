@@ -334,8 +334,8 @@ describe("AgentModels reads the model tiers", () => {
       await new Promise((resolve) => setTimeout(resolve, 600));
     });
     expect(writes.map((w) => [w.id, w.model, w.reasoningEffort])).toEqual([
-      ["1", "gpt-6.2-astra", "xhigh"],
-      ["2", "gpt-6.2-astra", "xhigh"],
+      ["1", "gpt-6.3-astra", "xhigh"],
+      ["2", "gpt-6.3-astra", "xhigh"],
     ]);
     expect(view.container.querySelector('[role="radiogroup"]')).toBeNull();
     expect(customize(view.container).text).toContain("Saved. Applies to the next task.");
