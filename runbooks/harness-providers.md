@@ -71,6 +71,9 @@ copies when the session ends or fails to start.
 At boot, explicitly empty instructions also clear and baseline the shared
 mirrors, archiving old content first. A later switch to a mirror-based harness
 therefore cannot sync stale boot instructions over a newer server edit.
+If no profile revision has loaded yet, OpenCode snapshots the persisted mirrors
+instead of treating unknown fields as cleared. Missing fallback files fail
+preparation without launching a session.
 
 ## Worker MCP config
 

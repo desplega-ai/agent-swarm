@@ -4551,11 +4551,26 @@ async function prepareTaskSession(
   input: Parameters<typeof buildTaskSessionPrompts>[0],
   profile?: IdentityProfileFields,
 ) {
-  const instructions = profile ? await stageSessionInstructions(profile) : undefined;
+  // A boot/refresh outage leaves unknown fields, not explicit clears. Pin the
+  // surviving mirrors until /me supplies them; missing fallback files fail prep.
+  const instructionProfile = profile
+    ? {
+        ...profile,
+        claudeMd: profile.claudeMd ?? (await Bun.file(WORKSPACE_CLAUDE_MD_PATH).text()),
+        toolsMd: profile.toolsMd ?? (await Bun.file(TOOLS_MD_PATH).text()),
+      }
+    : undefined;
+  const instructions = instructionProfile
+    ? await stageSessionInstructions(instructionProfile)
+    : undefined;
   try {
     const prompts = await buildTaskSessionPrompts({
       ...input,
-      basePromptArgs: { ...input.basePromptArgs, instructionFiles: instructions?.files },
+      basePromptArgs: {
+        ...input.basePromptArgs,
+        claudeMd: instructionProfile?.claudeMd ?? input.basePromptArgs.claudeMd,
+        instructionFiles: instructions?.files,
+      },
     });
     return {
       ...prompts,

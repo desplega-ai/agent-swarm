@@ -59,7 +59,7 @@ const changedProfile = {
 };
 let profile = emptyAtBoot ? { ...bootProfile, claudeMd: "", toolsMd: "" } : bootProfile;
 const profileWrites: unknown[] = [];
-if (emptyAtBoot) {
+if (emptyAtBoot || scenario === "boot-profile-outage") {
   writeFileSync(claudePath, bootProfile.claudeMd);
   writeFileSync(toolsPath, bootProfile.toolsMd);
 }
@@ -222,6 +222,9 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const url = new URL(input instanceof Request ? input.url : input.toString());
   if (url.pathname === "/me") {
     profileReads++;
+    if (scenario === "boot-profile-outage" && captures.length === 0) {
+      return new Response("Fixture profile temporarily unavailable", { status: 503 });
+    }
     if (captures.length === 0) return Response.json(profile);
     if (scenario === "null") return Response.json(null);
     if (scenario === "timeout" && captures.length === 2) return new Promise(() => {});

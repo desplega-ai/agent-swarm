@@ -10,7 +10,10 @@ import { join } from "node:path";
 import type { SessionInstructionFiles } from "../providers/types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 
-export async function stageSessionInstructions(profile: IdentityProfileFields): Promise<{
+export async function stageSessionInstructions(profile: {
+  claudeMd: string;
+  toolsMd: string;
+}): Promise<{
   files: SessionInstructionFiles;
   cleanup: () => Promise<void>;
 }> {
@@ -24,8 +27,8 @@ export async function stageSessionInstructions(profile: IdentityProfileFields): 
       console.warn(scrubSecrets(`[runner] Could not remove session instruction files: ${err}`));
     });
   try {
-    await writeFile(files.claudeMdPath, profile.claudeMd ?? "", { mode: 0o600 });
-    await writeFile(files.toolsMdPath, profile.toolsMd ?? "", { mode: 0o600 });
+    await writeFile(files.claudeMdPath, profile.claudeMd, { mode: 0o600 });
+    await writeFile(files.toolsMdPath, profile.toolsMd, { mode: 0o600 });
     return { files, cleanup };
   } catch (err) {
     await cleanup();

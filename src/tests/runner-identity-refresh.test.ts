@@ -105,14 +105,16 @@ describe("runner per-task identity refresh", () => {
       CHILD_PROCESS_TEST_BUDGET_MS,
     );
   }
-  test(
-    "two sequential claimed tasks spawn with the latest post-boot identity",
-    async () => {
-      const result = await runFixture("sequential");
+  test.each(["sequential", "boot-profile-outage"])(
+    "%s: sequential tasks keep persisted instructions until a profile is loaded",
+    async (scenario) => {
+      const result = await runFixture(scenario);
       expect(result.firstCompleted).toBe(true);
       expect(result.claims).toBe(2);
       expect(result.profileReads).toBe(3);
-      expect(result.captures[0]).toContain("Soul before boot refresh");
+      if (scenario === "sequential") {
+        expect(result.captures[0]).toContain("Soul before boot refresh");
+      }
       expect(result.captures[1]).toContain("Soul changed after task A");
       expect(result.captures[1]).toContain("Identity changed after task A");
       expect(result.captures[0]).toContain("Notes before boot refresh");
