@@ -5,6 +5,7 @@ import {
   taskProfileError,
 } from "../../be/db/model-profiles";
 import { explicitModelErrorForAgent } from "../../be/model-validation";
+import { secretEnvBindingErrors, TaskSecretEnvError } from "../../be/secret-env-policy";
 import { applyPreTaskCreate } from "../../extensions/apply-task-create";
 import { workflowContextKey } from "../../tasks/context-key";
 import { TaskCreationBlockedError } from "../../tasks/errors";
@@ -14,9 +15,12 @@ import {
   ModelTierSchema,
   ReasoningEffortSchema,
   RoutingReasonSchema,
+  SecretEnvSchema,
   splitLegacyModelAlias,
 } from "../../types";
 import { getNodeEnv } from "../../utils/node-env";
+import { secretEnvDispatchError } from "../input";
+import { resolveWorkflowRunPrincipal } from "../run-principal";
 import type { ExecutorResult } from "./base";
 import { BaseExecutor } from "./base";
 
@@ -47,6 +51,14 @@ export const AgentTaskConfigSchema = z.object({
   requestedByUserId: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
   followUpConfig: FollowUpConfigSchema.optional(),
+  /**
+   * Env var name to config key. References only: the assigned worker fetches
+   * the values when the task starts. Needs a requester who may read secrets,
+   * and a run principal that may too (checked when the node dispatches).
+   */
+  secretEnv: SecretEnvSchema.superRefine((map, ctx) => {
+    for (const message of secretEnvBindingErrors(map)) ctx.addIssue({ code: "custom", message });
+  }).optional(),
 });
 
 const AgentTaskOutputSchema = z.object({
@@ -100,13 +112,26 @@ export class AgentTaskExecutor extends BaseExecutor<
     let effectiveDir = config.dir;
     let effectiveVcsRepo = config.vcsRepo;
     let effectiveKey: string | undefined;
+    const requestedByUserId = config.requestedByUserId ?? meta.requestedByUserId;
+    let runWorkflow: Awaited<ReturnType<typeof db.getRunWorkflow>> = null;
     if (meta.workflowId) {
       const workflow = await db.getRunWorkflow({ id: meta.runId, workflowId: meta.workflowId });
+      runWorkflow = workflow;
       if (workflow) {
         if (!effectiveDir && workflow.dir) effectiveDir = workflow.dir;
         if (!effectiveVcsRepo && workflow.vcsRepo) effectiveVcsRepo = workflow.vcsRepo;
         effectiveKey = workflow.key;
       }
+    }
+
+    // Per-task secrets: the requester and the run principal must both be able
+    // to read secrets before the task exists. No fallback: a refusal fails the node.
+    if (config.secretEnv && Object.keys(config.secretEnv).length > 0) {
+      const refused = await secretEnvDispatchError({
+        requestedByUserId,
+        principal: await resolveWorkflowRunPrincipal(runWorkflow, meta.runId),
+      });
+      if (refused) return { status: "failed", error: refused };
     }
 
     // 3. Create the task (config is already deep-interpolated by the engine)
@@ -151,9 +176,10 @@ export class AgentTaskExecutor extends BaseExecutor<
         profile: config.profile?.trim() || undefined,
         modelGroup: config.modelGroup?.trim() || undefined,
         parentTaskId: config.parentTaskId,
-        requestedByUserId: config.requestedByUserId ?? meta.requestedByUserId,
+        requestedByUserId,
         outputSchema: config.outputSchema,
         followUpConfig: config.followUpConfig,
+        secretEnv: config.secretEnv,
         contextKey: workflowContextKey({ workflowRunId: meta.runId }),
       },
       origin: "workflow",
@@ -171,6 +197,7 @@ export class AgentTaskExecutor extends BaseExecutor<
     try {
       task = await db.createTaskExtended(preCreate.description, preCreate.options);
     } catch (error) {
+      if (error instanceof TaskSecretEnvError) return { status: "failed", error: error.message };
       // The profile or group was deleted between taskProfileError and the insert.
       if (modelGroupRefError(error)) {
         return { status: "failed", error: `Unknown model group "${config.modelGroup}".` };

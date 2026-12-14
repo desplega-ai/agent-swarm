@@ -24,6 +24,8 @@ import { getExecutorRegistry } from "@/workflows";
 import { validateDefinition } from "@/workflows/definition";
 import {
   agentMaySetServerRefInput,
+  secretEnvDeniedMessage,
+  secretEnvRefKeys,
   serverRefInputDeniedMessage,
   serverRefInputKeys,
 } from "@/workflows/input";
@@ -176,12 +178,20 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
           return toolErr(`Invalid definition: ${modelErrors.join("; ")}`);
         }
 
+        // Server-resolved input and per-task secret bindings (secretEnv) both need
+        // the right to read secrets.
         const refKeys = serverRefInputKeys(input);
+        const secretEnvNodes = secretEnvRefKeys(definition);
         if (
-          refKeys.length > 0 &&
+          (refKeys.length > 0 || secretEnvNodes.length > 0) &&
           !(requestInfo.agentId && (await agentMaySetServerRefInput(requestInfo.agentId)))
         ) {
-          return toolErr(serverRefInputDeniedMessage(refKeys));
+          return toolErr(
+            [
+              ...(refKeys.length > 0 ? [serverRefInputDeniedMessage(refKeys)] : []),
+              ...(secretEnvNodes.length > 0 ? [secretEnvDeniedMessage(secretEnvNodes)] : []),
+            ].join(" "),
+          );
         }
 
         const createdBy =

@@ -45,6 +45,14 @@ type AgentTaskConfig = {
   requestedByUserId?: string;
   outputSchema?: Record<string, unknown>;
   /**
+   * Env var name to config key, for example `{ GIT_TOKEN: "release.git.token" }`.
+   * References only: the task's worker fetches the values when it starts and
+   * sets them in that task's process env. The step's requester and the run's
+   * agent must both hold `config.read.secrets`; a step with no requester is
+   * refused. The journal records the references, never values.
+   */
+  secretEnv?: Record<string, string>;
+  /**
    * Dispatch even when the follow-up re-delegation guard blocks this step.
    * The guard applies only to a run launched from a follow-up task in a Slack
    * thread, and decides once for the whole run at its first new step: it

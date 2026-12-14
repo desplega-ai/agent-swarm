@@ -261,6 +261,10 @@
         "class": "boolean",
         "evidence": "db.ts:3066 INSERT requestedByUserIdInherited ? 1 : 0; migration 136 CHECK IN (0,1) and SET = 1; reads `= 1`/`= 0` (human-free.ts:79, session-summaries.ts:49)"
       },
+      "secretEnv": {
+        "class": "jsonb",
+        "evidence": "migration 448; packages/storage/src/repositories/tasks.ts insertTask binds jsonText(JSON.stringify(SecretEnv)) from createTaskExtended; only writer, never updated after insert"
+      },
       "slackParticipants": {
         "class": "jsonb",
         "evidence": "db.ts:3003 INSERT JSON.stringify or null; src/be/db/tasks/slack-fold.ts:55 COALESCE(JSON.stringify(...) or NULL, slackParticipants)"

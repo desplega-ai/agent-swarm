@@ -330,6 +330,7 @@ import { applyDefaultRole, assertNotLastAdmin, findEligibleDefaultRole } from ".
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
+import { assertSecretEnvAllowed } from "./secret-env-policy";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
 import { promotePendingSteeringForTask } from "./steering";
 import { getStorage } from "./storage";
@@ -1973,6 +1974,9 @@ export async function createTaskExtended(
     options = { ...options, outputSchema: undefined, inheritParentOutputSchema: false };
   }
   let requestedByUserIdInherited = false;
+  // An explicit secretEnv is checked against its requester below; one a
+  // continuation inherited is checked when the worker fetches the values.
+  let secretEnvInherited = false;
   // The parent key is read again inside the INSERT transaction (see below).
   let keyInherited = false;
   // True only when `options.routingAffinity` ends up populated purely via
@@ -2170,6 +2174,12 @@ export async function createTaskExtended(
       ) {
         options.followUpConfig = parent.followUpConfig;
       }
+      // secretEnv follows the same rule: only a continuation of the same work
+      // keeps the references, and an explicit map (even `{}`) wins.
+      if (parent.secretEnv && !options.secretEnv && options.inheritParentFollowUpConfig === true) {
+        options.secretEnv = parent.secretEnv;
+        secretEnvInherited = true;
+      }
       if (parent.routingAffinityInvalid && options.inheritParentRoutingAffinity !== false) {
         // Never let a corrupt parent affinity create an apparently untagged
         // continuation. This is a fail-closed quarantine, including recovery.
@@ -2222,6 +2232,17 @@ export async function createTaskExtended(
         }
       }
     }
+  }
+
+  // Per-task secret injection: an empty map binds nothing, and an explicit map
+  // needs a requester who may read secrets. Names and keys are checked here for
+  // every creation path (REST, MCP, workflow, script run); callers add their own
+  // "may the caller read secrets" check before they get here.
+  if (options.secretEnv && Object.keys(options.secretEnv).length === 0) {
+    options.secretEnv = undefined;
+  }
+  if (options.secretEnv && !secretEnvInherited) {
+    await assertSecretEnvAllowed(options.secretEnv, options.requestedByUserId);
   }
 
   // Auto-inherit Slack metadata from the creator's source task (deterministic via sourceTaskId)
@@ -2488,6 +2509,7 @@ export async function createTaskExtended(
         workflowRunStepId: options?.workflowRunStepId ?? null,
         outputSchema: options?.outputSchema ? JSON.stringify(options.outputSchema) : null,
         followUpConfig: options?.followUpConfig ? JSON.stringify(options.followUpConfig) : null,
+        secretEnv: options?.secretEnv ? JSON.stringify(options.secretEnv) : null,
         requestedByUserId: options?.requestedByUserId ?? null,
         requestedByUserIdInherited,
         contextKey: options?.contextKey ?? null,

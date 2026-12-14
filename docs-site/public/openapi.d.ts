@@ -17721,6 +17721,7 @@ export interface paths {
                         };
                         contextKey?: string;
                         requestedByUserId?: string;
+                        secretEnv?: components["schemas"]["SecretEnv"] & unknown;
                         /** @description Concrete model override for this task, interpreted by the assignee's harness/provider. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. */
                         model?: string;
                         /** @enum {string} */
@@ -28758,6 +28759,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tasks/{id}/secret-env": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Fetch the secret values bound to a task (assigned worker only)
+         * @description Internal worker endpoint. Returns the values of the task's `secretEnv` (env var name to config key) so the worker can put them in that task's process env. Only the agent assigned to the task may call it, and only while the task is `in_progress`; user, guest, controller, ACP task and script run tokens are refused. The task's requester must still hold `config.read.secrets` at the time of the call, every config key must resolve (repo over agent over global) to a non-empty value, and a worker that passes the `claimEpoch` it started under is refused once the task was claimed again. Any refusal is final: the worker fails the task and never falls back to the global env. Each granted fetch is recorded in the agent log as `task_secret_env_resolved` (env names and config keys, never values), each refusal as `task_secret_env_denied`.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    claimEpoch?: number | null;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Env var name to secret value */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            env: {
+                                [key: string]: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Caller is not the assigned agent, or the task has no requester or the requester may not read secrets */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Task not found, or the task binds no secrets */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Task is not in_progress, or the worker's claim is stale */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description A binding is invalid, or a config key is unset or empty */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description The fetch could not be recorded in the audit log, so nothing is returned */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/task-templates": {
         parameters: {
             query?: never;
@@ -34927,6 +35020,7 @@ export interface components {
                 [key: string]: unknown;
             };
             followUpConfig?: components["schemas"]["FollowUpConfig"];
+            secretEnv?: components["schemas"]["SecretEnv"];
             /** @default false */
             wasPaused: boolean;
             /** Format: date-time */
@@ -34969,6 +35063,10 @@ export interface components {
             disabled?: boolean;
             onCompleted?: string;
             onFailed?: string;
+        };
+        /** @description Env var name to swarm config key. References only: the worker fetches the values when the task starts and puts them in that task's process env. */
+        SecretEnv: {
+            [key: string]: string;
         };
         RoutingAffinity: {
             sourceAgentId?: string;
@@ -35721,7 +35819,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
-            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_verification_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery";
+            eventType: "agent_joined" | "agent_status_change" | "agent_left" | "task_created" | "task_status_change" | "task_progress" | "task_steering" | "task_offered" | "task_accepted" | "task_rejected" | "task_claimed" | "task_claim_rejected_affinity" | "task_dispatch_rejected_affinity" | "task_authorization_rejected" | "task_recovery_authorization" | "task_model_group_resolved" | "task_dependency_repointed" | "task_dependency_held" | "task_reopened" | "task_released" | "task_deferred_wait_woke" | "task_follow_up_suppressed" | "task_follow_up_gate_shadow" | "task_citation_check_refused" | "task_verification_check_refused" | "task_ui_spec_check_refused" | "task_ui_script_action_failed" | "channel_message" | "service_registered" | "service_unregistered" | "service_status_change" | "budget.upserted" | "budget.deleted" | "pricing.inserted" | "pricing.deleted" | "pricing.refresh" | "pricing.refresh.failed" | "task_superseded" | "slack_delivery" | "task_secret_env_resolved" | "task_secret_env_denied";
             agentId?: string;
             taskId?: string;
             oldValue?: string;
@@ -39742,6 +39840,7 @@ export interface operations {
                     outputSchema?: {
                         [key: string]: unknown;
                     };
+                    secretEnv?: components["schemas"]["SecretEnv"];
                     allowRedelegation?: boolean;
                 };
             };
@@ -39772,7 +39871,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Script run belongs to another agent, or the run's agent may not create a child task under parentTaskId */
+            /** @description Script run belongs to another agent, the run's agent may not create a child task under parentTaskId, or secretEnv was refused (a requester or the run's agent may not read secrets) */
             403: {
                 headers: {
                     [name: string]: unknown;

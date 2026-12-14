@@ -16,7 +16,7 @@ import {
   upsertSwarmConfigWithPolicyMirror,
 } from "../be/multi-runtime";
 import { fillOrgLogoFromWebsite } from "../be/org-profile";
-import { getUserGrant } from "../be/rbac-roles";
+import { getUserGrant, userMayReadSecrets } from "../be/rbac-roles";
 import {
   DefaultRoleConfigError,
   humanOnlyConfigKeyError,
@@ -97,10 +97,7 @@ export async function requestSecretReadScope(
     if (ownScope && !decide(check).allow) return "self";
     return can(check).allow ? "all" : "none";
   }
-  if (!isRbacEnabled()) return "all";
-
-  const grant = await getUserGrant(principal.userId);
-  return grant.grantsAll || grant.verbs.has("config.read.secrets") ? "all" : "none";
+  return (await userMayReadSecrets(principal.userId)) ? "all" : "none";
 }
 
 async function resolveSecretsRead(

@@ -56,6 +56,7 @@ const TASK_JSON_COLUMNS = new Set([
   "harnessVariantMeta",
   "outputSchema",
   "providerMeta",
+  "secretEnv",
   "slackParticipants",
   "tags",
 ]);
@@ -114,6 +115,7 @@ function newTaskRow(id: string, task: string): NewTaskRow {
     workflowRunStepId: none,
     outputSchema: none,
     followUpConfig: none,
+    secretEnv: none,
     requestedByUserId: none,
     requestedByUserIdInherited: false,
     contextKey: none,
@@ -725,6 +727,19 @@ export function tasksContract(engine: ContractEngine): void {
       expect(JSON.parse(row!.deferredWait!)).toEqual(wait);
       expect((await repo.findTaskById("deferring"))?.deferredWait).toBe(row!.deferredWait);
       expect((await repo.setTaskDeferral("deferring", T1, null, null))?.deferredWait).toBeNull();
+    });
+
+    test("insertTask stores the secretEnv map as a JSON document and reads it back", async () => {
+      const map = { GIT_TOKEN: "release.git.token", DEPLOY_KEY: "release.deploy.key" };
+      const inserted = await repo.insertTask({
+        ...newTaskRow("secret-env-row", "binds two secrets"),
+        secretEnv: JSON.stringify(map),
+      });
+      expect(JSON.parse(inserted!.secretEnv!)).toEqual(map);
+      expect((await repo.findTaskById("secret-env-row"))?.secretEnv).toBe(inserted!.secretEnv);
+      expect(
+        (await repo.insertTask(newTaskRow("plain-row", "binds nothing")))?.secretEnv,
+      ).toBeNull();
     });
 
     test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {

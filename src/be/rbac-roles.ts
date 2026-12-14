@@ -391,6 +391,18 @@ export async function getUserGrant(userId: string): Promise<EffectiveGrant> {
   return { grantsAll: false, verbs };
 }
 
+/**
+ * Whether a user's grant carries `config.read.secrets`: the user branch of the
+ * secret-read decision. All users pass while RBAC is off. Shared by
+ * `requestSecretReadScope` (src/http/config.ts) and the per-task secret
+ * injection rule (`requesterMayReadSecrets`, src/be/secret-env-policy.ts).
+ */
+export async function userMayReadSecrets(userId: string): Promise<boolean> {
+  if (!isRbacEnabled()) return true;
+  const grant = await getUserGrant(userId);
+  return grant.grantsAll || grant.verbs.has("config.read.secrets");
+}
+
 export async function canAccessUserNamespace(
   namespace: string,
   userId: string | undefined,

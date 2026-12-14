@@ -177,6 +177,7 @@ import { handleSlackEvents } from "./slack-events";
 import { handleSlackInbound } from "./slack-inbound";
 import { handleStats } from "./stats";
 import { handleStatus } from "./status";
+import { handleTaskSecretEnv } from "./task-secret-env";
 import { handleTaskTemplates } from "./task-templates";
 import { handleTasks } from "./tasks";
 import { handleTelemetryUi } from "./telemetry-ui";
@@ -417,6 +418,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleAgentsRest(req, res, pathSegments, queryParams, myAgentId),
         () => handleBudgets(req, res, pathSegments, queryParams, myAgentId),
         () => handleContext(req, res, pathSegments, queryParams, myAgentId),
+        () => handleTaskSecretEnv(req, res, pathSegments, queryParams, myAgentId),
         () => handleRequestComposition(req, res, pathSegments, queryParams, myAgentId),
         () => handleAssets(req, res, pathSegments, queryParams, myAgentId),
         () => handleTasks(req, res, pathSegments, queryParams, myAgentId),
