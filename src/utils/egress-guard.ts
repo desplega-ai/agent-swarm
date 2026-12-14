@@ -160,12 +160,17 @@ const SERVICE_IPV4_RANGES = (
   ] as Array<[string, number]>
 ).map(([network, bits]) => ({ start: parseIPv4(network) as number, size: 2 ** (32 - bits) }));
 
+// Cloud metadata addresses inside the service ranges above or fc00::/7. The
+// other well-known ones are link-local or IETF protocol, so already refused.
+const METADATA_IPV4 = new Set(["100.100.100.200"].map((address) => parseIPv4(address) as number));
+const METADATA_IPV6 = ["fd00:ec2::254", "fd00:ec2::23", "fd20:ce::254", "fd00:42::42"].map(
+  (address) => parseIPv6(address) as Uint8Array,
+);
+
 function isServiceIPv4Number(value: number): boolean {
+  if (METADATA_IPV4.has(value)) return false;
   return SERVICE_IPV4_RANGES.some(({ start, size }) => value >= start && value < start + size);
 }
-
-// The AWS instance metadata address. It sits inside fc00::/7.
-const METADATA_IPV6 = parseIPv6("fd00:ec2::254") as Uint8Array;
 
 /**
  * True for a private address an internal service can listen on: IPv4 private,
@@ -187,7 +192,9 @@ export function isServiceAddress(address: string): boolean {
   ) {
     return isServiceIPv4Number(embeddedIPv4(bytes, 12));
   }
-  if (bytes.every((byte, index) => byte === METADATA_IPV6[index])) return false;
+  if (METADATA_IPV6.some((metadata) => bytes.every((byte, index) => byte === metadata[index]))) {
+    return false;
+  }
   return ((bytes[0] ?? 0) & 0xfe) === 0xfc; // fc00::/7 unique local
 }
 
