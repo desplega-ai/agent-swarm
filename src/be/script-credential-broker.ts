@@ -12,6 +12,7 @@ import { AGENT_FS_API_KEY_CONFIG } from "@/scripts-runtime/script-fs";
 import { registerVolatileSecret } from "@/utils/secret-scrubber";
 import { resolveAgentFsIdentity } from "./agent-fs-identity";
 import { getResolvedConfig } from "./db";
+import { readDeploymentEnv } from "./deployment-env";
 import { resolveOAuthBindingToken } from "./oauth-credential-bindings";
 import { listRelationalCredentialBindings } from "./script-connections";
 import { isApiOnlyConfigKey, isInternalConfigKey, isReservedConfigKey } from "./swarm-config-guard";
@@ -80,6 +81,18 @@ function toScriptUserConfig(configs: Awaited<ReturnType<typeof getResolvedConfig
 }
 
 /**
+ * The origin of `AGENT_FS_API_URL` in the deployment environment, ignoring
+ * stored config that the server copies into `process.env`. A lead agent, or a
+ * script it runs, can write stored config at any scope; only the operator sets
+ * the deployment environment. The quickjs egress guard trusts this origin only.
+ */
+function deploymentAgentFsOrigin(): string | undefined {
+  const value = readDeploymentEnv("AGENT_FS_API_URL")?.trim();
+  if (!value || !URL.canParse(value)) return undefined;
+  return new URL(value).origin;
+}
+
+/**
  * The agent's default agent-fs drive for `ctx.fs` / `ctx.sh`, and the egress
  * entry that lets the patched fetch put the agent's key on agent-fs requests.
  * Identity rules (own agent-scoped key only): `resolveAgentFsIdentity`.
@@ -92,8 +105,14 @@ async function agentFsMount(
   if (!agentId || !identity) return undefined;
   const { apiUrl, apiKey, orgId, driveId } = identity;
   const placeholder = placeholderForConfigKey(AGENT_FS_API_KEY_CONFIG);
+  const operatorOrigin = deploymentAgentFsOrigin();
   return {
-    descriptor: { apiUrl, orgId, driveId },
+    descriptor: {
+      apiUrl,
+      orgId,
+      driveId,
+      ...(operatorOrigin === new URL(apiUrl).origin ? { operatorOrigin } : {}),
+    },
     entry: {
       configKey: AGENT_FS_API_KEY_CONFIG,
       allowedHosts: [new URL(apiUrl).hostname],

@@ -12,6 +12,7 @@ import variant from "@jitl/quickjs-singlefile-mjs-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 import { createGuardedFetch } from "../../utils/egress-guard";
 import { patchFetchWithEgressSubstitution } from "../egress-secrets";
+import { isAgentFsDriveCall } from "../script-fs";
 import {
   isSwarmHostCall,
   type QuickJSJob,
@@ -41,6 +42,8 @@ const modulePromise = newQuickJSWASMModuleFromVariant(variant);
 /**
  * The job's base fetch: the pristine fetch behind the egress guard. Calls to
  * the swarm API origin are trusted only inside a ctx.swarm / ctx.mcp host call.
+ * The `/afs` drive adapter may reach the operator's agent-fs origin when it is
+ * a private address; the rest of the policy still applies to it.
  */
 function egressFetch(job: QuickJSJob): typeof fetch {
   if (job.network === "open") return pristineFetch;
@@ -49,9 +52,11 @@ function egressFetch(job: QuickJSJob): typeof fetch {
     const { sdkBaseUrl, mcpBaseUrl } = job.configPayload.system;
     swarmOrigin = new URL((sdkBaseUrl ?? mcpBaseUrl).value).origin;
   } catch {}
+  const agentFsOrigin = job.configPayload.agentFs?.operatorOrigin ?? null;
   return createGuardedFetch(pristineFetch, {
     policy: job.network,
     isTrusted: (url) => url.origin === swarmOrigin && isSwarmHostCall(),
+    allowPrivateOrigin: (url) => url.origin === agentFsOrigin && isAgentFsDriveCall(),
   });
 }
 

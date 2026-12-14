@@ -232,6 +232,12 @@ export type GuardedFetchOptions = {
   resolve?: (hostname: string) => Promise<string[]>;
   /** A destination the host itself is calling (for example the swarm API). Skips the policy. */
   isTrusted?: (url: URL) => boolean;
+  /**
+   * A destination the policy still applies to (allowlist, address pinning),
+   * but which may be a private or loopback address. Match one exact origin,
+   * never a suffix or a range.
+   */
+  allowPrivateOrigin?: (url: URL) => boolean;
   /** Extra check run on every hop before the policy; throw to refuse the hop. */
   checkUrl?: (url: URL) => void;
   /** Prefix of refusal messages. Without it, messages name the script egress settings. */
@@ -341,13 +347,17 @@ export async function assertEgressAllowed(
   if (policy.allowPrivate) return null;
 
   const host = stripBrackets(url.hostname);
+  const privateAllowed = options.allowPrivateOrigin?.(url) === true;
   const denied = () =>
     new EgressDeniedError(
       `${label}: ${url.host} is a private or loopback address.${options.label ? "" : " Add it to SCRIPT_EGRESS_ALLOWLIST or set SCRIPT_EGRESS_ALLOW_PRIVATE=true"}`,
     );
-  if (isLoopbackName(host)) throw denied();
+  if (isLoopbackName(host)) {
+    if (privateAllowed) return null;
+    throw denied();
+  }
   if (isIPv4Literal(host) || isIPv6Literal(host)) {
-    if (isPrivateAddress(host)) throw denied();
+    if (isPrivateAddress(host) && !privateAllowed) throw denied();
     return null;
   }
   let addresses: string[];
@@ -362,7 +372,8 @@ export async function assertEgressAllowed(
     throw new EgressDeniedError(`${label}: ${host} resolved to no address`);
   }
   // Deny when ANY answer is private: a mixed answer set is a rebinding setup.
-  if (addresses.some(isPrivateAddress)) throw denied();
+  // An allowed private origin still connects to the address checked here.
+  if (!privateAllowed && addresses.some(isPrivateAddress)) throw denied();
   return addresses.find(isIPv4Literal) ?? (addresses[0] as string);
 }
 

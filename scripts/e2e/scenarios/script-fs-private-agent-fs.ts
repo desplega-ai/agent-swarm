@@ -1,0 +1,176 @@
+import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
+import type { Scenario, ScenarioContext } from "../run";
+import { Cleanup } from "./platformb-helpers";
+import { expectRunOk, registerAgent, runScript } from "./script-helpers";
+
+const SEED = "hello from the drive\n";
+const PRIVATE_REFUSAL = /^err:Script egress refused: .* is a private or loopback address/;
+
+async function setAgentConfig(
+  ctx: ScenarioContext,
+  agentId: string,
+  key: string,
+  value: string,
+): Promise<string> {
+  const response = await ctx.api("PUT", "/api/config", {
+    body: { scope: "agent", scopeId: agentId, key, value, isSecret: key === "AGENT_FS_API_KEY" },
+  });
+  expectStatus(response, [200], `set agent config ${key}`);
+  return asString(asRecord(response.json).id, `config ${key} id`);
+}
+
+async function agentFsGlobalConfigIds(ctx: ScenarioContext): Promise<Map<string, string>> {
+  const response = await ctx.api("GET", "/api/config?scope=global");
+  expectStatus(response, [200], "list global config");
+  return new Map(
+    asRecords(response.json, "configs")
+      .filter((config) => /^(API_)?AGENT_FS_/.test(asString(config.key, "config key")))
+      .map((config) => [asString(config.id, "config id"), asString(config.key, "config key")]),
+  );
+}
+
+/**
+ * A loopback agent-fs stub: the boot seeder's provisioning routes, plus one drive file.
+ * `/hop/same/<path>` redirects within this origin; `/hop/name/<path>` sends the same
+ * server under another host name, which is another origin.
+ */
+function startAgentFs(ctx: ScenarioContext, key: string, org: string, drive: string) {
+  const hosts: string[] = [];
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(request) {
+      const url = new URL(request.url);
+      hosts.push(request.headers.get("host") ?? "");
+      const post = request.method === "POST";
+      if (url.pathname === "/auth/register") return Response.json({ apiKey: `af_svc_${ctx.nonce}` });
+      if (url.pathname === "/auth/me") return Response.json({ id: "svc" });
+      if (url.pathname === "/orgs") return Response.json(post ? { id: org } : { orgs: [] });
+      if (url.pathname === `/orgs/${org}/drives`)
+        return Response.json(post ? { id: drive } : { drives: [] });
+      if (request.headers.get("authorization") !== `Bearer ${key}`) {
+        return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
+      }
+      const raw = url.pathname.match(new RegExp(`^/orgs/${org}/drives/${drive}/files/(.+)/raw$`));
+      const path = `/${decodeURIComponent(raw?.[1] ?? "")}`;
+      const hop = path.match(/^\/hop\/(same|name)(\/.+)$/);
+      if (raw && hop?.[2]) {
+        const host = hop[1] === "same" ? url.host : `localhost:${url.port}`;
+        const location = `http://${host}/orgs/${org}/drives/${drive}/files${hop[2]}/raw`;
+        return new Response(null, { status: 302, headers: { location } });
+      }
+      if (raw && path === "/notes/seed.md") return new Response(SEED);
+      return Response.json({ error: "NOT_FOUND", message: `not found: ${path}` }, { status: 404 });
+    },
+  });
+  return { origin: `http://127.0.0.1:${server.port}`, hosts, stop: () => server.stop(true) };
+}
+
+/**
+ * On quickjs, ctx.fs reaches an agent-fs that the deployment env (AGENT_FS_API_URL at
+ * boot) puts on a private address, under the default deny egress policy. Only the drive
+ * adapter gets this: a script's own fetch of that origin, a redirect to another origin,
+ * and an agent-fs URL from stored config all stay refused.
+ */
+export const scriptFsPrivateAgentFs: Scenario = {
+  name: "script-fs-private-agent-fs",
+  order: 453,
+  async run(ctx) {
+    const cleanup = new Cleanup();
+    const key = `af_own_${ctx.nonce}`;
+    const org = `org-${ctx.nonce}`;
+    const drive = `drive-${ctx.nonce}`;
+    const before = new Set((await agentFsGlobalConfigIds(ctx)).keys());
+    const deployed = startAgentFs(ctx, key, org, drive);
+    const configured = startAgentFs(ctx, key, org, drive);
+    cleanup.add("stop agent-fs stubs", () => {
+      deployed.stop();
+      configured.stop();
+    });
+    cleanup.add("drop agent-fs config and restart without it", async () => {
+      for (const [id, name] of await agentFsGlobalConfigIds(ctx)) {
+        if (before.has(id)) continue;
+        expectStatus(await ctx.api("DELETE", `/api/config/${id}`), [200], `remove ${name}`);
+      }
+      await ctx.restartSut();
+    });
+
+    await cleanup.around(async () => {
+      await ctx.restartSut({ env: { AGENT_FS_API_URL: deployed.origin } });
+      const agentId = await registerAgent(ctx, "private-agent-fs");
+      const steered = await registerAgent(ctx, "configured-agent-fs");
+      for (const id of [agentId, steered]) {
+        for (const [name, value] of [
+          ["AGENT_FS_API_KEY", key],
+          ["AGENT_FS_DEFAULT_ORG_ID", org],
+          ["AGENT_FS_DEFAULT_DRIVE_ID", drive],
+        ] as const) {
+          const configId = await setAgentConfig(ctx, id, name, value);
+          cleanup.add(`remove agent ${name}`, async () => {
+            await ctx.api("DELETE", `/api/config/${configId}`);
+          });
+        }
+      }
+      // Stored config, not the deployment, aims this agent at another private origin.
+      const urlId = await setAgentConfig(ctx, steered, "AGENT_FS_API_URL", configured.origin);
+      cleanup.add("remove agent AGENT_FS_API_URL", async () => {
+        await ctx.api("DELETE", `/api/config/${urlId}`);
+      });
+
+      const run = await runScript(
+        ctx,
+        agentId,
+        {
+          executor: "quickjs",
+          intent: `e2e private agent-fs ${ctx.nonce}`,
+          source: `export default async (_args, ctx) => {
+  const attempt = async (run) => { try { return await run(); } catch (e) { return "err:" + e.message; } };
+  return {
+    drive: await attempt(() => ctx.fs.readFile("/afs/notes/seed.md")),
+    same: await attempt(() => ctx.fs.readFile("/afs/hop/same/notes/seed.md")),
+    name: await attempt(() => ctx.fs.readFile("/afs/hop/name/notes/seed.md")),
+    direct: await attempt(async () => String((await fetch("${deployed.origin}/auth/me")).status)),
+  };
+};`,
+        },
+        "quickjs ctx.fs to the deployment's private agent-fs",
+      );
+      expectRunOk(run, "quickjs ctx.fs to the deployment's private agent-fs");
+      const result = asRecord(run.result);
+      expect(result.drive === SEED, `ctx.fs reads the drive: ${JSON.stringify(result)}`);
+      expect(result.same === SEED, `a same-origin redirect is followed: ${result.same}`);
+      expect(
+        PRIVATE_REFUSAL.test(String(result.name)),
+        `a redirect to another origin is refused: ${result.name}`,
+      );
+      expect(
+        PRIVATE_REFUSAL.test(String(result.direct)),
+        `a script's own fetch follows the policy: ${result.direct}`,
+      );
+      const port = new URL(deployed.origin).port;
+      expect(
+        deployed.hosts.every((host) => host === `127.0.0.1:${port}`),
+        `no request left the exact origin: ${JSON.stringify(deployed.hosts)}`,
+      );
+
+      const steeredRun = await runScript(
+        ctx,
+        steered,
+        {
+          executor: "quickjs",
+          intent: `e2e configured agent-fs ${ctx.nonce}`,
+          source: `export default async (_args, ctx) => {
+  try { return await ctx.fs.readFile("/afs/notes/seed.md"); } catch (e) { return "err:" + e.message; }
+};`,
+        },
+        "quickjs ctx.fs to a configured private agent-fs",
+      );
+      expectRunOk(steeredRun, "quickjs ctx.fs to a configured private agent-fs");
+      expect(
+        PRIVATE_REFUSAL.test(String(steeredRun.result)),
+        `stored config cannot choose the trusted origin: ${String(steeredRun.result)}`,
+      );
+      expect(configured.hosts.length === 0, "the configured agent-fs got no request");
+    });
+  },
+};

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { deleteSwarmConfig, upsertSwarmConfig } from "../be/db";
+import { setDeploymentEnvReader } from "../be/deployment-env";
 import { buildScriptCredentialBindingsWithFailures } from "../be/script-credential-broker";
 import { placeholderForConfigKey } from "../scripts-runtime/credential-broker";
 import { NativeScriptExecutor } from "../scripts-runtime/executors/native";
@@ -29,6 +30,7 @@ const ORG = "org-1";
 const DRIVE = "drive-1";
 const files = new Map<string, Uint8Array>();
 const seenAuth = new Set<string>();
+const seenHosts = new Set<string>();
 let server: ReturnType<typeof Bun.serve>;
 
 function notFound(path: string) {
@@ -58,6 +60,7 @@ beforeAll(() => {
       const url = new URL(req.url);
       const auth = req.headers.get("authorization") ?? "";
       seenAuth.add(auth);
+      seenHosts.add(req.headers.get("host") ?? "");
       if (auth !== `Bearer ${AGENT_FS_KEY}`) {
         return Response.json({ error: "UNAUTHORIZED", message: "bad key" }, { status: 401 });
       }
@@ -94,6 +97,14 @@ beforeAll(() => {
           files.set(path, new Uint8Array(await req.arrayBuffer()));
           return Response.json({ version: 1, path });
         }
+        // /hop/same/<path> redirects within this origin; /hop/name/<path> sends
+        // the same server under another host name (another origin).
+        const hop = path.match(/^\/hop\/(same|name)(\/.+)$/);
+        if (hop?.[2]) {
+          const host = hop[1] === "same" ? url.host : `localhost:${url.port}`;
+          const location = `http://${host}/orgs/${ORG}/drives/${DRIVE}/files${hop[2]}/raw`;
+          return new Response(null, { status: 302, headers: { location } });
+        }
         const bytes = files.get(path);
         if (!bytes) return notFound(path);
         // Files under /streamed/ go out chunked, with no Content-Length.
@@ -111,6 +122,7 @@ afterAll(() => {
 beforeEach(() => {
   files.clear();
   seenAuth.clear();
+  seenHosts.clear();
   files.set("/notes/seed.md", new TextEncoder().encode("hello from the drive\nsecond line\n"));
 });
 
@@ -535,6 +547,8 @@ describe("quickjs ctx.fs to a private agent-fs origin (egress guard)", () => {
   const createdConfigIds: string[] = [];
 
   beforeEach(() => {
+    // What each server entry installs: the deployment env, without stored config.
+    setDeploymentEnvReader((key) => process.env[key]);
     for (const key of ENV_KEYS) savedEnv.set(key, process.env[key]);
     process.env.AGENT_FS_API_URL = `http://127.0.0.1:${server.port}`;
     process.env.AGENT_FS_DEFAULT_ORG_ID = ORG;
@@ -543,12 +557,15 @@ describe("quickjs ctx.fs to a private agent-fs origin (egress guard)", () => {
   });
 
   afterEach(async () => {
+    setDeploymentEnvReader(() => undefined);
     for (const id of createdConfigIds.splice(0)) await deleteSwarmConfig(id);
     for (const [key, value] of savedEnv) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
   });
+
+  const PRIVATE_REFUSAL = /^err:Script egress refused: .* is a private or loopback address/;
 
   async function runAs(source: string, agentConfig: Record<string, string> = {}) {
     const agentId = crypto.randomUUID();
@@ -586,6 +603,71 @@ describe("quickjs ctx.fs to a private agent-fs origin (egress guard)", () => {
     expect(output.error).toBeUndefined();
     expect(output.result).toBe("hello from the drive\nsecond line\n");
     expect([...seenAuth]).toEqual([`Bearer ${AGENT_FS_KEY}`]);
+  });
+
+  test("a script's own fetch of that origin still follows the policy", async () => {
+    const output = await runAs(`export default async (_args, ctx) => {
+      const drive = await ctx.fs.readFile("/afs/notes/seed.md");
+      let direct = "";
+      try { direct = String((await fetch("http://127.0.0.1:${server.port}/orgs/${ORG}/ops")).status); }
+      catch (e) { direct = "err:" + e.message; }
+      return { drive, direct };
+    };`);
+    expect(output.error).toBeUndefined();
+    const result = output.result as { drive: string; direct: string };
+    expect(result.drive).toBe("hello from the drive\nsecond line\n");
+    expect(result.direct).toMatch(PRIVATE_REFUSAL);
+  });
+
+  test("a redirect leaves the exemption unless it stays on the same origin", async () => {
+    const output = await runAs(`export default async (_args, ctx) => {
+      const read = async (path) => { try { return await ctx.fs.readFile(path); } catch (e) { return "err:" + e.message; } };
+      return { same: await read("/afs/hop/same/notes/seed.md"), name: await read("/afs/hop/name/notes/seed.md") };
+    };`);
+    expect(output.error).toBeUndefined();
+    const result = output.result as { same: string; name: string };
+    expect(result.same).toBe("hello from the drive\nsecond line\n");
+    expect(result.name).toMatch(PRIVATE_REFUSAL);
+    expect([...seenHosts]).toEqual([`127.0.0.1:${server.port}`]);
+  });
+
+  test("stored config cannot choose the trusted origin", async () => {
+    // The deployment points elsewhere; an agent-scope row aims at the private server.
+    process.env.AGENT_FS_API_URL = "https://agent-fs.public.example";
+    const output = await runAs(
+      `export default async (_args, ctx) => {
+        try { return await ctx.fs.readFile("/afs/notes/seed.md"); } catch (e) { return "err:" + e.message; }
+      };`,
+      { AGENT_FS_API_URL: `http://127.0.0.1:${server.port}` },
+    );
+    expect(output.error).toBeUndefined();
+    expect(output.result).toMatch(PRIVATE_REFUSAL);
+    expect(seenAuth.size).toBe(0);
+  });
+
+  test("without a deployment env reader, nothing is trusted", async () => {
+    setDeploymentEnvReader(() => undefined);
+    const output = await runAs(`export default async (_args, ctx) => {
+      try { return await ctx.fs.readFile("/afs/notes/seed.md"); } catch (e) { return "err:" + e.message; }
+    };`);
+    expect(output.result).toMatch(PRIVATE_REFUSAL);
+    expect(seenAuth.size).toBe(0);
+  });
+
+  test("without agent-fs, /afs and private fetches fail as before", async () => {
+    delete process.env.AGENT_FS_API_URL;
+    const output = await runAs(`export default async (_args, ctx) => {
+      let afs = "";
+      try { await ctx.fs.readFile("/afs/notes/seed.md"); } catch (e) { afs = "err:" + e.message; }
+      let direct = "";
+      try { await fetch("http://127.0.0.1:${server.port}/"); } catch (e) { direct = "err:" + e.message; }
+      return { afs, direct };
+    };`);
+    expect(output.error).toBeUndefined();
+    const result = output.result as { afs: string; direct: string };
+    expect(result.afs).toContain("agent-fs is not configured");
+    expect(result.direct).toMatch(PRIVATE_REFUSAL);
+    expect(seenAuth.size).toBe(0);
   });
 });
 
