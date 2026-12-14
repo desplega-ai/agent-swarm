@@ -1,0 +1,45 @@
+---
+title: SigNoz Integration
+description: Connect agents to SigNoz Cloud over MCP to investigate errors and latency, or export Agent Swarm telemetry to SigNoz with OpenTelemetry.
+---
+
+## What it does
+
+Agents can query traces, logs, and metrics in [SigNoz](https://signoz.io/) through its MCP server. For example, a worker can find slow requests to a checkout service and use their trace IDs to look up related errors.
+
+To **monitor the swarm itself**, follow [Observability with OpenTelemetry](/docs/guides/observability-opentelemetry#signoz-cloud). Exporting telemetry and giving agents query access are separate steps. You can use either one on its own.
+
+## Setup
+
+1. In SigNoz Cloud, find your region under **Settings → Ingestion**. For example, `ingest.eu2.signoz.cloud` means `EU2`.
+2. Ask a SigNoz admin to create a [service account](https://signoz.io/docs/manage/administrator-guide/iam/service-accounts/) with the `signoz-viewer` role for read-only access. Under **Keys → Add Key**, generate an API key.
+3. In Agent Swarm, open **Connect → Tools → Monitoring → SigNoz**. Select your region and click **Connect SigNoz**.
+4. On the SigNoz authorization page, enter your workspace URL (for example, `https://your-team.signoz.cloud`) and the service account API key. An ingestion key only works for sending telemetry.
+5. Back in Agent Swarm, choose an agent and click **Install**.
+
+![Installing SigNoz Cloud tools on the On-call worker after authorization](/ui/signoz-install.png)
+
+Start a new task with that agent to verify the connection.
+
+> Use SigNoz to list services that received traces in the last hour. Which service had the most errors?
+
+If you run **self-hosted SigNoz**, [deploy the SigNoz MCP server](https://signoz.io/docs/ai/signoz-mcp-server/#self-hosted) and register its HTTP endpoint under **Connect → Tools → MCP servers**. The region picker is for SigNoz Cloud.
+
+## How it works
+
+Agent Swarm registers an HTTP MCP server named `signoz` for the swarm and uses OAuth to connect to your region. Other agents can install the same server and share the service account's permissions. Choose **Manage server** to review the endpoint, disconnect OAuth, or disable the server.
+
+If the browser can't return to Agent Swarm after authorization, check that [`PUBLIC_MCP_BASE_URL`](/docs/reference/environment-variables) points to the API address your browser can reach.
+
+If you also export swarm traces, try asking the agent to investigate a specific task:
+
+> Search SigNoz for spans with `agentswarm.task.id` equal to `<task-id>`. Which tool call took the longest? Include the trace link.
+
+## Outbound updates
+
+The viewer role lets agents report findings in the task without changing SigNoz. To turn incoming alerts into tasks, set up a [webhook bridge](/docs/playbooks/code-health-alert-management) separately.
+
+## Reference
+
+- [SigNoz MCP server and authentication](https://signoz.io/docs/ai/signoz-mcp-server/)
+- [Agent Swarm service names and trace filters](/docs/guides/observability-opentelemetry#service-names-api-vs-worker)

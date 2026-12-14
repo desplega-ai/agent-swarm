@@ -139,6 +139,7 @@ export type IntegrationSpecialFlow =
   | "codex-cli"
   | "claude-managed-cli"
   | "memory-embeddings"
+  | "signoz"
   | "chat-sdk"
   | "transcription";
 
@@ -934,6 +935,20 @@ export const INTEGRATIONS: IntegrationDef[] = [
         helpText: "Your Sentry organization slug (from the Sentry URL).",
       },
     ],
+  },
+
+  // --------------------------------------------------------------- SigNoz
+  {
+    id: "signoz",
+    name: "SigNoz",
+    description:
+      "Investigate errors and slow requests with traces, logs, and metrics from SigNoz Cloud.",
+    category: "observability",
+    iconKey: "activity",
+    logoImg: "/integration-logos/signoz.svg",
+    docsUrl: "https://docs.agent-swarm.dev/docs/integrations/signoz",
+    specialFlow: "signoz",
+    fields: [],
   },
 
   // ------------------------------------------------------------ AgentMail
