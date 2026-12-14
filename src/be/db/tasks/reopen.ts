@@ -25,6 +25,7 @@ export type ReopenTaskResult =
       code:
         | "not_found"
         | "not_failed"
+        | "active_session"
         | "workflow_owned"
         | "invalid_options"
         | "agent_not_found"
@@ -167,6 +168,14 @@ export async function reopenTask(
 
     const now = new Date().toISOString();
     if (oldTask.opencodeAgent) {
+      if (await getStorage().repos.agents.findActiveSessionByTask(id)) {
+        return {
+          ok: false,
+          code: "active_session",
+          message:
+            "Native OpenCode task still has an active session; stop its host and acknowledge session cleanup before reopening",
+        };
+      }
       const { opencodeAgentSelectionError } = await import("../../opencode-agent-policy");
       const error =
         opts.unassign || nextAgentId !== oldTask.agentId
@@ -180,6 +189,14 @@ export async function reopenTask(
       now,
     });
     if (!row) {
+      if (oldTask.opencodeAgent && (await getStorage().repos.agents.findActiveSessionByTask(id))) {
+        return {
+          ok: false,
+          code: "active_session",
+          message:
+            "Native OpenCode task still has an active session; stop its host and acknowledge session cleanup before reopening",
+        };
+      }
       const latest = await getTaskById(id);
       if (!latest) {
         return { ok: false, code: "not_found", message: `Task "${id}" not found.` };
@@ -198,10 +215,9 @@ export async function reopenTask(
       };
     }
 
-    // Clear any lingering active_sessions row left behind by the failed attempt's
-    // wind-down process so the unique active_sessions(taskId) index never refuses
-    // the reopened attempt's immediate session claim.
-    await getStorage().repos.agents.deleteActiveSessionByTask(id);
+    // Ordinary tasks retain legacy cleanup. Native ownership must only be
+    // released by acknowledged stop cleanup, never as a side effect of Reopen.
+    if (!oldTask.opencodeAgent) await getStorage().repos.agents.deleteActiveSessionByTask(id);
 
     const scrubbedReason = opts.reason ? scrubSecrets(opts.reason) : undefined;
     try {

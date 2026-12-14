@@ -376,6 +376,20 @@ export const coreOpencodeNativeAgent: Scenario = {
         [200],
         "old runtime resumes ordinary work",
       );
+      const reopenOwner = `native-reopen-${ctx.nonce}`;
+      expectStatus(
+        await ctx.api("POST", "/api/active-sessions", {
+          agentId: worker,
+          body: {
+            agentId: worker,
+            taskId: id,
+            triggerType: "task_assigned",
+            runnerSessionId: reopenOwner,
+          },
+        }),
+        [201],
+        "register native host before its failed status",
+      );
       expectStatus(
         await ctx.api("POST", `/api/tasks/${id}/finish`, {
           agentId: worker,
@@ -387,6 +401,49 @@ export const coreOpencodeNativeAgent: Scenario = {
         }),
         [200],
         "finish synthetic attempt",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/reopen`, { body: {} }),
+        [409],
+        "failed status is not proof native host stopped",
+      );
+      expect(
+        asRecord((await ctx.api("GET", `/api/tasks/${id}`)).json).status === "failed",
+        "rejected native reopen preserves terminal state",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/active-sessions/cleanup", {
+          agentId: worker,
+          body: { agentId: worker },
+        }),
+        [200],
+        "boot cleanup cannot discard failed native ownership",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/reopen`, { body: {} }),
+        [409],
+        "native failed ownership survives bulk cleanup",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/active-sessions/by-task/${id}?runnerSessionId=wrong-owner`, {
+          agentId: worker,
+        }),
+        [200],
+        "wrong attempt cleanup does not release native reopen",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/reopen`, { body: {} }),
+        [409],
+        "wrong attempt cannot acknowledge stop",
+      );
+      expectStatus(
+        await ctx.api(
+          "DELETE",
+          `/api/active-sessions/by-task/${id}?runnerSessionId=${reopenOwner}`,
+          { agentId: worker },
+        ),
+        [200],
+        "stopped native owner acknowledges cleanup before reopen",
       );
       expectStatus(
         await ctx.api("POST", `/api/tasks/${id}/reopen`, { body: { unassign: true } }),

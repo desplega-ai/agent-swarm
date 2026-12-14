@@ -870,6 +870,56 @@ export function tasksContract(engine: ContractEngine): void {
     });
 
     test("reopenFailedTask guards status and workflow ownership and clears terminal fields", async () => {
+      await storage.repos.agents.insertAgent({
+        id: "reopen-native-owner",
+        name: "native",
+        status: "idle",
+        isLead: false,
+        maxTasks: 1,
+        provider: null,
+        harnessProvider: null,
+      });
+      await seedTask(storage, {
+        id: "native-failed-owned",
+        status: "failed",
+        opencodeAgent: "team/reviewer",
+        failureReason: "original failure",
+      });
+      await storage.repos.agents.insertActiveSession({
+        id: "native-reopen-live",
+        agentId: "reopen-native-owner",
+        taskId: "native-failed-owned",
+        triggerType: "task_assigned",
+        inboxMessageId: null,
+        taskDescription: null,
+        runnerSessionId: "native-reopen-attempt",
+        runtimeInstanceId: null,
+        now: T0,
+      });
+      expect(
+        await repo.reopenFailedTask("native-failed-owned", {
+          status: "pending",
+          agentId: "reopen-native-owner",
+          now: T1,
+        }),
+      ).toBeNull();
+      expect((await repo.findTaskById("native-failed-owned"))?.failureReason).toBe(
+        "original failure",
+      );
+      expect(await storage.repos.agents.deleteActiveSessionsBefore(T1)).toBe(0);
+      expect(await storage.repos.agents.deleteActiveSessionsByAgent("reopen-native-owner")).toBe(0);
+      await storage.repos.agents.deleteActiveSessionByTask(
+        "native-failed-owned",
+        "reopen-native-owner",
+        "native-reopen-attempt",
+      );
+      expect(
+        await repo.reopenFailedTask("native-failed-owned", {
+          status: "pending",
+          agentId: "reopen-native-owner",
+          now: T1,
+        }),
+      ).toMatchObject({ status: "pending" });
       const inserted = await repo.insertTask({
         ...newTaskRow("hold-row", "depends with hold"),
         onDependencyFailed: "hold",

@@ -194,12 +194,45 @@ test("reopen preserves selection, refuses pool reset, and rechecks revoked polic
     opencodeAgent: "team/reviewer",
   });
   await startTask(task.id);
+  const session = await insertActiveSession({
+    agentId: "native-worker",
+    taskId: task.id,
+    triggerType: "task_assigned",
+    runnerSessionId: "native-reopen-owner",
+  });
   expect(await releaseTask(task.id)).toBeNull();
   await failTask(task.id, "synthetic failure");
+  const failed = await getTaskById(task.id);
+  expect(await reopenTask(task.id)).toMatchObject({ ok: false, code: "active_session" });
+  expect(await getTaskById(task.id)).toEqual(failed);
+  expect((await getActiveSessionForTask(task.id))?.id).toBe(session.id);
+  await getDbClient().run("UPDATE active_sessions SET lastHeartbeatAt = ? WHERE taskId = ?", [
+    "2020-01-01T00:00:00.000Z",
+    task.id,
+  ]);
+  await cleanupStaleSessions();
+  await cleanupAgentSessions("native-worker");
+  expect((await getActiveSessionForTask(task.id))?.id).toBe(session.id);
+  expect(await reopenTask(task.id)).toMatchObject({ ok: false, code: "active_session" });
+  expect(await deleteActiveSession(task.id, "native-worker", "wrong-attempt")).toBe(false);
+  expect(await deleteActiveSession(task.id, "native-worker", "native-reopen-owner")).toBe(true);
   expect((await reopenTask(task.id, { unassign: true })).ok).toBe(false);
   const reopened = await reopenTask(task.id);
   expect(reopened.ok).toBe(true);
   expect((await getTaskById(task.id))?.opencodeAgent).toBe("team/reviewer");
+  const ordinary = await createTaskExtended("ordinary reopen cleanup control", {
+    agentId: "native-worker",
+  });
+  await startTask(ordinary.id);
+  await insertActiveSession({
+    agentId: "native-worker",
+    taskId: ordinary.id,
+    triggerType: "task_assigned",
+    runnerSessionId: "ordinary-reopen-owner",
+  });
+  await failTask(ordinary.id, "ordinary failure");
+  expect((await reopenTask(ordinary.id)).ok).toBe(true);
+  expect(await getActiveSessionForTask(ordinary.id)).toBeNull();
   await upsertSwarmConfig({
     scope: "agent",
     scopeId: "native-worker",

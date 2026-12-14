@@ -702,6 +702,7 @@ const reopenTaskRoute = route({
     }),
   responses: {
     200: { description: "Task reopened", schema: TaskActionResultSchema },
+    409: { description: "Native failed task still has active session ownership" },
     400: {
       description:
         "Validation error, task is not failed, task is workflow-owned, or target agent is an extension identity",
@@ -2403,9 +2404,11 @@ export async function handleTasks(
       const status =
         reopened.code === "not_found" || reopened.code === "agent_not_found"
           ? 404
-          : reopened.code === "routing_affinity"
-            ? 403
-            : 400;
+          : reopened.code === "active_session"
+            ? 409
+            : reopened.code === "routing_affinity"
+              ? 403
+              : 400;
       jsonError(res, reopened.message, status);
       return true;
     }

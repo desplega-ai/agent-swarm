@@ -2533,6 +2533,9 @@ export abstract class BaseTasksRepository implements TasksRepository {
         AND status = 'failed'
         AND "workflowRunId" IS NULL
         AND "workflowRunStepId" IS NULL
+        AND ("opencodeAgent" IS NULL OR NOT EXISTS (
+          SELECT 1 FROM active_sessions s WHERE s."taskId" = ${id}
+        ))
       RETURNING *`);
   }
 

@@ -45136,6 +45136,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Native failed task still has active session ownership",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }

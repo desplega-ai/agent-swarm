@@ -238,6 +238,9 @@ acknowledge cleanup of that attempt before requesting Resume. Resume never
 deletes ownership to make a live attempt claimable, and boot/age cleanup retains
 running and paused native sessions. If stop cannot be confirmed, leave the task paused;
 there is no timeout-based or force-resume override.
+The same ownership guard applies to Reopen after failure: failed status does not
+prove the native host stopped. Reopen returns 409 and preserves the failed result
+and session until stop acknowledgement; boot/age cleanup also retains that ownership.
 Queued resumes use the paused-task prompt with saved progress and do not reset
 the existing repository checkout to its default branch.
 

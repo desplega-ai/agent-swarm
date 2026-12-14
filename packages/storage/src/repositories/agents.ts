@@ -958,7 +958,7 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     return (
       await this.db.run(sql`DELETE FROM active_sessions WHERE "agentId" = ${agentId}
       AND NOT EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = active_sessions."taskId"
-        AND t.status IN ('in_progress', 'paused') AND t."opencodeAgent" IS NOT NULL)`)
+        AND t.status IN ('in_progress', 'paused', 'failed') AND t."opencodeAgent" IS NOT NULL)`)
     ).changes;
   }
 
@@ -966,7 +966,7 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     return (
       await this.db.run(sql`DELETE FROM active_sessions WHERE "lastHeartbeatAt" < ${cutoff}
       AND NOT EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = active_sessions."taskId"
-        AND t.status IN ('in_progress', 'paused') AND t."opencodeAgent" IS NOT NULL)`)
+        AND t.status IN ('in_progress', 'paused', 'failed') AND t."opencodeAgent" IS NOT NULL)`)
     ).changes;
   }
 
