@@ -6,7 +6,13 @@
  * runs later can change it. A trust decision reads this copy, never the live
  * `process.env`.
  */
-const startupEnv: Readonly<Record<string, string | undefined>> = Object.freeze({ ...process.env });
+type StartupEnv = Readonly<Record<string, string | undefined>>;
+// Kept on globalThis so a `bun --hot` reload, which runs this module again,
+// reuses the first copy instead of copying the already changed `process.env`.
+const STARTUP_ENV = Symbol.for("agent-swarm.deployment-env.startup");
+const startupEnvHolder = globalThis as { [STARTUP_ENV]?: StartupEnv };
+startupEnvHolder[STARTUP_ENV] ??= Object.freeze({ ...process.env });
+const startupEnv: StartupEnv = startupEnvHolder[STARTUP_ENV];
 
 /** A key's value in the environment the process started with. */
 export function startupEnvValue(key: string): string | undefined {
