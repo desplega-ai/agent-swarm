@@ -81,7 +81,7 @@ export const coreTaskStatusKind: Scenario = {
       await expectToolOk(conn, "store-progress", {
         taskId: agentDone,
         status: "completed",
-        output: `done ${ctx.nonce}`,
+        output: `finished ${ctx.nonce}`,
       });
       await expectKind(ctx, agentDone, "completed", "agent");
       const runnerDone = await start("runner-completed");

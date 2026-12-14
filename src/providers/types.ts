@@ -156,10 +156,17 @@ export type ProviderEvent =
       contextTotalTokens: number;
     };
 
+/** Private copies of an agent's profile instructions; never profile sync sources. */
+export interface SessionInstructionFiles {
+  claudeMdPath: string;
+  toolsMdPath: string;
+}
+
 /** Configuration passed to a provider adapter to create a session. */
 export interface ProviderSessionConfig {
   prompt: string;
   systemPrompt: string;
+  instructionFiles?: SessionInstructionFiles;
   model: string;
   role: string;
   agentId: string;

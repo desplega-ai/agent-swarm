@@ -167,6 +167,23 @@ export const scriptKv: Scenario = {
       "bad path",
     );
 
+    // string paging: a lone high surrogate is a whole char, and the emoji after it stays whole
+    await ctx.api("PUT", "/api/kv/surrogates", { agentId, body: { value: { s: "\ud83d😀" } } });
+    const pages: unknown[] = [];
+    for (let offset: unknown = 0; typeof offset === "number" && pages.length < 4; ) {
+      const page = await ctx.api("GET", `/api/kv/surrogates?path=s&offset=${offset}&limit=1`, {
+        agentId,
+      });
+      expectStatus(page, [200], "page a string");
+      const body = asRecord(page.json);
+      pages.push(body.value);
+      offset = asRecord(body.view).nextOffset;
+    }
+    expect(
+      JSON.stringify(pages) === JSON.stringify(["\ud83d", "😀"]),
+      `string pages split a surrogate pair: ${JSON.stringify(pages)}`,
+    );
+
     // list: prefix, pagination, total
     for (const suffix of ["a", "b", "c"]) {
       await ctx.api("PUT", `/api/kv/page-${suffix}`, { agentId, body: { value: suffix } });

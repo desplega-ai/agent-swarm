@@ -16,7 +16,7 @@ import type { Scenario } from "../run";
 // PATCH with `seed.defaults` resets it.
 const TODAY: Record<string, string> = {
   "codex-smart": "gpt-6.2-sol",
-  "codex-ultra": "gpt-6.2-astra",
+  "codex-ultra": "gpt-6.3-astra",
   "claude-managed-ultra": "claude-fable-5-2",
   "pi-smart": "openrouter/moonshotai/kimi-k3.1-pro",
 };

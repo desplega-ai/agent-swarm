@@ -29,9 +29,17 @@ import {
   reconcileDeferredTaskWaits,
 } from "@/scheduler/deferred-task-waits";
 import { runTaskTerminalEffects } from "@/tasks/task-terminal-effects";
+import { resolveWaitMember } from "@/tasks/task-waits";
 import { getTaskOutputValidationError } from "@/tasks/terminal-result-guard";
 import { assertOwnsTask, ownerCtx } from "@/tools/task-tool-ctx";
-import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import {
+  createToolRegistrar,
+  type RequestInfo,
+  type SwarmToolResult,
+  swarmToolOutputSchema,
+  toolErr,
+  toolOk,
+} from "@/tools/utils";
 import { isTerminalTaskStatus } from "@/types";
 import { formatDeferralDateTime } from "@/utils/deferral-time";
 import { ensure } from "../utils/business-use";
@@ -221,7 +229,7 @@ export const registerDeferTaskTool = (server: McpServer) => {
           })
           .optional()
           .describe(
-            `Wake early on a task event. Provide taskId or nonempty, unique taskIds. mode defaults to all (every member must match); any wakes on the first match. settled covers completed, failed, cancelled, or skipped. Deferred and superseded members follow their continuations; a superseded member without a resume child holds to the ceiling, except a workflow step superseded by its queued retry, which counts as failed. Any already-terminal member rejects the request; one delayMs/runAt ceiling is still required for the whole set. External events: ${EXTERNAL_EVENTS_DOC}. They are rejected when the event already happened, the provider cannot be read, or its integration is off; an agent holds at most ${MAX_PENDING_EVENT_WAITS_PER_AGENT} pending external waits. The member whose settlement wakes you creates no separate lead follow-up for your agent unless its followUpConfig sets onCompleted/onFailed; an all-mode member that settles while others are pending still does.`,
+            `Wake early on a task event. Provide taskId or nonempty, unique taskIds. mode defaults to all (every member must match); any wakes on the first match. settled covers completed, failed, cancelled, or skipped. Deferred and superseded members follow their continuations; a superseded member without a resume child holds to the ceiling, except a workflow step superseded by its queued retry, which counts as failed. A member that already settled rejects the request (a superseded member awaiting its resume, or one whose own deferral has not fired, has not settled); one delayMs/runAt ceiling is still required for the whole set. External events: ${EXTERNAL_EVENTS_DOC}. They are rejected when the event already happened, the provider cannot be read, or its integration is off; an agent holds at most ${MAX_PENDING_EVENT_WAITS_PER_AGENT} pending external waits. The member whose settlement wakes you creates no separate lead follow-up for your agent unless its followUpConfig sets onCompleted/onFailed; an all-mode member that settles while others are pending still does.`,
           ),
         summary: z
           .string()
@@ -254,312 +262,381 @@ export const registerDeferTaskTool = (server: McpServer) => {
         nextRunAt: z.string().optional(),
       }),
     },
-    async (
-      { taskId, delayMs, runAt, wakeOn, summary, output, note, checks },
-      requestInfo,
-      _meta,
-    ) => {
-      if (!requestInfo.agentId) {
-        return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
-      }
-      const agent = await getAgentById(requestInfo.agentId);
-      if (!agent) {
-        return toolErr(`Agent not found: ${requestInfo.agentId}`);
-      }
-
-      const task = await getTaskById(taskId);
-      if (!task) {
-        return toolErr(`Task with ID "${taskId}" not found.`);
-      }
-
-      const forbidden = assertOwnsTask(ownerCtx(requestInfo), task);
-      if (forbidden) return forbidden;
-
-      // A deferral completes the task and books a wake-up for the CALLER, so
-      // only the assignee may defer. `assertOwnsTask` above is the RBAC
-      // chokepoint; it does not (today) constrain agent-to-agent access.
-      if (task.agentId !== requestInfo.agentId) {
-        return toolErr(`Task "${taskId}" is not assigned to you.`);
-      }
-
-      if (isTerminalTaskStatus(task.status)) {
-        return toolErr(`Task ${taskId} is already ${task.status}; nothing to defer.`);
-      }
-
-      // A workflow step's completion drives `src/workflows/resume.ts` to advance
-      // `next` nodes immediately using this call's output. The scheduled wake-up
-      // task runs outside that workflow run and has no way to feed its eventual
-      // result back into the step, so the workflow would advance on a deferral
-      // note instead of the real result. Not supported: fail the step normally
-      // (or use a workflow-native wait) instead of deferring it.
-      if (task.workflowRunId) {
-        return toolErr(
-          `Task ${taskId} is owned by workflow run ${task.workflowRunId}; workflow-owned tasks cannot be deferred.`,
-        );
-      }
-
-      if (!delayMs && !runAt) {
-        return toolErr("Provide either delayMs or runAt.");
-      }
-      if (delayMs && runAt) {
-        return toolErr("Provide either delayMs or runAt, not both.");
-      }
-      if (runAt && new Date(runAt).getTime() <= Date.now()) {
-        return toolErr("runAt must be in the future.");
-      }
-      const nextRunAt = delayMs ? new Date(Date.now() + delayMs).toISOString() : runAt!;
-
-      const watchedTaskIds = wakeOn?.taskIds ?? (wakeOn?.taskId ? [wakeOn.taskId] : []);
-      const wakeMode = wakeOn?.mode ?? "all";
-      const eventWait = wakeOn && isExternalEvent(wakeOn.event) ? wakeOn : undefined;
-      const wakeDescription = eventWait
-        ? `on ${eventWait.event} from ${eventWait.source}, or by ${nextRunAt}`
-        : wakeOn
-          ? `on ${wakeOn.event} for ${wakeMode} of tasks ${watchedTaskIds.join(", ")}, or by ${nextRunAt}`
-          : `at ${nextRunAt}`;
-      const checksBlock = renderChecks(checks);
-      const taskTemplate = `Resume task ${taskId}: ${note}${checksBlock}`;
-      // Not the audit task: the wake-up task is requested by the schedule's created_by.
-      const createdBy =
-        (await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ?? undefined;
-
-      // Validate before creating the schedule or changing the task.
-      if (task.outputSchema) {
-        if (!output) {
-          return toolErr(
-            `Task ${taskId} has an outputSchema. Call defer-task with output: a JSON string matching that schema. Summary and note are stored separately in the task log.`,
-          );
-        }
-        const outputValidationError = getTaskOutputValidationError(task.outputSchema, output);
-        if (outputValidationError) return toolErr(outputValidationError);
-      }
-
-      const { tz: requesterTz, isFallback: isFallbackTz } = await resolveRequesterTimezone(
-        task.requestedByUserId,
-      );
-
-      // Read the provider before the transaction: no network call under the write lock.
-      let admitted: { adapter: ExternalEventAdapter; match: EventMatch } | undefined;
-      if (eventWait) {
-        const result = await admitExternalWait(eventWait.event, eventWait.source!, eventWait.match);
-        if ("error" in result) return toolErr(result.error);
-        admitted = result;
-      }
-
-      try {
-        const storage = getStorage();
-        const tasks = storage.repos.tasks;
-        const committed = await storage.transaction(async () => {
-          if (admitted) {
-            const pending = await tasks.countPendingEventWaitsForAgent(agent.id);
-            if (pending >= MAX_PENDING_EVENT_WAITS_PER_AGENT) {
-              throw new DeferAbortedError(
-                `You already hold ${MAX_PENDING_EVENT_WAITS_PER_AGENT} pending external event waits; wait for one to fire.`,
-              );
-            }
-          }
-          // The transaction's write lock makes admission atomic with the INSERT.
-          if (watchedTaskIds.length) {
-            const existing = await tasks.findPendingTaskWaitWatching(agent.id, watchedTaskIds);
-            if (existing) {
-              throw new DeferAbortedError(
-                `Pending watcher ${existing.scheduleId} (task ${existing.parentTaskId}) already watches these tasks for this agent.`,
-              );
-            }
-          }
-          const watchedAgentNames: string[] = [];
-          const watchedTitles: string[] = [];
-          for (const watchedId of watchedTaskIds) {
-            if (watchedId === taskId)
-              throw new DeferAbortedError("Cannot wake on the task being deferred.");
-            const watched = await getTaskById(watchedId);
-            if (!watched) throw new DeferAbortedError(`Watched task ${watchedId} not found.`);
-            if (isTerminalTaskStatus(watched.status))
-              throw new DeferAbortedError(
-                `Watched task ${watchedId} is already ${watched.status}; read its result instead of deferring.`,
-              );
-            // Resolved now, not at render time: the card is baked into the
-            // task's terminal output, and an agent can be renamed or removed
-            // between the deferral and whoever reads the thread later.
-            const watchedAgent = watched.agentId ? await getAgentById(watched.agentId) : null;
-            if (watchedAgent?.name) watchedAgentNames.push(watchedAgent.name);
-            if (watched.title) watchedTitles.push(watched.title);
-          }
-          const schedule = await createScheduledTask({
-            // Unique name (`getScheduledTaskByName` is a unique lookup). The UUID
-            // prevents concurrent deferrals of the same task from colliding.
-            name: `deferred-${taskId.slice(0, 8)}-${Date.now()}-${crypto.randomUUID()}`,
-            description: note,
-            taskTemplate,
-            targetType: "agent-task",
-            scheduleType: "one_time",
-            nextRunAt,
-            targetAgentId: requestInfo.agentId,
-            createdByAgentId: requestInfo.agentId,
-            taskType: "deferred",
-            tags: ["deferred"],
-            priority: task.priority,
-            // Provenance: `nextRunAt` is cleared once this one_time schedule
-            // fires, so the requested delay is only recoverable from here.
-            requestedDelayMs: delayMs,
-            requestedRunAt: runAt,
-            // No `model`: a concrete provider model pinned now can be
-            // incompatible with the assignee/provider at wake-up, especially
-            // after a delay. Only the portable modelTier travels — mirrors
-            // the non-inheriting continuation path in `src/be/db.ts`.
-            modelTier: task.modelTier,
-            parentTaskId: taskId,
-            createdBy,
-          });
-
-          if (admitted && eventWait) {
-            const matchKey = matchKeyOf(admitted.match);
-            await tasks.insertDeferredEventWait({
-              scheduleId: schedule.id,
-              source: admitted.adapter.source,
-              event: eventWait.event,
-              matchKey,
-              matchJson: JSON.stringify(admitted.match),
-              userId: createdBy ?? null,
-            });
-            // The event may land between the read above and this commit; recheck after it.
-            getStorage().afterCommit(() => {
-              void reconcileDeferredEventWaits({
-                source: admitted.adapter.source,
-                event: eventWait.event,
-                matchKey,
-              }).catch((err) => {
-                console.error("[defer-task] external event wake reconciliation failed:", err);
-              });
-            });
-          } else if (wakeOn) {
-            await tasks.insertDeferredTaskWait({
-              scheduleId: schedule.id,
-              eventName: wakeOn.event,
-              mode: wakeMode,
-              userId: createdBy ?? null,
-            });
-            for (const watchedId of watchedTaskIds) {
-              await tasks.insertDeferredTaskWaitMember(schedule.id, watchedId, createdBy ?? null);
-            }
-            getStorage().afterCommit(() => {
-              void Promise.all(watchedTaskIds.map((id) => reconcileDeferredTaskWaits(id))).catch(
-                (err) => {
-                  console.error("[defer-task] Event wake reconciliation failed:", err);
-                },
-              );
-            });
-          }
-
-          // Full detail for the task log — ISO timestamp, schedule id, checks.
-          // Never shown to a human directly; the wake-up task gets note+checks
-          // through taskTemplate instead.
-          const deferralDetails = `${summary}\n\nDeferred until ${nextRunAt} (schedule ${schedule.id}). Pending: ${note}${checksBlock}`;
-
-          const terminalOutput = task.outputSchema
-            ? output!
-            : renderHumanFacingDeferral(
-                nextRunAt,
-                requesterTz,
-                isFallbackTz,
-                admitted && eventWait
-                  ? formatEventWaitLabel(admitted.adapter.source, eventWait.event, admitted.match)
-                  : wakeOn
-                    ? renderWaitingOn(watchedAgentNames, watchedTaskIds.length, watchedTitles)
-                    : undefined,
-              );
-          const completed = await completeTask(taskId, terminalOutput, {
-            addTags: ["deferred"],
-            deferredAt: new Date().toISOString(),
-            deferredUntil: nextRunAt,
-            deferredWait:
-              admitted && eventWait
-                ? {
-                    kind: "event",
-                    source: admitted.adapter.source,
-                    event: eventWait.event,
-                    ...(typeof admitted.match.repo === "string"
-                      ? { repo: admitted.match.repo }
-                      : {}),
-                    ...(typeof admitted.match.number === "number"
-                      ? { number: admitted.match.number }
-                      : {}),
-                  }
-                : wakeOn
-                  ? { kind: "tasks" }
-                  : undefined,
-            statusKind: "deferred",
-          });
-          if (!completed) {
-            // Another writer terminally completed/failed/cancelled this task
-            // between our early check and this transaction's write. Abort:
-            // rolling back here discards the schedule INSERT so no orphan
-            // wake-up is committed, and no terminal effects fire for a
-            // completion that didn't happen on this call.
-            throw new DeferAbortedError(
-              `Task ${taskId} reached a terminal state before this deferral committed.`,
-            );
-          }
-
-          await createLogEntry({
-            eventType: "task_progress",
-            taskId,
-            agentId: requestInfo.agentId,
-            newValue: deferralDetails,
-          });
-
-          // afterCommit: the transaction can still roll back; business-use must
-          // not be told the task completed for a write that never landed.
-          getStorage().afterCommit(() => {
-            ensure({
-              id: "completed",
-              flow: "task",
-              runId: taskId,
-              depIds: task.wasPaused ? ["started", "resumed"] : ["started"],
-              data: {
-                taskId,
-                agentId: task.agentId,
-                previousStatus: task.status,
-                hasOutput: true,
-              },
-              validator: (data) => data.previousStatus === "in_progress",
-              // biome-ignore lint/correctness/noEmptyPattern: data unused, ctx needed
-              filter: ({}, ctx) => ctx.deps.length > 0,
-              conditions: [{ timeout_ms: 3_600_000 }], // 1 hour
-            });
-          });
-
-          if (task.agentId) {
-            await updateAgentStatusFromCapacity(task.agentId);
-          }
-
-          return { scheduleId: schedule.id, output: terminalOutput, completed };
-        });
-
-        await runTaskTerminalEffects({
-          task: committed.completed,
-          status: "completed",
-          output: committed.output,
-          agentId: requestInfo.agentId,
-        });
-
-        return toolOk(
-          `Task ${taskId} completed and deferred. Wake-up ${wakeDescription} (schedule ${committed.scheduleId}). This task is final; the wake-up task continues the work.`,
-          {
-            data: {
-              yourAgentId: requestInfo.agentId,
-              taskId,
-              scheduleId: committed.scheduleId,
-              nextRunAt,
-            },
-          },
-        );
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown error";
-        return toolErr(`Failed to defer task: ${message}`, {
-          data: { yourAgentId: requestInfo.agentId, taskId },
-        });
-      }
-    },
+    async (input, requestInfo, meta) => runDeferTask(input, requestInfo, { signal: meta.signal }),
   );
 };
+
+/** `defer-task` input, after schema validation. */
+export type DeferTaskInput = {
+  taskId: string;
+  delayMs?: number;
+  runAt?: string;
+  wakeOn?: {
+    event: string;
+    taskId?: string;
+    taskIds?: string[];
+    mode?: "all" | "any";
+    source?: string;
+    match?: Record<string, string | number>;
+  };
+  summary: string;
+  output?: string;
+  note: string;
+  checks?: string[];
+};
+
+export type DeferTaskOptions = {
+  /**
+   * `await-tasks`: with mode `all`, a member settled at the locked read leaves
+   * the wait instead of failing the call. The wait still needs one open member.
+   */
+  dropSettled?: boolean;
+  /** A cancelled call rolls the deferral back instead of completing the task. */
+  signal?: AbortSignal;
+};
+
+/**
+ * Complete `taskId` now and book its wake-up. The `defer-task` tool and
+ * `await-tasks` (on timeout) share it, so both book through one path.
+ */
+export async function runDeferTask(
+  { taskId, delayMs, runAt, wakeOn, summary, output, note, checks }: DeferTaskInput,
+  requestInfo: RequestInfo,
+  { dropSettled = false, signal }: DeferTaskOptions = {},
+): Promise<SwarmToolResult> {
+  if (!requestInfo.agentId) {
+    return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
+  }
+  const agent = await getAgentById(requestInfo.agentId);
+  if (!agent) {
+    return toolErr(`Agent not found: ${requestInfo.agentId}`);
+  }
+
+  const task = await getTaskById(taskId);
+  if (!task) {
+    return toolErr(`Task with ID "${taskId}" not found.`);
+  }
+
+  const forbidden = assertOwnsTask(ownerCtx(requestInfo), task);
+  if (forbidden) return forbidden;
+
+  // A deferral completes the task and books a wake-up for the CALLER, so
+  // only the assignee may defer. `assertOwnsTask` above is the RBAC
+  // chokepoint; it does not (today) constrain agent-to-agent access.
+  if (task.agentId !== requestInfo.agentId) {
+    return toolErr(`Task "${taskId}" is not assigned to you.`);
+  }
+
+  if (isTerminalTaskStatus(task.status)) {
+    return toolErr(`Task ${taskId} is already ${task.status}; nothing to defer.`);
+  }
+
+  // A workflow step's completion drives `src/workflows/resume.ts` to advance
+  // `next` nodes immediately using this call's output. The scheduled wake-up
+  // task runs outside that workflow run and has no way to feed its eventual
+  // result back into the step, so the workflow would advance on a deferral
+  // note instead of the real result. Not supported: fail the step normally
+  // (or use a workflow-native wait) instead of deferring it.
+  if (task.workflowRunId) {
+    return toolErr(
+      `Task ${taskId} is owned by workflow run ${task.workflowRunId}; workflow-owned tasks cannot be deferred.`,
+    );
+  }
+
+  if (!delayMs && !runAt) {
+    return toolErr("Provide either delayMs or runAt.");
+  }
+  if (delayMs && runAt) {
+    return toolErr("Provide either delayMs or runAt, not both.");
+  }
+  if (runAt && new Date(runAt).getTime() <= Date.now()) {
+    return toolErr("runAt must be in the future.");
+  }
+  const nextRunAt = delayMs ? new Date(Date.now() + delayMs).toISOString() : runAt!;
+
+  const watchedTaskIds = wakeOn?.taskIds ?? (wakeOn?.taskId ? [wakeOn.taskId] : []);
+  const wakeMode = wakeOn?.mode ?? "all";
+  const eventWait = wakeOn && isExternalEvent(wakeOn.event) ? wakeOn : undefined;
+  const wakeDescription = eventWait
+    ? `on ${eventWait.event} from ${eventWait.source}, or by ${nextRunAt}`
+    : wakeOn
+      ? `on ${wakeOn.event} for ${wakeMode} of tasks ${watchedTaskIds.join(", ")}, or by ${nextRunAt}`
+      : `at ${nextRunAt}`;
+  const checksBlock = renderChecks(checks);
+  const taskTemplate = `Resume task ${taskId}: ${note}${checksBlock}`;
+  // Not the audit task: the wake-up task is requested by the schedule's created_by.
+  const createdBy =
+    (await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId)) ?? undefined;
+
+  // Validate before creating the schedule or changing the task.
+  if (task.outputSchema) {
+    if (!output) {
+      return toolErr(
+        `Task ${taskId} has an outputSchema. Call defer-task with output: a JSON string matching that schema. Summary and note are stored separately in the task log.`,
+      );
+    }
+    const outputValidationError = getTaskOutputValidationError(task.outputSchema, output);
+    if (outputValidationError) return toolErr(outputValidationError);
+  }
+
+  const { tz: requesterTz, isFallback: isFallbackTz } = await resolveRequesterTimezone(
+    task.requestedByUserId,
+  );
+
+  // Read the provider before the transaction: no network call under the write lock.
+  let admitted: { adapter: ExternalEventAdapter; match: EventMatch } | undefined;
+  if (eventWait) {
+    const result = await admitExternalWait(eventWait.event, eventWait.source!, eventWait.match);
+    if ("error" in result) return toolErr(result.error);
+    admitted = result;
+  }
+
+  try {
+    const storage = getStorage();
+    const tasks = storage.repos.tasks;
+    const committed = await storage.transaction(async () => {
+      // Lock every member row first, sorted so two deferrals cannot deadlock.
+      // Postgres: a reopen or settle of a member now commits before this
+      // snapshot (and the reads below see it) or waits for this COMMIT. SQLite:
+      // the write transaction already holds the database write lock.
+      for (const id of [...new Set(watchedTaskIds)].sort()) await tasks.lockTask(id);
+      if (admitted) {
+        const pending = await tasks.countPendingEventWaitsForAgent(agent.id);
+        if (pending >= MAX_PENDING_EVENT_WAITS_PER_AGENT) {
+          throw new DeferAbortedError(
+            `You already hold ${MAX_PENDING_EVENT_WAITS_PER_AGENT} pending external event waits; wait for one to fire.`,
+          );
+        }
+      }
+      // The transaction's write lock makes admission atomic with the INSERT.
+      const watchedAgentNames: string[] = [];
+      const watchedTitles: string[] = [];
+      /** The tasks the wait watches: each watched task, or the resume or wake-up that carries its work. */
+      const memberTaskIds: string[] = [];
+      /** The requested ids still open at the locked read. */
+      const openWatchedIds: string[] = [];
+      /** Continuation rows the reads resolved to, outside the locked member rows. */
+      const continuationIds = new Set<string>();
+      for (const watchedId of watchedTaskIds) {
+        if (watchedId === taskId)
+          throw new DeferAbortedError("Cannot wake on the task being deferred.");
+        const watched = await getTaskById(watchedId);
+        if (!watched) throw new DeferAbortedError(`Watched task ${watchedId} not found.`);
+        // A superseded member, or one that deferred itself, is a terminal row
+        // whose work goes on in its resume or wake-up: the wait watches that
+        // task. Its own result is the answer when it already settled.
+        const member = await resolveWaitMember(watched);
+        if (member.current.id === taskId)
+          throw new DeferAbortedError("Cannot wake on the task being deferred.");
+        if (member.current.id !== watchedId) continuationIds.add(member.current.id);
+        if (member.settled && dropSettled && wakeMode === "all") continue;
+        if (member.settled)
+          throw new DeferAbortedError(
+            `Watched task ${watchedId} is already ${member.status}${member.current.id !== watchedId ? ` (continued by ${member.current.id})` : ""}; read its result instead of deferring.`,
+          );
+        openWatchedIds.push(watchedId);
+        if (!memberTaskIds.includes(member.current.id)) memberTaskIds.push(member.current.id);
+        // Resolved now, not at render time: the card is baked into the
+        // task's terminal output, and an agent can be renamed or removed
+        // between the deferral and whoever reads the thread later.
+        const watchedAgent = watched.agentId ? await getAgentById(watched.agentId) : null;
+        if (watchedAgent?.name) watchedAgentNames.push(watchedAgent.name);
+        if (watched.title) watchedTitles.push(watched.title);
+      }
+      // Postgres: a continuation row changed after this snapshot fails its lock
+      // with 40001, and the whole transaction runs again on fresh reads.
+      for (const id of [...continuationIds].filter((id) => !watchedTaskIds.includes(id)).sort())
+        await tasks.lockTask(id);
+      if (watchedTaskIds.length && !openWatchedIds.length)
+        throw new DeferAbortedError("Every watched task already settled; read their results.");
+      // Checked on the resolved members: a wait on a task and one on its
+      // resume or wake-up watch the same work.
+      if (memberTaskIds.length) {
+        const existing = await tasks.findPendingTaskWaitWatching(agent.id, [
+          ...new Set([...openWatchedIds, ...memberTaskIds]),
+        ]);
+        if (existing) {
+          throw new DeferAbortedError(
+            `Pending watcher ${existing.scheduleId} (task ${existing.parentTaskId}) already watches these tasks for this agent.`,
+          );
+        }
+      }
+      const schedule = await createScheduledTask({
+        // Unique name (`getScheduledTaskByName` is a unique lookup). The UUID
+        // prevents concurrent deferrals of the same task from colliding.
+        name: `deferred-${taskId.slice(0, 8)}-${Date.now()}-${crypto.randomUUID()}`,
+        description: note,
+        taskTemplate,
+        targetType: "agent-task",
+        scheduleType: "one_time",
+        nextRunAt,
+        targetAgentId: requestInfo.agentId,
+        createdByAgentId: requestInfo.agentId,
+        taskType: "deferred",
+        tags: ["deferred"],
+        priority: task.priority,
+        // Provenance: `nextRunAt` is cleared once this one_time schedule
+        // fires, so the requested delay is only recoverable from here.
+        requestedDelayMs: delayMs,
+        requestedRunAt: runAt,
+        // No `model`: a concrete provider model pinned now can be
+        // incompatible with the assignee/provider at wake-up, especially
+        // after a delay. Only the portable modelTier travels — mirrors
+        // the non-inheriting continuation path in `src/be/db.ts`.
+        modelTier: task.modelTier,
+        parentTaskId: taskId,
+        createdBy,
+      });
+
+      if (admitted && eventWait) {
+        const matchKey = matchKeyOf(admitted.match);
+        await tasks.insertDeferredEventWait({
+          scheduleId: schedule.id,
+          source: admitted.adapter.source,
+          event: eventWait.event,
+          matchKey,
+          matchJson: JSON.stringify(admitted.match),
+          userId: createdBy ?? null,
+        });
+        // The event may land between the read above and this commit; recheck after it.
+        getStorage().afterCommit(() => {
+          void reconcileDeferredEventWaits({
+            source: admitted.adapter.source,
+            event: eventWait.event,
+            matchKey,
+          }).catch((err) => {
+            console.error("[defer-task] external event wake reconciliation failed:", err);
+          });
+        });
+      } else if (wakeOn) {
+        await tasks.insertDeferredTaskWait({
+          scheduleId: schedule.id,
+          eventName: wakeOn.event,
+          mode: wakeMode,
+          userId: createdBy ?? null,
+        });
+        for (const memberId of memberTaskIds) {
+          await tasks.insertDeferredTaskWaitMember(schedule.id, memberId, createdBy ?? null);
+        }
+        getStorage().afterCommit(() => {
+          void Promise.all(memberTaskIds.map((id) => reconcileDeferredTaskWaits(id))).catch(
+            (err) => {
+              console.error("[defer-task] Event wake reconciliation failed:", err);
+            },
+          );
+        });
+      }
+
+      // Full detail for the task log — ISO timestamp, schedule id, checks.
+      // Never shown to a human directly; the wake-up task gets note+checks
+      // through taskTemplate instead.
+      const deferralDetails = `${summary}\n\nDeferred until ${nextRunAt} (schedule ${schedule.id}). Pending: ${note}${checksBlock}`;
+
+      const terminalOutput = task.outputSchema
+        ? output!
+        : renderHumanFacingDeferral(
+            nextRunAt,
+            requesterTz,
+            isFallbackTz,
+            admitted && eventWait
+              ? formatEventWaitLabel(admitted.adapter.source, eventWait.event, admitted.match)
+              : wakeOn
+                ? renderWaitingOn(watchedAgentNames, openWatchedIds.length, watchedTitles)
+                : undefined,
+          );
+      const completed = await completeTask(taskId, terminalOutput, {
+        addTags: ["deferred"],
+        deferredAt: new Date().toISOString(),
+        deferredUntil: nextRunAt,
+        deferredWait:
+          admitted && eventWait
+            ? {
+                kind: "event",
+                source: admitted.adapter.source,
+                event: eventWait.event,
+                ...(typeof admitted.match.repo === "string" ? { repo: admitted.match.repo } : {}),
+                ...(typeof admitted.match.number === "number"
+                  ? { number: admitted.match.number }
+                  : {}),
+              }
+            : wakeOn
+              ? { kind: "tasks" }
+              : undefined,
+        statusKind: "deferred",
+      });
+      if (!completed) {
+        // Another writer terminally completed/failed/cancelled this task
+        // between our early check and this transaction's write. Abort:
+        // rolling back here discards the schedule INSERT so no orphan
+        // wake-up is committed, and no terminal effects fire for a
+        // completion that didn't happen on this call.
+        throw new DeferAbortedError(
+          `Task ${taskId} reached a terminal state before this deferral committed.`,
+        );
+      }
+
+      await createLogEntry({
+        eventType: "task_progress",
+        taskId,
+        agentId: requestInfo.agentId,
+        newValue: deferralDetails,
+      });
+
+      // afterCommit: the transaction can still roll back; business-use must
+      // not be told the task completed for a write that never landed.
+      getStorage().afterCommit(() => {
+        ensure({
+          id: "completed",
+          flow: "task",
+          runId: taskId,
+          depIds: task.wasPaused ? ["started", "resumed"] : ["started"],
+          data: {
+            taskId,
+            agentId: task.agentId,
+            previousStatus: task.status,
+            hasOutput: true,
+          },
+          validator: (data) => data.previousStatus === "in_progress",
+          // biome-ignore lint/correctness/noEmptyPattern: data unused, ctx needed
+          filter: ({}, ctx) => ctx.deps.length > 0,
+          conditions: [{ timeout_ms: 3_600_000 }], // 1 hour
+        });
+      });
+
+      if (task.agentId) {
+        await updateAgentStatusFromCapacity(task.agentId);
+      }
+
+      // A call cancelled before COMMIT rolls everything above back.
+      if (signal?.aborted) {
+        throw new DeferAbortedError("The call was cancelled before the deferral committed.");
+      }
+
+      return { scheduleId: schedule.id, output: terminalOutput, completed };
+    });
+
+    await runTaskTerminalEffects({
+      task: committed.completed,
+      status: "completed",
+      output: committed.output,
+      agentId: requestInfo.agentId,
+    });
+
+    return toolOk(
+      `Task ${taskId} completed and deferred. Wake-up ${wakeDescription} (schedule ${committed.scheduleId}). This task is final; the wake-up task continues the work.`,
+      {
+        data: {
+          yourAgentId: requestInfo.agentId,
+          taskId,
+          scheduleId: committed.scheduleId,
+          nextRunAt,
+        },
+      },
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Unknown error";
+    return toolErr(`Failed to defer task: ${message}`, {
+      data: { yourAgentId: requestInfo.agentId, taskId },
+    });
+  }
+}

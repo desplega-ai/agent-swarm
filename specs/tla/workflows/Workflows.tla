@@ -47,7 +47,8 @@ CONSTANTS
   FixSuccessorDebt,  \* F11 (#2966, #2974): a walk holds its run from entry until just before its finalizer (a claim's hold is handed to the walk it starts); every run finalizer leaves a held run to the holder
   FixJoinRetryPending, \* F12 (#3019): a branch whose latest row is pending its retry holds the join: awaitedNodeIds counts it (seed filter and batch gate), and the batch gate does not count it as completed
   FixTaskReclaim,    \* F13 (#3215): with FixStepFence, an orphaned running agent-task row is re-claimed like a sub-workflow row; the executor parks on the task the attempt already dispatched (getTaskByWorkflowRunStepId) or dispatches it when there is none
-  FixThrowSettles    \* F14 (#3851): with CheckpointThrows, executeStep's catch settles a claimed row whose checkpoint threw (fenced, no retry: step and run failed); off, the row stays `running` with no owner
+  FixThrowSettles,   \* F14 (#3851): with CheckpointThrows, executeStep's catch settles a claimed row whose checkpoint threw (fenced, no retry: step and run failed); off, the row stays `running` with no owner
+  FixRetryDisarm     \* F15 (#4169): the poller drops the queued retry of a failed run instead of reviving it; a user retry disarms every queued retry and resets every failed node it walks to `pending`; a node whose latest row is `pending` holds the join
 
 ASSUME MaxRetries >= 1 /\ BranchOutcomes \subseteq {"ok", "fail", "async"}
 \* #3851 settles a throw through the claim fence, so it exists only with F8.
@@ -108,9 +109,11 @@ RetryNodes == {steps[i].node : i \in {j \in StepIds : PendingRetry(j)}}
 \* incoming edge) or that has a live / retry-pending step, even though that
 \* predecessor has not produced its own outgoing edge yet.
 \* F6 (engine.ts awaitedNodeIds): only a node's latest row counts, so an
-\* orphaned `pending` row from a user retry does not hold the join, and a
-\* terminally failed branch does not either (partial failure still joins).
+\* orphaned `pending` row from a user retry does not hold the join (until
+\* F15), and a terminally failed branch does not either (partial failure
+\* still joins).
 \* F12 (#3019): a branch whose latest row is pending its retry is awaited too.
+\* F15 (#4169): so is a branch whose latest row is a user retry's `pending` reset.
 HasRow(n) == \E i \in StepIds : steps[i].node = n
 LatestSt(n) == steps[CHOOSE i \in StepIds : steps[i].node = n
                         /\ \A j \in StepIds : steps[j].node = n => j <= i].st
@@ -128,6 +131,10 @@ Awaited(p, edges) ==
      /\ \/ p \in LatestIn({"running", "waiting"})
         \/ (\E q \in Nodes : <<q, p>> \in edges) /\ ~HasRow(p)
         \/ FixJoinRetryPending /\ p \in LatestRetry
+        \* F15 (#4169): a node whose latest row is the `pending` row a user
+        \* retry reset is awaited until the retry walk inserts its new row
+        \* (the graph has no self-loop, so isUnstartedSelfEdge never applies).
+        \/ FixRetryDisarm /\ p \in LatestIn({"pending"})
 
 \* F3: step rows an executeStep call still owns (engine.ts executingSteps,
 \* process-local, cleared by a crash). The retry poller's rows are not owned.
@@ -604,10 +611,18 @@ P3 ==
 \* P4 retry-poller.ts:62-66 — step -> running, nextRetryAt cleared (blind).
 \* F1: one transaction, conditional on the row still being retry-pending
 \* and the run being running/waiting/failed-by-this-step.
+\* F15 (#4169): a failed run is no longer revived. claimRetry drops the
+\* queued retry (dropStepRetry) unless the run has no error and no finishedAt
+\* and this row is its only failed row; every modelled run failure writes
+\* both, so a failed run always drops the retry.
 P4 ==
   /\ thr[TPoll].pc = "p4"
   /\ LET i == thr[TPoll].sid IN
-     IF FixPollerRunGuard /\ ~(PendingRetry(i) /\ run \in {"running", "waiting", "failed"})
+     IF FixPollerRunGuard /\ FixRetryDisarm /\ run = "failed" /\ PendingRetry(i)
+     THEN /\ steps' = [steps EXCEPT ![i].nra = FALSE]
+          /\ SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "p2"])
+          /\ UNCHANGED <<execLive, run, active>>
+     ELSE IF FixPollerRunGuard /\ ~(PendingRetry(i) /\ run \in {"running", "waiting", "failed"})
      THEN /\ SetT(TPoll, [thr[TPoll] EXCEPT !.pc = "p2"])
           /\ UNCHANGED <<steps, execLive, run, active>>
      ELSE /\ steps' = [steps EXCEPT ![i].st = "running", ![i].nra = FALSE]
@@ -1213,10 +1228,22 @@ U1 ==
   /\ UNCHANGED <<run, steps, active, execLive, okCount, hbLeft, crashes>>
 
 \* U2 resume.ts:518-546 — claim transaction, then walkGraph (:567).
+\* F15 (#4169): the transaction first disarms every queued retry of the run
+\* (disarmWorkflowTreeRetries), then resets to `pending` the latest row of
+\* every node it will walk whose row is failed, not only the failed step.
+\* Pre-F15 only the failed step was reset and queued retries stayed armed (CX9).
 U2 ==
   /\ thr[TRetry].pc = "u2"
   /\ IF run = "failed"
-     THEN /\ steps' = [steps EXCEPT ![thr[TRetry].sid].st = "pending"]
+     THEN /\ steps' = IF FixRetryDisarm
+                      THEN [j \in StepIds |->
+                              IF steps[j].st = "failed" /\ IsLatestRow(j)
+                                 /\ steps[j].node \in thr[TRetry].pend
+                              THEN [steps[j] EXCEPT !.st = "pending", !.nra = FALSE]
+                              ELSE IF steps[j].st = "failed"
+                              THEN [steps[j] EXCEPT !.nra = FALSE]
+                              ELSE steps[j]]
+                      ELSE [steps EXCEPT ![thr[TRetry].sid].st = "pending"]
           /\ run' = "running"
           /\ Call(TRetry, thr[TRetry].pend, "uDone")
      ELSE /\ SetT(TRetry, [thr[TRetry] EXCEPT !.pc = "uDone"])
@@ -1266,6 +1293,11 @@ TerminalRunStaysQuiet ==
             \A i \in DOMAIN steps' :
               steps'[i].st \in {"running", "pending"} =>
                 (i \in StepIds /\ steps[i].st = steps'[i].st)) ]_vars
+
+\* Inv1c (F15, #4169): the retry poller never revives a failed run; only a
+\* user retry (U2) does. Checked by Probe-poller-revive*.cfg.
+PollerKeepsRunFailed ==
+  [][ thr[TPoll].pc = "p4" /\ run = "failed" => run' = "failed" ]_vars
 
 \* Inv1b (RF, #1926): a completed or cancelled run never becomes failed.
 \* Narrower than Inv1, so CX13 (cancelled -> completed) does not mask it.

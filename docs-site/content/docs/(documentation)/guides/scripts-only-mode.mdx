@@ -77,7 +77,7 @@ built-in coordination scripts that ship in the seed catalog:
 | Script | Args | Replaces |
 | --- | --- | --- |
 | `delegate` | `{agentName, task, parentTaskId?}` | get-swarm + send-task (resolves agent by name) |
-| `wait-for-task` | `{taskId, budgetSec?}` | sleep + get-task-details polling loops |
+| `wait-for-task` | `{taskId, budgetSec?}` | sleep + get-task-details polling loops (one bounded wait of up to 25 s; while the task runs, defer with `wakeOn` settled, or use the `await-tasks` MCP tool, instead of calling again) |
 | `get-child-outputs` | `{parentTaskId}` | per-child get-task-details fan-in |
 | `complete-task` | `{taskId, output, status?}` | store-progress (terminal) |
 | `report-progress` | `{taskId, note}` | store-progress (in-progress) |

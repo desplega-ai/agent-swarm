@@ -383,6 +383,36 @@ async function sessionCosts(
       estimated.harnessCostUsd === null,
     `An estimated row must be priced and tagged estimated: ${JSON.stringify(estimated)}`,
   );
+
+  // A session that ends before its first turn is counted sends 0 turns. The
+  // row is stored with an unknown turn count, and the task's costs stay readable.
+  response = await ctx.api("POST", "/api/session-costs", {
+    body: {
+      sessionId: `core-cost-zero-turns-${ctx.nonce}`,
+      agentId: workerId,
+      taskId,
+      totalCostUsd: 0,
+      inputTokens: 10,
+      outputTokens: 0,
+      durationMs: 100,
+      numTurns: 0,
+      model: "core-billed-model",
+      provider: "opencode",
+    },
+  });
+  expectStatus(response, [201], "store a cost row with zero turns");
+  expect(
+    asRecord(asRecord(response.json).cost).numTurns === null,
+    `Zero turns must be stored as unknown: ${response.text.slice(0, 300)}`,
+  );
+  response = await ctx.api("GET", `/api/session-costs?taskId=${taskId}`);
+  expectStatus(response, [200], "costs by task after a zero-turn row");
+  expect(
+    asRecords(response.json, "costs").some(
+      (cost) => cost.sessionId === `core-cost-zero-turns-${ctx.nonce}` && cost.numTurns === null,
+    ),
+    "The zero-turn row is missing from the task's costs",
+  );
 }
 
 /** Active-session rows a worker keeps while it runs a task, and orphan recovery. */

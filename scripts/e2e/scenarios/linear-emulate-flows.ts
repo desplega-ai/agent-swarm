@@ -286,7 +286,7 @@ export const linearEmulateFlows: Scenario = {
       expect(syncedTask(ctx, issueIds.backlog) === null, "a Backlog issue must not create a task");
 
       // ── outbound: completing the task ends the session with the output ──
-      const output = `Fixed the login flow ${ctx.nonce}`;
+      const output = `Reworked the login flow ${ctx.nonce}`;
       await claimTask(ctx, leadId, taskId);
       const rawSyncedAt = syncedTask(ctx, issueIds.todo)!.lastSyncedAt;
       const syncedAt = Date.parse(

@@ -12,14 +12,13 @@
  *
  * The runner appends the operator SYSTEM_PROMPT after this.
  *
- * Nothing here may vary per task, requester, or session: the provider caches
- * the system prompt as a prefix, and one changed byte re-bills everything
- * after it. Per-task context (repository, scripts-only Slack, requester
+ * Keep the system prompt cache-stable except where it must point at the
+ * session's instruction copies. Per-task context (repository, scripts-only Slack, requester
  * profile, cwd warning) goes into the task prompt instead; see
  * `getTaskContextPrompt` and the runner's `buildTaskSessionPrompts`.
  */
 
-import type { ProviderTraits } from "../providers/types";
+import type { ProviderTraits, SessionInstructionFiles } from "../providers/types";
 import { getSlackConfiguration } from "../slack/config";
 import {
   agentsMayMerge,
@@ -35,7 +34,7 @@ import {
   resolveAgentFsLinkBase,
 } from "../utils/constants";
 import { isEnvFlagEnabled } from "../utils/env-flag";
-import { WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
+import { TOOLS_MD_PATH, WORKSPACE_CLAUDE_MD_PATH } from "../utils/profile-paths";
 import { isSteeringEnabled } from "../utils/steering-enabled";
 import { matchesDefaultClaudeMd, matchesDefaultIdentityMd } from "./defaults";
 import { resolveTemplateAsync } from "./resolver";
@@ -83,6 +82,16 @@ const CLAUDE_MD_INJECT_PROVIDERS: ReadonlySet<string> = new Set([
 /** Where each provider's editable CLAUDE.md lives, for the truncation notice. */
 function claudeMdSourcePath(provider: string): string {
   return provider === "claude" ? "~/.claude/CLAUDE.md" : WORKSPACE_CLAUDE_MD_PATH;
+}
+
+/** Existing templates and notes can contain literal links to the boot mirrors. */
+function pointAtSessionInstructions(text: string, files?: SessionInstructionFiles): string {
+  if (!files) return text;
+  return text
+    .replaceAll(TOOLS_MD_PATH, () => files.toolsMdPath)
+    .replaceAll(WORKSPACE_CLAUDE_MD_PATH, () => files.claudeMdPath)
+    .replaceAll("/workspace/TOOLS.md", () => files.toolsMdPath)
+    .replaceAll("/workspace/CLAUDE.md", () => files.claudeMdPath);
 }
 
 /** Public guide for the per-repo merge policy and the swarm auto-merger. */
@@ -154,6 +163,7 @@ export type BasePromptArgs = {
   soulMd?: string;
   identityMd?: string;
   claudeMd?: string;
+  instructionFiles?: SessionInstructionFiles;
   /** Pre-fetched skill summaries for the tools and skills section */
   skillsSummary?: { name: string; description: string }[];
   /** Names of the MCP servers connected for this agent */
@@ -189,6 +199,8 @@ export type TaskContextPromptArgs = Pick<
   repoContext?: RepoContext;
   /** Slack context from the current task, if present */
   slackContext?: SlackTaskContext;
+  /** The task's `taskType`; the repository's review guidance prints for review types only. */
+  taskType?: string;
 };
 
 function promptFlags(args: Pick<BasePromptArgs, "traits" | "provider" | "scriptsOnly">) {
@@ -269,7 +281,14 @@ export const getBasePromptWithParts = async (
   } else {
     compositeEventType = "system.session.worker";
   }
-  const compositeResult = await resolveTemplateAsync(compositeEventType, vars);
+  const renderComposite = async (variables: Record<string, string>) => {
+    const result = await resolveTemplateAsync(compositeEventType, variables);
+    return {
+      ...result,
+      text: pointAtSessionInstructions(result.text, args.instructionFiles),
+    };
+  };
+  const compositeResult = await renderComposite(vars);
   let prompt = compositeResult.text;
 
   const parts: RequestCompositionPartInput[] = [];
@@ -288,7 +307,7 @@ export const getBasePromptWithParts = async (
   // override that drops {{persona}} renders none of it, one that moves it
   // elsewhere still counts it. The sections come from the render without it.
   const sectionsResult = persona
-    ? await resolveTemplateAsync(compositeEventType, { ...vars, persona: "" })
+    ? await renderComposite({ ...vars, persona: "" })
     : compositeResult;
   parts.push(...compositeParts(compositeEventType, sectionsResult, grown()));
 
@@ -407,6 +426,14 @@ export const getBasePromptWithParts = async (
     }
   }
 
+  if (args.instructionFiles) {
+    const result = await resolveTemplateAsync("system.agent.session_instruction_files", {
+      ...args.instructionFiles,
+    });
+    prompt += result.text;
+    section("system.agent.session_instruction_files", grown());
+  }
+
   // J. Agent notes (CLAUDE.md), only when it differs from the generated
   // default. Claude excludes both ~/.claude/CLAUDE.md and /workspace/CLAUDE.md
   // from its memory load (claude-flag-settings.ts), so this is its only copy.
@@ -421,9 +448,9 @@ export const getBasePromptWithParts = async (
       Math.max(0, BOOTSTRAP_TOTAL_MAX_CHARS - prompt.length),
     );
     prompt += truncateSection(
-      args.claudeMd,
+      pointAtSessionInstructions(args.claudeMd, args.instructionFiles),
       "## Your notes (CLAUDE.md)",
-      claudeMdSourcePath(provider),
+      args.instructionFiles?.claudeMdPath ?? claudeMdSourcePath(provider),
       budget,
     );
     const claudeMdChars = grown();
@@ -534,7 +561,12 @@ export const getTaskContextPrompt = async (args: TaskContextPromptArgs): Promise
   if (args.repoContext) {
     const repoResult = await resolveTemplateAsync(
       "system.agent.repository",
-      await renderRepositoryVars(args.repoContext, { hasMcp, hasLocalEnv, provider }),
+      await renderRepositoryVars(args.repoContext, {
+        hasMcp,
+        hasLocalEnv,
+        provider,
+        taskType: args.taskType,
+      }),
     );
     prompt += repoResult.text;
   }
@@ -617,13 +649,21 @@ function renderSwarmAutoMerge(policy: RepoMergePolicy | undefined): string {
   return `\n- Swarm auto-merge: on. The swarm auto-merger merges PRs that pass its scoring. The live threshold, classes and risky paths are in this repo's \`mergePolicy.autoMerge\` (\`get-repos\`); process: ${REPO_MERGE_POLICY_DOCS_URL}`;
 }
 
+/** Task types whose prompt carries the repository's review guidance in full. */
+const REVIEW_TASK_TYPES: ReadonlySet<string> = new Set([
+  "review",
+  "github-review",
+  "github-pr",
+  "pr-review",
+]);
+
 /**
  * Dynamic parts of `system.agent.repository`. Same split as the tools section:
  * the heading lives in the template, the per-task pieces are built here.
  */
 async function renderRepositoryVars(
   repo: RepoContext,
-  ctx: { hasMcp: boolean; hasLocalEnv: boolean; provider: string },
+  ctx: { hasMcp: boolean; hasLocalEnv: boolean; provider: string; taskType?: string },
 ): Promise<Record<string, string>> {
   const vars: Record<string, string> = {
     clone_note: "",
@@ -693,12 +733,14 @@ async function renderRepositoryVars(
       });
       section += `${mergePolicy.text}\n`;
       section += `\n`;
-      if (g.review.length > 0) {
+      if (g.review.length > 0 && REVIEW_TASK_TYPES.has(ctx.taskType ?? "")) {
         section += `**Review Guidance:**\n`;
         g.review.forEach((item) => {
           section += `- ${item}\n`;
         });
         section += `\n`;
+      } else if (g.review.length > 0) {
+        section += `**Review Guidance:** read this repo's \`guidelines.review\` with \`get-repos\` before you review a PR.\n\n`;
       }
     }
   }

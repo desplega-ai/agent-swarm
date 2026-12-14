@@ -1655,7 +1655,8 @@ jobs:
         # See agent-fs docs/ci-metrics.md for the script contract.
         # `cache-from` reads the amd64 BuildKit cache docker-and-deploy.yml pushes to
         # GHCR on main (public packages, so fork PRs read it anonymously). Read-only:
-        # no cache-to here. A miss is non-fatal; buildx just builds cold.
+        # no cache-to here. A miss is non-fatal; buildx just builds cold. A registry error
+        # (GHCR 503) is fatal to the build, so the build step falls back to a cold rebuild.
         include:
           - dockerfile: Dockerfile
             target: ""
@@ -1689,7 +1690,12 @@ jobs:
         id: docker-timer
         run: echo "started_at=$(date +%s%3N)" >> "$GITHUB_OUTPUT"
 
+      # A GHCR 503 while buildx reads the registry cache fails the whole build ("failed
+      # to compute cache key"), not just the cache. So a leg with a cache tries it first
+      # and, if that build fails, rebuilds cold below. A real Dockerfile break fails both.
       - name: Build Docker image
+        id: build
+        continue-on-error: ${{ matrix.cache-from != '' }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1700,6 +1706,17 @@ jobs:
           load: ${{ matrix.dockerfile == 'Dockerfile' || (matrix.metric != '' && github.event_name == 'pull_request') }}
           tags: test-image:latest
           cache-from: ${{ matrix.cache-from }}
+
+      - name: Build Docker image without the registry cache
+        if: steps.build.outcome == 'failure' && matrix.cache-from != ''
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          push: false
+          load: ${{ matrix.dockerfile == 'Dockerfile' || (matrix.metric != '' && github.event_name == 'pull_request') }}
+          tags: test-image:latest
 
       # Each matrix leg reports independently. See agent-fs docs/ci-timings.md.
       # Skipped on merge_group events and forks (no secret); never blocks the gate.
@@ -1788,7 +1805,10 @@ jobs:
           # The hosted runner is discarded after the job. Removing the builder took 14 to 23 s.
           cleanup: false
 
+      # Same cache-503 fallback as Docker Build Test: a failed cache read fails the build.
       - name: Build Docker image
+        id: build
+        continue-on-error: true
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -1797,6 +1817,16 @@ jobs:
           load: true
           tags: test-ui-image:latest
           cache-from: type=registry,ref=ghcr.io/desplega-ai/agent-swarm-ui:buildcache-ui
+
+      - name: Build Docker image without the registry cache
+        if: steps.build.outcome == 'failure'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile.ui
+          push: false
+          load: true
+          tags: test-ui-image:latest
 
       - name: Smoke test
         run: bash scripts/smoke-ui-image.sh test-ui-image:latest

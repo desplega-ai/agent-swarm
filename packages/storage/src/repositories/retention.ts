@@ -32,6 +32,15 @@ export type RetentionSweep =
       keep: number;
     }
   | {
+      policy: "sessionTokens";
+      table: "session_tokens";
+      /**
+       * Tokens revoked before it, or expired before it, are eligible. An
+       * expired, unrevoked runtime token is kept while its runtime row exists.
+       */
+      cutoff: string;
+    }
+  | {
       policy: "workflowRuns";
       table: "workflow_runs";
       /** `YYYY-MM-DD HH:MM:SS`: terminal trees finished before it are eligible. */
@@ -47,10 +56,10 @@ export interface RetentionRepository {
   countBacklog(sweep: RetentionSweep): Promise<number>;
   /**
    * One autocommit batch: deletes at most `limit` eligible rows, oldest
-   * (`age`) or deepest history (`keepLatest`) first. `executionMs` is the
-   * time the driver spent executing (lock waits and BUSY retry sleeps
-   * excluded). Not for `workflowRuns`: use the workflow-run methods inside
-   * one transaction.
+   * (`age`) or deepest history (`keepLatest`) first, in no set order for
+   * `sessionTokens`. `executionMs` is the time the driver spent executing
+   * (lock waits and BUSY retry sleeps excluded). Not for `workflowRuns`: use
+   * the workflow-run methods inside one transaction.
    */
   deleteBatch(
     sweep: RetentionSweep,
