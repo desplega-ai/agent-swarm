@@ -10,6 +10,8 @@ type PodBody = {
 function fakeKubernetes() {
   const pods = new Map<string, PodBody & { metadata: { uid: string } }>();
   const created: PodBody[] = [];
+  let lists = 0;
+  let hold: { from: number; release: Promise<void>; onHeld: () => void } | null = null;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -33,10 +35,27 @@ function fakeKubernetes() {
           ? Response.json({ ...pod, status: { phase: "Pending" } })
           : Response.json({}, { status: 404 });
       }
+      if (hold && ++lists >= hold.from) {
+        const { release, onHeld } = hold;
+        hold = null;
+        onHeld();
+        await release;
+      }
       return Response.json({ items: [...pods.values()], metadata: {} });
     },
   });
-  return { server, created };
+  /**
+   * Holds the second pod LIST from now until release. The supervisor sends one LIST per sweep
+   * and runs one sweep at a time, so the sweep that sends it started after this call.
+   */
+  function pauseList() {
+    const release = Promise.withResolvers<void>();
+    const state = { held: false };
+    lists = 0;
+    hold = { from: 2, release: release.promise, onHeld: () => (state.held = true) };
+    return { state, release: () => release.resolve() };
+  }
+  return { server, created, pauseList };
 }
 
 function poolOf(response: { json: unknown }): Record<string, unknown> {
@@ -77,133 +96,177 @@ export const runtimePoolIdentity: Scenario = {
   groups: ["runtime-pools"],
   async run(ctx) {
     const kubernetes = fakeKubernetes();
-    const sut = await ctx.startFixtureSut("base-db", {
-      RUNTIME_POOLS_ENABLED: "true",
-      MULTI_RUNTIME_ENABLED: "true",
-      RUNTIME_SUPERVISOR_INTERVAL_MS: "500",
-    });
-    const { api } = sut;
+    // The listener outlives a failed SUT start unless stopped here.
     try {
-      const controller = await api("POST", "/api/runtime-controllers", {
-        body: {
-          name: `e2e-k8s-${ctx.nonce}`,
-          kind: "k8s",
-          placement: "builtin",
-          config: {
-            K8S_API_URL: kubernetes.server.url.origin,
-            K8S_NAMESPACE: "e2e",
-            K8S_SERVICE_ACCOUNT: "controller-sa",
-            WORKER_API_URL: sut.baseUrl,
+      const sut = await ctx.startFixtureSut("base-db", {
+        RUNTIME_POOLS_ENABLED: "true",
+        MULTI_RUNTIME_ENABLED: "true",
+        RUNTIME_SUPERVISOR_INTERVAL_MS: "500",
+      });
+      const { api } = sut;
+      try {
+        const controller = await api("POST", "/api/runtime-controllers", {
+          body: {
+            name: `e2e-k8s-${ctx.nonce}`,
+            kind: "k8s",
+            placement: "builtin",
+            config: {
+              K8S_API_URL: kubernetes.server.url.origin,
+              K8S_NAMESPACE: "e2e",
+              K8S_SERVICE_ACCOUNT: "controller-sa",
+              WORKER_API_URL: sut.baseUrl,
+            },
+            secretConfig: { K8S_TOKEN: crypto.randomUUID() },
           },
-          secretConfig: { K8S_TOKEN: crypto.randomUUID() },
-        },
-      });
-      expectStatus(controller, [200], "create Kubernetes controller");
-      const controllerId = String(asRecord(asRecord(controller.json).controller).id);
-      const docker = await api("POST", "/api/runtime-controllers", {
-        body: { name: `e2e-docker-${ctx.nonce}`, kind: "docker", placement: "remote" },
-      });
-      expectStatus(docker, [200], "create Docker controller");
-      const dockerId = String(asRecord(asRecord(docker.json).controller).id);
-      const pool = (name: string, extra: Record<string, unknown>) => ({
-        name: `${name}-${ctx.nonce}`,
-        kind: "k8s",
-        placements: [controllerId],
-        image: "e2e-api-only",
-        lifecycle: "per-task",
-        maxRuntimes: 1,
-        ...extra,
-      });
+        });
+        expectStatus(controller, [200], "create Kubernetes controller");
+        const controllerId = String(asRecord(asRecord(controller.json).controller).id);
+        const docker = await api("POST", "/api/runtime-controllers", {
+          body: { name: `e2e-docker-${ctx.nonce}`, kind: "docker", placement: "remote" },
+        });
+        expectStatus(docker, [200], "create Docker controller");
+        const dockerId = String(asRecord(asRecord(docker.json).controller).id);
+        const pool = (name: string, extra: Record<string, unknown>) => ({
+          name: `${name}-${ctx.nonce}`,
+          kind: "k8s",
+          placements: [controllerId],
+          image: "e2e-api-only",
+          lifecycle: "per-task",
+          maxRuntimes: 1,
+          ...extra,
+        });
 
-      // Docker declares no workloadIdentity trait.
-      const refused = await api("POST", "/api/runtime-pools", {
-        body: pool("e2e-docker-identity", {
-          kind: "docker",
-          placements: [dockerId],
-          identity: "pool-sa",
-        }),
-      });
-      expectStatus(refused, [400], "refuse an identity on a Docker pool");
-      expect(
-        String(asRecord(refused.json).error).includes("docker does not support workload identity"),
-        `The Docker refusal did not name the trait: ${refused.text}`,
-      );
+        // Docker declares no workloadIdentity trait.
+        const refused = await api("POST", "/api/runtime-pools", {
+          body: pool("e2e-docker-identity", {
+            kind: "docker",
+            placements: [dockerId],
+            identity: "pool-sa",
+          }),
+        });
+        expectStatus(refused, [400], "refuse an identity on a Docker pool");
+        expect(
+          String(asRecord(refused.json).error).includes(
+            "docker does not support workload identity",
+          ),
+          `The Docker refusal did not name the trait: ${refused.text}`,
+        );
 
-      const own = await api("POST", "/api/runtime-pools", {
-        body: pool("e2e-own-identity", { identity: "pool-sa" }),
-      });
-      expectStatus(own, [200], "create pool with its own identity");
-      expect(poolOf(own).identity === "pool-sa", "Pool did not return its identity");
-      const ownId = String(poolOf(own).id);
-      const shared = await api("POST", "/api/runtime-pools", {
-        body: pool("e2e-shared-identity", {}),
-      });
-      expectStatus(shared, [200], "create pool without an identity");
-      expect(poolOf(shared).identity === null, "Unset identity is not null");
-      const sharedId = String(poolOf(shared).id);
-      // Saved, a bad name would fail every provision and count toward the agent's retries.
-      const nameRule = "Pool identity must be a Kubernetes service account name";
-      const invalid = await api("POST", "/api/runtime-pools", {
-        body: pool("e2e-invalid-identity", { identity: "Not_A_Name" }),
-      });
-      expectStatus(invalid, [400], "refuse a name Kubernetes would reject");
-      expect(
-        String(asRecord(invalid.json).error).includes(nameRule),
-        `The refusal did not name the rule: ${invalid.text}`,
-      );
-      const badPatch = await api("PATCH", `/api/runtime-pools/${ownId}`, {
-        body: { identity: "Not_A_Name" },
-      });
-      expectStatus(badPatch, [400], "refuse a PATCH to a name Kubernetes would reject");
-      expect(
-        String(asRecord(badPatch.json).error).includes(nameRule),
-        `The PATCH refusal did not name the rule: ${badPatch.text}`,
-      );
-      const kept = await api("GET", `/api/runtime-pools/${ownId}`);
-      expectStatus(kept, [200], "read the pool after the refused PATCH");
-      expect(
-        poolOf(kept).identity === "pool-sa",
-        `A refused PATCH changed the identity to ${String(poolOf(kept).identity)}`,
-      );
+        const own = await api("POST", "/api/runtime-pools", {
+          body: pool("e2e-own-identity", { identity: "pool-sa" }),
+        });
+        expectStatus(own, [200], "create pool with its own identity");
+        expect(poolOf(own).identity === "pool-sa", "Pool did not return its identity");
+        const ownId = String(poolOf(own).id);
+        const shared = await api("POST", "/api/runtime-pools", {
+          body: pool("e2e-shared-identity", {}),
+        });
+        expectStatus(shared, [200], "create pool without an identity");
+        expect(poolOf(shared).identity === null, "Unset identity is not null");
+        const sharedId = String(poolOf(shared).id);
+        // Saved, a bad name would fail every provision and count toward the agent's retries.
+        const nameRule = "Pool identity must be a Kubernetes service account name";
+        const invalid = await api("POST", "/api/runtime-pools", {
+          body: pool("e2e-invalid-identity", { identity: "Not_A_Name" }),
+        });
+        expectStatus(invalid, [400], "refuse a name Kubernetes would reject");
+        expect(
+          String(asRecord(invalid.json).error).includes(nameRule),
+          `The refusal did not name the rule: ${invalid.text}`,
+        );
+        const badPatch = await api("PATCH", `/api/runtime-pools/${ownId}`, {
+          body: { identity: "Not_A_Name" },
+        });
+        expectStatus(badPatch, [400], "refuse a PATCH to a name Kubernetes would reject");
+        expect(
+          String(asRecord(badPatch.json).error).includes(nameRule),
+          `The PATCH refusal did not name the rule: ${badPatch.text}`,
+        );
+        const kept = await api("GET", `/api/runtime-pools/${ownId}`);
+        expectStatus(kept, [200], "read the pool after the refused PATCH");
+        expect(
+          poolOf(kept).identity === "pool-sa",
+          `A refused PATCH changed the identity to ${String(poolOf(kept).identity)}`,
+        );
 
-      const ownAgent = await poolAgentWithTask(api, ownId, `e2e-own-identity-${ctx.nonce}`);
-      const sharedAgent = await poolAgentWithTask(
-        api,
-        sharedId,
-        `e2e-shared-identity-${ctx.nonce}`,
-      );
-      const podFor = (agentId: string) =>
-        kubernetes.created.find((pod) => pod.metadata.labels["swarm.agent-id"] === agentId);
-      expect(
-        await pollUntil(() => !!podFor(ownAgent) && !!podFor(sharedAgent), 30_000, 100),
-        "The supervisor did not create a pod for each pool",
-      );
-      expect(
-        podFor(ownAgent)?.spec.serviceAccountName === "pool-sa",
-        `Pool pod ran as ${podFor(ownAgent)?.spec.serviceAccountName}, not pool-sa`,
-      );
-      expect(
-        podFor(sharedAgent)?.spec.serviceAccountName === "controller-sa",
-        `Unset pool pod ran as ${podFor(sharedAgent)?.spec.serviceAccountName}, not controller-sa`,
-      );
+        const ownAgent = await poolAgentWithTask(api, ownId, `e2e-own-identity-${ctx.nonce}`);
+        const sharedAgent = await poolAgentWithTask(
+          api,
+          sharedId,
+          `e2e-shared-identity-${ctx.nonce}`,
+        );
+        const podFor = (agentId: string) =>
+          kubernetes.created.find((pod) => pod.metadata.labels["swarm.agent-id"] === agentId);
+        expect(
+          await pollUntil(() => !!podFor(ownAgent) && !!podFor(sharedAgent), 30_000, 100),
+          "The supervisor did not create a pod for each pool",
+        );
+        expect(
+          podFor(ownAgent)?.spec.serviceAccountName === "pool-sa",
+          `Pool pod ran as ${podFor(ownAgent)?.spec.serviceAccountName}, not pool-sa`,
+        );
+        expect(
+          podFor(sharedAgent)?.spec.serviceAccountName === "controller-sa",
+          `Unset pool pod ran as ${podFor(sharedAgent)?.spec.serviceAccountName}, not controller-sa`,
+        );
 
-      const cleared = await api("PATCH", `/api/runtime-pools/${ownId}`, {
-        body: { identity: null },
-      });
-      expectStatus(cleared, [200], "clear the pool's identity");
-      expect(poolOf(cleared).identity === null, "PATCH null did not clear the identity");
-      const set = await api("PATCH", `/api/runtime-pools/${sharedId}`, {
-        body: { identity: "later-sa" },
-      });
-      expectStatus(set, [200], "set an identity on an existing pool");
-      const read = await api("GET", `/api/runtime-pools/${sharedId}`);
-      expectStatus(read, [200], "read the patched pool");
-      expect(poolOf(read).identity === "later-sa", "PATCH did not persist the identity");
-      ctx.log(
-        "runtime-pool-identity: trait and name refusal, pool identity on pods, controller fallback",
-      );
+        const cleared = await api("PATCH", `/api/runtime-pools/${ownId}`, {
+          body: { identity: null },
+        });
+        expectStatus(cleared, [200], "clear the pool's identity");
+        expect(poolOf(cleared).identity === null, "PATCH null did not clear the identity");
+        const set = await api("PATCH", `/api/runtime-pools/${sharedId}`, {
+          body: { identity: "later-sa" },
+        });
+        expectStatus(set, [200], "set an identity on an existing pool");
+        const read = await api("GET", `/api/runtime-pools/${sharedId}`);
+        expectStatus(read, [200], "read the patched pool");
+        expect(poolOf(read).identity === "later-sa", "PATCH did not persist the identity");
+
+        // A sweep reads the pools before its pod LIST. An identity cleared while that LIST is
+        // held must not reach a pod the same sweep creates.
+        const racing = await api("POST", "/api/runtime-pools", {
+          body: pool("e2e-race-identity", { identity: "cleared-sa" }),
+        });
+        expectStatus(racing, [200], "create pool for the identity race");
+        const racingId = String(poolOf(racing).id);
+        const list = kubernetes.pauseList();
+        let racingAgent: string;
+        try {
+          expect(
+            await pollUntil(() => list.state.held, 30_000, 50),
+            "The supervisor did not send a pod LIST",
+          );
+          const clearedRace = await api("PATCH", `/api/runtime-pools/${racingId}`, {
+            body: { identity: null },
+          });
+          expectStatus(clearedRace, [200], "clear the identity while the pod LIST is held");
+          const clearedRead = await api("GET", `/api/runtime-pools/${racingId}`);
+          expectStatus(clearedRead, [200], "read the pool while the pod LIST is held");
+          expect(poolOf(clearedRead).identity === null, "PATCH null did not clear the identity");
+          racingAgent = await poolAgentWithTask(api, racingId, `e2e-race-identity-${ctx.nonce}`);
+        } finally {
+          list.release();
+        }
+        expect(
+          await pollUntil(() => !!podFor(racingAgent), 30_000, 100),
+          "The supervisor did not create a pod after the identity was cleared",
+        );
+        expect(
+          !kubernetes.created.some((pod) => pod.spec.serviceAccountName === "cleared-sa"),
+          "A pod requested the ServiceAccount its pool cleared",
+        );
+        expect(
+          podFor(racingAgent)?.spec.serviceAccountName === "controller-sa",
+          `Cleared pool pod ran as ${podFor(racingAgent)?.spec.serviceAccountName}, not controller-sa`,
+        );
+        ctx.log(
+          "runtime-pool-identity: trait and name refusal, pool identity on pods, controller fallback, identity cleared mid-sweep",
+        );
+      } finally {
+        await sut.stop();
+      }
     } finally {
-      await sut.stop();
       await kubernetes.server.stop(true);
     }
   },

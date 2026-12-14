@@ -827,6 +827,9 @@ async function reconcilePools(
             if (retrying && demand.provisioning > 0) break;
             const freshPool = await getRuntimePool(pool.id);
             if (!freshPool?.enabled) break;
+            // provisionRuntime takes the pool as this sweep first read it: a changed identity
+            // waits for the next sweep.
+            if (freshPool.identity !== pool.identity) break;
             if (freshPool.circuitOpenUntil) {
               if (Date.parse(freshPool.circuitOpenUntil) > now.getTime()) break;
               if (
