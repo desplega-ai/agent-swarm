@@ -285,10 +285,10 @@ export type GuardedFetchOptions = {
   /**
    * A destination the policy still applies to (allowlist, address pinning),
    * but which may be a private or loopback address. Match one exact origin,
-   * never a suffix or a range. The exemption holds only when the host is a
-   * loopback name, or when the IP literal or EVERY resolved address is a
-   * service address (`isServiceAddress`); a public or mixed answer set gets
-   * the normal policy, and a link-local or metadata address stays refused.
+   * never a suffix or a range. The exemption holds only when the IP literal
+   * or EVERY resolved address is a service address (`isServiceAddress`); a
+   * loopback name is resolved too. A public or mixed answer set gets the
+   * normal policy, and a link-local or metadata address stays refused.
    */
   allowPrivateOrigin?: (url: URL) => boolean;
   /** Extra check run on every hop before the policy; throw to refuse the hop. */
@@ -405,10 +405,9 @@ export async function assertEgressAllowed(
     new EgressDeniedError(
       `${label}: ${url.host} is a private or loopback address.${options.label ? "" : " Add it to SCRIPT_EGRESS_ALLOWLIST or set SCRIPT_EGRESS_ALLOW_PRIVATE=true"}`,
     );
-  if (isLoopbackName(host)) {
-    if (privateAllowed) return null;
-    throw denied();
-  }
+  // An allowed loopback name falls through: it is resolved, checked and pinned
+  // like any other name, so a hosts file cannot point it elsewhere.
+  if (isLoopbackName(host) && !privateAllowed) throw denied();
   if (isIPv4Literal(host) || isIPv6Literal(host)) {
     if (isPrivateAddress(host) && !(privateAllowed && isServiceAddress(host))) throw denied();
     return null;
