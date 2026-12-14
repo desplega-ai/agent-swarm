@@ -63,6 +63,8 @@ function startAgentFs(ctx: ScenarioContext, key: string, org: string, drive: str
         return new Response(null, { status: 302, headers: { location } });
       }
       if (raw && path === "/notes/seed.md") return new Response(SEED);
+      // Holds the drive request open, so a script fetch can run while it is in flight.
+      if (raw && path === "/notes/slow.md") return Bun.sleep(500).then(() => new Response(SEED));
       return Response.json({ error: "NOT_FOUND", message: `not found: ${path}` }, { status: 404 });
     },
   });
@@ -134,11 +136,31 @@ export const scriptFsPrivateAgentFs: Scenario = {
           intent: `e2e private agent-fs ${ctx.nonce}`,
           source: `export default async (_args, ctx) => {
   const attempt = async (run) => { try { return await run(); } catch (e) { return "err:" + e.message; } };
+  // The script's own fetch of the agent-fs origin, around drive calls in every async shape.
+  const probe = () => attempt(async () => String((await fetch("${deployed.origin}/auth/me")).status));
   return {
     drive: await attempt(() => ctx.fs.readFile("/afs/notes/seed.md")),
     same: await attempt(() => ctx.fs.readFile("/afs/hop/same/notes/seed.md")),
     name: await attempt(() => ctx.fs.readFile("/afs/hop/name/notes/seed.md")),
-    direct: await attempt(async () => String((await fetch("${deployed.origin}/auth/me")).status)),
+    direct: await probe(),
+    inFlight: await (async () => {
+      const slow = ctx.fs.readFile("/afs/notes/slow.md");
+      const outcome = await probe();
+      await slow;
+      return outcome;
+    })(),
+    inThen: await ctx.fs.readFile("/afs/notes/seed.md").then(() => probe()),
+    afterAwait: await (async () => {
+      await ctx.fs.readFile("/afs/notes/seed.md");
+      return probe();
+    })(),
+    timerInFlight: await new Promise((done) => {
+      const slow = ctx.fs.readFile("/afs/notes/slow.md");
+      setTimeout(() => probe().then((outcome) => slow.then(() => done(outcome))), 10);
+    }),
+    timerInThen: await new Promise((done) => {
+      ctx.fs.readFile("/afs/notes/seed.md").then(() => setTimeout(() => probe().then(done), 0));
+    }),
   };
 };`,
         },
@@ -152,9 +174,13 @@ export const scriptFsPrivateAgentFs: Scenario = {
         PRIVATE_REFUSAL.test(String(result.name)),
         `a redirect to another origin is refused: ${result.name}`,
       );
+      const probes = ["direct", "inFlight", "inThen", "afterAwait", "timerInFlight", "timerInThen"];
+      const leaked = probes.filter((probe) => !PRIVATE_REFUSAL.test(String(result[probe])));
       expect(
-        PRIVATE_REFUSAL.test(String(result.direct)),
-        `a script's own fetch follows the policy: ${result.direct}`,
+        leaked.length === 0,
+        `a script's own fetch follows the policy, also around a drive call; not refused: ${leaked
+          .map((probe) => `${probe}=${String(result[probe])}`)
+          .join(", ")}`,
       );
       const port = new URL(deployed.origin).port;
       expect(
