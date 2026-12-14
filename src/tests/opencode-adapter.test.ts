@@ -558,6 +558,209 @@ describe("OpencodeSession — native background lifetime", () => {
   }
 
   test.each([
+    "success",
+    "abort",
+    "stream failure",
+    "root resumed",
+  ])("background keepalive refreshes only the parent heartbeat and stops on %s", async (ending) => {
+    const f = await fixture();
+    const ticks: Array<() => void> = [];
+    const timer = spyOn(globalThis, "setInterval").mockImplementation((callback) => {
+      ticks.push(callback as () => void);
+      return 123 as never;
+    });
+    const cleared = spyOn(globalThis, "clearInterval").mockImplementation(() => {});
+    const originalFetch = globalThis.fetch;
+    const heartbeats: Array<{ url: string; init?: RequestInit }> = [];
+    const network = spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (String(input).includes("/active-sessions/heartbeat/")) {
+        heartbeats.push({ url: String(input), init });
+        return Promise.resolve(Response.json({ updated: true }));
+      }
+      return originalFetch(input, init);
+    });
+    try {
+      f.host.jobs = [job()];
+      await f.host.push(succeeded);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      expect(ticks).toHaveLength(1);
+      ticks[0]!();
+      await Promise.resolve();
+      expect(heartbeats).toHaveLength(1);
+      expect(heartbeats[0]).toMatchObject({
+        url: "http://127.0.0.1:9/api/active-sessions/heartbeat/task-1",
+        init: {
+          method: "PUT",
+          headers: {
+            Authorization: "Bearer example-test-key",
+            "X-Agent-ID": "agent-1",
+          },
+        },
+      });
+      expect(heartbeats[0]!.init?.signal).toBeDefined();
+      await f.host.push(text(child, "PRIVATE_CHILD_OUTPUT"));
+      expect(JSON.stringify(f.emitted)).not.toContain("PRIVATE_CHILD_OUTPUT");
+      if (ending === "abort") await f.session.abort();
+      else if (ending === "stream failure") {
+        f.host.endStream();
+        await f.session.waitForCompletion();
+      } else {
+        f.host.jobs = [];
+        if (ending === "root resumed") {
+          await f.host.push(started());
+          await f.host.push(succeeded);
+        } else await f.host.push(terminal(child));
+        await f.session.waitForCompletion();
+      }
+      expect(cleared).toHaveBeenCalledWith(123);
+      ticks[0]!(); // A callback already queued at cleanup cannot send again.
+      expect(heartbeats).toHaveLength(1);
+    } finally {
+      await f.session.abort();
+      timer.mockRestore();
+      cleared.mockRestore();
+      network.mockRestore();
+    }
+  });
+
+  test("background keepalive caps silence, ignores unrelated output, and resumes on owned activity", async () => {
+    const f = await fixture();
+    const ticks: Array<() => void> = [];
+    const timer = spyOn(globalThis, "setInterval").mockImplementation((callback) => {
+      ticks.push(callback as () => void);
+      return (100 + ticks.length) as never;
+    });
+    const cleared = spyOn(globalThis, "clearInterval").mockImplementation(() => {});
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now);
+    const originalFetch = globalThis.fetch;
+    let heartbeats = 0;
+    const network = spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      if (String(input).includes("/active-sessions/heartbeat/")) {
+        heartbeats++;
+        return Promise.resolve(Response.json({ updated: true }));
+      }
+      return originalFetch(input, init);
+    });
+    try {
+      // No descendant work: no timer, even if the root produces output.
+      await f.host.push(started());
+      expect(ticks).toHaveLength(0);
+      f.host.jobs = [job()];
+      await f.host.push(succeeded);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      expect(ticks).toHaveLength(1);
+      ticks[0]!();
+      await Promise.resolve();
+      clock.mockReturnValue(now + 2 * 60 * 60_000 + 1);
+      await f.host.push(text("ses_unrelated", "unrelated"));
+      ticks[0]!();
+      expect(heartbeats).toBe(1);
+      expect(cleared).toHaveBeenCalled();
+      await f.host.push(text(child, "private child activity"));
+      expect(ticks).toHaveLength(2);
+      ticks[1]!();
+      expect(heartbeats).toBe(2);
+      expect(JSON.stringify(f.emitted)).not.toContain("private child activity");
+    } finally {
+      await f.session.abort();
+      timer.mockRestore();
+      cleared.mockRestore();
+      clock.mockRestore();
+      network.mockRestore();
+    }
+  });
+
+  test.each([
+    "inbox",
+    "active",
+  ])("background keepalive covers a vanished job's remaining child %s", async (pending) => {
+    const f = await fixture();
+    const ticks: Array<() => void> = [];
+    const timer = spyOn(globalThis, "setInterval").mockImplementation((callback) => {
+      ticks.push(callback as () => void);
+      return 123 as never;
+    });
+    const cleared = spyOn(globalThis, "clearInterval").mockImplementation(() => {});
+    const network = spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ updated: true }));
+    try {
+      await f.host.push(created(child, SESSION_ID));
+      if (pending === "inbox") f.host.inboxes.set(child, [{ id: "msg_child_report" }]);
+      else f.host.activeSessions[child] = { type: "running" };
+      await f.host.push(succeeded);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      expect(ticks).toHaveLength(1);
+      ticks[0]!();
+      expect(network).toHaveBeenCalledTimes(1);
+      f.host.inboxes.clear();
+      f.host.activeSessions = {};
+      await f.host.push(terminal(child));
+      expect((await f.session.waitForCompletion()).isError).toBe(false);
+      expect(cleared).toHaveBeenCalledWith(123);
+    } finally {
+      await f.session.abort();
+      timer.mockRestore();
+      cleared.mockRestore();
+      network.mockRestore();
+    }
+  });
+
+  test("background keepalive bounds HTTP requests, retries failures and cancels on abort", async () => {
+    const f = await fixture();
+    const ticks: Array<() => void> = [];
+    const timeouts: Array<() => void> = [];
+    const timer = spyOn(globalThis, "setInterval").mockImplementation((callback) => {
+      ticks.push(callback as () => void);
+      return 123 as never;
+    });
+    const cleared = spyOn(globalThis, "clearInterval").mockImplementation(() => {});
+    const originalTimeout = globalThis.setTimeout;
+    const timeout = spyOn(globalThis, "setTimeout").mockImplementation(((callback, ms, ...args) => {
+      if (ms === 5_000) {
+        timeouts.push(callback as () => void);
+        return 456;
+      }
+      return originalTimeout(callback, ms, ...args);
+    }) as typeof setTimeout);
+    const signals: AbortSignal[] = [];
+    const network = spyOn(globalThis, "fetch").mockImplementation((_input, init) => {
+      const signal = init!.signal!;
+      signals.push(signal);
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("synthetic cancellation")), {
+          once: true,
+        });
+      });
+    });
+    try {
+      f.host.jobs = [job()];
+      await f.host.push(succeeded);
+      await waitFor(() => f.host.lifecycleReads.includes("active"));
+      expect(ticks).toHaveLength(1);
+      ticks[0]!();
+      ticks[0]!();
+      expect(signals).toHaveLength(1);
+      timeouts[0]!();
+      expect(signals[0]!.aborted).toBe(true);
+      await Promise.resolve();
+      await Promise.resolve();
+      ticks[0]!();
+      expect(signals).toHaveLength(2);
+      await f.session.abort();
+      expect(signals[1]!.aborted).toBe(true);
+      ticks[0]!();
+      expect(signals).toHaveLength(2);
+      expect(f.emitted.filter((event) => event.type === "error")).toHaveLength(0);
+    } finally {
+      await f.session.abort();
+      timer.mockRestore();
+      cleared.mockRestore();
+      timeout.mockRestore();
+      network.mockRestore();
+    }
+  });
+
+  test.each([
     "running",
     "completed",
     "error",

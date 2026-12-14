@@ -464,6 +464,11 @@ const TOOL_RESULT_PREVIEW_CHARS = 500;
 // The last response body finishes streaming with the step; this only covers
 // a read still in flight when the session ends.
 const BILLING_SETTLE_MS = 2_000;
+// Same liveness window as Claude background work: ping inside the server's
+// 15-minute stale-session threshold, but never mask a silent job indefinitely.
+const BACKGROUND_HEARTBEAT_INTERVAL_MS = 60_000;
+const BACKGROUND_HEARTBEAT_MAX_IDLE_MS = 2 * 60 * 60_000;
+const BACKGROUND_HEARTBEAT_REQUEST_MS = 5_000;
 
 /** The swarm MCP server's name in the OpenCode config. */
 const SWARM_MCP_SERVER = "swarm";
@@ -611,6 +616,10 @@ export class OpencodeSession implements ProviderSession {
   private readonly parents = new Map<string, string>();
   private pendingPrompts = 0;
   private rootExecution = 0;
+  private backgroundPending = false;
+  private lastOwnedActivityAt = Date.now();
+  private backgroundHeartbeat: ReturnType<typeof setInterval> | undefined;
+  private heartbeatRequest: AbortController | undefined;
   // Cancels session-end network work when the session is aborted mid-finish.
   private readonly sessionEnd = new AbortController();
   private startedAt = Date.now();
@@ -726,6 +735,7 @@ export class OpencodeSession implements ProviderSession {
     // Job notifications carry their owner under data.info, not data.sessionID.
     const owner = ev.type === "experimental.job.updated" ? ev.data.info.sessionID : data?.sessionID;
     if (owner && this.ownedSessions.has(owner)) {
+      this.lastOwnedActivityAt = Date.now();
       if (ev.type === "experimental.job.updated" && ev.data.info.kind === "subagent") {
         this.ownedSessions.add(ev.data.info.childSessionID);
         this.discoverDescendants();
@@ -736,11 +746,14 @@ export class OpencodeSession implements ProviderSession {
         (ev.type === "session.execution.started" || ev.type === "session.step.started")
       ) {
         this.rootActive = true;
+        this.backgroundPending = false;
+        this.stopBackgroundHeartbeat();
         this.terminalCandidate = false;
         this.rootExecution++;
         this.snapshot?.abort(new Error("root execution resumed"));
       }
       this.requestLifecycleCheck();
+      this.startBackgroundHeartbeat();
     }
     if (data?.sessionID !== this._sessionId) return;
 
@@ -876,6 +889,57 @@ export class OpencodeSession implements ProviderSession {
         }
       }
     }
+  }
+
+  private startBackgroundHeartbeat(): void {
+    if (
+      !this.backgroundPending ||
+      this.rootActive ||
+      this.aborted ||
+      this.completed ||
+      this.backgroundHeartbeat !== undefined ||
+      !this.swarm.apiUrl ||
+      !this.swarm.taskId
+    )
+      return;
+    this.backgroundHeartbeat = setInterval(
+      () => this.pingBackgroundHeartbeat(),
+      BACKGROUND_HEARTBEAT_INTERVAL_MS,
+    );
+  }
+
+  private stopBackgroundHeartbeat(): void {
+    if (this.backgroundHeartbeat !== undefined) clearInterval(this.backgroundHeartbeat);
+    this.backgroundHeartbeat = undefined;
+    this.heartbeatRequest?.abort();
+  }
+
+  private pingBackgroundHeartbeat(): void {
+    if (
+      !this.backgroundPending ||
+      this.rootActive ||
+      this.aborted ||
+      this.completed ||
+      Date.now() - this.lastOwnedActivityAt > BACKGROUND_HEARTBEAT_MAX_IDLE_MS
+    ) {
+      this.stopBackgroundHeartbeat();
+      return;
+    }
+    if (this.heartbeatRequest) return; // Bound both request duration and concurrency.
+    const request = new AbortController();
+    this.heartbeatRequest = request;
+    const timer = setTimeout(() => request.abort(), BACKGROUND_HEARTBEAT_REQUEST_MS);
+    const { apiUrl, taskId } = this.swarm;
+    void fetch(`${apiUrl}/api/active-sessions/heartbeat/${encodeURIComponent(taskId!)}`, {
+      method: "PUT",
+      headers: apiHeaders(this.swarm),
+      signal: request.signal,
+    })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer);
+        if (this.heartbeatRequest === request) this.heartbeatRequest = undefined;
+      });
   }
 
   private requestLifecycleCheck(): void {
@@ -1023,6 +1087,8 @@ export class OpencodeSession implements ProviderSession {
       inboxPending ||
       Object.keys(active).some((id) => this.ownedSessions.has(id))
     ) {
+      this.backgroundPending = true;
+      this.startBackgroundHeartbeat();
       return; // No polling: the next owned session/job event requests another check.
     }
     await this.finish(async () => ({
@@ -1118,6 +1184,8 @@ export class OpencodeSession implements ProviderSession {
   private async finish(settle: ProviderResult | (() => Promise<ProviderResult>)): Promise<void> {
     if (this.completed) return;
     this.completed = true;
+    this.backgroundPending = false;
+    this.stopBackgroundHeartbeat();
     this.lifecycle.abort();
     const { signal } = this.sessionEnd;
     const result = typeof settle === "function" ? await settle() : settle;
@@ -1178,6 +1246,8 @@ export class OpencodeSession implements ProviderSession {
       return;
     }
     this.aborted = true;
+    this.backgroundPending = false;
+    this.stopBackgroundHeartbeat();
     this.lifecycle.abort();
     await settleWithin(
       this.host.sessions.interrupt(
