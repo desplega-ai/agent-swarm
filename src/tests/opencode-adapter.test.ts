@@ -78,6 +78,9 @@ test("discovers an unknown gateway alias before host creation and uses its sessi
     const events: ProviderEvent[] = [];
     session.onEvent((event) => events.push(event));
     (session as OpencodeSession).handleOpencodeEvent(
+      ev("session.execution.started", { sessionID: SESSION_ID }),
+    );
+    (session as OpencodeSession).handleOpencodeEvent(
       ev("session.step.ended", {
         sessionID: SESSION_ID,
         tokens: tokens(460000, 1000),
