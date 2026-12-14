@@ -6,6 +6,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.3] - 2026-12-14
+
+### Changed
+- Worker image: codex, grok and amp (#4171); amp (#4176). pi stays held at 1.9.1 until its test fake supports pi 1.10.0.
+- Docs: TLA+ heartbeat spec synced with #4163 (#4172); the amp effort comment corrected (#4178); scripts-only mode guide points `wait-for-task` callers at `await-tasks`.
+- Evals: benchmark 1.0 published from the 2026-12-13 weekly run (#4173).
+
+### Fixed
+- Tasks: Lead waits on delegated tasks with the bounded `await-tasks` tool (holds up to 25 s, then defers with one settled wake-up) instead of polling `get-task-details` until the loop guard ends the session (#4175).
+- Workflows: a queued retry no longer restarts a run that a sibling step already failed (#4169).
+- Jira: an empty or bare `@` mention falls back to the accountId (#4183).
+- Azure DevOps: hyphenated handles no longer match the bot name in mentions (#4184).
+
+## [2.19.2] - 2026-12-13
+
+### Added
+- CLI: `AGENT_SWARM_API_HEADERS` sends extra headers to the swarm API from `codex-login`, `antigravity-login`, `claude-managed-setup`, `worker-token` and `ui-dev`, so they can pass an identity proxy. Failed API reads in `codex-login` and `claude-managed-setup` now stop the command instead of reading as empty (#4149).
+
+### Changed
+- agent-fs pins bumped 0.18.49 -> 0.18.50.
+- Worker image: claude-code, codex, ACP SDK, cursor, copilot and amp (#4159); qwen, dsh, amp and antigravity (#4161). pi stays at 1.9.1.
+- Docs: TLA+ heartbeat and workflows specs synced with main (#4160).
+
+### Fixed
+- Schedules: a nonpositive interval or delay is rejected before the schedule is created (#4165).
+- Tasks: a single task creation rejects a superseded dependency (#4163).
+
+## [2.19.1] - 2026-12-12
+
+### Added
+- Slack: verified checks render inline with one deduped caption line (#4139), with one check per claim across a reply and clickable proofs kept in the caption (#4141).
+- Sessions: verification citations render as an inline check (#4136).
+- Retention: the hourly sweep prunes dead session tokens through `SESSION_TOKENS_RETENTION_DAYS` (7 days on a new install) (#4135).
+
+### Changed
+- agent-fs pins bumped 0.18.48 -> 0.18.49.
+- Harnesses: Claude, Codex, pi and OpenCode sessions stop after their task closes (#4118).
+- Postgres: agent-row narrow reads on KV, poll, ping and `/me` (#4137); no per-search IDF probes and fewer FTS `ts_rank` branches (#4133); an index for the channel @mention lookup (#4134).
+- Prompts: the work-on-task turn prompt stays small (#4121).
+- agent-fs: shared provisioning is serialized through a bounded queue (#4124).
+- Worker image: pi, codex, cursor, amp, qwen, goose, kiro and anthropic-sdk (#4128); dsh, amp and antigravity (#4151).
+- Docs: prompt cache TTL and auto-compact env vars for Claude (#4150); TLA+ heartbeat and workflows specs synced with main (#4129).
+
+### Fixed
+- Replies: a warning when a reply links a PR or issue it does not mean (#4147).
+- Slack: citations render in mirrored Sessions replies (#4145).
+- Costs: a zero turn count is stored as unknown (#4144).
+- pi: the session-end handler runs in worker sessions (#4146).
+- Dashboard: multiple footer verified checks collapse into one popover (#4140) that opens on touch (#4142) and scrolls for multi-source checks (#4143).
+- Scheduler: Lord_Howe crons stay alive across the 30-minute fall-back (#4132).
+- Scrubber: a secret straddling a longer prefix-related match is redacted (#4131).
+- KV: a string page ends cleanly on a lone high surrogate (#4130).
+- Tests: the page-proxy-authed server boot retries when its port is taken (#4157).
+
 ## [2.19.0] - 2026-12-11
 
 ### Added

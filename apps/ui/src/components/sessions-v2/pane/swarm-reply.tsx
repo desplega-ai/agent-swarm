@@ -107,7 +107,7 @@ export function SwarmReply({
         ) : null}
         {copyText ? <MessageCopyButton text={copyText} /> : null}
         {task.status === "completed" && task.output ? (
-          <TaskVerifiedChecks text={task.output} citations={task.citations ?? []} />
+          <TaskVerifiedChecks citations={task.citations ?? []} />
         ) : null}
         <MessageTaskLink taskId={task.id} />
       </div>

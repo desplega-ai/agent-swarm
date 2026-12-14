@@ -11,7 +11,7 @@ import {
 
 export const coreOpencodeNativeAgent: Scenario = {
   name: "core-opencode-native-agent",
-  order: 232,
+  order: 233,
   async run(ctx) {
     const worker = await registerWorker(ctx, "native", {
       provider: "opencode",

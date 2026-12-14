@@ -61,8 +61,10 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import { taskAttachmentDisplayUrl } from "../utils/task-attachment-links";
 import {
   renderTaskCitations,
-  taskCitationSourceGroups,
+  type TaskCitation,
+  taskCitationCaptionItems,
   taskCitationUrls,
+  visibleCheckClaims,
 } from "../utils/task-citations";
 import { TASK_UI_SPEC_UPDATED_EVENT } from "../utils/task-ui-spec";
 import { workflowEventBus } from "../workflows/event-bus";
@@ -95,10 +97,10 @@ import {
 } from "./reaction-shortcode";
 import { getAgentDisplayName, getAgentSlackIcon } from "./responses";
 import {
+  clickableLinks,
   describeLink,
   linkifyBareUrls,
   linkKey,
-  outputLinks,
   reviewedTaskDeliverables,
   slackLink,
 } from "./reviewed-deliverables";
@@ -1755,24 +1757,30 @@ function withUiSpecFallbackText(
 }
 
 /**
- * Secondary metadata for an outcome card, as captions (`context` blocks)
- * under the answer: cited sources, general sources, then "Links:" with the
+ * Secondary metadata for an outcome card, as one caption (`context` block)
+ * under the answer: the `✓ N checked` count, the other sources, then the
  * primary attachment and a Lead review's worker deliverables. `content` is
  * the unrendered answer, whose `[citation:N]` markers decide which sources
- * count as cited. A URL shows once: a link in the answer or in a source is
- * not listed under "Links:" again.
+ * count as cited. A URL shows once: a link the answer already carries is
+ * left out of the caption, and a source's link is not listed again.
  */
 async function outcomeCaptionBlocks(task: AgentTask, content: string): Promise<unknown[]> {
   const moreUrl = getTaskUrl(task.id);
   const citations = await getTaskCitations(task.id);
+  // What the card shows, after any cut to the length cap: a link or check past
+  // the cut, or one inside code, is not on screen, so the caption keeps it.
+  const shown = renderOutcomePresentation(task, content, citations);
+  const inline = clickableLinks(shown.presentation);
+  const inlineKeys = new Set(inline.map(linkKey));
   // The verified check rides with the footer: footer off, no check on Slack.
-  const sources = taskCitationSourceGroups(
+  const sources = taskCitationCaptionItems(
     content,
     citations,
-    "slack",
     isSlackReplyFooterEnabled(),
-  ).map((group) => buildCaptionBlock(group.items, { heading: group.heading, moreUrl }));
-  const seen = [...outputLinks(content), ...taskCitationUrls(citations)];
+    (url) => inlineKeys.has(linkKey(url)),
+    shown.drawnClaims,
+  );
+  const seen = [...inline, ...taskCitationUrls(citations)];
   const attachments = await getSlackOutputAttachments(task.id);
   const primary = attachments.find((item) => item.isPrimary) ?? attachments[0];
   const ownUrl = primary ? taskAttachmentDisplayUrl(primary) : undefined;
@@ -1794,10 +1802,8 @@ async function outcomeCaptionBlocks(task: AgentTask, content: string): Promise<u
     const more = `+${reviewed.omitted} more`;
     items.push(reviewed.moreUrl ? `<${reviewed.moreUrl}|${more}>` : more);
   }
-  return [
-    ...sources,
-    items.length > 0 ? buildCaptionBlock(items, { heading: "Links" }) : undefined,
-  ].filter(Boolean);
+  const caption = buildCaptionBlock([...sources, ...items], { moreUrl });
+  return caption ? [caption] : [];
 }
 
 type MarkdownFence = { character: "`" | "~"; length: number };
@@ -1850,14 +1856,36 @@ function safeMarkdownBoundary(markdown: string, maxLength: number): number {
 
 /** The answer as Markdown, with citation markers resolved and no sources appended. */
 async function outcomePresentation(task: AgentTask, content: string): Promise<string> {
+  return renderOutcomePresentation(task, content, await getTaskCitations(task.id)).presentation;
+}
+
+/**
+ * `outcomePresentation`, plus the claims whose inline check survives the cut
+ * to the length cap.
+ */
+function renderOutcomePresentation(
+  task: AgentTask,
+  content: string,
+  citations: TaskCitation[],
+): { presentation: string; drawnClaims: Set<string> } {
+  const drawn = new Map<string, string>();
   const body = normalizeV2Text(
-    renderTaskCitations(linkifyBareUrls(content), await getTaskCitations(task.id), "slack", false),
+    renderTaskCitations(
+      linkifyBareUrls(content),
+      citations,
+      "slack",
+      false,
+      isSlackReplyFooterEnabled(),
+      drawn,
+    ),
   );
-  if (body.length <= MAX_OUTCOME_MARKDOWN_LENGTH) return body;
+  if (body.length <= MAX_OUTCOME_MARKDOWN_LENGTH)
+    return { presentation: body, drawnClaims: new Set(drawn.keys()) };
 
   const suffix = `\n\n… [View full task output](${getTaskUrl(task.id)})`;
   const boundary = safeMarkdownBoundary(body, MAX_OUTCOME_MARKDOWN_LENGTH - suffix.length);
-  return `${body.slice(0, boundary).trimEnd()}${suffix}`;
+  const kept = body.slice(0, boundary).trimEnd();
+  return { presentation: `${kept}${suffix}`, drawnClaims: visibleCheckClaims(kept, drawn) };
 }
 
 function isStreamAlreadyStopped(error: unknown): boolean {

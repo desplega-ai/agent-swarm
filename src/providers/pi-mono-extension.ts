@@ -140,7 +140,7 @@ export async function isTaskCancelled(
 /** Check if agent should stop polling */
 export async function checkShouldBlockPolling(config: SwarmHooksConfig): Promise<boolean> {
   try {
-    const resp = await fetch(`${config.apiUrl}/me`, {
+    const resp = await fetch(`${config.apiUrl}/me?fields=header`, {
       method: "GET",
       headers: apiHeaders(config),
     });

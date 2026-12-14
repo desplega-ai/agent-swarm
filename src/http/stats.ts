@@ -87,6 +87,7 @@ const SwarmMetricsSchema = z.object({
     events: RetentionTableStatsSchema.optional(),
     contextVersions: RetentionTableStatsSchema.optional(),
     scriptRuns: RetentionTableStatsSchema.optional(),
+    sessionTokens: RetentionTableStatsSchema.optional(),
   }),
 });
 

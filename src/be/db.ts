@@ -245,6 +245,7 @@ import {
   ExtensionAgentAssignmentError,
   getActiveTaskCount,
   getAgentById,
+  getAgentHeader,
   getAllAgents,
   isAgentEligibleForTask,
   isExtensionAgent,
@@ -2603,7 +2604,7 @@ export async function claimTask(taskId: string, agentId: string): Promise<AgentT
   // claim race. It always applies to lead-only authorization.
   {
     const task = await getTaskById(taskId);
-    const agent = await getAgentById(agentId);
+    const agent = await getAgentHeader(agentId);
     if (task && (!agent || !isAgentEligibleForTask(agent, task))) {
       try {
         await createLogEntry({
@@ -2947,7 +2948,7 @@ export async function claimOfferedTask(taskId: string, agentId: string): Promise
   const task = await getTaskById(taskId);
   if (!task) return null;
   if (task.status !== "offered" || task.offeredTo !== agentId) return null;
-  const agent = await getAgentById(agentId);
+  const agent = await getAgentHeader(agentId);
   if (isExtensionAgent(agent)) return null;
   if (
     (task.routingAffinity?.leadOnly || task.routingAffinityInvalid) &&
@@ -3027,7 +3028,7 @@ export async function getUnassignedTaskIdsForAgent(
   limit = 10,
   accept?: (task: AgentTask) => boolean | Promise<boolean>,
 ): Promise<string[]> {
-  const agent = await getAgentById(agentId);
+  const agent = await getAgentHeader(agentId);
   if (!agent) return [];
 
   const batchSize = Math.max(limit * 5, ELIGIBILITY_SCAN_BATCH_SIZE);

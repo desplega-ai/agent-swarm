@@ -1318,6 +1318,11 @@ export interface TasksRepository {
     scheduleId: string,
     workflowReason: string,
   ): Promise<{ taskId: string; taskStatus: string | null; deferred: number }[]>;
+  /**
+   * True when `taskId` deferred itself and its wake-up task does not exist yet:
+   * the timer is armed, or it fired and the wake-up is still being created.
+   */
+  hasPendingDeferral(taskId: string): Promise<boolean>;
   /** `pending` to `fired`. Returns the changed count. */
   claimDeferredWait(
     table: DeferredWaitTable,
@@ -3080,6 +3085,21 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ELSE t.status END`;
   }
 
+  /**
+   * `taskId` deferred itself and its wake-up task does not exist yet: the
+   * timer is armed, or it fired and the wake-up is still being created (a
+   * plain timer disables itself in its claim, before the wake-up is inserted).
+   * A fired timer whose dispatch failed records `lastErrorAt` and stops counting.
+   */
+  protected pendingDeferral(taskId: SqlQuery): SqlQuery {
+    return sql`EXISTS (
+      SELECT 1 FROM scheduled_tasks d
+      WHERE d."parentTaskId" = ${taskId} AND d."taskType" = 'deferred' AND (
+        d.enabled = ${true} OR (
+          d."lastRunAt" IS NOT NULL AND d."lastErrorAt" IS NULL
+          AND NOT EXISTS (SELECT 1 FROM agent_tasks c WHERE c."scheduleId" = d.id))))`;
+  }
+
   findDeferredTaskWait(scheduleId: string): Promise<DeferredTaskWaitRow | null> {
     return this.db.get<DeferredTaskWaitRow>(
       sql`SELECT * FROM deferred_task_waits WHERE "scheduleId" = ${scheduleId}`,
@@ -3104,12 +3124,17 @@ export abstract class BaseTasksRepository implements TasksRepository {
     workflowReason: string,
   ): Promise<{ taskId: string; taskStatus: string | null; deferred: number }[]> {
     return this.db.query(sql`
-      SELECT m."taskId", ${this.waitMemberStatus(workflowReason)} AS "taskStatus", EXISTS (
-          SELECT 1 FROM scheduled_tasks d
-          WHERE d."parentTaskId" = t.id AND d."taskType" = 'deferred' AND d.enabled = ${true}
-        ) AS deferred
+      SELECT m."taskId", ${this.waitMemberStatus(workflowReason)} AS "taskStatus",
+        ${this.pendingDeferral(sql`t.id`)} AS deferred
       FROM deferred_task_wait_members m LEFT JOIN agent_tasks t ON t.id = m."taskId"
       WHERE m."scheduleId" = ${scheduleId}`);
+  }
+
+  async hasPendingDeferral(taskId: string): Promise<boolean> {
+    const row = await this.db.get(
+      sql`SELECT 1 AS found WHERE ${this.pendingDeferral(sql`${taskId}`)}`,
+    );
+    return !!row;
   }
 
   async claimDeferredWait(
@@ -3161,10 +3186,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       JOIN scheduled_tasks s ON s.id = w."scheduleId"
       WHERE w.status = 'pending' AND s.enabled = ${true}
         AND ${status} IN ('completed', 'failed', 'cancelled', 'skipped')
-        AND NOT EXISTS (
-          SELECT 1 FROM scheduled_tasks d
-          WHERE d."parentTaskId" = t.id AND d."taskType" = 'deferred' AND d.enabled = ${true}
-        )
+        AND NOT ${this.pendingDeferral(sql`t.id`)}
         AND (w."eventName" = 'settled' OR w."eventName" = 'task.' || ${status})${member}`);
   }
 

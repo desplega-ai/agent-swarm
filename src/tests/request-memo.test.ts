@@ -156,13 +156,22 @@ describe("request-scoped task and agent memo", () => {
     await withRequestMemo(async () => {
       const header = await getAgentHeader(caller);
       const full = await getAgentById(target);
-      expect(header).toEqual({
+      expect(header).toMatchObject({
         id: caller,
         name: "Memo caller",
         isLead: true,
         status: "idle",
         role: undefined,
+        capabilities: [],
+        maxTasks: 1,
+        emptyPollCount: 0,
+        provider: undefined,
+        harnessProvider: null,
       });
+      expect(header?.lastUpdatedAt).toBe(full ? header?.lastUpdatedAt : undefined);
+      expect(typeof header?.lastUpdatedAt).toBe("string");
+      expect(header).not.toHaveProperty("claudeMd");
+      expect(header).not.toHaveProperty("soulMd");
       expect(full?.id).toBe(target);
       expect(full?.capabilities).toEqual(["typescript", "postgres"]);
       // The other order: the full row first, then the header.

@@ -11,6 +11,7 @@ import {
   extensionAgentAssignmentError,
   failTask,
   getAgentById,
+  getAgentHeader,
   getAllTasks,
   getInProgressTasksByContextKey,
   getLeadAgent,
@@ -2442,7 +2443,7 @@ export async function handleTasks(
     try {
       const auth = getRequestAuth(req);
       const createdByAgentId =
-        !auth && myAgentId && (await getAgentById(myAgentId)) ? myAgentId : undefined;
+        !auth && myAgentId && (await getAgentHeader(myAgentId)) ? myAgentId : undefined;
       const result = await requestSteering({
         taskId: task.id,
         message: parsed.body.message,
@@ -2492,7 +2493,7 @@ export async function handleTasks(
     }
     const parsed = await getPendingSteeringMessagesRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(myAgentId))) {
+    if (!(await getAgentHeader(myAgentId))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }
@@ -2525,7 +2526,7 @@ export async function handleTasks(
     }
     const parsed = await markSteeringDeliveredRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(myAgentId))) {
+    if (!(await getAgentHeader(myAgentId))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }
@@ -2573,7 +2574,7 @@ export async function handleTasks(
     }
     const parsed = await markSteeringHandledRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(myAgentId))) {
+    if (!(await getAgentHeader(myAgentId))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }
@@ -2623,7 +2624,7 @@ export async function handleTasks(
     }
     const parsed = await markSteeringUndeliverableRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await getAgentById(myAgentId))) {
+    if (!(await getAgentHeader(myAgentId))) {
       jsonError(res, "Agent not found", 404);
       return true;
     }

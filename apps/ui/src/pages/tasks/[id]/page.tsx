@@ -769,7 +769,7 @@ export default function TaskDetailPage() {
         />
       </ShowMore>
       {task.uiSpec ? <TaskUiSpecView task={task} /> : null}
-      {actions.answer || verifiedChecks(task.output ?? "", task.citations ?? []).length ? (
+      {actions.answer || verifiedChecks(task.citations ?? []).length ? (
         <div className="mt-1 -ml-1.5 flex items-center">
           {actions.answer ? (
             <Tooltip>
@@ -785,7 +785,7 @@ export default function TaskDetailPage() {
               <TooltipContent side="bottom">Copy answer</TooltipContent>
             </Tooltip>
           ) : null}
-          <TaskVerifiedChecks text={task.output ?? ""} citations={task.citations ?? []} />
+          <TaskVerifiedChecks citations={task.citations ?? []} />
         </div>
       ) : null}
     </div>
