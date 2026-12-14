@@ -23,6 +23,26 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SIGNOZ_REGIONS, sigNozServer } from "@/lib/signoz";
 
 export function SigNozSection() {
+  return (
+    <>
+      <SigNozCloudSection />
+      <OAuthSection title="Self-hosted SigNoz">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <p className="text-sm text-muted-foreground">
+            Use the /mcp URL of your own SigNoz MCP server.
+          </p>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/integrations/tools?tab=mcp&new=1&name=signoz-self-hosted&transport=http">
+              Add MCP server
+            </Link>
+          </Button>
+        </div>
+      </OAuthSection>
+    </>
+  );
+}
+
+function SigNozCloudSection() {
   const { server, region, status, loading, error } = useSigNozConnection();
   const [selection, setSelection] = useState("");
   const selectedRegion = SIGNOZ_REGIONS.find((r) => r === selection);

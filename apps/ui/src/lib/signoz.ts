@@ -1,7 +1,8 @@
 import type { McpServer } from "../api/types";
 import type { IntegrationStatus } from "./integrations-status";
 
-export const SIGNOZ_REGIONS = ["us", "eu", "eu2", "in"] as const;
+// Keep the OAuth hosts in sync with https://api.signoz.cloud/v2/regions.
+export const SIGNOZ_REGIONS = ["us", "us2", "eu", "eu2", "in", "in2"] as const;
 
 export function sigNozServer(region: (typeof SIGNOZ_REGIONS)[number]) {
   return {

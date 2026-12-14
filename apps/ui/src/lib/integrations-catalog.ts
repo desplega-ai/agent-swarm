@@ -941,8 +941,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "signoz",
     name: "SigNoz",
-    description:
-      "Investigate errors and slow requests with traces, logs, and metrics from SigNoz Cloud.",
+    description: "Investigate errors and slow requests with traces, logs, and metrics from SigNoz.",
     category: "observability",
     iconKey: "activity",
     logoImg: "/integration-logos/signoz.svg",
