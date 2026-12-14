@@ -1,13 +1,20 @@
 import { createHash } from "node:crypto";
+import {
+  isMirrorOnlyInstructionNotice,
+  stripOpencodeProfileMirrors,
+} from "./opencode-instruction-sources";
 
 const INSTRUCTION_KEYS = ["core/instructions", "core/cwd-instructions"] as const;
 export type NativeInstruction = { key: string; text: string };
 
 /** Stable source content only, not generated model identity/session counters. */
-export function nativeInstructionsFromRaw(raw: {
-  source: string;
-  parts: ReadonlyArray<{ slot: string; ref?: { kind: string; source?: string }; text?: string }>;
-}): NativeInstruction[] {
+export function nativeInstructionsFromRaw(
+  raw: {
+    source: string;
+    parts: ReadonlyArray<{ slot: string; ref?: { kind: string; source?: string }; text?: string }>;
+  },
+  ignored: ReadonlySet<string> = new Set(),
+): NativeInstruction[] {
   if (raw.source !== "live")
     throw new Error("Cannot approve native instructions without a live preflight");
   return INSTRUCTION_KEYS.flatMap((key) => {
@@ -17,32 +24,45 @@ export function nativeInstructionsFromRaw(raw: {
     );
     if (parts.some((part) => typeof part.text !== "string"))
       throw new Error("Native instruction contents are unavailable");
-    return parts.length ? [{ key, text: parts.map((part) => part.text).join("\n\n") }] : [];
+    const text = parts
+      .map((part) => stripOpencodeProfileMirrors(part.text!, ignored))
+      .filter(Boolean)
+      .join("\n\n");
+    return text ? [{ key, text: ignored.size ? text.trimEnd() : text }] : [];
   });
 }
 
-export function nativeInstructionsFromContext(event: {
-  system: ReadonlyArray<{
-    metadata?: { experimental?: { instructions?: ReadonlyArray<{ key: string; text: string }> } };
-  }>;
-  messages?: ReadonlyArray<{ metadata?: Record<string, unknown> }>;
-}): NativeInstruction[] {
-  assertNativeInstructionHistory(event.messages ?? []);
+export function nativeInstructionsFromContext(
+  event: {
+    system: ReadonlyArray<{
+      metadata?: { experimental?: { instructions?: ReadonlyArray<{ key: string; text: string }> } };
+    }>;
+    messages?: ReadonlyArray<{ metadata?: Record<string, unknown> }>;
+  },
+  ignored: ReadonlySet<string> = new Set(),
+): NativeInstruction[] {
+  assertNativeInstructionHistory(event.messages ?? [], ignored);
   const entries = event.system.flatMap((part) => part.metadata?.experimental?.instructions ?? []);
   return INSTRUCTION_KEYS.flatMap((key) => {
     const selected = entries.filter((entry) => entry.key === key);
     if (selected.some((entry) => typeof entry.text !== "string"))
       throw new Error("Native instruction contents are unavailable");
-    return selected.length ? [{ key, text: selected.map((entry) => entry.text).join("\n\n") }] : [];
+    const text = selected
+      .map((entry) => stripOpencodeProfileMirrors(entry.text, ignored))
+      .filter(Boolean)
+      .join("\n\n");
+    return text ? [{ key, text: ignored.size ? text.trimEnd() : text }] : [];
   });
 }
 
 /** Stored history retains notice metadata that SDK model messages may omit. */
 export function assertNativeInstructionHistory(
-  messages: ReadonlyArray<{ metadata?: Record<string, unknown> }>,
+  messages: ReadonlyArray<{ text?: unknown; metadata?: Record<string, unknown> }>,
+  ignored: ReadonlySet<string> = new Set(),
 ): void {
   for (const message of messages) {
     if (message.metadata?.notice !== "instructions") continue;
+    if (isMirrorOnlyInstructionNotice(message, ignored)) continue;
     // Initial hashes do not describe later instruction-update messages. Refuse
     // continuation instead of accepting changed sources through conversation history.
     throw new Error(

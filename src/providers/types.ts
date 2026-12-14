@@ -156,6 +156,12 @@ export type ProviderEvent =
       contextTotalTokens: number;
     };
 
+/** Private copies of an agent's profile instructions; never profile sync sources. */
+export interface SessionInstructionFiles {
+  claudeMdPath: string;
+  toolsMdPath: string;
+}
+
 /** Configuration passed to a provider adapter to create a session. */
 export interface ProviderSessionConfig {
   prompt: string;
@@ -164,6 +170,7 @@ export interface ProviderSessionConfig {
   opencodeAgent?: string;
   /** Internal authoritative policy check, required before native discovery. Never task input. */
   authorizeOpencodeAgent?: () => Promise<string>;
+  instructionFiles?: SessionInstructionFiles;
   model: string;
   role: string;
   agentId: string;

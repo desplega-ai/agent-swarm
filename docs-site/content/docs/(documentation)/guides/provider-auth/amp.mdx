@@ -41,7 +41,7 @@ checked 2026-10-05.
 | `AMP_API_KEY` | Yes | The `sgamp_` access token. Store it as a secret in agent-scoped or global config, or in the worker environment. |
 | `AMP_BINARY` | No | Path to another trusted `amp` executable. Defaults to the one on `PATH`. |
 
-The full worker image ships the pinned CLI (`@ampcode/cli@0.0.1797163260-g3cc5a8`,
+The full worker image ships the pinned CLI (`@ampcode/cli@0.0.1797220838-ge3d90f`,
 SHA-512 verified, auto-update off). The slim image does not include it.
 
 To check the key, open the agent's Credentials tab or restart the worker. The
@@ -51,7 +51,9 @@ parks the worker in the credential wait.
 
 ## Modes and models
 
-Amp has no model flag. A task's `modelTier` picks one of Amp's four modes.
+Amp's CLI accepts `--model <provider/name>`, but the adapter currently selects
+models through modes and does not pass `--model`. A task's `modelTier` picks
+one of Amp's four modes.
 The adapter pins the model observed with `amp threads usage --details` for
 each mode. The `ultra` measurement is from 2026-12-04. The other three are
 from 2026-10-05. See [Amp's modes](https://ampcode.com/modes).

@@ -6,11 +6,16 @@ import {
   nativeApprovalArtifact,
   nativeInstructionsFromRaw,
 } from "../providers/opencode-agent-fingerprint";
+import { supersededOpencodeInstructionPaths } from "../providers/opencode-instruction-sources";
 import { resolveOpencodeSdkSpecifier } from "../providers/runtime-dependencies";
 import { OpencodeAgentIdSchema } from "../tasks/opencode-agent";
 
 /** Local operator inspection: preflight only, no inference, approval write or Swarm credential. */
-export async function inspectNativeOpencodeAgent(directory: string, id: string) {
+export async function inspectNativeOpencodeAgent(
+  directory: string,
+  id: string,
+  sessionInstructionSnapshots = true,
+) {
   OpencodeAgentIdSchema.parse(id);
   const cwd = realpathSync(resolve(directory));
   const specifier = resolveOpencodeSdkSpecifier();
@@ -33,7 +38,17 @@ export async function inspectNativeOpencodeAgent(directory: string, id: string) 
                 sessionID: event.sessionID,
                 includePrompt: true,
               });
-              inspected.resolve(nativeApprovalArtifact(agent, nativeInstructionsFromRaw(raw)));
+              inspected.resolve(
+                nativeApprovalArtifact(
+                  agent,
+                  nativeInstructionsFromRaw(
+                    raw,
+                    new Set(
+                      sessionInstructionSnapshots ? supersededOpencodeInstructionPaths() : [],
+                    ),
+                  ),
+                ),
+              );
             } catch (error) {
               inspected.reject(error);
             }
@@ -84,5 +99,11 @@ export async function opencodeAgentFingerprintCommand(args: string[]): Promise<v
   const id = value("--agent");
   if (!directory || !id)
     throw new Error("Usage: agent-swarm opencode-agent-fingerprint --dir <checkout> --agent <id>");
-  console.log(JSON.stringify(await inspectNativeOpencodeAgent(directory, id), null, 2));
+  console.log(
+    JSON.stringify(
+      await inspectNativeOpencodeAgent(directory, id, !args.includes("--raw-instructions")),
+      null,
+      2,
+    ),
+  );
 }

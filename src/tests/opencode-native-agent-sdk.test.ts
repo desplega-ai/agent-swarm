@@ -99,6 +99,21 @@ test("actual adapter policy denial never constructs a host or requests a model",
   expect(result.models).toEqual([]);
 }, 60_000);
 
+test("native approval composes with per-task profile instruction snapshots", async () => {
+  const result = await runProbe("prompt", false, "instruction-snapshot", true);
+  expect(result.output).toBe("native adapter output");
+  expect(result.storedAgent).toBe("project-reviewer");
+  expect(result.effectiveEdit).toBe("deny");
+  expect(result.models).toHaveLength(1);
+  expect(result.models[0]).toMatchObject({
+    native: true,
+    swarm: true,
+    snapshot: true,
+    mirrorLeaked: false,
+  });
+  expect(result.closeCalls).toBe(1);
+}, 60_000);
+
 test("setup-time snapshot is a negative control: native config overrides it after reload", async () => {
   const result = await runProbe("setup");
   expect(result.requests).toEqual([
@@ -113,6 +128,10 @@ test.each([
   "permissions-changed",
   "instructions-changed",
   "configured-instructions-changed",
+  "snapshot-changed",
+  "snapshot-permissions-changed",
+  "snapshot-instructions-changed",
+  "snapshot-configured-instructions-changed",
 ])("repo substitution after operator inspection is denied before inference (%s)", async (scenario) => {
   const result = await runProbe("prompt", false, scenario, true);
   expect(result.models).toEqual([]);

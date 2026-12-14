@@ -6,7 +6,6 @@ import { runMigrations } from "../be/migrations/runner";
 
 const INCOMPLETE_DB_PATH = "./test-migration-incomplete.sqlite";
 const FRESH_DB_PATH = "./test-migration-fresh.sqlite";
-const REPAIR_DB_PATH = "./test-migration-repair.sqlite";
 
 async function removeDbFiles(dbPath: string): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -24,7 +23,6 @@ afterEach(async () => {
   closeDb();
   await removeDbFiles(INCOMPLETE_DB_PATH);
   await removeDbFiles(FRESH_DB_PATH);
-  await removeDbFiles(REPAIR_DB_PATH);
 });
 
 describe("migration regressions", () => {
@@ -86,7 +84,11 @@ describe("migration regressions", () => {
 
     // Raw Database + runMigrations directly: initDb()'s test-template fast
     // path skips the runner entirely, and the repair lives in the runner.
-    const database = new Database(REPAIR_DB_PATH, { create: true });
+    // Start from the pre-migrated template: a cold run of every migration
+    // blew the 10s test timeout on a loaded CI runner.
+    const template = (globalThis as { __testMigrationTemplate?: Uint8Array })
+      .__testMigrationTemplate;
+    const database = template ? Database.deserialize(template) : new Database(":memory:");
     runMigrations(database);
 
     // Reconstruct the divergent history: modelTier columns absent, version 90

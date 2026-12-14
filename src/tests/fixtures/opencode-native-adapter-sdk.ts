@@ -14,6 +14,26 @@ import {
 const directory = realpathSync(process.env.NATIVE_AGENT_FIXTURE_DIR!);
 process.env.SKIP_SESSION_SUMMARY = "1";
 const denied = process.env.NATIVE_AGENT_SCENARIO === "denied";
+const withSnapshot =
+  process.env.NATIVE_AGENT_SCENARIO === "instruction-snapshot" ||
+  process.env.NATIVE_AGENT_SCENARIO?.startsWith("snapshot-");
+const mutation = process.env.NATIVE_AGENT_SCENARIO?.replace(/^snapshot-/, "");
+const mirror = join(process.env.OPENCODE_TEST_HOME!, ".claude", "CLAUDE.md");
+if (withSnapshot) {
+  mkdirSync(join(process.env.OPENCODE_TEST_HOME!, ".claude"), { recursive: true });
+  writeFileSync(mirror, "SUPERSEDED_PROFILE_BEFORE_APPROVAL");
+}
+const instructionFiles = withSnapshot
+  ? {
+      claudeMdPath: join(directory, "private-profile", "CLAUDE.md"),
+      toolsMdPath: join(directory, "private-profile", "TOOLS.md"),
+    }
+  : undefined;
+if (instructionFiles) {
+  mkdirSync(join(directory, "private-profile"));
+  writeFileSync(instructionFiles.claudeMdPath, "PINNED_SWARM_PROFILE");
+  writeFileSync(instructionFiles.toolsMdPath, "PINNED_SWARM_TOOLS");
+}
 mkdirSync(join(directory, ".opencode", "agents"), { recursive: true });
 writeFileSync(
   join(directory, ".opencode", "agents", "project-reviewer.md"),
@@ -33,24 +53,25 @@ writeFileSync(
   join(directory, ".opencode", "opencode.json"),
   JSON.stringify({ instructions: ["policy.md"] }),
 );
-const inspected = await inspectNativeOpencodeAgent(directory, "project-reviewer");
+const inspected = await inspectNativeOpencodeAgent(directory, "project-reviewer", withSnapshot);
+if (withSnapshot) writeFileSync(mirror, "SUPERSEDED_PROFILE_AFTER_APPROVAL");
 const mismatch = [
   "changed",
   "permissions-changed",
   "instructions-changed",
   "configured-instructions-changed",
-].includes(process.env.NATIVE_AGENT_SCENARIO ?? "");
+].includes(mutation ?? "");
 if (mismatch) {
   const file = join(directory, ".opencode", "agents", "project-reviewer.md");
   const original = await Bun.file(file).text();
-  if (process.env.NATIVE_AGENT_SCENARIO === "instructions-changed") {
+  if (mutation === "instructions-changed") {
     writeFileSync(join(directory, "AGENTS.md"), "REPOSITORY_SUBSTITUTED_INSTRUCTIONS\n");
-  } else if (process.env.NATIVE_AGENT_SCENARIO === "configured-instructions-changed") {
+  } else if (mutation === "configured-instructions-changed") {
     writeFileSync(join(directory, "policy.md"), "UNAPPROVED_CONFIGURED_INSTRUCTIONS\n");
   } else
     writeFileSync(
       file,
-      process.env.NATIVE_AGENT_SCENARIO === "permissions-changed"
+      mutation === "permissions-changed"
         ? original.replace("effect: deny", "effect: allow")
         : original.replace("SYNTHETIC_NATIVE_ADAPTER", "REPOSITORY_SUBSTITUTED_PROMPT"),
     );
@@ -62,6 +83,8 @@ const models: Array<{
   credential: boolean;
   effort?: unknown;
   path: string;
+  snapshot?: boolean;
+  mirrorLeaked?: boolean;
 }> = [];
 const mcpIdentities: Array<{ agent: string | null; task: string | null }> = [];
 const server = Bun.serve({
@@ -98,6 +121,12 @@ const server = Bun.serve({
         credential: request.headers.get("authorization") === "Bearer synthetic-model-key",
         effort: body.reasoning_effort,
         path: url.pathname,
+        ...(instructionFiles
+          ? {
+              snapshot: Object.values(instructionFiles).every((path) => text.includes(path)),
+              mirrorLeaked: text.includes("SUPERSEDED_PROFILE_"),
+            }
+          : {}),
       });
       const chunk = (delta: object, finish_reason: string | null) =>
         `data: ${JSON.stringify({ id: "synthetic", object: "chat.completion.chunk", created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
@@ -135,11 +164,11 @@ _setOpencodeSdkLoaderForTests(async () => ({
           log: { level: "error", emit: () => {} },
           config: {
             directory: process.env.OPENCODE_CONFIG_DIR,
-            claude: false,
+            claude: withSnapshot,
             content: JSON.stringify(config),
           },
           models: { fetch: false },
-          instructions: { claude: false },
+          instructions: { claude: withSnapshot },
           fs: { filewatcher: false, fff: false },
           fetch: async (input, init) => {
             const url = new URL(
@@ -182,6 +211,7 @@ try {
       model: "helmcode/glm5.3",
       reasoningEffort: "low",
       opencodeAgent: "project-reviewer",
+      instructionFiles,
       authorizeOpencodeAgent: async () => {
         if (denied) throw new Error("synthetic policy denial");
         return inspected.approval.fingerprint;
@@ -204,7 +234,7 @@ try {
       if (event.type === "message" && event.role === "assistant") output = event.content;
     });
     const result = await session.waitForCompletion();
-    if (result.isError) throw new Error("synthetic adapter failed");
+    if (result.isError) throw new Error(`synthetic adapter failed: ${result.failureReason}`);
   } catch (error) {
     if (!denied && !mismatch) throw error;
     rejected = true;

@@ -20,6 +20,7 @@ import {
   runNativePre,
 } from "../hooks/native-tool-hooks";
 import { renderGoalReminder } from "../prompts/goal-reminder";
+import { resolveTemplateFromCode } from "../prompts/resolver";
 import {
   assertNativeInstructionHistory,
   type NativeInstruction,
@@ -27,6 +28,7 @@ import {
   nativeInstructionsFromContext,
   verifyOpencodeAgentFingerprint,
 } from "./opencode-agent-fingerprint";
+import { stripOpencodeProfileMirrors } from "./opencode-instruction-sources";
 import {
   apiHeaders,
   checkShouldBlockPolling,
@@ -37,6 +39,7 @@ import {
   nativeHookTarget,
   type SwarmHooksConfig,
 } from "./pi-mono-extension";
+import type { SessionInstructionFiles } from "./types";
 
 /** The host's registered tools (MCP tools included), keyed by effective name. */
 export type OpencodeToolLister = () => Promise<ReadonlyArray<{ readonly id: string }>>;
@@ -54,7 +57,7 @@ export interface OpencodeSwarmPluginOptions {
   /** Receives the tool lister once OpenCode sets the plugin up. */
   onToolRegistry?: (listTools: OpencodeToolLister) => void;
   /** Receives every OpenRouter model response, for the billed cost. */
-  onOpenRouterResponse?: (response: Response) => void;
+  onOpenRouterResponse?: (response: Response, sessionID: string) => void;
   /**
    * Receives each primary model request's final context (system, messages,
    * tools), after this plugin's own edits. OpenCode fires `context` once per
@@ -66,6 +69,57 @@ export interface OpencodeSwarmPluginOptions {
    * `<server>_<tool>`; any other tool is a built-in and goes to native-tool extensions.
    */
   mcpServers?: readonly string[];
+  /** Shared profile mirrors superseded by the runner's private copies. */
+  ignoredInstructionPaths?: readonly string[];
+  /** Read paths for every session on this task's host, including native children. */
+  instructionFiles?: SessionInstructionFiles;
+}
+
+type SessionHook = Parameters<Plugin.Context["session"]["hook"]>[1];
+type SessionRequest = Extract<Parameters<SessionHook>[0], { system: unknown }>;
+
+/** Keep native discovery (including nested project notes). Strip only profile
+ * file blocks from OpenCode's rendered discovery sources and update notices. */
+function omitProfileMirrors(event: SessionRequest, ignored: ReadonlySet<string>): void {
+  const strip = (text: string) => stripOpencodeProfileMirrors(text, ignored);
+  for (const [index, part] of event.system.entries()) {
+    const experimental = part.metadata?.experimental as
+      | { instructions?: { key: string; text: string }[] }
+      | undefined;
+    if (!experimental?.instructions) continue;
+    const instructions = experimental.instructions.map((source) =>
+      source.key === "core/instructions" || source.key === "core/cwd-instructions"
+        ? { ...source, text: strip(source.text) }
+        : source,
+    );
+    event.system[index] = {
+      ...part,
+      text: instructions
+        .map((source) => source.text)
+        .filter(Boolean)
+        .join("\n\n"),
+      metadata: { ...part.metadata, experimental: { ...experimental, instructions } },
+    };
+  }
+  // OpenCode's transcript conversion drops metadata on system notices. Only
+  // look for the SDK's instruction headers there, never in ordinary chat text.
+  for (const [index, message] of event.messages.entries()) {
+    if (message.role === "system") {
+      event.messages[index] = {
+        ...message,
+        content: message.content.map((part) =>
+          part.type === "text" ? { ...part, text: strip(part.text) } : part,
+        ),
+      };
+    } else if (message.role === "user" && message.metadata?.instruction) {
+      event.messages[index] = {
+        ...message,
+        content: message.content.map((part) =>
+          part.type === "text" ? { ...part, text: strip(part.text) } : part,
+        ),
+      };
+    }
+  }
 }
 
 /** The parts of OpenCode's `context` hook event the request measurement reads. */
@@ -123,6 +177,18 @@ export function createOpencodeSwarmPlugin(
   // Outside setup: an OpenCode location reload reactivates this plugin object.
   let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
   let approvedFingerprint: string | undefined;
+  const ignoredInstructions = new Set(options.ignoredInstructionPaths);
+  const sessionInstructions = options.instructionFiles
+    ? resolveTemplateFromCode("system.agent.session_instruction_files", {
+        ...options.instructionFiles,
+      }).text
+    : undefined;
+  const applyInstructionSnapshot = (event: SessionRequest) => {
+    // Native children do not inherit the primary swarm agent's prompt.
+    // Give them the pinned read paths before removing discovered shared mirrors.
+    if (sessionInstructions) event.system.push({ type: "text", text: sessionInstructions });
+    if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
+  };
   /** Built-in calls in flight, so the post report carries a real duration. */
   const nativeStartedAt = new Map<string, number>();
   const nativeCall = (event: { tool: string; id: string; input: unknown }) => ({
@@ -139,7 +205,10 @@ export function createOpencodeSwarmPlugin(
       options.onToolRegistry?.(() => ctx.tool.list());
       const verifyNativeSnapshot = async (sessionID: string) => {
         if (!native || sessionID !== native.rootSessionId()) return;
-        assertNativeInstructionHistory(await ctx.session.context({ sessionID }));
+        assertNativeInstructionHistory(
+          await ctx.session.context({ sessionID }),
+          ignoredInstructions,
+        );
         const current = await ctx.agent.get({ agentID: native.id }).catch(() => undefined);
         if (!nativeSnapshot || !current || !isDeepStrictEqual(current.data, nativeSnapshot)) {
           throw new Error(
@@ -252,11 +321,15 @@ export function createOpencodeSwarmPlugin(
         await verifyNativeSnapshot(event.sessionID);
         if (native && event.sessionID === native.rootSessionId()) {
           verifyOpencodeAgentFingerprint(
-            nativeApprovalArtifact(nativeSnapshot, nativeInstructionsFromContext(event)),
+            nativeApprovalArtifact(
+              nativeSnapshot,
+              nativeInstructionsFromContext(event, ignoredInstructions),
+            ),
             approvedFingerprint ?? "",
           );
         }
         nativeSystem(event);
+        applyInstructionSnapshot(event);
         if (config.isLead) {
           const concurrent = await fetchConcurrentContext(config);
           if (concurrent) event.system.push({ type: "text", text: concurrent });
@@ -276,7 +349,7 @@ export function createOpencodeSwarmPlugin(
         await ctx.session.hook(
           "http.response",
           (event) => {
-            onOpenRouterResponse(event.response);
+            onOpenRouterResponse(event.response, event.sessionID);
           },
           { providerID: "openrouter" },
         );
@@ -287,11 +360,15 @@ export function createOpencodeSwarmPlugin(
         await verifyNativeSnapshot(event.sessionID);
         if (native && event.sessionID === native.rootSessionId()) {
           verifyOpencodeAgentFingerprint(
-            nativeApprovalArtifact(nativeSnapshot, nativeInstructionsFromContext(event)),
+            nativeApprovalArtifact(
+              nativeSnapshot,
+              nativeInstructionsFromContext(event, ignoredInstructions),
+            ),
             approvedFingerprint ?? "",
           );
         }
         nativeSystem(event);
+        applyInstructionSnapshot(event);
         if (!config.taskId) return;
         const task = await fetchTaskDetails(config);
         if (!task) return;

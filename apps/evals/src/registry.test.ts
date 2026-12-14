@@ -223,7 +223,7 @@ describe("CONFIG_PRESETS (v7.7 item 1 — frozen contract)", () => {
       "claude-opus-5.5",
       "claude-sonnet-5.5",
       "codex-6.2-sol",
-      "codex-6.2-astra",
+      "codex-6.3-astra",
       "codex-6-luna",
       "pi-deepseek-v4.1-flash-1017",
     ]);

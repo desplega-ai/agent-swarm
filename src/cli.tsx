@@ -337,7 +337,7 @@ const COMMAND_HELP: Record<
     description:
       "Inspect a repository-local native agent and print its approval fingerprint (no inference or approval write). Run only with trusted project config/plugins.",
     options:
-      "--dir <checkout>  Native project directory\n--agent <id>      Exact native primary agent ID",
+      "--dir <checkout>  Native project directory\n--agent <id>      Exact native primary agent ID\n--raw-instructions  Include shared mirrors (only for hosts without private profile snapshots)",
     examples: "opencode-agent-fingerprint --dir /workspace/repo --agent team/reviewer",
   },
   "codex-login": {

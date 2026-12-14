@@ -199,6 +199,19 @@ Your setup script runs at every container start.
 });
 
 registerTemplate({
+  eventType: "system.agent.session_instruction_files",
+  header: "",
+  defaultBody: `
+The profile instructions for this session are in \`{{claudeMdPath}}\` and \`{{toolsMdPath}}\`. Use these copies for reads and \`update-profile\` for persistent edits.
+`,
+  variables: [
+    { name: "claudeMdPath", description: "Session copy of the profile's CLAUDE.md" },
+    { name: "toolsMdPath", description: "Session copy of the profile's TOOLS.md" },
+  ],
+  category: "system",
+});
+
+registerTemplate({
   eventType: "system.agent.workspace.remote",
   header: "",
   defaultBody: `

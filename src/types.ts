@@ -138,7 +138,7 @@ export const DEFAULT_MODEL_TIER_MAP: Record<ProviderName, Record<ModelTier, stri
     smol: "gpt-6-luna",
     regular: "gpt-6.1-terra",
     smart: "gpt-6.2-sol",
-    ultra: "gpt-6.2-astra",
+    ultra: "gpt-6.3-astra",
   },
   pi: {
     smol: "openrouter/deepseek/deepseek-v4.1-flash-1017",
