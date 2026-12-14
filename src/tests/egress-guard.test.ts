@@ -152,6 +152,7 @@ const DNS: Record<string, string[]> = {
   "agent-fs.mixed.example": ["93.184.216.41", "10.0.0.8"],
   "agent-fs.linklocal.example": ["10.0.0.9", "169.254.169.254"],
   "agent-fs.metadata6.example": ["fd00:ec2::254"],
+  "agent-fs.metadata4.example": ["100.100.100.200"],
 };
 const resolve = async (host: string) => {
   const answer = DNS[host];
@@ -370,6 +371,7 @@ describe("allowPrivateOrigin", () => {
       "agent-fs.mixed.example",
       "agent-fs.linklocal.example",
       "agent-fs.metadata6.example",
+      "agent-fs.metadata4.example",
     ]) {
       const origin = `https://${host}`;
       const guarded = createGuardedFetch(base, {
@@ -410,6 +412,8 @@ describe("allowPrivateOrigin", () => {
       "http://[::ffff:a9fe:a9fe]",
       "http://0.0.0.0",
       "http://[fd00:ec2::254]",
+      "http://100.100.100.200",
+      "http://[fd20:ce::254]",
     ]) {
       const guarded = createGuardedFetch(base, {
         policy: DENY,
@@ -463,6 +467,27 @@ describe("isServiceAddress", () => {
       "198.18.0.1",
       "2606:4700::1",
       "not-an-ip",
+    ]) {
+      expect(isServiceAddress(address)).toBe(false);
+    }
+  });
+
+  test("well-known cloud metadata addresses are never service addresses", () => {
+    for (const address of [
+      "169.254.169.254", // most providers, link-local
+      "169.254.170.2", // container task metadata, link-local
+      "169.254.170.23", // pod identity agent, link-local
+      "169.254.0.23", // link-local
+      "169.254.42.42", // link-local
+      "192.0.0.192", // IETF protocol range
+      "100.100.100.200", // inside CGNAT 100.64.0.0/10
+      "::ffff:100.100.100.200",
+      "fd00:ec2::254", // inside fc00::/7
+      "[fd00:ec2::254]",
+      "fd00:ec2::23", // pod identity agent, inside fc00::/7
+      "fd20:ce::254", // inside fc00::/7
+      "fd00:42::42", // inside fc00::/7
+      "FD00:EC2:0:0:0:0:0:254",
     ]) {
       expect(isServiceAddress(address)).toBe(false);
     }
