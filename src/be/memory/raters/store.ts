@@ -1,5 +1,6 @@
 import { getStorage } from "@/be/storage";
 import { ensure } from "../../../utils/business-use";
+import { emitMemoryRated, memoryRatedEvent } from "../events";
 import { type RatingEvent, REFERENCES_SOURCE_MAX_LENGTH, sanitizeReferencesSource } from "./types";
 
 /**
@@ -33,6 +34,8 @@ export type ApplyRatingResult = {
 export type ApplyRatingContext = {
   taskId?: string;
   contextKey?: string;
+  /** The agent sending the ratings, for `post.memory.rated`. Server raters leave it out. */
+  actorAgentId?: string | null;
 };
 
 export class ExplicitSelfDuplicateError extends Error {
@@ -147,6 +150,14 @@ export async function applyRating(
       }
       appliedEvents.push({ event, sanitizedReferencesSource });
       applied += 1;
+    }
+    // One event per call, after the outermost commit: a rolled-back batch announces nothing.
+    if (appliedEvents.length > 0) {
+      const rated = memoryRatedEvent(
+        appliedEvents.map(({ event }) => event),
+        ctx,
+      );
+      storage.afterCommit(() => emitMemoryRated(rated));
     }
     return { applied, lateRejects, appliedEvents };
   });

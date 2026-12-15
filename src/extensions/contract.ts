@@ -565,7 +565,7 @@ export interface MemoryRef {
 }
 
 /** One logical memory write, sent after it commits. Fetch the content by id under your own permissions. */
-export interface MemoryChangedEvent {
+export interface MemoryDocumentChangedEvent {
   action: "stored" | "edited" | "moved" | "deleted";
   /** Every chunk the write touched. */
   memoryIds: string[];
@@ -579,6 +579,45 @@ export interface MemoryChangedEvent {
   /** True for writes the server makes on its own: task-completion and session-summary memories. */
   automatic: boolean;
   /** `<id>:stored`, `<id>:v<version>` (edited, moved) or `<id>:deleted`: key on it to deduplicate. */
+  changeId: string;
+  at: string;
+}
+
+/** One committed batch of the expiry cleanup: the ids it removed, nothing else. */
+export interface MemoryPurgedEvent {
+  action: "purged";
+  /** Every row the batch removed, at most 500. */
+  memoryIds: string[];
+  automatic: true;
+  /** `purge:<first id>:<count>`: key on it to deduplicate. */
+  changeId: string;
+  at: string;
+}
+
+/** A memory write or an expiry purge. Narrow on `action`: only a purge has no `memory`. */
+export type MemoryChangedEvent = MemoryDocumentChangedEvent | MemoryPurgedEvent;
+
+/** One applied rating, without its reasoning or references source. */
+export interface MemoryRating {
+  memoryId: string;
+  /** In [-1, 1]: positive is useful, negative misleading. */
+  signal: number;
+  /** In [0, 1]. */
+  weight: number;
+  /** The rater, such as `explicit-self`, `llm` or `implicit-citation`. */
+  source: string;
+}
+
+/** One rating call whose ratings committed. Rejected ratings are not listed. */
+export interface MemoryRatedEvent {
+  /** The task the ratings belong to, when the rater named one. */
+  taskId?: string;
+  /** The first 100 applied ratings; `count` is the total. */
+  ratings: MemoryRating[];
+  count: number;
+  /** The agent that sent the ratings, when known. Server raters name none. */
+  actorAgentId?: string;
+  /** A fresh id per call: ratings add up, so a retried call is a second rating. */
   changeId: string;
   at: string;
 }
@@ -709,6 +748,7 @@ export interface SwarmEventMap {
   "post.vcs.event": { event: VcsEvent; modify: never; result: void };
   "post.jira.issue": { event: JiraIssueEvent; modify: never; result: void };
   "post.memory.changed": { event: MemoryChangedEvent; modify: never; result: void };
+  "post.memory.rated": { event: MemoryRatedEvent; modify: never; result: void };
   "post.tool.call": { event: ToolCallCompletedEvent; modify: never; result: void };
 }
 
