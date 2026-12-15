@@ -1,4 +1,5 @@
 import { recordExtensionOrigin } from "../extensions/origin";
+import { assertForkCreator } from "./assets/fork-dependencies";
 import {
   type CreateSessionCostInput,
   insertSessionCost,
@@ -1467,7 +1468,11 @@ export async function moveAssetKey(input: {
   await assertAssetKeyMovesAllowed();
   const previousKey = await currentAssetKey(input.entityType, input.id);
   if (!previousKey) return false;
-  if (previousKey === key && input.entityType !== "task") return {};
+  if (previousKey === key && input.entityType !== "task") {
+    if (input.entityType === "schedule" || input.entityType === "workflow")
+      await assertForkCreator(input.entityType, input.id, input.changedByAgentId);
+    return {};
+  }
   if (input.entityType === "file") {
     const mapping = await getAssetKeyMapping(input.id);
     if (mapping?.sourceEntityType === "task-attachment") {
@@ -1490,12 +1495,16 @@ export async function moveAssetKey(input: {
       if (movedTaskIds === false) return false;
       return { movedTaskIds };
     }
+    const caller =
+      input.entityType === "schedule" || input.entityType === "workflow"
+        ? await assertForkCreator(input.entityType, input.id, input.changedByAgentId)
+        : null;
     // Workflows, schedules and scripts also record the moving agent.
     await storage.repos.assets.setAssetKey(input.entityType, input.id, {
       key,
       now,
       changedBy: input.changedBy ?? null,
-      changedByAgentId: input.changedByAgentId ?? null,
+      changedByAgentId: caller ? (caller.agentId ?? null) : (input.changedByAgentId ?? null),
     });
     await insertAssetKeyHistory({
       entityType: input.entityType,
@@ -4904,17 +4913,48 @@ export async function getScheduledTasks(
     hideCompleted: filters?.hideCompleted !== false,
     limit: filters?.limit,
   });
-  return opts?.slim ? rows.map(rowToScheduledTaskSummary) : rows.map(rowToScheduledTask);
+  return opts?.slim
+    ? withForkDiagnostics("schedule", rows.map(rowToScheduledTaskSummary))
+    : withForkDiagnostics("schedule", rows.map(rowToScheduledTask));
 }
 
 export async function getScheduledTaskById(id: string): Promise<ScheduledTask | null> {
   const row = await getStorage().repos.schedules.findScheduledTaskById(id);
-  return row ? rowToScheduledTask(row) : null;
+  return row ? withForkDiagnostic("schedule", rowToScheduledTask(row)) : null;
 }
 
 export async function getScheduledTaskByName(name: string): Promise<ScheduledTask | null> {
   const row = await getStorage().repos.schedules.findScheduledTaskByName(name);
-  return row ? rowToScheduledTask(row) : null;
+  return row ? withForkDiagnostic("schedule", rowToScheduledTask(row)) : null;
+}
+
+/** One metadata read covers a complete list, including its slim projection. */
+async function withForkDiagnostics<T extends { id: string }>(
+  kind: "schedule" | "workflow",
+  assets: T[],
+): Promise<T[]> {
+  if (!assets.length) return assets;
+  const diagnostics = new Map(
+    (
+      await getStorage().repos.assets.listForks(
+        kind,
+        assets.map((asset) => asset.id),
+      )
+    )
+      .filter((row) => row.diagnostic)
+      .map((row) => [row.assetId, row.diagnostic!]),
+  );
+  return assets.map((asset) =>
+    diagnostics.has(asset.id) ? { ...asset, dependencyError: diagnostics.get(asset.id) } : asset,
+  );
+}
+
+async function withForkDiagnostic<T extends { id: string }>(
+  kind: "schedule" | "workflow",
+  asset: T,
+): Promise<T> {
+  const fork = await getStorage().repos.assets.findFork(kind, asset.id);
+  return fork?.diagnostic ? { ...asset, dependencyError: fork.diagnostic } : asset;
 }
 
 export interface CreateScheduledTaskData {
@@ -5104,6 +5144,7 @@ export async function deleteScheduledTask(id: string): Promise<boolean> {
     // Favorites carry no FK to the entity; drop every user's star with it.
     await storage.repos.users.deleteFavoritesOfItem("schedule", id);
     const deleted = await storage.repos.schedules.deleteScheduledTask(id);
+    if (deleted > 0) await storage.repos.assets.deleteFork("schedule", id);
     if (deleted > 0 && deferredParentId) {
       storage.afterCommit(async () => {
         try {
@@ -6043,7 +6084,7 @@ export async function createWorkflow(
 
 export async function getWorkflow(id: string): Promise<Workflow | null> {
   const row = await getStorage().repos.workflows.findWorkflowById(id);
-  return row ? rowToWorkflow(row) : null;
+  return row ? withForkDiagnostic("workflow", rowToWorkflow(row)) : null;
 }
 
 /**
@@ -6112,7 +6153,9 @@ export async function listWorkflows(
     scheduleId: filters?.scheduleId,
     limit: filters?.limit,
   });
-  return opts?.slim ? rows.map(rowToWorkflowSummary) : rows.map(rowToWorkflow);
+  return opts?.slim
+    ? withForkDiagnostics("workflow", rows.map(rowToWorkflowSummary))
+    : withForkDiagnostics("workflow", rows.map(rowToWorkflow));
 }
 
 export async function updateWorkflow(
@@ -6199,6 +6242,7 @@ async function deleteWorkflowRows(id: string, source?: "api" | "mcp"): Promise<b
   await tombstoneWorkflowIdempotencyKeys(id);
   // 6. Delete workflow
   const deleted = (await workflows.deleteWorkflow(id)) > 0;
+  if (deleted) await getStorage().repos.assets.deleteFork("workflow", id);
   if (deleted) {
     // afterCommit: a caller's transaction that rolls back must not report the delete.
     const requestUserId = getCurrentRequestUserId();

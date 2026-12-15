@@ -141,6 +141,15 @@ export async function createUser(ctx: ScenarioContext, label: string): Promise<s
   return id;
 }
 
+/** A shared test server grants admin to the first user only. Set required roles explicitly. */
+export async function grantFixtureAdmin(ctx: ScenarioContext, userId: string): Promise<void> {
+  expectStatus(
+    await ctx.api("PUT", `/api/users/${userId}/roles`, { body: { roles: ["admin"] } }),
+    [200],
+    "grant the fixture user the admin role",
+  );
+}
+
 /** Headers that make the operator key act as this dashboard user. */
 export function asUser(userId: string): Record<string, string> {
   return { "X-Swarm-User-Id": userId };

@@ -5,7 +5,9 @@ import { normalizeAssetKey } from "../assets/key";
 import { sourceMoveError, sourceOfKey } from "../assets/source-key";
 import { auditAssetKeysAsync } from "../be/asset-key-audit";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
-import { resolveHttpRequesterUserId } from "../be/audit-user";
+import { AssetForkError, forkAsset } from "../be/assets/fork";
+import { ForkDependencyError } from "../be/assets/fork-dependencies";
+import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import {
   AssetKeyMovesBlockedError,
   getRootTaskChain,
@@ -21,15 +23,45 @@ import { can, type RbacResource } from "../rbac";
 import {
   type AssetEntityType,
   AssetEntityTypeSchema,
+  AssetForkInputSchema,
+  AssetForkKindSchema,
+  AssetForkResultSchema,
   AssetKeyMappingSchema,
   AssetKeySchema,
   AssetSummarySchema,
 } from "../types";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
-import { requestPrincipal, requireAuthKind } from "./request-principal";
+import { assetForkPrincipal, requestPrincipal, requireAuthKind } from "./request-principal";
 import { route } from "./route-def";
 import { canReadSession, hasSessionWrite, SESSION_READ_DENIED } from "./session-access";
 import { jsonError } from "./utils";
+
+const forkAssetRoute = route({
+  method: "post",
+  path: "/api/assets/{kind}/{id}/fork",
+  pattern: ["api", "assets", null, null, "fork"],
+  operationId: "assets_fork",
+  summary: "Copy an asset under a new name",
+  description:
+    "Create an independent copy as the authenticated caller. Schedules and workflows start disabled. The response identifies references to package assets.",
+  tags: ["Assets"],
+  params: z.object({ kind: AssetForkKindSchema, id: z.string().uuid() }),
+  body: AssetForkInputSchema.pick({ name: true }),
+  bodyRequired: true,
+  rbac: {
+    ungated:
+      "forkAsset checks source visibility and the destination permission inside the copy transaction for each asset kind and scope",
+  },
+  responses: {
+    201: { description: "Independent copy created", schema: AssetForkResultSchema },
+    400: { description: "Invalid asset kind, ID, or name" },
+    403: { description: "Source access or destination permission denied" },
+    404: { description: "Source asset not found" },
+    409: { description: "The destination name already exists" },
+    422: { description: "Invalid stored asset content" },
+  },
+});
 
 const AssetKeyAuditIssueSchema = z.object({
   severity: z.enum(["fatal", "warning"]),
@@ -240,6 +272,27 @@ export async function handleAssets(
   queryParams: URLSearchParams,
   myAgentId: string | undefined,
 ): Promise<boolean> {
+  if (forkAssetRoute.match(req.method, pathSegments)) {
+    const parsed = await forkAssetRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    try {
+      const result = await forkAsset(
+        { ...parsed.params, ...parsed.body },
+        {
+          source: "http",
+          resolve: async () => ({
+            principal: await assetForkPrincipal(getRequestAuth(req), myAgentId),
+            actor: await resolveHttpAuditUserId(req, myAgentId),
+          }),
+        },
+      );
+      forkAssetRoute.respond(res, 201, result);
+    } catch (error) {
+      if (!(error instanceof AssetForkError)) throw error;
+      jsonError(res, error.message, error.status);
+    }
+    return true;
+  }
   if (keyAuditRoute.match(req.method, pathSegments)) {
     const parsed = await keyAuditRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
@@ -404,7 +457,15 @@ export async function handleAssets(
         return true;
       }
       const message = error instanceof Error ? error.message : String(error);
-      jsonError(res, message, error instanceof AssetKeyMovesBlockedError ? 409 : 400);
+      jsonError(
+        res,
+        message,
+        error instanceof ForkDependencyError
+          ? error.status
+          : error instanceof AssetKeyMovesBlockedError
+            ? 409
+            : 400,
+      );
     }
     return true;
   }

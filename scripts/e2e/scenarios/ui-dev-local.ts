@@ -11,6 +11,7 @@ import {
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { repoRoot, reservedPort } from "../sut";
+import { grantFixtureAdmin } from "./core-helpers";
 import { registerAgent } from "./knowledge-helpers";
 import { upsertScript } from "./script-helpers";
 import { uiDev } from "./ui-dev-remote";
@@ -232,6 +233,7 @@ export const uiDevLocal: Scenario = {
     });
     expectStatus(user, [200], "create the source dashboard user");
     const userId = asString(asRecord(asRecord(user.json).user).id, "user id");
+    await grantFixtureAdmin(ctx, userId);
     const cleanup: [string, string][] = [];
     const scriptName = `e2e-ui-dev-local-${ctx.nonce}`;
     try {

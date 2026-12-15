@@ -3096,6 +3096,12 @@
         "class": "bigint",
         "evidence": "Migration 449 pins the active integer version for extension execution."
       }
+    },
+    "asset_forks": {
+      "revision": {
+        "class": "bigint",
+        "evidence": "The repository increments the fork target revision."
+      }
     }
   }
 }

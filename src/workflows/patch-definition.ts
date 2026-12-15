@@ -77,7 +77,11 @@ export async function patchWorkflowDefinition(options: {
       return { ok: false, reason: "invalid", errors: modelErrors };
     }
 
-    await checkWorkflowUserWrite(existing, { ...updates, definition: patchResult.definition });
+    const caller = await checkWorkflowUserWrite(
+      existing,
+      { ...updates, definition: patchResult.definition },
+      snapshotAgentId,
+    );
 
     let version: number | null = null;
     if (snapshotOptional) {
@@ -96,7 +100,7 @@ export async function patchWorkflowDefinition(options: {
       ...updates,
       definition: patchResult.definition,
       updatedBy: updates?.updatedBy ?? null,
-      updatedByAgentId: snapshotAgentId ?? null,
+      updatedByAgentId: caller ? (caller.agentId ?? null) : (snapshotAgentId ?? null),
     });
     if (!workflow) return { ok: false, reason: "not_found" };
 

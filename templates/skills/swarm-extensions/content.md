@@ -45,7 +45,10 @@ Independent assets have `managedBy: null`. A disabled package keeps its lock.
 - Managed profiles allow no edits. Worker copies remain independent.
 
 A package edit or deletion returns HTTP 403 with code `managed_by_extension`. MCP returns the same reason and names the owner.
-Use `asset-fork` for a local copy. Never retry through a file import or remote sync. Mixed writes fail as a unit.
+Use `asset-fork` with `kind`, the source `id` and a new `name`. Never retry through a file import or remote sync.
+A mixed write fails as a unit. The copy has a new ID and receives no package updates.
+Check `dependencies` before you enable a schedule or workflow. Select an independent workflow for any managed workflow target.
+If `dependencyError` names a missing target, select a valid target and verify its scope before you enable the copy.
 Use `agent-profile-update` and `agent-profile-delete` with the reviewed revision for independent profiles.
 A stale revision returns 409. Read the current profile before retrying.
 

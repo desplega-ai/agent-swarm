@@ -82,6 +82,11 @@ describe("acquireScriptApiCredential", () => {
     }
     // The token is revoked once the run releases it.
     expect(await resolveSessionToken(credential.apiKey)).toBeNull();
+    const strict = await acquireScriptApiCredential(agentId, {}, undefined, { requireAgent: true });
+    expect(strict.apiKey).not.toBe(getApiKey());
+    expect((await resolveSessionToken(strict.apiKey!))?.agentId).toBe(agentId);
+    await strict.release();
+    expect(await resolveSessionToken(strict.apiKey!)).toBeNull();
   });
 
   test("mints nothing for a system run with no real agent", async () => {
@@ -95,6 +100,10 @@ describe("acquireScriptApiCredential", () => {
     } finally {
       await credential.release();
     }
+    await expect(
+      acquireScriptApiCredential("schedule", {}, undefined, { requireAgent: true }),
+    ).rejects.toThrow("no verified worker caller");
+    expect(await scriptRunTokens("schedule")).toHaveLength(0);
   });
 });
 

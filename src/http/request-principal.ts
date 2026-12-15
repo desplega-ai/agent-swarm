@@ -111,6 +111,23 @@ export async function resolvePrincipalFromAuth(
   }
 }
 
+/** Page code acts as its verified execution agent. Missing authentication grants no fork rights. */
+export async function assetForkPrincipal(
+  auth: HttpRequestAuth | null | undefined,
+  agentId: string | undefined,
+): Promise<RbacPrincipal | null> {
+  if (!auth) return null;
+  if (auth.page && (auth.kind === "user" || auth.kind === "operator")) {
+    return resolvePrincipalFromAuth(null, auth.page.executionAgentId, {
+      requireRegisteredAgent: true,
+    });
+  }
+  return resolvePrincipalFromAuth(auth, agentId, {
+    precedence: "agent-first",
+    requireRegisteredAgent: true,
+  });
+}
+
 /**
  * The RBAC principal of an HTTP request, for a handler-side `can()` check.
  * Operator and user request auth win over the X-Agent-ID header (an operator

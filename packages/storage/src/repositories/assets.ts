@@ -22,6 +22,29 @@ export type AssetKeyTable = (typeof ASSET_KEY_TABLES)[number];
 
 export type AssetKeyRow = { id: string; key: string | null };
 
+export type ForkAutomationKind = "schedule" | "workflow";
+export type ForkAutomationRow = {
+  kind: ForkAutomationKind;
+  assetId: string;
+  agentId: string | null;
+  userId: string | null;
+  revision: number;
+  diagnostic: string | null;
+};
+export type ForkDependencyRow = {
+  kind: ForkAutomationKind;
+  assetId: string;
+  reference: string;
+  selector: string;
+  targetKind: "script" | "workflow";
+  targetId: string;
+  targetName: string;
+  scope: "global" | "agent" | "swarm";
+  scopeId: string | null;
+  extensionId: string;
+  extensionName: string;
+};
+
 export type AttachmentMappingAuditRow = { attachment_id: string; mapping_id: string | null };
 
 export type MappingSourceAuditRow = {
@@ -149,6 +172,27 @@ const ASSET_TABLES: Record<AssetEntityKind, string> = {
 };
 
 export interface AssetsRepository {
+  insertFork(row: ForkAutomationRow, now: string): Promise<void>;
+  findFork(kind: ForkAutomationKind, assetId: string): Promise<ForkAutomationRow | null>;
+  listForks(kind: ForkAutomationKind, assetIds: readonly string[]): Promise<ForkAutomationRow[]>;
+  listForkDependencies(kind: ForkAutomationKind, assetId: string): Promise<ForkDependencyRow[]>;
+  listForkTargetDependents(
+    targetKind: "script" | "workflow",
+    targetId: string,
+  ): Promise<ForkDependencyRow[]>;
+  replaceForkDependencies(
+    kind: ForkAutomationKind,
+    assetId: string,
+    rows: ForkDependencyRow[],
+    now: string,
+  ): Promise<void>;
+  setForkDiagnostic(
+    kind: ForkAutomationKind,
+    assetId: string,
+    diagnostic: string | null,
+    now: string,
+  ): Promise<void>;
+  deleteFork(kind: ForkAutomationKind, assetId: string): Promise<void>;
   /** Rows of each list come in insertion order. */
   readAssetKeyAuditData(): Promise<AssetKeyAuditData>;
   /** The subset of `ids` that name an existing user. */
@@ -227,6 +271,84 @@ export interface AssetsRepository {
 
 export abstract class BaseAssetsRepository implements AssetsRepository {
   constructor(protected readonly db: SqlExecutor) {}
+
+  async insertFork(r: ForkAutomationRow, now: string): Promise<void> {
+    await this.db.run(sql`INSERT INTO asset_forks
+      (kind, "assetId", "agentId", "userId", revision, diagnostic, "createdAt", "updatedAt", created_by, updated_by)
+      VALUES (${r.kind}, ${r.assetId}, ${r.agentId}, ${r.userId}, ${r.revision}, ${r.diagnostic}, ${now}, ${now}, ${r.userId}, ${r.userId})`);
+  }
+
+  findFork(kind: ForkAutomationKind, assetId: string): Promise<ForkAutomationRow | null> {
+    return this.db.get<ForkAutomationRow>(sql`SELECT kind, "assetId", "agentId", "userId", revision, diagnostic
+      FROM asset_forks WHERE kind = ${kind} AND "assetId" = ${assetId}`);
+  }
+
+  async listForks(
+    kind: ForkAutomationKind,
+    assetIds: readonly string[],
+  ): Promise<ForkAutomationRow[]> {
+    const rows: ForkAutomationRow[] = [];
+    const ids = [...new Set(assetIds)];
+    for (let offset = 0; offset < ids.length; offset += 200) {
+      const batch = sqlJoin(
+        ids.slice(offset, offset + 200).map((id) => sql`${id}`),
+        sql`, `,
+      );
+      rows.push(
+        ...(await this.db.query<ForkAutomationRow>(sql`SELECT kind, "assetId", "agentId", "userId", revision, diagnostic
+        FROM asset_forks WHERE kind = ${kind} AND "assetId" IN (${batch}) ORDER BY "assetId"`)),
+      );
+    }
+    return rows;
+  }
+
+  listForkDependencies(kind: ForkAutomationKind, assetId: string): Promise<ForkDependencyRow[]> {
+    return this.db.query<ForkDependencyRow>(sql`SELECT kind, "assetId", reference, selector, "targetKind", "targetId", "targetName", scope, "scopeId", "extensionId", "extensionName" FROM asset_fork_dependencies
+      WHERE kind = ${kind} AND "assetId" = ${assetId} ORDER BY reference`);
+  }
+
+  listForkTargetDependents(
+    targetKind: "script" | "workflow",
+    targetId: string,
+  ): Promise<ForkDependencyRow[]> {
+    return this.db.query<ForkDependencyRow>(sql`SELECT kind, "assetId", reference, selector, "targetKind", "targetId", "targetName", scope, "scopeId", "extensionId", "extensionName" FROM asset_fork_dependencies
+      WHERE "targetKind" = ${targetKind} AND "targetId" = ${targetId} ORDER BY kind, "assetId", reference`);
+  }
+
+  async replaceForkDependencies(
+    kind: ForkAutomationKind,
+    assetId: string,
+    rows: ForkDependencyRow[],
+    now: string,
+  ): Promise<void> {
+    await this.db.run(
+      sql`DELETE FROM asset_fork_dependencies WHERE kind = ${kind} AND "assetId" = ${assetId}`,
+    );
+    for (const r of rows) {
+      if (r.kind !== kind || r.assetId !== assetId)
+        throw new Error("Fork dependency owner does not match");
+      await this.db.run(sql`INSERT INTO asset_fork_dependencies
+        (kind, "assetId", reference, selector, "targetKind", "targetId", "targetName", scope, "scopeId", "extensionId", "extensionName")
+        VALUES (${kind}, ${assetId}, ${r.reference}, ${r.selector}, ${r.targetKind}, ${r.targetId}, ${r.targetName},
+          ${r.scope}, ${r.scopeId}, ${r.extensionId}, ${r.extensionName})`);
+    }
+    await this.db.run(sql`UPDATE asset_forks SET revision = revision + 1, diagnostic = NULL, "updatedAt" = ${now}
+      WHERE kind = ${kind} AND "assetId" = ${assetId}`);
+  }
+
+  async setForkDiagnostic(
+    kind: ForkAutomationKind,
+    assetId: string,
+    diagnostic: string | null,
+    now: string,
+  ): Promise<void> {
+    await this.db.run(sql`UPDATE asset_forks SET diagnostic = ${diagnostic}, "updatedAt" = ${now}
+      WHERE kind = ${kind} AND "assetId" = ${assetId}`);
+  }
+
+  async deleteFork(kind: ForkAutomationKind, assetId: string): Promise<void> {
+    await this.db.run(sql`DELETE FROM asset_forks WHERE kind = ${kind} AND "assetId" = ${assetId}`);
+  }
 
   abstract readAssetKeyAuditData(): Promise<AssetKeyAuditData>;
   abstract existingUserIds(ids: readonly string[]): Promise<Set<string>>;

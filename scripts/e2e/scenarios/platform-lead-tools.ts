@@ -12,11 +12,11 @@ import {
   registerAgent,
   startMockServer,
 } from "./platform-helpers";
+import { retireAgent } from "./platformb-helpers";
 
 // The tools only a lead agent may use fully: writing and deleting swarm config, swarm-scope and
 // cross-agent MCP server management, and the Kapso WhatsApp number registry with its signed
-// inbound webhook. This scenario registers one dedicated lead; a lead changes task routing for
-// every later scenario, so it runs last in the platform band and uses a worker as the target.
+// inbound webhook. This scenario retires its dedicated lead and target worker after each run.
 
 export const platformLeadTools: Scenario = {
   name: "platform-lead-tools",
@@ -26,6 +26,10 @@ export const platformLeadTools: Scenario = {
     const prefix = `E2E_LEAD_${ctx.nonce.toUpperCase()}`;
     const leadId = await registerAgent(ctx, "lead", { lead: true });
     const workerId = await registerAgent(ctx, "lead-target");
+    cleanup.add("retire agents", async () => {
+      await retireAgent(ctx, leadId);
+      await retireAgent(ctx, workerId);
+    });
     const lead = await ctx.connectMcp(leadId);
     const worker = await ctx.connectMcp(workerId);
     try {
@@ -632,8 +636,7 @@ export const platformLeadTools: Scenario = {
       await lead.close();
       await worker.close();
       // Deleting global config schedules a debounced integrations reload that restarts the Slack
-      // app. This is the last scenario of the platform band, so wait for that restart instead of
-      // handing a reconnecting Slack to the next scenario.
+      // app. Wait for that restart before the next scenario uses Slack.
       const slackOpens = () => ctx.slack.apiCalls("apps.connections.open").length;
       const opensBefore = slackOpens();
       await cleanup.run();

@@ -213,8 +213,11 @@ export interface SkillsRepository {
   /** Bumps the invocation counter and sets `lastInvokedAt`. */
   bumpInvocationCount(skillId: string, at: string): Promise<void>;
   setUpdatedBy(skillId: string, userId: string | null, agentId: string | null): Promise<void>;
-  /** Swarm-scope rows with the name, ordered by createdAt, then id. */
-  listSwarmSkillsByName(name: string): Promise<{ id: string; ownerAgentId: string | null }[]>;
+  /** Shared rows with the name and scope, ordered by createdAt, then id. */
+  listSharedSkillsByName(
+    name: string,
+    scope: "global" | "swarm",
+  ): Promise<{ id: string; ownerAgentId: string | null }[]>;
   /** The id of the ownerless (scope, name) row. */
   findOwnerlessSkillId(name: string, scope: string): Promise<string | null>;
   /**
@@ -379,9 +382,12 @@ export abstract class BaseSkillsRepository implements SkillsRepository {
     );
   }
 
-  listSwarmSkillsByName(name: string): Promise<{ id: string; ownerAgentId: string | null }[]> {
+  listSharedSkillsByName(
+    name: string,
+    scope: "global" | "swarm",
+  ): Promise<{ id: string; ownerAgentId: string | null }[]> {
     return this.db.query<{ id: string; ownerAgentId: string | null }>(sql`
-      SELECT id, "ownerAgentId" FROM skills WHERE name = ${name} AND scope = 'swarm'
+      SELECT id, "ownerAgentId" FROM skills WHERE name = ${name} AND scope = ${scope}
       ORDER BY "createdAt", id`);
   }
 

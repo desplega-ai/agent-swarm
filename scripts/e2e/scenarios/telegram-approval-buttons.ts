@@ -1,6 +1,7 @@
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { deleteConfig, putConfig, registerAgent, reloadConfig } from "./platform-helpers";
+import { retireAgent } from "./platformb-helpers";
 import {
   createWorkflow,
   registerWorker,
@@ -85,6 +86,7 @@ export const telegramApprovalButtons: Scenario = {
     );
 
     let configId: string | undefined;
+    const agents: string[] = [];
     try {
       configId = asString(
         (
@@ -124,6 +126,7 @@ export const telegramApprovalButtons: Scenario = {
       // A non-lead writer: the step fails before any approval or Telegram send.
       const deniedTitle = `Telegram denied ${ctx.nonce}`;
       const workerId = await registerWorker(ctx, "tg-appr");
+      agents.push(workerId);
       const deniedWorkflowId = await createWorkflow(
         ctx,
         "tg-denied",
@@ -146,6 +149,7 @@ export const telegramApprovalButtons: Scenario = {
 
       const title = `Telegram approve ${ctx.nonce}`;
       const leadId = await registerAgent(ctx, "tg-appr-lead", { lead: true });
+      agents.push(leadId);
       const workflowId = await createWorkflow(
         ctx,
         "tg-approve",
@@ -271,7 +275,7 @@ export const telegramApprovalButtons: Scenario = {
           await reloadConfig(ctx);
         }
       } finally {
-        mock.stop(true);
+        await Promise.all([...agents.map((id) => retireAgent(ctx, id)), mock.stop(true)]);
       }
     }
   },

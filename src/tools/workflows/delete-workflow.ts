@@ -27,7 +27,7 @@ export const registerDeleteWorkflowTool = (server: McpServer) => {
       if (denied) return denied;
       try {
         const deleted = await getStorage().transaction(async () => {
-          await checkManagedWrite("workflow", id, "delete");
+          await checkManagedWrite("workflow", id, "delete", requestInfo.agentId);
           return deleteWorkflow(id, "mcp");
         });
         if (!deleted) {

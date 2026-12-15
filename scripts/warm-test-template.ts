@@ -4,7 +4,7 @@
  * AGENT_SWARM_TEST_TEMPLATE_PATH skip re-hashing 280+ migration files and
  * importing seed-prompt-templates in every isolated process.
  */
-import { Database } from "bun:sqlite";
+import "./test-sqlite";
 import { createHash } from "node:crypto";
 import {
   existsSync,
@@ -24,22 +24,6 @@ import { getAllTemplateDefinitions } from "../src/prompts/registry";
 
 if (process.env.AGENT_SWARM_TEST_TEMPLATE_CACHE === "0") {
   process.exit(0);
-}
-
-if (process.platform === "darwin") {
-  for (const candidate of [
-    "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
-    "/usr/local/opt/sqlite/lib/libsqlite3.dylib",
-  ]) {
-    if (existsSync(candidate)) {
-      try {
-        Database.setCustomSQLite(candidate);
-      } catch {
-        // Already loaded or unavailable.
-      }
-      break;
-    }
-  }
 }
 
 process.env.SECRETS_ENCRYPTION_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";

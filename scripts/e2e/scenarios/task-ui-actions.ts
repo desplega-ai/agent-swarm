@@ -8,6 +8,7 @@ import {
   createAssignedTask,
   createUser,
   expectToolOk,
+  grantFixtureAdmin,
   registerLead,
   registerWorker,
   retireAgent,
@@ -190,6 +191,7 @@ export const taskUiScriptActions: Scenario = {
       });
       expectStatus(operatorWrite, [403], "operator writes UI_SPEC_SCRIPT_ACTIONS");
       const admin = await createUser(ctx, "ui-script-admin");
+      await grantFixtureAdmin(ctx, admin);
       const minted = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
         body: { label: `e2e ${ctx.nonce}` },
       });

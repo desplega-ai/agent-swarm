@@ -1,4 +1,15 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  assertForkAvailable,
+  assertForkChild,
+  assertForkCreator,
+  assertForkEditor,
+  currentForkDispatch,
+  ForkDependencyError,
+  type ForkRunOrigin,
+  sameForkOrigin,
+} from "../be/assets/fork-dependencies";
+import { getWorkflowRunStep } from "../be/db";
 import { getAgentHeader, isExtensionAgent, isRetiredExtensionAgent } from "../be/db/agents";
 import { getRunWorkflow } from "../be/db/workflow-run-definitions";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
@@ -9,9 +20,16 @@ import {
   resolveExtensionIdentity,
 } from "../extensions/identity";
 import type { Workflow } from "../types";
+import type { WorkflowExecutionOptions } from "./engine";
 
 export type WorkflowRunPrincipal =
-  | { ok: true; agentId?: string; extension?: ExtensionIdentity }
+  | {
+      ok: true;
+      agentId?: string;
+      userId?: string;
+      extension?: ExtensionIdentity;
+      fork?: ForkRunOrigin;
+    }
   | { ok: false; error: string; blocked?: true; pause?: true };
 
 const stepPrincipal = new AsyncLocalStorage<{ runId: string; principal: WorkflowRunPrincipal }>();
@@ -35,6 +53,49 @@ function paused(error: string): WorkflowRunPrincipal {
   return { ok: false, error: `Execution paused for caller review: ${error}`, pause: true };
 }
 
+/** Admit a fork only from its creator, its checked timer, or its checked parent step. */
+export async function assertWorkflowForkAdmission(
+  workflow: Workflow,
+  options: WorkflowExecutionOptions,
+): Promise<void> {
+  const own = await getStorage().repos.assets.findFork("workflow", workflow.id);
+  if (!own && !options.fork) return;
+  if (options.extension)
+    throw new ForkDependencyError(
+      "An extension cannot execute a fork with the creator's authority",
+      403,
+    );
+  if (options.fork) {
+    let trusted =
+      options.scheduleId === options.fork.id &&
+      options.fork.kind === "schedule" &&
+      sameForkOrigin(currentForkDispatch(), options.fork);
+    if (options.parentStepId) {
+      const step = await getWorkflowRunStep(options.parentStepId);
+      const parent = step ? currentWorkflowPrincipal(step.runId) : undefined;
+      trusted = !!(
+        step?.status === "running" &&
+        parent?.ok &&
+        sameForkOrigin(parent.fork, options.fork)
+      );
+    }
+    if (!trusted)
+      throw new ForkDependencyError(
+        "Automatic execution requires this fork's own timer or a child step of the same verified fork.",
+        403,
+      );
+    const principal = await resolveForkPrincipal(workflow, options.fork);
+    if (!principal.ok) throw new ForkDependencyError(principal.error);
+    return;
+  }
+  if (options.parentStepId || options.triggerType === "event" || options.triggerType === "schedule")
+    throw new ForkDependencyError(
+      "Automatic triggers cannot use a fork creator's authority. Use the fork's own timer or a child of that verified fork.",
+      403,
+    );
+  await assertForkCreator("workflow", workflow.id, options.triggeredByAgentId);
+}
+
 /**
  * The agent a run's `swarm-script` and `sub-workflow` nodes act as: the
  * workflow's creator, else the agent the server stamped on the run. Any agent
@@ -48,7 +109,15 @@ export async function decideWorkflowRunPrincipal(
   workflow: Workflow | null,
   triggeredByAgentId: string | null | undefined,
   inheritedExtension?: ExtensionIdentity,
+  inheritedFork?: ForkRunOrigin,
 ): Promise<WorkflowRunPrincipal> {
+  const fork = workflow ? await getStorage().repos.assets.findFork("workflow", workflow.id) : null;
+  const origin =
+    inheritedFork ??
+    (fork ? { kind: "workflow" as const, id: fork.assetId, revision: fork.revision } : undefined);
+  if (origin && inheritedExtension)
+    return paused("An extension cannot execute a fork with the fork creator's authority");
+  if (origin) return resolveForkPrincipal(workflow, origin);
   if (inheritedExtension && !workflow) return paused("The child workflow is missing");
   if (workflow) {
     try {
@@ -120,6 +189,8 @@ export async function resolveWorkflowRunPrincipal(
     if (!managed.length) return paused("The package workflow has no verified caller");
   }
   if (row.principal === null) {
+    if (workflow && (await getStorage().repos.assets.findFork("workflow", workflow.id)))
+      return paused("This fork has no pinned caller");
     if (!workflow) return paused("This legacy run has no workflow");
     const owners = await getStorage().repos.extensions.findAssetsById("workflow", workflow.id);
     if (owners.length) return paused("This managed workflow has no pinned extension identity");
@@ -142,6 +213,28 @@ export async function resolveWorkflowRunPrincipal(
   const owners = workflow
     ? await getStorage().repos.extensions.findAssetsById("workflow", workflow.id)
     : [];
+  if (raw.kind === "fork") {
+    if (!workflow || owners.length || !onlyKeys(raw, ["kind", "fork", "agentId", "userId"]))
+      return paused("The stored fork identity is invalid");
+    const origin = raw.fork as Partial<ForkRunOrigin> | null;
+    if (
+      !origin ||
+      typeof origin !== "object" ||
+      !onlyKeys(origin, ["kind", "id", "revision"]) ||
+      (origin.kind !== "schedule" && origin.kind !== "workflow") ||
+      typeof origin.id !== "string" ||
+      !Number.isSafeInteger(origin.revision) ||
+      (origin.revision as number) < 1
+    )
+      return paused("The stored fork origin is invalid");
+    const pinned = await getRunWorkflow({ id: runId, workflowId: workflow.id });
+    const principal = await resolveForkPrincipal(pinned, origin as ForkRunOrigin);
+    if (principal.ok && (raw.agentId !== principal.agentId || raw.userId !== principal.userId))
+      return paused("The stored fork caller does not match its verified creator");
+    return principal;
+  }
+  if (workflow && (await getStorage().repos.assets.findFork("workflow", workflow.id)))
+    return paused("This fork has no pinned fork identity");
   if (raw.kind === "extension") {
     if (
       !onlyKeys(raw, ["kind", "extensionId", "version"]) ||
@@ -206,6 +299,30 @@ export async function resolveWorkflowRunPrincipal(
   return paused("The stored execution identity is invalid");
 }
 
+/** Explicit run retries must have the same verified caller as their original fork. */
+export async function assertForkRunCreator(
+  workflowId: string,
+  runId: string,
+  transportAgentId?: string,
+): Promise<void> {
+  const row = await getWorkflowRunPrincipalRow(runId);
+  let isFork = !!(await getStorage().repos.assets.findFork("workflow", workflowId));
+  if (row?.principal) {
+    try {
+      isFork ||= JSON.parse(row.principal)?.kind === "fork";
+    } catch {
+      /* The principal reader handles malformed identities. */
+    }
+  }
+  if (!isFork) return;
+  const principal = await resolveWorkflowRunPrincipal({ id: workflowId }, runId, true);
+  if (!principal.ok || !principal.fork)
+    throw new ForkDependencyError(
+      principal.ok ? "The fork run has no verified caller" : principal.error,
+    );
+  await assertForkCreator(principal.fork.kind, principal.fork.id, transportAgentId);
+}
+
 function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   return Object.keys(value).every((key) => keys.includes(key));
 }
@@ -213,6 +330,44 @@ function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): bool
 /** Older readers reject this shape instead of interpreting it as operator execution. */
 export function serializeWorkflowRunPrincipal(principal: WorkflowRunPrincipal): string {
   return JSON.stringify(
-    principal.ok && principal.extension ? { kind: "extension", ...principal.extension } : principal,
+    principal.ok && principal.extension
+      ? { kind: "extension", ...principal.extension }
+      : principal.ok && principal.fork
+        ? {
+            kind: "fork",
+            fork: principal.fork,
+            agentId: principal.agentId,
+            userId: principal.userId,
+          }
+        : principal,
   );
+}
+
+async function resolveForkPrincipal(
+  workflow: Workflow | null,
+  origin: ForkRunOrigin,
+): Promise<WorkflowRunPrincipal> {
+  try {
+    if (!workflow) return paused("The fork workflow is missing");
+    if (await getStorage().repos.extensions.findAssetOwner("workflow", workflow.id))
+      return paused(
+        "A fork cannot execute a child workflow with package authority. Choose an independent workflow.",
+      );
+    const caller = await assertForkAvailable(
+      origin.kind,
+      origin.id,
+      origin.kind === "workflow" && origin.id === workflow.id ? workflow : undefined,
+      origin.revision,
+    );
+    if (!caller) return paused("The fork caller is missing");
+    await assertForkEditor(workflow, caller);
+    if (origin.kind !== "workflow" || origin.id !== workflow.id) {
+      await assertForkChild(workflow, caller);
+      const own = await getStorage().repos.assets.findFork("workflow", workflow.id);
+      if (own) await assertForkAvailable("workflow", workflow.id, workflow);
+    }
+    return { ok: true, agentId: caller.agentId, userId: caller.userId, fork: origin };
+  } catch (error) {
+    return paused(error instanceof Error ? error.message : String(error));
+  }
 }

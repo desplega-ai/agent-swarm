@@ -19,7 +19,7 @@ export async function resolveSwarmSkillByName(
   name: string,
   callerAgentId?: string,
 ): Promise<SwarmSkillNameResolution> {
-  const rows = await getStorage().repos.skills.listSwarmSkillsByName(name);
+  const rows = await getStorage().repos.skills.listSharedSkillsByName(name, "swarm");
 
   const ownerless = rows.find((row) => !row.ownerAgentId);
   if (ownerless) return { kind: "found", skillId: ownerless.id };

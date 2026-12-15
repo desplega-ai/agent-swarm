@@ -82,7 +82,9 @@ export async function snapshotAndUpdateWorkflow(
 ): Promise<{ workflow: Workflow | null; version: WorkflowVersion | null }> {
   return await getStorage().transaction(async () => {
     const current = await getWorkflow(workflowId);
-    if (current) await checkWorkflowUserWrite(current, updates);
+    const caller = current
+      ? await checkWorkflowUserWrite(current, updates, opts.changedByAgentId)
+      : null;
     let version: WorkflowVersion | null = null;
     if (opts.snapshotOptional) {
       try {
@@ -98,7 +100,7 @@ export async function snapshotAndUpdateWorkflow(
     const workflow = await updateWorkflow(workflowId, {
       ...updates,
       updatedBy: updates.updatedBy ?? null,
-      updatedByAgentId: opts.changedByAgentId ?? null,
+      updatedByAgentId: caller ? (caller.agentId ?? null) : (opts.changedByAgentId ?? null),
     });
     return { workflow, version };
   });

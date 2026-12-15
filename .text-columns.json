@@ -1163,6 +1163,9 @@
     }
   },
   "agent_profiles": {
+    "createdByAgentId": {
+      "exempt": "identifier"
+    },
     "id": {
       "exempt": "identifier"
     },
@@ -4710,6 +4713,74 @@
     },
     "updated_by": {
       "exempt": "actor identifier"
+    }
+  },
+  "asset_forks": {
+    "kind": {
+      "exempt": "enum or fixed-format value"
+    },
+    "assetId": {
+      "exempt": "identifier"
+    },
+    "agentId": {
+      "exempt": "identifier"
+    },
+    "userId": {
+      "exempt": "identifier"
+    },
+    "diagnostic": "scrubbed",
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "updatedAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "identifier"
+    },
+    "updated_by": {
+      "exempt": "identifier"
+    }
+  },
+  "asset_fork_dependencies": {
+    "kind": {
+      "exempt": "enum or fixed-format value"
+    },
+    "assetId": {
+      "exempt": "identifier"
+    },
+    "reference": {
+      "exempt": "workflow node path or schedule target field"
+    },
+    "selector": {
+      "exempt": "serialized target kind, name and scope"
+    },
+    "targetKind": {
+      "exempt": "enum or fixed-format value"
+    },
+    "targetId": {
+      "exempt": "identifier"
+    },
+    "targetName": {
+      "exempt": "validated asset name"
+    },
+    "scope": {
+      "exempt": "enum or fixed-format value"
+    },
+    "scopeId": {
+      "exempt": "identifier"
+    },
+    "extensionId": {
+      "exempt": "identifier"
+    },
+    "extensionName": {
+      "exempt": "validated extension name"
+    },
+    "created_by": {
+      "exempt": "identifier"
+    },
+    "updated_by": {
+      "exempt": "identifier"
     }
   }
 }

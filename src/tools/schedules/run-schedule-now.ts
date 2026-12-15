@@ -68,13 +68,16 @@ export const registerRunScheduleNowTool = (server: McpServer) => {
       }
 
       if (!schedule.enabled) {
-        return toolErr(`Schedule "${schedule.name}" is disabled.`, {
-          details: "Enable it first or use it as a template.",
-        });
+        return toolErr(
+          `Schedule "${schedule.name}" is disabled.${schedule.dependencyError ? ` ${schedule.dependencyError}` : ""}`,
+          {
+            details: "Enable it first or use it as a template.",
+          },
+        );
       }
 
       try {
-        await runScheduleNow(schedule);
+        await runScheduleNow(schedule, requestInfo.agentId);
 
         // Re-fetch to get updated lastRunAt
         const updated = await getScheduledTaskById(schedule.id);

@@ -84,11 +84,12 @@ export function skillsContract(engine: ContractEngine): void {
       await skill({ id: "b", name: "alpha", owner: "a2", createdAt: T0 });
       await skill({ id: "a", name: "alpha", owner: "a1", createdAt: T0 });
       await skill({ id: "c", name: "alpha", createdAt: T1 });
-      expect(await repo.listSwarmSkillsByName("alpha")).toEqual([
+      expect(await repo.listSharedSkillsByName("alpha", "swarm")).toEqual([
         { id: "a", ownerAgentId: "a1" },
         { id: "b", ownerAgentId: "a2" },
         { id: "c", ownerAgentId: null },
       ]);
+      expect(await repo.listSharedSkillsByName("alpha", "global")).toEqual([]);
       expect(await repo.findOwnerlessSkillId("alpha", "swarm")).toBe("c");
       expect(await repo.findOwnerlessSkillId("alpha", "global")).toBeNull();
 

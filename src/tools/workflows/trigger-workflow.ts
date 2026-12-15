@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { assertForkCreator } from "@/be/assets/fork-dependencies";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { getWorkflow, getWorkflowRun } from "@/be/db";
 import {
@@ -11,7 +12,6 @@ import {
 } from "@/be/db/workflow-idempotency";
 import { assertWorkflowAvailable } from "@/be/extensions/automation-write";
 import { ManagedAssetError } from "@/be/extensions/managed-lock";
-import { getStorage } from "@/be/storage";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/http/idempotency-key";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getExecutorRegistry, startWorkflowExecution } from "@/workflows";
@@ -85,6 +85,7 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
     },
     async ({ id, triggerData, wait, idempotencyKey }, requestInfo) => {
       try {
+        await assertForkCreator("workflow", id, requestInfo.agentId);
         if (idempotencyKey !== undefined && !requestInfo.agentId) {
           return toolErr("idempotencyKey needs an identified caller (X-Agent-ID).");
         }
@@ -110,14 +111,14 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
           return toolErr(`Workflow not found: ${id}`);
         }
         if (!workflow.enabled) {
-          return toolErr(`Workflow "${workflow.name}" is disabled.`);
+          return toolErr(
+            `Workflow "${workflow.name}" is disabled.${workflow.dependencyError ? ` ${workflow.dependencyError}` : ""}`,
+          );
         }
         let accepted: { runId: string; skipped: boolean } | undefined;
         let runId: string;
         try {
-          await getStorage().transaction(() =>
-            assertWorkflowAvailable(workflow, requestInfo.agentId, undefined, true),
-          );
+          await assertWorkflowAvailable(workflow, requestInfo.agentId, undefined, true);
           runId = await startWorkflowExecution(workflow, triggerData ?? {}, getExecutorRegistry(), {
             triggerType: "manual",
             triggeredByAgentId: requestInfo.agentId,

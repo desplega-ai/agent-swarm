@@ -33,6 +33,7 @@ import { ExtensionAssetStateSchema } from "../../types";
 import { getExecutorRegistry } from "../../workflows";
 import { validateDefinition } from "../../workflows/definition";
 import { extensionWorkflowDefinitionProblems } from "../../workflows/extension-nodes";
+import { disableForkDependents } from "../assets/fork-dependencies";
 import { getAutomationSetupStates, preflightAutomation } from "../automation-preflight";
 import {
   computeContentHash,
@@ -620,6 +621,7 @@ const scriptAdapter: Adapter<ScriptPlan> = {
     await writeScript(plan, agentId, actor, id);
   },
   async remove(row) {
+    await disableForkDependents("script", row.assetId);
     await deleteScript({ name: row.name, scope: "global" });
   },
 };
@@ -805,6 +807,7 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
   },
   async remove(row) {
     // Keep local schedules and their target IDs. Never transfer package code to a local owner.
+    await disableForkDependents("workflow", row.assetId);
     const dependents = await getStorage().repos.schedules.listScheduledTasks({
       targetType: "workflow",
       workflowId: row.assetId,

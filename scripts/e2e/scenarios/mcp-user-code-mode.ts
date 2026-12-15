@@ -3,7 +3,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { sql } from "../db";
 import { asRecord, asRecords, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { createUser } from "./core-helpers";
+import { createUser, grantFixtureAdmin } from "./core-helpers";
 import { getLead, toolText, upsertScript } from "./script-helpers";
 
 // Code mode on /mcp-user: script-search, script-get-types and script-run run as the
@@ -82,6 +82,7 @@ export const mcpUserCodeMode: Scenario = {
     });
 
     const userId = await createUser(ctx, "code-mode-admin");
+    await grantFixtureAdmin(ctx, userId);
     const admin = await connectUser(ctx, userId);
     try {
       const search = await call(admin, "script-search", { query: scriptName });

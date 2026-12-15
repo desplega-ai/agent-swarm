@@ -17,11 +17,11 @@ export const registerRetryWorkflowRunTool = (server: McpServer) => {
       }),
       outputSchema: swarmToolOutputSchema(),
     },
-    async ({ runId }) => {
+    async ({ runId }, requestInfo) => {
       try {
         if (!(await getWorkflowRunSummary(runId)))
           return toolErr(`Workflow run not found: ${runId}`);
-        await retryFailedRun(runId, getExecutorRegistry());
+        await retryFailedRun(runId, getExecutorRegistry(), requestInfo.agentId);
         return toolOk(`Retrying workflow run ${runId}.`);
       } catch (err) {
         return toolErr(String(err));

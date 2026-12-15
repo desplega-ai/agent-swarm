@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { ManagedBy } from "../../types";
+import { assertForkCreator } from "../assets/fork-dependencies";
 import { getStorage } from "../storage";
 import type { ExtensionAssetKind } from "./assets";
 import { isOperatorField } from "./operator-fields";
@@ -32,8 +33,11 @@ export async function checkManagedWrite(
   kind: ExtensionAssetKind,
   id: string,
   fields: readonly string[] | "delete",
+  transportAgentId?: string,
 ): Promise<ManagedBy | null> {
   if (!getStorage().inTransaction()) throw new Error("Managed writes require a transaction");
+  if (fields === "delete" && (kind === "schedule" || kind === "workflow"))
+    await assertForkCreator(kind, id, transportAgentId, "delete");
   const owner = await getManagedBy(kind, id);
   if (owner && (fields === "delete" || fields.some((field) => !isOperatorField(kind, field)))) {
     throw new ManagedAssetError(owner);

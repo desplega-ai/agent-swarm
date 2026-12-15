@@ -21,10 +21,11 @@ export function agentProfilesContract(engine: ContractEngine): void {
         actor: "user-a",
         now: "2026-12-15T10:00:00.000Z",
       };
-      const original = await repo.insert("p1", value);
+      const original = await repo.insert("p1", { ...value, createdByAgentId: "agent-a" });
       expect(original).toMatchObject({
         id: "p1",
         revision: 1,
+        createdByAgentId: "agent-a",
         created_by: "user-a",
         updated_by: "user-a",
       });
@@ -41,6 +42,7 @@ export function agentProfilesContract(engine: ContractEngine): void {
       expect(changed).toMatchObject({
         id: "p1",
         revision: 2,
+        createdByAgentId: "agent-a",
         created_by: "user-a",
         updated_by: "user-b",
       });

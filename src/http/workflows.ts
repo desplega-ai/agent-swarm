@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { isConstraintViolation } from "@desplega/storage";
 import { z } from "zod";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
+import { assertForkCreator, ForkDependencyError } from "../be/assets/fork-dependencies";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import {
   createWorkflow,
@@ -64,6 +65,7 @@ import { workflowModelErrors } from "../workflows/model-validation";
 import { patchWorkflowDefinition } from "../workflows/patch-definition";
 import { workflowSaveWarnings } from "../workflows/readiness";
 import { cancelWorkflowRun, retryFailedRun } from "../workflows/resume";
+import { assertForkRunCreator } from "../workflows/run-principal";
 import { handleWebhookTrigger, WebhookError } from "../workflows/triggers";
 import { snapshotAndUpdateWorkflow } from "../workflows/version";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
@@ -603,6 +605,20 @@ const getWorkflowVersionRoute = route({
 
 // ─── Handler ─────────────────────────────────────────────────────────────────
 
+async function patchWorkflowForHttp(
+  res: ServerResponse,
+  options: Parameters<typeof patchWorkflowDefinition>[0],
+) {
+  try {
+    return await patchWorkflowDefinition(options);
+  } catch (error) {
+    if (!(error instanceof AutomationWriteError) && !(error instanceof ForkDependencyError))
+      throw error;
+    jsonError(res, error.message, error.status);
+    return null;
+  }
+}
+
 export async function handleWorkflows(
   req: IncomingMessage,
   res: ServerResponse,
@@ -647,7 +663,7 @@ export async function handleWorkflows(
         getExecutorRegistry(),
       );
     } catch (err) {
-      if (err instanceof AutomationWriteError) {
+      if (err instanceof AutomationWriteError || err instanceof ForkDependencyError) {
         jsonError(res, err.message, err.status);
         return true;
       }
@@ -897,7 +913,7 @@ export async function handleWorkflows(
 
     const updatedBy0 = (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined;
     // Convert single-node patch to bulk patch format
-    const result = await patchWorkflowDefinition({
+    const result = await patchWorkflowForHttp(res, {
       id,
       patch: { update: [{ nodeId, node: parsed.body }] },
       registry: getExecutorRegistry(),
@@ -906,6 +922,7 @@ export async function handleWorkflows(
       serverRefInputAllowed: (await requestSecretReadScope(req)) === "all",
       updates: { updatedBy: updatedBy0 },
     });
+    if (!result) return true;
     if (!result.ok) {
       if (result.reason === "not_found") {
         res.writeHead(404);
@@ -959,7 +976,7 @@ export async function handleWorkflows(
       updateArgs.updatedBy = updatedBy1;
     }
 
-    const result = await patchWorkflowDefinition({
+    const result = await patchWorkflowForHttp(res, {
       id,
       patch: parsed.body,
       registry: getExecutorRegistry(),
@@ -968,6 +985,7 @@ export async function handleWorkflows(
       serverRefInputAllowed: (await requestSecretReadScope(req)) === "all",
       updates: updateArgs,
     });
+    if (!result) return true;
     if (!result.ok) {
       if (result.reason === "not_found") {
         res.writeHead(404);
@@ -1100,13 +1118,13 @@ export async function handleWorkflows(
     if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     try {
       const deleted = await getStorage().transaction(async () => {
-        await checkManagedWrite("workflow", parsed.params.id, "delete");
+        await checkManagedWrite("workflow", parsed.params.id, "delete", myAgentId);
         return deleteWorkflow(parsed.params.id, "api");
       });
       res.writeHead(deleted ? 204 : 404);
     } catch (err) {
       if (err instanceof ManagedAssetError) throw err;
-      jsonError(res, String(err), 500);
+      jsonError(res, String(err), err instanceof ForkDependencyError ? err.status : 500);
       return true;
     }
     res.end();
@@ -1146,6 +1164,13 @@ export async function handleWorkflows(
     if (idempotency === null) return true;
     const parsed = await triggerWorkflowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+    try {
+      await assertForkCreator("workflow", parsed.params.id, myAgentId);
+    } catch (error) {
+      if (!(error instanceof ForkDependencyError)) throw error;
+      jsonError(res, error.message, error.status);
+      return true;
+    }
     let claim: WorkflowIdempotencyClaim | undefined;
     let keyedBody: Record<string, unknown> | undefined;
     const replayTrigger = (body: unknown) =>
@@ -1169,7 +1194,13 @@ export async function handleWorkflows(
       return true;
     }
     if (!workflow.enabled) {
-      jsonError(res, "Workflow is disabled", 400);
+      jsonError(
+        res,
+        workflow.dependencyError
+          ? `Workflow is disabled. ${workflow.dependencyError}`
+          : "Workflow is disabled",
+        400,
+      );
       return true;
     }
     // Not `??`: a JSON `null` body is a parsed body too, and reading the
@@ -1178,9 +1209,7 @@ export async function handleWorkflows(
     let runId: string;
     let accepted: { runId: string; skipped: boolean } | undefined;
     try {
-      await getStorage().transaction(() =>
-        assertWorkflowAvailable(workflow, myAgentId, undefined, true),
-      );
+      await assertWorkflowAvailable(workflow, myAgentId, undefined, true);
       runId = await startWorkflowExecution(workflow, body, getExecutorRegistry(), {
         triggerType: "api",
         triggeredByAgentId: myAgentId,
@@ -1201,7 +1230,7 @@ export async function handleWorkflows(
           : undefined,
       });
     } catch (err) {
-      if (err instanceof AutomationWriteError) {
+      if (err instanceof AutomationWriteError || err instanceof ForkDependencyError) {
         jsonError(res, err.message, err.status);
         return true;
       }
@@ -1292,9 +1321,9 @@ export async function handleWorkflows(
       return true;
     }
     try {
-      await retryFailedRun(parsed.params.id, getExecutorRegistry());
+      await retryFailedRun(parsed.params.id, getExecutorRegistry(), myAgentId);
     } catch (err) {
-      jsonError(res, String(err), 400);
+      jsonError(res, String(err), err instanceof ForkDependencyError ? err.status : 400);
       return true;
     }
     // Outside the try — a response-schema violation must not be reported as a
@@ -1307,9 +1336,11 @@ export async function handleWorkflows(
     const parsed = await cancelWorkflowRunRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
     try {
+      const run = await getWorkflowRunSummary(parsed.params.id);
+      if (run) await assertForkRunCreator(run.workflowId, run.id, myAgentId);
       await cancelWorkflowRun(parsed.params.id, parsed.body?.reason);
     } catch (err) {
-      jsonError(res, String(err), 400);
+      jsonError(res, String(err), err instanceof ForkDependencyError ? err.status : 400);
       return true;
     }
     // Outside the try — a response-schema violation must not be reported as a

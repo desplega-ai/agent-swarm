@@ -39,6 +39,51 @@ export const AssetEntityTypeSchema = z.enum([
 ]);
 export type AssetEntityType = z.infer<typeof AssetEntityTypeSchema>;
 
+export const AssetForkKindSchema = z.enum([
+  "script",
+  "schedule",
+  "workflow",
+  "skill",
+  "agent-profile",
+]);
+export type AssetForkKind = z.infer<typeof AssetForkKindSchema>;
+
+export const AssetForkInputSchema = z
+  .object({
+    kind: AssetForkKindSchema,
+    id: z.string().uuid(),
+    name: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .regex(/^[^\r\n\0]+$/),
+  })
+  .strict();
+export type AssetForkInput = z.infer<typeof AssetForkInputSchema>;
+
+export const ForkPackageDependencySchema = z.object({
+  reference: z.string(),
+  targetKind: z.enum(["script", "workflow"]),
+  targetId: z.string(),
+  targetName: z.string(),
+  scope: z.enum(["global", "agent", "swarm"]),
+  scopeId: z.string().nullable(),
+  extensionId: z.string(),
+  extensionName: z.string(),
+});
+export type ForkPackageDependency = z.infer<typeof ForkPackageDependencySchema>;
+
+export const AssetForkResultSchema = z
+  .object({
+    kind: AssetForkKindSchema,
+    id: z.string().uuid(),
+    name: z.string(),
+    dependencies: z.array(ForkPackageDependencySchema),
+  })
+  .openapi("AssetForkResult");
+export type AssetForkResult = z.infer<typeof AssetForkResultSchema>;
+
 export const AssetProviderRefSchema = z
   .object({
     providerId: z.string(),
@@ -2494,6 +2539,7 @@ export type ManagedBy = z.infer<typeof ManagedBySchema>;
 export const ScheduledTaskSchema = z
   .object({
     managedBy: ManagedBySchema.nullable().optional(),
+    dependencyError: z.string().optional(),
     id: z.uuid(),
     key: AssetKeySchema,
     name: z.string().min(1).max(100),
@@ -3619,6 +3665,7 @@ export type WorkflowSnapshot = z.infer<typeof WorkflowSnapshotSchema>;
 export const WorkflowSchema = z
   .object({
     managedBy: ManagedBySchema.nullable().optional(),
+    dependencyError: z.string().optional(),
     id: z.string().uuid(),
     key: AssetKeySchema,
     name: z.string(),

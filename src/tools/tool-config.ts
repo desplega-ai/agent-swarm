@@ -276,7 +276,8 @@ export const DEFERRED_TOOLS = new Set([
   "board-update-elements",
   "board-remove-elements",
 
-  // Reusable scripts and extensions (13)
+  // Reusable scripts and extensions
+  "asset-fork",
   "script-upsert",
   "script-delete",
   "script-apis",

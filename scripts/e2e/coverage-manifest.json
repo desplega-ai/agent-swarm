@@ -428,6 +428,8 @@
         "extension-profile-copy-rollback",
         "extension-agent-profile-workers",
         "extensions-managed-lock",
+        "asset-fork",
+        "asset-fork-caller",
         "agent-profile-controls",
         "extensions-operator-fields",
         "upgrade-extension-asset-hashes",
@@ -1014,6 +1016,8 @@
         "workflow-script-node-executor-setting",
         "workflow-executable-config-sources",
         "workflow-edited-script-principal",
+        "workflow-extension-identity",
+        "workflow-legacy-principal",
         "workflow-script-node-run-row",
         "workflow-jsonb-unsafe-output"
       ]

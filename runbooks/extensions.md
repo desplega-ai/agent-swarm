@@ -260,6 +260,48 @@ PATCH merges supplied defaults and files, then validates the complete profile. A
 A changed profile gets a new revision. Unchanged values retain the current revision.
 Editing or deleting a profile leaves existing workers and their instructions intact.
 
+### Create an independent copy
+
+Use the asset ID from the detail response. Send `POST /api/assets/{kind}/{id}/fork` with a new name.
+For example, to copy a schedule, send this body to `POST /api/assets/schedule/{id}/fork`.
+
+```json
+{ "name": "weekday-report" }
+```
+
+The MCP tool `asset-fork` accepts `kind`, `id` and `name`. Use `script`, `schedule`, `workflow`, `skill` or `agent-profile`.
+HTTP 201 returns the new `kind`, `id`, `name` and `dependencies`. A name conflict returns 409. Choose a different name.
+The operation never updates an existing destination.
+A shared skill needs a free name in its scope, even when another Lead owns the existing skill.
+To copy a schedule or workflow, use an active user account or a registered agent. An operator key alone cannot identify the creator.
+
+The caller needs read access to the source and permission to create the destination.
+The Lead needs `script.global.write` for a global script or `skill.create.swarm` for a shared skill.
+A private script stays with its agent. Profile copies require both `agent_profile.read` and `agent_profile.write`.
+
+- A script keeps its code, executor and argument schema.
+- A skill keeps its files. The copy uses the new name and has no remote source or system lock.
+- A worker profile starts at revision 1. Its setup script stays inert. Creating a worker still requires separate permission and explicit setup approval.
+- A schedule or workflow starts disabled. It has no execution history. A schedule has no next run until you enable it.
+
+A copy receives no package updates or extension permissions. Copying an automation does not copy its dependencies.
+Check each package reference in `dependencies` before enabling the copy.
+Only the creator can edit a copy, move its namespace, or start, retry or cancel a run.
+While the creator remains active, only that creator can disable or delete the copy.
+If the creator becomes inactive or no longer exists, a manager with write access to all such assets can disable or delete the copy.
+The manager cannot change its content or run it.
+Workflow copies reject webhook and event triggers.
+If you create the copy as a user, choose a child workflow that you also copied under that account.
+If you need to change another user's automation, create your own copy.
+A copied schedule runs its explicit target. It does not activate workflows through implicit schedule triggers.
+Use an independent workflow for a workflow target. A managed workflow runs under its installation, which the copy cannot inherit.
+A script target runs with the verified caller's permissions. If the caller is unknown, execution must stay paused.
+
+If a package removes a target, the affected copy stays in the swarm.
+Read `dependencyError` on the schedule or workflow. Select an available replacement and save the copy before enabling it.
+A different asset with the same name does not repair the reference.
+To recover a preserved automation with an uncertain caller, create a new copy as the intended caller and review its dependencies.
+
 ### Upgrade existing installations
 
 Before asset seeders, imports, extension loading or requests, the API converts legacy hashes in one transaction.

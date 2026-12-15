@@ -6,7 +6,13 @@ import { sql } from "../db";
 // name list. An explicitly empty or blank list denies all env refs; unset keeps legacy behavior.
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
-import { createUser, expectToolError, registerLead, withMcp } from "./core-helpers";
+import {
+  createUser,
+  expectToolError,
+  grantFixtureAdmin,
+  registerLead,
+  withMcp,
+} from "./core-helpers";
 import { expectRunStatus, triggerWorkflow, type WorkflowNodeDef } from "./workflow-helpers";
 
 const reverse = (s: string) => s.split("").reverse().join("");
@@ -166,6 +172,7 @@ export const authzWorkflowEnv: Scenario = {
         ),
       );
       const admin = await createUser(ctx, "wfenv-admin");
+      await grantFixtureAdmin(ctx, admin);
       const minted = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
         body: { label: `e2e ${ctx.nonce}` },
       });

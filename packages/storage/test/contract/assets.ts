@@ -16,6 +16,79 @@ export function assetsContract(engine: ContractEngine): void {
       await engine.release(storage);
     });
 
+    test("fork callers and target IDs survive missing packages and remain isolated by kind and scope", async () => {
+      const now = "2026-12-15T10:00:00.000Z";
+      await repo.insertFork(
+        {
+          kind: "schedule",
+          assetId: "copy",
+          agentId: null,
+          userId: "person",
+          revision: 1,
+          diagnostic: null,
+        },
+        now,
+      );
+      await repo.insertFork(
+        {
+          kind: "workflow",
+          assetId: "copy",
+          agentId: "worker",
+          userId: null,
+          revision: 1,
+          diagnostic: null,
+        },
+        now,
+      );
+      const target = {
+        kind: "schedule" as const,
+        assetId: "copy",
+        reference: "scriptName",
+        selector: '["script","package-script","global"]',
+        targetKind: "script" as const,
+        targetId: "deleted-script",
+        targetName: "package-script",
+        scope: "global" as const,
+        scopeId: null,
+        extensionId: "deleted-package",
+        extensionName: "package",
+      };
+      await repo.replaceForkDependencies("schedule", "copy", [target], now);
+      expect(await repo.listForkDependencies("schedule", "copy")).toEqual([target]);
+      expect(await repo.listForkDependencies("workflow", "copy")).toEqual([]);
+      expect(await repo.listForkTargetDependents("script", "deleted-script")).toEqual([target]);
+      expect(await repo.listForkTargetDependents("workflow", "deleted-script")).toEqual([]);
+      expect((await repo.findFork("schedule", "copy"))?.revision).toBe(2);
+      await repo.setForkDiagnostic("schedule", "copy", "Missing package-script", now);
+      expect((await repo.findFork("schedule", "copy"))?.diagnostic).toBe("Missing package-script");
+      const ids = [...Array.from({ length: 205 }, (_, i) => `absent-${i}`), "copy", "copy"];
+      expect((await repo.listForks("schedule", ids)).map((row) => row.assetId)).toEqual(["copy"]);
+      expect(await repo.listForks("schedule", [])).toEqual([]);
+      await storage.transaction(async () => {
+        await repo.replaceForkDependencies(
+          "schedule",
+          "copy",
+          [{ ...target, scope: "agent", scopeId: "worker", targetId: "private-script" }],
+          now,
+        );
+      });
+      expect(await repo.listForkTargetDependents("script", "deleted-script")).toEqual([]);
+      expect((await repo.listForkDependencies("schedule", "copy"))[0]?.scopeId).toBe("worker");
+      expect((await repo.findFork("schedule", "copy"))?.diagnostic).toBeNull();
+      await expect(
+        storage.transaction(async () => {
+          await repo.deleteFork("schedule", "copy");
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+      expect((await repo.listForkDependencies("schedule", "copy"))[0]?.targetId).toBe(
+        "private-script",
+      );
+      await repo.deleteFork("schedule", "copy");
+      expect(await repo.listForkDependencies("schedule", "copy")).toEqual([]);
+      expect((await repo.findFork("workflow", "copy"))?.agentId).toBe("worker");
+    });
+
     test("existingUserIds returns only ids of existing users, across chunks and duplicates", async () => {
       const ids = Array.from({ length: 1_200 }, (_, i) => `ct-missing-${i}`);
       await storage.executor.run(

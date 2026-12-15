@@ -3,6 +3,7 @@ import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
 import { AssetKeyAuthorizationError } from "../be/asset-key-auth";
+import { ForkDependencyError } from "../be/assets/fork-dependencies";
 import { resolveHttpAuditUserId, resolveHttpRequesterUserId } from "../be/audit-user";
 import { parseScheduleInstant } from "../be/date-utils";
 import {
@@ -578,7 +579,7 @@ export async function handleSchedules(
     }
 
     try {
-      const result = await dispatchManualSchedule(schedule);
+      const result = await dispatchManualSchedule(schedule, myAgentId);
       if (!result) {
         jsonError(
           res,
@@ -600,7 +601,11 @@ export async function handleSchedules(
       jsonError(
         res,
         error instanceof Error ? error.message : "Failed to run schedule",
-        error instanceof AutomationWriteError ? error.status : 500,
+        error instanceof AutomationWriteError
+          ? error.status
+          : error instanceof ForkDependencyError
+            ? error.status
+            : 500,
       );
     }
     return true;
@@ -909,7 +914,7 @@ export async function handleSchedules(
         // never left over from an earlier writer.
         body.updatedBy = await resolveHttpAuditUserId(req, myAgentId);
         body.updatedByAgentId = myAgentId ?? null;
-        const effective = await checkScheduleUserWrite(existing, body);
+        const effective = await checkScheduleUserWrite(existing, body, myAgentId);
         let schedule: Awaited<ReturnType<typeof updateScheduledTask>>;
         try {
           schedule = await updateScheduledTask(parsed.params.id, effective);
@@ -925,7 +930,8 @@ export async function handleSchedules(
       });
       routeHandle.respond(res, 200, schedule ? await withAssetOwner("schedule", schedule) : null);
     } catch (error) {
-      if (!(error instanceof AutomationWriteError)) throw error;
+      if (!(error instanceof AutomationWriteError) && !(error instanceof ForkDependencyError))
+        throw error;
       jsonError(res, error.message, error.status);
     }
     return true;
@@ -949,7 +955,7 @@ export async function handleSchedules(
             );
           }
         }
-        await checkManagedWrite("schedule", parsed.params.id, "delete");
+        await checkManagedWrite("schedule", parsed.params.id, "delete", myAgentId);
         const deleted = await deleteScheduledTask(parsed.params.id);
 
         if (!deleted) {
@@ -957,7 +963,8 @@ export async function handleSchedules(
         }
       });
     } catch (error) {
-      if (!(error instanceof AutomationWriteError)) throw error;
+      if (!(error instanceof AutomationWriteError) && !(error instanceof ForkDependencyError))
+        throw error;
       jsonError(res, error.message, error.status);
       return true;
     }

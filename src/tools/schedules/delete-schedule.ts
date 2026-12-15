@@ -77,7 +77,7 @@ export const registerDeleteScheduleTool = (server: McpServer) => {
         }
 
         try {
-          await checkManagedWrite("schedule", schedule.id, "delete");
+          await checkManagedWrite("schedule", schedule.id, "delete", requestInfo.agentId);
           const deleted = await deleteScheduledTask(schedule.id);
 
           if (!deleted) {

@@ -2,6 +2,13 @@ import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { notifyAutomationPreflightFailure } from "@/automation-preflight-alert";
 import {
+  assertForkAvailable,
+  assertForkCreator,
+  assertForkScript,
+  ForkDependencyError,
+  runWithForkDispatch,
+} from "@/be/assets/fork-dependencies";
+import {
   getAutomationSetupStates,
   isNeedsSetupFailure,
   preflightAutomation,
@@ -28,6 +35,7 @@ import { buildScriptCredentialBindingsWithFailures } from "@/be/script-credentia
 import { getScript } from "@/be/scripts/db";
 import {
   runScriptAsExtensionWithRunCredential,
+  runScriptAsUserWithRunCredential,
   runScriptWithRunCredential,
 } from "@/be/scripts/run-credential";
 import { seededWorkflowState } from "@/be/seed/workflows-seeder";
@@ -117,7 +125,7 @@ class ScheduleCallerReviewError extends Error {
 /** Record a changed diagnostic without consuming the occurrence or retry budget. */
 async function recordScheduleCallerReview(
   schedule: ScheduledTask,
-  error: ScheduleCallerReviewError,
+  error: ScheduleCallerReviewError | ForkDependencyError,
 ) {
   const message = scrubSecrets(error.message).slice(0, 500);
   if ((await getScheduledTaskById(schedule.id))?.lastErrorMessage === message) return;
@@ -133,6 +141,13 @@ async function recordScheduleCallerReview(
       lastErrorAt: new Date().toISOString(),
       lastErrorMessage: message,
     });
+    if (error instanceof ForkDependencyError)
+      await getStorage().repos.assets.setForkDiagnostic(
+        "schedule",
+        schedule.id,
+        message,
+        new Date().toISOString(),
+      );
     return true;
   });
   if (recorded) console.warn(`[Scheduler] Schedule "${schedule.name}": ${message}`);
@@ -182,6 +197,7 @@ export async function executeScheduleScript(
   }
 
   if (snapshot) await assertScheduleSnapshot(snapshot);
+  const fork = await assertForkAvailable("schedule", schedule.id, snapshot ?? schedule);
   const script = await getScript({ name: schedule.scriptName, scope: "global" });
   if (!script) {
     throw new Error(`Script '${schedule.scriptName}' not found`);
@@ -196,7 +212,11 @@ export async function executeScheduleScript(
     throw new Error("The schedule installation changed before script dispatch");
   }
   if (extension) await assertExtensionScript(extension, script);
-  const agentId = extension ? "" : (schedule.createdByAgentId ?? "schedule");
+  const agentId = extension
+    ? ""
+    : fork
+      ? (fork.agentId ?? "")
+      : (schedule.createdByAgentId ?? "schedule");
   const args = schedule.scriptArgs ?? {};
   const record = {
     // Fixed before the run so rows the script creates can point at it.
@@ -211,12 +231,18 @@ export async function executeScheduleScript(
     args,
     startedAt: new Date().toISOString(),
     scheduleId: schedule.id,
+    ...(fork?.userId ? { createdBy: fork.userId } : {}),
   };
 
   // An unedited `app-sync-run` only forwards to the app-sync tool, so call that
   // in-process: the sandbox subprocess, credential build and HTTP bridge hop
   // cost ~200 ms per fire on a 1-minute cron. An edited copy keeps the sandbox.
-  if (!extension && script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
+  if (
+    !extension &&
+    !fork &&
+    script.name === "app-sync-run" &&
+    script.contentHash === APP_SYNC_RUN_HASH
+  ) {
     try {
       const parsed = appSyncRunArgsSchema.safeParse(args);
       if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
@@ -278,6 +304,18 @@ export async function executeScheduleScript(
         { sourceScriptRunId: record.id },
         "schedule",
       );
+    } else if (fork?.userId) {
+      output = await runScriptAsUserWithRunCredential(
+        {
+          source: script.source,
+          args,
+          fsMode: "none",
+          executor: script.executor,
+          timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
+        },
+        fork.userId,
+        { validate: () => assertForkScript(fork.origin, script) },
+      );
     } else {
       const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
       output = await runScriptWithRunCredential(
@@ -296,6 +334,10 @@ export async function executeScheduleScript(
         },
         { sourceScriptRunId: record.id },
         "schedule",
+        {
+          requireAgent: !!fork || !!schedule.createdByAgentId,
+          ...(fork ? { validate: () => assertForkScript(fork.origin, script) } : {}),
+        },
       );
     }
   } catch (err) {
@@ -338,6 +380,7 @@ async function recordScheduleScriptRun(run: {
   args: unknown;
   startedAt: string;
   scheduleId: string;
+  createdBy?: string;
   status: "completed" | "failed";
   output?: unknown;
   error?: string;
@@ -355,6 +398,7 @@ async function recordScheduleScriptRun(run: {
       startedAt: run.startedAt,
       finishedAt: new Date().toISOString(),
       scheduleId: run.scheduleId,
+      createdBy: run.createdBy,
     });
   } catch (err) {
     console.warn(
@@ -403,6 +447,7 @@ export async function dispatchScheduleTarget(
   const extension = await checkedScheduleIdentity(schedule);
   // A removed installation no longer has an owner. Check that the schedule still exists too.
   await assertScheduleSnapshot(snapshot);
+  const fork = await assertForkAvailable("schedule", schedule.id, snapshot);
   const deferred = await dispatchDeferredTaskWait(schedule.id, "ceiling", extraTags);
   if (deferred) return { triggeredWorkflows: false, ...deferred };
 
@@ -441,17 +486,24 @@ export async function dispatchScheduleTarget(
         firedAt: new Date().toISOString(),
       };
       await assertScheduleSnapshot(snapshot);
-      const runId = await startWorkflowExecution(workflow, triggerData, registry, {
-        triggerType: "schedule",
-        triggeredByAgentId: extension
-          ? undefined
-          : await scheduledWorkflowPrincipal(schedule, workflow),
-        extension: extension ?? undefined,
-        requestedByUserId: extension
-          ? (getCurrentRequestUserId() ?? schedule.createdBy)
-          : schedule.createdBy,
-        scheduleId: schedule.id,
-      });
+      const start = async () =>
+        startWorkflowExecution(workflow, triggerData, registry, {
+          triggerType: "schedule",
+          triggeredByAgentId: extension
+            ? undefined
+            : fork
+              ? fork.agentId
+              : await scheduledWorkflowPrincipal(schedule, workflow),
+          extension: extension ?? undefined,
+          fork: fork?.origin,
+          requestedByUserId: extension
+            ? (getCurrentRequestUserId() ?? schedule.createdBy)
+            : fork
+              ? fork.userId
+              : schedule.createdBy,
+          scheduleId: schedule.id,
+        });
+      const runId = await (fork ? runWithForkDispatch(fork.origin, start) : start());
       await throwIfWorkflowNeedsSetup(schedule.id, [runId]);
       console.log(
         `[Scheduler] Schedule "${schedule.name}" → triggered workflow "${workflow.name}"`,
@@ -467,7 +519,7 @@ export async function dispatchScheduleTarget(
       let triggeredWorkflows = false;
       let workflowRunIds: string[] | undefined;
       const registry = resolveExecutorRegistry();
-      if (registry && !extension) {
+      if (registry && !extension && !fork) {
         const runIds = await handleScheduleTrigger(schedule.id, schedule, registry);
         if (runIds.length > 0) {
           await throwIfWorkflowNeedsSetup(schedule.id, runIds);
@@ -639,6 +691,7 @@ async function claimScheduleOccurrence(
 ) {
   if (signal?.aborted || (!manual && !snapshot.nextRunAt)) return null;
   await checkedScheduleIdentity(snapshot);
+  await assertForkAvailable("schedule", snapshot.id, snapshot);
   // Run extension pre-hooks before opening the claim transaction. The snapshot
   // guard below still prevents a moved ceiling from consuming this preparation.
   const preparedWait = await prepareDeferredTaskWait(snapshot.id, "ceiling", extraTags);
@@ -653,6 +706,7 @@ async function claimScheduleOccurrence(
     ) {
       return null;
     }
+    await assertForkAvailable("schedule", current.id, current);
     const schedule = renderScheduledTaskParams(current);
 
     // Event-driven waits already atomically create their child and consume the
@@ -699,6 +753,13 @@ async function updateClaimedSchedule(claimed: ScheduledTask, updates: UpdateSche
     )
       return;
     await updateScheduledTask(claimed.id, updates);
+    if (updates.lastErrorMessage === null && current?.dependencyError)
+      await getStorage().repos.assets.setForkDiagnostic(
+        "schedule",
+        claimed.id,
+        null,
+        new Date().toISOString(),
+      );
   });
 }
 
@@ -785,6 +846,18 @@ export async function executeSchedule(
   extraTags: string[] = [],
   signal?: AbortSignal,
 ): Promise<void> {
+  const fork = await getStorage().repos.assets.findFork("schedule", schedule.id);
+  const execute = () => executeScheduleOccurrence(schedule, extraTags, signal);
+  return fork
+    ? runWithForkDispatch({ kind: "schedule", id: schedule.id, revision: fork.revision }, execute)
+    : execute();
+}
+
+async function executeScheduleOccurrence(
+  schedule: ScheduledTask,
+  extraTags: string[] = [],
+  signal?: AbortSignal,
+): Promise<void> {
   let claimed: ScheduledTask | undefined;
   let triggeredWorkflows = false;
   const wasRecovered = extraTags.includes("recovered");
@@ -820,6 +893,10 @@ export async function executeSchedule(
     // An operator edit invalidates the occurrence. Do not penalize the new settings.
     if (err instanceof ScheduleChangedError) return;
     if (err instanceof ScheduleCallerReviewError) return;
+    if (err instanceof ForkDependencyError) {
+      await recordScheduleCallerReview(claimed ?? schedule, err);
+      return;
+    }
     if (err instanceof AutomationNeedsSetupError) {
       // Preflight records its own diagnostic. The claim already advanced the
       // cadence, so no retry/backoff or second schedule advancement is needed.
@@ -1012,18 +1089,40 @@ export function stopScheduler(): void {
 /** Run the authorized snapshot. A disabled or rescheduled one-time occurrence loses the claim. */
 export async function dispatchManualSchedule(
   schedule: ScheduledTask,
+  transportAgentId?: string,
 ): Promise<DispatchScheduleResult | null> {
-  if (!schedule.enabled) return null;
+  await assertForkCreator("schedule", schedule.id, transportAgentId);
+  const fork = await getStorage().repos.assets.findFork("schedule", schedule.id);
+  const dispatch = () => dispatchAuthorizedManualSchedule(schedule);
+  return fork
+    ? runWithForkDispatch({ kind: "schedule", id: schedule.id, revision: fork.revision }, dispatch)
+    : dispatch();
+}
+
+async function dispatchAuthorizedManualSchedule(
+  schedule: ScheduledTask,
+): Promise<DispatchScheduleResult | null> {
+  if (!schedule.enabled) {
+    if (schedule.dependencyError)
+      throw new ForkDependencyError(`Schedule is disabled. ${schedule.dependencyError}`);
+    return null;
+  }
   const tags = ["manual-run"];
   if (schedule.scheduleType === "one_time") {
     const occurrence = await claimScheduleOccurrence(schedule, tags, { manual: true });
     if (!occurrence) return null;
     if (occurrence.dispatched) return occurrence.dispatched;
     try {
-      return await dispatchAndAnnounce(occurrence.claimed, schedule, tags, {
+      const result = await dispatchAndAnnounce(occurrence.claimed, schedule, tags, {
         trigger: "manual",
         scheduledFor: schedule.nextRunAt,
       });
+      if (schedule.dependencyError)
+        await updateClaimedSchedule(occurrence.claimed, {
+          lastErrorAt: null,
+          lastErrorMessage: null,
+        });
+      return result;
     } catch (error) {
       // A script or workflow may already have produced effects. Keep the claim
       // and record the failure. Preflight persists its own diagnostic.
@@ -1043,16 +1142,26 @@ export async function dispatchManualSchedule(
   }
   const result = await dispatchAndAnnounce(schedule, schedule, tags, { trigger: "manual" });
   const now = new Date().toISOString();
-  await updateScheduledTask(schedule.id, { lastRunAt: now, lastUpdatedAt: now });
+  if (schedule.dependencyError)
+    await updateClaimedSchedule(schedule, {
+      lastRunAt: now,
+      lastUpdatedAt: now,
+      lastErrorAt: null,
+      lastErrorMessage: null,
+    });
+  else await updateScheduledTask(schedule.id, { lastRunAt: now, lastUpdatedAt: now });
   console.log(`[Scheduler] Manually executed schedule "${schedule.name}"`);
   return result;
 }
 
 /** Pass the authorized row when the caller has already checked access to its execution inputs. */
-export async function runScheduleNow(target: string | ScheduledTask): Promise<void> {
+export async function runScheduleNow(
+  target: string | ScheduledTask,
+  transportAgentId?: string,
+): Promise<void> {
   const schedule = typeof target === "string" ? await getScheduledTaskById(target) : target;
   if (!schedule) throw new Error(`Schedule not found: ${target}`);
-  if (!(await dispatchManualSchedule(schedule))) {
+  if (!(await dispatchManualSchedule(schedule, transportAgentId))) {
     throw new Error(`Schedule is disabled or rescheduled: ${schedule.name}`);
   }
 }

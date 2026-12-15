@@ -1,7 +1,7 @@
 import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { createUser } from "./core-helpers";
+import { createUser, grantFixtureAdmin } from "./core-helpers";
 
 export async function allowInlineBundles(ctx: ScenarioContext): Promise<string> {
   const flag = await ctx.api("PUT", "/api/config", {
@@ -279,6 +279,7 @@ export const extensionsAssetKinds: Scenario = {
       const unrelatedId = asString(asRecord(unrelated.json).id, "unrelated workflow id");
       try {
         const initiatingUser = await createUser(ctx, `${name}-initiator`);
+        await grantFixtureAdmin(ctx, initiatingUser);
         const minted = await ctx.api("POST", `/api/users/${initiatingUser}/mcp-tokens`, {
           body: {},
         });

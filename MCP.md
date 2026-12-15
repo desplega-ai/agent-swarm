@@ -22,6 +22,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
 ## Table of Contents
 
 - [Core Tools](#core-tools)
+  - [asset-fork](#asset-fork)
   - [join-swarm](#join-swarm)
   - [poll-task](#poll-task)
   - [get-swarm](#get-swarm)
@@ -88,6 +89,8 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [mcp-server-install](#mcp-server-install)
   - [mcp-server-uninstall](#mcp-server-uninstall)
 - [Profiles Tools](#profiles-tools)
+  - [agent-profile-update](#agent-profile-update)
+  - [agent-profile-delete](#agent-profile-delete)
   - [update-profile](#update-profile)
   - [context-history](#context-history)
   - [context-diff](#context-diff)
@@ -254,6 +257,18 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
 *Core capability - swarm membership, task flow, progress, user identity, and lead debug tools*
 
 Capability: `core` (enabled by default)
+
+### asset-fork
+
+**Fork Asset**
+
+Create an independent asset copy under a new name. The caller needs source access and destination permission. Schedules and workflows start disabled. Package references remain explicit. Profile setup text remains inert.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `kind` | `script \| schedule \| workflow \| skill \| agent-profile` | Yes | - | Source asset kind. |
+| `id` | `string` | Yes | - | - |
+| `name` | `string` | Yes | - | New name for the independent copy. |
 
 ### join-swarm
 
@@ -1103,6 +1118,22 @@ Uninstall an MCP server from an agent. Self-uninstall is always allowed; cross-a
 
 Capability: `profiles` (enabled by default)
 
+### agent-profile-update
+
+**Update Agent Profile**
+
+Edit an independent worker profile at its reviewed revision. Changes apply only to future workers. The caller needs agent_profile.write.
+
+See the [input schema](https://github.com/desplega-ai/agent-swarm/blob/main/src/tools/agent-profiles.ts) for parameters.
+
+### agent-profile-delete
+
+**Delete Agent Profile**
+
+Delete an independent worker profile at its reviewed revision. Existing workers keep their files. The caller needs agent_profile.write.
+
+See the [input schema](https://github.com/desplega-ai/agent-swarm/blob/main/src/tools/agent-profiles.ts) for parameters.
+
 ### update-profile
 
 **Update Profile**
@@ -1286,6 +1317,9 @@ Update an existing scheduled task. Any registered agent can update schedules; on
 | `targetType` | `agent-task \| workflow \| script` | No | - | Change the execution target: 'agent-task', 'workflow', or 'script'. |
 | `workflowId` | `string` | No | - | New workflow ID (required when targetType is 'workflow'; null to clear) |
 | `scriptName` | `string` | No | - | New catalog script name (required when targetType is 'script'; null to clear) |
+| `params` | `object` | No | - | Set the schedule parameters. |
+| `requiredParams` | `array` | No | - | Set the required parameter names. |
+| `requires` | `array` | No | - | Set the required integrations. |
 | `scriptArgs` | `object` | No | - | New JSON args for the script target (null to clear) |
 | `cronExpression` | `string` | No | - | New cron expression (null to clear) |
 | `intervalMs` | `number` | No | - | New interval in milliseconds (null to clear) |
@@ -1312,13 +1346,16 @@ Patch an existing scheduled task by shallow-merging provided fields over the cur
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `key` | `unknown` | No | - | Move to a logical namespace. |
-| `scheduleId` | `string` | No | - | Schedule ID to patch |
-| `name` | `string` | No | - | Schedule name to patch (alternative to ID) |
+| `scheduleId` | `string` | No | - | Schedule ID to update |
+| `name` | `string` | No | - | Schedule name to update (alternative to ID) |
 | `newName` | `string` | No | - | New name for the schedule |
 | `taskTemplate` | `string` | No | - | New task template |
 | `targetType` | `agent-task \| workflow \| script` | No | - | Change the execution target: 'agent-task', 'workflow', or 'script'. |
 | `workflowId` | `string` | No | - | New workflow ID (required when targetType is 'workflow'; null to clear) |
 | `scriptName` | `string` | No | - | New catalog script name (required when targetType is 'script'; null to clear) |
+| `params` | `object` | No | - | Set the schedule parameters. |
+| `requiredParams` | `array` | No | - | Set the required parameter names. |
+| `requires` | `array` | No | - | Set the required integrations. |
 | `scriptArgs` | `object` | No | - | New JSON args for the script target (null to clear) |
 | `cronExpression` | `string` | No | - | New cron expression (null to clear) |
 | `intervalMs` | `number` | No | - | New interval in milliseconds (null to clear) |
@@ -1591,6 +1628,9 @@ Update an existing workflow's name, description, definition, triggers, cooldown,
 | `definition` | `unknown` | No | - | New workflow definition |
 | `triggers` | `array` | No | - | Replacement trigger list. A webhook trigger accepts filter (headers and body allowlists) and preset (github, gitlab, standard-webhooks). events and eventHeader remain a deprecated alias of one filter clause. Verification formats: legacy omitted verification, hmac-sha256, hmac-sha1, timestamped-hmac-sha256, token-equality, standard-webhooks. |
 | `cooldown` | `unknown` | No | - | New cooldown configuration (null to remove) |
+| `params` | `object` | No | - | Set the workflow parameters. |
+| `requiredParams` | `array` | No | - | Set the required parameter names. |
+| `requires` | `array` | No | - | Set the required integrations. |
 | `input` | `object` | No | - | New input values (null to remove) |
 | `dir` | `string` | No | - | Default working directory for all agent-task nodes (null to remove) |
 | `vcsRepo` | `string` | No | - | Default VCS repo for all agent-task nodes (null to remove) |
@@ -1607,6 +1647,9 @@ Partially update a workflow by creating, updating, or deleting individual nodes,
 |-----------|------|----------|---------|-------------|
 | `id` | `string` | Yes | - | Workflow ID to patch |
 | `key` | `unknown` | No | - | Move to a logical namespace. |
+| `params` | `object` | No | - | Set the workflow parameters. |
+| `requiredParams` | `array` | No | - | Set the required parameter names. |
+| `requires` | `array` | No | - | Set the required integrations. |
 | `update` | `array` | No | - | Nodes to update (partial merge) |
 | `delete` | `array` | No | - | Node IDs to delete |
 | `create` | `array` | No | - | New nodes to add |

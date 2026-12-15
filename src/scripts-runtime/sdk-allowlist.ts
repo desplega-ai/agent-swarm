@@ -97,6 +97,7 @@ export const SDK_TOOL_NAME_MAP = {
   extension_list: "extension-list",
   agent_profile_update: "agent-profile-update",
   agent_profile_delete: "agent-profile-delete",
+  asset_fork: "asset-fork",
   runtime_pool_list: "runtime-pool-list",
   runtime_pool_upsert: "runtime-pool-upsert",
   runtime_pool_delete: "runtime-pool-delete",

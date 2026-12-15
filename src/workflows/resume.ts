@@ -73,6 +73,7 @@ import { getSecretInputKeys } from "./input";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { findWorkflowReadinessProblems, formatReadinessProblems } from "./readiness";
 import { getRenderedRunWorkflow } from "./run-definition";
+import { assertForkRunCreator } from "./run-principal";
 import { hasOwedSuccessors } from "./successor-routing";
 import {
   checkpointPortStepAndResolveSuccessors,
@@ -515,8 +516,13 @@ async function markRunFailed(
 /**
  * Retry a failed workflow run from its failed step.
  */
-export async function retryFailedRun(runId: string, registry: ExecutorRegistry): Promise<void> {
+export async function retryFailedRun(
+  runId: string,
+  registry: ExecutorRegistry,
+  transportAgentId?: string,
+): Promise<void> {
   const run = await getWorkflowRun(runId);
+  if (run) await assertForkRunCreator(run.workflowId, runId, transportAgentId);
   if (!run || run.status !== "failed") throw new Error("Run is not in failed state");
 
   const workflow = await getRenderedRunWorkflow(run);
@@ -581,6 +587,7 @@ export async function retryFailedRun(runId: string, registry: ExecutorRegistry):
   // walks the same failed node twice.
   const ctx = (run.context ?? {}) as Record<string, unknown>;
   const attempts = await getStorage().transaction(async () => {
+    await assertForkRunCreator(run.workflowId, runId, transportAgentId);
     const current = await getWorkflowRun(runId);
     if (!current || current.status !== "failed") return null;
     // A failed run inside a cancelled tree keeps its failure; the cancel

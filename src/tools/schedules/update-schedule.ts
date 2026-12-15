@@ -192,11 +192,6 @@ export const registerUpdateScheduleTool = (server: McpServer) => {
   );
 };
 
-const patchScheduleInputSchema = updateScheduleInputSchema.extend({
-  scheduleId: z.string().uuid().optional().describe("Schedule ID to patch"),
-  name: z.string().optional().describe("Schedule name to patch (alternative to ID)"),
-});
-
 export const registerPatchScheduleTool = (server: McpServer) => {
   createToolRegistrar(server)(
     "patch-schedule",
@@ -205,7 +200,7 @@ export const registerPatchScheduleTool = (server: McpServer) => {
       annotations: { idempotentHint: true },
       description:
         "Patch an existing scheduled task by shallow-merging provided fields over the current row. Any registered agent can patch schedules.",
-      inputSchema: patchScheduleInputSchema,
+      inputSchema: updateScheduleInputSchema,
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),
         schedule: z.looseObject(scheduleDataShape).optional(),
@@ -505,11 +500,14 @@ async function writeSchedule(
           await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId),
         );
       }
-      const effective = await checkScheduleUserWrite(schedule, updateData);
+      const effective = await checkScheduleUserWrite(schedule, updateData, requestInfo.agentId);
       const updated = await updateScheduledTask(schedule.id, {
         ...effective,
         updatedBy: updatedBy ?? null,
-        updatedByAgentId: requestInfo.agentId || null,
+        updatedByAgentId:
+          effective.updatedByAgentId !== undefined
+            ? effective.updatedByAgentId
+            : requestInfo.agentId || null,
       });
 
       if (!updated) {

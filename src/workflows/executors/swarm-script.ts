@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { assertForkScript } from "../../be/assets/fork-dependencies";
 import {
   getScriptApiConnectionDescriptors,
   getScriptMcpConnectionDescriptors,
@@ -12,6 +13,7 @@ import {
 } from "../../be/scripts/db";
 import {
   runScriptAsExtensionWithRunCredential,
+  runScriptAsUserWithRunCredential,
   runScriptWithRunCredential,
 } from "../../be/scripts/run-credential";
 import { assertExtensionScript } from "../../extensions/identity";
@@ -137,6 +139,16 @@ export class SwarmScriptExecutor extends BaseExecutor<
       : null;
 
     if (principal.extension) await assertExtensionScript(principal.extension, resolved.script);
+    const fork = principal.fork;
+    const validateFork = fork
+      ? () =>
+          assertForkScript(fork, resolved.script, {
+            workflowId: meta.workflowId,
+            nodeId: meta.nodeId,
+            scope: config.scope,
+          })
+      : undefined;
+    const forkCredentials = { requireAgent: !!agentId || !!fork, validate: validateFork };
     const extensionInput = {
       source: resolved.source,
       args: config.args,
@@ -153,6 +165,12 @@ export class SwarmScriptExecutor extends BaseExecutor<
         { sourceStepId: meta.stepId },
         "workflow_node",
       );
+    } else if (principal.fork && principal.userId) {
+      output = await runScriptAsUserWithRunCredential(
+        extensionInput,
+        principal.userId,
+        forkCredentials,
+      );
     } else {
       const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
       output = await runScriptWithRunCredential(
@@ -168,6 +186,7 @@ export class SwarmScriptExecutor extends BaseExecutor<
         },
         { sourceStepId: meta.stepId },
         "workflow_node",
+        forkCredentials,
       );
     }
     if (output.exitCode === 0 && !output.error && !output.runtimeError) {

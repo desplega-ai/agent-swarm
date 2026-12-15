@@ -6,7 +6,7 @@ import {
   SCRIPT_RUN_TOKEN_TTL_MS,
   type ScriptRunProvenance,
 } from "../../utils/request-auth-context";
-import { getAgentById, isRetiredExtensionAgent } from "../db/agents";
+import { getAgentById, isExtensionAgent, isRetiredExtensionAgent } from "../db/agents";
 import { insertExtensionRun } from "../extensions/db";
 import { getStorage } from "../storage";
 import {
@@ -36,6 +36,8 @@ export type ScriptApiCredential = {
   release: () => Promise<void>;
 };
 
+type ScriptCredentialOptions = { requireAgent?: boolean; validate?: () => Promise<void> };
+
 /**
  * Resolve the api credential a script run acts as. When the run has a real
  * executing agent, mint a short-lived token bound to it so `ctx.swarm` calls
@@ -48,23 +50,31 @@ export async function acquireScriptApiCredential(
   agentId: string,
   provenance: ScriptRunProvenance = {},
   ttlMs = SCRIPT_RUN_TOKEN_TTL_MS,
+  options: ScriptCredentialOptions = {},
 ): Promise<ScriptApiCredential> {
-  const agent = await getAgentById(agentId);
-  if (await isRetiredExtensionAgent(agentId, agent))
-    throw new Error("Legacy extension credentials are retired");
-  if (!agent) {
-    return { apiKey: undefined, release: async () => {} };
-  }
-  const token = await mintScriptRunToken(agentId, ttlMs, provenance);
-  let released = false;
-  return {
-    apiKey: token.plaintext,
-    release: async () => {
-      if (released) return;
-      released = true;
-      await revokeSessionToken(token.tokenId);
-    },
+  const acquire = async (): Promise<ScriptApiCredential> => {
+    await options.validate?.();
+    const agent = await getAgentById(agentId);
+    if (await isRetiredExtensionAgent(agentId, agent))
+      throw new Error("Legacy extension credentials are retired");
+    if (options.requireAgent && (!agent || isExtensionAgent(agent)))
+      throw new Error(
+        "The automation has no verified worker caller. Execution cannot use an operator credential.",
+      );
+    if (!agent) return { apiKey: undefined, release: async () => {} };
+    const token = await mintScriptRunToken(agentId, ttlMs, provenance);
+    let released = false;
+    return {
+      apiKey: token.plaintext,
+      release: async () => {
+        if (released) return;
+        released = true;
+        await revokeSessionToken(token.tokenId);
+      },
+    };
   };
+  // Serializable credential creation prevents caller deletion between validation and token creation.
+  return options.requireAgent || options.validate ? getStorage().transaction(acquire) : acquire();
 }
 
 /** Run `run` and count it in the hourly `org.activity` rollup, thrown errors as failed. */
@@ -107,8 +117,14 @@ export async function runScriptWithRunCredential(
   input: Omit<RunScriptInput, "apiKey" | "dbDialect">,
   provenance: ScriptRunProvenance = {},
   trigger: ScriptRunTrigger = "other",
+  options: ScriptCredentialOptions = {},
 ): Promise<RunScriptOutput> {
-  const credential = await acquireScriptApiCredential(input.agentId, provenance);
+  const credential = await acquireScriptApiCredential(
+    input.agentId,
+    provenance,
+    SCRIPT_RUN_TOKEN_TTL_MS,
+    options,
+  );
   try {
     return await countedRun(trigger, input.executor, () =>
       runScript({ ...input, apiKey: credential.apiKey, dbDialect: scriptDbDialect() }),
@@ -138,8 +154,13 @@ export async function runScriptAsUserWithRunCredential(
     | "agentFs"
   >,
   userId: string,
+  options: Pick<ScriptCredentialOptions, "validate"> = {},
 ): Promise<RunScriptOutput> {
-  const token = await mintUserScriptRunToken(userId, userScriptRunTokenTtlMs());
+  const acquire = async () => {
+    await options.validate?.();
+    return mintUserScriptRunToken(userId, userScriptRunTokenTtlMs());
+  };
+  const token = await (options.validate ? getStorage().transaction(acquire) : acquire());
   try {
     return await countedRun("inline", input.executor, () =>
       runScript({

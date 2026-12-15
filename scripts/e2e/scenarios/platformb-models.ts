@@ -196,6 +196,7 @@ export const platformbModels: Scenario = {
 
     await cleanup.around(async () => {
       const workerId = await registerWorker(ctx, `e2e-platformb-models-worker-${ctx.nonce}`);
+      cleanup.add("retire worker", () => retireAgent(ctx, workerId));
       leadId = await registerLead(ctx, `e2e-platformb-models-lead-${ctx.nonce}`);
 
       // ===== model profiles =====

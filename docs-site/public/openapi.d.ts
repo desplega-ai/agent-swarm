@@ -5815,6 +5815,26 @@ export interface paths {
         patch: operations["agentProfiles_update"];
         trace?: never;
     };
+    "/api/assets/{kind}/{id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy an asset under a new name
+         * @description Create an independent copy as the authenticated caller. Schedules and workflows start disabled. The response identifies references to package assets.
+         */
+        post: operations["assets_fork"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/key-audit": {
         parameters: {
             query?: never;
@@ -22823,6 +22843,7 @@ export interface paths {
                         "application/json": {
                             schedules: {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -22892,6 +22913,7 @@ export interface paths {
                                 taskTemplatePreview: string;
                             }[] | {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23026,6 +23048,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            dependencyError?: string;
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23152,6 +23175,7 @@ export interface paths {
                         "application/json": {
                             schedule: {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23287,6 +23311,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            dependencyError?: string;
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23426,6 +23451,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            dependencyError?: string;
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23642,6 +23668,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            dependencyError?: string;
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -28716,6 +28743,7 @@ export interface paths {
                         "application/json": {
                             scheduledTasks: {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -28785,6 +28813,7 @@ export interface paths {
                                 favorite?: boolean;
                             }[] | {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -33317,6 +33346,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            dependencyError?: string;
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -35426,6 +35456,25 @@ export interface components {
                 setupScript: string;
             };
         };
+        AssetForkResult: {
+            /** @enum {string} */
+            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+            /** Format: uuid */
+            id: string;
+            name: string;
+            dependencies: {
+                reference: string;
+                /** @enum {string} */
+                targetKind: "script" | "workflow";
+                targetId: string;
+                targetName: string;
+                /** @enum {string} */
+                scope: "global" | "agent" | "swarm";
+                scopeId: string | null;
+                extensionId: string;
+                extensionName: string;
+            }[];
+        };
         AssetSummary: {
             /** @enum {string} */
             entityType: "task" | "workflow" | "schedule" | "page" | "app" | "script" | "file";
@@ -36582,6 +36631,7 @@ export interface components {
         };
         Workflow: {
             managedBy?: components["schemas"]["ManagedBy"];
+            dependencyError?: string;
             /** Format: uuid */
             id: string;
             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -37360,6 +37410,80 @@ export interface operations {
                 };
             };
             /** @description Invalid stored profile */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    assets_fork: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Independent copy created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetForkResult"];
+                };
+            };
+            /** @description Invalid asset kind, ID, or name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Source access or destination permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Source asset not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The destination name already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid stored asset content */
             422: {
                 headers: {
                     [name: string]: unknown;

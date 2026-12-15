@@ -10,6 +10,7 @@ export type AgentProfileRow = {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  createdByAgentId: string | null;
   created_by: string | null;
   updated_by: string | null;
 };
@@ -35,11 +36,14 @@ export class AgentProfilesRepository {
   list(): Promise<AgentProfileRow[]> {
     return this.db.query(sql`SELECT * FROM agent_profiles ORDER BY name`);
   }
-  insert(id: string, value: AgentProfileWrite): Promise<AgentProfileRow | null> {
+  insert(
+    id: string,
+    value: AgentProfileWrite & { createdByAgentId?: string },
+  ): Promise<AgentProfileRow | null> {
     return this.db.get(sql`INSERT INTO agent_profiles (
-      id, name, description, payload, revision, "createdAt", "updatedAt", created_by, updated_by
+      id, name, description, payload, revision, "createdAt", "updatedAt", "createdByAgentId", created_by, updated_by
     ) VALUES (${id}, ${value.name}, ${value.description}, ${value.payload}, 1,
-      ${value.now}, ${value.now}, ${value.actor}, ${value.actor}) RETURNING *`);
+      ${value.now}, ${value.now}, ${value.createdByAgentId ?? null}, ${value.actor}, ${value.actor}) RETURNING *`);
   }
   /** The reviewed revision guards edits. Identical content preserves revision and timestamps. */
   async update(

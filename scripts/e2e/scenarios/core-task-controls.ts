@@ -6,7 +6,9 @@ import {
   claimTask,
   createAssignedTask,
   readTask,
+  registerLead,
   registerWorker,
+  retireAgent,
   UUID,
 } from "./core-helpers";
 
@@ -623,6 +625,7 @@ async function offerStartFailure(ctx: ScenarioContext) {
     },
   });
   expectStatus(offered, [201], "offer a task");
+  expect(asRecord(offered.json).agentId == null, "The explicit offer has a competing assignee");
   const taskId = String(asRecord(offered.json).id);
   const poll = await ctx.api("GET", "/api/poll", { agentId: workerId });
   expectStatus(poll, [200], "poll the offer");
@@ -689,7 +692,12 @@ export const coreTaskControls: Scenario = {
     await pauseAndResume(ctx, agentId, otherId);
     await supersede(ctx, agentId, otherId);
     await drafts(ctx, agentId);
-    await offerStartFailure(ctx);
+    const leadId = await registerLead(ctx, "offer-start");
+    try {
+      await offerStartFailure(ctx);
+    } finally {
+      await retireAgent(ctx, leadId);
+    }
     await parkForStateGate(ctx, agentId);
   },
 };

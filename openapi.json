@@ -1893,6 +1893,88 @@
           }
         ]
       },
+      "AssetForkResult": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "script",
+              "schedule",
+              "workflow",
+              "skill",
+              "agent-profile"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "reference": {
+                  "type": "string"
+                },
+                "targetKind": {
+                  "type": "string",
+                  "enum": [
+                    "script",
+                    "workflow"
+                  ]
+                },
+                "targetId": {
+                  "type": "string"
+                },
+                "targetName": {
+                  "type": "string"
+                },
+                "scope": {
+                  "type": "string",
+                  "enum": [
+                    "global",
+                    "agent",
+                    "swarm"
+                  ]
+                },
+                "scopeId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "extensionId": {
+                  "type": "string"
+                },
+                "extensionName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "reference",
+                "targetKind",
+                "targetId",
+                "targetName",
+                "scope",
+                "scopeId",
+                "extensionId",
+                "extensionName"
+              ]
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "name",
+          "dependencies"
+        ]
+      },
       "AssetSummary": {
         "type": "object",
         "properties": {
@@ -6461,6 +6543,9 @@
         "properties": {
           "managedBy": {
             "$ref": "#/components/schemas/ManagedBy"
+          },
+          "dependencyError": {
+            "type": "string"
           },
           "id": {
             "type": "string",
@@ -20649,6 +20734,134 @@
           },
           "409": {
             "description": "Stale revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assets/{kind}/{id}/fork": {
+      "post": {
+        "operationId": "assets_fork",
+        "summary": "Copy an asset under a new name",
+        "description": "Create an independent copy as the authenticated caller. Schedules and workflows start disabled. The response identifies references to package assets.",
+        "tags": [
+          "Assets"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "script",
+                "schedule",
+                "workflow",
+                "skill",
+                "agent-profile"
+              ]
+            },
+            "required": true,
+            "name": "kind",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "pattern": "^[^\\r\\n\\0]+$"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Independent copy created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetForkResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset kind, ID, or name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Source access or destination permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source asset not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The destination name already exists",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid stored asset content",
             "content": {
               "application/json": {
                 "schema": {
@@ -53756,6 +53969,9 @@
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
                     },
+                    "dependencyError": {
+                      "type": "string"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid"
@@ -54136,6 +54352,9 @@
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
                               },
+                              "dependencyError": {
+                                "type": "string"
+                              },
                               "id": {
                                 "type": "string",
                                 "format": "uuid"
@@ -54336,6 +54555,9 @@
                             "properties": {
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
+                              },
+                              "dependencyError": {
+                                "type": "string"
                               },
                               "id": {
                                 "type": "string",
@@ -54586,6 +54808,9 @@
                       "properties": {
                         "managedBy": {
                           "$ref": "#/components/schemas/ManagedBy"
+                        },
+                        "dependencyError": {
+                          "type": "string"
                         },
                         "id": {
                           "type": "string",
@@ -54858,6 +55083,9 @@
                   "properties": {
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
+                    },
+                    "dependencyError": {
+                      "type": "string"
                     },
                     "id": {
                       "type": "string",
@@ -55258,6 +55486,9 @@
                   "properties": {
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
+                    },
+                    "dependencyError": {
+                      "type": "string"
                     },
                     "id": {
                       "type": "string",
@@ -55689,6 +55920,9 @@
                   "properties": {
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
+                    },
+                    "dependencyError": {
+                      "type": "string"
                     },
                     "id": {
                       "type": "string",
@@ -73736,6 +73970,9 @@
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
                               },
+                              "dependencyError": {
+                                "type": "string"
+                              },
                               "id": {
                                 "type": "string",
                                 "format": "uuid"
@@ -73934,6 +74171,9 @@
                             "properties": {
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
+                              },
+                              "dependencyError": {
+                                "type": "string"
                               },
                               "id": {
                                 "type": "string",
@@ -82397,6 +82637,9 @@
                         "properties": {
                           "managedBy": {
                             "$ref": "#/components/schemas/ManagedBy"
+                          },
+                          "dependencyError": {
+                            "type": "string"
                           },
                           "id": {
                             "type": "string",

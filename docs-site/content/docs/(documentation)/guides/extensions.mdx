@@ -460,6 +460,39 @@ Verified legacy identities retire only after conversion commits. Blocked cleanup
 The server preserves historical attribution and other workers’ subscriptions.
 If an old state key conflicts with an existing key, both values remain available for review.
 
+### Fork an asset
+
+A fork gives you an editable copy with its own ID. Package updates leave your copy alone.
+Use the source ID and a new name. For example, you can copy a schedule with this request.
+
+```http
+POST /api/assets/schedule/{id}/fork
+Content-Type: application/json
+
+{"name":"weekday-report"}
+```
+
+You can also call `asset-fork` through MCP with `kind`, `id` and `name`.
+Choose `script`, `schedule`, `workflow`, `skill` or `agent-profile`.
+A successful request returns the new ID. If the name already exists, HTTP returns 409 and leaves the existing asset unchanged.
+
+You need permission to read the original and create the copy in the same scope.
+A private script stays private. A skill copy includes the bundled files and has no system lock or remote source.
+A profile copy starts at revision 1. It creates no worker and grants no setup approval.
+
+Schedule and workflow copies start disabled. Review the package references in `dependencies` before enabling one.
+Only the creator can edit a copy, move its namespace, or start, retry or cancel a run.
+While the creator remains active, only that creator can disable or delete the copy.
+If the creator becomes inactive or no longer exists, a manager with write access to all such assets can disable or delete the copy.
+The manager cannot change its content or run it.
+Workflow copies reject webhook and event triggers.
+If you create the copy as a user, choose a child workflow that you also copied under that account.
+If you need to change another user's automation, create your own copy.
+A copied schedule runs its explicit target. It does not activate workflows through implicit schedule triggers.
+A copy does not inherit extension permissions. Select an independent workflow when the original target belongs to a package.
+If a package removes a target, the server disables affected copies. Read `dependencyError`, select a replacement and save your changes.
+Reinstalling a package under the same name cannot reconnect a different target automatically.
+
 ## Example hooks
 
 These examples come from the extension test fixtures.

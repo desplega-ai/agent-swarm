@@ -8,6 +8,13 @@ import type { ScheduledTask, Workflow } from "../../types";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { workflowExecutionNodes } from "../../workflows/extension-nodes";
 import {
+  assertForkAvailable,
+  assertForkCreator,
+  type ForkCaller,
+  ForkDependencyError,
+  refreshForkDependencies,
+} from "../assets/fork-dependencies";
+import {
   type AutomationPreflightInput,
   getAutomationSetupStates,
   preflightAutomation,
@@ -30,6 +37,12 @@ export class AutomationWriteError extends Error {
 }
 
 const AUDIT_FIELDS = new Set(["updatedBy", "updatedByAgentId", "lastUpdatedAt"]);
+
+function definedChanges(
+  changes: UpdateScheduledTaskData | Parameters<typeof updateWorkflow>[1],
+): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(changes).filter(([, value]) => value !== undefined));
+}
 
 /** Full dashboard forms represent absent optional text with an empty string. */
 export function normalizeScheduleUserChanges<T extends object>(
@@ -75,8 +88,13 @@ async function requireSetup(input: AutomationPreflightInput) {
 export async function checkScheduleUserWrite(
   current: ScheduledTask,
   changes: UpdateScheduledTaskData,
+  transportAgentId?: string,
 ): Promise<UpdateScheduledTaskData> {
-  const effective = normalizeScheduleUserChanges(current, changes);
+  const caller = await requireForkCreator("schedule", current, changes, transportAgentId);
+  const effective = normalizeScheduleUserChanges(current, {
+    ...changes,
+    ...(caller ? { updatedByAgentId: caller.agentId ?? null } : {}),
+  });
   const normalized = normalizedChanges("schedule", effective);
   const stored = Object.fromEntries(
     Object.keys(normalized).map((field) => [field, current[field as keyof ScheduledTask] ?? null]),
@@ -86,8 +104,13 @@ export async function checkScheduleUserWrite(
     current.id,
     changedAssetFields(stored, normalized),
   );
-  if (owner && !current.enabled && changes.enabled === true) {
-    const schedule = { ...current, ...normalized } as ScheduledTask;
+  const fork = await requireRefresh("schedule", {
+    ...current,
+    ...definedChanges(effective),
+    ...normalized,
+  } as ScheduledTask);
+  if (((owner && !current.enabled) || fork) && changes.enabled === true) {
+    const schedule = { ...current, ...definedChanges(effective), ...normalized } as ScheduledTask;
     await requireSetup({ ...schedule, kind: "schedule" });
     await assertScheduleAvailable(schedule);
   }
@@ -97,7 +120,9 @@ export async function checkScheduleUserWrite(
 export async function checkWorkflowUserWrite(
   current: Workflow,
   changes: Parameters<typeof updateWorkflow>[1],
-): Promise<void> {
+  transportAgentId?: string,
+): Promise<ForkCaller | null> {
+  const caller = await requireForkCreator("workflow", current, changes, transportAgentId);
   const normalized = normalizedChanges("workflow", changes);
   const stored = Object.fromEntries(
     Object.keys(normalized).map((field) => [field, current[field as keyof Workflow] ?? null]),
@@ -107,11 +132,23 @@ export async function checkWorkflowUserWrite(
     current.id,
     changedAssetFields(stored, normalized),
   );
-  if (owner && !current.enabled && changes.enabled === true) {
-    const workflow = { ...current, ...normalized } as Workflow;
+  const fork = await requireRefresh("workflow", {
+    ...current,
+    ...definedChanges(changes),
+    ...normalized,
+    ...(caller ? { updatedByAgentId: caller.agentId ?? null } : {}),
+  } as Workflow);
+  if (((owner && !current.enabled) || fork) && changes.enabled === true) {
+    const workflow = {
+      ...current,
+      ...definedChanges(changes),
+      ...normalized,
+      ...(caller ? { updatedByAgentId: caller.agentId ?? null } : {}),
+    } as Workflow;
     await requireSetup({ ...workflow, kind: "workflow" });
     await assertWorkflowAvailable(workflow);
   }
+  return caller;
 }
 
 async function automationIdentity(kind: "schedule" | "workflow", id: string) {
@@ -129,6 +166,7 @@ function staticReference(value: unknown): value is string {
 
 /** Call inside the mutation transaction. Runtime dispatch also rechecks its pinned identity. */
 export async function assertScheduleAvailable(schedule: ScheduledTask): Promise<void> {
+  await requireFork("schedule", schedule);
   const identity = await automationIdentity("schedule", schedule.id);
   const rendered = renderAutomationTokens(schedule, schedule.params ?? {});
   if (rendered.targetType === "script" && rendered.scriptName) {
@@ -153,14 +191,15 @@ export async function assertWorkflowAvailable(
 ): Promise<void> {
   if (visited.has(workflow.id)) return;
   visited.add(workflow.id);
+  const fork = await requireFork("workflow", workflow);
   const identity = await automationIdentity("workflow", workflow.id);
-  if (managedOnly && !identity) return;
+  if (managedOnly && !identity && !fork) return;
   const rendered = renderAutomationTokens(workflow, workflow.params ?? {});
   for (const node of rendered.definition.nodes.flatMap(workflowExecutionNodes)) {
     if (node.type === "swarm-script" && staticReference(node.config.scriptName)) {
       const name = node.config.scriptName;
       const scope = node.config.scope;
-      const agentId = workflow.createdByAgentId ?? callerAgentId;
+      const agentId = fork ? fork.agentId : (workflow.createdByAgentId ?? callerAgentId);
       const agentScript =
         scope !== "global" && agentId && !identity
           ? await getScript({ name, scope: "agent", scopeId: agentId })
@@ -183,5 +222,53 @@ export async function assertWorkflowAvailable(
       }
       await assertWorkflowAvailable(child, callerAgentId, visited);
     }
+  }
+}
+
+async function requireFork(kind: "schedule" | "workflow", asset: ScheduledTask | Workflow) {
+  try {
+    return await assertForkAvailable(kind, asset.id, asset);
+  } catch (error) {
+    if (error instanceof ForkDependencyError)
+      throw new AutomationWriteError(error.message, error.status);
+    throw error;
+  }
+}
+
+async function requireRefresh(kind: "schedule" | "workflow", asset: ScheduledTask | Workflow) {
+  try {
+    return await refreshForkDependencies(kind, asset);
+  } catch (error) {
+    if (error instanceof ForkDependencyError)
+      throw new AutomationWriteError(error.message, error.status);
+    throw error;
+  }
+}
+
+async function requireForkCreator(
+  kind: "schedule" | "workflow",
+  current: ScheduledTask | Workflow,
+  changes: UpdateScheduledTaskData | Parameters<typeof updateWorkflow>[1],
+  transportAgentId?: string,
+) {
+  try {
+    const disableOnly =
+      changes.enabled === false &&
+      Object.entries(definedChanges(changes)).every(([field, value]) => {
+        // Both transports clear the calculated deadline on a recurring schedule pause.
+        if (field === "nextRunAt" && "scheduleType" in current)
+          return current.scheduleType !== "one_time" && value === null;
+        return field === "enabled" || AUDIT_FIELDS.has(field);
+      });
+    return await assertForkCreator(
+      kind,
+      current.id,
+      transportAgentId,
+      disableOnly ? "disable" : "manage",
+    );
+  } catch (error) {
+    if (error instanceof ForkDependencyError)
+      throw new AutomationWriteError(error.message, error.status);
+    throw error;
   }
 }

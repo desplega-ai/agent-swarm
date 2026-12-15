@@ -135,6 +135,7 @@ export class SubWorkflowExecutor extends BaseExecutor<
       childRunId = await startWorkflowExecution(workflow, config.inputs ?? {}, this.registry, {
         triggeredByAgentId,
         extension: principal.extension,
+        fork: principal.fork,
         requestedByUserId: meta.requestedByUserId,
         parentStepId: meta.stepId,
         parentStepAttempt: attempt,

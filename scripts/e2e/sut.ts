@@ -113,7 +113,9 @@ function drain(stream: ReadableStream<Uint8Array>, writer: Bun.FileSink) {
 
 /** One lcov directory and bunfig per API process, so a restart never overwrites a boot's lcov. */
 async function coverageCommand(sut: Sut) {
-  if (!sut.coverageDir) return ["run", "src/http.ts"];
+  const sqlite =
+    process.platform === "darwin" ? [`--preload=${repoRoot}/scripts/test-sqlite.ts`] : [];
+  if (!sut.coverageDir) return ["run", ...sqlite, "src/http.ts"];
   const name = `${basename(sut.logPaths[0]!, ".log")}-${sut.logPaths.length}`;
   const configPath = `/tmp/${name}.toml`;
   sut.tempPaths.push(configPath);
@@ -129,7 +131,7 @@ async function coverageCommand(sut: Sut) {
       "",
     ].join("\n"),
   );
-  return [`--config=${configPath}`, "test", "./scripts/e2e/coverage-sut.ts"];
+  return [`--config=${configPath}`, "test", ...sqlite, "./scripts/e2e/coverage-sut.ts"];
 }
 
 function spawnSutProcess(logPath: string, env: Record<string, string>, command: string[]) {

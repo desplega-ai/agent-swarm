@@ -11,7 +11,7 @@ import { parseSkillContent } from "./skill-parser";
 import { getStorage } from "./storage";
 
 export const SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE =
-  "This skill is system-managed and cannot be edited from the UI. The server restores it at each start. Create a copy under a new name to customize it.";
+  "This skill is system-managed. Use asset-fork to make an editable copy with a new name.";
 
 export class SkillWriteError extends Error {
   constructor(

@@ -5,7 +5,9 @@ import {
   claimTask,
   createAssignedTask,
   expectToolOk,
+  registerLead,
   registerWorker,
+  retireAgent,
   type ToolOutcome,
   withMcp,
 } from "./core-helpers";
@@ -134,6 +136,7 @@ export const taskDetailsFit: Scenario = {
   order: 269,
   async run(ctx) {
     const worker = await registerWorker(ctx, "details-fit");
+    const lead = await registerLead(ctx, "details-fit");
     await withMcp(ctx, worker, async (conn) => {
       // Small: one progress line. The response is returned as is.
       const smallId = await createAssignedTask(ctx, worker, `Fit small ${ctx.nonce}`);
@@ -185,9 +188,22 @@ export const taskDetailsFit: Scenario = {
       const logsFit = await details(conn, logsId);
       expectFitted(logsFit, ["logs"]);
       const keptLogs = logsOf(logsFit.data);
+      const fullLogsById = new Map(logsFullRows.map((log) => [log.id, log]));
       expect(
-        keptLogs.every((log) => log.taskId === undefined && log.agentId === undefined),
-        "fitted log rows still repeat taskId or the task's agentId",
+        keptLogs.every((log) => {
+          const full = fullLogsById.get(log.id);
+          const actor = full?.agentId && full.agentId !== worker ? full.agentId : undefined;
+          return full && log.taskId === undefined && log.agentId === actor;
+        }),
+        "Fitted logs changed agent attribution or repeated task IDs",
+      );
+      const foreignLog = logsFullRows.find(
+        (log) => log.eventType === "task_follow_up_suppressed" && log.agentId !== worker,
+      );
+      expect(foreignLog?.agentId, "The fixture lacks a log from another agent");
+      expect(
+        keptLogs.some((log) => log.id === foreignLog.id && log.agentId === foreignLog.agentId),
+        "Fitted logs lost the other agent's attribution",
       );
       expect(
         same(lifecycleIds(keptLogs), lifecycleIds(logsFullRows)),
@@ -297,6 +313,6 @@ export const taskDetailsFit: Scenario = {
         'include ["logs", "text"] did not return the full shape',
       );
       expect(!textWhole.outcome.message.includes("Fitted"), "an unreduced response says fitted");
-    });
+    }).finally(() => retireAgent(ctx, lead));
   },
 };

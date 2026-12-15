@@ -1,4 +1,5 @@
 import { notifyAutomationPreflightFailure } from "../automation-preflight-alert";
+import { ForkDependencyError } from "../be/assets/fork-dependencies";
 import {
   getAutomationSetupStates,
   isFirstWorkflowPreflightFailureToday,
@@ -71,6 +72,7 @@ import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { renderWorkflowParams } from "./run-definition";
 import {
+  assertWorkflowForkAdmission,
   decideWorkflowRunPrincipal,
   resolveWorkflowRunPrincipal,
   runWithWorkflowPrincipal,
@@ -95,6 +97,7 @@ function maxIterations(): number {
 }
 
 export interface WorkflowExecutionOptions {
+  fork?: import("../be/assets/fork-dependencies").ForkRunOrigin;
   extension?: ExtensionIdentity;
   requestedByUserId?: string;
   /**
@@ -180,6 +183,7 @@ export async function startWorkflowExecution(
   );
   if (preflight.state === "needs_setup" && !options.parentStepId) {
     const { runId, recorded } = await getStorage().transaction(async () => {
+      await checkForkAdmission(workflow, options);
       const failure = await recordWorkflowPreflightFailure({
         workflowId: workflow.id,
         triggerType: options.triggerType ?? "manual",
@@ -356,6 +360,16 @@ async function buildInitialRunState(
  * transaction, so concurrent failures alert exactly once. `options.accept`
  * runs last in it.
  */
+async function checkForkAdmission(workflow: Workflow, options: WorkflowExecutionOptions) {
+  try {
+    await assertWorkflowForkAdmission(workflow, options);
+  } catch (error) {
+    if (error instanceof ForkDependencyError)
+      throw new AutomationWriteError(error.message, error.status);
+    throw error;
+  }
+}
+
 async function createRunWithInitialState(
   workflow: Workflow,
   triggerData: unknown,
@@ -370,6 +384,7 @@ async function createRunWithInitialState(
   status?: InitialRunState["status"];
 }> {
   return getStorage().transaction(async () => {
+    await checkForkAdmission(pinSource, options);
     const { parentStepId } = options;
     const attempt = options.parentStepAttempt ?? 0;
     if (parentStepId) {
@@ -396,8 +411,9 @@ async function createRunWithInitialState(
       pinSource,
       options.triggeredByAgentId,
       options.extension,
+      options.fork,
     );
-    if (principal.ok && principal.extension) {
+    if (principal.ok && (principal.extension || principal.fork)) {
       const live = await getWorkflow(pinSource.id);
       if (
         !live?.enabled ||

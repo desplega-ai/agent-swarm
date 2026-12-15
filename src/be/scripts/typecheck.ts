@@ -707,6 +707,7 @@ export interface SwarmSdk {
   // --- reusable worker profiles ---
   agent_profile_update(args: { id: string; revision: number; name?: string; description?: string; sourceTemplateName?: string; agentDefaults?: { role?: string; capabilities?: string[]; maxTasks?: number; isLead?: false }; files?: { claudeMd?: string; soulMd?: string; identityMd?: string; toolsMd?: string; heartbeatMd?: string; setupScript?: string } }): Promise<unknown>;
   agent_profile_delete(args: { id: string; revision: number }): Promise<unknown>;
+  asset_fork(args: { kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile"; id: string; name: string }): Promise<unknown>;
 
   // --- runtime pools ---
   runtime_pool_list(args?: Record<string, never>): Promise<unknown>;

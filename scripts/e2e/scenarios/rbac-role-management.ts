@@ -3,7 +3,14 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { editDbFixture, loadDbFixture, sql } from "../db";
 import { type ApiClient, asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { createUser, expectToolOk, registerLead, retireAgent, withMcp } from "./core-helpers";
+import {
+  createUser,
+  expectToolOk,
+  grantFixtureAdmin,
+  registerLead,
+  retireAgent,
+  withMcp,
+} from "./core-helpers";
 import { toolText } from "./script-helpers";
 
 const rolesPath = "/api/rbac/roles";
@@ -167,6 +174,7 @@ export const rbacRoleManagement: Scenario = {
     const { api } = ctx;
     const name = `custom-${ctx.nonce}`;
     const admin = await createUser(ctx, "Role Admin");
+    await grantFixtureAdmin(ctx, admin);
     const holder = await createUser(ctx, "Role Holder");
     const adminKey = await mintUserToken(api, admin);
     const holderKey = await mintUserToken(api, holder);

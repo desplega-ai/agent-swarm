@@ -1280,7 +1280,8 @@ export async function handleSkills(
       if (!skill) throw new SkillWriteError("Skill not found", 404);
       updateSkillRoute.respond(res, 200, { skill: await withAssetOwner("skill", skill) });
     } catch (err) {
-      respondSkillWriteError(res, err, "Failed to update skill");
+      if (!(err instanceof SkillWriteError)) throw err;
+      jsonError(res, err.message, err.status);
     }
     return true;
   }

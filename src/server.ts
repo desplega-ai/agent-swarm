@@ -28,6 +28,7 @@ import { registerAppRollbackTool } from "./tools/app-rollback";
 import { registerAppRowTools } from "./tools/app-rows";
 import { registerAppSyncTool } from "./tools/app-sync";
 import { registerAppUpsertTool } from "./tools/app-upsert";
+import { registerAssetForkTool } from "./tools/asset-fork";
 import { registerAwaitTasksTool } from "./tools/await-tasks";
 import {
   registerBoardAddElementsTool,
@@ -512,6 +513,7 @@ export async function createServer(
   // catalog tools and stop. script-connections / script-apis stay out — they
   // are lead-only security admin and excluded from the scripts SDK too.
   if (scriptsOnly) {
+    registerAssetForkTool(server);
     registerAgentProfileTools(server);
     registerScriptSearchTool(server);
     registerScriptRunTool(server);
@@ -534,6 +536,7 @@ export async function createServer(
 
   // Core capability - swarm membership, task flow, progress, user identity, and lead debug tools
   if (hasCapability("core")) {
+    registerAssetForkTool(server);
     registerJoinSwarmTool(server);
     registerPollTaskTool(server);
     registerGetSwarmTool(server);

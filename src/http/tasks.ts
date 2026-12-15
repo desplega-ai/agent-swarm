@@ -1847,14 +1847,14 @@ export async function handleTasks(
       trustedUserId,
     );
 
-    // Default agent for ingress-created tasks: when no explicit `agentId` is
-    // provided, route to the lead so the task has an owner immediately
+    // An explicit offer must stay unassigned until the recipient accepts it.
+    // For tasks without an assignment or offer, route to the lead
     // (regardless of whether it's a root or a follow-up under a parentTaskId).
     // Without this, UI composer follow-ups land unassigned and never get
     // picked up. Mirrors Slack's pattern (slack/actions.ts uses lead?.id when
     // there's no working agent).
     let defaultAgentId = parsed.body.agentId || undefined;
-    if (!defaultAgentId) {
+    if (!defaultAgentId && !parsed.body.offeredTo) {
       const lead = await getLeadAgent();
       if (lead) defaultAgentId = lead.id;
     }
