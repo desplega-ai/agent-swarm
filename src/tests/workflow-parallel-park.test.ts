@@ -472,12 +472,13 @@ describe("a node parks next to a completed sibling in one batch", () => {
   });
 
   test.each([
-    ["record", false],
-    ["foreach", false],
+    ["record", "success"],
+    ["foreach", "success"],
+    ["record", "validation halt"],
     ["record", "queued"],
     ["foreach", "queued"],
     ["record", "running"],
-  ] as const)("overlapping resumes claim %s once (retry %j)", async (join, retry) => {
+  ] as const)("overlapping resumes claim %s once (%s)", async (join, scenario) => {
     const def = definition("agent-task", true);
     def.nodes[0]!.next = ["quick", "park", "other"];
     def.nodes.push(
@@ -490,6 +491,14 @@ describe("a node parks next to a completed sibling in one batch", () => {
       { id: "leaf", type: "record", config: {} },
     );
     const after = def.nodes.find((node) => node.id === "after")!;
+    const retry = scenario === "queued" || scenario === "running";
+    if (scenario === "validation halt") {
+      after.validation = {
+        executor: "property-match",
+        config: { conditions: [{ field: "after.node", op: "eq", value: "invalid" }] },
+        mustPass: true,
+      };
+    }
     if (retry) after.retry = { strategy: "static", maxRetries: 1, baseDelayMs: 10, maxDelayMs: 10 };
     if (join === "foreach") {
       after.type = "foreach";
@@ -540,7 +549,7 @@ describe("a node parks next to a completed sibling in one batch", () => {
     }
     expect(executions(runId, "leaf")).toBe(1);
     if (!walkPark) throw new Error("The sibling never read the convergence snapshot");
-    if (retry === "running") {
+    if (scenario === "running") {
       // Hold the retry inside the executor until the sibling has tried to claim it.
       const entered = Promise.withResolvers<string>();
       afterGate = { entered: entered.resolve, release: entered.promise.then(walkPark) };
@@ -562,11 +571,49 @@ describe("a node parks next to a completed sibling in one batch", () => {
     } else {
       expect(executions(runId, "after")).toBe(1);
     }
-    expect((await stepsOf(runId, "after")).map((s) => s.status)).toEqual(["completed"]);
-    expect((await stepsOf(runId, "after"))[0]?.input).toMatchObject({
+    const steps = await stepsOf(runId, "after");
+    expect(steps).toHaveLength(1);
+    if (scenario === "validation halt") {
+      expect(steps[0]).toMatchObject({ status: "failed", error: "Validation failed (mustPass)" });
+      expect((await getWorkflowRun(runId))?.error).toContain("Partial failure");
+    } else {
+      expect(steps[0]?.status).toBe("completed");
+    }
+    expect(steps[0]?.input).toMatchObject({
       quick: { node: "quick" },
       park: { taskOutput: "park" },
     });
+    expect(await runStatus(runId)).toBe("completed");
+  });
+
+  test("a new loop iteration can run a step that failed validation on the prior input", async () => {
+    const conditions = [{ field: "park.taskOutput", op: "exists" }];
+    const { registry, runId } = await start(
+      {
+        nodes: [
+          { id: "start", type: "record", config: {}, next: "fork" },
+          { id: "fork", type: "record", config: {}, next: ["after", "check"] },
+          {
+            id: "after",
+            type: "record",
+            config: {},
+            validation: { executor: "property-match", config: { conditions }, mustPass: true },
+          },
+          { id: "check", type: "property-match", config: { conditions }, next: { false: "park" } },
+          {
+            id: "park",
+            type: "agent-task",
+            config: { agentId, template: "Loop once" },
+            next: "fork",
+          },
+        ],
+      },
+      [],
+    );
+    expect((await stepsOf(runId, "after")).map((s) => s.status)).toEqual(["failed"]);
+    await recoverTask(runId, "park", registry);
+    expect(executions(runId, "after")).toBe(2);
+    expect((await stepsOf(runId, "after")).map((s) => s.status)).toEqual(["failed", "completed"]);
     expect(await runStatus(runId)).toBe("completed");
   });
 

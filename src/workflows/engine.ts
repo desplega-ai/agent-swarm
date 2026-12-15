@@ -948,7 +948,7 @@ async function executeStep(
       // Foreach cannot loop. Only an unfinished parent without a live
       // owner needs to be re-entered to drive its remaining items.
       const current = await getLatestStepForNode(runId, node.id);
-      if (current && isRetryPending(current)) return { current };
+      if (current?.status === "failed") return { current };
       if (current && (current.status === "completed" || executingSteps.has(current.id))) {
         return { current };
       }
@@ -995,7 +995,6 @@ async function executeStep(
         deduped: true,
       };
     }
-    // For "pending" or "failed" steps, fall through to re-execute
 
     // 2. Create step
     // Redact resolved secret values from the persisted input so credentials
@@ -1025,8 +1024,7 @@ async function executeStep(
 
   if ("halted" in dedup) return { outcome: "completed", successors: [] };
   if ("current" in dedup && dedup.current) {
-    // The walker that owns the step routes its successors and finalizes the
-    // run; this one must not route them again.
+    // Only the owner routes successors. Never restore output from a failed attempt.
     if (dedup.current.status !== "completed") return { outcome: "waiting", successors: [] };
     ctx[node.id] = dedup.current.output;
     return { outcome: "completed", successors: [] };
