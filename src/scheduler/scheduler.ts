@@ -456,19 +456,24 @@ export class ScheduleFireBlockedError extends Error {
 /** Per-handler budget: the poller is serial, so a slow veto delays every later due schedule. */
 const SCHEDULE_FIRE_HOOK_TIMEOUT_MS = 2_000;
 
+type FireVerdict = {
+  /** The serialized ScheduleRef the hooks judged, or null when no hook was asked. */
+  asked: string | null;
+  veto: { extension: { id: string; name: string }; reason: string } | null;
+};
+const NOT_ASKED: FireVerdict = { asked: null, veto: null };
+
 /**
  * Ask `pre.schedule.fire` whether this fire may go ahead. Runs before the claim
  * transaction opens. Fails open: a throw, a timeout or a `modify` lets it fire.
  * The extension that owns the schedule is not asked about its own fire.
  */
-async function vetoScheduleFire(
-  row: ScheduledTask,
-  fire: ScheduleFire,
-): Promise<{ extension: { id: string; name: string }; reason: string } | null> {
+async function vetoScheduleFire(row: ScheduledTask, fire: ScheduleFire): Promise<FireVerdict> {
   // Defer-task wake-ups are excluded: a veto would strand the waiting task.
-  if (row.taskType === "deferred" || !hasHandlers("pre.schedule.fire")) return null;
+  if (row.taskType === "deferred" || !hasHandlers("pre.schedule.fire")) return NOT_ASKED;
+  const asked = scheduleRef(row);
   const event: ScheduleFireEvent = {
-    schedule: scheduleRef(row),
+    schedule: asked,
     ...fire,
     firedAt: new Date().toISOString(),
   };
@@ -481,7 +486,10 @@ async function vetoScheduleFire(
       error: new Error("pre.schedule.fire accepts continue or block, not modify"),
     }),
   });
-  return result.action === "block" ? { extension: result.extension, reason: result.reason } : null;
+  return {
+    asked: JSON.stringify(asked),
+    veto: result.action === "block" ? { extension: result.extension, reason: result.reason } : null,
+  };
 }
 
 /** Record a vetoed fire: one `blocked` event, a log line, no error count. */
@@ -590,7 +598,8 @@ async function claimScheduleOccurrence(
     signal,
     manual = false,
     vetoed = false,
-  }: { signal?: AbortSignal; manual?: boolean; vetoed?: boolean } = {},
+    asked = null,
+  }: { signal?: AbortSignal; manual?: boolean; vetoed?: boolean; asked?: string | null } = {},
 ) {
   if (signal?.aborted || (!manual && !snapshot.nextRunAt)) return null;
   // Run extension pre-hooks before opening the claim transaction. The snapshot
@@ -606,7 +615,11 @@ async function claimScheduleOccurrence(
       signal?.aborted ||
       !current?.enabled ||
       current.nextRunAt !== snapshot.nextRunAt ||
-      (manual && current.lastUpdatedAt !== snapshot.lastUpdatedAt)
+      (manual && current.lastUpdatedAt !== snapshot.lastUpdatedAt) ||
+      // The hooks judged an older row: drop the verdict, allow or block, and
+      // let the next poll ask about the edited one. Only hook inputs count, so
+      // an unrelated write (or no handler at all) never costs the occurrence.
+      (asked !== null && JSON.stringify(scheduleRef(current)) !== asked)
     ) {
       return null;
     }
@@ -750,16 +763,20 @@ export async function executeSchedule(
   try {
     if (!scheduledFor) return;
     const fire = scheduleFire(schedule, wasRecovered ? "catch-up" : "timer", scheduledFor);
-    const veto = signal?.aborted ? null : await vetoScheduleFire(schedule, fire);
+    const { asked, veto } = signal?.aborted ? NOT_ASKED : await vetoScheduleFire(schedule, fire);
     if (veto) {
       // Consume the occurrence like a fire (advance nextRunAt, disable a one-time
       // schedule) without dispatch or an error count, so the poller does not ask
       // again. A lost claim drops the verdict; the next poll asks afresh.
-      const vetoed = await claimScheduleOccurrence(schedule, extraTags, { signal, vetoed: true });
+      const vetoed = await claimScheduleOccurrence(schedule, extraTags, {
+        signal,
+        vetoed: true,
+        asked,
+      });
       if (vetoed) announceBlockedFire(vetoed.claimed, fire, veto);
       return;
     }
-    const occurrence = await claimScheduleOccurrence(schedule, extraTags, { signal });
+    const occurrence = await claimScheduleOccurrence(schedule, extraTags, { signal, asked });
     if (!occurrence) return;
     ({ schedule, claimed } = occurrence);
     // The claim has committed before external workflow/script dispatch begins.
@@ -979,12 +996,16 @@ export async function dispatchManualSchedule(
   const tags = ["manual-run"];
   const oneTime = schedule.scheduleType === "one_time";
   const fire = scheduleFire(schedule, "manual", oneTime ? schedule.nextRunAt : undefined);
-  const veto = await vetoScheduleFire(schedule, fire);
+  const { asked, veto } = await vetoScheduleFire(schedule, fire);
   if (veto) {
     // A one-time occurrence is consumed, as a manual run of it always is. A
     // recurring schedule is left untouched: no lastRunAt, same nextRunAt.
     if (oneTime) {
-      const vetoed = await claimScheduleOccurrence(schedule, tags, { manual: true, vetoed: true });
+      const vetoed = await claimScheduleOccurrence(schedule, tags, {
+        manual: true,
+        vetoed: true,
+        asked,
+      });
       if (!vetoed) return null;
       announceBlockedFire(vetoed.claimed, fire, veto);
     } else {
@@ -993,7 +1014,7 @@ export async function dispatchManualSchedule(
     throw new ScheduleFireBlockedError(schedule.name, veto.extension, veto.reason);
   }
   if (oneTime) {
-    const occurrence = await claimScheduleOccurrence(schedule, tags, { manual: true });
+    const occurrence = await claimScheduleOccurrence(schedule, tags, { manual: true, asked });
     if (!occurrence) return null;
     if (occurrence.dispatched) return occurrence.dispatched;
     try {

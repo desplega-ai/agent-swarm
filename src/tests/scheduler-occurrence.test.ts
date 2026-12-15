@@ -577,6 +577,7 @@ import { block, type SwarmExtension } from "swarm-extension";
 const extension: SwarmExtension = (api) => {
   api.on("pre.schedule.fire", async (event) => {
     const tags = event.schedule.tags;
+    if (tags.includes("pause")) await new Promise((resolve) => setTimeout(resolve, 300));
     if (tags.includes("veto")) return block(\`no fires today: \${event.trigger} \${event.fireId}\`);
     if (tags.includes("throw")) throw new Error("veto probe throws");
     if (tags.includes("slow")) await new Promise((resolve) => setTimeout(resolve, 3_000));
@@ -710,6 +711,80 @@ export default extension;
       ["catch-up", "blocked"],
     ]);
     expect(await tasksFor(recurring.id)).toHaveLength(0);
+  });
+
+  async function nextPoll(id: string, extraTags: string[]) {
+    const [due] = (await db.getDueScheduledTasks()).filter((row) => row.id === id);
+    expect(due).toBeDefined();
+    await executeSchedule(due!, extraTags);
+  }
+
+  // The poller judges its due-list snapshot. A tag edit after the read (or while
+  // the hook awaits) must not let that stale verdict claim the edited row.
+  test.each([
+    ["timer", [] as string[]],
+    ["catch-up", ["recovered"]],
+  ])("%s: a stale verdict is dropped at claim and the next poll judges the edit", async (_trigger, extraTags) => {
+    // Edit adds `veto` after an allow-snapshot: no dispatch now, the next poll blocks.
+    const allowed = await taggedSchedule([], { scheduleType: "one_time" });
+    await db.updateScheduledTask(allowed.id, { tags: ["veto"] });
+    await executeSchedule(allowed, extraTags);
+    expect(await tasksFor(allowed.id)).toHaveLength(0);
+    expect(await db.getScheduledTaskById(allowed.id)).toMatchObject({
+      enabled: true,
+      nextRunAt: allowed.nextRunAt,
+    });
+    await nextPoll(allowed.id, extraTags);
+    expect(await tasksFor(allowed.id)).toHaveLength(0);
+    expect((await db.getScheduledTaskById(allowed.id))?.enabled).toBe(false);
+
+    // Edit removes `veto` after a block-snapshot: nothing consumed now, the next poll dispatches.
+    const blocked = await taggedSchedule(["veto"], { scheduleType: "one_time" });
+    await db.updateScheduledTask(blocked.id, { tags: [] });
+    await executeSchedule(blocked, extraTags);
+    expect(await db.getScheduledTaskById(blocked.id)).toMatchObject({
+      enabled: true,
+      nextRunAt: blocked.nextRunAt,
+    });
+    await nextPoll(blocked.id, extraTags);
+    expect(await tasksFor(blocked.id)).toHaveLength(1);
+    expect((await db.getScheduledTaskById(blocked.id))?.enabled).toBe(false);
+
+    expect(fired.map((event) => [event.schedule.id, event.outcome])).toEqual([
+      [allowed.id, "blocked"],
+      [blocked.id, "dispatched"],
+    ]);
+  });
+
+  test.each([
+    ["adds", ["pause"], ["pause", "veto"], 0],
+    ["removes", ["pause", "veto"], ["pause"], 1],
+  ] as const)("a tag edit that %s veto while the hook awaits drops the verdict", async (_edit, before, after, tasks) => {
+    const schedule = await taggedSchedule([...before], { scheduleType: "one_time" });
+    const run = executeSchedule(schedule);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await db.updateScheduledTask(schedule.id, { tags: [...after] });
+    await run;
+    expect(await tasksFor(schedule.id)).toHaveLength(0);
+    expect(fired).toEqual([]);
+    expect(await db.getScheduledTaskById(schedule.id)).toMatchObject({
+      enabled: true,
+      nextRunAt: schedule.nextRunAt,
+    });
+
+    await nextPoll(schedule.id, []);
+    expect(await tasksFor(schedule.id)).toHaveLength(tasks);
+    expect(fired.map((event) => event.outcome)).toEqual([tasks ? "dispatched" : "blocked"]);
+    expect((await db.getScheduledTaskById(schedule.id))?.enabled).toBe(false);
+  });
+
+  test("an edit outside the hook inputs keeps the verdict", async () => {
+    const schedule = await taggedSchedule(["pause"]);
+    const run = executeSchedule(schedule);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await db.updateScheduledTask(schedule.id, { taskTemplate: "Run the edited task" });
+    await run;
+    expect(await tasksFor(schedule.id)).toHaveLength(1);
   });
 
   test("an allowed fire dispatches as before and logs a continue run", async () => {
