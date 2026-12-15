@@ -2,7 +2,7 @@ import { getApiKey } from "../utils/api-key";
 import { getMcpBaseUrl, getScriptApiBaseUrl } from "../utils/constants";
 import { type EgressPolicy, parseEgressAllowlist } from "../utils/egress-guard";
 import { isEnvFlagEnabled } from "../utils/env-flag";
-import { createValueScrubber, scrubObject, scrubSecrets } from "../utils/secret-scrubber";
+import { createValueScrubber, scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 import type { ScriptApiConnectionDescriptor, ScriptMcpConnectionDescriptor } from "./api-types";
 import type { FailedCredentialBinding } from "./credential-broker";
 import { buildEgressSecrets } from "./egress-secrets";
@@ -222,11 +222,11 @@ export async function runScript(input: RunScriptInput): Promise<RunScriptOutput>
 
   return {
     ...output,
-    result: scrubObject(runSecrets.object(output.result)),
+    result: scrubObjectWithSweep(runSecrets.object(output.result)),
     stdout: scrubSecrets(runSecrets.text(output.stdout)),
     stderr: scrubSecrets(runSecrets.text(output.stderr)),
     ...(output.runtimeError
-      ? { runtimeError: scrubObject(runSecrets.object(output.runtimeError)) }
+      ? { runtimeError: scrubObjectWithSweep(runSecrets.object(output.runtimeError)) }
       : {}),
   };
 }

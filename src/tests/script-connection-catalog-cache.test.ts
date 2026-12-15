@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { closeDb, initDb } from "../be/db";
+import { invalidateScriptConnectionCatalog } from "../be/script-connection-catalog";
 import {
   getScriptApiConnectionDescriptors,
   getScriptMcpConnectionDescriptors,
@@ -27,6 +28,49 @@ beforeAll(async () => {
 afterAll(async () => {
   closeDb();
   await removeDbFiles();
+});
+
+test("the cached catalog keeps compact JSON and isolates scopes and mutations per run", async () => {
+  const operation = {
+    name: "create",
+    method: "POST",
+    path: "/objects",
+    hasBody: true,
+    parameters: [{ name: "name", in: "header", required: true }],
+  };
+  const row = {
+    slug: "scoped",
+    kind: "openapi",
+    scope: "agent",
+    scope_id: "owner",
+    enabled: 1,
+    generated_runtime_json: JSON.stringify({
+      slug: "scoped",
+      baseUrl: "https://catalog.vendor.test",
+      credential: null,
+      operations: [{ ...operation, responseSchema: { type: "object" } }],
+    }),
+  };
+  const list = spyOn(getStorage().repos.scripts, "listConnectionCatalog").mockResolvedValue([
+    row,
+    { ...row, slug: "broken", generated_runtime_json: "{" },
+    { ...row, slug: "disabled", enabled: 0 },
+  ]);
+  invalidateScriptConnectionCatalog();
+  try {
+    const catalog = await loadScriptConnectionCatalog();
+    expect(JSON.parse(catalog[0]!.generatedRuntimeJson!).operations).toEqual([operation]);
+    expect(await getScriptApiConnectionDescriptors({ agentId: "other" })).toEqual([]);
+    const [first] = await getScriptApiConnectionDescriptors({ agentId: "owner" });
+    if (!first || !("operations" in first)) throw new Error("Missing OpenAPI descriptor");
+    first.operations[0]!.parameters[0]!.name = "changed";
+    const again = await getScriptApiConnectionDescriptors({ agentId: "owner" });
+    expect(again).toEqual([expect.objectContaining({ operations: [operation] })]);
+    expect(list).toHaveBeenCalledTimes(1);
+  } finally {
+    list.mockRestore();
+    invalidateScriptConnectionCatalog();
+  }
 });
 
 test("script runs share one cached connection catalog until a connection write", async () => {

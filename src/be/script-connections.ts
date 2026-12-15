@@ -15,6 +15,7 @@ import type {
   ScriptApiOperationDescriptor,
   ScriptMcpConnectionDescriptor,
   ScriptMcpToolDescriptor,
+  ScriptOpenApiConnectionDescriptor,
 } from "@/scripts-runtime/api-types";
 import {
   type CredentialBinding,
@@ -2009,7 +2010,7 @@ export async function deleteScriptConnection(id: string): Promise<ScriptConnecti
   return deleted;
 }
 
-/** The fields the run-time descriptor loaders read, one entry per connection row. */
+/** The script clients' catalog. Only the stored record includes authoring schemas. */
 export type ScriptConnectionCatalog = ReadonlyArray<
   Readonly<
     Pick<
@@ -2063,6 +2064,42 @@ export async function loadScriptConnectionCatalog(): Promise<ScriptConnectionCat
   return entry.catalog;
 }
 
+// Project once per catalog refresh. Keep JSON so each run gets independent
+// objects without parsing and forwarding the full schemas to the executor.
+function compactRuntimeJson(row: ScriptConnectionCatalogRow): string | null {
+  const json = row.generated_runtime_json;
+  if (!json || row.enabled !== 1) return null;
+  try {
+    // Generated OpenAPI descriptors can omit kind. Use the row's kind.
+    if (row.kind === "openapi") {
+      const descriptor = JSON.parse(json) as ScriptOpenApiConnectionDescriptor;
+      descriptor.operations = descriptor.operations.map(
+        ({ name, method, path, hasBody, parameters }) => ({
+          name,
+          method,
+          path,
+          hasBody,
+          parameters: parameters.map(({ name, in: where, required }) => ({
+            name,
+            in: where,
+            required,
+          })),
+        }),
+      );
+      return JSON.stringify(descriptor);
+    }
+    if (row.kind === "mcp") {
+      const descriptor = JSON.parse(json) as ScriptMcpConnectionDescriptor;
+      descriptor.tools = descriptor.tools.map(({ name }) => ({ name }));
+      return JSON.stringify(descriptor);
+    }
+    return json;
+  } catch {
+    // A malformed descriptor must not prevent other connections from loading.
+    return null;
+  }
+}
+
 function catalogFromRows(rows: ScriptConnectionCatalogRow[]): ScriptConnectionCatalog {
   return rows.map((row) => ({
     slug: row.slug,
@@ -2070,7 +2107,7 @@ function catalogFromRows(rows: ScriptConnectionCatalogRow[]): ScriptConnectionCa
     scope: row.scope as ScriptConnectionScope,
     scopeId: row.scope_id,
     enabled: row.enabled === 1,
-    generatedRuntimeJson: row.generated_runtime_json,
+    generatedRuntimeJson: compactRuntimeJson(row),
   }));
 }
 
@@ -2128,11 +2165,11 @@ export async function isScriptConnectionReachable(
   slug: string,
   context: { agentId?: string; repoId?: string },
 ): Promise<boolean> {
-  return catalogFromRows(await scriptsRepo().listConnectionCatalog()).some(
-    (connection) =>
-      connection.slug === slug &&
-      connection.enabled &&
-      applies(connection.scope, connection.scopeId, context),
+  return (await scriptsRepo().listConnectionCatalog()).some(
+    (row) =>
+      row.slug === slug &&
+      row.enabled === 1 &&
+      applies(row.scope as ScriptConnectionScope, row.scope_id, context),
   );
 }
 
