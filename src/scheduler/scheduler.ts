@@ -26,7 +26,10 @@ import {
 } from "@/be/script-connections";
 import { buildScriptCredentialBindingsWithFailures } from "@/be/script-credential-broker";
 import { getScript } from "@/be/scripts/db";
-import { runScriptWithRunCredential } from "@/be/scripts/run-credential";
+import {
+  runScriptAsExtensionWithRunCredential,
+  runScriptWithRunCredential,
+} from "@/be/scripts/run-credential";
 import { seededWorkflowState } from "@/be/seed/workflows-seeder";
 import { getStorage } from "@/be/storage";
 import { SCHEDULER_INTERVAL_MS_BOUNDS } from "@/be/swarm-config-guard";
@@ -42,6 +45,7 @@ import { handleScheduleTrigger } from "@/workflows/triggers";
 import { computeContentHash } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
 import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
+import { assertExtensionScript, extensionAssetIdentity } from "../extensions/identity";
 import { ensure } from "../utils/business-use";
 import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
 
@@ -111,7 +115,9 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
     throw new Error(`Script '${schedule.scriptName}' not found`);
   }
 
-  const agentId = schedule.createdByAgentId ?? "schedule";
+  const extension = await extensionAssetIdentity("schedule", schedule.id);
+  if (extension) await assertExtensionScript(extension, script);
+  const agentId = extension ? "" : (schedule.createdByAgentId ?? "schedule");
   const args = schedule.scriptArgs ?? {};
   const record = {
     // Fixed before the run so rows the script creates can point at it.
@@ -131,7 +137,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
   // An unedited `app-sync-run` only forwards to the app-sync tool, so call that
   // in-process: the sandbox subprocess, credential build and HTTP bridge hop
   // cost ~200 ms per fire on a 1-minute cron. An edited copy keeps the sandbox.
-  if (script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
+  if (!extension && script.name === "app-sync-run" && script.contentHash === APP_SYNC_RUN_HASH) {
     try {
       const parsed = appSyncRunArgsSchema.safeParse(args);
       if (!parsed.success) throw new Error(`invalid args: ${parsed.error.message}`);
@@ -179,24 +185,39 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
 
   let output: Awaited<ReturnType<typeof runScriptWithRunCredential>>;
   try {
-    const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
-    output = await runScriptWithRunCredential(
-      {
-        source: script.source,
-        args,
-        fsMode: "none",
-        executor: script.executor,
-        agentId,
-        egressSecrets: credentials.egressSecrets,
-        userConfig: credentials.userConfig,
-        agentFs: credentials.agentFs,
-        apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
-        mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
-        timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
-      },
-      { sourceScriptRunId: record.id },
-      "schedule",
-    );
+    if (extension) {
+      output = await runScriptAsExtensionWithRunCredential(
+        {
+          source: script.source,
+          args,
+          fsMode: "none",
+          executor: script.executor,
+          timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
+        },
+        extension,
+        { sourceScriptRunId: record.id },
+        "schedule",
+      );
+    } else {
+      const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
+      output = await runScriptWithRunCredential(
+        {
+          source: script.source,
+          args,
+          fsMode: "none",
+          executor: script.executor,
+          agentId,
+          egressSecrets: credentials.egressSecrets,
+          userConfig: credentials.userConfig,
+          agentFs: credentials.agentFs,
+          apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
+          mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
+          timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
+        },
+        { sourceScriptRunId: record.id },
+        "schedule",
+      );
+    }
   } catch (err) {
     await recordScheduleScriptRun({
       ...record,
@@ -298,6 +319,7 @@ export async function dispatchScheduleTarget(
   schedule: ScheduledTask,
   extraTags: string[] = [],
 ): Promise<DispatchScheduleResult> {
+  await extensionAssetIdentity("schedule", schedule.id);
   const deferred = await dispatchDeferredTaskWait(schedule.id, "ceiling", extraTags);
   if (deferred) return { triggeredWorkflows: false, ...deferred };
 
@@ -383,14 +405,16 @@ export async function dispatchScheduleTarget(
 type ScheduleFire = Pick<ScheduleFiredEvent, "trigger" | "scheduledFor"> & { firedAt: string };
 
 /** Announce one fire on `schedule.fired`. `row` is the stored, unrendered schedule, so no param value reaches the event. */
-function announceScheduleFire(
+async function announceScheduleFire(
   row: ScheduledTask,
   fire: ScheduleFire,
   result: Pick<ScheduleFiredEvent, "outcome" | "taskId" | "workflowRunIds" | "error">,
-): void {
+): Promise<void> {
   // Defer-task wake-ups are excluded: they continue a task, they are not automations.
   if (row.taskType === "deferred") return;
+  const owners = await getStorage().repos.extensions.findAssetsById("schedule", row.id);
   const event: ScheduleFiredEvent = {
+    ...(owners.length === 1 ? { originExtensionId: owners[0]!.extensionId } : {}),
     schedule: {
       id: row.id,
       name: row.name,
@@ -452,10 +476,10 @@ async function dispatchAndAnnounce(
   try {
     result = await dispatchScheduleTarget(schedule, extraTags);
   } catch (error) {
-    announceScheduleFire(row, { ...fire, firedAt }, publicFireFailure(row, error));
+    await announceScheduleFire(row, { ...fire, firedAt }, publicFireFailure(row, error));
     throw error;
   }
-  announceScheduleFire(
+  await announceScheduleFire(
     row,
     { ...fire, firedAt },
     { outcome: "dispatched", taskId: result.task?.id, workflowRunIds: result.workflowRunIds },

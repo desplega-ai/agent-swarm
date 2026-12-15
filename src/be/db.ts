@@ -1,3 +1,4 @@
+import { recordExtensionOrigin } from "../extensions/origin";
 import {
   type CreateSessionCostInput,
   insertSessionCost,
@@ -248,7 +249,7 @@ import {
   getAgentHeader,
   getAllAgents,
   isAgentEligibleForTask,
-  isExtensionAgent,
+  isRetiredExtensionAgent,
   ReservedAgentRoleError,
   reservedRoleViolation,
   rowToAgent,
@@ -1584,6 +1585,7 @@ export async function createSteeringMessage(
     attachments: args.attachments?.length ? JSON.stringify(args.attachments) : null,
   });
   if (!row) throw new Error("Failed to create steering message");
+  await recordExtensionOrigin("steering", id);
 
   getStorage().afterCommit(async () => {
     const task = await getTaskById(args.taskId);
@@ -2319,8 +2321,8 @@ export async function createTaskExtended(
   for (const id of new Set([options.agentId, options.offeredTo])) {
     if (!id) continue;
     const target = await getAgentById(id);
-    if (target && isExtensionAgent(target)) {
-      throw new ExtensionAgentAssignmentError(target);
+    if (await isRetiredExtensionAgent(id, target)) {
+      throw new ExtensionAgentAssignmentError(target ?? { id, name: "retired extension" });
     }
   }
   if (options.routingAffinity && targetAgentId && !routingAffinityIsInheritedProvenance) {
@@ -2504,6 +2506,7 @@ export async function createTaskExtended(
         sourceScriptRunId: options?.workflowRunId ? null : (provenance?.sourceScriptRunId ?? null),
       });
       if (!inserted) throw new Error("Failed to create task");
+      await recordExtensionOrigin("task", id);
 
       if (routingDecisionSnapshot) {
         try {
@@ -2696,7 +2699,7 @@ export async function acceptTask(taskId: string, agentId: string): Promise<Agent
   const agent = await getAgentById(agentId);
   // Extension identities never take work, including offers left over from
   // before creation-time rejection existed.
-  if (isExtensionAgent(agent)) return null;
+  if (await isRetiredExtensionAgent(agentId, agent)) return null;
   if (
     (task.routingAffinity?.leadOnly || task.routingAffinityInvalid) &&
     (!agent || !isAgentEligibleForTask(agent, task))
@@ -2942,7 +2945,7 @@ export async function claimOfferedTask(taskId: string, agentId: string): Promise
   if (!task) return null;
   if (task.status !== "offered" || task.offeredTo !== agentId) return null;
   const agent = await getAgentHeader(agentId);
-  if (isExtensionAgent(agent)) return null;
+  if (await isRetiredExtensionAgent(agentId, agent)) return null;
   if (
     (task.routingAffinity?.leadOnly || task.routingAffinityInvalid) &&
     (!agent || !isAgentEligibleForTask(agent, task))
@@ -3221,8 +3224,6 @@ export async function updateAgentProfile(
     expectedHashes?: ProfileExpectedHashes;
     /** Called once per field dropped because its expected hash was stale. */
     onConflict?: (conflict: ProfileSyncConflict) => void;
-    /** Only the extension identity lifecycle may grant the reserved extension role. */
-    allowExtensionRole?: boolean;
   },
 ): Promise<Agent | null> {
   const storage = getStorage();
@@ -3238,9 +3239,7 @@ export async function updateAgentProfile(
       const current = await agents.findAgentById(id);
       if (!current) return null;
 
-      const roleViolation = reservedRoleViolation(current.role, updates.role, {
-        allowExtensionRole: guard?.allowExtensionRole,
-      });
+      const roleViolation = reservedRoleViolation(current.role, updates.role);
       if (roleViolation) throw new ReservedAgentRoleError(roleViolation);
 
       // Compare with the old metadata before replacing it. Persist refreshed defaults

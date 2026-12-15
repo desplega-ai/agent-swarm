@@ -1,4 +1,4 @@
-import { jsonText } from "../dialect";
+import { forUpdate, jsonText } from "../dialect";
 import type { SqlExecutor } from "../executor";
 import { type SqlQuery, sql, sqlJoin } from "../sql";
 
@@ -156,9 +156,25 @@ export type NewExtensionRun = {
   createdAt: string;
 };
 
+export type ExtensionOriginRow = { extensionId: string; version: number };
+
 export interface ExtensionsRepository {
+  listVersionOperations(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+  ): Promise<string[]>;
+  recordVersionOperations(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+    operations: readonly string[],
+    actor: string | null,
+  ): Promise<void>;
+  findOrigin(kind: string, entityId: string): Promise<ExtensionOriginRow | null>;
+  recordOrigin(kind: string, entityId: string, origin: ExtensionOriginRow): Promise<void>;
   findById(id: string): Promise<ExtensionRow | null>;
-  findByName(name: string): Promise<ExtensionRow | null>;
+  findByName(name: string, lock?: boolean): Promise<ExtensionRow | null>;
   /** Ordered by priority, then name. */
   list(): Promise<ExtensionRow[]>;
   insert(extension: NewExtension): Promise<ExtensionRow | null>;
@@ -212,6 +228,7 @@ export interface ExtensionsRepository {
 
   /** Asset provenance rows, ordered by kind, then name. */
   listAssets(extensionId: string): Promise<ExtensionAssetRow[]>;
+  findAssetsById(kind: string, assetId: string): Promise<ExtensionAssetRow[]>;
   /** Insert, or update the row with the same extension, kind and name. */
   upsertAsset(asset: ExtensionAssetUpsert): Promise<void>;
   setAssetEnabledBefore(
@@ -241,8 +258,10 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     return this.db.get<ExtensionRow>(sql`SELECT * FROM extensions WHERE id = ${id}`);
   }
 
-  findByName(name: string): Promise<ExtensionRow | null> {
-    return this.db.get<ExtensionRow>(sql`SELECT * FROM extensions WHERE name = ${name}`);
+  findByName(name: string, lock = false): Promise<ExtensionRow | null> {
+    return this.db.get<ExtensionRow>(
+      sql`SELECT * FROM extensions WHERE name = ${name}${lock ? forUpdate : sql``}`,
+    );
   }
 
   list(): Promise<ExtensionRow[]> {
@@ -405,6 +424,45 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
         ${v.id}, ${v.extensionId}, ${v.version}, ${jsonText(v.manifestJson)}, ${jsonText(v.filesJson)}, ${v.contentHash},
         ${v.changedByAgentId}, ${v.changedAt}, ${v.changeReason}, ${v.actor}, ${v.actor}
       )`);
+  }
+
+  async listVersionOperations(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+  ): Promise<string[]> {
+    const rows = await this.db.query<{ operation: string }>(
+      sql`SELECT operation FROM extension_permissions WHERE "extensionId" = ${extensionId} AND version = ${version} AND "contentHash" = ${contentHash} ORDER BY operation`,
+    );
+    return rows.map((row) => row.operation);
+  }
+  async recordVersionOperations(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+    operations: readonly string[],
+    actor: string | null,
+  ): Promise<void> {
+    for (const operation of operations)
+      await this.db.run(
+        sql`INSERT INTO extension_permissions ("extensionId", version, operation, "contentHash", created_by, updated_by) VALUES (${extensionId}, ${version}, ${operation}, ${contentHash}, ${actor}, ${actor}) ON CONFLICT ("extensionId", version, operation) DO NOTHING`,
+      );
+  }
+
+  findOrigin(kind: string, entityId: string): Promise<ExtensionOriginRow | null> {
+    return this.db.get(
+      sql`SELECT "extensionId", version FROM extension_origins WHERE kind = ${kind} AND "entityId" = ${entityId}`,
+    );
+  }
+  async recordOrigin(kind: string, entityId: string, origin: ExtensionOriginRow): Promise<void> {
+    await this.db.run(sql`INSERT INTO extension_origins (kind, "entityId", "extensionId", version, "createdAt")
+      VALUES (${kind}, ${entityId}, ${origin.extensionId}, ${origin.version}, ${new Date().toISOString()}) ON CONFLICT (kind, "entityId") DO NOTHING`);
+  }
+
+  findAssetsById(kind: string, assetId: string): Promise<ExtensionAssetRow[]> {
+    return this.db.query<ExtensionAssetRow>(
+      sql`SELECT * FROM extension_assets WHERE kind = ${kind} AND "assetId" = ${assetId}`,
+    );
   }
 
   listAssets(extensionId: string): Promise<ExtensionAssetRow[]> {

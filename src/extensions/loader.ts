@@ -2,7 +2,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { z } from "zod";
-import { insertExtensionRun, setExtensionState } from "../be/extensions/db";
+import { getExtensionById, insertExtensionRun, setExtensionState } from "../be/extensions/db";
 import { writeBareImportShim } from "../scripts-runtime/executors/native";
 import type { Extension, ExtensionManifest } from "../types";
 import { ExtensionManifestSchema } from "../types";
@@ -27,7 +27,6 @@ export type LoadableExtension = {
 
 export type LoadedExtension = LoadableExtension & {
   handlers: ExtensionHandler[];
-  configSchema?: z.ZodTypeAny;
   config: Record<string, unknown>;
   sourcePath: string;
   dispose: () => Promise<void>;
@@ -40,7 +39,8 @@ export class ExtensionConfigError extends Error {
   }
 }
 
-const successfulDirectoryByName = new Map<string, string>();
+// A reload and its live predecessor can share the imported module until commit.
+const directoryUsers = new Map<string, number>();
 
 function isZodSchema(value: unknown): value is z.ZodTypeAny {
   return (
@@ -117,12 +117,29 @@ export async function cleanExtensionTmpRoot(): Promise<void> {
 
 export async function removeExtensionTmpRoot(): Promise<void> {
   await Bun.$`rm -rf ${EXTENSIONS_TMP_ROOT}`.quiet();
-  successfulDirectoryByName.clear();
+  directoryUsers.clear();
 }
 
-export async function loadExtension(input: LoadableExtension): Promise<LoadedExtension> {
+export async function loadExtension(
+  input: LoadableExtension,
+  opts: { recordErrors?: boolean } = {},
+): Promise<LoadedExtension> {
   const { record } = input;
-  const directory = resolve(EXTENSIONS_TMP_ROOT, record.name, record.contentHash);
+  const directory = resolve(EXTENSIONS_TMP_ROOT, record.id, record.contentHash);
+  directoryUsers.set(directory, (directoryUsers.get(directory) ?? 0) + 1);
+  let disposed = false;
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
+    const users = directoryUsers.get(directory);
+    if (!users) return;
+    if (users > 1) {
+      directoryUsers.set(directory, users - 1);
+      return;
+    }
+    directoryUsers.delete(directory);
+    await Bun.$`rm -rf ${directory}`.quiet();
+  };
 
   try {
     const bundlePath = (path: string): string => {
@@ -138,6 +155,7 @@ export async function loadExtension(input: LoadableExtension): Promise<LoadedExt
       }
       return filePath;
     };
+    if (!input.manifest.assets.hooks) throw new Error("This extension has no hooks module");
     const sourcePath = bundlePath(input.manifest.assets.hooks);
     const files = Object.entries(input.files).map(
       ([path, content]) => [bundlePath(path), content] as const,
@@ -183,26 +201,22 @@ export async function loadExtension(input: LoadableExtension): Promise<LoadedExt
     };
     mod.default(api);
 
-    const previousDirectory = successfulDirectoryByName.get(record.name);
-    if (previousDirectory && previousDirectory !== directory) {
-      await Bun.$`rm -rf ${previousDirectory}`.quiet();
-    }
-    successfulDirectoryByName.set(record.name, directory);
-
     return {
       ...input,
       handlers,
-      configSchema: mod.config,
       config,
       sourcePath,
       // Bun retains the imported module in its registry and cannot unload it.
       // Disposal removes only the source directory from disk.
-      dispose: async () => {
-        await Bun.$`rm -rf ${directory}`.quiet();
-      },
+      dispose,
     };
   } catch (error) {
-    await persistLoadError(record, error);
+    // A staged activation failure must not disable the running snapshot.
+    await dispose().catch(() => console.warn("[extensions] Failed to remove candidate hook files"));
+    if (opts.recordErrors !== false) {
+      const live = await getExtensionById(record.id);
+      if (live?.activeVersion === record.activeVersion) await persistLoadError(record, error);
+    }
     throw error;
   }
 }

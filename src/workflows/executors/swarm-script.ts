@@ -10,7 +10,11 @@ import {
   restoreScratchScriptLastUsedIfUnchanged,
   touchScratchScriptLastUsed,
 } from "../../be/scripts/db";
-import { runScriptWithRunCredential } from "../../be/scripts/run-credential";
+import {
+  runScriptAsExtensionWithRunCredential,
+  runScriptWithRunCredential,
+} from "../../be/scripts/run-credential";
+import { assertExtensionScript } from "../../extensions/identity";
 import {
   DEFAULT_SCRIPT_RESOURCES,
   MAX_SCRIPT_WALL_CLOCK_MS,
@@ -96,14 +100,10 @@ export class SwarmScriptExecutor extends BaseExecutor<
       };
     }
 
-    const workflow = await this.deps.db.getRunWorkflow({
-      id: meta.runId,
-      workflowId: meta.workflowId,
-    });
     // Never `trigger.agentId`: trigger data is caller-supplied, so reading the
     // principal from it let any agent run a creator-less workflow's scripts as
     // the lead. The run row carries the server-stamped starting agent.
-    const principal = await resolveWorkflowRunPrincipal(workflow, meta.runId);
+    const principal = await resolveWorkflowRunPrincipal({ id: meta.workflowId }, meta.runId);
     if (!principal.ok) return { status: "failed", error: `swarm-script: ${principal.error}` };
     const agentId = principal.agentId;
     const resolved = await resolveScriptSource(config, agentId);
@@ -136,32 +136,40 @@ export class SwarmScriptExecutor extends BaseExecutor<
       ? await touchScratchScriptLastUsed(resolved.script.id)
       : null;
 
-    const credentials = await buildScriptCredentialBindingsWithFailures({
-      agentId: agentId ?? undefined,
-    });
-    const output = await runScriptWithRunCredential(
-      {
-        source: resolved.source,
-        args: config.args,
-        fsMode: "none",
-        executor: resolved.script.executor,
-        agentId: agentId ?? "workflow",
-        egressSecrets: credentials.egressSecrets,
-        failedBindings: credentials.failedBindings,
-        userConfig: credentials.userConfig,
-        agentFs: credentials.agentFs,
-        apiConnections: await getScriptApiConnectionDescriptors({ agentId: agentId ?? undefined }),
-        mcpConnections: await getScriptMcpConnectionDescriptors({ agentId: agentId ?? undefined }),
-        timeoutMs: config.timeoutMs,
-        // The step watchdog aborts this when the node budget runs out, which
-        // kills the script process: a step reported as timed out must not go
-        // on to perform the script's side effects.
-        signal: meta.signal,
-      },
-      // Rows the script creates through its token point back at this step.
-      { sourceStepId: meta.stepId },
-      "workflow_node",
-    );
+    if (principal.extension) await assertExtensionScript(principal.extension, resolved.script);
+    const extensionInput = {
+      source: resolved.source,
+      args: config.args,
+      fsMode: "none" as const,
+      executor: resolved.script.executor,
+      timeoutMs: config.timeoutMs,
+      signal: meta.signal,
+    };
+    let output: Awaited<ReturnType<typeof runScriptWithRunCredential>>;
+    if (principal.extension) {
+      output = await runScriptAsExtensionWithRunCredential(
+        extensionInput,
+        principal.extension,
+        { sourceStepId: meta.stepId },
+        "workflow_node",
+      );
+    } else {
+      const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
+      output = await runScriptWithRunCredential(
+        {
+          ...extensionInput,
+          agentId: agentId ?? "workflow",
+          egressSecrets: credentials.egressSecrets,
+          failedBindings: credentials.failedBindings,
+          userConfig: credentials.userConfig,
+          agentFs: credentials.agentFs,
+          apiConnections: await getScriptApiConnectionDescriptors({ agentId }),
+          mcpConnections: await getScriptMcpConnectionDescriptors({ agentId }),
+        },
+        { sourceStepId: meta.stepId },
+        "workflow_node",
+      );
+    }
     if (output.exitCode === 0 && !output.error && !output.runtimeError) {
       await touchScratchScriptLastUsed(resolved.script.id);
     } else if (resolved.script.isScratch && runStartTouch) {

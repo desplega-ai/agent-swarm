@@ -1,5 +1,6 @@
 import type { MemoryChangedEvent, MemoryRef } from "@/extensions/contract";
 import type { AgentMemory } from "@/types";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { workflowEventBus } from "@/workflows/event-bus";
 
@@ -49,7 +50,9 @@ export function memoryChangedEvent(
   memoryIds: string[],
   extra: MemoryChangedExtra = {},
 ): MemoryChangedEvent {
+  const principal = getCurrentRequestAuth();
   return {
+    ...(principal?.kind === "extension" ? { originExtensionId: principal.extensionId } : {}),
     action,
     memoryIds,
     memory: memoryRef(memory, memoryIds.length),

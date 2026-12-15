@@ -55,6 +55,8 @@ export function idempotencyPrincipal(
       return `user:${auth.userId}`;
     case "agent":
       return `agent:${auth.agentId}`;
+    case "extension":
+      return `extension:${auth.extensionId}:${auth.version}`;
     case "controller":
       return `controller:${auth.controllerId}`;
     case "guest":

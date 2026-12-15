@@ -19,13 +19,10 @@ import {
   dispatchPost,
   dispatchPre,
   ExtensionAbortedError,
-  extensionIdForAgent,
-  isExtensionAgentId,
   listRegistered,
   registerLoaded,
   unregister,
 } from "../extensions/dispatcher";
-import { ensureExtensionAgent } from "../extensions/identity";
 import {
   ExtensionLifecycleError,
   setExtensionLoopbackBaseUrl,
@@ -78,7 +75,8 @@ async function removeDbFiles(): Promise<void> {
 async function loadAndRegister(bundle: ExtensionInstallBody, priority = 100) {
   const installed = await installExtension({ ...bundle, priority });
   const record = await setExtensionState(installed.extension.id, {
-    agentId: await ensureExtensionAgent(installed.extension.name),
+    enabled: true,
+    status: "enabled",
   });
   const loaded = await loadExtension({ record: record!, ...bundle });
   registerLoaded(loaded);
@@ -235,7 +233,7 @@ describe("extension dispatcher", () => {
     expect(child.parentSpanContext?.spanId).toBe(dispatchSpan().spanContext().spanId);
     await finished.promise;
     expect(lateError).toBeInstanceOf(ExtensionAbortedError);
-    expect(await getKv(`task:agent:${loaded.record.agentId}`, "ext:slow:after-timeout")).toBeNull();
+    expect(await getKv(`extension:${loaded.record.id}`, "ext:slow:after-timeout")).toBeNull();
   });
 
   test("uses the script SDK through the bound loopback URL and rejects before listen", async () => {
@@ -263,20 +261,16 @@ describe("extension dispatcher", () => {
         result = await handlerCtx.swarm.task_get({ taskId: "x" });
       };
       await dispatchPre("pre.task.create", taskPayload());
-      expect(requests[0]?.url).toBe("http://127.0.0.1:1/api/tasks/x");
-      expect(requests[0]?.headers.get("X-Agent-ID")).toBe(loaded.record.agentId);
-      expect(requests[0]?.headers.get("Authorization")).toBe("Bearer 123123");
+      expect(requests[0]?.url).toBe("http://127.0.0.1:1/api/mcp-bridge");
+      expect(requests[0]?.headers.get("X-Agent-ID")).toBeNull();
+      expect(requests[0]?.headers.get("Authorization")).toStartWith("Bearer asext_");
       expect(result).toEqual({ success: true, status: 200, data: { task: { id: "x" } } });
-      expect(isExtensionAgentId(loaded.record.agentId)).toBe(true);
-      expect(extensionIdForAgent(loaded.record.agentId)).toBe(loaded.record.id);
     } finally {
       globalThis.fetch = savedFetch;
       if (savedKey === undefined) delete process.env.AGENT_SWARM_API_KEY;
       else process.env.AGENT_SWARM_API_KEY = savedKey;
       await stopExtensionRuntime();
     }
-    expect(isExtensionAgentId(loaded.record.agentId)).toBe(false);
-    expect(extensionIdForAgent(loaded.record.agentId)).toBeUndefined();
   });
 
   test("post dispatch skips its creator and runs the other extension", async () => {

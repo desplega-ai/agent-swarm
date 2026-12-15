@@ -11,6 +11,8 @@ const catalogItemSchema = z.looseObject({
   description: z.string().optional(),
   version: z.string().optional(),
   manifestFile: z.string().optional(),
+  hasHooks: z.boolean().optional(),
+  operations: z.array(z.string()).optional(),
   assets: z.record(z.string(), z.number()).optional(),
   installed: z
     .looseObject({
@@ -43,7 +45,7 @@ function renderCatalogTable(items: CatalogItem[]): string {
       Object.entries(item.assets ?? {})
         .filter(([, count]) => count > 0)
         .map(([kind, count]) => `${count} ${kind}`)
-        .join(", ") || "hooks only";
+        .join(", ") || (item.hasHooks ? "hooks only" : "no assets");
     const installed = item.installed
       ? `v${item.installed.version ?? "?"}${item.installed.enabled ? ", enabled" : ", disabled"}`
       : "no";

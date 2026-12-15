@@ -35,11 +35,11 @@ import {
   mintScriptRunToken,
   mintSessionToken,
 } from "../be/users";
-import { ensureExtensionAgent } from "../extensions/identity";
 import { handleAgentRegister } from "../http/agents";
 import { handleCore } from "../http/core";
 import { handleTasks } from "../http/tasks";
 import { getPathSegments, parseQueryParams } from "../http/utils";
+import { createLegacyExtensionAgent } from "./fixtures/extensions/load";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = `./test-agent-history-${crypto.randomUUID()}.sqlite`;
@@ -136,7 +136,7 @@ describe("blockers", () => {
     expect(await refusal(deleteAgentToHistory(leadId, "retired", OP))).toBe("lead");
     await getDbClient().run("UPDATE agents SET status = 'idle' WHERE id = ?", [leadId]);
 
-    const extId = await ensureExtensionAgent("ah-tracker");
+    const extId = await createLegacyExtensionAgent("ah-tracker");
     await getDbClient().run("UPDATE agents SET status = 'offline' WHERE id = ?", [extId]);
     expect(await refusal(deleteAgentToHistory(extId, "retired", OP))).toBe("extension");
 

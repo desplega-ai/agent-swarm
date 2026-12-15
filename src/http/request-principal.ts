@@ -99,6 +99,8 @@ export async function resolvePrincipalFromAuth(
         userId: auth.userId,
         grant: auth.grant ?? (isRbacEnabled() ? await getUserGrant(auth.userId) : undefined),
       };
+    case "extension":
+      return auth;
     case "guest":
     case "controller":
       return { kind: "guest" };

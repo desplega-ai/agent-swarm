@@ -26,6 +26,7 @@ import {
 } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
+import type { ExtensionIdentity } from "../extensions/identity";
 import { telemetry } from "../telemetry";
 import type {
   ScriptRunCapture,
@@ -39,6 +40,7 @@ import {
   adoptStoredContext,
   checkpointStep,
   checkpointStepFailure,
+  checkpointStepPrincipalPause,
   checkpointStepWaiting,
   type StepFence,
 } from "./checkpoint";
@@ -52,6 +54,7 @@ import {
   systemOneRetryViolations,
   systemOneUnresolvedError,
 } from "./executors/system-one-decision";
+import { extensionWorkflowNodeProblems } from "./extension-nodes";
 import { parkAndDriveForeach } from "./foreach-driver";
 import {
   FOREACH_TERMINAL_STEP_STATUSES,
@@ -64,7 +67,12 @@ import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { renderWorkflowParams } from "./run-definition";
-import { decideWorkflowRunPrincipal } from "./run-principal";
+import {
+  decideWorkflowRunPrincipal,
+  resolveWorkflowRunPrincipal,
+  runWithWorkflowPrincipal,
+  serializeWorkflowRunPrincipal,
+} from "./run-principal";
 import { recordSettledScriptStep } from "./script-step-runs";
 import {
   hasOwedSuccessors,
@@ -84,6 +92,7 @@ function maxIterations(): number {
 }
 
 export interface WorkflowExecutionOptions {
+  extension?: ExtensionIdentity;
   requestedByUserId?: string;
   /**
    * The agent that started the run, as the server authenticated it: the caller
@@ -380,7 +389,11 @@ async function createRunWithInitialState(
     const definitionHash = await pinWorkflowDefinition(pinSource);
     // Decided from the same read as the pin, so a re-save while the run is in
     // flight cannot lend the creator's identity to a definition another agent wrote.
-    const principal = await decideWorkflowRunPrincipal(pinSource, options.triggeredByAgentId);
+    const principal = await decideWorkflowRunPrincipal(
+      pinSource,
+      options.triggeredByAgentId,
+      options.extension,
+    );
     await createWorkflowRun({
       id: runId,
       workflowId: workflow.id,
@@ -391,7 +404,7 @@ async function createRunWithInitialState(
       parentStepAttempt: parentStepId ? attempt : undefined,
       triggeredByAgentId: options.triggeredByAgentId,
       definitionHash,
-      principal: JSON.stringify(principal),
+      principal: serializeWorkflowRunPrincipal(principal),
       scheduleId: options.scheduleId,
     });
     await updateWorkflowRun(
@@ -1096,6 +1109,58 @@ async function executeStep(
  * settle moved the row, this execution writes nothing and routes nothing.
  */
 async function runClaimedStep(
+  def: WorkflowDefinition,
+  runId: string,
+  ctx: Record<string, unknown>,
+  node: WorkflowNode,
+  registry: ExecutorRegistry,
+  existingStep: WorkflowRunStep | null | undefined,
+  stepId: string,
+  fence: StepFence,
+  workflowId?: string,
+  options: WorkflowExecutionOptions = {},
+  scriptRun?: ScriptRunCapture,
+): Promise<StepResult> {
+  const stale: StepResult = { outcome: "failed", successors: [] };
+  const principal = await resolveWorkflowRunPrincipal(
+    workflowId ? { id: workflowId } : null,
+    runId,
+    true,
+  );
+  if (!principal.ok && principal.pause) {
+    await checkpointStepPrincipalPause(runId, stepId, principal.error, fence);
+    return { outcome: "waiting", successors: [] };
+  }
+  const problems = principal.ok && principal.extension ? extensionWorkflowNodeProblems(node) : [];
+  if ((!principal.ok && principal.blocked) || problems.length > 0) {
+    await checkpointStepFailure(
+      runId,
+      stepId,
+      principal.ok ? problems.join(" ") : principal.error,
+      0,
+      undefined,
+      { fence },
+    );
+    return stale;
+  }
+  return runWithWorkflowPrincipal(runId, principal, () =>
+    runAuthorizedStep(
+      def,
+      runId,
+      ctx,
+      node,
+      registry,
+      existingStep,
+      stepId,
+      fence,
+      workflowId,
+      options,
+      scriptRun,
+    ),
+  );
+}
+
+async function runAuthorizedStep(
   def: WorkflowDefinition,
   runId: string,
   ctx: Record<string, unknown>,

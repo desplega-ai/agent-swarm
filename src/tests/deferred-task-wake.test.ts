@@ -25,7 +25,6 @@ import {
 } from "../be/db";
 import { installExtension, setExtensionState } from "../be/extensions/db";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
-import { ensureExtensionAgent } from "../extensions/identity";
 import { loadExtension } from "../extensions/loader";
 import {
   dispatchDeferredTaskWait,
@@ -203,7 +202,7 @@ describe("defer-task wakeOn", () => {
     `;
     const installed = await installExtension(bundle);
     const record = await setExtensionState(installed.extension.id, {
-      agentId: await ensureExtensionAgent(installed.extension.name),
+      enabled: true,
     });
     const loaded = await loadExtension({ record: record!, ...bundle });
     registerLoaded(loaded);

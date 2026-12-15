@@ -274,6 +274,19 @@ export function rbacContract(engine: ContractEngine): void {
         reason: "no",
         source: "http" as const,
       };
+      for (const principalType of ["agent", "operator", "guest", "extension"] as const) {
+        await repo.insertPermissionAudit({
+          ...row,
+          principalType,
+          principalId: `${principalType}-id`,
+          resourceId: principalType,
+        });
+        expect(
+          await storage.executor.get(
+            sql`SELECT "principalType", "principalId" FROM permission_audit WHERE "resourceId" = ${principalType}`,
+          ),
+        ).toEqual({ principalType, principalId: `${principalType}-id` });
+      }
       await repo.insertPermissionAudit(row);
       await repo.insertPermissionAudit({ ...row, resourceId: "t2" });
       await storage.executor.run(

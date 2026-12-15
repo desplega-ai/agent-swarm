@@ -1,72 +1,230 @@
-import { getStorage } from "@/be/storage";
-import {
-  createAgent,
-  EXTENSION_AGENT_ROLE,
-  getAllAgents,
-  isExtensionAgent,
-  updateAgentMaxTasks,
-  updateAgentProfile,
-  updateAgentStatus,
-} from "../be/db";
+import { getExtensionById, getExtensionVersion } from "../be/extensions/db";
+import { getStorage } from "../be/storage";
+import type { ExtensionPrincipal } from "../rbac/types";
+import { type ExtensionManifest, ExtensionManifestSchema, type ExtensionVersion } from "../types";
+import { SCRIPT_RUN_TOKEN_TTL_MS, type ScriptRunProvenance } from "../utils/request-auth-context";
+import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
+import { getCatalogEntry } from "./catalog";
+import { parseWorkflowText } from "./manifest-format";
+import { catalogExtensionOperations, EXTENSION_STATE_OPERATIONS } from "./runtime-policy";
 
-function extensionAgentName(name: string): string {
-  return `ext:${name}`;
+export type ExtensionIdentity = { extensionId: string; version: number };
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
 }
 
-/**
- * Thrown when the `ext:<name>` agent name is held by an agent that is not an
- * extension identity. Agent names are self-service, so the name alone never
- * makes a row the extension's identity.
- */
-export class ExtensionIdentityConflictError extends Error {
-  constructor(agentName: string) {
-    super(
-      `Agent name "${agentName}" is held by an agent that is not an extension identity. Rename or delete that agent, then retry.`,
+export function extensionOperations(
+  manifest: ExtensionManifest,
+  files: Record<string, string>,
+): string[] {
+  const entry = getCatalogEntry(manifest.name);
+  const withoutHooks = (input: ExtensionManifest) => ({
+    ...input,
+    assets: { ...input.assets, hooks: undefined },
+  });
+  const trusted =
+    !!entry &&
+    canonical(withoutHooks(entry.manifest)) === canonical(withoutHooks(manifest)) &&
+    Object.entries(files).every(([path, content]) => entry.files[path] === content) &&
+    Object.entries(entry.files).every(
+      ([path, content]) =>
+        (path === entry.manifest.assets.hooks && !manifest.assets.hooks) || files[path] === content,
     );
-    this.name = "ExtensionIdentityConflictError";
+  return [
+    ...EXTENSION_STATE_OPERATIONS,
+    ...(trusted ? catalogExtensionOperations(manifest.name) : []),
+  ];
+}
+
+async function snapshotOperations(snapshot: ExtensionVersion): Promise<string[]> {
+  const pinned = await getStorage().repos.extensions.listVersionOperations(
+    snapshot.extensionId,
+    snapshot.version,
+    snapshot.contentHash,
+  );
+  return pinned.length
+    ? pinned
+    : extensionOperations(
+        ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
+        JSON.parse(snapshot.filesJson),
+      );
+}
+
+export async function supportedExtensionOperations(identity: ExtensionIdentity): Promise<string[]> {
+  const snapshot = await getExtensionVersion(identity.extensionId, identity.version);
+  if (!snapshot) throw new Error("The extension snapshot is missing");
+  return await snapshotOperations(snapshot);
+}
+
+async function resolveExtensionContext(identity: ExtensionIdentity) {
+  const extension = await getExtensionById(identity.extensionId);
+  if (!extension?.enabled || extension.activeVersion !== identity.version || extension.agentId) {
+    throw new Error(
+      "Extension execution requires an enabled installation and its current version. Legacy identities require ownership conversion.",
+    );
+  }
+  const snapshot = await getExtensionVersion(identity.extensionId, identity.version);
+  if (!snapshot) throw new Error("The extension snapshot is missing");
+  const principal: ExtensionPrincipal = {
+    kind: "extension",
+    extensionId: identity.extensionId,
+    version: identity.version,
+    name: extension.name,
+    operations: await snapshotOperations(snapshot),
+  };
+  return { principal, snapshot };
+}
+
+export async function resolveExtensionIdentity(
+  identity: ExtensionIdentity,
+): Promise<ExtensionPrincipal> {
+  return (await resolveExtensionContext(identity)).principal;
+}
+
+export async function extensionAssetIdentity(
+  kind: "schedule" | "workflow",
+  assetId: string,
+): Promise<ExtensionIdentity | null> {
+  const rows = await getStorage().repos.extensions.findAssetsById(kind, assetId);
+  if (rows.length === 0) return null;
+  if (rows.length !== 1) throw new Error("The asset has conflicting extension owners");
+  const owner = rows[0]!;
+  const extension = await getExtensionById(owner.extensionId);
+  if (!extension) throw new Error("The asset's extension is missing");
+  const identity = { extensionId: extension.id, version: extension.activeVersion };
+  const { snapshot } = await resolveExtensionContext(identity);
+  const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
+  const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+  if (kind === "schedule") {
+    const live = await getStorage().repos.schedules.findScheduledTaskById(assetId);
+    const declared = manifest.assets.schedules?.find((item) => item.name === owner.name);
+    if (
+      !live ||
+      !declared ||
+      live.name !== declared.name ||
+      live.targetType !== "script" ||
+      live.scriptName !== declared.script ||
+      canonical(JSON.parse(live.scriptArgs ?? "{}")) !== canonical(declared.args ?? {})
+    ) {
+      throw new Error("The managed schedule no longer matches its declared target");
+    }
+  } else {
+    const { getWorkflow } = await import("../be/db");
+    const live = await getWorkflow(assetId);
+    const declared = manifest.assets.workflows
+      ?.map((item) => parseWorkflowText(item.file, files[item.file]!, manifest.name))
+      .find((item) => item.name === owner.name);
+    if (
+      !live ||
+      !declared ||
+      live.name !== declared.name ||
+      canonical(live.definition) !== canonical(declared.definition)
+    ) {
+      throw new Error("The managed workflow no longer matches its declared definition");
+    }
+  }
+  return identity;
+}
+
+export async function assertExtensionScript(
+  identity: ExtensionIdentity,
+  script: { id: string; name: string; source: string },
+): Promise<void> {
+  const { snapshot } = await resolveExtensionContext(identity);
+  const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
+  const declared = manifest.assets.scripts?.find((item) => item.name === script.name);
+  const owners = await getStorage().repos.extensions.findAssetsById("script", script.id);
+  if (
+    owners.length !== 1 ||
+    owners[0]!.extensionId !== identity.extensionId ||
+    !declared ||
+    JSON.parse(snapshot.filesJson)[declared.file] !== script.source
+  ) {
+    throw new Error("Extension execution requires its declared, unchanged script");
   }
 }
 
-async function findExtensionAgent(agentName: string) {
-  return (await getAllAgents({ includeExtensions: true })).find(
-    (candidate) => candidate.name === agentName,
-  );
+type ExtensionCredential = {
+  identity: ExtensionIdentity;
+  provenance: ScriptRunProvenance;
+  expires: number;
+  secretName: string;
+  timeout: ReturnType<typeof setTimeout>;
+};
+
+const credentials = new Map<string, ExtensionCredential>();
+const pendingAcquisitions = new Set<{ extensionId: string; revoked: boolean }>();
+
+function releaseCredential(token: string): void {
+  const stored = credentials.get(token);
+  if (!stored) return;
+  credentials.delete(token);
+  clearTimeout(stored.timeout);
+  unregisterVolatileSecret(stored.secretName);
 }
 
-export async function ensureExtensionAgent(name: string): Promise<string> {
-  const agentName = extensionAgentName(name);
-  return await getStorage().transaction(async () => {
-    let agent = await findExtensionAgent(agentName);
-    // Only adopt a row this lifecycle created: every one carries the extension role.
-    if (agent && !isExtensionAgent(agent)) throw new ExtensionIdentityConflictError(agentName);
-    if (!agent) {
-      agent = await createAgent({
-        name: agentName,
-        isLead: false,
-        status: "offline",
-        maxTasks: 0,
-        capabilities: [],
-      });
+export async function acquireExtensionCredential(
+  identity: ExtensionIdentity,
+  provenance: ScriptRunProvenance = {},
+) {
+  const boundIdentity = { extensionId: identity.extensionId, version: identity.version };
+  const boundProvenance = structuredClone(provenance);
+  const acquisition = { extensionId: boundIdentity.extensionId, revoked: false };
+  pendingAcquisitions.add(acquisition);
+  try {
+    await resolveExtensionIdentity(boundIdentity);
+    if (acquisition.revoked) throw new Error("The extension credential was revoked");
+    const apiKey = `asext_${crypto.randomUUID()}${crypto.randomUUID()}`;
+    const secretName = `extension-run-token:${crypto.randomUUID()}`;
+    const timeout = setTimeout(() => releaseCredential(apiKey), SCRIPT_RUN_TOKEN_TTL_MS);
+    timeout.unref?.();
+    registerVolatileSecret(apiKey, secretName);
+    credentials.set(apiKey, {
+      identity: boundIdentity,
+      provenance: boundProvenance,
+      expires: Date.now() + SCRIPT_RUN_TOKEN_TTL_MS,
+      secretName,
+      timeout,
+    });
+    return { apiKey, release: async () => releaseCredential(apiKey) };
+  } finally {
+    pendingAcquisitions.delete(acquisition);
+  }
+}
+
+export async function resolveExtensionCredential(
+  token: string,
+): Promise<ExtensionPrincipal | null> {
+  const stored = credentials.get(token);
+  if (!stored || stored.expires <= Date.now()) {
+    releaseCredential(token);
+    return null;
+  }
+  try {
+    const principal = await resolveExtensionIdentity(stored.identity);
+    // Release, expiry, or revocation can occur during the database reads.
+    if (credentials.get(token) !== stored || stored.expires <= Date.now()) {
+      releaseCredential(token);
+      return null;
     }
-
-    if (agent.status !== "offline") await updateAgentStatus(agent.id, "offline");
-    if (agent.maxTasks !== 0) await updateAgentMaxTasks(agent.id, 0);
-    await updateAgentProfile(
-      agent.id,
-      {
-        description: `System agent for extension ${name}`,
-        role: EXTENSION_AGENT_ROLE,
-        capabilities: [],
-      },
-      undefined,
-      { allowExtensionRole: true },
-    );
-    return agent.id;
-  });
+    return { ...principal, ...stored.provenance };
+  } catch {
+    releaseCredential(token);
+    return null;
+  }
 }
 
-export async function deactivateExtensionAgent(name: string): Promise<void> {
-  const agent = await findExtensionAgent(extensionAgentName(name));
-  if (agent && isExtensionAgent(agent) && agent.status !== "offline")
-    await updateAgentStatus(agent.id, "offline");
+export function revokeExtensionCredentials(id?: string): void {
+  for (const acquisition of pendingAcquisitions)
+    if (id === undefined || acquisition.extensionId === id) acquisition.revoked = true;
+  for (const [token, stored] of credentials)
+    if (id === undefined || stored.identity.extensionId === id) releaseCredential(token);
 }

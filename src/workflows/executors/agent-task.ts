@@ -6,6 +6,8 @@ import {
 } from "../../be/db/model-profiles";
 import { explicitModelErrorForAgent } from "../../be/model-validation";
 import { applyPreTaskCreate } from "../../extensions/apply-task-create";
+import { resolveExtensionIdentity } from "../../extensions/identity";
+import type { ExtensionPrincipal } from "../../rbac/types";
 import { workflowContextKey } from "../../tasks/context-key";
 import { TaskCreationBlockedError } from "../../tasks/errors";
 import type { ExecutorMeta } from "../../types";
@@ -17,6 +19,8 @@ import {
   splitLegacyModelAlias,
 } from "../../types";
 import { getNodeEnv } from "../../utils/node-env";
+import { runWithRequestAuth } from "../../utils/request-auth-context";
+import { currentWorkflowPrincipal } from "../run-principal";
 import type { ExecutorResult } from "./base";
 import { BaseExecutor } from "./base";
 
@@ -71,6 +75,21 @@ export class AgentTaskExecutor extends BaseExecutor<
     config: z.infer<typeof AgentTaskConfigSchema>,
     _context: Readonly<Record<string, unknown>>,
     meta: ExecutorMeta,
+  ): Promise<ExecutorResult<AgentTaskOutput>> {
+    const principal = currentWorkflowPrincipal(meta.runId);
+    if (principal && !principal.ok && (principal.blocked || principal.pause))
+      return { status: "failed", error: principal.error };
+    if (principal?.ok && principal.extension) {
+      const extension = await resolveExtensionIdentity(principal.extension);
+      return runWithRequestAuth(extension, () => this.executeTask(config, meta, extension));
+    }
+    return this.executeTask(config, meta);
+  }
+
+  private async executeTask(
+    config: z.infer<typeof AgentTaskConfigSchema>,
+    meta: ExecutorMeta,
+    extension?: ExtensionPrincipal,
   ): Promise<ExecutorResult<AgentTaskOutput>> {
     const { db } = this.deps;
 
@@ -157,6 +176,18 @@ export class AgentTaskExecutor extends BaseExecutor<
         contextKey: workflowContextKey({ workflowRunId: meta.runId }),
       },
       origin: "workflow",
+      requestInfo: extension
+        ? {
+            extension,
+            sessionId: undefined,
+            agentId: undefined,
+            runtimeInstanceId: undefined,
+            sourceTaskId: undefined,
+            auditSourceTaskId: undefined,
+            contextKey: workflowContextKey({ workflowRunId: meta.runId }),
+            callOrigin: "extension",
+          }
+        : undefined,
       allowCustomModel: config.allowCustomModel,
     });
     if (preCreate.kind === "blocked") {

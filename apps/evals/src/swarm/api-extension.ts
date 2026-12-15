@@ -88,7 +88,7 @@ export async function loadApiExtension(plan: ApiExtensionPlan): Promise<LoadedAp
     if (!manifest) throw new Error(`api extension at ${plan.path}: no manifest.json`);
     const assets = manifest.assets ?? {};
     const rels: unknown[] = [
-      assets.hooks,
+      ...(assets.hooks === undefined ? [] : [assets.hooks]),
       ...(Array.isArray(assets.scripts)
         ? assets.scripts.map((s: { file?: unknown }) => s?.file)
         : []),

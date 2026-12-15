@@ -37,7 +37,7 @@ export function parseManifestText(filename: string, text: string): ExtensionMani
 /** Every single-file bundle path the manifest points at: hooks, scripts, workflow files. */
 export function referencedBundlePaths(manifest: ExtensionManifest): string[] {
   return [
-    manifest.assets.hooks,
+    ...(manifest.assets.hooks ? [manifest.assets.hooks] : []),
     ...(manifest.assets.scripts ?? []).map((script) => script.file),
     ...(manifest.assets.workflows ?? []).map((workflow) => workflow.file),
   ];

@@ -75,7 +75,7 @@ export function requestMemoKindsWritten(sql: string): Kind[] {
   if (!isWriteStatement(sql)) return [];
   const kinds: Kind[] = [];
   if (/\bagent_tasks\b/i.test(sql)) kinds.push("task");
-  if (/\b(agents|runtime_pools)\b/i.test(sql)) kinds.push("agent");
+  if (/\b(agents|runtime_pools|extension_identity_retirements)\b/i.test(sql)) kinds.push("agent");
   if (/\bslack_messages\b/i.test(sql)) kinds.push("slack");
   return kinds;
 }

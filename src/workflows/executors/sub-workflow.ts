@@ -122,8 +122,8 @@ export class SubWorkflowExecutor extends BaseExecutor<
     // The child acts as the parent's principal, never as an `agentId` in
     // `config.inputs`: the parent's author writes those, so a creator-less
     // child would otherwise run as any agent the author names.
-    const parent = await db.getRunWorkflow({ id: meta.runId, workflowId: meta.workflowId });
-    const principal = await resolveWorkflowRunPrincipal(parent, meta.runId);
+
+    const principal = await resolveWorkflowRunPrincipal({ id: meta.workflowId }, meta.runId);
     if (!principal.ok) return { status: "failed", error: `sub-workflow: ${principal.error}` };
     const triggeredByAgentId = principal.agentId;
 
@@ -134,6 +134,7 @@ export class SubWorkflowExecutor extends BaseExecutor<
     try {
       childRunId = await startWorkflowExecution(workflow, config.inputs ?? {}, this.registry, {
         triggeredByAgentId,
+        extension: principal.extension,
         requestedByUserId: meta.requestedByUserId,
         parentStepId: meta.stepId,
         parentStepAttempt: attempt,

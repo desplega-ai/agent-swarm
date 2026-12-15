@@ -2,9 +2,9 @@
 
 Operator guide: [docs-site guides/extensions.mdx](../docs-site/content/docs/(documentation)/guides/extensions.mdx).
 
-Extensions are trusted TypeScript hooks that run inside the API server.
+Extensions package assets for the swarm. Optional TypeScript hooks run inside the API server.
 Each extension bundle contains a manifest and the files it references.
-A bundle has one API runtime hooks file (`assets.hooks`) and can also ship scripts, schedules, workflows, and skills.
+A bundle needs at least one asset. It can contain hooks, scripts, schedules, workflows and skills.
 Extensions install from the predefined catalog in `templates/extensions/`. With `EXTENSION_ALLOW_INLINE_INSTALL` on they can also install from an inline bundle.
 
 ## Lead activation and trust
@@ -19,7 +19,7 @@ lifecycle control. Operators who do not accept that trust must set
 `EXTENSION_ALLOW_LEAD_ACTIVATION=false` (or `0`) in the **API server deployment
 environment** and restart every API replica. This restores operator/dashboard-user-only
 `extension.activate` access for enable, disable, and activate-version, across REST,
-MCP, and the script SDK. It also denies lead-equivalent extension identities.
+MCP, and the script SDK. Runtime extensions cannot activate packages.
 Any authenticated agent can install a draft, recorded under its `createdByAgentId`.
 Workers can update and delete only their own extensions; enable, disable, and
 activate-version remain denied to workers. Leads retain access to all bundles. This reserved key cannot be set through `swarm_config`, `set-config`,
@@ -50,11 +50,9 @@ versions of their own bundles, and PATCH or DELETE their own disabled extensions
 Leads, operators, and dashboard users keep access to all bundles. Reinstalling a
 name owned by another agent (or by an operator) does not transfer ownership.
 `createdByAgentId` stays the original creator; every version records its writer as
-`changedByAgentId`. GET and `extension-list` expose the creator. The separate
-`agentId` belongs to the extension's runtime identity, not its owner.
+`changedByAgentId`. GET and `extension-list` expose the creator. The nullable `agentId` remains only for legacy conversion. New installations leave it empty.
 
-A new install has `enabled=false` and `status=disabled`. Its `ext:<name>` runtime
-agent exists but stays offline. Validation typechecks source without importing it,
+A new install has `enabled=false` and `status=disabled`. It creates no agent. Validation typechecks source without importing it,
 so the hooks stay inert until a lead, operator, or dashboard user enables them.
 Bundled scripts are live from install. Bundled schedules, workflows, and skills stay off until enable; see [Assets](#assets). An agent's subsequent version stays
 inactive until explicitly activated. For enabled extensions, workers cannot PATCH
@@ -78,10 +76,10 @@ The install route performs these checks:
 2. Authorize the creator or owner.
 3. Parse the manifest with `ExtensionManifestSchema`. Reject unsafe bundle paths, missing referenced files, and unreferenced files. A skill directory may hold only `SKILL.md` and `files/**`.
 4. Reject the worker runtime.
-5. Reject relative, unapproved, and computed imports in the hooks file.
-6. Typecheck the hooks file against `swarm-extension.d.ts`.
+5. If hooks exist, reject relative, unapproved, and computed imports.
+6. If hooks exist, typecheck them against `swarm-extension.d.ts`.
 7. Preflight every asset outside any transaction. Scripts: import allowlist, typecheck, signature, and args schema. Schedules: timing. Workflows: parse with `ExtensionWorkflowFileSchema`, check the name prefix, and run `validateDefinition` against the executor registry. Skills: parse the `SKILL.md` frontmatter and check the name prefix.
-8. In one transaction, create the `ext:<name>` agent, recheck worker ownership, and store the bundle and an immutable version snapshot. Write the assets in the same transaction when the installed version is active.
+8. Recheck ownership and store the bundle, immutable snapshot, supported operations, and active assets in one transaction.
 
 Any failure writes nothing.
 An asset name that already belongs to a script, schedule, workflow, or skill outside this extension fails install with 400 `extension_validation_failed`.
@@ -136,7 +134,7 @@ The catalog generator and install enforce them.
 
 ### Add a predefined extension
 
-1. Create `templates/extensions/<name>/` with one manifest, the hooks file, any script, workflow, and skill files, and a `README.md`.
+1. Create `templates/extensions/<name>/` with one manifest, any declared hooks, script, workflow and skill files, and a `README.md`.
 2. Add the `$schema` reference to the manifest.
 3. Start every script, schedule, workflow, and skill name with `<name>-`.
 4. Run `bun scripts/extensions/install-template.ts <name> --validate-only` to check the working-tree template.
@@ -178,16 +176,16 @@ Each kind is an adapter in `assets.ts`. The hash covers these fields:
 | Workflow | Name, description, definition, triggers, cooldown, input, and `triggerSchema` |
 | Skill | Every field an update can change except the enabled flag, plus every bundled file |
 
-Scripts are global and owned by the `ext:<name>` agent (`createdByAgentId`).
+Scripts are global. Creator and editor fields identify real actors.
 Scripts have no enabled state.
 They are live and callable from install, and `script-run` does not check extension state.
-Schedules use `targetType: script` and run as the `ext:<name>` agent.
+Schedules use `targetType: script` and execute as the active installation.
 
-Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`) and `createdByAgentId` set to the `ext:<name>` agent.
+Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`) and retain the real creator.
 A disabled workflow ignores its triggers, and a manual trigger returns 400 `Workflow is disabled`.
 A `swarm-script` node can call the extension's own scripts, because reconcile writes scripts first in the same transaction.
 
-Skills are created with `scope: "global"`, `type: "personal"`, `ownerAgentId` set to the `ext:<name>` agent, `systemDefault: false`, and `isEnabled: false` (`SkillInsert` takes an optional `isEnabled`).
+Skills are created with `scope: "global"`, `type: "personal"`, `ownerAgentId: null`, `systemDefault: false`, and `isEnabled: false` (`SkillInsert` takes an optional `isEnabled`).
 Bundled files are written with `upsertSkillFiles`.
 The scope is global, not swarm, on purpose.
 A swarm-scope skill resolves for every agent.
@@ -222,7 +220,7 @@ The `extension-install` MCP tool exposes the same fields.
 
 - The flag is checked first, while the body is parsed, so a disabled install answers 400 `inline_install_disabled` before any manifest validation.
 - With the flag on, the `extension.install.inline` verb (legacy rule `lead-or-operator-or-user`) gates the call. A worker gets 403. `extension.write` still applies on top, with the same owner rules as a catalog install.
-- After that the path is the catalog path: `validateBundle`, then `installExtensionWithAssets`. The manifest and files come from the request instead of `catalog.generated.json`. A new extension lands disabled; a lead reinstall never activates; an operator or dashboard-user reinstall of an enabled extension activates, as for a catalog install.
+- After that the path is the catalog path: `validateBundle`, then `installExtensionWithAssets`. The manifest and files come from the request instead of `catalog.generated.json`. A new extension lands disabled; a lead reinstall never activates; an operator or dashboard user can activate an enabled package on reinstall if permissions do not expand.
 - The key is a normal `swarm_config` key, so a lead can set it. Setting `EXTENSION_ALLOW_LEAD_ACTIVATION=false` keeps enable operator-only.
 
 ### Extensions installed inline
@@ -234,10 +232,8 @@ Installing a catalog template with the same name appends a version to the existi
 
 ### Load and reload
 
-Install creates the `ext:<name>` system agent. Enable ensures it exists.
-The agent row keeps `isLead: false`, so lead selection never picks it.
-On load the dispatcher registers the agent in `src/rbac/elevated-agents.ts`, and the legacy policy treats it as a lead for tool calls (Slack posting, task creation, and other lead-only verbs). Dispose revokes it.
-The system agent stays offline and has a zero task limit.
+Install creates an installation identity. Enable validates its active snapshot.
+The dispatcher registers handlers only when the active manifest declares hooks.
 The loader writes the active snapshot to a process-specific temporary directory.
 It creates runtime shims and imports the TypeScript module in process.
 It validates `configJson` against the optional exported Zod schema.
@@ -245,23 +241,25 @@ It then registers the module's handlers.
 Enable turns the schedules, workflows, and skills on only after the hooks load, so a load error leaves them off.
 
 Enable and disable update the local registry immediately.
-An operator install reloads an enabled extension immediately.
+An operator reinstall applies settings and code together when the new version needs no additional permissions.
+An update that needs additional permissions stays inactive. Submit code separately and use PATCH for live settings.
+A failed import or invalid configuration leaves the selected version, draft, permissions and settings unchanged.
 An authorized lead/operator/dashboard-user PATCH reloads an enabled extension immediately.
 Version activation reloads the extension when it is enabled.
 A 30-second poll detects database changes from another API process.
 This poll does not provide coordinated multi-replica execution.
 
-Disable turns off the schedules, workflows, and skills, removes all registered handlers, and marks the system agent offline.
+Disable turns off the schedules, workflows, and skills, removes all registered handlers, and revokes installation credentials.
 Uninstall requires a disabled extension. It deletes its stored history, deletes pristine assets, and detaches edited ones.
 
 ```mermaid
 flowchart TD
     A[Install catalog template] --> B[Validate manifest paths imports types and assets]
-    B --> C[Store ext:name agent bundle version and assets]
+    B --> C[Store installation snapshot and assets]
     C --> D{Lead or operator enables it?}
     D -- No --> E[Keep hooks and assets off]
     D -- Yes --> G[Load active snapshot]
-    G --> H[Register handlers]
+    G --> H[Register declared hooks]
     H --> F[Turn schedules workflows and skills on]
     I[Boundary entry point] --> J{isInTransaction}
     J -- Yes --> K[Log violation and continue]
@@ -348,23 +346,21 @@ All emitted error text passes through `scrubSecrets`.
 `buildCtx` provides six fields:
 
 - `swarm` provides the script SDK through loopback HTTP.
-- `state` provides namespaced KV operations under `ext:<name>:`.
+- `state` uses namespace `extension:<id>` and prefixes keys with `ext:<name>:`.
 - `config` contains validated operator configuration.
 - `log` emits scrubbed messages.
 - `signal` aborts when the handler reaches its time limit. Registration removal surfaces as a thrown `ExtensionAbortedError` on the next `ctx` call.
 - `event` identifies the event, extension version, and dispatch time.
 
-The extension identity is the system agent `ext:<name>`.
-Every `ctx.swarm` call uses that agent ID.
-The server assigns `callOrigin: "extension"` only when the request carries both the registered `ext:<name>` agent ID and the per-process bridge token (`X-Extension-Token`, held only by the in-process SDK). An agent header alone yields the ordinary `script-sdk` origin.
-Extension-originated calls bypass `pre.tool.call` and `post.tool.call`.
-This rule prevents tool-hook recursion.
+The extension identity contains the installation ID and active version.
+The bridge validates a temporary installation credential before assigning `callOrigin: "extension"`.
+An agent header grants no extension authority.
 
-Task creation also maps the creator agent back to its extension.
-The boundary skips that extension during its own task creation.
+The server records the originating installation and version when an extension creates a task.
+Task events skip the originating installation, including after a restart.
 
 A handler that calls an external API reads its credential from `process.env`, not from `ctx.swarm.config_get`.
-The script SDK scrubs every response, so `config_get` with `includeSecrets` returns `[REDACTED:<name>]`, and a plain `fetch` has no egress substitution.
+The extension policy denies `config_get`. A plain `fetch` has no egress substitution.
 The API process loads global `swarm_config` rows into `process.env` at boot and on config reload.
 Read it under a fixed variable name, and take the target host from a fixed variable too.
 Do not put the variable name or the host in extension config: config is lead-writable, so either field lets a lead make the API process read any env secret and send it to any host.
@@ -426,7 +422,7 @@ One route, discriminated by `phase`:
 - Heartbeat events cover remediation after stall classification only.
 - Worker runtime hooks do not run.
 - Extensions install from the catalog. Inline bundles are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- Asset kinds are scripts, schedules, workflows, and skills. `hooks` is still required.
+- A bundle needs at least one asset. It can contain hooks, scripts, schedules, workflows and skills.
 - No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - No marketplace or remote install.
@@ -436,3 +432,82 @@ One route, discriminated by `phase`:
 - Scheduled script runs do not check extension hook state.
 - The loader supports only one hooks file and no relative imports.
 - Bun retains imported modules in its registry after source disposal.
+
+
+## Optional hooks and runtime permissions
+
+A package needs hooks or at least one asset. Omit `assets.hooks` for a package that contains only assets.
+For example:
+
+```yaml
+name: report-tools
+description: Report scripts
+version: 1.0.0
+runtime: api
+assets:
+  scripts:
+    - name: report-tools-count
+      description: Count report items
+      file: scripts/count.ts
+```
+
+Supply every referenced file. Do not supply an unused `hooks.ts` file.
+A package without hooks accepts only an empty configuration.
+Clear existing configuration before activating a version without hooks.
+An operator can also send `config: {}` during reinstall to clear settings and remove hooks together.
+Configuration edits use the active hooks schema, even when a newer draft exists.
+
+An enabled installation executes as `{ kind: "extension", extensionId, version }`.
+The server creates no agent and grants no Lead or operator authority.
+The original installer remains the creator. Asset ownership comes from the exact package relationship.
+Direct script calls retain the actual caller's permissions. Copies receive no package authority.
+
+Every package can use `kv-get`, `kv-set`, `kv-incr`, and `kv-delete` in its own installation namespace.
+The following grants require verified bundled content. A matching name grants nothing.
+
+| Package | Additional operations |
+|---|---|
+| `task-digest` | `get-tasks` |
+| `notify-on-complete` | `slack-post` |
+| `sql-admin-only` | `db-query` |
+| `comms-adherence-gate` | `db-query`, shared state in `ext:comms-gate` |
+| `slack-reply-gate` | `system-one-decide`, shared state in `ext:slack-reply-gate` |
+| Other packages | None |
+
+Inline packages support their own state operations. Other SDK calls return a permission denial.
+To grant other operations, review the source and add it to the server's bundled catalog and permission policy.
+This change requires a server release.
+The catalog and version detail list supported operations before activation.
+An update that adds an operation stays inactive until an authorized caller activates that version.
+Removing hooks does not change the supported operations.
+
+Managed schedules and workflows verify the enabled parent, active version, exact asset ID, and declared target before execution.
+Extension workflows support `agent-task`, `code-match`, `foreach`, `property-match`, `sub-workflow`, `swarm-script`, `validate` and `wait`.
+A real worker executes each agent task. The task retains the originating installation and version.
+Use schema or presence checks for validation. Prompt validation and direct notification nodes require operations outside the ordinary extension policy.
+Scripts must remain unchanged package assets. Child workflows must belong to the same active installation.
+Pending runs retain a distinct principal record that older readers reject.
+Retries and resumed steps refuse stale versions and disabled packages.
+Each script run receives a temporary credential without worker credentials or deployment bindings.
+The server revokes that credential when the run ends.
+
+Permission records contain the installation ID and version. Script records also identify the run or workflow step.
+The extension run history distinguishes the runtime version from an initiating agent.
+Durable event origins preserve recursion control after restart and uninstall.
+
+These SDK checks do not sandbox trusted hooks. Hooks execute inside the API process.
+Review imports, direct network requests, and module side effects before activation.
+
+## Legacy identity conversion
+
+An installation with a legacy runtime link cannot run before ownership conversion.
+Check the installation status and error before you retry. Never clear a link or delete an agent by name.
+The conversion must preserve the legacy state namespace and the original installer.
+The server retains evidence of each verified relationship with the ownership decision.
+Only a committed conversion permits cleanup. The server retries blocked candidates on later starts.
+
+Cleanup checks for an offline, unbound identity and refuses to delete dependent data.
+It preserves uncertain subscriptions. Automatic subscriptions need an unchanged default and a link from the original creation interval.
+If a later seed removed the evidence, the identity stays inactive for review.
+Cleanup archives verified default links and the identity before deletion. It preserves historical actor IDs.
+The public delete guard remains active. Normal restore refuses retired extension identities.

@@ -21,7 +21,7 @@ Both paths run the same validation and both land disabled.
 
 `extension-catalog` lists the predefined extensions, the assets each declares, and whether it is installed. `extension-install` takes `{ template: "<name>" }` or, for an inline bundle, `{ manifest, files }` (plus optional `priority` and `config`). `template` and `manifest`/`files` are mutually exclusive. It validates the bundle (manifest, imports, typecheck against the hook contract, script typecheck) and stores it. Any authenticated agent, including a worker, can install a catalog template. Your agent is recorded as its owner in `createdByAgentId`; `extension-list` exposes that field. Always send your `X-Agent-ID` when using REST so ownership is attributed to you.
 
-Install also creates the `ext:<name>` agent and every asset the extension declares. Scripts are live and callable right away (scripts have no enabled state). Schedules, workflows, and skills are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
+Install creates the installation and its declared assets. It creates no agent. Scripts are live and callable right away (scripts have no enabled state). Schedules, workflows, and skills are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
 
 An extension skill is global, not swarm-wide, so no agent sees it until someone installs it on that agent. The extension never does this. After the extension is enabled, install the skill on each agent that needs it with `skill-install`. `skill-install` refuses a disabled skill, so enable the extension first.
 
@@ -29,7 +29,7 @@ Workers may install subsequent versions only for their own extensions, and PATCH
 
 A new install is disabled and inert. A lead, operator, or dashboard user must enable it with `extension-enable` or `POST /api/extensions/{id}/enable`. Enabling turns its schedules, workflows, and skills on; disabling turns them off and remembers which ones you had turned off. Workers cannot enable, disable, or activate versions. Report the extension name and the required activation step.
 
-Installing a template or inline bundle whose content changed stages a new version without activating it. An operator or dashboard user reinstalling an enabled extension activates the new version immediately; a lead never does. Workers may stage updates while an extension is enabled, but cannot PATCH or change its live config/priority. Ask a lead or operator to make those changes. `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts activation to operators/dashboard users.
+Installing a template or inline bundle whose content changed stages a new version without activating it. Operator and dashboard reinstalls activate an enabled package if permissions do not expand. A lead reinstall always stages the update. Workers may stage updates while an extension is enabled, but cannot PATCH or change its live config/priority. Ask a lead or operator to make those changes. `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts activation to operators/dashboard users.
 
 Uninstall (`extension-delete`, disabled extensions only) deletes the assets you never edited and detaches the ones you did, so your edits survive.
 
@@ -170,7 +170,8 @@ export default extension;
 
 - `ctx.config`: the validated configuration.
 - `ctx.state`: per-extension key-value store (`get`, `set`, `incr`, `del`).
-- `ctx.swarm`: the swarm SDK. Call any script-exposed tool by name with underscores, for example `await ctx.swarm.slack_post({ channelId, message })` or `await ctx.swarm.task_send({ ... })`. Calls made from a hook carry the `ext:<name>` identity, which has lead privileges while the extension is enabled. Calls resolve with `{ success, status, data }` and do not throw on a tool error. `success` is false when the tool refused the call. Check `success` and throw when the hook must fail. The type definitions import `SwarmSdk` from `swarm-sdk`. Call the `script-query-types` tool (or `GET /api/scripts/type-defs`) to get `swarm-sdk.d.ts` with every method name and argument type before you use `ctx.swarm`.
+- `ctx.swarm`: the script SDK, restricted to the installation's supported operations. Check `{ success, status, data }` for permission denials.
+  Fetch `swarm-sdk.d.ts` through `script-query-types` before writing SDK calls.
 - `ctx.log`: structured logger. Entries appear in the extension run log on the dashboard.
 - `ctx.signal`: abort signal for the 5-second cap.
 
@@ -191,3 +192,67 @@ export default extension;
 - Sending an inline `manifest`/`files` bundle as a worker, or without `EXTENSION_ALLOW_INLINE_INSTALL` on. Workers stage the full inline bundle for a lead or operator. With the flag off, ask an operator to turn it on; a catalog PR requires a human promotion request and is a fallback only if the operator will not enable inline installs.
 - Sending both `template` and `manifest`/`files`. Pick one.
 - Blocking tasks from every origin. Check `event.origin` so schedules, workflows, and follow-ups keep working unless you mean to block them.
+
+
+## Optional hooks and runtime permissions
+
+A package needs hooks or at least one asset. Omit `assets.hooks` for a package that contains only assets.
+For example:
+
+```yaml
+name: report-tools
+description: Report scripts
+version: 1.0.0
+runtime: api
+assets:
+  scripts:
+    - name: report-tools-count
+      description: Count report items
+      file: scripts/count.ts
+```
+
+Supply every referenced file. Do not supply an unused `hooks.ts` file.
+A package without hooks accepts only an empty configuration.
+Clear existing configuration before activating a version without hooks.
+Configuration edits use the active hooks schema, even when a newer draft exists.
+
+An enabled installation executes as `{ kind: "extension", extensionId, version }`.
+The server creates no agent and grants no Lead or operator authority.
+The original installer remains the creator. Asset ownership comes from the exact package relationship.
+Direct script calls retain the actual caller's permissions. Copies receive no package authority.
+
+Every package can use `kv-get`, `kv-set`, `kv-incr`, and `kv-delete` in its own installation namespace.
+The following grants require verified bundled content. A matching name grants nothing.
+
+| Package | Additional operations |
+|---|---|
+| `task-digest` | `get-tasks` |
+| `notify-on-complete` | `slack-post` |
+| `sql-admin-only` | `db-query` |
+| `comms-adherence-gate` | `db-query`, shared state in `ext:comms-gate` |
+| `slack-reply-gate` | `system-one-decide`, shared state in `ext:slack-reply-gate` |
+| Other packages | None |
+
+Inline packages support their own state operations. Other SDK calls return a permission denial.
+To grant other operations, review the source and add it to the server's bundled catalog and permission policy.
+This change requires a server release.
+The catalog and version detail list supported operations before activation.
+An update that adds an operation stays inactive until an authorized caller activates that version.
+Removing hooks does not change the supported operations.
+
+Managed schedules and workflows verify the enabled parent, active version, exact asset ID, and declared target before execution.
+Extension workflows support `agent-task`, `code-match`, `foreach`, `property-match`, `sub-workflow`, `swarm-script`, `validate` and `wait`.
+A real worker executes each agent task. The task retains the originating installation and version.
+Use schema or presence checks for validation. Prompt validation and direct notification nodes require operations outside the ordinary extension policy.
+Scripts must remain unchanged package assets. Child workflows must belong to the same active installation.
+Pending runs retain a distinct principal record that older readers reject.
+Retries and resumed steps refuse stale versions and disabled packages.
+Each script run receives a temporary credential without worker credentials or deployment bindings.
+The server revokes that credential when the run ends.
+
+Permission records contain the installation ID and version. Script records also identify the run or workflow step.
+The extension run history distinguishes the runtime version from an initiating agent.
+Durable event origins preserve recursion control after restart and uninstall.
+
+These SDK checks do not sandbox trusted hooks. Hooks execute inside the API process.
+Review imports, direct network requests, and module side effects before activation.

@@ -28,7 +28,7 @@ import { requestSlackThreadSteering } from "../slack/steering";
 import { bufferThreadMessage, instantFlush } from "../slack/thread-buffer";
 import { steerTaskHandler } from "../tools/steer-task";
 import { ownerCtx } from "../tools/task-tool-ctx";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, runAsExtension } from "./fixtures/extensions/load";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = `./test-extensions-steering-${process.pid}.sqlite`;
@@ -74,7 +74,7 @@ async function runningTask() {
 
 async function lastEvent(name = "steering-policy"): Promise<TaskSteerEvent | undefined> {
   const extension = await getExtensionByName(name);
-  return (await getKv(`task:agent:${extension?.agentId}`, `ext:${name}:last`))?.value as
+  return (await getKv(`extension:${extension?.id}`, `ext:${name}:last`))?.value as
     | TaskSteerEvent
     | undefined;
 }
@@ -218,12 +218,13 @@ describe("extension steering boundary", () => {
   test("extension-originated steering skips its own handler", async () => {
     const extension = await installPolicy({ action: "block" });
     const task = await runningTask();
-    await requestSteering({
-      taskId: task.id,
-      message: "From the extension",
-      createdByKind: "agent",
-      createdByAgentId: extension.agentId!,
-    });
+    await runAsExtension(extension, () =>
+      requestSteering({
+        taskId: task.id,
+        message: "From the extension",
+        createdByKind: "system",
+      }),
+    );
     expect(await lastEvent()).toBeUndefined();
     expect((await getSteeringMessagesForTask(task.id))[0]?.body).toBe("From the extension");
   });

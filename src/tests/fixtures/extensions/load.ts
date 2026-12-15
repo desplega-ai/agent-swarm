@@ -19,7 +19,8 @@ export async function loadBundleFixture(name: string): Promise<BundleFixture> {
       : []),
   ];
   const files: Record<string, string> = {};
-  for (const path of paths) files[path] = await Bun.file(new URL(path, directory)).text();
+  for (const path of paths.filter((path): path is string => path !== undefined))
+    files[path] = await Bun.file(new URL(path, directory)).text();
   return { manifest, files };
 }
 
@@ -55,4 +56,33 @@ export async function useFixtureCatalog(
 
 export function resetFixtureCatalog(): void {
   setExtensionCatalogForTests(null);
+}
+
+/** Synthetic fixture for assertions about pre-upgrade identities only. */
+export async function createLegacyExtensionAgent(name: string): Promise<string> {
+  const { createAgent } = await import("../../../be/db");
+  return (
+    await createAgent({
+      name: `ext:${name}`,
+      description: `System agent for extension ${name}`,
+      role: "extension",
+      isLead: false,
+      status: "offline",
+      maxTasks: 0,
+      capabilities: [],
+    })
+  ).id;
+}
+
+export async function runAsExtension<T>(
+  extension: { id: string; activeVersion: number },
+  callback: () => Promise<T>,
+): Promise<T> {
+  const { resolveExtensionIdentity } = await import("../../../extensions/identity");
+  const { runWithRequestAuth } = await import("../../../utils/request-auth-context");
+  const principal = await resolveExtensionIdentity({
+    extensionId: extension.id,
+    version: extension.activeVersion,
+  });
+  return await runWithRequestAuth(principal, callback);
 }

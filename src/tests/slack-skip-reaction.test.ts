@@ -3,7 +3,6 @@ import { unlinkSync } from "node:fs";
 import { closeDb, createAgent, getMostRecentTaskInThread, initDb } from "../be/db";
 import { installExtension, setExtensionState } from "../be/extensions/db";
 import { registerLoaded, unregister } from "../extensions/dispatcher";
-import { ensureExtensionAgent } from "../extensions/identity";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
 import * as realSlackApp from "../slack/app";
 import { loadBundleFixture } from "./fixtures/extensions/load";
@@ -68,7 +67,7 @@ async function loadBlockingExtension() {
   const bundle = await loadBundleFixture("minimal");
   const name = "slack-skip-reaction-block-test";
   bundle.manifest = { ...bundle.manifest, name };
-  bundle.files[bundle.manifest.assets.hooks] = `
+  bundle.files["hooks.ts"] = `
 import { block, type SwarmExtension } from "swarm-extension";
 const extension: SwarmExtension = (api) => {
   api.on("pre.task.create", () => block("not for the swarm"));
@@ -77,7 +76,7 @@ export default extension;
 `;
   const installed = await installExtension(bundle);
   const record = await setExtensionState(installed.extension.id, {
-    agentId: await ensureExtensionAgent(name),
+    enabled: true,
   });
   if (!record) throw new Error("Failed to load the blocking Slack test extension");
   const loaded = await loadExtension({ record, ...bundle });

@@ -93,7 +93,7 @@ export const getTasksOutputSchema = swarmToolOutputSchema({
   tasks: z.array(TaskSummarySchema).optional(),
 });
 
-type GetTasksArgs = z.infer<typeof getTasksInputSchema>;
+type GetTasksArgs = z.infer<typeof getTasksInputSchema> & { createdAfter?: string };
 
 const TASK_DETAILS_CELL_CAP = 180;
 
@@ -140,6 +140,7 @@ export async function getTasksHandler(
   {
     status,
     statusKind,
+    createdAfter,
     mineOnly,
     unassigned,
     offeredToMe,
@@ -163,6 +164,7 @@ export async function getTasksHandler(
   const taskFilters = {
     status,
     statusKind,
+    createdAfter,
     agentId: ctx.kind === "owner" && mineOnly ? (agentId ?? undefined) : undefined,
     unassigned: ctx.kind === "owner" ? unassigned : undefined,
     offeredTo: ctx.kind === "owner" && offeredToMe ? (agentId ?? undefined) : undefined,

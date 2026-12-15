@@ -40,7 +40,7 @@ const TEMPLATE_PARAM = "template";
  * "1 script · 2 schedules", or "hooks only" when the bundle declares no global
  * assets. Counts come from the catalog; hooks are never counted there.
  */
-export function formatAssetCounts(assets: Record<string, number>): string {
+export function formatAssetCounts(assets: Record<string, number>, hasHooks = true): string {
   const kinds = Object.keys(assets)
     .filter((kind) => (assets[kind] ?? 0) > 0)
     .sort((a, b) => {
@@ -49,7 +49,7 @@ export function formatAssetCounts(assets: Record<string, number>): string {
       if (ai !== -1 || bi !== -1) return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
       return a.localeCompare(b);
     });
-  if (kinds.length === 0) return "hooks only";
+  if (kinds.length === 0) return hasHooks ? "hooks only" : "no assets";
   return kinds
     .map((kind) => {
       const count = assets[kind] ?? 0;
@@ -166,7 +166,7 @@ function CatalogCard({
           <InstalledBadge installed={item.installed} />
           <span>v{item.version}</span>
           <span>·</span>
-          <span>{formatAssetCounts(item.assets)}</span>
+          <span>{formatAssetCounts(item.assets, item.hasHooks)}</span>
         </div>
       </CardContent>
       <CardFooter className="flex-wrap justify-end gap-2 px-5">
@@ -225,6 +225,9 @@ function CatalogDetailSheet({
         </SheetHeader>
         {shown && (
           <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-4">
+            <p className="text-sm text-muted-foreground">
+              Runs as the extension. Supported operations: {shown.operations.join(", ")}.
+            </p>
             <div className="flex flex-wrap items-center justify-end gap-2">
               {shown.installed && (
                 <Button type="button" size="sm" variant="ghost" asChild>
@@ -256,7 +259,9 @@ function CatalogDetailSheet({
                   <span className="font-mono text-xs break-all">{shown.manifestFile}</span>
                 </InfoRow>
                 <InfoRow label="Assets">
-                  <span className="font-mono text-xs">{formatAssetCounts(shown.assets)}</span>
+                  <span className="font-mono text-xs">
+                    {formatAssetCounts(shown.assets, shown.hasHooks)}
+                  </span>
                 </InfoRow>
               </CardContent>
             </Card>

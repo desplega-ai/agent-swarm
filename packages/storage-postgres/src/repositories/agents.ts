@@ -31,6 +31,11 @@ function snapshotValue(value: string | number | null, type: string | undefined):
 }
 
 export class PostgresAgentsRepository extends BaseAgentsRepository {
+  protected agentForeignKeys(): Promise<Array<{ tableName: string; columnName: string }>> {
+    return this.db.query(
+      sql`SELECT c.relname AS "tableName", a.attname AS "columnName" FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = ANY(k.conkey) WHERE k.contype = 'f' AND k.confrelid = 'agents'::regclass AND n.nspname = current_schema()`,
+    );
+  }
   listAgents(opts: { includeExtensions: boolean }): Promise<AgentRow[]> {
     return this.db.query<AgentRow>(
       opts.includeExtensions

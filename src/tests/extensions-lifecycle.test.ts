@@ -15,7 +15,7 @@ import {
   loadEnabledExtensions,
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, runAsExtension } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-lifecycle.sqlite";
 
@@ -59,7 +59,7 @@ describe("extension lifecycle", () => {
     await client.run("DELETE FROM kv_entries");
   });
 
-  test("enable creates an offline extension agent and disable unregisters", async () => {
+  test("enable registers hooks without creating an agent and disable unregisters", async () => {
     const extension = await install(await loadBundleFixture("minimal"));
     const enabled = await enableExtension(extension.id);
     expect(enabled).toMatchObject({ enabled: true, status: "enabled" });
@@ -68,13 +68,8 @@ describe("extension lifecycle", () => {
     const agent = (await getAllAgents({ includeExtensions: true })).find(
       (candidate) => candidate.name === "ext:minimal",
     );
-    expect(agent).toMatchObject({
-      id: enabled.agentId,
-      status: "offline",
-      role: "extension",
-      description: "System agent for extension minimal",
-      maxTasks: 0,
-    });
+    expect(agent).toBeUndefined();
+    expect(enabled.agentId).toBeNull();
 
     expect(await disableExtension(extension.id)).toMatchObject({
       enabled: false,
@@ -182,7 +177,7 @@ export default extension;
       enabled: true,
       consecutiveFailures: 0,
     });
-    expect(await getKv(`task:agent:${enabled.agentId}`, "ext:post-logger:created")).toMatchObject({
+    expect(await getKv(`extension:${enabled?.id}`, "ext:post-logger:created")).toMatchObject({
       value: 1,
     });
   });
@@ -218,10 +213,9 @@ export default extension;
     const second = await install(secondBundle);
     const creator = await enableExtension(first.id);
     await enableExtension(second.id);
-    await createTaskExtended("extension-created task", {
-      source: "api",
-      creatorAgentId: creator.agentId!,
-    });
+    await runAsExtension(creator, () =>
+      createTaskExtended("extension-created task", { source: "api" }),
+    );
     await waitFor(async () => (await listExtensionRuns(second.id)).length > 0);
     expect(await listExtensionRuns(first.id)).toEqual([]);
     expect(await listExtensionRuns(second.id)).toMatchObject([{ action: "continue" }]);

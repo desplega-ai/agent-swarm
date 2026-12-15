@@ -9,7 +9,7 @@ import type {
   TaskCreateModify,
   TaskCreateOrigin,
 } from "./contract";
-import { dispatchPre, extensionIdForAgent, listRegistered } from "./dispatcher";
+import { dispatchPre } from "./dispatcher";
 
 const MODIFIABLE_OPTION_KEYS = [
   "agentId",
@@ -87,12 +87,9 @@ function scrubFields<T extends object>(fields: T): T {
 export async function applyPreTaskCreate(
   args: ApplyPreTaskCreateArgs,
 ): Promise<ApplyPreTaskCreateResult> {
-  const creatingExtensionId = extensionIdForAgent(args.requestInfo?.agentId);
-  const creatingExtension = creatingExtensionId
-    ? listRegistered().find((loaded) => loaded.record.id === creatingExtensionId)
-    : undefined;
-  const origin = creatingExtension
-    ? (`extension:${creatingExtension.record.name}` as const)
+  const creatingExtensionId = args.requestInfo?.extension?.extensionId;
+  const origin = args.requestInfo?.extension
+    ? (`extension:${args.requestInfo.extension.name}` as const)
     : args.origin;
 
   const blocked = (

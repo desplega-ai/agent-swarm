@@ -13,6 +13,7 @@ import { scrubSecrets } from "../utils/secret-scrubber";
 import {
   deleteAgent,
   getAgentById,
+  getAllAgents,
   installSystemDefaultSkillsForAgent,
   isExtensionAgent,
 } from "./db";
@@ -144,6 +145,12 @@ export async function restoreAgentFromHistory(
     if (await getAgentById(agentId)) {
       throw new AgentHistoryError("Agent exists; nothing to restore", 409, "not_deleted");
     }
+    if (await agents.findLegacyExtensionIdentity(agentId))
+      throw new AgentHistoryError(
+        "Retired extension identities cannot be restored",
+        409,
+        "extension_retired",
+      );
     const last = await latestEvent(agentId);
     if (last?.event !== "deleted") {
       throw new AgentHistoryError("No deleted agent with this id", 404, "not_found");
@@ -177,4 +184,181 @@ export async function listAgentHistory(agentId?: string): Promise<AgentHistoryEv
   // shortcut: capped at 500 rows with no paging, add a cursor if the table outgrows it.
   const rows = await getStorage().repos.agents.listHistory(agentId || undefined, 500);
   return rows.map(rowToEvent);
+}
+
+const EXTENSION_MIGRATION_ACTOR = "system:extension-migration";
+
+function isLegacyIdentity(agent: Agent, name: string): boolean {
+  return (
+    agent.role === "extension" &&
+    agent.name === `ext:${name}` &&
+    agent.description === `System agent for extension ${name}` &&
+    !agent.isLead &&
+    agent.maxTasks === 0 &&
+    agent.capabilities.length === 0 &&
+    !agent.runtimePoolId &&
+    !agent.runtimeProvisionAttempts &&
+    !agent.runtimeProvisionRetryAt &&
+    !agent.credStatus &&
+    !agent.credentialMissing?.length &&
+    !agent.provider &&
+    !agent.harnessProvider &&
+    !agent.claudeMd &&
+    !agent.soulMd &&
+    !agent.identityMd &&
+    !agent.toolsMd &&
+    !agent.setupScript &&
+    !agent.heartbeatMd
+  );
+}
+
+/** Inconsistent ownership needs operator review. Storage failures still abort the transaction. */
+export class LegacyExtensionEvidenceError extends Error {}
+
+/** Capture the original link before any ownership change in the conversion transaction. */
+export async function captureLegacyExtensionIdentity(extensionId: string): Promise<string | null> {
+  const storage = getStorage();
+  const extension = await storage.repos.extensions.findById(extensionId);
+  if (!extension?.agentId) return null;
+  const agent = await getAgentById(extension.agentId);
+  if (
+    !agent ||
+    !isLegacyIdentity(agent, extension.name) ||
+    (await storage.repos.assets.isImportedEntity("agent", agent.id))
+  )
+    throw new LegacyExtensionEvidenceError("Legacy extension identity evidence is inconsistent");
+  if (
+    (await storage.repos.extensions.list()).some(
+      (row) => row.id !== extensionId && row.agentId === agent.id,
+    )
+  )
+    throw new LegacyExtensionEvidenceError("Legacy extension identity has conflicting owners");
+  const previous = await storage.repos.agents.findLegacyExtensionIdentity(agent.id);
+  if (previous && previous.extensionId !== extension.id)
+    throw new LegacyExtensionEvidenceError(
+      "Legacy identity provenance conflicts with the installation",
+    );
+  await storage.repos.agents.recordLegacyExtensionIdentity({
+    id: agent.id,
+    extensionId: extension.id,
+    extensionName: extension.name,
+    agentSnapshot: JSON.stringify(await storage.repos.agents.findAgentSnapshot(agent.id)),
+    defaultLinks: "[]",
+    convertedAt: null,
+    createdAt: new Date().toISOString(),
+    created_by: EXTENSION_MIGRATION_ACTOR,
+    updated_by: EXTENSION_MIGRATION_ACTOR,
+  });
+  return agent.id;
+}
+
+/** Call after ownership decisions and link conversion, in the same transaction. */
+export async function completeLegacyExtensionIdentityConversion(agentId: string): Promise<void> {
+  const storage = getStorage();
+  const evidence = await storage.repos.agents.findLegacyExtensionIdentity(agentId);
+  if (!evidence || (await storage.repos.extensions.list()).some((row) => row.agentId === agentId))
+    throw new Error("Legacy identity conversion is incomplete");
+  await storage.repos.agents.completeLegacyExtensionIdentity(agentId, new Date().toISOString());
+}
+
+/** Run after conversion commits, before dispatch. Later boots retry each converted candidate. */
+export async function cleanupLegacyExtensionIdentities(): Promise<{
+  deleted: number;
+  blocked: number;
+}> {
+  const storage = getStorage();
+  const agents = storage.repos.agents;
+  let deleted = 0;
+  let blocked = 0;
+  for (const candidate of await agents.listLegacyExtensionIdentities()) {
+    if (!candidate.convertedAt) continue;
+    try {
+      const removed = await storage.transaction(async () => {
+        if (!(await agents.lockAgent(candidate.id))) return false;
+        const evidence = await agents.findLegacyExtensionIdentity(candidate.id);
+        const agent = await getAgentById(candidate.id);
+        if (!agent) return false;
+        if (
+          !evidence?.convertedAt ||
+          !isLegacyIdentity(agent, evidence.extensionName) ||
+          agent.status !== "offline" ||
+          (await storage.repos.assets.isImportedEntity("agent", agent.id))
+        )
+          throw new Error("identity or worker evidence changed");
+        if ((await storage.repos.extensions.list()).some((row) => row.agentId === agent.id))
+          throw new Error("rollback relationship requires conversion");
+        const counts = await agents.countDeleteBlockers(agent.id, TERMINAL_TASK_STATUSES);
+        if (
+          Object.values(counts).some((n) => n > 0) ||
+          (await agents.legacyExtensionDeleteBlockers(agent.id)).length
+        )
+          throw new Error("live references require review");
+        const joinedAt = await agents.legacyCreationTime(agent.id);
+        const links = await agents.listLegacySkillLinks(agent.id);
+        const { verifiedLegacyDefaultSubscription } = await import("./seed-skills");
+        for (const link of links) {
+          if (
+            !joinedAt ||
+            link.isActive !== 1 ||
+            link.installedAt < agent.createdAt ||
+            link.installedAt > joinedAt ||
+            !(await verifiedLegacyDefaultSubscription(link.skillId, agent.createdAt))
+          )
+            throw new Error("subscription provenance requires review");
+        }
+        await appendEvent(
+          agent.id,
+          "deleted",
+          EXTENSION_MIGRATION_ACTOR,
+          "Retired verified extension runtime identity after ownership conversion",
+        );
+        await agents.archiveLegacyDefaultLinks(agent.id, JSON.stringify(links));
+        await revokeAllAgentSessionTokens(agent.id);
+        await agents.deleteAgentSkills(agent.id);
+        await deleteAgent(agent.id);
+        return true;
+      });
+      if (removed) deleted++;
+    } catch (error) {
+      blocked++;
+      console.warn(
+        "[extensions] Legacy cleanup deferred:",
+        scrubSecrets(error instanceof Error ? error.message : String(error)),
+      );
+    }
+  }
+  if (deleted || blocked)
+    console.info(`[extensions] Legacy cleanup: ${deleted} archived, ${blocked} blocked`);
+  return { deleted, blocked };
+}
+
+/** Capture orphan evidence in the same transaction as the conversion marker. */
+export async function captureUninstalledLegacyExtensionIdentities(): Promise<void> {
+  const storage = getStorage();
+  const linked = new Set((await storage.repos.extensions.list()).map((row) => row.agentId));
+  const candidates = await getAllAgents({ includeExtensions: true });
+  for (const row of candidates) {
+    if (linked.has(row.id) || !row.name.startsWith("ext:")) continue;
+    const agent = await getAgentById(row.id);
+    const name = row.name.slice(4);
+    if (
+      !agent ||
+      !name ||
+      !isLegacyIdentity(agent, name) ||
+      agent.status !== "offline" ||
+      (await storage.repos.assets.isImportedEntity("agent", agent.id))
+    )
+      continue;
+    await storage.repos.agents.recordLegacyExtensionIdentity({
+      id: agent.id,
+      extensionId: null,
+      extensionName: name,
+      agentSnapshot: JSON.stringify(await storage.repos.agents.findAgentSnapshot(agent.id)),
+      defaultLinks: "[]",
+      convertedAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+      created_by: EXTENSION_MIGRATION_ACTOR,
+      updated_by: EXTENSION_MIGRATION_ACTOR,
+    });
+  }
 }

@@ -29,7 +29,6 @@ import {
   updateAgentProfile,
 } from "../be/db";
 import { assignUnassignedTaskPending } from "../be/db/tasks/write";
-import { ensureExtensionAgent } from "../extensions/identity";
 import { handleAgentRegister, handleAgentsRest } from "../http/agents";
 import { handlePoll } from "../http/poll";
 import { handleSchedules } from "../http/schedules";
@@ -44,6 +43,7 @@ import { registerUpdateScheduleTool } from "../tools/schedules/update-schedule";
 import { registerSendTaskTool } from "../tools/send-task";
 import { registerUpdateProfileTool } from "../tools/update-profile";
 import { setRequestAuth } from "../utils/request-auth-context";
+import { createLegacyExtensionAgent } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extension-agent-visibility.sqlite";
 const EXTENSION_ERROR = /is an extension identity and cannot be assigned/;
@@ -121,7 +121,7 @@ beforeAll(async () => {
   leadId = (await createAgent({ name: "vis-lead", isLead: true, status: "idle", maxTasks: 5 })).id;
   workerId = (await createAgent({ name: "vis-worker", isLead: false, status: "idle", maxTasks: 5 }))
     .id;
-  extId = await ensureExtensionAgent("tool-call-tracker");
+  extId = await createLegacyExtensionAgent("tool-call-tracker");
 
   server = createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
     setRequestAuth(req, { kind: "operator", fingerprint: "extension-visibility-test" });

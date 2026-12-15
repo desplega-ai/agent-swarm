@@ -716,3 +716,37 @@ export const skillsSeeder: Seeder<SkillSeedItem> = {
 
   retire: () => retireSeedSkills(),
 };
+
+/** The seed hash covers the original default flag, invocation flag and all files. */
+export async function verifiedLegacyDefaultSubscription(
+  skillId: string,
+  agentCreatedAt: string,
+): Promise<boolean> {
+  const { skills, assets } = getStorage().repos;
+  const row = await skills.findSkillById(skillId);
+  if (
+    !row ||
+    row.scope !== "swarm" ||
+    row.ownerAgentId ||
+    !row.systemDefault ||
+    row.createdAt > agentCreatedAt ||
+    row.created_by ||
+    row.updated_by ||
+    row.createdByAgentId ||
+    row.updatedByAgentId ||
+    (await assets.isImportedEntity("skill", skillId))
+  )
+    return false;
+  const skill = await getSkillByName(row.name, "swarm");
+  if (skill?.id !== skillId) return false;
+  const state = await getSeedState("skill", skill.name);
+  // Before conversion the database can still contain the previous release's bundled text.
+  // A later seed alone cannot prove this was a default when the agent joined.
+  if (!state || state.seededAt > agentCreatedAt) return false;
+  const files = await getSkillFiles(skillId);
+  return (
+    metadataAsSeeded(skill, files.length) &&
+    skillSeedHash(skill.content, skill.systemDefault, files, skill.userInvocable) ===
+      state.seededHash
+  );
+}

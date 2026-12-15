@@ -46,7 +46,10 @@ function canonicalFiles(files: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function bundleContentHash(manifest: ExtensionManifest, files: Record<string, string>): string {
+export function bundleContentHash(
+  manifest: ExtensionManifest,
+  files: Record<string, string>,
+): string {
   return computeContentHash(JSON.stringify({ manifest, files: canonicalFiles(files) }));
 }
 
@@ -127,10 +130,18 @@ export async function installExtension(
     }
 
     if (existing.contentHash === contentHash) {
+      // After a rollback, the current files can match an earlier version.
+      const selected =
+        args.activate && existing.activeVersion !== existing.version
+          ? await extensions.getVersion(existing.id, existing.activeVersion)
+          : null;
       const row = await extensions.updateMetadata(existing.id, {
         priority: args.priority ?? existing.priority,
         configJson: args.config === undefined ? existing.configJson : JSON.stringify(args.config),
-        activeVersion: args.activate ? existing.version : existing.activeVersion,
+        activeVersion:
+          args.activate && selected?.contentHash !== contentHash
+            ? existing.version
+            : existing.activeVersion,
         actor,
         now,
       });
@@ -182,8 +193,8 @@ export async function getExtensionById(id: string): Promise<Extension | null> {
   return row ? rowToExtension(row) : null;
 }
 
-export async function getExtensionByName(name: string): Promise<Extension | null> {
-  const row = await repo().findByName(name);
+export async function getExtensionByName(name: string, lock = false): Promise<Extension | null> {
+  const row = await repo().findByName(name, lock);
   return row ? rowToExtension(row) : null;
 }
 

@@ -26,6 +26,7 @@ import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "..
 import { withSpan } from "../otel";
 import { COLOR_LITERAL_THRESHOLD } from "../pages/color-literals";
 import type { PermissionVerb } from "../rbac/permissions";
+import type { ExtensionPrincipal } from "../rbac/types";
 import { SCRIPT_LONG_TIMEOUT_HINT_MS } from "../scripts-runtime/executors/types";
 import {
   DEFAULT_MODEL_TIER_MAP,
@@ -33,6 +34,7 @@ import {
   type ModelTier,
   type ProviderName,
 } from "../types";
+import { getCurrentRequestAuth } from "../utils/request-auth-context";
 import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
 import {
   TELEMETRY_OMITTED,
@@ -75,6 +77,7 @@ export type RequestInfo = {
   callOrigin: "mcp" | "script-sdk" | "extension" | "native";
   /** The worker harness (`claude`, `codex`, `opencode`, `pi`); set on native calls. */
   harness?: string;
+  extension?: ExtensionPrincipal;
 };
 
 export const getRequestInfo = (req: Meta): RequestInfo => {
@@ -118,7 +121,9 @@ export const getRequestInfo = (req: Meta): RequestInfo => {
     }
   }
 
+  const auth = getCurrentRequestAuth();
   return {
+    extension: auth?.kind === "extension" ? auth : undefined,
     sessionId: req.sessionId || undefined,
     agentId,
     runtimeInstanceId: typeof runtimeInstanceId === "string" ? runtimeInstanceId : undefined,

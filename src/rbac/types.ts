@@ -10,8 +10,20 @@ import type { PermissionVerb } from "./permissions";
 
 export type RbacPrincipal =
   | RbacRulePrincipal
+  | ExtensionPrincipal
   /** Password-page viewer with no user identity. `can()` denies every verb. */
   | { kind: "guest" };
+
+/** Server-resolved installation identity. Headers and manifest names cannot create it. */
+export type ExtensionPrincipal = {
+  kind: "extension";
+  sourceStepId?: string;
+  sourceScriptRunId?: string;
+  extensionId: string;
+  version: number;
+  name: string;
+  operations: readonly string[];
+};
 
 /** The principals a legacy rule evaluates. `can()` denies a guest before any rule runs. */
 export type RbacRulePrincipal =
@@ -25,6 +37,7 @@ export type RbacRulePrincipal =
  * resource ACLs (increment 6).
  */
 export type RbacResource =
+  | { kind: "extension-operation"; operation: string }
   | {
       kind: "task";
       taskId: string;

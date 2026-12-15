@@ -22,8 +22,10 @@ import {
 import * as dbClient from "../be/db-client";
 import type { InstallExtensionArgs as ExtensionInstallBody } from "../be/extensions/db";
 import { installExtension, listExtensionRuns } from "../be/extensions/db";
+import { applyPreTaskCreate } from "../extensions/apply-task-create";
 import { getCatalogEntry } from "../extensions/catalog";
 import type { TaskBlockedEvent, TaskCreateEvent } from "../extensions/contract";
+import { resolveExtensionIdentity } from "../extensions/identity";
 import { disableExtension, enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { initExtensionPostBridge, teardownExtensionPostBridge } from "../extensions/post-bridge";
 import { handleTasks } from "../http/tasks";
@@ -34,7 +36,6 @@ import { createWorkerTaskFollowUp } from "../tasks/worker-follow-up";
 import { registerSendTaskTool, sendTaskHandler } from "../tools/send-task";
 import { registerTaskActionTool } from "../tools/task-action";
 import { userCtx } from "../tools/task-tool-ctx";
-import { markExtensionRequestOrigin } from "../tools/utils";
 import { workflowEventBus } from "../workflows/event-bus";
 import { AgentTaskExecutor } from "../workflows/executors/agent-task";
 import { loadBundleFixture } from "./fixtures/extensions/load";
@@ -176,7 +177,7 @@ describe("extension task boundaries", () => {
     ): Promise<void> {
       const deadline = Date.now() + 3_000;
       while (Date.now() < deadline) {
-        const entry = await getKv(`task:agent:${extension.agentId}`, key);
+        const entry = await getKv(`extension:${extension?.id}`, key);
         if (entry?.value === count) return;
         await Bun.sleep(10);
       }
@@ -188,7 +189,7 @@ describe("extension task boundaries", () => {
       count = 1,
     ): Promise<TaskBlockedEvent> {
       await waitForCounter(extension, "ext:record-blocks:count", count);
-      return (await getKv(`task:agent:${extension.agentId}`, "ext:record-blocks:last"))
+      return (await getKv(`extension:${extension?.id}`, "ext:record-blocks:last"))
         ?.value as TaskBlockedEvent;
     }
 
@@ -463,7 +464,7 @@ export default extension;
 
     await instantFlush(`${channelId}:${threadTs}`);
 
-    const event = (await getKv(`task:agent:${recorder.agentId}`, "ext:record-task-create:last"))
+    const event = (await getKv(`extension:${recorder?.id}`, "ext:record-task-create:last"))
       ?.value as TaskCreateEvent & { slack?: unknown };
     expect(event.slack).toEqual({
       trigger: "thread-buffer",
@@ -490,7 +491,7 @@ export default extension;
     expect(task).not.toHaveProperty("slack");
 
     await createTaskWithSiblingAwareness("ordinary API task", { source: "api" });
-    const apiEvent = (await getKv(`task:agent:${recorder.agentId}`, "ext:record-task-create:last"))
+    const apiEvent = (await getKv(`extension:${recorder?.id}`, "ext:record-task-create:last"))
       ?.value as TaskCreateEvent & { slack?: unknown };
     expect(apiEvent).not.toHaveProperty("slack");
   });
@@ -516,12 +517,8 @@ export default extension;
     const dispatched = await dispatchScheduleTarget(schedule);
     expect(dispatched.task?.scheduleId).toBe(schedule.id);
     expect(
-      (
-        await getKv(
-          `task:agent:${extension.agentId}`,
-          "ext:record-task-origin:scheduled-origin-task",
-        )
-      )?.value,
+      (await getKv(`extension:${extension?.id}`, "ext:record-task-origin:scheduled-origin-task"))
+        ?.value,
     ).toBe("schedule");
 
     const workflow = await createWorkflow({
@@ -554,12 +551,8 @@ export default extension;
     expect(result.status).toBe("success");
     expect((await getTaskByWorkflowRunStepId(step.id))?.source).toBe("workflow");
     expect(
-      (
-        await getKv(
-          `task:agent:${extension.agentId}`,
-          "ext:record-task-origin:workflow-origin-task",
-        )
-      )?.value,
+      (await getKv(`extension:${extension?.id}`, "ext:record-task-origin:workflow-origin-task"))
+        ?.value,
     ).toBe("workflow");
   });
 
@@ -750,26 +743,48 @@ export default extension;
     ).toBe(0);
   });
 
-  test("extension tool calls derive their origin and skip the creating extension", async () => {
+  test("pre-task dispatch skips only the originating extension and preserves its origin", async () => {
     const creator = await installAndEnable("rewrite-task-priority");
-    await installAndEnable("block-tasks-from-source", {
+    const blocker = await installAndEnable("block-tasks-from-source", {
       source: "extension:rewrite-task-priority",
     });
-    const server = new McpServer({ name: "extension-origin-send", version: "1.0.0" });
-    registerSendTaskTool(server);
-    const extra = markExtensionRequestOrigin({
-      sessionId: "extension",
-      requestInfo: { headers: { "x-agent-id": creator.agentId! } },
+    const principal = await resolveExtensionIdentity({
+      extensionId: creator.id,
+      version: creator.activeVersion,
     });
-    const result = await registeredSendTask(server).handler(
-      sendTaskArgs("extension-created task"),
-      extra,
-    );
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).toContain(
-      "Task source extension:rewrite-task-priority is blocked",
-    );
+    const result = await applyPreTaskCreate({
+      description: "task from an extension boundary",
+      options: { source: "api" },
+      origin: "rest",
+      requestInfo: {
+        sessionId: "extension-test",
+        agentId: undefined,
+        runtimeInstanceId: undefined,
+        sourceTaskId: undefined,
+        auditSourceTaskId: undefined,
+        contextKey: undefined,
+        callOrigin: "extension",
+        extension: principal,
+      },
+    });
+    expect(result).toMatchObject({
+      kind: "blocked",
+      extension: { id: blocker.id },
+      reason: "Task source extension:rewrite-task-priority is blocked",
+    });
     expect(await listExtensionRuns(creator.id)).toEqual([]);
+    expect(await listExtensionRuns(blocker.id)).toEqual([
+      expect.objectContaining({ event: "pre.task.create", action: "block" }),
+    ]);
+    const ordinary = await applyPreTaskCreate({
+      description: "ordinary task",
+      options: { source: "api" },
+      origin: "rest",
+    });
+    expect(ordinary.kind).toBe("proceed");
+    expect(await listExtensionRuns(creator.id)).toEqual([
+      expect.objectContaining({ event: "pre.task.create", action: "modify" }),
+    ]);
   });
 
   test("follow-up hooks suppress Slack tasks and preserve normal follow-up creation", async () => {

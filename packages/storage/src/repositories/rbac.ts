@@ -29,7 +29,10 @@ export type RoleSummaryRow = {
 };
 
 export type PermissionAuditInsert = {
-  principalType: "agent" | "user" | "operator" | "guest";
+  extensionVersion?: number | null;
+  sourceStepId?: string | null;
+  sourceScriptRunId?: string | null;
+  principalType: "agent" | "user" | "operator" | "guest" | "extension";
   principalId: string | null;
   originatorUserId: string | null;
   verb: string;
@@ -349,8 +352,8 @@ export abstract class BaseRbacRepository implements RbacRepository {
   async insertPermissionAudit(r: PermissionAuditInsert): Promise<void> {
     await this.db.run(sql`
       INSERT INTO permission_audit
-        ("principalType", "principalId", "originatorUserId", verb, "resourceType", "resourceId", decision, reason, source)
-      VALUES (${r.principalType}, ${r.principalId}, ${r.originatorUserId}, ${r.verb}, ${r.resourceType}, ${r.resourceId}, ${r.decision}, ${r.reason}, ${r.source})`);
+        ("principalType", "principalId", "originatorUserId", verb, "resourceType", "resourceId", decision, reason, source, "extensionVersion", "sourceStepId", "sourceScriptRunId")
+      VALUES (${r.principalType}, ${r.principalId}, ${r.originatorUserId}, ${r.verb}, ${r.resourceType}, ${r.resourceId}, ${r.decision}, ${r.reason}, ${r.source}, ${r.extensionVersion ?? null}, ${r.sourceStepId ?? null}, ${r.sourceScriptRunId ?? null})`);
   }
 
   /** `ts` holds `YYYY-MM-DD HH:MM:SS` text; the cutoff arithmetic differs per engine. */

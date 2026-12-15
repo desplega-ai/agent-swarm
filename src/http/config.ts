@@ -97,8 +97,8 @@ export async function requestSecretReadScope(
     if (ownScope && !decide(check).allow) return "self";
     return can(check).allow ? "all" : "none";
   }
+  if (principal.kind !== "user") return "none";
   if (!isRbacEnabled()) return "all";
-
   const grant = await getUserGrant(principal.userId);
   return grant.grantsAll || grant.verbs.has("config.read.secrets") ? "all" : "none";
 }

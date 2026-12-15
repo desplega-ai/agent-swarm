@@ -183,24 +183,24 @@ describe("extension assets", () => {
     await client.run("DELETE FROM agents WHERE name LIKE 'ext:%'");
   });
 
-  test("install creates the script and a disabled schedule owned by the extension agent", async () => {
+  test("install creates the script and a disabled schedule owned by the installation", async () => {
     const result = await install();
     expect(result.assets?.created).toEqual([
       { kind: "script", name: "digest-collect" },
       { kind: "schedule", name: "digest-daily" },
     ]);
     const agentId = await extAgentId();
-    expect(agentId).toBeDefined();
+    expect(agentId).toBeUndefined();
 
     const script = await getScript({ name: "digest-collect", scope: "global" });
-    expect(script).toMatchObject({ createdByAgentId: agentId, typeChecked: true });
+    expect(script).toMatchObject({ createdByAgentId: null, typeChecked: true });
     const schedule = await getScheduledTaskByName("digest-daily");
     expect(schedule).toMatchObject({
       enabled: false,
       targetType: "script",
       scriptName: "digest-collect",
       scriptArgs: { hours: 24 },
-      createdByAgentId: agentId,
+      createdByAgentId: undefined,
       timezone: "UTC",
     });
     expect(schedule?.nextRunAt).toBeUndefined();
@@ -267,7 +267,7 @@ describe("extension assets", () => {
     expect((await getScheduledTaskByName("digest-daily"))?.enabled).toBe(true);
   });
 
-  test("the scheduled script runs as the extension agent", async () => {
+  test("the scheduled script runs as the installation", async () => {
     const { extension } = await install();
     await enableExtension(extension.id);
     const runScript = spyOn(scriptLoader, "runScript").mockResolvedValue({
@@ -279,7 +279,10 @@ describe("extension assets", () => {
       await dispatchScheduleTarget((await getScheduledTaskByName("digest-daily"))!);
       expect(runScript).toHaveBeenCalledTimes(1);
       expect(runScript.mock.calls[0]?.[0]).toMatchObject({
-        agentId: await extAgentId(),
+        agentId: "",
+        apiKey: expect.stringContaining("asext_"),
+        egressSecrets: [],
+        userConfig: {},
         args: { hours: 24 },
         source: SCRIPT,
       });
@@ -309,8 +312,8 @@ describe("extension assets", () => {
       EDITED_SCRIPT,
     );
     expect(await assetRows()).toEqual([]);
-    // The extension agent stays as a tombstone.
-    expect(await extAgentId()).toBeDefined();
+    // Installation never creates an agent.
+    expect(await extAgentId()).toBeUndefined();
   });
 
   test("upgrades update pristine assets and keep edited ones", async () => {
@@ -481,7 +484,7 @@ describe("extension assets", () => {
     // Complex, or a worker refresh skips its bundled files.
     expect(skill).toMatchObject({
       scope: "global",
-      ownerAgentId: agentId,
+      ownerAgentId: null,
       isEnabled: 0,
       systemDefault: 0,
       isComplex: 1,
@@ -598,13 +601,14 @@ describe("extension assets", () => {
   });
 
   async function extensionAssetState() {
-    const agentId = await extAgentId();
-    const workflow = (await listWorkflows()).find(
-      (w) => w.name === "digest-report" && w.createdByAgentId === agentId,
-    );
+    const workflowId = (
+      await getDbClient().get<{ assetId: string }>(
+        "SELECT assetId FROM extension_assets WHERE kind = 'workflow' AND name = 'digest-report'",
+      )
+    )?.assetId;
+    const workflow = (await listWorkflows()).find((w) => w.id === workflowId);
     const skill = await getDbClient().get<{ isEnabled: number }>(
-      "SELECT isEnabled FROM skills WHERE name = 'digest-guide' AND ownerAgentId = ?",
-      [agentId ?? ""],
+      "SELECT s.isEnabled FROM skills s JOIN extension_assets a ON a.assetId = s.id AND a.kind = 'skill' WHERE a.name = 'digest-guide'",
     );
     const schedule = await getScheduledTaskByName("digest-daily");
     return {

@@ -6,6 +6,7 @@ import {
   resolveSessionToken,
   resolveUserToken,
 } from "../be/users";
+import { resolveExtensionCredential } from "../extensions/identity";
 import type { User } from "../types";
 import { verifyPageSession } from "../utils/page-session";
 import type { HttpRequestAuth } from "../utils/request-auth-context";
@@ -53,6 +54,8 @@ export async function resolveHttpRequestAuth(
     }
     return { kind: "operator", fingerprint: fingerprintApiKey(bearer) };
   }
+
+  if (bearer.startsWith("asext_")) return resolveExtensionCredential(bearer);
 
   if (bearer.startsWith("aswt_")) {
     const resolved = await resolveUserToken(bearer);

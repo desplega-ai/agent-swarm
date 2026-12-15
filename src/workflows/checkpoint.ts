@@ -186,3 +186,21 @@ function calculateBackoff(policy: RetryPolicy, attempt: number): number {
 
   return Math.min(delay, policy.maxDelayMs);
 }
+
+/** Keep uncertain legacy identities inert without failing their historical run. */
+export async function checkpointStepPrincipalPause(
+  runId: string,
+  stepId: string,
+  error: string,
+  fence: StepFence,
+): Promise<void> {
+  await getStorage().transaction(async () => {
+    if (!(await holdsFence(runId, stepId, fence))) return;
+    await updateWorkflowRunStep(stepId, {
+      status: "waiting",
+      error,
+      diagnostics: JSON.stringify({ principalReviewRequired: true }),
+    });
+    await updateWorkflowRun(runId, { status: "waiting", error });
+  });
+}

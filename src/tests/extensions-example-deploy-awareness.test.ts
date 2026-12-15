@@ -132,10 +132,7 @@ describe("deploy-awareness extension", () => {
     ]);
     // The key must not reach the description or the cache entry.
     expect(description).not.toContain(DOKPLOY_KEY);
-    const cached = await getKv(
-      `task:agent:${extension.agentId}`,
-      "ext:deploy-awareness:deploy-status",
-    );
+    const cached = await getKv(`extension:${extension?.id}`, "ext:deploy-awareness:deploy-status");
     expect(JSON.stringify(cached)).not.toContain(DOKPLOY_KEY);
   });
 

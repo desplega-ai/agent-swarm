@@ -419,7 +419,7 @@
     },
     "extension-lead-gating": {
       "description": "Install by catalog name, enable and disable by lead tool, hook blocks and unblocks, run log, version list, owner delete",
-      "scenarios": ["extensions", "platformb-extensions"]
+      "scenarios": ["extensions", "platformb-extensions", "extensions-hookless"]
     },
     "extension-credential-select": {
       "description": "A pre.credential.select extension filters and reorders the keys GET /api/keys/available returns; no hook, a throw, a timeout, a block or a key not offered leaves the list unchanged",

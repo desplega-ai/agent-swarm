@@ -44,7 +44,7 @@ export interface ExtensionManifest {
   version: string;
   runtime: Runtime;
   assets: {
-    hooks: string;
+    hooks?: string;
     scripts?: readonly ExtensionScriptAsset[];
     schedules?: readonly ExtensionScheduleAsset[];
     workflows?: readonly ExtensionWorkflowAsset[];
@@ -416,6 +416,7 @@ export interface ScheduleRef {
 
 /** A schedule fired: one event per claimed occurrence (timer, catch-up) or manual run. Defer-task wake-ups never fire it. */
 export interface ScheduleFiredEvent {
+  originExtensionId?: string;
   schedule: ScheduleRef;
   trigger: "timer" | "catch-up" | "manual";
   /** The occurrence that was claimed. Absent for a manual run of a recurring schedule. */
@@ -566,6 +567,7 @@ export interface MemoryRef {
 
 /** One logical memory write, sent after it commits. Fetch the content by id under your own permissions. */
 export interface MemoryChangedEvent {
+  originExtensionId?: string;
   action: "stored" | "edited" | "moved" | "deleted";
   /** Every chunk the write touched. */
   memoryIds: string[];

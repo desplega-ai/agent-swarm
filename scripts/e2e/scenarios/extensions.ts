@@ -144,8 +144,7 @@ export const extensions: Scenario = {
         "MCP install did not store a disabled draft",
       );
 
-      // The ext:<name> identity is never bound by name alone: a worker that renamed
-      // itself to it keeps its own role, and the install is refused.
+      // A similar worker name never confers ownership or conflicts with installation.
       const claimTemplate = "github-sender-allowlist";
       const claimWorkerId = await registerWorker(ctx, `e2e-extension-claim-${ctx.nonce}`);
       expectStatus(
@@ -163,7 +162,7 @@ export const extensions: Scenario = {
       if (claimed.status === 200) {
         installedIds.add(extensionId(asRecord(asRecord(claimed.json).extension), claimTemplate));
       }
-      expectStatus(claimed, [409], "refuse install over a worker-held ext name");
+      expectStatus(claimed, [200], "install independently from a similar worker name");
       const claimWorker = await ctx.api("GET", `/api/agents/${claimWorkerId}`);
       expectStatus(claimWorker, [200], "read the renamed worker");
       expect(

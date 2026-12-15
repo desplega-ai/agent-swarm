@@ -172,6 +172,7 @@ export const PERMISSION_AREA_MAP = {
   "integration.chat.read": { excluded: "no effect for a user" },
   "integration.chat.dm": { excluded: "no effect for a user" },
   "integration.slack.post": { excluded: "no effect for a user" },
+  "extension.runtime": { excluded: "no effect for a user" },
   "integration.slack.read": { excluded: "no effect for a user" },
   "integration.slack.thread.start": { excluded: "no effect for a user" },
   "integration.slack.channel.create": { excluded: "no effect for a user" },

@@ -28,6 +28,7 @@ import type {
 } from "../../types";
 import { getExecutorRegistry } from "../../workflows";
 import { validateDefinition } from "../../workflows/definition";
+import { extensionWorkflowDefinitionProblems } from "../../workflows/extension-nodes";
 import {
   computeContentHash,
   createScheduledTask,
@@ -375,6 +376,11 @@ export async function preflightAssets(
       diagnostics.push(`workflow ${parsed.name}: ${validation.errors.join("; ")}`);
       continue;
     }
+    const runtimeProblems = extensionWorkflowDefinitionProblems(parsed.definition);
+    if (runtimeProblems.length > 0) {
+      diagnostics.push(...runtimeProblems.map((problem) => `workflow ${parsed.name}: ${problem}`));
+      continue;
+    }
     const spec: WorkflowSpec = {
       name: parsed.name,
       description: parsed.description || null,
@@ -459,8 +465,8 @@ type Actor = string | null;
 type Adapter<P extends Plan> = {
   /** The live row with this name, whoever owns it. */
   find(name: string): Promise<Live | null>;
-  create(plan: P, agentId: string, actor: Actor): Promise<string>;
-  update(plan: P, id: string, agentId: string, actor: Actor): Promise<void>;
+  create(plan: P, agentId: string | undefined, actor: Actor): Promise<string>;
+  update(plan: P, id: string, agentId: string | undefined, actor: Actor): Promise<void>;
   remove(row: ExtensionAssetRow): Promise<void>;
   /** Kinds that run on their own; scripts have no enabled state. */
   enabled?: {
@@ -486,7 +492,7 @@ const scriptAdapter: Adapter<ScriptPlan> = {
   },
 };
 
-async function writeScript(plan: ScriptPlan, agentId: string, actor: Actor) {
+async function writeScript(plan: ScriptPlan, agentId: string | undefined, actor: Actor) {
   const result = await upsertScriptByName({
     name: plan.name,
     scope: "global",
@@ -654,7 +660,7 @@ const skillAdapter: Adapter<SkillPlan> = {
       sourcePath: spec.sourcePath ?? undefined,
       sourceHash: spec.sourceHash ?? undefined,
       type: "personal",
-      ownerAgentId: agentId,
+      ownerAgentId: undefined,
       isEnabled: false,
       createdByAgentId: agentId,
       createdBy: actor,
@@ -748,7 +754,7 @@ async function deleteAssetRow(id: string): Promise<void> {
  */
 export async function reconcileAssets(args: {
   extensionId: string;
-  agentId: string;
+  actorAgentId?: string;
   plan: AssetPlan;
   actor?: string | null;
 }): Promise<ReconcileResult> {
@@ -805,10 +811,10 @@ export async function reconcileAssets(args: {
 
     let assetId: string;
     if (live) {
-      await adapter.update(item, live.id, args.agentId, actor);
+      await adapter.update(item, live.id, args.actorAgentId, actor);
       assetId = live.id;
     } else {
-      assetId = await adapter.create(item, args.agentId, actor);
+      assetId = await adapter.create(item, args.actorAgentId, actor);
     }
     await upsertAssetRow({
       extensionId: args.extensionId,

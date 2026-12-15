@@ -35423,7 +35423,7 @@ export interface components {
             /** @enum {string} */
             runtime: "api" | "worker";
             assets: {
-                hooks: string;
+                hooks?: string;
                 scripts?: {
                     /** @description Global script name. Must start with `<extension name>-`. */
                     name: string;
@@ -35481,6 +35481,8 @@ export interface components {
             description: string;
             version: string;
             manifestFile: string;
+            hasHooks: boolean;
+            operations: string[];
             assets: {
                 [key: string]: number;
             };
@@ -37025,15 +37027,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
         };
     };
     extensions_catalog: {
@@ -37118,6 +37111,8 @@ export interface operations {
                     "application/json": {
                         extension: components["schemas"]["Extension"];
                         manifest: components["schemas"]["ExtensionManifest"];
+                        operations: string[];
+                        activeOperations: string[];
                         files: {
                             [key: string]: string;
                         };
@@ -37278,7 +37273,9 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        versions: components["schemas"]["ExtensionVersion"][];
+                        versions: (components["schemas"]["ExtensionVersion"] & {
+                            operations: string[];
+                        })[];
                     };
                 };
             };
@@ -37370,15 +37367,6 @@ export interface operations {
             };
             /** @description Extension not found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -37478,15 +37466,6 @@ export interface operations {
             };
             /** @description Extension or version not found */
             404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            /** @description The ext:<name> agent name is held by an agent that is not an extension identity */
-            409: {
                 headers: {
                     [name: string]: unknown;
                 };

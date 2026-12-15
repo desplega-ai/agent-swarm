@@ -12,7 +12,6 @@
  */
 
 import { isEnvFlagEnabled } from "../utils/env-flag";
-import { hasLeadEquivalence } from "./elevated-agents";
 import type { PermissionVerb } from "./permissions";
 import type { RbacResource, RbacRulePrincipal } from "./types";
 
@@ -27,9 +26,8 @@ export type LegacyRule = {
 
 // ── Named rules (research §3 Rule column) ────────────────────────────────────
 
-/** Lead agents, plus extension system agents registered as lead-equivalent. */
 function actsAsLead(principal: RbacRulePrincipal): boolean {
-  return principal.kind === "agent" && (principal.isLead || hasLeadEquivalence(principal.agentId));
+  return principal.kind === "agent" && principal.isLead;
 }
 
 const leadOnly: LegacyRule = {
@@ -269,6 +267,11 @@ export const LEGACY_RULES = {
 // ── Verb → rule table ────────────────────────────────────────────────────────
 
 export const LEGACY_POLICY = {
+  "extension.runtime": {
+    name: "extension-only",
+    denyReason: "requires a verified extension",
+    evaluate: () => false,
+  },
   "user.manage": leadOnly,
   "agent.profile.update.any": leadOnly,
   "agent.setup-script.write": leadOnly,

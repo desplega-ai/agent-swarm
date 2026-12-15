@@ -214,5 +214,30 @@ export function extensionsContract(engine: ContractEngine): void {
       ).rejects.toThrow("rollback");
       expect(await repo.findById("e1")).toBeNull();
     });
+
+    test("runtime grants bind the version and content, while origin history survives uninstall", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await repo.recordVersionOperations("e1", 1, "hash-one", ["kv-get", "get-tasks"], "installer");
+      expect(await repo.listVersionOperations("e1", 1, "hash-one")).toEqual([
+        "get-tasks",
+        "kv-get",
+      ]);
+      expect(await repo.listVersionOperations("e1", 2, "hash-one")).toEqual([]);
+      expect(await repo.listVersionOperations("e1", 1, "other-content")).toEqual([]);
+      await repo.recordOrigin("task", "task-one", { extensionId: "e1", version: 1 });
+      await repo.recordOrigin("task", "task-one", {
+        extensionId: "another-installation",
+        version: 2,
+      });
+      await repo.delete("e1");
+      expect(await repo.findOrigin("task", "task-one")).toEqual({ extensionId: "e1", version: 1 });
+      await expect(
+        storage.transaction(async () => {
+          await repo.recordOrigin("steering", "aborted", { extensionId: "e1", version: 1 });
+          throw new Error("rollback origin");
+        }),
+      ).rejects.toThrow("rollback origin");
+      expect(await repo.findOrigin("steering", "aborted")).toBeNull();
+    });
   });
 }

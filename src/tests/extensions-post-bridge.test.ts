@@ -30,7 +30,6 @@ import { StorageMemoryStore } from "../be/memory/providers/storage-store";
 import { getStorage } from "../be/storage";
 import type { SwarmEventMap } from "../extensions/contract";
 import { listRegistered, registerLoaded, unregister } from "../extensions/dispatcher";
-import { ensureExtensionAgent } from "../extensions/identity";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
 import {
   initExtensionPostBridge,
@@ -44,7 +43,7 @@ import { InProcessBus } from "../realtime/bus";
 import { InProcessEventBus, workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
 import { setupWorkflowResumeListener } from "../workflows/resume";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, runAsExtension } from "./fixtures/extensions/load";
 import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-extensions-post-bridge.sqlite";
@@ -82,7 +81,8 @@ async function registerCapture(name: string) {
   bundle.manifest = { ...bundle.manifest, name };
   const installed = await installExtension({ ...bundle, priority: 100 });
   const record = await setExtensionState(installed.extension.id, {
-    agentId: await ensureExtensionAgent(installed.extension.name),
+    enabled: true,
+    status: "enabled",
   });
   const loaded = await loadExtension({ record: record!, ...bundle });
   loaded.handlers = NEW_EVENTS.map((event) => ({
@@ -287,10 +287,9 @@ describe("extension post bridge: new events", () => {
     test("the extension that created the refused task does not receive it", async () => {
       const creator = await registerCapture("creator");
       await registerCapture("observer");
-      const task = await createTaskExtended("created by an extension", {
-        source: "api",
-        creatorAgentId: creator.record.agentId!,
-      });
+      const task = await runAsExtension(creator.record, () =>
+        createTaskExtended("created by an extension", { source: "api" }),
+      );
       workflowEventBus.emit("task.budget_refused", {
         taskId: task.id,
         agentId: "agent-1",
@@ -956,10 +955,11 @@ describe("extension post bridge: new events", () => {
             changedByAgentId: owner.id,
           });
           // The capture extension's own write does not reach it.
-          const self = listRegistered()[0]!.record.agentId!;
-          await store.storeBatch(
-            [{ ...base, agentId: self, scope: "swarm", name: "own", content: "own" }],
-            { actorAgentId: self },
+          await runAsExtension(listRegistered()[0]!.record, () =>
+            store.storeBatch(
+              [{ ...base, agentId: owner.id, scope: "swarm", name: "own", content: "own" }],
+              { actorAgentId: owner.id },
+            ),
           );
           await store.delete(chunks[1]!.id, owner.id);
           const swarmRef = {
@@ -1171,6 +1171,7 @@ describe("extension post bridge: new events", () => {
         drive: async () => {
           const owner = await registerCapture("owner");
           const fire = {
+            originExtensionId: owner.record.id,
             schedule: {
               id: "sched-1",
               name: "nightly",
@@ -1180,7 +1181,6 @@ describe("extension post bridge: new events", () => {
               cronExpression: "0 2 * * *",
               timezone: "UTC",
               scriptName: "nightly-report",
-              createdByAgentId: owner.record.agentId!,
               tags: [],
             },
             trigger: "timer",

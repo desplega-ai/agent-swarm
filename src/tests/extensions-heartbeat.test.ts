@@ -15,7 +15,7 @@ import { installExtension, listExtensionRuns } from "../be/extensions/db";
 import { validateBundle } from "../be/extensions/validate";
 import { disableExtension, enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { codeLevelTriage } from "../heartbeat/heartbeat";
-import { loadBundleFixture } from "./fixtures/extensions/load";
+import { loadBundleFixture, runAsExtension } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-heartbeat.sqlite";
 
@@ -236,11 +236,9 @@ export default extension;
     const bundle = await loadBundleFixture("record-only-on-tag");
     bundle.manifest = { ...bundle.manifest, name: "skip-own-heartbeat" };
     const extension = await enableBundle({ ...bundle, config: { tag: "manual" } });
-    const { task } = await createStalledTask({
-      minutes: 10,
-      tags: ["manual"],
-      creatorAgentId: extension.agentId ?? undefined,
-    });
+    const { task } = await runAsExtension(extension, () =>
+      createStalledTask({ minutes: 10, tags: ["manual"] }),
+    );
 
     const findings = await codeLevelTriage();
 

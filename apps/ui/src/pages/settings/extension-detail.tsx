@@ -24,6 +24,7 @@ import type {
 } from "@/api/types";
 import { Spinner } from "@/components/kibo-ui/spinner";
 import { ScriptSourceEditor } from "@/components/scripts/script-source-editor";
+import { AgentLink } from "@/components/shared/agent-link";
 import { CollapsibleDescription } from "@/components/shared/collapsible-description";
 import { DataGrid } from "@/components/shared/data-grid";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -119,6 +120,11 @@ function VersionsGrid({
         ),
       },
       {
+        headerName: "Supported operations",
+        valueGetter: (p) => p.data?.operations.join(", ") ?? "",
+        minWidth: 250,
+      },
+      {
         headerName: "Action",
         colId: "action",
         width: 120,
@@ -172,6 +178,7 @@ function RunLogGrid({ runs }: { runs: ExtensionRun[] }) {
           </span>
         ),
       },
+      { headerName: "Version", field: "version", width: 90, suppressSizeToFit: true },
       {
         headerName: "Event",
         field: "event",
@@ -210,7 +217,7 @@ function RunLogGrid({ runs }: { runs: ExtensionRun[] }) {
         valueFormatter: (p) => (p.value == null ? "—" : `${p.value} ms`),
       },
       {
-        headerName: "Agent",
+        headerName: "Initiating agent",
         field: "agentId",
         width: 120,
         suppressSizeToFit: true,
@@ -263,7 +270,7 @@ function BundleFiles({
   typeDefs,
 }: {
   files: Record<string, string>;
-  hooksPath: string;
+  hooksPath?: string;
   typeDefs?: { sdkTypes: string; stdlibTypes: string };
 }) {
   const paths = useMemo(
@@ -624,8 +631,25 @@ export function ExtensionDetail({
             <InfoRow label="Runtime">
               <span className="font-mono text-xs">{manifest.runtime}</span>
             </InfoRow>
-            <InfoRow label="Hooks asset">
-              <span className="font-mono text-xs break-all">{manifest.assets.hooks}</span>
+            {manifest.assets.hooks && (
+              <InfoRow label="Hooks asset">
+                <span className="font-mono text-xs break-all">{manifest.assets.hooks}</span>
+              </InfoRow>
+            )}
+            <InfoRow label="Installer">
+              {extension.createdByAgentId ? (
+                <AgentLink agentId={extension.createdByAgentId} />
+              ) : (
+                "Operator or user"
+              )}
+            </InfoRow>
+            <InfoRow label="Supported operations">
+              <span className="text-xs">{bundle.activeOperations.join(", ")}</span>
+            </InfoRow>
+            <InfoRow label="Execution identity">
+              <span className="text-xs">
+                {extension.name} v{extension.activeVersion}
+              </span>
             </InfoRow>
             <InfoRow label="Author">{manifest.author || "—"}</InfoRow>
           </div>
@@ -746,7 +770,7 @@ export function ExtensionDetail({
         <CardContent>
           {(runs?.length ?? 0) === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No runs yet. Entries appear once an enabled extension handles an event.
+              No runs yet. Entries appear when an extension handles an event or runs a script.
             </p>
           ) : (
             <RunLogGrid runs={runs ?? []} />

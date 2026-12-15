@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { IncomingMessage } from "node:http";
 import type { AdmissionGrant } from "../rbac/admission";
+import type { ExtensionPrincipal } from "../rbac/types";
 import type { User } from "../types";
+
+/** Maximum lifetime for per-run credentials. Release them when execution ends. */
+export const SCRIPT_RUN_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 /** Provenance carried by a script run's credential. */
 export type ScriptRunProvenance = {
@@ -21,6 +25,7 @@ export type HttpRequestAuth = (
   | { kind: "user"; userId: string; user: User; tokenId?: string; grant?: AdmissionGrant }
   /** Password-page viewer with no user identity. Least privilege: every gate denies it. */
   | { kind: "guest" }
+  | ExtensionPrincipal
   | { kind: "controller"; controllerId: string; tokenId: string; expiresAt: string }
   /** Session token bound to an ACP task, a worker runtime, or only its agent (aseph_ prefix). */
   | ({
@@ -73,6 +78,10 @@ export function getRequestAuth(req: IncomingMessage): HttpRequestAuth | null {
   return requestAuth.get(req) ?? null;
 }
 
+export function runWithRequestAuth<T>(auth: HttpRequestAuth, fn: () => T): T {
+  return authStorage.run({ auth }, fn);
+}
+
 export function getCurrentRequestAuth(): HttpRequestAuth | null {
   return authStorage.getStore()?.auth ?? null;
 }
@@ -114,6 +123,8 @@ export function getCurrentRequestUserId(): string | undefined {
  */
 export function getCurrentRunProvenance(): ScriptRunProvenance | null {
   const auth = getCurrentRequestAuth();
+  if (auth?.kind === "extension")
+    return { sourceStepId: auth.sourceStepId, sourceScriptRunId: auth.sourceScriptRunId };
   if (auth?.kind !== "agent") return null;
   const { sourceStepId, sourceScriptRunId, objectChain, depth } = auth;
   return sourceStepId || sourceScriptRunId || objectChain !== undefined || depth

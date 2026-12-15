@@ -36,7 +36,20 @@ export function decide(check: RbacCheck): RbacDecision {
   const rule = LEGACY_POLICY[check.verb];
   let decision: RbacDecision;
 
-  if (check.principal.kind === "guest") {
+  if (check.principal.kind === "extension") {
+    const operation =
+      check.resource?.kind === "extension-operation" ? check.resource.operation : undefined;
+    decision =
+      check.verb === "extension.runtime" &&
+      operation &&
+      check.principal.operations.includes(operation)
+        ? { allow: true }
+        : {
+            allow: false,
+            reason: "The extension has no permission for this operation",
+            missing: check.verb,
+          };
+  } else if (check.principal.kind === "guest") {
     decision = { allow: false, reason: rule.denyReason, missing: check.verb };
   } else if (check.principal.kind === "user" && isRbacEnabled()) {
     const { grant } = check.principal;

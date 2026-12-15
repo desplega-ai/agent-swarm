@@ -152,6 +152,51 @@ export const workflowEditedScriptPrincipal: Scenario = {
         "mid-run lead re-save ran the lead's agent-scoped script",
       );
 
+      // An unrelated worker edit does not block engine operations without creator authority.
+      const ordinary = await createWorkflow(
+        ctx,
+        "wf-edit-principal-ordinary",
+        {
+          nodes: [
+            { id: "hold", type: "wait", config: { mode: "time", durationMs: 100 }, next: "note" },
+            {
+              id: "note",
+              type: "notify",
+              config: { channel: "swarm", template: "original" },
+              next: "work",
+            },
+            {
+              id: "work",
+              type: "agent-task",
+              config: { template: "ordinary task", agentId: workerId },
+            },
+          ],
+        },
+        {},
+        leadId,
+      );
+      workflowIds.push(ordinary);
+      await callToolOk(workerMcp, "patch-workflow-node", {
+        id: ordinary,
+        nodeId: "note",
+        config: { channel: "swarm", template: "worker edit" },
+      });
+      const sim = await ctx.startAgent({
+        agentId: workerId,
+        onTask: () => ({ status: "completed", output: "ordinary result" }),
+      });
+      try {
+        run = await triggerWorkflow(ctx, ordinary, {}, { agentId: workerId, wait: false });
+        detail = await expectRunStatus(ctx, run.runId, "completed");
+        expect(outputOf(detail, "note").message === "worker edit", "ordinary notify did not run");
+        expect(
+          outputOf(detail, "work").taskOutput === "ordinary result",
+          "ordinary task did not run",
+        );
+      } finally {
+        await sim.stop();
+      }
+
       // sub-workflow: a creator-less child runs as the agent the parent starts it
       // as, so a worker-edited parent must not start it as the parent's creator.
       const child = await createWorkflow(ctx, "wf-edit-principal-child", {

@@ -17,6 +17,10 @@
 import * as z from "zod";
 
 export const PERMISSIONS = {
+  "extension.runtime": {
+    description: "Execute an operation from an extension's verified server policy.",
+    namespace: "extension",
+  },
   "user.manage": {
     description: "Create, update, or deactivate user profiles.",
     namespace: "user",

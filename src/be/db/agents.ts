@@ -279,13 +279,7 @@ export async function getAgentById(id: string): Promise<Agent | null> {
   });
 }
 
-/**
- * Role stamped on the `ext:<name>` agent row an extension authenticates as
- * (`src/extensions/identity.ts`). These rows are API identities, not workers:
- * they are hidden from agent listings and can never be assigned, offered, or
- * claim tasks. The rows themselves are kept so the extension can keep calling
- * the API and re-enabling it finds the same identity.
- */
+/** Legacy extension identities remain reserved until verified retirement. */
 export const EXTENSION_AGENT_ROLE = "extension";
 
 /** SQL predicate that drops extension-identity rows from an `agents` scan. */
@@ -295,14 +289,24 @@ export function isExtensionAgent(agent: Pick<Agent, "role"> | null | undefined):
   return agent?.role === EXTENSION_AGENT_ROLE;
 }
 
+/** Refuse both live legacy roles and IDs retained only in migration history. */
+export async function isRetiredExtensionAgent(
+  id: string,
+  agent?: Pick<Agent, "role"> | null,
+): Promise<boolean> {
+  if (isExtensionAgent(agent === undefined ? await getAgentHeader(id) : agent)) return true;
+  return memoizedRead("agent", `retired\u0000${id}`, async () =>
+    Boolean(await agentsRepo().findLegacyExtensionIdentity(id)),
+  );
+}
+
 export function extensionAgentAssignmentError(agent: Pick<Agent, "id" | "name">): string {
   return `Agent "${agent.name}" (${agent.id}) is an extension identity and cannot be assigned, offered, or scheduled tasks. Target a worker or lead agent instead.`;
 }
 
 /**
  * Thrown when an ordinary registration or profile update tries to grant the
- * reserved extension role, or to strip it from an extension identity. Only
- * `ensureExtensionAgent` may set it.
+ * reserved extension role, or to strip it from a legacy extension identity.
  */
 export class ReservedAgentRoleError extends Error {
   constructor(message: string) {
@@ -313,18 +317,16 @@ export class ReservedAgentRoleError extends Error {
 
 /**
  * Returns the reason a role change is refused, or null when it is allowed.
- * `allowExtensionRole` is passed only by the extension identity lifecycle.
  */
 export function reservedRoleViolation(
   currentRole: string | null | undefined,
   nextRole: string | undefined,
-  opts?: { allowExtensionRole?: boolean },
 ): string | null {
   if (nextRole === undefined || nextRole === currentRole) return null;
   if (currentRole === EXTENSION_AGENT_ROLE) {
     return `Extension identities keep the "${EXTENSION_AGENT_ROLE}" role; it cannot be changed.`;
   }
-  if (nextRole === EXTENSION_AGENT_ROLE && !opts?.allowExtensionRole) {
+  if (nextRole === EXTENSION_AGENT_ROLE) {
     return `Role "${EXTENSION_AGENT_ROLE}" is reserved for extension identities.`;
   }
   return null;

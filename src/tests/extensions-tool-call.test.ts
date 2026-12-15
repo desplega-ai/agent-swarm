@@ -13,9 +13,16 @@ import {
   startTask,
 } from "../be/db";
 import type { InstallExtensionArgs as ExtensionInstallBody } from "../be/extensions/db";
-import { installExtension, listExtensionRuns } from "../be/extensions/db";
-import { getExtensionBridgeToken, resolveBridgeCallOrigin } from "../extensions/dispatcher";
-import { enableExtension, stopExtensionRuntime } from "../extensions/lifecycle";
+import {
+  activateExtensionVersionSnapshot,
+  installExtension,
+  listExtensionRuns,
+  updateExtensionMeta,
+} from "../be/extensions/db";
+import { buildCtx } from "../extensions/ctx";
+import { listRegistered } from "../extensions/dispatcher";
+import { acquireExtensionCredential, resolveExtensionCredential } from "../extensions/identity";
+import { enableExtension, reloadExtension, stopExtensionRuntime } from "../extensions/lifecycle";
 import { registerStoreProgressTool } from "../tools/store-progress";
 import {
   createToolRegistrar,
@@ -24,6 +31,7 @@ import {
   swarmToolOutputSchema,
   toolOk,
 } from "../tools/utils";
+import { findSecretsIn } from "../utils/secret-scrubber";
 import { loadBundleFixture } from "./fixtures/extensions/load";
 
 const TEST_DB_PATH = "./test-extensions-tool-call.sqlite";
@@ -187,10 +195,7 @@ describe("extension tool-call hooks", () => {
     );
     expect(postRun).toMatchObject({ action: "continue" });
     expect(postRun?.durationMs).toBeNumber();
-    const state = await getKv(
-      `task:agent:${extension.agentId}`,
-      "ext:no-exclamation-marks:last-post",
-    );
+    const state = await getKv(`extension:${extension?.id}`, "ext:no-exclamation-marks:last-post");
     expect(state).not.toBeNull();
     const postPayload = state?.value as {
       tool: string;
@@ -226,7 +231,7 @@ describe("extension tool-call hooks", () => {
     );
     const extensionResult = await tool.handler(
       { progress: "extension!" },
-      markExtensionRequestOrigin(meta(extension.agentId!)),
+      markExtensionRequestOrigin({ sessionId: "extension", requestInfo: { headers: {} } }),
     );
 
     expect(scriptResult.isError).toBe(false);
@@ -235,15 +240,52 @@ describe("extension tool-call hooks", () => {
     expect(await listExtensionRuns(extension.id)).toEqual([]);
   });
 
-  test("the bridge grants the extension origin only with the per-process token", async () => {
-    const extension = await enableFixture("no-exclamation-marks");
-    const agentId = extension.agentId!;
-    // A caller-controlled agent header alone must not claim the extension origin.
-    expect(resolveBridgeCallOrigin(agentId, undefined)).toBe("script-sdk");
-    expect(resolveBridgeCallOrigin(agentId, "forged")).toBe("script-sdk");
-    expect(resolveBridgeCallOrigin(crypto.randomUUID(), getExtensionBridgeToken())).toBe(
-      "script-sdk",
-    );
-    expect(resolveBridgeCallOrigin(agentId, getExtensionBridgeToken())).toBe("extension");
+  test("extension credentials bind the active installation, survive reload, and expire", async () => {
+    const extension = await enableFixture("rewrite-progress-prefix", { prefix: "before: " });
+    const identity = { extensionId: extension.id, version: extension.activeVersion };
+    const credential = await acquireExtensionCredential(identity);
+    expect(await resolveExtensionCredential("asext_forged")).toBeNull();
+    expect(await resolveExtensionCredential(credential.apiKey)).toMatchObject({
+      kind: "extension",
+      ...identity,
+    });
+    expect(findSecretsIn(credential.apiKey).knownValues).toHaveLength(1);
+
+    const loaded = listRegistered().find((item) => item.record.id === extension.id)!;
+    const stale = buildCtx(loaded, "pre.tool.call", new AbortController().signal);
+    await reloadExtension(extension.id);
+    expect(await resolveExtensionCredential(credential.apiKey)).not.toBeNull();
+    expect(() => stale.state.get("old")).toThrow("unregistered");
+    await updateExtensionMeta(extension.id, { config: { prefix: "after: " } });
+    await reloadExtension(extension.id);
+    expect(await resolveExtensionCredential(credential.apiKey)).not.toBeNull();
+
+    const concurrent = await acquireExtensionCredential(identity);
+    await credential.release();
+    await credential.release();
+    expect(await resolveExtensionCredential(credential.apiKey)).toBeNull();
+    expect(findSecretsIn(credential.apiKey).knownValues).toEqual([]);
+    expect(await resolveExtensionCredential(concurrent.apiKey)).not.toBeNull();
+    expect(findSecretsIn(concurrent.apiKey).knownValues).toHaveLength(1);
+
+    const now = Date.now();
+    const clock = spyOn(Date, "now").mockReturnValue(now + 15 * 60 * 1000);
+    try {
+      expect(await resolveExtensionCredential(concurrent.apiKey)).toBeNull();
+      expect(findSecretsIn(concurrent.apiKey).knownValues).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+
+    const previousVersion = await acquireExtensionCredential(identity);
+    const bundle = await loadBundleFixture("rewrite-progress-prefix");
+    const staged = await installExtension({
+      ...bundle,
+      manifest: { ...bundle.manifest, description: "Version two" },
+    });
+    await activateExtensionVersionSnapshot(extension.id, staged.extension.version);
+    expect(await resolveExtensionCredential(previousVersion.apiKey)).toBeNull();
+    expect(findSecretsIn(previousVersion.apiKey).knownValues).toEqual([]);
+    await expect(acquireExtensionCredential(identity)).rejects.toThrow("current version");
   });
 });

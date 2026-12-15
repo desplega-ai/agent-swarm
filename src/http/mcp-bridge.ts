@@ -13,14 +13,22 @@ import {
   TOOL_CALL_IDEMPOTENCY_TTL_MS,
   ToolCallInFlightError,
 } from "../be/scripts/tool-call-idempotency";
-import { resolveBridgeCallOrigin } from "../extensions/dispatcher";
+import type { ExtensionIdentity } from "../extensions/identity";
+import { resolveExtensionIdentity } from "../extensions/identity";
+import { extensionCanAccessState } from "../extensions/runtime-policy";
+import { can } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
+import { getTasksInputSchema } from "../tools/get-tasks";
 import {
   markExtensionRequestOrigin,
   markScriptSdkRequestOrigin,
   type RequestInfo,
 } from "../tools/utils";
-import { runForBridgedScriptRun } from "../utils/request-auth-context";
+import {
+  getCurrentRequestAuth,
+  runForBridgedScriptRun,
+  runWithRequestAuth,
+} from "../utils/request-auth-context";
 import {
   IDEMPOTENCY_KEY_PATTERN,
   IDEMPOTENT_REPLAYED_HEADER,
@@ -56,6 +64,12 @@ type RegisteredTool = {
 
 type ToolRegistry = Record<string, RegisteredTool>;
 
+// The packaged digest uses the task-list SDK filter and a larger, bounded result limit.
+const extensionTaskReadSchema = getTasksInputSchema.extend({
+  limit: z.number().int().min(1).max(500).optional(),
+  createdAfter: z.string().datetime().optional(),
+});
+
 async function registeredTools(): Promise<ToolRegistry> {
   const server = await getBridgeServer();
   // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- the MCP SDK keeps its tool registry private.
@@ -85,6 +99,7 @@ export async function invokeToolInProcess(args: {
   args?: unknown;
   agentId?: string;
   sourceTaskId?: string;
+  extension?: ExtensionIdentity;
   /** Audit-only task; see `RequestInfo.auditSourceTaskId`. */
   auditSourceTaskId?: string;
   runtimeInstanceId?: string;
@@ -97,6 +112,38 @@ export async function invokeToolInProcess(args: {
     );
   }
 
+  const ambient = getCurrentRequestAuth();
+  const identity = args.extension ?? (ambient?.kind === "extension" ? ambient : undefined);
+  const extension = identity
+    ? {
+        ...(await resolveExtensionIdentity(identity)),
+        ...(ambient?.kind === "extension"
+          ? { sourceStepId: ambient.sourceStepId, sourceScriptRunId: ambient.sourceScriptRunId }
+          : {}),
+      }
+    : undefined;
+  if (extension) {
+    const decision = can({
+      principal: extension,
+      verb: "extension.runtime",
+      resource: { kind: "extension-operation", operation: args.toolName },
+      source: "mcp",
+    });
+    if (!decision.allow) throw new InProcessToolInvocationError(decision.reason, 403);
+    if (args.toolName.startsWith("kv-")) {
+      const input = args.args as { namespace?: string; key?: string } | undefined;
+      const namespace = input?.namespace ?? `extension:${extension.extensionId}`;
+      if (!extensionCanAccessState(extension, namespace)) {
+        throw new InProcessToolInvocationError(
+          "The extension cannot access this state namespace",
+          403,
+        );
+      }
+      args.args = { ...input, namespace };
+    }
+  } else if (args.callOrigin === "extension") {
+    throw new InProcessToolInvocationError("Verified extension identity is required", 403);
+  }
   const tools = await registeredTools();
   const tool = tools[args.toolName];
   if (!tool) {
@@ -128,7 +175,12 @@ export async function invokeToolInProcess(args: {
   let handlerArgs: unknown = args.args ?? {};
   if (tool.inputSchema) {
     const inputObj = normalizeObjectSchema(tool.inputSchema);
-    const parseResult = await safeParseAsync(inputObj ?? tool.inputSchema, handlerArgs);
+    const parseResult = await safeParseAsync(
+      extension && args.toolName === "get-tasks"
+        ? extensionTaskReadSchema
+        : (inputObj ?? tool.inputSchema),
+      handlerArgs,
+    );
     if (!parseResult.success) {
       const parseError = "error" in parseResult ? parseResult.error : "Unknown error";
       throw new InProcessToolInvocationError(
@@ -139,9 +191,11 @@ export async function invokeToolInProcess(args: {
     handlerArgs = parseResult.data;
   }
 
-  return tool.inputSchema
-    ? await Promise.resolve(tool.handler(handlerArgs, extra))
-    : await Promise.resolve(tool.handler(extra));
+  const invoke = () =>
+    tool.inputSchema
+      ? Promise.resolve(tool.handler(handlerArgs, extra))
+      : Promise.resolve(tool.handler(extra));
+  return extension ? await runWithRequestAuth(extension, invoke) : await invoke();
 }
 
 const mcpBridgeRoute = route({
@@ -224,7 +278,7 @@ export async function handleMcpBridge(
           runtimeInstanceId,
           // The agent header is caller-controlled; the extension origin also needs the
           // per-process token that only the in-process extension SDK holds.
-          callOrigin: resolveBridgeCallOrigin(myAgentId, headerValue(req, "x-extension-token")),
+          callOrigin: getCurrentRequestAuth()?.kind === "extension" ? "extension" : "script-sdk",
         }),
       );
     let result: unknown;

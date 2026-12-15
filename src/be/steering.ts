@@ -13,6 +13,7 @@ import {
   type SteerMode,
   type SteerResult,
 } from "../types";
+import { getCurrentRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { isSteeringEnabled as readSteeringEnabled } from "../utils/steering-enabled";
 import { steeringAttachmentsSection } from "../utils/task-attachment-links";
@@ -212,17 +213,23 @@ export async function promoteSteeringToTask(
   message: SteeringMessage,
 ): Promise<AgentTask> {
   // The follow-up's text names the files, so its worker can fetch them.
-  return await createTaskExtended(message.body + steeringAttachmentsSection(message.attachments), {
-    agentId: task.agentId,
-    routingReason: task.agentId ? "continuity" : undefined,
-    routingSource: task.agentId ? "engine_default" : undefined,
-    creatorAgentId: message.createdByAgentId,
-    source: promotedTaskSource(message.source),
-    taskType: "follow-up",
-    parentTaskId: task.id,
-    requestedByUserId: message.createdByUserId,
-    bypassTrackerContextDedup: true,
-  });
+  const promoted = await createTaskExtended(
+    message.body + steeringAttachmentsSection(message.attachments),
+    {
+      agentId: task.agentId,
+      routingReason: task.agentId ? "continuity" : undefined,
+      routingSource: task.agentId ? "engine_default" : undefined,
+      creatorAgentId: message.createdByAgentId,
+      source: promotedTaskSource(message.source),
+      taskType: "follow-up",
+      parentTaskId: task.id,
+      requestedByUserId: message.createdByUserId,
+      bypassTrackerContextDedup: true,
+    },
+  );
+  const origin = await getStorage().repos.extensions.findOrigin("steering", message.id);
+  if (origin) await getStorage().repos.extensions.recordOrigin("task", promoted.id, origin);
+  return promoted;
 }
 
 export interface MarkSteeringUndeliverableResult {
@@ -376,7 +383,8 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
   const requestedMode = args.mode ?? "queue";
   const onUnsupported = args.onUnsupported ?? "degrade";
   // The dispatcher loads task/workflow assets; keep it off the HTTP boot import cycle.
-  const { dispatchPre, extensionIdForAgent } = await import("../extensions/dispatcher");
+  const { dispatchPre } = await import("../extensions/dispatcher");
+  const auth = getCurrentRequestAuth();
   const preSteer = await dispatchPre(
     "pre.task.steer",
     {
@@ -393,7 +401,7 @@ export async function requestSteering(args: RequestSteeringArgs): Promise<SteerR
       slack: args.slack,
     },
     {
-      skipExtensionId: extensionIdForAgent(args.createdByAgentId),
+      skipExtensionId: auth?.kind === "extension" ? auth.extensionId : undefined,
       validateModify: (data) => steeringModifySchema.safeParse(data),
     },
   );

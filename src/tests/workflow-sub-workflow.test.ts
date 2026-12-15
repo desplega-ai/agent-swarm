@@ -378,7 +378,11 @@ describe("sub-workflow node", () => {
 async function parentStepRow(parent: Workflow): Promise<{ runId: string; stepId: string }> {
   const runId = crypto.randomUUID();
   const stepId = crypto.randomUUID();
-  await db.createWorkflowRun({ id: runId, workflowId: parent.id });
+  await db.createWorkflowRun({
+    id: runId,
+    workflowId: parent.id,
+    principal: JSON.stringify({ ok: true }),
+  });
   await db.updateWorkflowRun(runId, { context: {} });
   await db.createWorkflowRunStep({
     id: stepId,
@@ -471,6 +475,7 @@ describe("sub-workflow crash recovery", () => {
         workflowId: child.id,
         parentStepId: stepId,
         parentStepAttempt: 0,
+        principal: JSON.stringify({ ok: true }),
       });
       await db.updateWorkflowRun(childRunId, { context: { trigger: { n: 1 } } });
     });

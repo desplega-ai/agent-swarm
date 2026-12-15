@@ -48,6 +48,9 @@ describe("extension loader", () => {
     expect(loaded.handlers).toHaveLength(1);
     expect(loaded.handlers[0]).toMatchObject({ event: "pre.task.create", priority: 17 });
     expect(await Bun.file(loaded.sourcePath).exists()).toBe(true);
+    const candidate = await loadExtension(loaded);
+    await candidate.dispose();
+    expect(await Bun.file(loaded.sourcePath).exists()).toBe(true);
     await loaded.dispose();
     expect(await Bun.file(loaded.sourcePath).exists()).toBe(false);
   });

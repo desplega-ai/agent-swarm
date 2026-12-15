@@ -185,6 +185,49 @@ export function agentsContract(engine: ContractEngine): void {
       expect(await repo.deleteAgent("a1")).toBe(0);
     });
 
+    test("legacy retirement evidence rolls back atomically and blocks destructive historical references", async () => {
+      await repo.insertAgent(newAgent({ id: "legacy" }));
+      const evidence = {
+        id: "legacy",
+        extensionId: "installation",
+        extensionName: "example",
+        agentSnapshot: '{"id":"legacy"}',
+        defaultLinks: "[]",
+        convertedAt: null,
+        createdAt: T0,
+        created_by: "system:extension-migration",
+        updated_by: "system:extension-migration",
+      };
+      await expect(
+        storage.transaction(async () => {
+          await repo.recordLegacyExtensionIdentity(evidence);
+          await repo.completeLegacyExtensionIdentity("legacy", T1);
+          throw new Error("rollback conversion");
+        }),
+      ).rejects.toThrow("rollback conversion");
+      expect(await repo.findLegacyExtensionIdentity("legacy")).toBeNull();
+      await repo.recordLegacyExtensionIdentity(evidence);
+      await repo.completeLegacyExtensionIdentity("legacy", T1);
+      await repo.archiveLegacyDefaultLinks("legacy", '[{"skillId":"verified-default"}]');
+      expect(await repo.findLegacyExtensionIdentity("legacy")).toMatchObject({
+        ...evidence,
+        convertedAt: T1,
+        defaultLinks: '[{"skillId":"verified-default"}]',
+      });
+      expect(await repo.legacyExtensionDeleteBlockers("legacy")).toEqual([]);
+      await storage.executor.run(
+        sql`INSERT INTO context_versions (id, "agentId", field, content, version, "changeSource", "contentHash", "createdAt") VALUES ('historical-context', 'legacy', 'soulMd', 'preserve this history', 1, 'api', 'hash', ${T0})`,
+      );
+      expect(await repo.legacyExtensionDeleteBlockers("legacy")).toContain(
+        "context_versions.agentId",
+      );
+      expect(
+        await storage.executor.get(
+          sql`SELECT content FROM context_versions WHERE id = 'historical-context'`,
+        ),
+      ).toEqual({ content: "preserve this history" });
+    });
+
     test("snapshot columns round trip through insertAgentSnapshot", async () => {
       await repo.insertAgent(newAgent({ id: "a1", name: "alpha" }));
       const snapshot = (await repo.findAgentSnapshot("a1")) as Record<

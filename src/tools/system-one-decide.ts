@@ -155,7 +155,7 @@ export const registerSystemOneDecideTool = (server: McpServer) => {
       }),
     },
     async ({ provider, model, state, questions, timeoutMs, maxRetries, taskId }, requestInfo) => {
-      if (!requestInfo.agentId) {
+      if (!requestInfo.agentId && !requestInfo.extension) {
         return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.');
       }
       const scope = await costTask(taskId, requestInfo);
@@ -197,11 +197,12 @@ export const registerSystemOneDecideTool = (server: McpServer) => {
 
       const { output } = decided;
       let cost: Awaited<ReturnType<typeof recordDecisionCost>> | undefined;
-      if (scope.task) {
+      const costAgentId = requestInfo.agentId ?? scope.task?.agentId;
+      if (scope.task && costAgentId) {
         try {
           cost = await recordDecisionCost(
             scope.task,
-            requestInfo.agentId,
+            costAgentId,
             decided.provider,
             output,
             Date.now() - startedAt,

@@ -1,8 +1,13 @@
+import { acquireExtensionCredential, type ExtensionIdentity } from "../../extensions/identity";
 import { getDeploymentScriptExecutorName } from "../../scripts-runtime/executors/registry";
 import { type RunScriptInput, type RunScriptOutput, runScript } from "../../scripts-runtime/loader";
 import { recordScriptRun, type ScriptRunTrigger } from "../../telemetry-activity";
-import type { ScriptRunProvenance } from "../../utils/request-auth-context";
-import { getAgentById } from "../db";
+import {
+  SCRIPT_RUN_TOKEN_TTL_MS,
+  type ScriptRunProvenance,
+} from "../../utils/request-auth-context";
+import { getAgentById, isRetiredExtensionAgent } from "../db/agents";
+import { insertExtensionRun } from "../extensions/db";
 import { getStorage } from "../storage";
 import {
   mintScriptRunToken,
@@ -10,14 +15,6 @@ import {
   revokeSessionToken,
   revokeUserScriptRunToken,
 } from "../users";
-
-/**
- * Backstop lifetime of a script run's api credential. The run revokes its
- * token the moment it ends (see `runScriptWithRunCredential`); this bounds a
- * token whose run died without releasing. Comfortably above the 5m maximum
- * script wall clock.
- */
-const SCRIPT_RUN_TOKEN_TTL_MS = 15 * 60 * 1000;
 
 /**
  * Lifetime of a user MCP run's token. `SCRIPT_RUN_USER_TOKEN_TTL_MS` is a test
@@ -52,7 +49,10 @@ export async function acquireScriptApiCredential(
   provenance: ScriptRunProvenance = {},
   ttlMs = SCRIPT_RUN_TOKEN_TTL_MS,
 ): Promise<ScriptApiCredential> {
-  if (!(await getAgentById(agentId))) {
+  const agent = await getAgentById(agentId);
+  if (await isRetiredExtensionAgent(agentId, agent))
+    throw new Error("Legacy extension credentials are retired");
+  if (!agent) {
     return { apiKey: undefined, release: async () => {} };
   }
   const token = await mintScriptRunToken(agentId, ttlMs, provenance);
@@ -158,5 +158,52 @@ export async function runScriptAsUserWithRunCredential(
     );
   } finally {
     await revokeUserScriptRunToken(token.tokenId);
+  }
+}
+
+/** Run as an installation, with no inherited worker credentials or deployment bindings. */
+export async function runScriptAsExtensionWithRunCredential(
+  input: Omit<
+    RunScriptInput,
+    | "apiKey"
+    | "dbDialect"
+    | "agentId"
+    | "egressSecrets"
+    | "failedBindings"
+    | "userConfig"
+    | "apiConnections"
+    | "mcpConnections"
+    | "agentFs"
+  >,
+  identity: ExtensionIdentity,
+  provenance: ScriptRunProvenance = {},
+  trigger: ScriptRunTrigger = "other",
+): Promise<RunScriptOutput> {
+  const credential = await acquireExtensionCredential(identity, provenance);
+  let success = false;
+  try {
+    const output = await countedRun(trigger, input.executor, () =>
+      runScript({
+        ...input,
+        apiKey: credential.apiKey,
+        dbDialect: scriptDbDialect(),
+        agentId: "",
+        egressSecrets: [],
+        failedBindings: [],
+        userConfig: {},
+        apiConnections: [],
+        mcpConnections: [],
+      }),
+    );
+    success = output.exitCode === 0 && !output.error && !output.runtimeError;
+    return output;
+  } finally {
+    await credential.release();
+    await insertExtensionRun({
+      ...identity,
+      event: `script.${trigger}`,
+      action: success ? "continue" : "error",
+      subject: provenance.sourceStepId ?? provenance.sourceScriptRunId ?? null,
+    });
   }
 }

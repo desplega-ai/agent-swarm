@@ -2017,6 +2017,12 @@
     },
     "source": {
       "exempt": "enum or fixed-format value"
+    },
+    "sourceStepId": {
+      "exempt": "workflow step identifier"
+    },
+    "sourceScriptRunId": {
+      "exempt": "script run identifier"
     }
   },
   "pricing": {
@@ -4608,5 +4614,71 @@
     "updatedAt": { "exempt": "timestamp" },
     "created_by": { "exempt": "identifier" },
     "updated_by": { "exempt": "identifier" }
+  },
+  "extension_identity_retirements": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "extensionId": {
+      "exempt": "installation identifier"
+    },
+    "extensionName": {
+      "exempt": "validated package name"
+    },
+    "agentSnapshot": {
+      "exempt": "byte-exact legacy identity evidence, same protection as agent_history.snapshot_json"
+    },
+    "defaultLinks": {
+      "exempt": "byte-exact subscription evidence with identifiers, flags and timestamps"
+    },
+    "convertedAt": {
+      "exempt": "timestamp"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "actor identifier"
+    },
+    "updated_by": {
+      "exempt": "actor identifier"
+    }
+  },
+  "extension_origins": {
+    "kind": {
+      "exempt": "server entity kind"
+    },
+    "entityId": {
+      "exempt": "identifier"
+    },
+    "extensionId": {
+      "exempt": "installation identifier"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "actor identifier"
+    },
+    "updated_by": {
+      "exempt": "actor identifier"
+    }
+  },
+  "extension_permissions": {
+    "extensionId": {
+      "exempt": "installation identifier"
+    },
+    "operation": {
+      "exempt": "server permission operation"
+    },
+    "contentHash": {
+      "exempt": "hash"
+    },
+    "created_by": {
+      "exempt": "actor identifier"
+    },
+    "updated_by": {
+      "exempt": "actor identifier"
+    }
   }
 }

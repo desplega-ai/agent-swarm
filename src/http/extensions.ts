@@ -10,12 +10,11 @@ import {
   listExtensionRuns,
   listExtensions,
   listExtensionVersions,
-  updateExtensionMeta,
 } from "../be/extensions/db";
 import { validateBundle } from "../be/extensions/validate";
 import { getCatalogEntry, getExtensionCatalog } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
-import { ExtensionIdentityConflictError } from "../extensions/identity";
+import { extensionOperations, supportedExtensionOperations } from "../extensions/identity";
 import {
   activateVersion,
   disableExtension,
@@ -24,7 +23,7 @@ import {
   enableExtension,
   type InstallWithAssetsResult,
   installExtensionWithAssets,
-  reloadExtension,
+  patchExtension,
   uninstallExtension,
 } from "../extensions/lifecycle";
 import { ExtensionConfigError } from "../extensions/loader";
@@ -116,10 +115,6 @@ const installRoute = route({
     },
     403: { description: "Permission denied, including inline bundles from workers" },
     404: { description: "Template not found in the catalog" },
-    409: {
-      description:
-        "The ext:<name> agent name is held by an agent that is not an extension identity",
-    },
   },
   rbac: { permission: "extension.write" },
 });
@@ -130,6 +125,8 @@ const ExtensionCatalogItemSchema = z
     description: z.string(),
     version: z.string(),
     manifestFile: z.string(),
+    hasHooks: z.boolean(),
+    operations: z.array(z.string()),
     assets: z.record(z.string(), z.number().int()),
     readme: z.string().nullable(),
     installed: z
@@ -197,6 +194,8 @@ const getRoute = route({
       schema: z.object({
         extension: ExtensionSchema,
         manifest: ExtensionManifestSchema,
+        operations: z.array(z.string()),
+        activeOperations: z.array(z.string()),
         files: z.record(z.string(), z.string()),
       }),
     },
@@ -215,7 +214,9 @@ const versionsRoute = route({
   responses: {
     200: {
       description: "Extension versions",
-      schema: z.object({ versions: z.array(ExtensionVersionSchema) }),
+      schema: z.object({
+        versions: z.array(ExtensionVersionSchema.extend({ operations: z.array(z.string()) })),
+      }),
     },
     404: { description: "Extension not found" },
   },
@@ -308,10 +309,6 @@ const enableRoute = route({
     400: { description: "Extension load or config validation failed" },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
-    409: {
-      description:
-        "The ext:<name> agent name is held by an agent that is not an extension identity",
-    },
   },
   rbac: { permission: "extension.activate" },
 });
@@ -349,10 +346,6 @@ const activateVersionRoute = route({
     400: { description: "Extension load or config validation failed" },
     403: { description: "Permission denied" },
     404: { description: "Extension or version not found" },
-    409: {
-      description:
-        "The ext:<name> agent name is held by an agent that is not an extension identity",
-    },
   },
   rbac: { permission: "extension.activate" },
 });
@@ -455,13 +448,11 @@ function respondLifecycleError(res: ServerResponse, error: unknown): void {
   const status =
     error instanceof ExtensionOwnershipError
       ? 403
-      : error instanceof ExtensionIdentityConflictError
-        ? 409
-        : error instanceof ExtensionConfigError
-          ? 400
-          : error instanceof ExtensionLifecycleError
-            ? error.status
-            : 500;
+      : error instanceof ExtensionConfigError
+        ? 400
+        : error instanceof ExtensionLifecycleError
+          ? error.status
+          : 500;
   jsonError(res, scrubSecrets(error instanceof Error ? error.message : String(error)), status);
 }
 
@@ -530,7 +521,10 @@ export async function handleExtensions(
         manifest: validation.manifest,
         files: source.files,
         priority: parsed.body.priority,
-        config: parsed.body.config,
+        config:
+          existing && parsed.body.config
+            ? preserveRedactedConfigValues(parsed.body.config, existing.configJson)
+            : parsed.body.config,
         agentId: writerAgentId,
         createdBy: updatedBy,
         activate: shouldActivate,
@@ -544,23 +538,15 @@ export async function handleExtensions(
         json(res, { error: "extension_validation_failed", diagnostics: error.diagnostics }, 400);
         return true;
       }
-      if (error instanceof ExtensionIdentityConflictError) {
-        jsonError(res, error.message, 409);
+      if (error instanceof ExtensionLifecycleError || error instanceof ExtensionConfigError) {
+        respondLifecycleError(res, error);
         return true;
       }
       if (!(error instanceof ExtensionOwnershipError)) throw error;
       jsonError(res, error.message, 403);
       return true;
     }
-    let extension = result.extension;
-    if (shouldActivate) {
-      try {
-        extension = await reloadExtension(extension.id, { by: updatedBy });
-      } catch (error) {
-        respondLifecycleError(res, error);
-        return true;
-      }
-    }
+    const extension = result.extension;
     installRoute.respond(res, 200, {
       extension: redactExtension(extension),
       manifest: validation.manifest,
@@ -589,6 +575,8 @@ export async function handleExtensions(
         description: entry.manifest.description,
         version: entry.manifest.version,
         manifestFile: entry.manifestFile,
+        hasHooks: !!entry.manifest.assets.hooks,
+        operations: extensionOperations(entry.manifest, entry.files),
         assets: Object.fromEntries(
           Object.entries(declared).map(([kind, list]) => [kind, list?.length ?? 0]),
         ),
@@ -616,7 +604,15 @@ export async function handleExtensions(
       return true;
     }
     versionsRoute.respond(res, 200, {
-      versions: await listExtensionVersions(parsed.params.id),
+      versions: await Promise.all(
+        (await listExtensionVersions(parsed.params.id)).map(async (version) => ({
+          ...version,
+          operations: await supportedExtensionOperations({
+            extensionId: parsed.params.id,
+            version: version.version,
+          }),
+        })),
+      ),
     });
     return true;
   }
@@ -645,6 +641,14 @@ export async function handleExtensions(
     getRoute.respond(res, 200, {
       extension: redactExtension(extension),
       manifest: ExtensionManifestSchema.parse(JSON.parse(extension.manifestJson)),
+      operations: await supportedExtensionOperations({
+        extensionId: extension.id,
+        version: extension.version,
+      }),
+      activeOperations: await supportedExtensionOperations({
+        extensionId: extension.id,
+        version: extension.activeVersion,
+      }),
       files: await getExtensionFiles(extension.id),
     });
     return true;
@@ -679,7 +683,7 @@ export async function handleExtensions(
       : parsed.body.config;
     let extension: Extension | null;
     try {
-      extension = await updateExtensionMeta(parsed.params.id, {
+      extension = await patchExtension(stored, {
         ...parsed.body,
         ...(config === undefined ? {} : { config }),
         updatedBy: await resolveHttpAuditUserId(req, writerAgentId),
@@ -688,18 +692,6 @@ export async function handleExtensions(
     } catch (error) {
       respondLifecycleError(res, error);
       return true;
-    }
-    if (!extension) {
-      jsonError(res, "Extension not found", 404);
-      return true;
-    }
-    if (extension.enabled) {
-      try {
-        extension = await reloadExtension(extension.id);
-      } catch (error) {
-        respondLifecycleError(res, error);
-        return true;
-      }
     }
     patchRoute.respond(res, 200, { extension: redactExtension(extension) });
     return true;

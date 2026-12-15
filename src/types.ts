@@ -4434,7 +4434,7 @@ export const ExtensionManifestSchema = z
     runtime: z.enum(["api", "worker"]),
     assets: z
       .object({
-        hooks: ExtensionBundlePathSchema,
+        hooks: ExtensionBundlePathSchema.optional(),
         // Readonly so a hooks file's `const manifest = {...} as const` satisfies the type.
         scripts: z.array(ExtensionScriptAssetSchema).readonly().optional(),
         schedules: z.array(ExtensionScheduleAssetSchema).readonly().optional(),
@@ -4455,6 +4455,19 @@ export const ExtensionManifestSchema = z
   })
   .strict()
   .superRefine((manifest, ctx) => {
+    if (
+      !manifest.assets.hooks &&
+      !manifest.assets.scripts?.length &&
+      !manifest.assets.schedules?.length &&
+      !manifest.assets.workflows?.length &&
+      !manifest.assets.skills?.length
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["assets"],
+        message: "An extension needs hooks or at least one asset",
+      });
+    }
     const prefix = `${manifest.name}-`;
     const scriptNames = new Set<string>();
     const seen = new Set<string>();

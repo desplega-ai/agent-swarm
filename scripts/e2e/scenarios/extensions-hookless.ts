@@ -1,0 +1,810 @@
+import { sql } from "../db";
+
+type ExtensionManifest = {
+  name: string;
+  description: string;
+  version: string;
+  runtime: "api";
+  assets: {
+    hooks?: string;
+    scripts?: Array<{ name: string; description: string; file: string }>;
+    schedules?: Array<{ name: string; script: string; intervalMs: number }>;
+    workflows?: Array<{ file: string }>;
+    skills?: Array<{ dir: string }>;
+  };
+};
+
+import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
+import type { Scenario, ScenarioContext } from "../run";
+import { registerLead, registerWorker } from "./slack-helpers";
+import { expectRunStatus, triggerWorkflow, waitForRun } from "./workflow-helpers";
+
+const SCRIPT = `import type { ScriptContext } from "swarm-sdk";
+export default async function run(_args: unknown, ctx: ScriptContext) {
+  if ((_args as { retryProbe?: boolean }).retryProbe) {
+    const attempt = await ctx.swarm.kv_incr({ key: "retry-attempt" }) as { data?: { entry?: { value?: number } } };
+    if (Number(attempt.data?.entry?.value) === 1) throw new Error("synthetic first attempt");
+  }
+  const state = await ctx.swarm.kv_incr({ key: "runs" });
+  const tasks = await ctx.swarm.task_list({ limit: 1 });
+  return { state, tasks };
+}`;
+
+// Keep the first installation's context in the API process across uninstall.
+const CAPTURE_HOOK = `import type { ApiCtx, SwarmExtension } from "swarm-extension";
+import { z } from "zod";
+export const config = z.object({ label: z.string().optional() });
+const extension: SwarmExtension = (api) => {
+  const saved = globalThis as { __priorHookContext?: ApiCtx };
+  api.on("post.task.created", async ({ task }, ctx) => {
+    if (task.task === "Capture the installation context") {
+      saved.__priorHookContext = ctx;
+      await ctx.state.incr("captured");
+    }
+    if (task.task === "Check the previous installation" && saved.__priorHookContext) {
+      const previous = saved.__priorHookContext;
+      delete saved.__priorHookContext;
+      try {
+        await previous.state.incr("stale");
+      } catch (error) {
+        if (error instanceof Error && error.name === "ExtensionAbortedError") {
+          await ctx.state.incr("refused");
+        }
+      }
+    }
+  });
+};
+export default extension;`;
+
+function skill(name: string): string {
+  return `---\nname: ${name}-guide\ndescription: Synthetic extension guide\n---\n# Guide\nUse the bundled script.\n`;
+}
+
+async function install(
+  ctx: ScenarioContext,
+  manifest: ExtensionManifest,
+  files: Record<string, string>,
+  agentId?: string,
+) {
+  const response = await ctx.api("POST", "/api/extensions/install", {
+    agentId,
+    body: { manifest, files },
+  });
+  expectStatus(response, [200], `install ${manifest.name}`);
+  return asRecord(asRecord(response.json).extension);
+}
+
+async function action(ctx: ScenarioContext, id: string, operation: string, body?: unknown) {
+  const response = await ctx.api("POST", `/api/extensions/${id}/${operation}`, { body });
+  expectStatus(response, [200], `${operation} extension`);
+  return asRecord(asRecord(response.json).extension);
+}
+
+function inventory(ctx: ScenarioContext): string {
+  return JSON.stringify(
+    ctx.db.query(
+      sql`SELECT id, name, role, "isLead", "maxTasks", capabilities FROM agents ORDER BY id`,
+    ),
+  );
+}
+
+function assetId(ctx: ScenarioContext, extensionId: string, kind: string, name?: string): string {
+  const rows = ctx.db.query<{ assetId: string; name: string }>(
+    sql`SELECT "assetId", name FROM extension_assets WHERE "extensionId" = ${extensionId} AND kind = ${kind}`,
+  );
+  const row = name ? rows.find((row) => row.name === name) : rows[0];
+  expect(row, `missing managed ${kind}`);
+  return row.assetId;
+}
+
+async function latestScheduleOutput(
+  ctx: ScenarioContext,
+  scheduleId: string,
+): Promise<Record<string, unknown>> {
+  expectStatus(
+    await ctx.api("POST", `/api/schedules/${scheduleId}/run`),
+    [200],
+    "run managed schedule",
+  );
+  const listed = await ctx.api("GET", `/api/script-runs?scheduleId=${scheduleId}&limit=1`);
+  expectStatus(listed, [200], "read schedule runs");
+  const row = asRecords(listed.json, "runs")[0]!;
+  const detail = await ctx.api("GET", `/api/script-runs/${String(row.id)}`);
+  expectStatus(detail, [200], "read scheduled result");
+  const run = asRecord(asRecord(detail.json).run);
+  expect(run.status === "completed", `scheduled run failed: ${String(run.error)}`);
+  return asRecord(run.output);
+}
+
+export const extensionsHookless: Scenario = {
+  name: "extensions-hookless",
+  order: 174,
+  async run(ctx) {
+    const ids = new Set<string>();
+    const taskIds: string[] = [];
+    let flagId: string | undefined;
+    const leadId = await registerLead(ctx, `e2e-hookless-lead-${ctx.nonce}`);
+    const workerId = await registerWorker(ctx, `ext:e2e-hookless-${ctx.nonce}`);
+    const before = inventory(ctx);
+    const name = `e2e-hookless-${ctx.nonce}`;
+    const base: ExtensionManifest = {
+      name,
+      description: "Synthetic hookless package",
+      version: "1.0.0",
+      runtime: "api",
+      assets: {
+        scripts: [
+          {
+            name: `${name}-run`,
+            description: "Synthetic runtime permission probe",
+            file: "scripts/run.ts",
+          },
+        ],
+        schedules: [{ name: `${name}-daily`, script: `${name}-run`, intervalMs: 86_400_000 }],
+        workflows: [{ file: "workflows/child.yaml" }],
+        skills: [{ dir: `skills/${name}-guide` }],
+      },
+    };
+    let files = {
+      "scripts/run.ts": SCRIPT,
+      "workflows/child.yaml": JSON.stringify({
+        name: `${name}-child`,
+        definition: {
+          nodes: [
+            {
+              id: "run",
+              type: "swarm-script",
+              config: { scriptName: `${name}-run`, scope: "global", args: { retryProbe: true } },
+            },
+          ],
+        },
+      }),
+      [`skills/${name}-guide/SKILL.md`]: skill(name),
+    } as Record<string, string>;
+    try {
+      const flag = await ctx.api("PUT", "/api/config", {
+        body: {
+          scope: "global",
+          key: "EXTENSION_ALLOW_INLINE_INSTALL",
+          value: "true",
+          isSecret: false,
+        },
+      });
+      expectStatus(flag, [200, 201], "allow synthetic inline packages");
+      flagId = String(asRecord(flag.json).id);
+      expect(
+        await pollUntil(
+          async () => {
+            const probe = await ctx.api("POST", "/api/extensions/install", {
+              agentId: leadId,
+              body: { manifest: base, files },
+            });
+            if (probe.status === 200)
+              ids.add(asString(asRecord(asRecord(probe.json).extension).id, "probe id"));
+            return probe.status === 200;
+          },
+          15_000,
+          250,
+        ),
+        "inline flag did not reload",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/extensions/install", {
+          body: { manifest: { ...base, assets: {} }, files: {} },
+        }),
+        [400],
+        "reject empty package",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/extensions/install", {
+          body: { manifest: base, files, config: { unexpected: true } },
+        }),
+        [400],
+        "reject hookless configuration",
+      );
+      const installed = await install(ctx, base, files, leadId);
+      const id = asString(installed.id, "installation id");
+      ids.add(id);
+      expect(
+        installed.agentId === null && installed.createdByAgentId === leadId,
+        "installer and runtime identity are distinct",
+      );
+      expect(inventory(ctx) === before, "installation changed the complete agent inventory");
+      const scheduleId = assetId(ctx, id, "schedule");
+      const childId = assetId(ctx, id, "workflow");
+      const skillRow = ctx.db.get<{ scope: string; ownerAgentId: string | null }>(
+        sql`SELECT scope, "ownerAgentId" FROM skills WHERE id = ${assetId(ctx, id, "skill")}`,
+      );
+      expect(
+        skillRow?.scope === "global" && skillRow.ownerAgentId === null,
+        "package skill visibility broadened or acquired an artificial owner",
+      );
+      await action(ctx, id, "enable");
+      const minted = await ctx.api("POST", "/api/sessions/tokens", {
+        body: { agentId: workerId, runtimeId: `synthetic-runtime-${ctx.nonce}` },
+      });
+      expectStatus(minted, [200], "mint real worker credential");
+      try {
+        expectStatus(
+          await ctx.api("POST", `/api/schedules/${scheduleId}/run`, {
+            apiKey: asString(asRecord(minted.json).plaintext, "worker credential"),
+          }),
+          [403],
+          "manual caller cannot borrow extension activation authority",
+        );
+      } finally {
+        await ctx.api("DELETE", `/api/sessions/tokens/${String(asRecord(minted.json).tokenId)}`);
+      }
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${id}`, { body: { config: { unexpected: true } } }),
+        [400],
+        "reject hookless config edit",
+      );
+      const result = await latestScheduleOutput(ctx, scheduleId);
+      expect(
+        asRecord(result.state).success === true && asRecord(result.tasks).status === 403,
+        "inline runtime must update state and refuse task reads",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/kv/_/extension:${id}/runs`, {
+          agentId: workerId,
+          body: { value: 100 },
+        }),
+        [403],
+        "worker writes cannot modify the installation state",
+      );
+      const direct = await ctx.api("POST", "/api/scripts/run", {
+        agentId: workerId,
+        body: { name: `${name}-run`, scope: "global", args: {} },
+      });
+      expectStatus(direct, [200], "direct script keeps the real caller");
+      const directResult = asRecord(asRecord(direct.json).result);
+      expect(
+        asRecord(directResult.tasks).success === true &&
+          asRecord(asRecord(directResult.state).data).namespace === `task:agent:${workerId}`,
+        "direct invocation lost the actual caller",
+      );
+      const copy = await ctx.api("POST", "/api/schedules", {
+        agentId: leadId,
+        body: {
+          name: `${name}-copy`,
+          targetType: "script",
+          scriptName: `${name}-run`,
+          intervalMs: 86_400_000,
+        },
+      });
+      expectStatus(copy, [201], "create independent schedule copy");
+      const copyId = asString(asRecord(copy.json).id, "copy id");
+      try {
+        const copiedOutput = await latestScheduleOutput(ctx, copyId);
+        expect(
+          asRecord(copiedOutput.tasks).success === true &&
+            asRecord(asRecord(copiedOutput.state).data).namespace === `task:agent:${leadId}`,
+          "schedule copy inherited the package identity",
+        );
+        expect(
+          !ctx.db.get(sql`SELECT 1 FROM extension_assets WHERE "assetId" = ${copyId}`),
+          "schedule copy acquired a package relationship",
+        );
+      } finally {
+        await ctx.api("DELETE", `/api/schedules/${copyId}`, { agentId: leadId });
+      }
+      expect(
+        await pollUntil(
+          async () =>
+            !!ctx.db.get(
+              sql`SELECT 1 FROM permission_audit WHERE "principalType" = 'extension' AND "principalId" = ${id} AND "extensionVersion" = 1 AND decision = 'deny'`,
+            ),
+          8_000,
+          100,
+        ),
+        "extension denial was not audited with its version",
+      );
+
+      // Another installation forces the timestamp poll to synchronize hookless packages.
+      const skillName = `${name}-only`;
+      const onlyManifest: ExtensionManifest = {
+        ...base,
+        name: skillName,
+        assets: { skills: [{ dir: `skills/${skillName}-guide` }] },
+      };
+      const onlyFiles = { [`skills/${skillName}-guide/SKILL.md`]: skill(skillName) };
+      const only = await install(ctx, onlyManifest, onlyFiles);
+      const onlyId = asString(only.id, "skill-only id");
+      ids.add(onlyId);
+      const stable = ctx.db.get<{ updatedAt: string }>(
+        sql`SELECT "updatedAt" FROM extensions WHERE id = ${id}`,
+      )!.updatedAt;
+      const lifecycleCount = Number(
+        ctx.db.get<{ n: number }>(
+          sql`SELECT COUNT(*) AS n FROM extension_runs WHERE "extensionId" = ${id} AND event LIKE 'lifecycle.%'`,
+        )!.n,
+      );
+      await action(ctx, onlyId, "enable");
+      await Bun.sleep(31_000);
+      expect(
+        ctx.db.get<{ updatedAt: string }>(sql`SELECT "updatedAt" FROM extensions WHERE id = ${id}`)!
+          .updatedAt === stable,
+        "hookless poll rewrote the installation timestamp",
+      );
+      expect(
+        Number(
+          ctx.db.get<{ n: number }>(
+            sql`SELECT COUNT(*) AS n FROM extension_runs WHERE "extensionId" = ${id} AND event LIKE 'lifecycle.%'`,
+          )!.n,
+        ) === lifecycleCount,
+        "hookless poll repeated lifecycle work",
+      );
+
+      const captureManifest = {
+        ...onlyManifest,
+        version: "1.1.0",
+        assets: { ...onlyManifest.assets, hooks: "hooks.ts" },
+      };
+      const captureFiles = { ...onlyFiles, "hooks.ts": CAPTURE_HOOK };
+      const draftOnly = await install(
+        ctx,
+        { ...captureManifest, name: `${name}-inert`, assets: { hooks: "hooks.ts" } },
+        { "hooks.ts": `${CAPTURE_HOOK}\nthrow new Error("disabled module imported");` },
+      );
+      const inertId = asString(draftOnly.id, "inert draft id");
+      ids.add(inertId);
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${inertId}`, {
+          body: { config: { label: "draft" } },
+        }),
+        [200],
+        "editing a disabled draft must not import its module",
+      );
+
+      await install(ctx, captureManifest, captureFiles);
+      await install(ctx, { ...captureManifest, version: "1.2.0" }, captureFiles);
+      await action(ctx, onlyId, "activate-version", { version: 2 });
+      const again = await ctx.api("POST", "/api/extensions/install", {
+        body: {
+          manifest: captureManifest,
+          files: captureFiles,
+          priority: 12,
+          config: { label: "operator" },
+        },
+      });
+      expectStatus(again, [200], "reinstall active content after rollback");
+      const selected = asRecord(asRecord(again.json).extension);
+      expect(
+        selected.activeVersion === 2 &&
+          selected.version === 3 &&
+          selected.priority === 12 &&
+          JSON.parse(asString(selected.configJson, "operator configuration")).label === "operator",
+        "deduplication reactivated the rolled-back version or discarded operator settings",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/extensions/install", {
+          body: {
+            manifest: captureManifest,
+            files: captureFiles,
+            priority: 18,
+            config: { label: 123 },
+          },
+        }),
+        [400],
+        "validate operator settings before committing a reinstall",
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${onlyId}`, {
+          body: { config: { label: 123 } },
+        }),
+        [400],
+        "validate PATCH against the active schema",
+      );
+      const unchanged = asRecord(
+        asRecord((await ctx.api("GET", `/api/extensions/${onlyId}`)).json).extension,
+      );
+      expect(
+        unchanged.priority === 12 && unchanged.configJson === selected.configJson,
+        "an invalid edit changed priority or configuration",
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${onlyId}`, {
+          body: { config: { label: "keep me" } },
+        }),
+        [200],
+        "configure the running hook",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${onlyId}/activate-version`, {
+          body: { version: 1 },
+        }),
+        [400],
+        "removing hooks requires explicit resolution of existing settings",
+      );
+      const preserved = asRecord(
+        asRecord((await ctx.api("GET", `/api/extensions/${onlyId}`)).json).extension,
+      );
+      expect(
+        preserved.enabled === true &&
+          preserved.activeVersion === 2 &&
+          JSON.parse(asString(preserved.configJson, "configuration")).label === "keep me",
+        "refused hook removal changed the active version or configuration",
+      );
+      async function checkContext(extensionId: string, task: string, key: string) {
+        const probe = await ctx.api("POST", "/api/tasks", { body: { task } });
+        expectStatus(probe, [201], task);
+        taskIds.push(asString(asRecord(probe.json).id, "context probe task"));
+        expect(
+          await pollUntil(
+            async () =>
+              !!ctx.db.get(
+                sql`SELECT 1 FROM kv_entries WHERE namespace = ${`extension:${extensionId}`} AND key = ${`ext:${skillName}:${key}`}`,
+              ),
+            8_000,
+            100,
+          ),
+          `missing hook context result: ${key}`,
+        );
+      }
+      await checkContext(onlyId, "Capture the installation context", "captured");
+      await action(ctx, onlyId, "disable");
+      expectStatus(await ctx.api("DELETE", `/api/extensions/${onlyId}`), [200], "remove original");
+      ids.delete(onlyId);
+      const next = await install(ctx, captureManifest, captureFiles);
+      const nextId = asString(next.id, "new installation");
+      ids.add(nextId);
+      expect(nextId !== onlyId, "the new package reused the old installation");
+      await action(ctx, nextId, "enable");
+      await checkContext(nextId, "Check the previous installation", "refused");
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${nextId}`, {
+          body: { config: { label: "clear on reinstall" } },
+        }),
+        [200],
+        "set configuration before hook removal",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/extensions/install", {
+          body: { manifest: onlyManifest, files: onlyFiles },
+        }),
+        [400],
+        "reinstall cannot discard configuration implicitly",
+      );
+      const cleared = await ctx.api("POST", "/api/extensions/install", {
+        body: { manifest: onlyManifest, files: onlyFiles, config: {} },
+      });
+      expectStatus(cleared, [200], "explicitly clear settings while removing hooks");
+      const hookless = asRecord(asRecord(cleared.json).extension);
+      expect(
+        hookless.activeVersion === 2 && hookless.configJson === "{}",
+        "explicit hook removal did not clear the configuration atomically",
+      );
+      await action(ctx, nextId, "disable");
+
+      // Pin the same installation through child execution, retry and durable wait recovery.
+      const parentFile = "workflows/parent.yaml";
+      files = {
+        ...files,
+        [parentFile]: JSON.stringify({
+          name: `${name}-parent`,
+          definition: {
+            nodes: [
+              {
+                id: "pause",
+                type: "wait",
+                config: { mode: "time", durationMs: 5_000 },
+                next: "child",
+              },
+              {
+                id: "child",
+                type: "sub-workflow",
+                config: { workflowId: childId },
+                retry: { maxRetries: 1, strategy: "static", baseDelayMs: 1 },
+              },
+            ],
+          },
+        }),
+      };
+      const withParent: ExtensionManifest = {
+        ...base,
+        version: "1.1.0",
+        assets: { ...base.assets, workflows: [...base.assets.workflows!, { file: parentFile }] },
+      };
+      const updated = await install(ctx, withParent, files);
+      expect(
+        updated.activeVersion === 2,
+        "operator update with unchanged permissions did not activate",
+      );
+      const parentId = assetId(ctx, id, "workflow", `${name}-parent`);
+      const firstRun = await triggerWorkflow(ctx, parentId, {}, { wait: false, agentId: leadId });
+      await waitForRun(ctx, firstRun.runId, "waiting");
+      const pinned = ctx.db.get<{ principal: string }>(
+        sql`SELECT principal FROM workflow_runs WHERE id = ${firstRun.runId}`,
+      )!;
+      expect(
+        JSON.parse(pinned.principal).kind === "extension" &&
+          JSON.parse(pinned.principal).version === 2 &&
+          !Object.hasOwn(JSON.parse(pinned.principal), "ok"),
+        "stored identity is unsafe for an old reader",
+      );
+      await ctx.restartSut();
+      await expectRunStatus(ctx, firstRun.runId, "completed");
+      const childRun = ctx.db.get<{ principal: string }>(
+        sql`SELECT c.principal FROM workflow_runs c JOIN workflow_run_steps s ON c."parentStepId" = s.id WHERE s."runId" = ${firstRun.runId}`,
+      );
+      expect(
+        childRun && JSON.parse(childRun.principal).extensionId === id,
+        "child lost the pinned installation",
+      );
+      expect(
+        Number(
+          ctx.db.get<{ retryCount: number }>(
+            sql`SELECT "retryCount" FROM workflow_run_steps WHERE "runId" = ${firstRun.runId} AND "nodeId" = 'child'`,
+          )?.retryCount,
+        ) === 1,
+        "workflow did not retry its failed child",
+      );
+      const staleRun = await triggerWorkflow(ctx, parentId, {}, { wait: false });
+      await waitForRun(ctx, staleRun.runId, "waiting");
+      await action(ctx, id, "disable");
+      await expectRunStatus(ctx, staleRun.runId, "failed");
+      await action(ctx, id, "enable");
+
+      // Hook changes preserve assets, execution rights and the active configuration.
+      const hooks = `import type { SwarmExtension } from "swarm-extension"; export default ((api) => { api.on("post.task.created", async (_event, ctx) => { await ctx.state.incr("events"); }); }) satisfies SwarmExtension;`;
+      const hooked: ExtensionManifest = {
+        ...withParent,
+        version: "1.2.0",
+        assets: { ...withParent.assets, hooks: "hooks.ts" },
+      };
+      await install(ctx, hooked, { ...files, "hooks.ts": hooks });
+      expect(assetId(ctx, id, "schedule") === scheduleId, "hook change replaced the schedule");
+      const hookCount = () =>
+        Number(
+          ctx.db.get<{ value: string }>(
+            sql`SELECT value FROM kv_entries WHERE namespace = ${`extension:${id}`} AND key = ${`ext:${name}:events`}`,
+          )?.value ?? 0,
+        );
+      async function probeHook(expected: number) {
+        const response = await ctx.api("POST", "/api/tasks", {
+          body: { task: `Synthetic hook delivery ${ctx.nonce}` },
+        });
+        expectStatus(response, [201], "create hook probe task");
+        taskIds.push(asString(asRecord(response.json).id, "probe task"));
+        const delivered = await pollUntil(async () => hookCount() === expected, 8_000, 100);
+        expect(
+          delivered,
+          `hook delivery count changed: expected ${expected}, found ${hookCount()}; ${JSON.stringify(ctx.db.query(sql`SELECT event, action, message FROM extension_runs WHERE "extensionId" = ${id} ORDER BY "createdAt" DESC LIMIT 5`))}; ${JSON.stringify(ctx.db.query(sql`SELECT namespace, key, value FROM kv_entries WHERE namespace = ${`extension:${id}`}`))}`,
+        );
+      }
+      await probeHook(1);
+      const draft = await install(
+        ctx,
+        { ...hooked, version: "1.2.1" },
+        { ...files, "hooks.ts": `${hooks}\n// Synthetic inactive draft` },
+        leadId,
+      );
+      expect(
+        draft.activeVersion === 3 && draft.version === 4,
+        "agent draft changed the active runtime",
+      );
+      await probeHook(2);
+      const failed: ExtensionManifest = { ...hooked, version: "1.3.0" };
+      const invalid = await ctx.api("POST", "/api/extensions/install", {
+        body: {
+          manifest: failed,
+          files: {
+            ...files,
+            "hooks.ts": `${hooks}\nthrow new Error("synthetic activation failure");`,
+          },
+        },
+      });
+      expectStatus(invalid, [500], "failed activation reports its import error");
+      const restored = asRecord(
+        asRecord((await ctx.api("GET", `/api/extensions/${id}`)).json).extension,
+      );
+      expect(
+        restored.activeVersion === 3 && restored.enabled === true && restored.version === 4,
+        "failed activation changed the running snapshot",
+      );
+      await probeHook(3);
+      const upgradedRun = await triggerWorkflow(ctx, parentId, {}, { wait: false });
+      await waitForRun(ctx, upgradedRun.runId, "waiting");
+      await install(ctx, { ...withParent, version: "1.4.0" }, files);
+      await expectRunStatus(ctx, upgradedRun.runId, "failed");
+      await ctx.restartSut();
+      const stateAfterRestart = hookCount();
+      const noHookTask = await ctx.api("POST", "/api/tasks", {
+        body: { task: `Synthetic removed hook ${ctx.nonce}` },
+      });
+      expectStatus(noHookTask, [201], "create task after hook removal");
+      taskIds.push(asString(asRecord(noHookTask.json).id, "removed-hook task"));
+      await Bun.sleep(200);
+      expect(
+        hookCount() === stateAfterRestart && stateAfterRestart === 3,
+        "hook removal lost state or delivered another hook",
+      );
+      expect(inventory(ctx) === before, "hook swaps or restart changed the agent inventory");
+      expect(
+        asRecord((await latestScheduleOutput(ctx, scheduleId)).tasks).status === 403,
+        "hook removal changed runtime permissions",
+      );
+
+      // Real catalog content receives its documented task-read permission with or without hooks.
+      const sourceInstall = await ctx.api("POST", "/api/extensions/install", {
+        body: { template: "task-digest" },
+      });
+      expectStatus(sourceInstall, [200], "install catalog source for the fixture");
+      const sourceId = asString(asRecord(asRecord(sourceInstall.json).extension).id, "source id");
+      ids.add(sourceId);
+      const sourceBundle = await ctx.api("GET", `/api/extensions/${sourceId}`);
+      expectStatus(sourceBundle, [200], "read actual installed catalog content");
+      const digest = asRecord(sourceBundle.json) as unknown as {
+        manifest: ExtensionManifest;
+        files: Record<string, string>;
+      };
+      expectStatus(
+        await ctx.api("DELETE", `/api/extensions/${sourceId}`),
+        [200],
+        "remove source installation",
+      );
+      ids.delete(sourceId);
+      const noHookDigest = {
+        ...digest.manifest,
+        assets: { ...digest.manifest.assets, hooks: undefined },
+      };
+      const digestFiles = Object.fromEntries(
+        Object.entries(digest.files).filter(([path]) => path !== digest.manifest.assets.hooks),
+      );
+      const untrustedDigest = {
+        ...noHookDigest,
+        description: "Synthetic copy without trusted task access",
+      };
+      const digestRow = await install(ctx, untrustedDigest, digestFiles);
+      const digestId = asString(digestRow.id, "digest id");
+      ids.add(digestId);
+      await action(ctx, digestId, "enable");
+      const stagedDigest = await install(ctx, noHookDigest, digestFiles);
+      expect(
+        stagedDigest.activeVersion === 1 && stagedDigest.version === 2,
+        "an update silently expanded runtime permissions",
+      );
+      const review = await ctx.api("GET", `/api/extensions/${digestId}`);
+      expect(
+        Array.isArray(asRecord(review.json).operations) &&
+          (asRecord(review.json).operations as string[]).includes("get-tasks") &&
+          !(asRecord(review.json).activeOperations as string[]).includes("get-tasks"),
+        "the activator cannot inspect the additional operation",
+      );
+      const refusedDigest = await ctx.api(
+        "POST",
+        `/api/schedules/${assetId(ctx, digestId, "schedule")}/run`,
+      );
+      expectStatus(refusedDigest, [500], "staged permissions remain unavailable");
+      await action(ctx, digestId, "activate-version", { version: 2 });
+      expectStatus(
+        await ctx.api("POST", "/api/mcp-bridge", {
+          agentId: leadId,
+          body: { tool: "get-tasks", args: { limit: 500 } },
+        }),
+        [400],
+        "ordinary MCP callers retain their public limit",
+      );
+      expect(
+        (await latestScheduleOutput(ctx, assetId(ctx, digestId, "schedule"))).ok === true,
+        "trusted hookless digest could not read tasks",
+      );
+      await install(ctx, digest.manifest, digest.files);
+      const completedTask = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `Synthetic digest event ${ctx.nonce}`,
+          agentId: workerId,
+          routingReason: "human_pinned",
+          source: "api",
+        },
+      });
+      expectStatus(completedTask, [201], "create task for the real digest hook");
+      const completedId = asString(asRecord(completedTask.json).id, "digest task id");
+      taskIds.push(completedId);
+      expectStatus(
+        await ctx.api("GET", "/api/poll", { agentId: workerId }),
+        [200],
+        "claim digest task",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/mcp-bridge", {
+          agentId: workerId,
+          body: {
+            tool: "store-progress",
+            args: { taskId: completedId, status: "completed", output: "Synthetic completion" },
+          },
+        }),
+        [200],
+        "complete digest task",
+      );
+      const completedCount = () =>
+        Number(
+          ctx.db.get<{ value: string }>(
+            sql`SELECT value FROM kv_entries WHERE namespace = ${`extension:${digestId}`} AND key = 'ext:task-digest:completed'`,
+          )?.value ?? 0,
+        );
+      expect(
+        await pollUntil(async () => completedCount() === 1, 8_000, 100),
+        "real digest hook did not update its state",
+      );
+      await Bun.sleep(200);
+      expect(completedCount() === 1, "digest hook received duplicate completion events");
+      const digestResult = await latestScheduleOutput(ctx, assetId(ctx, digestId, "schedule"));
+      expect(
+        digestResult.ok === true &&
+          Number(asRecord(asRecord(digestResult.byAgent)[workerId]).completed) === 1,
+        "trusted digest did not count the completed task for its real worker",
+      );
+      expect(
+        await pollUntil(
+          async () =>
+            !!ctx.db.get(
+              sql`SELECT 1 FROM permission_audit WHERE "principalId" = ${digestId} AND "resourceId" = 'get-tasks' AND decision = 'allow'`,
+            ),
+          8_000,
+          100,
+        ),
+        "trusted task reads lack an extension audit row",
+      );
+
+      const sqlPackage = await ctx.api("POST", "/api/extensions/install", {
+        body: { template: "sql-admin-only" },
+      });
+      expectStatus(sqlPackage, [200], "install real SQL template");
+      const sqlId = asString(asRecord(asRecord(sqlPackage.json).extension).id, "SQL template id");
+      ids.add(sqlId);
+      await action(ctx, sqlId, "enable");
+      const sqlCaller = await ctx.connectMcp(leadId, {
+        headers: { "X-Source-Task-ID": taskIds[0]! },
+      });
+      try {
+        const lookup = asRecord(
+          await sqlCaller.callTool("db-query", { sql: "SELECT 1 AS synthetic" }),
+        );
+        expect(lookup.isError !== true, "real SQL template refused the synthetic task creator");
+      } finally {
+        await sqlCaller.close();
+      }
+      expect(
+        await pollUntil(
+          async () =>
+            !!ctx.db.get(
+              sql`SELECT 1 FROM permission_audit WHERE "principalType" = 'extension' AND "principalId" = ${sqlId} AND "resourceId" = 'db-query' AND decision = 'allow'`,
+            ),
+          8_000,
+          100,
+        ),
+        "SQL template did not exercise its permitted database read",
+      );
+
+      await action(ctx, id, "disable");
+      expectStatus(
+        await ctx.api("DELETE", `/api/extensions/${id}`),
+        [200],
+        "uninstall synthetic package",
+      );
+      ids.delete(id);
+      const reinstalled = await install(
+        ctx,
+        base,
+        Object.fromEntries(Object.entries(files).filter(([path]) => path !== parentFile)),
+      );
+      ids.add(asString(reinstalled.id, "reinstalled id"));
+      expect(reinstalled.id !== id, "reinstall reused the retired installation identity");
+      expect(
+        !!ctx.db.get(sql`SELECT 1 FROM permission_audit WHERE "principalId" = ${id}`),
+        "uninstall erased permission history",
+      );
+      expect(inventory(ctx) === before, "uninstall or reinstall changed the agent inventory");
+    } finally {
+      for (const id of ids) {
+        await ctx.api("POST", `/api/extensions/${id}/disable`);
+        await ctx.api("DELETE", `/api/extensions/${id}`);
+      }
+      if (flagId) await ctx.api("DELETE", `/api/config/${flagId}`);
+      for (const taskId of taskIds)
+        await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
+    }
+  },
+};

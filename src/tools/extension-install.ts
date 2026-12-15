@@ -9,7 +9,14 @@ import {
 } from "./extension-common";
 
 export const EXTENSION_INSTALL_DESCRIPTION =
-  "Install an extension from the catalog by `template` name (extension-catalog, GET /api/extensions/catalog), or from an inline bundle: `manifest` plus a `files` map keyed by bundle path. `template` and `manifest`/`files` are mutually exclusive. Inline bundles are accepted only when the deployment sets EXTENSION_ALLOW_INLINE_INSTALL=true, and only from lead, operator and dashboard-user callers. Workers are denied (403) and stay catalog-only; with the flag off the call fails with inline_install_disabled. Before writing an inline bundle, fetch the hook contract: GET /api/extensions/type-defs returns swarm-extension.d.ts. Install creates the extension, its ext:<name> agent and every asset it declares (scripts, and disabled schedules, workflows and skills). Any authenticated agent may install from the catalog; the installing agent is recorded as createdByAgentId. Workers may install subsequent versions only for their own extensions; those versions remain inactive. A new extension remains disabled until a lead, operator, or dashboard user enables it with extension-enable.";
+  "Install a catalog template by name, or supply an inline manifest and its files. " +
+  "These sources are mutually exclusive. Inline bundles require EXTENSION_ALLOW_INLINE_INSTALL and an authorized Lead, operator, or dashboard user. " +
+  "Workers can install catalog templates and stage versions of their own packages. " +
+  "Hooks are optional. A package needs hooks or at least one asset. Configuration requires hooks. " +
+  "The installation ID and active version identify execution. The API creates no worker. " +
+  "Review supported operations in the catalog and version detail before activation. Updates requesting additional operations remain staged. " +
+  "Scripts become directly callable as their real caller. Schedules, workflows, and skills remain disabled until an authorized caller enables the package. " +
+  "Use extension-enable to enable a new installation. Fetch GET /api/extensions/type-defs before writing hooks.";
 
 const extensionInstallInputSchema = z
   .object({

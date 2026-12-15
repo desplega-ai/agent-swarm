@@ -18,7 +18,7 @@ import type {
   WorkflowRun,
   WorkflowRunStep,
 } from "../types";
-import { checkpointStepWaiting } from "./checkpoint";
+import { checkpointStepPrincipalPause, checkpointStepWaiting } from "./checkpoint";
 import { FOREACH_ITEMS_WAIT_FOR } from "./constants";
 import {
   hasRunningStep,
@@ -31,6 +31,7 @@ import type { AsyncExecutorResult } from "./executors/base";
 import { ForeachConfigSchema } from "./executors/foreach";
 import type { ExecutorRegistry } from "./executors/registry";
 import { systemOneUnresolvedError } from "./executors/system-one-decision";
+import { extensionWorkflowNodeProblems } from "./extension-nodes";
 import {
   effectiveFailurePolicy,
   foreachConcurrencyCap,
@@ -48,6 +49,7 @@ import {
 import { getSecretInputKeys } from "./input";
 import { runWithNodeDeadline } from "./node-timeout";
 import { getRenderedRunWorkflow } from "./run-definition";
+import { resolveWorkflowRunPrincipal, runWithWorkflowPrincipal } from "./run-principal";
 import { recordSettledScriptStep } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
 import { claimAndOweWalk, type SuccessorWalkDebt } from "./successor-routing";
@@ -540,14 +542,29 @@ async function startChild(input: {
     }
   }
 
+  const principal = await resolveWorkflowRunPrincipal({ id: meta.workflowId }, meta.runId, true);
+  if (!principal.ok && principal.pause) {
+    await checkpointStepPrincipalPause(meta.runId, child.id, principal.error, {
+      retryCount: child.retryCount,
+    });
+    return null;
+  }
+  if (!principal.ok && principal.blocked) return { status: "failed", error: principal.error };
+  const problems =
+    principal.ok && principal.extension
+      ? extensionWorkflowNodeProblems({ id: child.nodeId, type: bodyType, config })
+      : [];
+  if (problems.length) return { status: "failed", error: problems.join(" ") };
   const executor = registry.get(bodyType);
   let result: Awaited<ReturnType<typeof executor.run>>;
   try {
-    result = await runWithNodeDeadline({ type: bodyType, config }, executor, {
-      config,
-      context: { ...ctx, ...bodyCtx },
-      meta: { ...meta, stepId: child.id, nodeId: child.nodeId, scriptRun },
-    });
+    result = await runWithWorkflowPrincipal(meta.runId, principal, () =>
+      runWithNodeDeadline({ type: bodyType, config }, executor, {
+        config,
+        context: { ...ctx, ...bodyCtx },
+        meta: { ...meta, stepId: child.id, nodeId: child.nodeId, scriptRun },
+      }),
+    );
   } catch (err) {
     return { status: "failed", error: err instanceof Error ? err.message : String(err) };
   }

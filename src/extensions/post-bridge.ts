@@ -17,7 +17,8 @@ import type {
   VcsProvider,
   WorkflowRunFinishedEvent,
 } from "./contract";
-import { dispatchPost, extensionIdForAgent } from "./dispatcher";
+import { dispatchPost } from "./dispatcher";
+import { extensionOriginId } from "./origin";
 
 let subscribed = false;
 
@@ -47,7 +48,7 @@ const onTaskCreated = observed("task.created", async (data) => {
     await dispatchPost(
       "post.task.created",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: await extensionOriginId("task", task.id) },
     );
 });
 
@@ -66,7 +67,7 @@ const onTaskCompleted = observed("task.completed", async (data) => {
       task,
       output: typeof output === "string" ? output : (task.output ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: await extensionOriginId("task", task.id) },
   );
 });
 
@@ -80,7 +81,7 @@ const onTaskFailed = observed("task.failed", async (data) => {
       task,
       failureReason: typeof failureReason === "string" ? failureReason : (task.failureReason ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: await extensionOriginId("task", task.id) },
   );
 });
 
@@ -90,7 +91,7 @@ const onTaskCancelled = observed("task.cancelled", async (data) => {
     await dispatchPost(
       "post.task.cancelled",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: await extensionOriginId("task", task.id) },
     );
 });
 
@@ -107,7 +108,7 @@ const onTaskSuperseded = observed("task.superseded", async (data) => {
   await dispatchPost(
     "post.task.superseded",
     { task, supersededBy },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: await extensionOriginId("task", task.id) },
   );
 });
 
@@ -121,7 +122,7 @@ const onTaskProgress = observed("task.progress", async (data) => {
       task,
       progress: typeof progress === "string" ? progress : (task.progress ?? ""),
     },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: await extensionOriginId("task", task.id) },
   );
 });
 
@@ -132,7 +133,7 @@ const onTaskSkipped = observed("task.skipped", async (data) => {
   await dispatchPost(
     "post.task.skipped",
     { task, reason: typeof reason === "string" ? reason : (task.failureReason ?? "") },
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: await extensionOriginId("task", task.id) },
   );
 });
 
@@ -142,7 +143,7 @@ const onTaskUnassigned = observed("task.unassigned", async (data) => {
     await dispatchPost(
       "post.task.unassigned",
       { task },
-      { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+      { skipExtensionId: await extensionOriginId("task", task.id) },
     );
 });
 
@@ -161,7 +162,7 @@ const onScheduleFired = observed("schedule.fired", async (data) => {
   const event = data as ScheduleFiredEvent;
   if (!event?.schedule?.id || !event.fireId) return;
   await dispatchPost("post.schedule.fired", event, {
-    skipExtensionId: extensionIdForAgent(event.schedule.createdByAgentId),
+    skipExtensionId: event.originExtensionId,
   });
 });
 
@@ -231,7 +232,7 @@ const onTaskReopened = observed("task.reopened", async (data) => {
       previousFailureReason: text(source.previousFailureReason),
       reason: text(source.reason),
     }),
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: await extensionOriginId("task", task.id) },
   );
 });
 
@@ -279,7 +280,7 @@ const onTaskBudgetRefused = observed("task.budget_refused", async (data) => {
       userBudgetUsd: count(source.userBudgetUsd),
       resetAt,
     }),
-    { skipExtensionId: extensionIdForAgent(task.creatorAgentId) },
+    { skipExtensionId: await extensionOriginId("task", task.id) },
   );
 });
 
@@ -410,7 +411,7 @@ const onMemoryChanged = observed("memory.changed", async (data) => {
   const event = data as MemoryChangedEvent;
   if (!event?.memory?.id || !event.changeId) return;
   await dispatchPost("post.memory.changed", event, {
-    skipExtensionId: extensionIdForAgent(event.actorAgentId),
+    skipExtensionId: event.originExtensionId,
   });
 });
 

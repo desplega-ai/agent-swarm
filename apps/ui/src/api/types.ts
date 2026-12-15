@@ -2364,7 +2364,7 @@ export interface ExtensionManifest {
   version: string;
   runtime: ExtensionRuntime;
   assets: {
-    hooks: string;
+    hooks?: string;
     scripts?: ExtensionScriptAsset[];
     schedules?: ExtensionScheduleAsset[];
     /** Each skill ships as a directory holding SKILL.md and optional files/. */
@@ -2378,6 +2378,8 @@ export interface ExtensionManifest {
 
 /** Row served by `GET /api/extensions/catalog` — a predefined bundle from `templates/extensions/`. */
 export interface ExtensionCatalogItem {
+  hasHooks: boolean;
+  operations: string[];
   name: string;
   description: string;
   /** Semver of the catalog manifest. */
@@ -2415,6 +2417,7 @@ export interface Extension {
 
 /** Row served by `GET /api/extensions/{id}/versions`. */
 export interface ExtensionVersion {
+  operations: string[];
   id: string;
   extensionId: string;
   version: number;
@@ -2450,6 +2453,8 @@ export interface ExtensionRun {
 
 /** `GET /api/extensions/{id}` — the stored record plus its parsed manifest and files. */
 export interface ExtensionBundle {
+  operations: string[];
+  activeOperations: string[];
   extension: Extension;
   manifest: ExtensionManifest;
   files: Record<string, string>;

@@ -5,7 +5,6 @@ declare module "swarm-extension" {
     agentId?: string | null | undefined;
     creatorAgentId?: string | undefined;
     source?:
-      | "chat"
       | "mcp"
       | "slack"
       | "api"
@@ -21,6 +20,7 @@ declare module "swarm-extension" {
       | "linear"
       | "jira"
       | "comb"
+      | "chat"
       | "alert"
       | undefined;
     routingReason?:
@@ -75,7 +75,7 @@ declare module "swarm-extension" {
     parentTaskId?: string | undefined;
     model?: string | undefined;
     modelTier?: "smol" | "regular" | "smart" | "ultra" | undefined;
-    effort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
+    effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max" | undefined;
     profile?: string | undefined;
     modelGroup?: string | undefined;
     fallbackHops?:
@@ -122,19 +122,19 @@ declare module "swarm-extension" {
           sourceAgentId?: string | undefined;
           role?: string | undefined;
           harnessProvider?:
+            | "claude"
             | "codex"
             | "pi"
-            | "opencode"
-            | "claude"
+            | "devin"
             | "claude-managed"
+            | "opencode"
+            | "acp"
+            | "dsh"
+            | "amp"
+            | "cursor"
             | "grok"
             | "fx"
             | "antigravity"
-            | "dsh"
-            | "cursor"
-            | "amp"
-            | "devin"
-            | "acp"
             | undefined;
           leadOnly?: boolean | undefined;
         }
@@ -161,7 +161,6 @@ declare module "swarm-extension" {
       | "superseded"
       | "skipped";
     source:
-      | "chat"
       | "mcp"
       | "slack"
       | "api"
@@ -177,6 +176,7 @@ declare module "swarm-extension" {
       | "linear"
       | "jira"
       | "comb"
+      | "chat"
       | "alert";
     tags: string[];
     priority: number;
@@ -208,10 +208,10 @@ declare module "swarm-extension" {
     finishedAt?: string | undefined;
     notifiedAt?: string | undefined;
     statusKind?:
-      | "error"
       | "agent"
       | "system"
       | "workflow"
+      | "error"
       | "user"
       | "external"
       | "runner"
@@ -266,11 +266,11 @@ declare module "swarm-extension" {
     claudeSessionId?: string | undefined;
     model?: string | undefined;
     modelTier?: "smol" | "regular" | "smart" | "ultra" | undefined;
-    effort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
+    effort?: "off" | "low" | "medium" | "high" | "xhigh" | "max" | undefined;
     resolvedModel?: string | undefined;
     modelSource?: string | undefined;
     modelAlias?: string | undefined;
-    resolvedEffort?: "low" | "medium" | "high" | "xhigh" | "max" | "off" | undefined;
+    resolvedEffort?: "off" | "low" | "medium" | "high" | "xhigh" | "max" | undefined;
     profile?: string | undefined;
     resolvedProfile?: string | undefined;
     modelGroup?: string | undefined;
@@ -325,19 +325,19 @@ declare module "swarm-extension" {
     requestedByUserId?: string | undefined;
     swarmVersion?: string | undefined;
     provider?:
+      | "claude"
       | "codex"
       | "pi"
-      | "opencode"
-      | "claude"
+      | "devin"
       | "claude-managed"
+      | "opencode"
+      | "acp"
+      | "dsh"
+      | "amp"
+      | "cursor"
       | "grok"
       | "fx"
       | "antigravity"
-      | "dsh"
-      | "cursor"
-      | "amp"
-      | "devin"
-      | "acp"
       | undefined;
     providerMeta?: Record<string, unknown> | undefined;
     harnessVariant?: string | undefined;
@@ -349,19 +349,19 @@ declare module "swarm-extension" {
           sourceAgentId?: string | undefined;
           role?: string | undefined;
           harnessProvider?:
+            | "claude"
             | "codex"
             | "pi"
-            | "opencode"
-            | "claude"
+            | "devin"
             | "claude-managed"
+            | "opencode"
+            | "acp"
+            | "dsh"
+            | "amp"
+            | "cursor"
             | "grok"
             | "fx"
             | "antigravity"
-            | "dsh"
-            | "cursor"
-            | "amp"
-            | "devin"
-            | "acp"
             | undefined;
           leadOnly?: boolean | undefined;
         }
@@ -385,7 +385,7 @@ declare module "swarm-extension" {
 
   export type SteerMode = "steer" | "queue";
 
-  export type SteeringSource = "chat" | "mcp" | "slack" | "api" | "ui" | "script" | "app-page";
+  export type SteeringSource = "mcp" | "slack" | "api" | "ui" | "chat" | "script" | "app-page";
 
   export type RequestInfo = {
     sessionId: string | undefined;
@@ -395,8 +395,9 @@ declare module "swarm-extension" {
     taskClaimEpoch?: number | undefined;
     auditSourceTaskId: string | undefined;
     contextKey: string | undefined;
-    callOrigin: "native" | "mcp" | "extension" | "script-sdk";
+    callOrigin: "mcp" | "extension" | "native" | "script-sdk";
     harness?: string | undefined;
+    extension?: ExtensionPrincipal | undefined;
   };
 
   import type { SwarmSdk } from "swarm-sdk";
@@ -430,7 +431,7 @@ declare module "swarm-extension" {
     version: string;
     runtime: Runtime;
     assets: {
-      hooks: string;
+      hooks?: string;
       scripts?: readonly ExtensionScriptAsset[];
       schedules?: readonly ExtensionScheduleAsset[];
       workflows?: readonly ExtensionWorkflowAsset[];
@@ -827,6 +828,7 @@ declare module "swarm-extension" {
   }
   /** A schedule fired: one event per claimed occurrence (timer, catch-up) or manual run. Defer-task wake-ups never fire it. */
   export interface ScheduleFiredEvent {
+    originExtensionId?: string;
     schedule: ScheduleRef;
     trigger: "timer" | "catch-up" | "manual";
     /** The occurrence that was claimed. Absent for a manual run of a recurring schedule. */
@@ -967,6 +969,7 @@ declare module "swarm-extension" {
   }
   /** One logical memory write, sent after it commits. Fetch the content by id under your own permissions. */
   export interface MemoryChangedEvent {
+    originExtensionId?: string;
     action: "stored" | "edited" | "moved" | "deleted";
     /** Every chunk the write touched. */
     memoryIds: string[];

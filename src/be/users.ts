@@ -29,6 +29,7 @@ import type { ScriptRunProvenance } from "../utils/request-auth-context";
 import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secret-scrubber";
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
+import { isRetiredExtensionAgent } from "./db/agents";
 import { applyDefaultRole } from "./rbac-roles";
 import { getStorage } from "./storage";
 import { validateRuntimeTokenTtlHours } from "./swarm-config-guard";
@@ -1031,6 +1032,7 @@ export async function resolveSessionToken(
       : null;
   }
 
+  if (row.agentId && (await isRetiredExtensionAgent(row.agentId))) return null;
   const nowMs = Date.now();
   if (options.touch !== false && tokenTouchDue(`session:${row.id}`, nowMs)) {
     try {

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SerializationFailureError } from "@desplega/storage";
 import { z } from "zod";
+import { isRetiredExtensionAgent } from "@/be/db/agents";
 import { getStorage } from "@/be/storage";
 import { initAgentMail, resetAgentMail } from "../agentmail";
 import {
@@ -554,6 +555,23 @@ export async function handleCore(
       return true;
     }
     setRequestAuth(req, auth);
+  }
+
+  if (
+    auth?.kind === "extension" &&
+    (req.method !== "POST" ||
+      pathSegments.join("/") !== "api/mcp-bridge" ||
+      req.headers["x-agent-id"] ||
+      req.headers["x-page-id"])
+  ) {
+    jsonError(res, "Extension credentials can only invoke the SDK bridge without an agent", 403);
+    return true;
+  }
+
+  const claimedAgentId = req.headers["x-agent-id"];
+  if (typeof claimedAgentId === "string" && (await isRetiredExtensionAgent(claimedAgentId))) {
+    jsonError(res, "Legacy extension identities cannot authenticate", 403);
+    return true;
   }
 
   // A user token never gains agent identity from X-Agent-ID, on /mcp, /api/poll

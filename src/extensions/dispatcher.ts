@@ -2,10 +2,10 @@ import { isInTransaction } from "../be/db-client";
 import { setAssetsEnabled } from "../be/extensions/assets";
 import { insertExtensionRun, recordExtensionFailure, setExtensionState } from "../be/extensions/db";
 import { withSpan } from "../otel";
-import { grantLeadEquivalence, revokeLeadEquivalence } from "../rbac/elevated-agents";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { SwarmEventMap, ToolSource } from "./contract";
 import { buildCtx } from "./ctx";
+import { revokeExtensionCredentials } from "./identity";
 import type { ExtensionHandler, LoadedExtension } from "./loader";
 
 type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
@@ -43,8 +43,7 @@ export type PreDispatchResult<E extends PreEventName> =
     };
 
 const registry = new Map<string, LoadedExtension>();
-const extensionAgentIds = new Set<string>();
-const extensionByAgent = new Map<string, string>();
+const activeInvocations = new Map<LoadedExtension, Set<AbortController>>();
 
 export class ExtensionAbortedError extends Error {
   constructor() {
@@ -55,33 +54,6 @@ export class ExtensionAbortedError extends Error {
 
 export function isRegistered(id: string): boolean {
   return registry.has(id);
-}
-
-export function isExtensionAgentId(agentId: string | null | undefined): boolean {
-  return !!agentId && extensionAgentIds.has(agentId);
-}
-
-/**
- * Per-process secret that authenticates extension-originated loopback calls. Only the
- * in-process `ctx.swarm` SDK holds it; the bridge grants `callOrigin: "extension"` solely
- * when the request presents it, so an agent header alone can never claim that origin.
- */
-const extensionBridgeToken = crypto.randomUUID();
-
-export function getExtensionBridgeToken(): string {
-  return extensionBridgeToken;
-}
-
-/** Resolve the bridge call origin from the agent identity plus the per-process token. */
-export function resolveBridgeCallOrigin(
-  agentId: string | undefined,
-  token: string | undefined,
-): "extension" | "script-sdk" {
-  return isExtensionAgentId(agentId) && token === extensionBridgeToken ? "extension" : "script-sdk";
-}
-
-export function extensionIdForAgent(agentId: string | null | undefined): string | undefined {
-  return agentId && isExtensionAgentId(agentId) ? extensionByAgent.get(agentId) : undefined;
 }
 
 class ExtensionTimeoutError extends Error {
@@ -298,6 +270,7 @@ async function markFailure(
     if (!next) return;
     loaded.record = next;
     if (next.status === "auto-disabled") {
+      revokeExtensionCredentials(next.id);
       unregister(next.id);
       await loaded.dispose();
       // Same rule as an explicit disable: its assets pause, and enable restores them.
@@ -319,14 +292,19 @@ async function runHandler(
   timeoutMs?: number,
 ): Promise<{ ok: true; result: unknown; durationMs: number } | { ok: false }> {
   const controller = new AbortController();
+  const invocations = activeInvocations.get(loaded) ?? new Set<AbortController>();
+  activeInvocations.set(loaded, invocations);
+  invocations.add(controller);
   const startedAt = Date.now();
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    const timeoutPromise = new Promise<never>((_, reject) => {
+    const aborted = new Promise<never>((_, reject) => {
+      controller.signal.addEventListener("abort", () => reject(controller.signal.reason), {
+        once: true,
+      });
       timeout = setTimeout(
         () => {
-          controller.abort();
-          reject(new ExtensionTimeoutError());
+          controller.abort(new ExtensionTimeoutError());
         },
         Math.min(positiveEnv("EXTENSION_HANDLER_TIMEOUT_MS", 5_000), timeoutMs ?? Infinity),
       );
@@ -340,7 +318,7 @@ async function runHandler(
             Promise.resolve().then(() =>
               handler.handler(payload as never, buildCtx(loaded, event, controller.signal)),
             ),
-            timeoutPromise,
+            aborted,
           ]);
           const blocked =
             event.startsWith("pre.") &&
@@ -369,9 +347,14 @@ async function runHandler(
     const durationMs = Date.now() - startedAt;
     return { ok: true, result, durationMs };
   } catch (error) {
+    controller.abort(new ExtensionAbortedError());
+    if (error instanceof ExtensionAbortedError) return { ok: false };
     await markFailure(loaded, event, error, Date.now() - startedAt, payload);
     return { ok: false };
   } finally {
+    controller.abort(new ExtensionAbortedError());
+    invocations.delete(controller);
+    if (invocations.size === 0) activeInvocations.delete(loaded);
     if (timeout) clearTimeout(timeout);
   }
 }
@@ -409,23 +392,18 @@ function mergePayload(
 }
 
 export function registerLoaded(loaded: LoadedExtension): void {
-  unregister(loaded.record.id);
+  const previous = unregister(loaded.record.id);
+  if (previous && previous.record.activeVersion !== loaded.record.activeVersion)
+    revokeExtensionCredentials(loaded.record.id);
   registry.set(loaded.record.id, loaded);
-  if (loaded.record.agentId) {
-    extensionAgentIds.add(loaded.record.agentId);
-    extensionByAgent.set(loaded.record.agentId, loaded.record.id);
-    grantLeadEquivalence(loaded.record.agentId);
-  }
 }
 
 export function unregister(extensionId: string): LoadedExtension | undefined {
   const loaded = registry.get(extensionId);
   registry.delete(extensionId);
-  if (loaded?.record.agentId) {
-    extensionAgentIds.delete(loaded.record.agentId);
-    extensionByAgent.delete(loaded.record.agentId);
-    revokeLeadEquivalence(loaded.record.agentId);
-  }
+  if (loaded)
+    for (const controller of activeInvocations.get(loaded) ?? [])
+      controller.abort(new ExtensionAbortedError());
   return loaded;
 }
 
@@ -485,7 +463,7 @@ async function runPreChain<E extends PreEventName>(
   const mergedData: Record<string, unknown> = {};
   let modified = false;
   for (const { loaded, handler } of handlers) {
-    if (!isRegistered(loaded.record.id)) continue;
+    if (registry.get(loaded.record.id) !== loaded) continue;
     const run = await runHandler(
       loaded,
       handler,
@@ -603,7 +581,7 @@ export async function dispatchPost<E extends PostEventName>(
     async (span) => {
       let failed = 0;
       for (const { loaded, handler } of handlers) {
-        if (!isRegistered(loaded.record.id)) continue;
+        if (registry.get(loaded.record.id) !== loaded) continue;
         const run = await runHandler(loaded, handler, event, payload);
         if (run.ok) {
           await markSuccess(loaded);

@@ -685,7 +685,10 @@ async function callBridgeApi(
 ): Promise<unknown> {
   let request: BridgeRequest | null;
   try {
-    request = bridgeRequestFor(name, args);
+    // Installation credentials use one verified permission boundary for every SDK call.
+    request = Redacted.value(config.apiKey).startsWith("asext_")
+      ? null
+      : bridgeRequestFor(name, args);
   } catch (error) {
     // bridgeRequestFor only throws on a missing or malformed argument.
     throw new SwarmToolError(error instanceof Error ? error.message : String(error), {

@@ -13,6 +13,11 @@ import {
 } from "@desplega/storage";
 
 export class SqliteAgentsRepository extends BaseAgentsRepository {
+  protected agentForeignKeys(): Promise<Array<{ tableName: string; columnName: string }>> {
+    return this.db.query(
+      sql`SELECT m.name AS "tableName", p."from" AS "columnName" FROM sqlite_schema m JOIN pragma_foreign_key_list(m.name) p WHERE m.type = 'table' AND p."table" = 'agents'`,
+    );
+  }
   protected logOrder(): SqlQuery {
     return new SqlQuery(["rowid"], []);
   }

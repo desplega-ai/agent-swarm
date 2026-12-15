@@ -223,7 +223,27 @@ const EXTENSION_ROLE = "extension";
 
 const notExtension = sql`COALESCE(role, '') != ${EXTENSION_ROLE}`;
 
+export type LegacyExtensionIdentityRow = {
+  id: string;
+  extensionId: string | null;
+  extensionName: string;
+  agentSnapshot: string;
+  defaultLinks: string;
+  convertedAt: string | null;
+  createdAt: string;
+  created_by: string | null;
+  updated_by: string | null;
+};
+
 export interface AgentsRepository {
+  findLegacyExtensionIdentity(id: string): Promise<LegacyExtensionIdentityRow | null>;
+  listLegacyExtensionIdentities(): Promise<LegacyExtensionIdentityRow[]>;
+  recordLegacyExtensionIdentity(row: LegacyExtensionIdentityRow): Promise<void>;
+  completeLegacyExtensionIdentity(id: string, now: string): Promise<void>;
+  archiveLegacyDefaultLinks(id: string, links: string): Promise<void>;
+  legacyExtensionDeleteBlockers(id: string): Promise<string[]>;
+  legacyCreationTime(id: string): Promise<string | null>;
+  listLegacySkillLinks(id: string): Promise<Array<AgentInstallRow & { skillId: string }>>;
   // ---- agents ----
   findAgentById(id: string): Promise<AgentRow | null>;
   /** The identity columns only: no profile markdown, for per-request auth checks. */
@@ -659,6 +679,67 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
   async deleteAgent(id: string): Promise<number> {
     const result = await this.db.run(sql`DELETE FROM agents WHERE id = ${id}`);
     return result.changes;
+  }
+
+  findLegacyExtensionIdentity(id: string): Promise<LegacyExtensionIdentityRow | null> {
+    return this.db.get(sql`SELECT * FROM extension_identity_retirements WHERE id = ${id}`);
+  }
+  listLegacyExtensionIdentities(): Promise<LegacyExtensionIdentityRow[]> {
+    return this.db.query(sql`SELECT * FROM extension_identity_retirements ORDER BY id`);
+  }
+  async recordLegacyExtensionIdentity(row: LegacyExtensionIdentityRow): Promise<void> {
+    await this.db.run(sql`INSERT INTO extension_identity_retirements (id, "extensionId", "extensionName", "agentSnapshot", "defaultLinks", "convertedAt", "createdAt", created_by, updated_by)
+      VALUES (${row.id}, ${row.extensionId}, ${row.extensionName}, ${row.agentSnapshot}, ${row.defaultLinks}, ${row.convertedAt}, ${row.createdAt}, ${row.created_by}, ${row.updated_by}) ON CONFLICT (id) DO NOTHING`);
+  }
+  async completeLegacyExtensionIdentity(id: string, now: string): Promise<void> {
+    await this.db.run(
+      sql`UPDATE extension_identity_retirements SET "convertedAt" = ${now}, updated_by = 'system:extension-migration' WHERE id = ${id}`,
+    );
+  }
+  async archiveLegacyDefaultLinks(id: string, links: string): Promise<void> {
+    await this.db.run(
+      sql`UPDATE extension_identity_retirements SET "defaultLinks" = ${links}, updated_by = 'system:extension-migration' WHERE id = ${id}`,
+    );
+  }
+  async legacyCreationTime(id: string): Promise<string | null> {
+    return (
+      (
+        await this.db.get<{ at: string }>(
+          sql`SELECT MIN("createdAt") AS at FROM agent_log WHERE "agentId" = ${id} AND "eventType" = 'agent_joined'`,
+        )
+      )?.at ?? null
+    );
+  }
+  listLegacySkillLinks(id: string): Promise<Array<AgentInstallRow & { skillId: string }>> {
+    return this.db.query(sql`SELECT * FROM agent_skills WHERE "agentId" = ${id} ORDER BY id`);
+  }
+  protected abstract agentForeignKeys(): Promise<Array<{ tableName: string; columnName: string }>>;
+  async legacyExtensionDeleteBlockers(id: string): Promise<string[]> {
+    // Discover every current FK, including future schema additions. Tokens are revoked separately.
+    const foreignKeys = await this.agentForeignKeys();
+    const references = foreignKeys
+      .filter((row) => !["agent_skills", "session_tokens"].includes(row.tableName))
+      .map((row) => [row.tableName, row.columnName]);
+    references.push(
+      ["scheduled_tasks", "createdByAgentId"],
+      ["scheduled_tasks", "targetAgentId"],
+      ["workflows", "createdByAgentId"],
+      ["workflows", "updatedByAgentId"],
+      ["agent_tasks", "agentId"],
+      ["agent_tasks", "offeredTo"],
+    );
+    const reasons: string[] = [];
+    for (const [table, column] of references) {
+      const row = await this.db.get<{ n: number }>(
+        sql`SELECT COUNT(*) AS n FROM ${sqlIdent(table!)} WHERE ${sqlIdent(column!)} = ${id}`,
+      );
+      if (Number(row?.n ?? 0)) reasons.push(`${table}.${column}`);
+    }
+    const runs = await this.db.get<{ n: number }>(
+      sql`SELECT COUNT(*) AS n FROM workflow_runs WHERE status IN ('running', 'waiting') AND ("triggeredByAgentId" = ${id} OR principal LIKE ${`%${id}%`})`,
+    );
+    if (Number(runs?.n ?? 0)) reasons.push("pending workflow runs");
+    return reasons;
   }
 
   async countDeleteBlockers(

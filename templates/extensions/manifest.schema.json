@@ -153,9 +153,6 @@
           }
         }
       },
-      "required": [
-        "hooks"
-      ],
       "additionalProperties": false
     },
     "homepage": {

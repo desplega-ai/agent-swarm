@@ -8,6 +8,7 @@ import { scrubObject } from "./utils/secret-scrubber";
  * (`integrations:kapso`), so its siblings under `integrations:` stay writable.
  */
 const RESERVED_FAMILIES = new Map([
+  ["extension", "Only the installed extension can change its state."],
   ["durable", "namespace holds durable object state; it is written only by object calls"],
   ["apps", "namespace is reserved for swarm apps; use the app row endpoints"],
   // step-9: Comb's "Send to swarm" claims (`comb:sent`).

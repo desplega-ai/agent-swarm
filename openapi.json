@@ -2523,9 +2523,6 @@
                 }
               }
             },
-            "required": [
-              "hooks"
-            ],
             "additionalProperties": false
           },
           "homepage": {
@@ -2611,6 +2608,15 @@
           "manifestFile": {
             "type": "string"
           },
+          "hasHooks": {
+            "type": "boolean"
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "assets": {
             "type": "object",
             "additionalProperties": {
@@ -2651,6 +2657,8 @@
           "description",
           "version",
           "manifestFile",
+          "hasHooks",
+          "operations",
           "assets",
           "readme",
           "installed"
@@ -27721,16 +27729,6 @@
                 }
               }
             }
-          },
-          "409": {
-            "description": "The ext:<name> agent name is held by an agent that is not an extension identity",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
           }
         }
       }
@@ -27865,6 +27863,18 @@
                     "manifest": {
                       "$ref": "#/components/schemas/ExtensionManifest"
                     },
+                    "operations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "activeOperations": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "files": {
                       "type": "object",
                       "additionalProperties": {
@@ -27875,6 +27885,8 @@
                   "required": [
                     "extension",
                     "manifest",
+                    "operations",
+                    "activeOperations",
                     "files"
                   ]
                 }
@@ -28165,7 +28177,25 @@
                     "versions": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/ExtensionVersion"
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/ExtensionVersion"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "operations": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "operations"
+                            ]
+                          }
+                        ]
                       }
                     }
                   },
@@ -28325,16 +28355,6 @@
           },
           "404": {
             "description": "Extension not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The ext:<name> agent name is held by an agent that is not an extension identity",
             "content": {
               "application/json": {
                 "schema": {
@@ -28502,16 +28522,6 @@
           },
           "404": {
             "description": "Extension or version not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "The ext:<name> agent name is held by an agent that is not an extension identity",
             "content": {
               "application/json": {
                 "schema": {

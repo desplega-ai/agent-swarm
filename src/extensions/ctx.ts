@@ -4,10 +4,10 @@ import { invokeToolInProcess } from "../http/mcp-bridge";
 import { SDK_TOOL_NAME_MAP } from "../scripts-runtime/sdk-allowlist";
 import { SwarmConfig } from "../scripts-runtime/swarm-config";
 import { createSwarmSdk } from "../scripts-runtime/swarm-sdk";
-import { getApiKey } from "../utils/api-key";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import type { ApiCtx, ExtensionLogger, ExtensionState, SwarmEventMap } from "./contract";
-import { ExtensionAbortedError, getExtensionBridgeToken, isRegistered } from "./dispatcher";
+import { ExtensionAbortedError, listRegistered } from "./dispatcher";
+import { acquireExtensionCredential } from "./identity";
 import { getExtensionLoopbackBaseUrl } from "./lifecycle";
 import type { LoadedExtension } from "./loader";
 
@@ -26,12 +26,11 @@ async function callExtensionTool(
   toolName: string,
   args?: unknown,
 ): Promise<WireToolResult> {
-  if (!loaded.record.agentId) throw new Error("Extension agent identity is missing");
   return wireResult(
     await invokeToolInProcess({
       toolName,
       args,
-      agentId: loaded.record.agentId,
+      extension: { extensionId: loaded.record.id, version: loaded.record.activeVersion },
       callOrigin: "extension",
     }),
   );
@@ -125,7 +124,7 @@ export function buildCtx(
   signal: AbortSignal,
 ): ApiCtx {
   const assertActive = () => {
-    if (signal.aborted || !isRegistered(loaded.record.id)) throw new ExtensionAbortedError();
+    if (signal.aborted || !listRegistered().includes(loaded)) throw new ExtensionAbortedError();
   };
   const guard = <T extends object>(target: T): T =>
     new Proxy(target, {
@@ -139,22 +138,50 @@ export function buildCtx(
       },
     });
 
-  // Defer SDK construction until a call, because boot precedes the HTTP listener.
-  let sdk: ReturnType<typeof createSwarmSdk> | undefined;
+  let credentialPromise: ReturnType<typeof acquireExtensionCredential> | undefined;
+  let sdkPromise: Promise<{ sdk: ReturnType<typeof createSwarmSdk> }> | undefined;
+  signal.addEventListener(
+    "abort",
+    () => {
+      void credentialPromise?.then((credential) => credential.release()).catch(() => {});
+    },
+    { once: true },
+  );
+  // Defer issuance until the first SDK call and share it across this invocation.
   const getSdk = () => {
-    if (!loaded.record.agentId) throw new Error("Extension agent identity is missing");
-    sdk ??= createSwarmSdk(
-      new SwarmConfig({
-        system: {
-          apiKey: { value: getApiKey(), isSecret: true },
-          agentId: { value: loaded.record.agentId, isSecret: false },
-          mcpBaseUrl: { value: getExtensionLoopbackBaseUrl(), isSecret: false },
-          extensionToken: { value: getExtensionBridgeToken(), isSecret: true },
-        },
-        user: {},
-      }),
-    );
-    return sdk;
+    assertActive();
+    sdkPromise ??= (async () => {
+      credentialPromise = acquireExtensionCredential({
+        extensionId: loaded.record.id,
+        version: loaded.record.activeVersion,
+      });
+      const credential = await credentialPromise;
+      try {
+        assertActive();
+        const sdk = createSwarmSdk(
+          new SwarmConfig({
+            system: {
+              apiKey: { value: credential.apiKey, isSecret: true },
+              agentId: { value: "", isSecret: false },
+              mcpBaseUrl: { value: getExtensionLoopbackBaseUrl(), isSecret: false },
+            },
+            user: {},
+          }),
+          { signal },
+        );
+        // The SDK proxy exposes every property as a tool, including Promise's `then`.
+        return { sdk };
+      } catch (error) {
+        await credential.release();
+        throw error;
+      }
+    })();
+    return sdkPromise;
+  };
+  const withSdk = async (call: (sdk: ReturnType<typeof createSwarmSdk>) => Promise<unknown>) => {
+    const { sdk } = await getSdk();
+    assertActive();
+    return await call(sdk);
   };
   const swarmProxy = (room = false): object =>
     new Proxy(
@@ -165,8 +192,10 @@ export function buildCtx(
           if (typeof property !== "string") return undefined;
           return async (...args: unknown[]) => {
             assertActive();
-            const target = room ? getSdk().room : getSdk();
-            return await Reflect.apply(Reflect.get(target, property), target, args);
+            return await withSdk(async (sdk) => {
+              const target = room ? sdk.room : sdk;
+              return await Reflect.apply(Reflect.get(target, property), target, args);
+            });
           };
         },
       },

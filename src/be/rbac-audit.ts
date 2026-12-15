@@ -18,10 +18,14 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { AdmissionDecision, RbacCheck, RbacDecision } from "../rbac";
 import { isEnvFlagEnabled } from "../utils/env-flag";
+import { getCurrentRunProvenance } from "../utils/request-auth-context";
 import { getStorage } from "./storage";
 
 type AuditRow = {
-  principalType: "agent" | "user" | "operator" | "guest";
+  extensionVersion?: number | null;
+  sourceStepId?: string | null;
+  sourceScriptRunId?: string | null;
+  principalType: "agent" | "user" | "operator" | "guest" | "extension";
   principalId: string | null;
   originatorUserId: string | null;
   verb: string;
@@ -56,6 +60,8 @@ function isAuditDisabled(): boolean {
 
 function principalIdOf(principal: RbacCheck["principal"]): string | null {
   switch (principal.kind) {
+    case "extension":
+      return principal.extensionId;
     case "agent":
       return principal.agentId;
     case "user":
@@ -69,6 +75,8 @@ function principalIdOf(principal: RbacCheck["principal"]): string | null {
 function resourceIdOf(resource: RbacCheck["resource"]): string | null {
   if (!resource) return null;
   switch (resource.kind) {
+    case "extension-operation":
+      return resource.operation;
     case "task":
       return resource.taskId;
     case "agent":
@@ -92,6 +100,8 @@ function resourceIdOf(resource: RbacCheck["resource"]): string | null {
 
 function toRow(check: RbacCheck, decision: RbacDecision): AuditRow {
   return {
+    extensionVersion: check.principal.kind === "extension" ? check.principal.version : null,
+    ...getCurrentRunProvenance(),
     principalType: check.principal.kind,
     principalId: principalIdOf(check.principal),
     // Reserved: slice-1 RbacCheck carries no originating-user field yet.

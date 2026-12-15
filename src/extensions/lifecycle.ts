@@ -10,8 +10,11 @@ import {
 } from "../be/extensions/assets";
 import {
   activateExtensionVersionSnapshot,
+  bundleContentHash,
   deleteExtension,
+  ExtensionOwnershipError,
   getExtensionById,
+  getExtensionByName,
   getExtensionVersion,
   type InstallExtensionArgs,
   type InstallExtensionResult,
@@ -20,15 +23,21 @@ import {
   listExtensions,
   pruneExtensionRuns,
   setExtensionState,
+  updateExtensionMeta,
 } from "../be/extensions/db";
 import type { Extension } from "../types";
 import { ExtensionManifestSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { listRegistered, registerLoaded, unregister } from "./dispatcher";
-import { deactivateExtensionAgent, ensureExtensionAgent } from "./identity";
+import {
+  extensionOperations,
+  revokeExtensionCredentials,
+  supportedExtensionOperations,
+} from "./identity";
 import {
   cleanExtensionTmpRoot,
   type LoadableExtension,
+  type LoadedExtension,
   loadExtension,
   removeExtensionTmpRoot,
 } from "./loader";
@@ -122,43 +131,129 @@ async function recordLifecycleRequest(
   });
 }
 
+const LEGACY_BLOCKED = "This legacy installation requires ownership conversion before execution";
+
+async function checkCurrent(name: string, expected: Extension | null): Promise<void> {
+  const live = await getExtensionByName(name, true);
+  if (
+    live?.id !== expected?.id ||
+    live?.updatedAt !== expected?.updatedAt ||
+    live?.version !== expected?.version ||
+    live?.agentId !== expected?.agentId ||
+    (live && expected && extensionFingerprint(live) !== extensionFingerprint(expected))
+  ) {
+    throw new ExtensionLifecycleError("The installation changed. Retry the request.");
+  }
+}
+
+function requireEmptyConfiguration(config: Record<string, unknown>) {
+  if (Object.keys(config).length)
+    throw new ExtensionLifecycleError(
+      "An extension without hooks requires empty configuration. Clear existing settings explicitly.",
+    );
+}
+
+async function prepare(input: LoadableExtension, recordErrors = false) {
+  if (input.record.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  if (input.manifest.assets.hooks) return loadExtension(input, { recordErrors });
+  requireEmptyConfiguration(JSON.parse(input.record.configJson));
+}
+
+// Publish only after commit. A failed write leaves existing handlers and credentials intact.
+async function commitPrepared<T extends { extension: Extension }>(
+  current: Extension,
+  loaded: LoadedExtension | undefined,
+  write: () => Promise<T>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await getStorage().transaction(async () => {
+      await checkCurrent(current.name, current);
+      return write();
+    });
+  } catch (error) {
+    await loaded?.dispose();
+    throw error;
+  }
+  const { extension } = result;
+  const previous = unregister(extension.id);
+  if (
+    current.activeVersion !== extension.activeVersion ||
+    (previous && previous.record.activeVersion !== extension.activeVersion)
+  ) {
+    revokeExtensionCredentials(extension.id);
+  }
+  if (loaded) {
+    loaded.record = extension;
+    registerLoaded(loaded);
+  }
+  attemptedFingerprints.set(extension.id, extensionFingerprint(extension));
+  if (previous) {
+    await previous
+      .dispose()
+      .catch(() => console.warn("[extensions] Failed to remove previous hook files"));
+  }
+  return result;
+}
+
+async function markEnabled(id: string, by?: string | null): Promise<Extension> {
+  await setAssetsEnabled(id, true, by);
+  const enabled = await setExtensionState(id, {
+    enabled: true,
+    status: "enabled",
+    consecutiveFailures: 0,
+    lastError: null,
+    updatedBy: by,
+  });
+  if (!enabled) throw new ExtensionLifecycleError("Extension not found", 404);
+  return enabled;
+}
+
 export async function enableExtension(
   id: string,
   opts: { by?: string | null; agentId?: string } = {},
 ): Promise<Extension> {
   initExtensionPostBridge();
-  let record = await getExtensionById(id);
+  const record = await getExtensionById(id);
   if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
-
   await recordLifecycleRequest(record, "enable", opts.agentId);
-  const agentId = await ensureExtensionAgent(record.name);
-  const identified = await setExtensionState(id, { agentId, updatedBy: opts.by });
-  if (!identified) throw new ExtensionLifecycleError("Extension not found", 404);
-  record = identified;
-
-  await removeRegistered(id);
   attemptedFingerprints.set(id, extensionFingerprint(record));
-  const loaded = await loadExtension(await loadableExtension(record));
-  registerLoaded(loaded);
-  try {
-    // After the hooks load: a load error leaves the assets paused.
-    await setAssetsEnabled(id, true, opts.by);
-    const enabled = await setExtensionState(id, {
-      enabled: true,
-      status: "enabled",
-      consecutiveFailures: 0,
-      lastError: null,
-      agentId,
-      updatedBy: opts.by,
-    });
-    if (!enabled) throw new ExtensionLifecycleError("Extension not found", 404);
-    loaded.record = enabled;
-    attemptedFingerprints.set(id, extensionFingerprint(enabled));
-    return enabled;
-  } catch (error) {
-    await removeRegistered(id);
-    throw error;
+  if (record.agentId) {
+    if (record.enabled && record.lastError !== LEGACY_BLOCKED)
+      await setExtensionState(id, { status: "error", lastError: LEGACY_BLOCKED });
+    throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   }
+  const loaded = await prepare(
+    await loadableExtension(record),
+    !listRegistered().some((item) => item.record.id === id),
+  );
+  const result = await commitPrepared(record, loaded, async () => ({
+    extension: await markEnabled(id, opts.by),
+  }));
+  return result.extension;
+}
+
+export async function patchExtension(
+  record: Extension,
+  args: Parameters<typeof updateExtensionMeta>[1],
+): Promise<Extension> {
+  const input = await loadableExtension({
+    ...record,
+    configJson: args.config === undefined ? record.configJson : JSON.stringify(args.config),
+    priority: args.priority ?? record.priority,
+  });
+  // Only enable can import a disabled draft. Hookless configuration needs no code.
+  const loaded = record.enabled || !input.manifest.assets.hooks ? await prepare(input) : undefined;
+  const write = async () => {
+    const extension = await updateExtensionMeta(record.id, args);
+    if (!extension) throw new ExtensionLifecycleError("Extension not found", 404);
+    return { extension };
+  };
+  if (record.enabled) return (await commitPrepared(record, loaded, write)).extension;
+  return getStorage().transaction(async () => {
+    await checkCurrent(record.name, record);
+    return (await write()).extension;
+  });
 }
 
 export async function disableExtension(
@@ -168,16 +263,20 @@ export async function disableExtension(
   const record = await getExtensionById(id);
   if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
   await recordLifecycleRequest(record, "disable", opts.agentId);
-  await setAssetsEnabled(id, false, opts.by);
-  await removeRegistered(id);
-  attemptedFingerprints.delete(id);
-  await deactivateExtensionAgent(record.name);
-  const disabled = await setExtensionState(id, {
-    enabled: false,
-    status: "disabled",
-    updatedBy: opts.by,
+  const disabled = await getStorage().transaction(async () => {
+    await checkCurrent(record.name, record);
+    await setAssetsEnabled(id, false, opts.by);
+    const row = await setExtensionState(id, {
+      enabled: false,
+      status: "disabled",
+      updatedBy: opts.by,
+    });
+    if (!row) throw new ExtensionLifecycleError("Extension not found", 404);
+    return row;
   });
-  if (!disabled) throw new ExtensionLifecycleError("Extension not found", 404);
+  attemptedFingerprints.delete(id);
+  revokeExtensionCredentials(id);
+  await removeRegistered(id);
   return disabled;
 }
 
@@ -188,53 +287,18 @@ export async function activateVersion(
 ): Promise<Extension> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
-  if (!(await getExtensionVersion(id, version))) {
-    throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
-  }
-
-  const snapshot = await getExtensionVersion(id, version);
-  if (!snapshot) {
-    throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
-  }
-  const plan = await planAssets(
-    ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
-    JSON.parse(snapshot.filesJson) as Record<string, string>,
-  );
-
+  if (current.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  const input = await loadableExtension({ ...current, activeVersion: version });
+  const plan = await planAssets(input.manifest, input.files);
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);
-  const wasEnabled = current.enabled;
-  if (wasEnabled) await disableExtension(id, opts);
-  let activated: Extension | null;
-  try {
-    activated = await getStorage().transaction(async () => {
-      const agentId = await ensureExtensionAgent(current.name);
-      const row = await activateExtensionVersionSnapshot(id, version, opts.by);
-      if (!row) return null;
-      await reconcileAssets({ extensionId: id, agentId, plan, actor: opts.by });
-      return row;
-    });
-    if (!activated)
-      throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
-  } catch (error) {
-    // The transaction rolled back to the old version: bring it and its paused assets back.
-    if (wasEnabled) await restoreEnabled(id, opts);
-    throw error;
-  }
-  return wasEnabled ? await enableExtension(id, opts) : activated;
-}
-
-async function restoreEnabled(
-  id: string,
-  opts: { by?: string | null; agentId?: string },
-): Promise<void> {
-  try {
-    await enableExtension(id, opts);
-  } catch (error) {
-    console.error(
-      "[extensions] Failed to re-enable after a failed version activation:",
-      scrubSecrets(error instanceof Error ? error.message : String(error)),
-    );
-  }
+  const loaded = current.enabled || !input.manifest.assets.hooks ? await prepare(input) : undefined;
+  const result = await commitPrepared(current, loaded, async () => {
+    const row = await activateExtensionVersionSnapshot(id, version, opts.by);
+    if (!row) throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
+    await reconcileAssets({ extensionId: id, plan, actor: opts.by, actorAgentId: opts.agentId });
+    return { extension: current.enabled ? await markEnabled(id, opts.by) : row };
+  });
+  return result.extension;
 }
 
 async function planAssets(
@@ -260,7 +324,7 @@ export type InstallWithAssetsResult = InstallExtensionResult & {
 
 /**
  * Install a validated bundle and the assets it declares in one transaction:
- * the `ext:<name>` agent, the extension rows, then every asset (created disabled).
+ * the extension rows and every declared asset (created disabled).
  * Asset checks run first, outside the transaction. Assets are written only when the
  * installed version is the active one; a staged version gets them on activation.
  */
@@ -268,30 +332,98 @@ export async function installExtensionWithAssets(
   args: InstallExtensionArgs,
 ): Promise<InstallWithAssetsResult> {
   const plan = await planAssets(args.manifest, args.files);
-  return await getStorage().transaction(async () => {
-    const agentId = await ensureExtensionAgent(args.manifest.name);
-    const installed = await installExtension(args);
-    const extension = installed.extension;
-    const assets =
-      extension.activeVersion === extension.version
-        ? await reconcileAssets({
-            extensionId: extension.id,
-            agentId,
-            plan,
-            actor: args.createdBy ?? null,
-          })
-        : null;
-    return { ...installed, assets };
+  const existing = await getExtensionByName(args.manifest.name);
+  if (existing?.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  const operations = extensionOperations(args.manifest, args.files);
+  const previous = existing?.enabled
+    ? await supportedExtensionOperations({
+        extensionId: existing.id,
+        version: existing.activeVersion,
+      })
+    : [];
+  const expands = existing?.enabled && operations.some((op) => !previous.includes(op));
+  const activate = !!existing && !!args.activate && !expands;
+  if (
+    existing?.enabled &&
+    !activate &&
+    ((args.config !== undefined && JSON.stringify(args.config) !== existing.configJson) ||
+      (args.priority !== undefined && args.priority !== existing.priority))
+  ) {
+    if (args.ownerOnly)
+      throw new ExtensionOwnershipError(
+        "Forbidden: only a lead or operator may change live extension configuration",
+      );
+    throw new ExtensionLifecycleError("Stage code separately. Use PATCH to change live settings.");
+  }
+
+  const write = async (): Promise<InstallWithAssetsResult> => {
+    const installed = await installExtension({ ...args, activate });
+    let { extension } = installed;
+    if (!installed.contentDeduped) {
+      await getStorage().repos.extensions.recordVersionOperations(
+        extension.id,
+        extension.version,
+        extension.contentHash,
+        operations,
+        args.createdBy ?? null,
+      );
+    }
+    const selected = await getExtensionVersion(extension.id, extension.activeVersion);
+    if (selected?.contentHash !== extension.contentHash) {
+      if (activate)
+        throw new ExtensionLifecycleError(
+          "The active version does not match the requested content.",
+        );
+      return { ...installed, assets: null };
+    }
+    const assets = await reconcileAssets({
+      extensionId: extension.id,
+      actorAgentId: args.agentId ?? undefined,
+      plan,
+      actor: args.createdBy ?? null,
+    });
+    if (activate && extension.enabled) extension = await markEnabled(extension.id, args.createdBy);
+    return { ...installed, extension, assets };
+  };
+  if (existing?.enabled && activate) {
+    const loaded = await prepare({
+      record: {
+        ...existing,
+        contentHash: bundleContentHash(args.manifest, args.files),
+        configJson: args.config === undefined ? existing.configJson : JSON.stringify(args.config),
+        priority: args.priority ?? existing.priority,
+      },
+      manifest: args.manifest,
+      files: args.files,
+    });
+    return commitPrepared(existing, loaded, write);
+  }
+  if (!args.manifest.assets.hooks)
+    requireEmptyConfiguration(
+      args.config ?? (existing && activate ? JSON.parse(existing.configJson) : {}),
+    );
+  return getStorage().transaction(async () => {
+    await checkCurrent(args.manifest.name, existing);
+    return write();
   });
 }
 
 /** Uninstall: remove pristine assets, detach edited ones, and delete the extension. */
 export async function uninstallExtension(id: string, ownerOnly?: string): Promise<RemoveResult> {
-  return await getStorage().transaction(async () => {
+  const result = await getStorage().transaction(async () => {
+    const record = await getExtensionById(id);
+    if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
+    await checkCurrent(record.name, record);
+    if (record.enabled)
+      throw new ExtensionLifecycleError("Disable the extension before uninstalling it");
+    if (record.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
     const assets = await removeAssets(id);
     await deleteExtension(id, ownerOnly);
     return assets;
   });
+  revokeExtensionCredentials(id);
+  attemptedFingerprints.delete(id);
+  return result;
 }
 
 export async function reloadExtension(
@@ -310,6 +442,7 @@ async function syncEnabledExtensions(extensions: Extension[]): Promise<void> {
   );
   for (const loaded of listRegistered()) {
     if (!enabledIds.has(loaded.record.id)) {
+      revokeExtensionCredentials(loaded.record.id);
       await removeRegistered(loaded.record.id);
       attemptedFingerprints.delete(loaded.record.id);
     }
@@ -370,6 +503,10 @@ function scheduleReloadPoll(): void {
 
 export async function loadEnabledExtensions(): Promise<void> {
   initExtensionPostBridge();
+  // Only committed ownership conversions qualify for cleanup.
+  const { cleanupLegacyExtensionIdentities } = await import("../be/agent-history");
+  await cleanupLegacyExtensionIdentities();
+  revokeExtensionCredentials();
   for (const loaded of listRegistered()) await removeRegistered(loaded.record.id);
   await cleanExtensionTmpRoot();
   attemptedFingerprints.clear();
@@ -403,5 +540,6 @@ export async function stopExtensionRuntime(): Promise<void> {
   teardownExtensionPostBridge();
   for (const loaded of listRegistered()) await removeRegistered(loaded.record.id);
   attemptedFingerprints.clear();
+  revokeExtensionCredentials();
   await removeExtensionTmpRoot();
 }

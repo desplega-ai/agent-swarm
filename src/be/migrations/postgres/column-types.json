@@ -1516,6 +1516,10 @@
         "class": "timestamptz",
         "format": "space",
         "evidence": "packages/storage/src/repositories/rbac.ts:200 INSERT omits ts -> DEFAULT CURRENT_TIMESTAMP; migration 198:19-26 copies existing ts; rbac.ts:204 notes ts holds YYYY-MM-DD HH:MM:SS (purge cutoff arithmetic per engine)"
+      },
+      "extensionVersion": {
+        "class": "bigint",
+        "evidence": "Migration 449 records the executing extension snapshot version."
       }
     },
     "pricing": {
@@ -3069,6 +3073,18 @@
       "triggers": {
         "class": "jsonb",
         "evidence": "src/be/db.ts:7402,7540 JSON.stringify(triggers ?? []); DEFAULT '[]'"
+      }
+    },
+    "extension_origins": {
+      "version": {
+        "class": "bigint",
+        "evidence": "Migration 449 pins the active integer version for extension execution."
+      }
+    },
+    "extension_permissions": {
+      "version": {
+        "class": "bigint",
+        "evidence": "Migration 449 pins the active integer version for extension execution."
       }
     }
   }

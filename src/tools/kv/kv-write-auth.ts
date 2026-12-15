@@ -1,4 +1,5 @@
 import { getAgentById } from "@/be/db";
+import { extensionCanAccessState } from "@/extensions/runtime-policy";
 import { mcpOverflowAuthError } from "@/kv-overflow";
 import {
   requiresLeadToWrite,
@@ -6,6 +7,7 @@ import {
   reservedRoomKeyError,
 } from "@/kv-reserved-namespaces";
 import { can } from "@/rbac";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
 /**
  * Shared write-authorization guard for the kv-set / kv-delete / kv-incr MCP
@@ -25,6 +27,12 @@ export async function kvWriteAuthError(
   if (key) {
     const reservedKeyErr = reservedRoomKeyError(key);
     if (reservedKeyErr) return reservedKeyErr;
+  }
+  const auth = getCurrentRequestAuth();
+  if (auth?.kind === "extension") {
+    return extensionCanAccessState(auth, namespace)
+      ? null
+      : "The extension cannot access this state namespace";
   }
   const reservedErr = reservedNamespaceError(namespace);
   if (reservedErr) return reservedErr;

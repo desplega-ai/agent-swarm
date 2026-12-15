@@ -40,7 +40,7 @@ export async function validateBundle(input: {
   }
 
   const hookPath = manifest.assets.hooks;
-  if (!(hookPath in input.files)) {
+  if (hookPath && !(hookPath in input.files)) {
     return {
       ok: false,
       diagnostics: [`assets.hooks "${hookPath}" does not name a file in files`],
@@ -72,6 +72,7 @@ export async function validateBundle(input: {
     };
   }
 
+  if (!hookPath) return { ok: true, manifest };
   const source = input.files[hookPath]!;
   const imports = checkImportAllowlist(source, {
     allowedBare: ["swarm-extension", "zod", "stdlib"],

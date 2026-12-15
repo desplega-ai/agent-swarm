@@ -130,7 +130,7 @@ export default function ExtensionsPage() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Extensions"
-        description="Bundles that hook into swarm orchestration — task creation, follow-up, Slack routing, heartbeat remediation, and tool calls."
+        description="Packages add scripts, schedules, workflows, skills, and optional hooks. Each package runs under its installation identity."
         action={
           <Button
             ref={installButton}
