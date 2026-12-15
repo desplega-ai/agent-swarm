@@ -43,7 +43,10 @@ channel carries the same as a `truncation` object.
 `kv-get` without view arguments returns the complete stored value, although the
 active harness may still apply its own display limit. Pass `path` (a dot path
 such as `outcome.data.rows`), `offset`, and `limit` for a bounded page of the
-value instead; `view.nextOffset` says where the next page starts. For filtering
+value instead; `view.nextOffset` says where the next page starts, or is `null` at
+the end. When one entry alone exceeds the cap, `nextOffset` is `null` and
+`view.oversized` gives a narrower `narrowPath` to fetch (when addressable) and the `resumeOffset` of the
+next entry, so pagination never repeats the same page. For filtering
 or aggregation, fetch the value inside a script with `ctx.swarm.kv_get` (same
 arguments) and return only the derived answer. Script-internal `ctx.swarm.*` responses are not subject to the 10 KB
 model-context ceiling; see [Scripts runtime](/docs/guides/scripts-runtime) for
