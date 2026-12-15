@@ -2,7 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } fr
 import { unlink } from "node:fs/promises";
 import { resetAzureDevOpsBotIdCache } from "../azure-devops/api";
 import { AZURE_DEVOPS_BOT_NAME, initAzureDevOps, resetAzureDevOps } from "../azure-devops/auth";
-import { handlePullRequestCommented, handlePullRequestCreated } from "../azure-devops/handlers";
+import {
+  detectMention,
+  handlePullRequestCommented,
+  handlePullRequestCreated,
+} from "../azure-devops/handlers";
 import type { PullRequestCommentedEvent, PullRequestCreatedEvent } from "../azure-devops/types";
 import {
   closeDb,
@@ -156,6 +160,22 @@ describe("handlePullRequestCreated", () => {
   test("skips a PR without a bot mention", async () => {
     const result = await handlePullRequestCreated(makeCreatedEvent(103, " - test2\r\n"));
     expect(result.created).toBe(false);
+    // A handle that only starts with the bot name is someone else.
+    for (const [id, suffix] of [
+      [104, "-two"],
+      [105, "-staging"],
+    ] as const) {
+      const other = `@${AZURE_DEVOPS_BOT_NAME}${suffix} please review`;
+      expect(detectMention(other, null)).toBe(false);
+      expect((await handlePullRequestCreated(makeCreatedEvent(id, other))).created).toBe(false);
+    }
+    for (const text of [
+      `@${AZURE_DEVOPS_BOT_NAME}, hi`,
+      `@${AZURE_DEVOPS_BOT_NAME}: hi`,
+      `hi @${AZURE_DEVOPS_BOT_NAME}`,
+    ]) {
+      expect(detectMention(text, null)).toBe(true);
+    }
   });
 
   test("skips a PR opened by the bot itself", async () => {
@@ -208,6 +228,8 @@ describe("handlePullRequestCommented", () => {
   test("skips comments without a bot mention", async () => {
     const result = await handlePullRequestCommented(makeCommentedEvent(202, "This is my comment."));
     expect(result.created).toBe(false);
+    const other = makeCommentedEvent(203, `@${AZURE_DEVOPS_BOT_NAME}-two also fix the linting`);
+    expect((await handlePullRequestCommented(other)).created).toBe(false);
   });
 
   test("skips system comments", async () => {

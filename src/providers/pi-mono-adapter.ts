@@ -662,6 +662,8 @@ function piRuntimeApiKeys(): ReadonlyArray<readonly [string, string]> {
 }
 
 const MODEL_REFRESH_TIMEOUT_MS = 3_000;
+/** Longest wait for the session-end handler. The summary call has its own 30 s limit. */
+const SESSION_END_BUDGET_MS = 45_000;
 
 /**
  * Build pi-coding-agent auth services from the runner's per-task resolved env.
@@ -1284,6 +1286,10 @@ export class PiMonoSession implements ProviderSession {
   private pendingTaskClose = new Set<string>();
   /** A terminal `store-progress` call (completed or failed) finished without error. */
   private terminalStoreProgressDone = false;
+  /** The runner called `abort()`. The adapter's own stop after a close does not set it. */
+  private runnerAborted = false;
+  /** Ends the wait for session-end work. Set only while that work runs. */
+  private cancelSessionEnd?: () => void;
   /** The one-per-session empty-final-turn reprompt has been spent (or skipped for good). */
   private emptyTurnReprompted = false;
   /** `abort()` was called: never prompt a session someone is trying to stop. */
@@ -1560,7 +1566,7 @@ export class PiMonoSession implements ProviderSession {
         // The task is closed, so the rest of this turn would only restate the
         // stored output. `runSession` settles an abort after a terminal call as
         // a normal completion, with its cost.
-        if (closedOwnTask) void this.abort();
+        if (closedOwnTask) void this.stopSession();
         break;
       }
       case "auto_retry_end": {
@@ -1699,6 +1705,7 @@ export class PiMonoSession implements ProviderSession {
       if (this.createdSymlink) {
         cleanupAgentsMdSymlink(this.config.cwd);
       }
+      await this.runSessionEnd();
       this.agentSession.dispose();
       // Entries pi wrote outside `_persist` (a rewrite on migration or
       // branching) are covered here.
@@ -1709,6 +1716,44 @@ export class PiMonoSession implements ProviderSession {
         console.warn(scrubSecrets(`[pi-mono] could not scrub the session file: ${String(err)}`));
       }
       await this.disposeModels();
+    }
+  }
+
+  /**
+   * Run the swarm `session_shutdown` handler: final context usage, profile
+   * sync, session summary, close. pi emits that event only from its own
+   * runtime, and `AgentSession.dispose()` does not, so the adapter emits it.
+   *
+   * Not run after a runner abort, as in the Codex and OpenCode adapters: the
+   * runner reports an error when a session does not settle soon after its
+   * abort. The adapter's own stop after a closed task is not a runner abort.
+   * The wait has a time limit, so a slow summary cannot hold the worker slot.
+   */
+  private async runSessionEnd(): Promise<void> {
+    if (this.runnerAborted) {
+      console.debug("[pi-mono] session aborted: session-end work skipped");
+      return;
+    }
+    // Test doubles of AgentSession may carry no extension runner.
+    const runner = this.agentSession.extensionRunner;
+    if (!runner?.hasHandlers("session_shutdown")) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const outcome = await Promise.race([
+        runner.emit({ type: "session_shutdown", reason: "quit" }).then(() => "done" as const),
+        new Promise<"timeout" | "aborted">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), SESSION_END_BUDGET_MS);
+          this.cancelSessionEnd = () => resolve("aborted");
+        }),
+      ]);
+      if (outcome !== "done") {
+        console.warn(`[pi-mono] session-end work not awaited: ${outcome}`);
+      }
+    } catch (err) {
+      console.warn(scrubSecrets(`[pi-mono] session-end work failed: ${String(err)}`));
+    } finally {
+      clearTimeout(timer);
+      this.cancelSessionEnd = undefined;
     }
   }
 
@@ -1840,7 +1885,15 @@ export class PiMonoSession implements ProviderSession {
     return this.completionPromise;
   }
 
+  /** The runner stops the session. Session-end work is skipped, or cut short if it runs. */
   async abort(): Promise<void> {
+    this.runnerAborted = true;
+    this.cancelSessionEnd?.();
+    await this.stopSession();
+  }
+
+  /** End the current turn. Also the adapter's own stop after the task closes. */
+  private async stopSession(): Promise<void> {
     this.abortRequested = true;
     for (const resolve of [...this.idleResolvers]) {
       resolve();

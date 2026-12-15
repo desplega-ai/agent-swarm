@@ -208,7 +208,7 @@ export function sliceKvTarget(
     value = Object.fromEntries(Object.entries(target as object).slice(start, end));
   }
   const reached = start + returned;
-  return { value, total, returned, nextOffset: reached < total ? reached : null };
+  return { value, total, returned, nextOffset: returned > 0 && reached < total ? reached : null };
 }
 
 /**

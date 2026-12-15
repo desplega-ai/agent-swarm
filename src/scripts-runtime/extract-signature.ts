@@ -70,9 +70,27 @@ export function extractScriptSignature(source: string): ScriptSignature {
     const durableNames = new Set<string>();
     const durableNamespaces = new Set<string>();
     const classes = new Map<string, ts.ClassDeclaration>();
+    const functions = new Map<string, { fn: ts.FunctionLikeDeclarationBase; docNode: ts.Node }>();
     for (const statement of sourceFile.statements) {
       if (ts.isClassDeclaration(statement) && statement.name) {
         classes.set(statement.name.text, statement);
+      }
+      if (ts.isFunctionDeclaration(statement) && statement.name) {
+        functions.set(statement.name.text, { fn: statement, docNode: statement });
+      }
+      if (ts.isVariableStatement(statement)) {
+        for (const decl of statement.declarationList.declarations) {
+          if (
+            ts.isIdentifier(decl.name) &&
+            decl.initializer &&
+            (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))
+          ) {
+            functions.set(decl.name.text, {
+              fn: decl.initializer,
+              docNode: statement,
+            });
+          }
+        }
       }
       if (
         ts.isImportDeclaration(statement) &&
@@ -165,6 +183,18 @@ export function extractScriptSignature(source: string): ScriptSignature {
         const expression = statement.expression;
         if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) {
           return fromFunctionLike(expression, sourceFile);
+        }
+        if (ts.isIdentifier(expression)) {
+          const entry = functions.get(expression.text);
+          if (entry) {
+            const sig = fromFunctionLike(entry.fn, sourceFile);
+            if (!sig.description) {
+              sig.description =
+                getJsDocDescription(entry.docNode, sourceFile) ||
+                getJsDocDescription(statement, sourceFile);
+            }
+            return sig;
+          }
         }
       }
     }

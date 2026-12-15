@@ -14,7 +14,12 @@ import {
   toolErr,
   toolOk,
 } from "@/tools/utils";
-import { type AgentTask, AgentTaskStatusSchema, TaskDependencyFailurePolicySchema } from "@/types";
+import {
+  type AgentTask,
+  AgentTaskStatusSchema,
+  isTerminalTaskStatus,
+  TaskDependencyFailurePolicySchema,
+} from "@/types";
 import { getUserCommsPrefs } from "@/utils/requester-comms";
 
 /**
@@ -459,6 +464,30 @@ function fitToBudget(full: DetailsData, include: ReadonlySet<GetTaskDetailsInclu
   return view();
 }
 
+/** Reads of one active task, within one caller task, before the reply redirects to await-tasks. */
+export const ACTIVE_READ_REDIRECT_AT = 3;
+const MAX_TRACKED_ACTIVE_READS = 5_000;
+// shortcut: per-process counter, reset on restart and split across API replicas; move it to
+// storage if redirects come too late on a multi-replica deployment.
+const activeReads = new Map<string, number>();
+
+/**
+ * Count a model's read of a task that is still running and not its own. From
+ * the ACTIVE_READ_REDIRECT_AT-th read in one caller task, the reply opens with
+ * a redirect to await-tasks, well before the loop guard stops the session.
+ */
+function activeReadRedirect(key: string, task: AgentTask): string {
+  const count = (activeReads.get(key) ?? 0) + 1;
+  activeReads.delete(key);
+  activeReads.set(key, count);
+  if (activeReads.size > MAX_TRACKED_ACTIVE_READS) {
+    const oldest = activeReads.keys().next().value;
+    if (oldest !== undefined) activeReads.delete(oldest);
+  }
+  if (count < ACTIVE_READ_REDIRECT_AT) return "";
+  return `STOP POLLING: task ${task.id} is still ${task.status} and you have read it ${count} times. To wait for its result, call await-tasks {"taskIds":["${task.id}"]} once: it holds up to 25 s, then defers your task and wakes you once when the task settles. Otherwise move on. `;
+}
+
 export async function getTaskDetailsHandler(
   ctx: ToolCtx,
   { taskId, include }: GetTaskDetailsArgs,
@@ -522,9 +551,16 @@ export async function getTaskDetailsHandler(
   const fitNote = reducedParts.length
     ? ` Fitted to the size budget; include ${JSON.stringify(reducedParts)} for the rest.`
     : "";
+  const pollNote =
+    origin === "mcp" && agentId && !isTerminalTaskStatus(task.status) && task.agentId !== agentId
+      ? activeReadRedirect(
+          `${agentId}:${ctx.kind === "owner" ? (ctx.sourceTaskId ?? "") : ""}:${taskId}`,
+          task,
+        )
+      : "";
 
   return toolOk(
-    `Task "${taskId}" (${task.status}${task.statusKind ? `, ${task.statusKind}` : ""}) details retrieved.${fitNote}`,
+    `${pollNote}Task "${taskId}" (${task.status}${task.statusKind ? `, ${task.statusKind}` : ""}) details retrieved.${fitNote}`,
     // `details` is the same JSON as `data`: the structured channel carries it once.
     { details: JSON.stringify(data), data, omitStructuredDetails: true },
   );

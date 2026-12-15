@@ -516,7 +516,7 @@ The primary enforcement point is the MCP `store-progress` tool: a non-conforming
 | `codex` | `model_reasoning_effort` config field | `off` maps to `'none'`; `max` passes through for capability-advertising models such as GPT-5.6. `show_raw_agent_reasoning` stays pinned `false` regardless of the effort level (it does not apply to OpenAI models). Higher effort costs reasoning tokens (visible via `reasoning_output_tokens` cost telemetry); the visible trace is the reasoning summary described below. `*-codex` (non-`max`) models reject `xhigh`; `*-codex-max` models accept it. |
 | `pi` | `thinkingLevel` session option | Top-level sibling of `model` on `CreateAgentSessionOptions`; pi's native vocabulary already includes `off`. |
 | `opencode` | Provider-keyed `options` in the per-task `opencode.json` | `anthropic/*` models: `thinking.budgetTokens` (an internal numeric translation, not a user-facing knob), or `effort` for `max`. `openrouter/*` models: `reasoning.effort`. OpenAI-compatible models: `reasoningEffort`. `off` omits reasoning keys entirely (a noop application) — Opencode has no explicit off switch. |
-| `amp` | `reasoningEffort` on the per-task plugin agent (`off` maps to `none`) | Amp's CLI has no effort flag (`--effort` is rejected). Effort applies only to a pinned `provider/model` (for example `openai/gpt-5-nano`), judged by the catalog like pi and opencode; a mode (`low`..`ultra`) names no model in advance, so it takes none. |
+| `amp` | `reasoningEffort` on the per-task plugin agent (`off` maps to `none`) | Amp's CLI accepts `--effort <level>` when paired with a concrete `provider/model` (`--model` or `--mode <provider/name>`), and rejects it without a model. The adapter currently runs via a per-task plugin mode and does not pass `--effort`. Effort applies only to a pinned `provider/model` (for example `openai/gpt-5-nano`), judged by the catalog like pi and opencode; a mode (`low`..`ultra`) names no model in advance, so it takes none. |
 | `fx` | ACP `set_config_option` `effort` | Only on the `vercel/` (AI Gateway) route, and only when fx advertises an `effort` option for the model. fx has no reasoning controls for custom connections, so `openrouter/` and bare OpenAI ids take none. |
 
 Each adapter reports the level it actually applied via `ProviderResult.appliedReasoningEffort` (`null` when `applyReasoningEffort()` returned a capability-rejected noop). The runner forwards that into `agents.cred_status.latestModel.reasoningEffort`, which the dashboard surfaces in the agent runtime editor, the harness credential-status tooltip, and the agents-list Model column (a compact `[|||]`-style badge — more bars mean higher effort).
@@ -543,7 +543,7 @@ ampcode.com Settings → Security; see [Provider Auth: Amp](/docs/guides/provide
 in the worker environment or agent-scoped config. The adapter runs
 Amp's CLI in execute mode, `amp -x --stream-json --stream-json-input`, with the
 prompt as the first stdin message. The full worker image pins the CLI
-(`@ampcode/cli@0.0.1796961643-g2f103c`, SHA-512 verified, auto-update off); the
+(`@ampcode/cli@0.0.1797292858-g09cb5e`, SHA-512 verified, auto-update off); the
 slim image does not include it. `AMP_BINARY` selects another trusted executable.
 Amp's licence is proprietary ([terms](https://ampcode.com/terms)): confirm it
 before publishing an image that contains the binary.
@@ -553,8 +553,10 @@ output leave your infrastructure, and Amp's own storage is outside any model
 vendor's retention setting. The adapter starts threads with `--visibility
 private`, but there is no local-only mode.
 
-- **Models.** Amp has no model flag. `modelTier` maps onto its four built-in
-  modes: smol `low`, regular `medium`, smart `high`, ultra `ultra`. Amp's plugin agents
+- **Models.** Amp's CLI accepts `--model <provider/name>`, but the adapter
+  currently selects models through modes and does not pass `--model`. `modelTier`
+  maps onto its four built-in modes: smol `low`, regular `medium`, smart `high`,
+  ultra `ultra`. Amp's plugin agents
   must name a model, so each mode runs the model Amp ran for it when measured on 2026-10-05
   (`AMP_MODE_MODELS`): `low` GLM-5.3 Flash at `low` effort, `medium` Claude Opus 5.5,
   `high` GPT-6 Astra and `ultra` Claude Fable 5.2 (re-measured 2026-12-04), each with that model's own Amp prompt and

@@ -59,6 +59,22 @@ directory for the profile mirrors, pre-boot backups, `identity-baselines.json`
 and its lock. With the variable unset, workers use the container's `/workspace`
 and keep the baseline file in `/tmp`.
 
+New and resumed local OpenCode tasks build the prompt and private `CLAUDE.md`
+and `TOOLS.md` copies from one `/me` snapshot. The worker keeps the last valid
+snapshot if refresh fails and preserves explicit empty fields. OpenCode reads
+the copies from the paths in the prompt while keeping the task's working
+directory and repository instructions. Native OpenCode child sessions receive
+the same private read paths, including during compaction, rather than losing
+profile instructions when the shared mirrors are filtered. Changes to the copies
+are not synced; use `update-profile` for persistent edits. The worker removes the
+copies when the session ends or fails to start.
+At boot, explicitly empty instructions also clear and baseline the shared
+mirrors, archiving old content first. A later switch to a mirror-based harness
+therefore cannot sync stale boot instructions over a newer server edit.
+If no profile revision has loaded yet, OpenCode snapshots the persisted mirrors
+instead of treating unknown fields as cleared. Missing fallback files fail
+preparation without launching a session.
+
 ## Worker MCP config
 
 Boot writes `/workspace/.mcp.json` with only the swarm HTTP server (plus the
@@ -394,7 +410,7 @@ this retains the native `llm-deepseek` route. The native Flash ID is
 `deepseek-flash` (V4.1 Flash); OpenRouter uses `deepseek/deepseek-v4.1-flash`.
 There is no fallback across providers when the selected route's key is missing.
 
-The full worker image installs `@deepseek-ai/dsh@0.2.3-alpha.4` at build time
+The full worker image installs `@deepseek-ai/dsh@0.3.0-rc.2` at build time
 in `worker-full-base`, alongside the optional tools in `/opt/global-deps-full`.
 The slim image does not include dsh: use `worker-full` or provision the pinned
 package in your custom image before starting a dsh worker. Both the entrypoint
@@ -459,7 +475,7 @@ and the installed CLI's top-level and headless help.
 
 Set `HARNESS_PROVIDER=cursor` and `CURSOR_API_KEY` (a Cursor user or
 service-account key; Team Admin keys do not work). The adapter runs
-`@cursor/sdk` (pinned `1.5.7`) in-process: `Agent.create` with the local
+`@cursor/sdk` (pinned `1.6.0`) in-process: `Agent.create` with the local
 runtime on the task's cwd, then one `agent.send` per run. The agent loop and
 its file and shell tools run in the worker; inference always runs on Cursor's
 hosted models and bills the key's Cursor plan.
@@ -635,14 +651,15 @@ After a successful closing call (`store-progress` with status `completed` or `fa
 |---|---|---|---|
 | `claude` | `PostToolUse` in `src/hooks/hook.ts` prints `{"continue": false}` | `success: true` in the tool result | not sent |
 | `codex` | `item.completed` in `src/providers/codex-adapter.ts` sends `turn/interrupt` | `success: true` in the MCP result | sent, then cancelled |
-| `pi` | `tool_execution_end` in `src/providers/pi-mono-adapter.ts` calls `abort()` | the tool result is not an error | not sent |
+| `pi` | `tool_execution_end` in `src/providers/pi-mono-adapter.ts` calls `stopSession()` | the tool result is not an error | not sent |
 | `opencode` | `session.tool.success` in `src/providers/opencode-adapter.ts`, then `interrupt` after the step reports its usage | `metadata.toolCalls[].status === "completed"` | sent, then cancelled |
 
 Facts that the live tests found (2026-12-11), keep them in mind for a new harness:
 
 - Codex 0.177.1 ignores `continue: false` from a `PostToolUse` hook for an MCP tool. Its hook names the tool `mcp__agent_swarm__store_progress` (underscores).
 - OpenCode reaches swarm tools through its `execute` tool, and a refused swarm call arrives as `session.tool.success` with an error text. Only `metadata.toolCalls[].status` tells the two apart.
-- OpenCode reports token usage when a step ends. A stop before that loses the tokens of the step, and a cost row with `numTurns: 0` makes `POST` and `GET /api/session-costs` answer 500 for that task.
+- OpenCode reports token usage when a step ends. A stop before that loses the tokens of the step and gives a cost row with zero turns.
+- pi emits `session_shutdown` only from its own runtime, not from `AgentSession.dispose()`. The adapter emits it at session end (`runSessionEnd`), so the handler in `src/providers/pi-mono-extension.ts` runs: final context usage, profile sync, session summary, close. A runner abort (`abort()`) skips that work, because the runner reports an error when a session does not settle soon after its abort. The adapter's own stop uses `stopSession()`, which is not a runner abort.
 - A stop on a refused close ends the session with the task still open. Test a new harness with a task that has an `outputSchema` and a first close that does not match it.
 
 The other providers (`amp`, `cursor`, `antigravity`, `dsh`, `acp`, `claude-managed`, `grok`, `fx`, `devin`) keep the runner backstop: `reconcileActiveTasks` aborts a session whose task is terminal, at most `RUNNER_TASK_RECONCILE_INTERVAL_MS` (30 s) later. pi with `PI_CODEMODE` on and OpenCode with direct tool calls are not covered either.

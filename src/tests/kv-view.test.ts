@@ -61,6 +61,25 @@ describe("resolveKvView", () => {
       offset = page.nextOffset;
     }
     expect(seen).toEqual(["🙂", "🙃", "x"]);
+    // Zero-length slice never points back to the same offset.
+    expect(sliceKvTarget([1, 2, 3], 1, 0)).toEqual({
+      value: [],
+      total: 3,
+      returned: 0,
+      nextOffset: null,
+    });
+    expect(sliceKvTarget({ a: 1, b: 2 }, 0, 0)).toEqual({
+      value: {},
+      total: 2,
+      returned: 0,
+      nextOffset: null,
+    });
+    expect(sliceKvTarget("abc", 1, 0)).toEqual({
+      value: "",
+      total: 3,
+      returned: 0,
+      nextOffset: null,
+    });
   });
 });
 
