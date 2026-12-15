@@ -9,7 +9,6 @@ import {
 import {
   createWorkflowRun,
   createWorkflowRunStep,
-  getCompletedStepNodeIds,
   getCurrentStepForNode,
   getLatestStepForNode,
   getStepByIdempotencyKey,
@@ -43,7 +42,6 @@ import {
   checkpointStepWaiting,
   type StepFence,
 } from "./checkpoint";
-import { loadCompletedStepRouting } from "./completed-step-routing";
 import { FOREACH_ITEMS_WAIT_FOR } from "./constants";
 import { shouldSkipCooldown } from "./cooldown";
 import { findEntryNodes, getNextTargets, getSuccessors, resolveValidationPort } from "./definition";
@@ -425,8 +423,8 @@ interface StepResult {
 // settles, including checkpointing and routing between executor calls.
 const activeWalks = new Map<string, number>();
 
-// Step rows an executeStep call in this process inserted and has not finished
-// yet. Process-local like activeWalks: a crash clears it, so a `running` row
+// Steps owned by a walk or the retry poller in this process.
+// Process-local like activeWalks: a crash clears it, so a `running` row
 // left behind is not mistaken for a live execution.
 const executingSteps = new Set<string>();
 
@@ -471,7 +469,7 @@ export function isWorkflowRunActive(runId: string): boolean {
   return activeWalks.has(runId);
 }
 
-/** True while an executeStep call in this process owns the step row. */
+/** True while this process owns the step row. */
 export function isStepExecuting(stepId: string): boolean {
   return executingSteps.has(stepId);
 }
@@ -481,12 +479,14 @@ export function isStepExecuting(stepId: string): boolean {
  * Recovery skips owned runs, so an executor outside walkGraph (the retry
  * poller) holds the run for as long as it executes a step.
  */
-export function holdWorkflowRun(runId: string): () => void {
+export function holdWorkflowRun(runId: string, stepId?: string): () => void {
   activeWalks.set(runId, (activeWalks.get(runId) ?? 0) + 1);
+  if (stepId) executingSteps.add(stepId);
   let released = false;
   return () => {
     if (released) return;
     released = true;
+    if (stepId) executingSteps.delete(stepId);
     const remaining = activeWalks.get(runId)! - 1;
     if (remaining === 0) activeWalks.delete(runId);
     else activeWalks.set(runId, remaining);
@@ -561,12 +561,6 @@ async function walkGraphOwned(
   if (!("run" in ctx)) {
     ctx.run = { id: runId };
   }
-  const { completedNodeIds } = await rehydrateCompletedStepOutputs(def, runId, ctx, registry);
-
-  // Track active edges: "sourceId→targetId" — only edges on actually-taken
-  // execution paths, not all structural edges in the definition.
-  const { activeEdges } = await loadCompletedStepRouting(def, runId, completedNodeIds);
-
   // Circuit breaker: fail the run if total steps exceed the per-run limit.
   // This prevents runaway workflows (e.g. infinite loop-backs) from consuming
   // unbounded resources. Checked here so it covers initial walks AND async
@@ -581,48 +575,45 @@ async function walkGraphOwned(
     return;
   }
 
-  // Also reconstruct active edges from "waiting" steps. A waiting step
-  // means the node was reached (its predecessor completed and routed to it),
-  // so its structural outgoing edges are active paths that convergence
-  // nodes must wait for. Without this, fan-out convergence gates fire
-  // prematurely — e.g. if 1-of-3 parallel tasks completes, the merge node
-  // would see only 1 active predecessor and trigger immediately.
-  for (const step of allSteps) {
-    if (step.status !== "waiting") continue;
-    const successors = getSuccessors(def, step.nodeId);
-    for (const succ of successors) {
-      activeEdges.add(`${step.nodeId}→${succ.id}`);
+  const incoming = buildPredecessors(def);
+  const nodes = new Map(def.nodes.map((node) => [node.id, node]));
+  // Prior walks may have run a loop target. Only deduplicate within this walk.
+  const executedInThisWalk = new Set<string>();
+  const restoredStepIds = new Set<string>();
+
+  // A sibling may checkpoint between any two reads. Decide which joins are
+  // ready and restore their inputs from the very same ordered step rows.
+  function readyBatch(
+    candidates: Map<string, WorkflowNode>,
+    steps: WorkflowRunStep[],
+    recheckJoins: boolean,
+  ): WorkflowNode[] {
+    const { latest, reached, deferred } = stepRouting(def, steps, incoming);
+    if (recheckJoins) {
+      for (const node of deferred) candidates.set(node.id, node);
     }
+    // Only definition nodes belong in context. A foreach parent already
+    // contains the aggregate of its synthetic children.
+    for (const node of def.nodes) {
+      const step = latest.get(node.id);
+      if (step?.status !== "completed" || restoredStepIds.has(step.id)) continue;
+      restoreStepOutput(node, step, ctx, registry);
+      restoredStepIds.add(step.id);
+    }
+    return [...candidates.values()].filter(({ id }) => {
+      if (executedInThisWalk.has(id)) return false;
+      const preds = incoming.get(id);
+      if (!preds?.size) return latest.get(id)?.status !== "completed";
+      // A caller can pass a start node without a recorded route. In that
+      // case require all structural predecessors, as on a fresh walk.
+      if (!reached.has(id) && ![...preds].every((p) => latest.get(p)?.status === "completed")) {
+        return false;
+      }
+      return preds.size === 1 || !hasPendingBranch(id, nodes, incoming, latest, reached);
+    });
   }
 
-  const awaited = awaitedNodeIds(allSteps, activeEdges);
-
-  // Seed with start nodes whose predecessors are all completed (convergence gate).
-  // For entry nodes (no predecessors), skip if already completed — these are
-  // re-walk/recovery scenarios where memoization should apply.
-  // For non-entry nodes, allow re-execution even if completed — these are loop
-  // targets from port-based routing that need new iterations.
-  let pendingNodes = startNodes.filter((n) => {
-    const preds = getAllPredecessors(def, n.id);
-    if (preds.length === 0) {
-      // True entry node — skip if already completed (memoization on re-walk)
-      return !completedNodeIds.has(n.id);
-    }
-    // Non-entry node — allow through even if completed (loop target).
-    // Check predecessors are ready.
-    const activePreds = preds.filter(
-      (predId) =>
-        activeEdges.has(`${predId}→${n.id}`) ||
-        (awaited.has(predId) && !isUnstartedSelfEdge(predId, n.id, allSteps)),
-    );
-    // If no active edges yet (first walk), check ALL structural predecessors
-    const predsToCheck = activePreds.length > 0 ? activePreds : preds;
-    return predsToCheck.every((p) => completedNodeIds.has(p));
-  });
-
-  // Track nodes executed in THIS walk to prevent re-execution within the same
-  // walkGraph call, while still allowing loop targets from prior walks.
-  const executedInThisWalk = new Set<string>();
+  let pendingNodes = readyBatch(new Map(startNodes.map((node) => [node.id, node])), allSteps, true);
 
   while (pendingNodes.length > 0) {
     nodeExecutionCount += pendingNodes.length;
@@ -650,6 +641,7 @@ async function walkGraphOwned(
 
     // Collect successors and check for errors/pauses
     const nextBatch = new Map<string, WorkflowNode>();
+    let recheckJoins = false;
 
     for (let i = 0; i < results.length; i++) {
       const result = results[i]!;
@@ -659,65 +651,22 @@ async function walkGraphOwned(
         // node's successors but continue processing other branches.
         const currentRun = await getWorkflowRun(runId);
         if (currentRun?.status === "failed") return;
+        recheckJoins = true;
         continue;
       }
       // A waiting step pauses only its own branch. Its siblings' successors
       // still run here, and the check below holds any join it feeds.
       if (result.outcome === "waiting") continue;
-      // Mark this node as completed
-      const sourceNodeId = pendingNodes[i]!.id;
-      completedNodeIds.add(sourceNodeId);
-      executedInThisWalk.add(sourceNodeId);
-      // Record active edges and queue successors
-      for (const succ of result.successors) {
-        activeEdges.add(`${sourceNodeId}→${succ.id}`);
-        nextBatch.set(succ.id, succ);
-      }
+      const { id, next } = pendingNodes[i]!;
+      executedInThisWalk.add(id);
+      // Selecting a different port (even an unmapped one) can release a
+      // join reached by a sibling, without routing this step to it.
+      if (next && typeof next === "object" && !Array.isArray(next)) recheckJoins = true;
+      for (const succ of result.successors) nextBatch.set(succ.id, succ);
     }
 
-    // Convergence check — only wait for predecessors with active edges to
-    // this node, not all structural predecessors. This prevents deadlocks
-    // when conditional branches skip nodes.
-    // Use executedInThisWalk (not completedNodeIds) to gate dedup — this
-    // allows loop targets from prior walks to re-execute while preventing
-    // double execution within the same walk.
-    // A sibling branch another walker is executing has no edge in this walk's
-    // activeEdges, so re-read the steps: a live predecessor holds the join,
-    // and one that completed elsewhere is rehydrated for the join's inputs.
-    const readyNext: WorkflowNode[] = [];
-    const batchSteps = nextBatch.size > 0 ? await getWorkflowRunStepsByRunId(runId) : [];
-    const batchAwaited = awaitedNodeIds(batchSteps, activeEdges);
-    const batchLatest = latestStepByNode(batchSteps);
-    for (const [nodeId, node] of nextBatch) {
-      if (executedInThisWalk.has(nodeId)) continue; // Already done in this walk
-
-      const allPreds = getAllPredecessors(def, nodeId);
-      for (const predId of allPreds) {
-        if (completedNodeIds.has(predId)) continue;
-        const latest = batchLatest.get(predId);
-        if (latest?.status !== "completed") continue;
-        completedNodeIds.add(predId);
-        if (latest.output !== undefined) ctx[predId] = latest.output;
-      }
-      const activePreds = allPreds.filter(
-        (predId) =>
-          activeEdges.has(`${predId}→${nodeId}`) ||
-          (batchAwaited.has(predId) && !isUnstartedSelfEdge(predId, nodeId, batchSteps)),
-      );
-      // A branch pending its retry was added to completedNodeIds by this walk
-      // (executeStep reports it as completed with no successors), but its
-      // output does not exist yet: hold the join until the retry settles.
-      const allActivePredsCompleted = activePreds.every((p) => {
-        const latest = batchLatest.get(p);
-        return completedNodeIds.has(p) && !(latest && isRetryPending(latest));
-      });
-
-      if (allActivePredsCompleted) {
-        readyNext.push(node);
-      }
-    }
-
-    pendingNodes = readyNext;
+    if (!nextBatch.size && !recheckJoins) break;
+    pendingNodes = readyBatch(nextBatch, await getWorkflowRunStepsByRunId(runId), recheckJoins);
   }
 
   // No more nodes to execute — check if the run should be completed.
@@ -800,32 +749,88 @@ function latestStepByNode(steps: WorkflowRunStep[]): Map<string, WorkflowRunStep
   return latest;
 }
 
-/**
- * Nodes a join must wait for even without an active edge to it: the node's
- * latest step is pending, running, waiting, or failed with a retry queued, or a
- * predecessor routed to it and it has no step yet. A terminally failed node
- * (no retry left) is not awaited, so partial failure still lets the join run.
- * A newer attempt supersedes the old running or pending row.
- */
-function awaitedNodeIds(steps: WorkflowRunStep[], activeEdges: Set<string>): Set<string> {
+/** Only completed steps select routes. Never rediscover an already claimed join. */
+function stepRouting(
+  def: WorkflowDefinition,
+  steps: WorkflowRunStep[],
+  incoming: Map<string, Set<string>>,
+) {
   const latest = latestStepByNode(steps);
-  const awaited = new Set<string>();
-  for (const [nodeId, step] of latest) {
-    // A manual retry resets the failed step to pending before its new attempt starts.
-    if (
-      step.status === "pending" ||
-      step.status === "running" ||
-      step.status === "waiting" ||
-      isRetryPending(step)
-    ) {
-      awaited.add(nodeId);
+  const reached = new Set<string>();
+  for (const { id, next } of def.nodes) {
+    const step = latest.get(id);
+    if (!next || step?.status !== "completed") continue;
+    for (const target of getNextTargets(next, step.nextPort)) reached.add(target);
+  }
+  const deferred = def.nodes.filter(
+    ({ id }) => reached.has(id) && !latest.has(id) && (incoming.get(id)?.size ?? 0) > 1,
+  );
+  return { latest, reached, deferred };
+}
+
+/** An unmapped port on resume can release a join reached by a sibling. */
+export function findDeferredJoins(
+  def: WorkflowDefinition,
+  steps: WorkflowRunStep[],
+): WorkflowNode[] {
+  return stepRouting(def, steps, buildPredecessors(def)).deferred;
+}
+
+function buildPredecessors(def: WorkflowDefinition): Map<string, Set<string>> {
+  const incoming = new Map<string, Set<string>>();
+  for (const { id, next } of def.nodes) {
+    if (!next) continue;
+    for (const target of getNextTargets(next)) {
+      const sources = incoming.get(target) ?? new Set<string>();
+      sources.add(id);
+      incoming.set(target, sources);
     }
   }
-  for (const edge of activeEdges) {
-    const target = edge.slice(edge.indexOf("→") + 1);
-    if (!latest.has(target)) awaited.add(target);
+  return incoming;
+}
+
+function hasPendingBranch(
+  joinId: string,
+  nodes: Map<string, WorkflowNode>,
+  incoming: Map<string, Set<string>>,
+  latest: Map<string, WorkflowRunStep>,
+  reached: Set<string>,
+): boolean {
+  // Track potential back edges through the join's unstarted successors.
+  const downstream = new Set([joinId]);
+  for (const id of downstream) {
+    const next = nodes.get(id)?.next;
+    if (!next) continue;
+    for (const target of getNextTargets(next)) {
+      if (!latest.has(target)) downstream.add(target);
+    }
   }
-  return awaited;
+
+  // Trace all possible ports through unstarted nodes. At a completed
+  // step only the selected targets in reached can keep this path alive.
+  // Start with the join visited so a self-loop never waits on its own retry.
+  const upstream = new Set([joinId]);
+  for (const target of upstream) {
+    for (const id of incoming.get(target) ?? []) {
+      // Check a loop predecessor's external inputs, but don't follow
+      // the loop back through the join's own unstarted successors.
+      if (upstream.has(id) || (target !== joinId && downstream.has(id))) continue;
+      const step = latest.get(id);
+      if (!step) {
+        if (reached.has(id)) return true;
+        upstream.add(id);
+      } else if (
+        // A manual retry resets a failed step to pending before the new attempt starts.
+        step.status === "pending" ||
+        step.status === "running" ||
+        step.status === "waiting" ||
+        isRetryPending(step)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /** True while some node's latest step is still executing. */
@@ -836,10 +841,28 @@ export function hasRunningStep(steps: WorkflowRunStep[]): boolean {
   return false;
 }
 
-/**
- * Restore completed node outputs from their step checkpoints into workflow context.
- * Every recovery path must do this before resolving a node's declared inputs.
- */
+/** Validate a stored output against its executor schema before restoring it. */
+function restoreStepOutput(
+  node: WorkflowNode,
+  step: WorkflowRunStep,
+  ctx: Record<string, unknown>,
+  registry: ExecutorRegistry,
+): boolean {
+  if (step.output === undefined) return true;
+  if (registry.has(node.type)) {
+    const parsed = registry.get(node.type).outputSchema.safeParse(step.output);
+    if (!parsed.success) {
+      console.warn(
+        `[workflow] Recovery: step ${node.id} output failed validation: ${parsed.error.message}`,
+      );
+      return false;
+    }
+  }
+  ctx[node.id] = step.output;
+  return true;
+}
+
+/** Restore checkpointed outputs before resolving a node's declared inputs outside the walker. */
 export async function rehydrateCompletedStepOutputs(
   def: WorkflowDefinition,
   runId: string,
@@ -849,47 +872,19 @@ export async function rehydrateCompletedStepOutputs(
   completedNodeIds: Set<string>;
   latestSteps: Map<string, WorkflowRunStep>;
 }> {
-  const completedNodeIds = new Set(await getCompletedStepNodeIds(runId));
+  const steps = await getWorkflowRunStepsByRunId(runId);
+  const completedNodeIds = new Set(
+    steps.filter((s) => s.status === "completed").map((s) => s.nodeId),
+  );
+  const latest = latestStepByNode(steps);
   const latestSteps = new Map<string, WorkflowRunStep>();
-
-  for (const nodeId of completedNodeIds) {
-    // Synthetic foreach children persist their own step output for the join,
-    // but only the parent aggregate belongs in workflow context or routing.
-    if (resolveForeachParent(def, nodeId)) continue;
-
-    const step = await getLatestStepForNode(runId, nodeId);
-    if (!step) continue;
-
-    if (step.output !== undefined) {
-      // Validate stored output against the executor schema before recovery.
-      const node = def.nodes.find((candidate) => candidate.id === nodeId);
-      if (node && registry.has(node.type)) {
-        const executor = registry.get(node.type);
-        const parseResult = executor.outputSchema.safeParse(step.output);
-        if (!parseResult.success) {
-          console.warn(
-            `[workflow] Recovery: step ${nodeId} output failed validation: ${parseResult.error.message}`,
-          );
-          continue;
-        }
-      }
-      ctx[nodeId] = step.output;
+  for (const node of def.nodes) {
+    const step = latest.get(node.id);
+    if (step?.status === "completed" && restoreStepOutput(node, step, ctx, registry)) {
+      latestSteps.set(node.id, step);
     }
-
-    latestSteps.set(nodeId, step);
   }
-
   return { completedNodeIds, latestSteps };
-}
-
-/** A node still to start holds its successors, but cannot wait for itself. */
-function isUnstartedSelfEdge(source: string, target: string, steps: WorkflowRunStep[]): boolean {
-  if (source !== target) return false;
-  for (let i = steps.length - 1; i >= 0; i--) {
-    const step = steps[i];
-    if (step?.nodeId === source) return step.status === "pending";
-  }
-  return true;
 }
 
 /**
@@ -947,9 +942,20 @@ async function executeStep(
     // predecessor completions (two branch completions both walking the join,
     // or a user retry reaching a branch the live walk is running). The
     // row-count key below is always new, so only this read, inside the insert
-    // transaction, stops a second execution. Foreach re-enters its own
-    // non-terminal row below and keeps that path.
-    if (node.type !== "foreach") {
+    // transaction, stops a second execution.
+    let reusableForeachStep: WorkflowRunStep | undefined;
+    if (node.type === "foreach") {
+      // Foreach cannot loop. A queued retry belongs to the poller, but a
+      // failed parent without one can start a new attempt for remaining items.
+      const current = await getLatestStepForNode(runId, node.id);
+      if (current && isRetryPending(current)) return { current };
+      if (current && (current.status === "completed" || executingSteps.has(current.id))) {
+        return { current };
+      }
+      if (current && !FOREACH_TERMINAL_STEP_STATUSES.has(current.status)) {
+        reusableForeachStep = current;
+      }
+    } else {
       const current = await getCurrentStepForNode(runId, node.id, getAllPredecessors(def, node.id));
       // A `running` row this process is not executing was orphaned by a
       // crash; recovery must be able to run the node again.
@@ -989,7 +995,6 @@ async function executeStep(
         deduped: true,
       };
     }
-    // For "pending" or "failed" steps, fall through to re-execute
 
     // 2. Create step
     // Redact resolved secret values from the persisted input so credentials
@@ -997,12 +1002,6 @@ async function executeStep(
     // references) don't leak through `get-workflow-run` or any other reader of
     // the `workflow_run_steps` table. The live `ctx` is untouched — executors
     // still see real values.
-    const latestForeachStep =
-      node.type === "foreach" ? await getLatestStepForNode(runId, node.id) : undefined;
-    const reusableForeachStep =
-      latestForeachStep && !FOREACH_TERMINAL_STEP_STATUSES.has(latestForeachStep.status)
-        ? latestForeachStep
-        : undefined;
     const stepId = reusableForeachStep?.id ?? crypto.randomUUID();
     if (!reusableForeachStep) {
       await createWorkflowRunStep({
@@ -1025,8 +1024,7 @@ async function executeStep(
 
   if ("halted" in dedup) return { outcome: "completed", successors: [] };
   if ("current" in dedup && dedup.current) {
-    // The walker that owns the step routes its successors and finalizes the
-    // run; this one must not route them again.
+    // Only the owner routes successors. Never restore output from a failed attempt.
     if (dedup.current.status !== "completed") return { outcome: "waiting", successors: [] };
     ctx[node.id] = dedup.current.output;
     return { outcome: "completed", successors: [] };
@@ -1361,23 +1359,7 @@ export function findReadyNodes(
   completedNodeIds: Set<string>,
   activeEdges?: Set<string>,
 ): WorkflowNode[] {
-  // Build predecessor map: nodeId -> set of nodes that must complete before it
-  const predecessors = new Map<string, Set<string>>();
-  for (const node of def.nodes) {
-    if (!predecessors.has(node.id)) {
-      predecessors.set(node.id, new Set());
-    }
-  }
-
-  for (const node of def.nodes) {
-    if (!node.next) continue;
-    for (const target of getNextTargets(node.next)) {
-      if (!predecessors.has(target)) {
-        predecessors.set(target, new Set());
-      }
-      predecessors.get(target)!.add(node.id);
-    }
-  }
+  const predecessors = buildPredecessors(def);
 
   // A node is ready if:
   // 1. It hasn't been completed yet (for non-loop discovery)
