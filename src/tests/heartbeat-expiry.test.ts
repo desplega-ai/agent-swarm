@@ -132,7 +132,13 @@ describe("profile persistence heartbeat gate", () => {
       await getDbClient().query("SELECT * FROM context_versions WHERE agentId = ?", [agentId]),
     ).toEqual(versionsBefore);
   });
-  test.each(["saved", "HTTP 400", "network failure"] as const)(
+  test.each([
+    "saved",
+    "HTTP 400",
+    "network failure",
+    "local profile",
+    "deployment-only template",
+  ] as const)(
     "first-boot runner handles profile %s and continues initializing",
     async (outcome) => {
       const leadId = crypto.randomUUID();
@@ -158,6 +164,8 @@ describe("profile persistence heartbeat gate", () => {
       };
       let profileBefore: Awaited<ReturnType<typeof getAgentById>>;
       const profileStatuses: number[] = [];
+      let registryReads = 0;
+      const local = outcome === "local profile" || outcome === "deployment-only template";
       const server = createServer(async (req, res) => {
         try {
           const path = new URL(req.url ?? "/", "http://localhost").pathname;
@@ -165,13 +173,27 @@ describe("profile persistence heartbeat gate", () => {
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify(data));
           };
-          if (path === "/api/templates/official/lead") return json(template);
-          if (path === "/api/config/resolved") return json({ configs: [] });
+          if (path === "/api/templates/official/lead") {
+            registryReads++;
+            return json(template);
+          }
+          if (path === "/api/config/resolved")
+            return json({
+              suppressTemplate: local,
+              configs:
+                outcome === "local profile"
+                  ? [{ key: "TEMPLATE_ID", value: "official/lead", exportToEnv: true }]
+                  : [],
+            });
           if (path === "/api/fs/agent-credentials") return json({ enabled: false });
           if (path.startsWith("/api/active-sessions/")) return json({ recovered: 0 });
           if (path === "/me") {
             profileBefore = await getAgentById(leadId);
-            return json(profileBefore);
+            return json(
+              local
+                ? { ...profileBefore, sourceAgentProfileId: "local", soulMd: "", toolsMd: "" }
+                : profileBefore,
+            );
           }
           if (path === `/api/agents/${leadId}/profile` && req.method === "PUT") {
             res.once("finish", () => profileStatuses.push(res.statusCode));
@@ -257,7 +279,13 @@ describe("profile persistence heartbeat gate", () => {
         const saved = await getAgentById(leadId);
         expect(saved).toBeTruthy();
         expect(child.stdout + child.stderr).not.toContain(secret);
-        if (outcome === "saved") {
+        if (local) {
+          expect(registryReads).toBe(0);
+          expect(profileStatuses).toEqual([]);
+          expect(saved).toEqual(profileBefore);
+          expect(child.stdout).not.toContain("Generated and saved default identity templates");
+        } else if (outcome === "saved") {
+          expect(registryReads).toBe(1);
           expect(profileStatuses).toEqual([200]);
           expect(saved?.soulMd).toContain("# SOUL.md — Fresh lead");
           expect(saved?.identityMd).toContain("# IDENTITY.md — Fresh lead");

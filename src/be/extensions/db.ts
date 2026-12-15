@@ -176,7 +176,16 @@ export async function installExtension(
       return { extension: rowToExtension(row), isNew: true, contentDeduped: false };
     }
 
-    const previousSnapshot = await extensions.getVersion(existing.id, existing.version);
+    // A rollback restores the active files and digest but keeps the highest version number.
+    // A staged upload instead leaves the latest snapshot's files on the installation.
+    const active =
+      existing.activeVersion === existing.version
+        ? null
+        : await extensions.getVersion(existing.id, existing.activeVersion);
+    const previousSnapshot =
+      active?.contentHash === existing.contentHash
+        ? active
+        : await extensions.getVersion(existing.id, existing.version);
     // Re-uploading an unverifiable legacy snapshot must create a newly verifiable version.
     if (
       previousSnapshot &&
@@ -188,18 +197,10 @@ export async function installExtension(
           canonicalBundleJson(JSON.parse(previousSnapshot.filesJson)) ===
             canonicalBundleJson(files)))
     ) {
-      // After a rollback, the current files can match an earlier version.
-      const selected =
-        args.activate && existing.activeVersion !== existing.version
-          ? await extensions.getVersion(existing.id, existing.activeVersion)
-          : null;
       const row = await extensions.updateMetadata(existing.id, {
         priority: args.priority ?? existing.priority,
         configJson: args.config === undefined ? existing.configJson : JSON.stringify(args.config),
-        activeVersion:
-          args.activate && selected?.contentHash !== existing.contentHash
-            ? existing.version
-            : existing.activeVersion,
+        activeVersion: args.activate ? previousSnapshot.version : existing.activeVersion,
         actor,
         now,
       });

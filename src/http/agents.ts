@@ -53,7 +53,7 @@ import {
   upsertRuntimeInstance,
 } from "../be/multi-runtime";
 import { choosePromptCacheTtl, PROMPT_CACHE_TTL_REASONS } from "../be/prompt-cache-ttl";
-import { getUserGrant } from "../be/rbac-roles";
+import { canUserWriteSetupScript, getUserGrant } from "../be/rbac-roles";
 import { getPoolForAgent, resolvePoolDelivery } from "../be/runtime-pools/db";
 import { isAgentOnDemand, listOnDemandAgentIds } from "../be/runtime-pools/reachability";
 import { getStorage } from "../be/storage";
@@ -1116,7 +1116,7 @@ export async function handleAgentsRest(
     const setupScriptWriter = authUserId(getRequestAuth(req));
     if (setupScript !== undefined && setupScriptWriter && isRbacEnabled()) {
       const grant = await getUserGrant(setupScriptWriter);
-      if (!grant.grantsAll && !grant.verbs.has("agent.setup-script.write")) {
+      if (!canUserWriteSetupScript(grant)) {
         const current = await getAgentById(parsed.params.id);
         if (current && (current.setupScript ?? "") !== setupScript) {
           jsonError(res, "Forbidden: writing a setup script needs 'agent.setup-script.write'", 403);

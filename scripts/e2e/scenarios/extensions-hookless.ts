@@ -15,8 +15,17 @@ type ExtensionManifest = {
   };
 };
 
-import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
+import {
+  type ApiClient,
+  asRecord,
+  asRecords,
+  asString,
+  expect,
+  expectStatus,
+  pollUntil,
+} from "../http";
 import type { Scenario, ScenarioContext } from "../run";
+import { withIndependentProfile } from "./profile-fixture";
 import { registerLead, registerWorker } from "./slack-helpers";
 import { expectRunStatus, triggerWorkflow, waitForRun } from "./workflow-helpers";
 
@@ -98,14 +107,165 @@ function assetId(ctx: ScenarioContext, extensionId: string, kind: string, name?:
   return row.assetId;
 }
 
+const assetCollections = {
+  script: "scripts",
+  schedule: "schedules",
+  workflow: "workflows",
+  skill: "skills",
+  "agent-profile": "agent-profiles",
+} as const;
+
+type AssetKind = keyof typeof assetCollections;
+
+function expectManagedBy(
+  row: Record<string, unknown>,
+  kind: AssetKind,
+  extensionId?: string,
+  extensionName?: string,
+) {
+  if (!extensionId) {
+    expect(row.managedBy === null, `${kind} must expose null ownership`);
+    return;
+  }
+  const owner = asRecord(row.managedBy);
+  expect(
+    owner.extensionId === extensionId && owner.extensionName === extensionName,
+    `${kind} ownership differs`,
+  );
+  expect(Array.isArray(owner.operatorFields), `${kind} has no operator fields`);
+  const fields = owner.operatorFields as string[];
+  expect(
+    kind === "agent-profile"
+      ? fields.length === 0
+      : fields.includes(
+          { script: "key", schedule: "params", workflow: "input", skill: "isEnabled" }[kind],
+        ),
+    `${kind} operator fields differ`,
+  );
+}
+
+async function checkAssetOwnership(
+  api: ApiClient,
+  kind: AssetKind,
+  id: string,
+  extensionId?: string,
+  extensionName?: string,
+) {
+  const collection = assetCollections[kind];
+  for (const fields of ["slim", "full"]) {
+    const listed = await api("GET", `/api/${collection}?fields=${fields}`);
+    expectStatus(listed, [200], `list ${kind} ${fields}`);
+    const rows =
+      kind === "workflow"
+        ? (listed.json as unknown[]).map(asRecord)
+        : asRecords(listed.json, kind === "agent-profile" ? "profiles" : collection);
+    const row = rows.find((row) => row.id === id);
+    expect(row, `${kind} is absent from the ${fields} list`);
+    expectManagedBy(row, kind, extensionId, extensionName);
+    const content = {
+      script: "source",
+      schedule: "taskTemplate",
+      workflow: "definition",
+      skill: "content",
+      "agent-profile": "files",
+    }[kind];
+    if (fields === "slim" && kind === "skill")
+      expect(row.content === "", "slim skill list exposes content");
+    else if (fields === "slim" || kind === "script" || kind === "agent-profile")
+      expect(!Object.hasOwn(row, content), `${kind} list exposes ${content}`);
+  }
+  const detail = await api("GET", `/api/${collection}/${id}`);
+  expectStatus(detail, [200], `resolve ${kind} detail link`);
+  const row = kind === "script" ? asRecord(asRecord(detail.json).script) : asRecord(detail.json);
+  expect(row.id === id, `${kind} detail link resolves to a different ID`);
+  expectManagedBy(row, kind, extensionId, extensionName);
+}
+
+async function checkIndependentAssets(ctx: ScenarioContext, leadId: string) {
+  const name = `e2e-independent-${ctx.nonce}`;
+  const cleanup: Array<[string, string]> = [];
+  try {
+    const script = await ctx.api("POST", "/api/scripts/upsert", {
+      agentId: leadId,
+      body: { name, scope: "global", source: "export default function run() { return 1; }" },
+    });
+    expectStatus(script, [200], "create independent script");
+    cleanup.push([`/api/scripts/${name}?scope=global`, leadId]);
+    const scripts = await ctx.api("GET", "/api/scripts?scope=global");
+    expectStatus(scripts, [200], "find independent script");
+    const scriptId = asString(
+      asRecords(scripts.json, "scripts").find((row) => row.name === name)?.id,
+      "independent script ID",
+    );
+    await checkAssetOwnership(ctx.api, "script", scriptId);
+    const schedule = await ctx.api("POST", "/api/schedules", {
+      agentId: leadId,
+      body: {
+        name,
+        targetType: "script",
+        scriptName: name,
+        intervalMs: 86_400_000,
+        enabled: false,
+      },
+    });
+    expectStatus(schedule, [201], "create independent schedule");
+    expectManagedBy(asRecord(schedule.json), "schedule");
+    const scheduleId = asString(asRecord(schedule.json).id, "independent schedule ID");
+    cleanup.push([`/api/schedules/${scheduleId}`, leadId]);
+    await checkAssetOwnership(ctx.api, "schedule", scheduleId);
+    const workflowBody = {
+      name,
+      enabled: false,
+      definition: {
+        nodes: [{ id: "wait", type: "wait", config: { mode: "time", durationMs: 1 } }],
+      },
+    };
+    const workflow = await ctx.api("POST", "/api/workflows", {
+      body: workflowBody,
+      headers: { "Idempotency-Key": `${name}-create` },
+    });
+    expectStatus(workflow, [201], "create independent workflow");
+    expectManagedBy(asRecord(workflow.json), "workflow");
+    const workflowId = asString(asRecord(workflow.json).id, "independent workflow ID");
+    cleanup.push([`/api/workflows/${workflowId}`, leadId]);
+    const replay = await ctx.api("POST", "/api/workflows", {
+      body: workflowBody,
+      headers: { "Idempotency-Key": `${name}-create` },
+    });
+    expectStatus(replay, [201], "replay independent workflow create");
+    expectManagedBy(asRecord(replay.json), "workflow");
+    await checkAssetOwnership(ctx.api, "workflow", workflowId);
+    const createdSkill = await ctx.api("POST", "/api/skills", {
+      body: { content: skill(name), scope: "global" },
+    });
+    expectStatus(createdSkill, [201], "create independent skill");
+    const skillRow = asRecord(asRecord(createdSkill.json).skill);
+    expectManagedBy(skillRow, "skill");
+    const skillId = asString(skillRow.id, "independent skill ID");
+    cleanup.push([`/api/skills/${skillId}`, leadId]);
+    await checkAssetOwnership(ctx.api, "skill", skillId);
+    await withIndependentProfile(ctx, async (api, id) =>
+      checkAssetOwnership(api, "agent-profile", id),
+    );
+  } finally {
+    for (const [path, agentId] of cleanup.reverse())
+      expectStatus(
+        await ctx.api("DELETE", path, { agentId }),
+        [200, 204],
+        "delete independent asset",
+      );
+  }
+}
+
 async function latestScheduleOutput(
   ctx: ScenarioContext,
   scheduleId: string,
 ): Promise<Record<string, unknown>> {
-  expectStatus(
-    await ctx.api("POST", `/api/schedules/${scheduleId}/run`),
-    [200],
-    "run managed schedule",
+  const executed = await ctx.api("POST", `/api/schedules/${scheduleId}/run`);
+  expectStatus(executed, [200], "run managed schedule");
+  expect(
+    Object.hasOwn(asRecord(asRecord(executed.json).schedule), "managedBy"),
+    "run response omits ownership",
   );
   const listed = await ctx.api("GET", `/api/script-runs?scheduleId=${scheduleId}&limit=1`);
   expectStatus(listed, [200], "read schedule runs");
@@ -236,6 +396,48 @@ export const extensionsHookless: Scenario = {
         "package skill visibility broadened or acquired an artificial owner",
       );
       await action(ctx, id, "enable");
+      const ownership = await ctx.api("GET", `/api/extensions/${id}`);
+      expectStatus(ownership, [200], "read active managed asset links");
+      const links = asRecords(ownership.json, "assets");
+      expect(
+        links.length === 5 && new Set(links.map((link) => link.kind)).size === 5,
+        "mixed package needs five active asset links",
+      );
+      for (const link of links) {
+        const kind = asString(link.kind, "asset kind") as AssetKind;
+        await checkAssetOwnership(ctx.api, kind, asString(link.id, "linked asset ID"), id, name);
+        if (kind === "script")
+          expect(
+            link.scope === "global" && link.scopeId === null && link.name === `${name}-run`,
+            "script link lost its name or scope",
+          );
+      }
+      await checkIndependentAssets(ctx, leadId);
+      for (const [kind, method, targetId, body] of [
+        ["schedule", "PATCH", scheduleId, { priority: 51 }],
+        ["workflow", "PATCH", childId, { description: "Synthetic operator description" }],
+        ["skill", "PUT", assetId(ctx, id, "skill"), { isEnabled: true }],
+      ] as const) {
+        const changed = await ctx.api(method, `/api/${assetCollections[kind]}/${targetId}`, {
+          body,
+        });
+        expectStatus(changed, [200], `change managed ${kind} operator setting`);
+        expectManagedBy(
+          kind === "skill" ? asRecord(asRecord(changed.json).skill) : asRecord(changed.json),
+          kind,
+          id,
+          name,
+        );
+      }
+      const catalog = await ctx.api("GET", "/api/extensions/catalog");
+      expectStatus(catalog, [200], "read catalog counts");
+      const profiles = asRecords(catalog.json, "extensions").find(
+        (row) => row.name === "worker-profiles",
+      );
+      expect(
+        profiles && asRecord(profiles.assets).agentProfiles === 1,
+        "catalog omits the agent profile count",
+      );
       const minted = await ctx.api("POST", "/api/sessions/tokens", {
         body: { agentId: workerId, runtimeId: `synthetic-runtime-${ctx.nonce}` },
       });
@@ -592,13 +794,33 @@ export const extensionsHookless: Scenario = {
       await probeHook(1);
       const draft = await install(
         ctx,
-        { ...hooked, version: "1.2.1" },
-        { ...files, "hooks.ts": `${hooks}\n// Synthetic inactive draft` },
+        {
+          ...hooked,
+          version: "1.2.1",
+          assets: { ...hooked.assets, workflows: base.assets.workflows },
+        },
+        {
+          ...Object.fromEntries(Object.entries(files).filter(([path]) => path !== parentFile)),
+          "hooks.ts": `${hooks}\n// Synthetic inactive draft`,
+        },
         leadId,
       );
       expect(
         draft.activeVersion === 3 && draft.version === 4,
         "agent draft changed the active runtime",
+      );
+      const draftDetail = await ctx.api("GET", `/api/extensions/${id}`);
+      expectStatus(draftDetail, [200], "read staged extension links");
+      const activeLinks = asRecords(draftDetail.json, "assets");
+      const stagedWorkflows = asRecord(
+        asRecord(asRecord(draftDetail.json).manifest).assets,
+      ).workflows;
+      expect(
+        Array.isArray(stagedWorkflows) &&
+          stagedWorkflows.length === 1 &&
+          activeLinks.length === 6 &&
+          activeLinks.some((link) => link.id === parentId),
+        "staged bundle changed the active asset links",
       );
       await probeHook(2);
       const failed: ExtensionManifest = { ...hooked, version: "1.3.0" };

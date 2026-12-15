@@ -1,5 +1,6 @@
 import type { RuntimeControllerRow, RuntimePoolRow } from "@desplega/storage";
 import type { z } from "zod";
+import { can, isRbacEnabled, type RbacPrincipal } from "../../rbac";
 import {
   type ConfigStatus,
   createRuntimeProvider,
@@ -8,16 +9,28 @@ import {
 import { poolCacheKey } from "../../runtime-providers/types";
 import type { Agent, DeliveryMode, RuntimeController, RuntimePool } from "../../types";
 import {
+  AgentProfilePayloadSchema,
   RuntimeControllerCreateSchema,
   RuntimeControllerUpdateSchema,
   RuntimePoolCreateAgentSchema,
   RuntimePoolCreateSchema,
   RuntimePoolUpdateSchema,
 } from "../../types";
+import { HeartbeatExpiryError } from "../../utils/heartbeat-expiry";
+import { IdentityFieldBudgetError } from "../../utils/identity-field-budget";
 import { registerVolatileSecret, scrubSecrets } from "../../utils/secret-scrubber";
+import { interpolate } from "../../utils/template";
+import { parseStoredAgentProfile } from "../agent-profiles";
 import { decryptSecret, encryptSecret, getEncryptionKey } from "../crypto";
-import { createAgent, getAgentById, getAllAgents, upsertSwarmConfig } from "../db";
+import {
+  createAgent,
+  getAgentById,
+  getAllAgents,
+  updateAgentProfile,
+  upsertSwarmConfig,
+} from "../db";
 import { type AgentRow, rowToAgent } from "../db/agents";
+import { canUserWriteSetupScript, getUserGrant } from "../rbac-roles";
 import { registerStoredSecret } from "../secret-registry";
 import { getStorage } from "../storage";
 import { getPoolCache, queuePoolCacheRelease } from "./cache-cleanup";
@@ -460,10 +473,52 @@ export async function createPoolAgent(
   poolId: string,
   input: z.input<typeof RuntimePoolCreateAgentSchema>,
   actor: string | null = null,
+  caller?: RbacPrincipal,
 ): Promise<Agent> {
   const data = parseInput(RuntimePoolCreateAgentSchema, input);
-  return await getStorage().transaction(async () => {
+  const storage = getStorage();
+  return await storage.transaction(async () => {
+    let principal = caller;
+    if (principal?.kind === "user" && isRbacEnabled()) {
+      principal = { ...principal, grant: await getUserGrant(principal.userId) };
+    } else if (principal?.kind === "agent") {
+      const current = await getAgentById(principal.agentId);
+      if (!current) throw new RuntimePoolError("Caller agent not found", 403);
+      principal = { ...principal, isLead: current.isLead === true };
+    }
+    if (
+      principal &&
+      !can({
+        principal,
+        verb: "runtime_pool.bind",
+        resource: { kind: "runtime_pool", poolId },
+        source: "http",
+      }).allow
+    )
+      throw new RuntimePoolError("Permission denied: runtime_pool.bind", 403);
     if (!(await getRuntimePool(poolId))) throw new RuntimePoolError("Pool not found", 404);
+    const selection = data.agentProfile;
+    let profile: ReturnType<typeof parseStoredAgentProfile> | undefined;
+    if (selection) {
+      if (!principal || !can({ principal, verb: "agent_profile.read", source: "http" }).allow)
+        throw new RuntimePoolError("Permission denied: agent_profile.read", 403);
+      const row = await storage.repos.agentProfiles.findById(selection.id);
+      if (
+        !row ||
+        row.revision !== selection.revision ||
+        !(await storage.repos.agentProfiles.isAvailable(row.id))
+      )
+        throw new RuntimePoolError("The profile changed or is unavailable. Preview it again.", 409);
+      profile = parseStoredAgentProfile(row);
+      if (!profile) throw new RuntimePoolError("The profile content is invalid", 400);
+      if (
+        selection.includeSetupScript &&
+        principal.kind === "user" &&
+        isRbacEnabled() &&
+        !canUserWriteSetupScript(principal.grant)
+      )
+        throw new RuntimePoolError("Permission denied: agent.setup-script.write", 403);
+    }
     const agents = await getAllAgents({ includeExtensions: true });
     if (agents.some((agent) => agent.name === data.name))
       throw new RuntimePoolError("Agent name already exists", 409);
@@ -473,10 +528,47 @@ export async function createPoolAgent(
       name: data.name,
       isLead: data.isLead ?? false,
       status: "offline",
-      capabilities: [],
-      maxTasks: data.maxTasks,
+      description: data.description ?? profile?.description,
+      role: data.role ?? profile?.agentDefaults.role,
+      capabilities: data.capabilities ?? profile?.agentDefaults.capabilities ?? [],
+      maxTasks: data.maxTasks ?? profile?.agentDefaults.maxTasks,
       harnessProvider: data.harnessProvider,
     });
+    if (profile && selection) {
+      const context = {
+        agent: {
+          id: agent.id,
+          name: agent.name,
+          role: agent.role ?? "worker",
+          description: agent.description ?? "",
+          capabilities: (agent.capabilities ?? []).join(", "),
+          maxTasks: agent.maxTasks,
+          isLead: agent.isLead === true,
+        },
+      };
+      const files = Object.fromEntries(
+        Object.entries(profile.files).map(([field, content]) => [
+          field,
+          field === "setupScript" && !selection.includeSetupScript
+            ? ""
+            : interpolate(content, context).result,
+        ]),
+      ) as typeof profile.files;
+      if (!AgentProfilePayloadSchema.shape.files.safeParse(files).success)
+        throw new RuntimePoolError("The rendered profile exceeds the worker file size limit", 400);
+      try {
+        await updateAgentProfile(agent.id, files, {
+          changeSource: "api",
+          changedByAgentId: principal?.kind === "agent" ? principal.agentId : null,
+          changeReason: `Created from agent profile ${selection.id} revision ${selection.revision}`,
+        });
+      } catch (error) {
+        if (error instanceof HeartbeatExpiryError || error instanceof IdentityFieldBudgetError)
+          throw new RuntimePoolError(error.message, 400);
+        throw error;
+      }
+      await storage.repos.agents.recordWorkerSource(agent.id, selection.id, selection.revision);
+    }
     if (data.templateId)
       await upsertSwarmConfig({
         scope: "agent",

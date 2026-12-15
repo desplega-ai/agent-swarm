@@ -12,6 +12,7 @@ import {
   listExtensionVersions,
 } from "../be/extensions/db";
 import { validateBundle } from "../be/extensions/validate";
+import { getStorage } from "../be/storage";
 import { getCatalogEntry, getExtensionCatalog } from "../extensions/catalog";
 import { EXTENSION_TYPE_DEFINITIONS } from "../extensions/contract-types.generated";
 import { extensionOperations, supportedExtensionOperations } from "../extensions/identity";
@@ -36,6 +37,8 @@ import {
 } from "../rbac";
 import {
   type Extension,
+  ExtensionCatalogItemSchema,
+  ExtensionDetailSchema,
   ExtensionInstallBodySchema,
   type ExtensionManifest,
   ExtensionManifestSchema,
@@ -119,22 +122,6 @@ const installRoute = route({
   rbac: { permission: "extension.write" },
 });
 
-const ExtensionCatalogItemSchema = z
-  .object({
-    name: z.string(),
-    description: z.string(),
-    version: z.string(),
-    manifestFile: z.string(),
-    hasHooks: z.boolean(),
-    operations: z.array(z.string()),
-    assets: z.record(z.string(), z.number().int()),
-    readme: z.string().nullable(),
-    installed: z
-      .object({ id: z.string(), version: z.number().int(), enabled: z.boolean() })
-      .nullable(),
-  })
-  .openapi("ExtensionCatalogItem");
-
 const catalogRoute = route({
   method: "get",
   path: "/api/extensions/catalog",
@@ -191,13 +178,7 @@ const getRoute = route({
   responses: {
     200: {
       description: "Extension bundle",
-      schema: z.object({
-        extension: ExtensionSchema,
-        manifest: ExtensionManifestSchema,
-        operations: z.array(z.string()),
-        activeOperations: z.array(z.string()),
-        files: z.record(z.string(), z.string()),
-      }),
+      schema: ExtensionDetailSchema,
     },
     404: { description: "Extension not found" },
   },
@@ -650,6 +631,14 @@ export async function handleExtensions(
         version: extension.activeVersion,
       }),
       files: await getExtensionFiles(extension.id),
+      assets: (await getStorage().repos.extensions.listManagedAssets(extension.id)).map(
+        (asset) => ({
+          kind: asset.kind,
+          id: asset.id,
+          name: asset.name,
+          ...(asset.kind === "script" ? { scope: asset.scope!, scopeId: asset.scopeId } : {}),
+        }),
+      ),
     });
     return true;
   }

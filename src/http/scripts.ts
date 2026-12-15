@@ -6,6 +6,7 @@ import { listAppRecords } from "../apps/store";
 import { resolveHttpAuditUserId } from "../be/audit-user";
 import { getAgentHeader, getScriptRun, recordInlineScriptRun, upsertKv } from "../be/db";
 import { createEvent } from "../be/events";
+import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
 import {
   getScriptApiConnectionDescriptors,
   getScriptApiTypes,
@@ -1182,7 +1183,7 @@ export async function handleScripts(
       updatedAt: script.updatedAt,
       kind: scriptKind(script.signatureJson),
     }));
-    listScriptsRoute.respond(res, 200, { scripts });
+    listScriptsRoute.respond(res, 200, { scripts: await withManagedBy("script", scripts) });
     return true;
   }
 
@@ -1216,7 +1217,7 @@ export async function handleScripts(
         ? (JSON.parse(script.argsJsonSchema) as Record<string, unknown>)
         : null,
     } satisfies ScriptDetail;
-    getScriptByIdRoute.respond(res, 200, { script: detail });
+    getScriptByIdRoute.respond(res, 200, { script: await withAssetOwner("script", detail) });
     return true;
   }
 

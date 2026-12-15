@@ -31,6 +31,7 @@ import {
   WORKFLOW_RUN_TREE_MAX_DEPTH,
   WorkflowRunTreeError,
 } from "../be/db/workflow-runs";
+import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
 import { getStorage } from "../be/storage";
 import {
   AssetKeySchema,
@@ -131,12 +132,13 @@ const WorkflowRunTreeSchema = z.object({
 
 const SuccessResponseSchema = z.object({ success: z.literal(true) });
 
-/** Adds `warnings` to a just-saved workflow when a node in it cannot run yet. */
-async function withSaveWarnings<T extends { definition: WorkflowDefinition }>(
+/** Include the owner and any readiness warnings in a workflow save response. */
+async function workflowSaveResponse<T extends { id: string; definition: WorkflowDefinition }>(
   workflow: T,
 ): Promise<T & { warnings?: string[] }> {
   const warnings = await workflowSaveWarnings(workflow.definition, getExecutorRegistry());
-  return warnings.length > 0 ? { ...workflow, warnings } : workflow;
+  const decorated = await withAssetOwner("workflow", workflow);
+  return warnings.length > 0 ? { ...decorated, warnings } : decorated;
 }
 
 // ─── Route Definitions ───────────────────────────────────────────────────────
@@ -722,19 +724,25 @@ export async function handleWorkflows(
       listWorkflowsRoute.respond(
         res,
         200,
-        await withFavoriteFlags(await listWorkflows(filters), {
-          favoriteScope,
-          itemType: "workflow",
-        }),
+        await withManagedBy(
+          "workflow",
+          await withFavoriteFlags(await listWorkflows(filters), {
+            favoriteScope,
+            itemType: "workflow",
+          }),
+        ),
       );
     } else {
       listWorkflowsRoute.respond(
         res,
         200,
-        await withFavoriteFlags(await listWorkflows(filters, { slim: true }), {
-          favoriteScope,
-          itemType: "workflow",
-        }),
+        await withManagedBy(
+          "workflow",
+          await withFavoriteFlags(await listWorkflows(filters, { slim: true }), {
+            favoriteScope,
+            itemType: "workflow",
+          }),
+        ),
       );
     }
     return true;
@@ -752,8 +760,10 @@ export async function handleWorkflows(
       targetId: "",
       fingerprint: workflowRequestFingerprint("workflow.create", parsed.body),
     };
-    const replayCreate = (body: unknown) =>
-      createWorkflowRoute.respond(res, 201, body as z.input<typeof WorkflowSaveResponseSchema>);
+    const replayCreate = (body: unknown) => {
+      const saved = body as z.input<typeof WorkflowSaveResponseSchema>;
+      createWorkflowRoute.respond(res, 201, { ...saved, managedBy: saved.managedBy ?? null });
+    };
     // Before validation: a retry gets the original result even if the same
     // definition would no longer validate.
     if (claim && (await replayAcceptedOperation(res, claim, replayCreate))) return true;
@@ -812,7 +822,7 @@ export async function handleWorkflows(
     };
     if (!claim) {
       const workflow = await createWorkflow(data, "api");
-      createWorkflowRoute.respond(res, 201, await withSaveWarnings(workflow));
+      createWorkflowRoute.respond(res, 201, await workflowSaveResponse(workflow));
       return true;
     }
 
@@ -826,7 +836,7 @@ export async function handleWorkflows(
         // Before the insert: a concurrent winner's workflow holds the same name.
         await assertWorkflowIdempotencyKeyUnused(claim);
         const workflow = await createWorkflow(data, "api");
-        const body = warnings.length > 0 ? { ...workflow, warnings } : workflow;
+        const body = { ...workflow, managedBy: null, ...(warnings.length > 0 ? { warnings } : {}) };
         await recordAcceptedWorkflowOperation(claim, {
           workflowId: workflow.id,
           status: 201,
@@ -863,7 +873,10 @@ export async function handleWorkflows(
       favoriteScope,
       itemType: "workflow",
     });
-    getWorkflowRoute.respond(res, 200, { ...(decorated ?? workflow), edges });
+    getWorkflowRoute.respond(res, 200, {
+      ...(await withAssetOwner("workflow", decorated ?? workflow)),
+      edges,
+    });
     return true;
   }
 
@@ -903,7 +916,7 @@ export async function handleWorkflows(
       jsonError(res, `Invalid definition: ${result.errors.join("; ")}`, 400);
       return true;
     }
-    patchWorkflowNodeRoute.respond(res, 200, await withSaveWarnings(result.workflow));
+    patchWorkflowNodeRoute.respond(res, 200, await workflowSaveResponse(result.workflow));
     return true;
   }
 
@@ -966,7 +979,7 @@ export async function handleWorkflows(
       );
       return true;
     }
-    patchWorkflowRoute.respond(res, 200, await withSaveWarnings(result.workflow));
+    patchWorkflowRoute.respond(res, 200, await workflowSaveResponse(result.workflow));
     return true;
   }
 
@@ -1066,7 +1079,7 @@ export async function handleWorkflows(
       res.end();
       return true;
     }
-    updateWorkflowRoute.respond(res, 200, await withSaveWarnings(workflow));
+    updateWorkflowRoute.respond(res, 200, await workflowSaveResponse(workflow));
     return true;
   }
 

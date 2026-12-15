@@ -1087,6 +1087,8 @@ export interface paths {
                     content: {
                         "application/json": {
                             configs: components["schemas"]["SwarmConfig"][];
+                            /** @description Ignore remote template defaults for this worker, including a deployment environment value. */
+                            suppressTemplate?: boolean;
                             message?: string;
                         };
                     };
@@ -5763,6 +5765,40 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List reusable worker profiles */
+        get: operations["agentProfiles_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/agent-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview a worker profile revision */
+        get: operations["agentProfiles_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -22778,6 +22814,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             schedules: {
+                                managedBy?: components["schemas"]["ManagedBy"];
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -22846,6 +22883,7 @@ export interface paths {
                                 favorite: boolean;
                                 taskTemplatePreview: string;
                             }[] | {
+                                managedBy?: components["schemas"]["ManagedBy"];
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -22979,6 +23017,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23104,6 +23143,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             schedule: {
+                                managedBy?: components["schemas"]["ManagedBy"];
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23229,6 +23269,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23367,6 +23408,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -23573,6 +23615,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -28601,6 +28644,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             scheduledTasks: {
+                                managedBy?: components["schemas"]["ManagedBy"];
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -28669,6 +28713,7 @@ export interface paths {
                                 updatedBy?: string;
                                 favorite?: boolean;
                             }[] | {
+                                managedBy?: components["schemas"]["ManagedBy"];
                                 /** Format: uuid */
                                 id: string;
                                 /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -33200,6 +33245,7 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             /** Format: uuid */
                             id: string;
                             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -35056,6 +35102,8 @@ export interface components {
             runtimePoolId?: string | null;
             runtimeProvisionAttempts?: number;
             runtimeProvisionRetryAt?: string | null;
+            sourceAgentProfileId?: string | null;
+            sourceAgentProfileRevision?: number | null;
             description?: string;
             role?: string;
             /** @default [] */
@@ -35255,6 +35303,39 @@ export interface components {
                     detail?: string;
                 }[];
             }[];
+        };
+        AgentProfileSummary: {
+            id: string;
+            name: string;
+            description: string;
+            revision: number;
+            available: boolean;
+            managedBy?: components["schemas"]["ManagedBy"];
+            hasSetupScript: boolean;
+            canEdit: boolean;
+        };
+        ManagedBy: {
+            extensionId: string;
+            extensionName: string;
+            operatorFields: string[];
+        } | null;
+        AgentProfile: components["schemas"]["AgentProfileSummary"] & {
+            sourceTemplateName: string;
+            agentDefaults: {
+                role: string;
+                capabilities: string[];
+                maxTasks: number;
+                /** @enum {boolean} */
+                isLead: false;
+            };
+            files: {
+                claudeMd: string;
+                soulMd: string;
+                identityMd: string;
+                toolsMd: string;
+                heartbeatMd: string;
+                setupScript: string;
+            };
         };
         AssetSummary: {
             /** @enum {string} */
@@ -36127,6 +36208,7 @@ export interface components {
             }[];
         };
         Skill: {
+            managedBy?: components["schemas"]["ManagedBy"];
             id: string;
             name: string;
             description: string;
@@ -36410,6 +36492,7 @@ export interface components {
             maxDelayMs: number;
         };
         Workflow: {
+            managedBy?: components["schemas"]["ManagedBy"];
             /** Format: uuid */
             id: string;
             /** @description Non-unique asset directory namespace (for example shared/ or personal/<user-id>/drafts/). Runtime write boundaries normalize and validate the canonical form. */
@@ -36960,6 +37043,86 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    agentProfiles_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Worker profiles */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        profiles: components["schemas"]["AgentProfileSummary"][];
+                    };
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    agentProfiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Exact defaults and inert files for this revision */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfile"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid stored profile */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     extensions_install: {
         parameters: {
             query?: never;
@@ -37130,6 +37293,15 @@ export interface operations {
                         files: {
                             [key: string]: string;
                         };
+                        assets: {
+                            /** @enum {string} */
+                            kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+                            id: string;
+                            name: string;
+                            /** @enum {string} */
+                            scope?: "global" | "agent";
+                            scopeId?: string | null;
+                        }[];
                     };
                 };
             };
@@ -40398,6 +40570,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         scripts: {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             id: string;
                             name: string;
                             /** @enum {string} */
@@ -40483,6 +40656,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         script: {
+                            managedBy?: components["schemas"]["ManagedBy"];
                             id: string;
                             name: string;
                             /** @enum {string} */
@@ -41719,7 +41893,15 @@ export interface operations {
                     /** @enum {string} */
                     harnessProvider?: "claude" | "codex" | "pi" | "devin" | "claude-managed" | "opencode" | "acp" | "dsh" | "amp" | "cursor" | "grok" | "fx" | "antigravity";
                     maxTasks?: number;
+                    description?: string;
+                    role?: string;
+                    capabilities?: string[];
                     templateId?: string;
+                    agentProfile?: {
+                        id: string;
+                        revision: number;
+                        includeSetupScript?: boolean;
+                    };
                 };
             };
         };

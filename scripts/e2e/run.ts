@@ -265,9 +265,15 @@ async function probeToolUniverse(
   api: ApiClient,
   connectMcp: ReturnType<typeof createMcpConnector>,
   nonce: string,
+  runtimeInstanceId?: string,
 ): Promise<void> {
   const registered = await api("POST", "/api/agents", {
-    body: { name: `e2e-universe-probe-${nonce}`, role: "worker", status: "online" },
+    body: {
+      name: `e2e-universe-probe-${nonce}`,
+      role: "worker",
+      status: "online",
+      runtimeInstanceId,
+    },
   });
   if (registered.status !== 201) {
     throw new Error(`Registering the universe probe failed: ${registered.status}`);
@@ -279,6 +285,16 @@ async function probeToolUniverse(
     await connection.listTools();
   } finally {
     await connection.close();
+  }
+  // A live probe runtime can claim the next unassigned task before the test worker wakes.
+  if (runtimeInstanceId) {
+    const closed = await api("POST", "/close", {
+      agentId: id,
+      headers: { "X-Runtime-Instance-ID": runtimeInstanceId },
+      body: {},
+    });
+    if (closed.status !== 204)
+      throw new Error(`Closing the probe runtime failed: ${closed.status}`);
   }
 }
 
@@ -379,7 +395,14 @@ async function bootStack(options: Options, manifest: CoverageManifest, journalPa
     const api = createApiClient(sut.baseUrl, sut.apiKey);
     const connectMcp = createMcpConnector(sut.baseUrl, sut.apiKey);
     const nonce = randomBytes(6).toString("hex");
-    await probeToolUniverse(api, connectMcp, nonce);
+    await probeToolUniverse(
+      api,
+      connectMcp,
+      nonce,
+      /^(false|0)$/i.test(sut.env.MULTI_RUNTIME_ENABLED?.trim() ?? "false")
+        ? undefined
+        : crypto.randomUUID(),
+    );
     const captured = new Map<string, Set<string>>();
     const ctx: BaseContext = {
       api,

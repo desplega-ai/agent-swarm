@@ -474,6 +474,10 @@ if [ -n "$AGENT_ID" ]; then
             fi
             unset withheld_key WITHHELD_COUNT
         fi
+        # A local worker copy supersedes registry defaults, including a deployment-only value.
+        if jq -e '.suppressTemplate == true' /tmp/swarm_config.json >/dev/null 2>&1; then
+            unset TEMPLATE_ID
+        fi
         rm -f /tmp/swarm_config.json
     else
         echo "Warning: Could not fetch swarm config (API may not be ready)"

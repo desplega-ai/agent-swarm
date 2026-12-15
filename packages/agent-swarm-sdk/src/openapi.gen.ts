@@ -429,6 +429,8 @@ export interface components {
             runtimePoolId?: string | null;
             runtimeProvisionAttempts?: number;
             runtimeProvisionRetryAt?: string | null;
+            sourceAgentProfileId?: string | null;
+            sourceAgentProfileRevision?: number | null;
             description?: string;
             role?: string;
             /** @default [] */

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { ConflictingAssetOwnersError } from "@desplega/storage";
 import { z } from "zod";
 import { resolveHttpAuditActor, resolveHttpAuditUserId } from "../be/audit-user";
 import {
@@ -19,6 +20,7 @@ import {
   upsertSkillFile,
   upsertSkillFiles,
 } from "../be/db";
+import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
 import { parseSkillContent } from "../be/skill-parser";
 import {
   buildSkillsBundle,
@@ -629,6 +631,18 @@ async function refuseSkillWrite(
     : refuseAgentTokenWithout(req, res, verb, resource);
 }
 
+// Worker sync needs existing subscriptions even when an owner needs repair.
+// Omit the optional metadata on conflict. Never label ambiguous skills as independent.
+async function installedSkillsWithOwners<T extends { id: string }>(skills: T[]) {
+  try {
+    return await withManagedBy("skill", skills);
+  } catch (error) {
+    if (!(error instanceof ConflictingAssetOwnersError)) throw error;
+    console.warn("[skills] Conflicting package owners. Worker sync omitted ownership metadata.");
+    return skills;
+  }
+}
+
 export async function handleSkills(
   req: IncomingMessage,
   res: ServerResponse,
@@ -644,7 +658,10 @@ export async function handleSkills(
       () => getAgentSkills(parsed.params.id),
       (skillId) => getSkillFiles(skillId),
     );
-    getAgentSkillsBundleRoute.respond(res, 200, bundle);
+    getAgentSkillsBundleRoute.respond(res, 200, {
+      ...bundle,
+      skills: await installedSkillsWithOwners(bundle.skills),
+    });
     return true;
   }
 
@@ -667,7 +684,11 @@ export async function handleSkills(
     if (!parsed) return true;
     const skills = await getAgentSkills(parsed.params.id);
     const signature = (await computeAgentSkillsSignature(parsed.params.id)).hash;
-    getAgentSkillsRoute.respond(res, 200, { skills, total: skills.length, signature });
+    getAgentSkillsRoute.respond(res, 200, {
+      skills: await installedSkillsWithOwners(skills),
+      total: skills.length,
+      signature,
+    });
     return true;
   }
 
@@ -722,7 +743,7 @@ export async function handleSkills(
         createdBy: await resolveHttpAuditUserId(req, myAgentId),
       });
 
-      installRemoteRoute.respond(res, 201, { skill });
+      installRemoteRoute.respond(res, 201, { skill: await withAssetOwner("skill", skill) });
     } catch (err) {
       jsonError(res, err instanceof Error ? err.message : "Unknown error", 400);
     }
@@ -926,7 +947,10 @@ export async function handleSkills(
           includeContent,
         });
 
-    listSkillsRoute.respond(res, 200, { skills, total: skills.length });
+    listSkillsRoute.respond(res, 200, {
+      skills: await withManagedBy("skill", skills),
+      total: skills.length,
+    });
     return true;
   }
 
@@ -976,7 +1000,7 @@ export async function handleSkills(
       bulkUpsertSkillFilesRoute.respond(res, 200, {
         files,
         total: files.length,
-        skill: updatedSkill,
+        skill: updatedSkill ? await withAssetOwner("skill", updatedSkill) : null,
       });
     } catch (err) {
       jsonError(res, err instanceof Error ? err.message : "Failed to upsert files", 400);
@@ -1038,7 +1062,10 @@ export async function handleSkills(
       });
       await setSkillUpdatedBy(parsed.params.id, await resolveHttpAuditActor(req, myAgentId));
       const updatedSkill = await getSkillById(parsed.params.id);
-      upsertSkillFileRoute.respond(res, 200, { file, skill: updatedSkill });
+      upsertSkillFileRoute.respond(res, 200, {
+        file,
+        skill: updatedSkill ? await withAssetOwner("skill", updatedSkill) : null,
+      });
     } catch (err) {
       jsonError(res, err instanceof Error ? err.message : "Failed to upsert file", 400);
     }
@@ -1076,7 +1103,10 @@ export async function handleSkills(
       }
       await setSkillUpdatedBy(parsed.params.id, await resolveHttpAuditActor(req, myAgentId));
       const updatedSkill = await getSkillById(parsed.params.id);
-      deleteSkillFileRoute.respond(res, 200, { success: true, skill: updatedSkill });
+      deleteSkillFileRoute.respond(res, 200, {
+        success: true,
+        skill: updatedSkill ? await withAssetOwner("skill", updatedSkill) : null,
+      });
     } catch (err) {
       jsonError(res, err instanceof Error ? err.message : "Invalid file path", 400);
     }
@@ -1093,7 +1123,7 @@ export async function handleSkills(
       jsonError(res, "Skill not found", 404);
       return true;
     }
-    getSkillRoute.respond(res, 200, skill);
+    getSkillRoute.respond(res, 200, await withAssetOwner("skill", skill));
     return true;
   }
 
@@ -1141,7 +1171,7 @@ export async function handleSkills(
         createdByAgentId: myAgentId ?? null,
         createdBy: await resolveHttpAuditUserId(req, myAgentId),
       });
-      createSkillRoute.respond(res, 201, { skill });
+      createSkillRoute.respond(res, 201, { skill: await withAssetOwner("skill", skill) });
     } catch (err) {
       jsonError(res, err instanceof Error ? err.message : "Create failed", 400);
     }
@@ -1237,7 +1267,7 @@ export async function handleSkills(
       jsonError(res, "Skill not found", 404);
       return true;
     }
-    updateSkillRoute.respond(res, 200, { skill });
+    updateSkillRoute.respond(res, 200, { skill: await withAssetOwner("skill", skill) });
     return true;
   }
 

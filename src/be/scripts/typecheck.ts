@@ -709,7 +709,7 @@ export interface SwarmSdk {
   runtime_pool_upsert(args: Record<string, unknown>): Promise<unknown>;
   runtime_pool_delete(args: { poolId: string; force?: boolean }): Promise<unknown>;
   runtime_pool_bind_agent(args: { agentId: string; poolId: string | null }): Promise<unknown>;
-  runtime_pool_create_agent(args: { poolId: string; name: string; isLead?: boolean; harnessProvider?: string; maxTasks?: number; templateId?: string }): Promise<unknown>;
+  runtime_pool_create_agent(args: { poolId: string; name: string; isLead?: boolean; harnessProvider?: string; maxTasks?: number; description?: string; role?: string; capabilities?: string[]; templateId?: string; agentProfile?: { id: string; revision: number; includeSetupScript?: boolean } }): Promise<unknown>;
   runtime_controller_list(args?: Record<string, never>): Promise<unknown>;
 
   // --- write: repos ---

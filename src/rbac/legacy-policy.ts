@@ -267,6 +267,8 @@ export const LEGACY_RULES = {
 // ── Verb → rule table ────────────────────────────────────────────────────────
 
 export const LEGACY_POLICY = {
+  "agent_profile.read": anyAuthenticated,
+  "agent_profile.write": leadOrOperatorOrUser,
   "extension.runtime": {
     name: "extension-only",
     denyReason: "requires a verified extension",

@@ -425,6 +425,8 @@
         "extensions-hookless",
         "extensions-asset-kinds",
         "extension-agent-profiles",
+        "extension-profile-copy-rollback",
+        "extension-agent-profile-workers",
         "extensions-operator-fields",
         "upgrade-extension-asset-hashes",
         "extensions-snapshot-integrity"

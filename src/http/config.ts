@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import {
   deleteSwarmConfig,
+  getAgentHeader,
   getResolvedConfig,
   getSwarmConfigById,
   getSwarmConfigLookupById,
@@ -314,6 +315,12 @@ const getResolvedConfigRoute = route({
       description: "Resolved config entries",
       schema: z.object({
         configs: z.array(SwarmConfigSchema),
+        suppressTemplate: z
+          .boolean()
+          .optional()
+          .describe(
+            "Ignore remote template defaults for this worker, including a deployment environment value.",
+          ),
         message: z.string().optional(),
       }),
     },
@@ -501,8 +508,14 @@ export async function handleConfig(
         }
       }
     }
+    // This is a worker launch rule. Never change the operator's stored export setting.
+    const suppressTemplate =
+      resolvedScope.agentId &&
+      (!key || key === "TEMPLATE_ID") &&
+      (await getAgentHeader(resolvedScope.agentId))?.sourceAgentProfileId;
     getResolvedConfigRoute.respond(res, 200, {
       configs: result,
+      ...(suppressTemplate ? { suppressTemplate: true } : {}),
       ...(secretsNote ? { message: `Found ${result.length} config(s).${secretsNote}` } : {}),
     });
     return true;

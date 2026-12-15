@@ -114,6 +114,7 @@ writeFileSync(resolve(outputDir, "index.mdx"), indexMdx);
 // --- Tag descriptions for SEO (used in frontmatter) ---
 
 const tagDescriptions: Record<string, string> = {
+  "Agent profiles": "Preview reusable profiles and select a revision when you create a worker",
   "API Keys": "Manage API keys for authenticating requests to the agent-swarm.dev API",
   "Active Sessions": "Monitor and control active agent sessions running in the swarm",
   "Agents": "CRUD operations for agent profiles — create, configure, update, and manage swarm agents",

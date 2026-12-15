@@ -1,5 +1,5 @@
 import type { SqlExecutor } from "../executor";
-import { sql } from "../sql";
+import { sql, sqlList } from "../sql";
 
 export type AgentProfileRow = {
   id: string;
@@ -62,10 +62,27 @@ export class AgentProfilesRepository {
   }
   /** A profile has no enabled flag. Its exact owning installation determines availability. */
   async isAvailable(id: string): Promise<boolean> {
-    if (!(await this.findById(id))) return false;
-    const owners = await this.db.query<{ enabled: number }>(sql`
-      SELECT e.enabled FROM extension_assets a JOIN extensions e ON e.id = a."extensionId"
-      WHERE a.kind = 'agent-profile' AND a."assetId" = ${id} AND a.state = 'managed'`);
-    return owners.length === 0 || (owners.length === 1 && owners[0]!.enabled === 1);
+    return (await this.listAvailability([id])).get(id) ?? false;
+  }
+  async listAvailability(ids: readonly string[]): Promise<Map<string, boolean>> {
+    const result = new Map<string, boolean>();
+    const uniqueIds = [...new Set(ids)];
+    for (let offset = 0; offset < uniqueIds.length; offset += 500) {
+      const rows = await this.db.query<{
+        id: string;
+        ownerId: string | null;
+        enabled: number | null;
+      }>(sql`
+        SELECT p.id, a."extensionId" AS "ownerId", e.enabled
+        FROM agent_profiles p LEFT JOIN extension_assets a
+          ON a.kind = 'agent-profile' AND a."assetId" = p.id AND a.state = 'managed'
+        LEFT JOIN extensions e ON e.id = a."extensionId"
+        WHERE p.id IN (${sqlList(uniqueIds.slice(offset, offset + 500))})`);
+      for (const row of rows) {
+        if (result.has(row.id)) throw new Error("An agent profile has conflicting managed owners");
+        result.set(row.id, row.ownerId === null || row.enabled === 1);
+      }
+    }
+    return result;
   }
 }

@@ -420,6 +420,10 @@ It removes managed profiles, skills, schedules, workflows, and scripts in that o
 
 ### Operator settings and preserved copies
 
+Read `managedBy` in the asset list or detail response to identify the extension and the settings you control.
+Independent assets return `null`. Older servers can omit the field.
+Use the `assets` array in `GET /api/extensions/{id}` to find the active assets, even when a newer draft exists.
+
 Package updates keep operator settings. Schedule timing, parameters, worker selection and model selection remain local.
 Workflow updates preserve enablement, cooldown, triggers, description, input, parameters, directory, repository and key.
 New workflow input defaults fill missing keys. Existing values take precedence.
@@ -722,3 +726,27 @@ A staged draft preserves the active revision. A disabled parent makes its profil
 Profile files remain inert. Worker creation needs separate authorization, and setup text needs explicit approval.
 Package changes and removal never synchronize existing workers.
 Uninstall removes pristine managed profiles and preserves independent copies and worker history.
+
+### Create a worker
+
+With runtime pools enabled, use `GET /api/agent-profiles` to find an available profile.
+Preview its defaults and files with `GET /api/agent-profiles/{id}`.
+Send the reviewed revision to `POST /api/runtime-pools/{id}/agents`, using your pool ID in the path.
+
+```json
+{
+  "name": "build-worker",
+  "agentProfile": { "id": "<profile-id>", "revision": 1 },
+  "maxTasks": 2
+}
+```
+
+This creates an offline worker with a capacity of two tasks. Explicit settings override the profile defaults.
+You need permission to read the profile and create a worker in the pool.
+If the profile changes, the API returns 409. Review the new revision before you retry.
+
+The worker receives no setup script by default.
+To include one, review the script and set `includeSetupScript` inside `agentProfile` to `true`.
+You need the same permission as for editing a worker's setup script.
+The script can run when the worker starts. It cannot run during profile installation, preview or worker creation.
+To use a remote template instead, send `templateId` without `agentProfile`.

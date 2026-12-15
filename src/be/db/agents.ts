@@ -84,6 +84,8 @@ export function rowToAgent(row: AgentRow, slim = false): Agent {
     isLead: row.isLead === 1,
     status: row.status,
     runtimePoolId: row.runtime_pool_id ?? null,
+    sourceAgentProfileId: row.sourceAgentProfileId ?? null,
+    sourceAgentProfileRevision: row.sourceAgentProfileRevision ?? null,
     runtimeProvisionAttempts: row.runtime_provision_attempts ?? 0,
     runtimeProvisionRetryAt: row.runtime_provision_retry_at ?? null,
     description: row.description ?? undefined,
@@ -233,6 +235,7 @@ export async function getAgentNamesByIds(ids: readonly string[]): Promise<Map<st
 export type AgentHeader = Pick<
   Agent,
   | "id"
+  | "sourceAgentProfileId"
   | "name"
   | "isLead"
   | "status"
@@ -257,6 +260,7 @@ export async function getAgentHeader(id: string): Promise<AgentHeader | null> {
     return row
       ? {
           id: row.id,
+          sourceAgentProfileId: row.sourceAgentProfileId ?? undefined,
           name: row.name,
           isLead: row.isLead === 1,
           status: row.status,

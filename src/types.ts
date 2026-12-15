@@ -1824,6 +1824,9 @@ export const AgentSchema = z
     runtimePoolId: z.string().nullable().optional(),
     runtimeProvisionAttempts: z.number().int().min(0).optional(),
     runtimeProvisionRetryAt: z.string().nullable().optional(),
+    // The source can disappear after the worker receives its independent copy.
+    sourceAgentProfileId: z.string().nullable().optional(),
+    sourceAgentProfileRevision: z.number().int().positive().nullable().optional(),
 
     // Profile fields
     description: z.string().optional(),
@@ -2479,8 +2482,18 @@ export type AutomationIntegrationId = z.infer<typeof AutomationIntegrationIdSche
 export const ScheduledTaskTargetTypeSchema = z.enum(["agent-task", "workflow", "script"]);
 export type ScheduledTaskTargetType = z.infer<typeof ScheduledTaskTargetTypeSchema>;
 
+export const ManagedBySchema = z
+  .object({
+    extensionId: z.string(),
+    extensionName: z.string(),
+    operatorFields: z.array(z.string()),
+  })
+  .openapi("ManagedBy");
+export type ManagedBy = z.infer<typeof ManagedBySchema>;
+
 export const ScheduledTaskSchema = z
   .object({
+    managedBy: ManagedBySchema.nullable().optional(),
     id: z.uuid(),
     key: AssetKeySchema,
     name: z.string().min(1).max(100),
@@ -2928,9 +2941,33 @@ export const RuntimePoolCreateAgentSchema = z
     isLead: z.boolean().optional(),
     harnessProvider: ProviderNameSchema.optional(),
     maxTasks: z.number().int().min(1).max(100).optional(),
+    description: z.string().optional(),
+    role: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .refine(
+        (role) => !["lead", "extension"].includes(role.toLowerCase()),
+        "Use isLead to select Lead status",
+      )
+      .optional(),
+    capabilities: z.array(z.string()).optional(),
     templateId: z.string().min(1).optional(),
+    agentProfile: z
+      .object({
+        id: z.string().min(1),
+        revision: z.number().int().positive(),
+        includeSetupScript: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (data) => !(data.templateId && data.agentProfile),
+    "Select either agentProfile or templateId",
+  );
 
 /**
  * One worker process serving a logical agent. The `agents` row (AGENT_ID /
@@ -3581,6 +3618,7 @@ export type WorkflowSnapshot = z.infer<typeof WorkflowSnapshotSchema>;
 
 export const WorkflowSchema = z
   .object({
+    managedBy: ManagedBySchema.nullable().optional(),
     id: z.string().uuid(),
     key: AssetKeySchema,
     name: z.string(),
@@ -4298,6 +4336,7 @@ export type ScriptExecutorName = z.infer<typeof ScriptExecutorNameSchema>;
 
 export const ScriptRecordSchema = z
   .object({
+    managedBy: ManagedBySchema.nullable().optional(),
     id: z.string(),
     name: z.string(),
     scope: ScriptScopeSchema,
@@ -4501,6 +4540,25 @@ export const AgentProfilePayloadSchema = z
   .strict();
 export type AgentProfilePayload = z.infer<typeof AgentProfilePayloadSchema>;
 
+export const AgentProfileSummarySchema = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string(),
+    revision: z.number().int().positive(),
+    available: z.boolean(),
+    managedBy: ManagedBySchema.nullable().optional(),
+    hasSetupScript: z.boolean(),
+    canEdit: z.boolean(),
+  })
+  .openapi("AgentProfileSummary");
+export const AgentProfileSchema = AgentProfileSummarySchema.extend({
+  sourceTemplateName: z.string(),
+  agentDefaults: AgentProfilePayloadSchema.shape.agentDefaults,
+  files: AgentProfilePayloadSchema.shape.files,
+}).openapi("AgentProfile");
+export type AgentProfile = z.infer<typeof AgentProfileSchema>;
+
 /** The content of a workflow file an extension ships (`assets.workflows[].file`). */
 export const ExtensionWorkflowFileSchema = z
   .object({
@@ -4637,6 +4695,39 @@ export const ExtensionSchema = z
   })
   .openapi("Extension");
 export type Extension = z.infer<typeof ExtensionSchema>;
+
+export const ExtensionManagedAssetSchema = z.object({
+  kind: z.enum(["script", "schedule", "workflow", "skill", "agent-profile"]),
+  id: z.string(),
+  name: z.string(),
+  scope: ScriptScopeSchema.optional(),
+  scopeId: z.string().nullable().optional(),
+});
+
+export const ExtensionCatalogItemSchema = z
+  .object({
+    name: z.string(),
+    description: z.string(),
+    version: z.string(),
+    manifestFile: z.string(),
+    hasHooks: z.boolean(),
+    operations: z.array(z.string()),
+    assets: z.record(z.string(), z.number().int()),
+    readme: z.string().nullable(),
+    installed: z
+      .object({ id: z.string(), version: z.number().int(), enabled: z.boolean() })
+      .nullable(),
+  })
+  .openapi("ExtensionCatalogItem");
+
+export const ExtensionDetailSchema = z.object({
+  extension: ExtensionSchema,
+  manifest: ExtensionManifestSchema,
+  operations: z.array(z.string()),
+  activeOperations: z.array(z.string()),
+  files: z.record(z.string(), z.string()),
+  assets: z.array(ExtensionManagedAssetSchema),
+});
 
 export const ExtensionFileSchema = z
   .object({
@@ -4779,6 +4870,7 @@ export type SkillScope = z.infer<typeof SkillScopeSchema>;
 
 export const SkillSchema = z
   .object({
+    managedBy: ManagedBySchema.nullable().optional(),
     id: z.string(),
     name: z.string(),
     description: z.string(),

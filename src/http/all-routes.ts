@@ -11,6 +11,7 @@
 import "./active-sessions";
 import "./agent-lifecycle";
 import "./agents";
+import "./agent-profiles";
 import "./approval-requests";
 import "./apps";
 import "./assets";

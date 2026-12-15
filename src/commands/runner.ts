@@ -1075,6 +1075,7 @@ export async function fetchResolvedEnv(
         console.warn(`[env-reload] Failed to fetch config: ${response.status}`);
       } else {
         const data = (await response.json()) as {
+          suppressTemplate?: boolean;
           configs: Array<{
             key: string;
             value: string;
@@ -1164,6 +1165,10 @@ export async function fetchResolvedEnv(
           }
           logWithheldEnvKeys(withheldEnvKeys);
           console.log(`[env-reload] Loaded ${data.configs.length} config entries from API`);
+        }
+        if (data.suppressTemplate) {
+          delete env.TEMPLATE_ID;
+          if (baseEnv === process.env) delete process.env.TEMPLATE_ID;
         }
         // Non-secret stand-in for the pool rows skipped above, so credential
         // readiness checks can still see that a pool exists.
@@ -8201,6 +8206,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
     });
     if (resp.ok) {
       const profile = (await resp.json()) as {
+        sourceAgentProfileId?: string | null;
         soulMd?: string;
         identityMd?: string;
         claudeMd?: string;
@@ -8225,7 +8231,11 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
       const missingTools = !profile.toolsMd && !(keepEmptyInstructions && profile.toolsMd === "");
       const missingClaude =
         !profile.claudeMd && !(keepEmptyInstructions && profile.claudeMd === "");
-      if (!agentSoulMd || !agentIdentityMd || missingTools || missingClaude || !agentHeartbeatMd) {
+      // Local copies can intentionally leave any file empty, even after the source disappears.
+      if (
+        !profile.sourceAgentProfileId &&
+        (!agentSoulMd || !agentIdentityMd || missingTools || missingClaude || !agentHeartbeatMd)
+      ) {
         // Use already-fetched template (from pre-registration step)
         if (cachedTemplate) {
           const ctx = {

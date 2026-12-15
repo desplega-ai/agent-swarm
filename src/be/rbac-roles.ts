@@ -1,5 +1,5 @@
 import type { RoleRow, RoleSummaryRow, Storage } from "@desplega/storage";
-import type { PermissionVerb } from "../rbac";
+import type { AdmissionGrant, PermissionVerb } from "../rbac";
 import { isRbacEnabled, PermissionVerbSchema } from "../rbac";
 import { type AreaId, deriveLevels, isAreaPage, type Level } from "../rbac/permission-areas";
 import {
@@ -366,6 +366,11 @@ export async function assertMayActOnOperatorGrantedTarget(
   const self = caller.kind === "user" && caller.id === targetUserId;
   if (self && caller.tokenId && (await isLiveUserToken(caller.tokenId, caller.id))) return;
   throw new OperatorGrantedTargetError();
+}
+
+/** Setup text runs at boot. Worker profile and pool writes share this user grant. */
+export function canUserWriteSetupScript(grant: AdmissionGrant | undefined): boolean {
+  return grant?.grantsAll === true || grant?.verbs.has("agent.setup-script.write") === true;
 }
 
 export async function getUserGrant(userId: string): Promise<EffectiveGrant> {

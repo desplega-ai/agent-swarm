@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { closeDb, getDbClient, initDb } from "../be/db";
 import {
+  activateExtensionVersionSnapshot,
   deleteExtension,
   ExtensionOwnershipError,
   getExtensionById,
@@ -164,6 +165,12 @@ describe("extension DB helpers", () => {
     expect(activated.contentDeduped).toBe(true);
     expect(activated.extension).toMatchObject({ version: 2, activeVersion: 2 });
     expect((await getExtensionById(first.extension.id))?.activeVersion).toBe(2);
+    expect(await listExtensionVersions(first.extension.id)).toHaveLength(2);
+
+    await activateExtensionVersionSnapshot(first.extension.id, 1);
+    const restored = await installExtension({ ...bundle, activate: true, priority: 12 });
+    expect(restored.contentDeduped).toBe(true);
+    expect(restored.extension).toMatchObject({ version: 2, activeVersion: 1, priority: 12 });
     expect(await listExtensionVersions(first.extension.id)).toHaveLength(2);
   });
 

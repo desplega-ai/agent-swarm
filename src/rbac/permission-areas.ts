@@ -89,6 +89,8 @@ export const PERMISSION_AREA_MAP = {
   "oauth-authorization.manage": { area: "integrations", level: "manage" },
 
   "agent.profile.update.any": { area: "agents-runtime", level: "manage" },
+  "agent_profile.read": { area: "agents-runtime", level: "view" },
+  "agent_profile.write": { area: "agents-runtime", level: "manage" },
   "agent.lifecycle.manage": { area: "agents-runtime", level: "manage" },
   "runtime_pool.write": { area: "agents-runtime", level: "manage" },
   "runtime_pool.bind": { area: "agents-runtime", level: "manage" },

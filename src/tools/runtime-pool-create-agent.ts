@@ -12,7 +12,7 @@ export const registerRuntimePoolCreateAgentTool = (server: McpServer) => {
       description:
         "Create an offline agent bound to a pool. An existing lead prevents creation of another lead.",
       annotations: { openWorldHint: false },
-      inputSchema: RuntimePoolCreateAgentSchema.extend({ poolId: z.string().min(1) }),
+      inputSchema: RuntimePoolCreateAgentSchema.safeExtend({ poolId: z.string().min(1) }),
       outputSchema: runtimePoolToolOutputSchema,
     },
     async (args, requestInfo) => {

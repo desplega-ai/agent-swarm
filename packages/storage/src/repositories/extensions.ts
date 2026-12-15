@@ -1,6 +1,6 @@
 import { forUpdate, jsonText } from "../dialect";
 import type { SqlExecutor } from "../executor";
-import { type SqlQuery, sql, sqlJoin } from "../sql";
+import { type SqlQuery, sql, sqlJoin, sqlList } from "../sql";
 
 /**
  * Domain: extensions (`extensions`, `extension_files`, `extension_versions`,
@@ -159,6 +159,24 @@ export type NewExtensionRun = {
 };
 
 export type ExtensionOriginRow = { extensionId: string; version: number };
+export class ConflictingAssetOwnersError extends Error {
+  constructor() {
+    super("The asset has conflicting managed owners");
+  }
+}
+
+export type ExtensionAssetOwner = {
+  assetId: string;
+  extensionId: string;
+  extensionName: string;
+};
+export type ExtensionManagedAsset = {
+  kind: ExtensionAssetRow["kind"];
+  id: string;
+  name: string;
+  scope: "global" | "agent" | null;
+  scopeId: string | null;
+};
 
 export interface ExtensionsRepository {
   versionOperationsStatus(
@@ -245,6 +263,10 @@ export interface ExtensionsRepository {
   /** Asset provenance rows, ordered by kind, then name. */
   listAssets(extensionId: string): Promise<ExtensionAssetRow[]>;
   findAssetsById(kind: string, assetId: string): Promise<ExtensionAssetRow[]>;
+  findAssetOwner(kind: string, assetId: string): Promise<ExtensionAssetOwner | null>;
+  listAssetOwners(kind: string, assetIds: readonly string[]): Promise<ExtensionAssetOwner[]>;
+  /** Live managed assets, ordered by kind and tracked name. Reject conflicting owners. */
+  listManagedAssets(extensionId: string): Promise<ExtensionManagedAsset[]>;
   /** Insert, or update the row with the same extension, kind and name. */
   upsertAsset(asset: ExtensionAssetUpsert): Promise<void>;
   setAssetEnabledBefore(
@@ -571,6 +593,52 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     );
   }
 
+  async findAssetOwner(kind: string, assetId: string): Promise<ExtensionAssetOwner | null> {
+    return (await this.listAssetOwners(kind, [assetId]))[0] ?? null;
+  }
+
+  async listAssetOwners(kind: string, assetIds: readonly string[]): Promise<ExtensionAssetOwner[]> {
+    const ids = [...new Set(assetIds)];
+    const owners = new Map<string, ExtensionAssetOwner>();
+    for (let start = 0; start < ids.length; start += 500) {
+      const rows = await this.db.query<ExtensionAssetOwner>(sql`
+        SELECT a."assetId", e.id AS "extensionId", e.name AS "extensionName"
+        FROM extension_assets a JOIN extensions e ON e.id = a."extensionId"
+        WHERE a.kind = ${kind} AND a.state = 'managed'
+          AND a."assetId" IN (${sqlList(ids.slice(start, start + 500))})`);
+      for (const row of rows) {
+        if (owners.has(row.assetId)) throw new ConflictingAssetOwnersError();
+        owners.set(row.assetId, row);
+      }
+    }
+    return [...owners.values()];
+  }
+
+  async listManagedAssets(extensionId: string): Promise<ExtensionManagedAsset[]> {
+    const rows = await this.db.query<ExtensionManagedAsset>(sql`
+      SELECT a.kind, a."assetId" AS id,
+        COALESCE(s.name, t.name, w.name, k.name, p.name) AS name,
+        s.scope, s."scopeId"
+      FROM extension_assets a
+      JOIN extension_assets owner ON owner.kind = a.kind AND owner."assetId" = a."assetId"
+        AND owner.state = 'managed'
+      LEFT JOIN scripts s ON a.kind = 'script' AND s.id = a."assetId"
+      LEFT JOIN scheduled_tasks t ON a.kind = 'schedule' AND t.id = a."assetId"
+      LEFT JOIN workflows w ON a.kind = 'workflow' AND w.id = a."assetId"
+      LEFT JOIN skills k ON a.kind = 'skill' AND k.id = a."assetId"
+      LEFT JOIN agent_profiles p ON a.kind = 'agent-profile' AND p.id = a."assetId"
+      WHERE a."extensionId" = ${extensionId} AND a.state = 'managed'
+        AND COALESCE(s.id, t.id, w.id, k.id, p.id) IS NOT NULL
+      ORDER BY a.kind, a.name`);
+    const seen = new Set<string>();
+    for (const row of rows) {
+      const key = `${row.kind}:${row.id}`;
+      if (seen.has(key)) throw new ConflictingAssetOwnersError();
+      seen.add(key);
+    }
+    return rows;
+  }
+
   listAssets(extensionId: string): Promise<ExtensionAssetRow[]> {
     return this.db.query<ExtensionAssetRow>(
       sql`SELECT * FROM extension_assets WHERE "extensionId" = ${extensionId} ORDER BY kind, name`,
@@ -581,7 +649,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     if ((a.state ?? "managed") === "managed") {
       const owners = await this.findAssetsById(a.kind, a.assetId);
       if (owners.some((owner) => owner.extensionId !== a.extensionId || owner.name !== a.name))
-        throw new Error("The asset has conflicting managed owners");
+        throw new ConflictingAssetOwnersError();
     }
     await this.db.run(sql`
       INSERT INTO extension_assets (

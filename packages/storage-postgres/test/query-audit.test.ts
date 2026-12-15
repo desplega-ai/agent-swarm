@@ -259,6 +259,7 @@ describe("query audit rewrites return the old results [postgres]", () => {
       const header = await storage.repos.agents.findAgentHeaderById(id);
       expect(header).toEqual({
         id: full?.id,
+        sourceAgentProfileId: full?.sourceAgentProfileId,
         name: full?.name,
         isLead: full?.isLead,
         status: full?.status,

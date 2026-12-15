@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { ExtensionsRepository, NewExtension, Storage } from "../../src";
+import { sql } from "../../src";
 import type { ContractEngine } from "./env";
 
 const T0 = "2026-11-21T10:00:00.000Z";
@@ -182,6 +183,150 @@ export function extensionsContract(engine: ContractEngine): void {
         { id: "as1", assetId: "a2", state: "replaced", enabledBefore: null },
       ]);
       expect(await repo.findAssetsById("script", "a2")).toEqual([]);
+    });
+
+    test("asset owners use the exact kind and ID, including disabled parents", async () => {
+      await repo.insert(newExtension({ id: "e1", name: "owner" }));
+      for (const kind of ["script", "schedule", "workflow", "skill", "agent-profile"]) {
+        await repo.upsertAsset({
+          id: `link-${kind}`,
+          extensionId: "e1",
+          kind,
+          assetId: `asset-${kind}`,
+          name: kind,
+          seededHash: "hash",
+          enabledBefore: null,
+          actor: null,
+          now: T0,
+        });
+        const owner = { assetId: `asset-${kind}`, extensionId: "e1", extensionName: "owner" };
+        expect(await repo.findAssetOwner(kind, `asset-${kind}`)).toEqual(owner);
+        expect(await repo.listAssetOwners(kind, [`asset-${kind}`, "missing"])).toEqual([owner]);
+        expect(await repo.findAssetOwner(kind, "missing")).toBeNull();
+      }
+      expect(await repo.findAssetOwner("skill", "asset-script")).toBeNull();
+      await repo.upsertAsset({
+        id: "replacement",
+        extensionId: "e1",
+        kind: "script",
+        assetId: "asset-script",
+        name: "script",
+        seededHash: "hash",
+        state: "replaced",
+        enabledBefore: null,
+        actor: null,
+        now: T0,
+      });
+      expect(await repo.findAssetOwner("script", "asset-script")).toBeNull();
+      expect(await repo.listAssetOwners("script", ["asset-script"])).toEqual([]);
+      await repo.delete("e1");
+      expect(await repo.findAssetOwner("skill", "asset-skill")).toBeNull();
+    });
+
+    test("asset owner batches accept empty, repeated and long ID lists", async () => {
+      expect(await repo.listAssetOwners("script", [])).toEqual([]);
+      await repo.insert(newExtension({ id: "e1", name: "owner" }));
+      const ids = Array.from({ length: 1_005 }, (_, index) => `asset-${index}`);
+      for (const index of [0, 499, 500, 999, 1_004]) {
+        await repo.upsertAsset({
+          id: `link-${index}`,
+          extensionId: "e1",
+          kind: "script",
+          assetId: ids[index]!,
+          name: `script-${index}`,
+          seededHash: "hash",
+          enabledBefore: null,
+          actor: null,
+          now: T0,
+        });
+      }
+      const owners = await repo.listAssetOwners("script", [...ids, ...ids]);
+      expect(owners.map((owner) => owner.assetId).sort()).toEqual(
+        [0, 499, 500, 999, 1_004].map((index) => ids[index]!).sort(),
+      );
+    });
+
+    test("asset owner reads reject ambiguous legacy relationships", async () => {
+      for (const id of ["e1", "e2"]) await repo.insert(newExtension({ id }));
+      await storage.executor.run(sql`INSERT INTO scripts
+        (id, name, scope, source, description, intent, "signatureJson", "contentHash")
+        VALUES ('shared', 'script', 'global', 'large source', '', '', '{}', 'hash')`);
+      // Bypass the writer guard to model conflicting historical data.
+      for (const extensionId of ["e1", "e2"]) {
+        await storage.executor.run(sql`INSERT INTO extension_assets
+          (id, "extensionId", kind, "assetId", name, "seededHash", state, "enabledBefore", "createdAt", "updatedAt")
+          VALUES (${`link-${extensionId}`}, ${extensionId}, 'script', 'shared', 'script', 'hash', 'managed', NULL, ${T0}, ${T0})`);
+      }
+      await expect(repo.findAssetOwner("script", "shared")).rejects.toThrow(
+        "conflicting managed owners",
+      );
+      await expect(repo.listAssetOwners("script", ["shared"])).rejects.toThrow(
+        "conflicting managed owners",
+      );
+      await expect(repo.listManagedAssets("e1")).rejects.toThrow("conflicting managed owners");
+    });
+
+    test("managed asset links project live identities without content or name adoption", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await storage.executor.run(sql`INSERT INTO scripts
+        (id, name, scope, "scopeId", source, description, intent, "signatureJson", "contentHash")
+        VALUES ('script', 'same-name', 'agent', 'worker', 'large source', '', '', '{}', 'hash'),
+          ('decoy', 'same-name', 'global', NULL, 'unowned source', '', '', '{}', 'hash')`);
+      await storage.executor.run(sql`INSERT INTO scheduled_tasks
+        (id, name, "intervalMs", "taskTemplate", "createdAt", "lastUpdatedAt")
+        VALUES ('schedule', 'schedule', 60000, 'large prompt', ${T0}, ${T0})`);
+      await storage.executor.run(sql`INSERT INTO workflows
+        (id, name, definition, "createdAt", "lastUpdatedAt")
+        VALUES ('workflow', 'workflow', '{"nodes":[]}', ${T0}, ${T0})`);
+      await storage.executor.run(sql`INSERT INTO skills
+        (id, name, description, content, type, scope, "createdAt", "lastUpdatedAt")
+        VALUES ('skill', 'skill', '', 'large content', 'personal', 'global', ${T0}, ${T0})`);
+      await storage.repos.agentProfiles.insert("agent-profile", {
+        name: "agent-profile",
+        description: "",
+        payload: "{}",
+        actor: null,
+        now: T0,
+      });
+      for (const kind of ["script", "schedule", "workflow", "skill", "agent-profile"]) {
+        await repo.upsertAsset({
+          id: `link-${kind}`,
+          extensionId: "e1",
+          kind,
+          assetId: kind,
+          name: kind,
+          seededHash: "hash",
+          enabledBefore: null,
+          actor: null,
+          now: T0,
+        });
+      }
+      expect(await repo.listManagedAssets("missing")).toEqual([]);
+      expect(await repo.listManagedAssets("e1")).toEqual([
+        {
+          kind: "agent-profile",
+          id: "agent-profile",
+          name: "agent-profile",
+          scope: null,
+          scopeId: null,
+        },
+        { kind: "schedule", id: "schedule", name: "schedule", scope: null, scopeId: null },
+        { kind: "script", id: "script", name: "same-name", scope: "agent", scopeId: "worker" },
+        { kind: "skill", id: "skill", name: "skill", scope: null, scopeId: null },
+        { kind: "workflow", id: "workflow", name: "workflow", scope: null, scopeId: null },
+      ]);
+      await storage.executor.run(
+        sql`UPDATE extension_assets SET state = 'replaced' WHERE kind = 'skill'`,
+      );
+      await storage.executor.run(sql`DELETE FROM agent_profiles WHERE id = 'agent-profile'`);
+      await storage.executor.run(sql`DELETE FROM scheduled_tasks WHERE id = 'schedule'`);
+      await storage.executor.run(sql`INSERT INTO scheduled_tasks
+        (id, name, "intervalMs", "taskTemplate", "createdAt", "lastUpdatedAt")
+        VALUES ('recreated', 'schedule', 60000, 'user copy', ${T0}, ${T0})`);
+      expect((await repo.listManagedAssets("e1")).map((asset) => asset.id)).toEqual([
+        "script",
+        "workflow",
+      ]);
     });
 
     test("runs: newest first, ties in reverse insertion order, prune keeps the newest", async () => {

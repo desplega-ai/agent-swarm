@@ -17,6 +17,15 @@
 import * as z from "zod";
 
 export const PERMISSIONS = {
+  "agent_profile.read": {
+    description: "Preview a reusable worker profile and select its reviewed revision.",
+    namespace: "agent_profile",
+  },
+  "agent_profile.write": {
+    description:
+      "Edit or delete a reusable worker profile. This permission does not create workers or approve setup scripts.",
+    namespace: "agent_profile",
+  },
   "extension.runtime": {
     description: "Execute an operation from an extension's verified server policy.",
     namespace: "extension",

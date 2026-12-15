@@ -241,7 +241,7 @@ export async function provisionRuntime(
     delete env.SWARM_EXIT_AFTER_TASKS;
     delete env.TEMPLATE_ID;
     if (pool.lifecycle === "per-task") env.SWARM_EXIT_AFTER_TASKS = "1";
-    if (templateId) env.TEMPLATE_ID = templateId;
+    if (templateId && !agent.sourceAgentProfileId) env.TEMPLATE_ID = templateId;
     const ttlSec = poolProvisionTtl(pool, controller);
     const currentPoolCache = await getPoolCache(pool.id);
     const currentCache =

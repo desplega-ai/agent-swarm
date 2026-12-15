@@ -32,6 +32,8 @@ export function agentProfilesContract(engine: ContractEngine): void {
       expect(await repo.list()).toEqual([original!]);
       expect(await repo.isAvailable("p1")).toBe(true);
       expect(await repo.isAvailable("missing")).toBe(false);
+      expect(await repo.listAvailability([])).toEqual(new Map());
+      expect(await repo.listAvailability(["p1", "p1", "missing"])).toEqual(new Map([["p1", true]]));
       expect(await repo.update("p1", 1, { ...value, now: "2026-12-15T11:00:00.000Z" })).toEqual(
         original,
       );
@@ -113,15 +115,66 @@ export function agentProfilesContract(engine: ContractEngine): void {
         provider: null,
         harnessProvider: null,
       });
-      await storage.executor.run(
-        sql`UPDATE agents SET "sourceAgentProfileId" = 'p1', "sourceAgentProfileRevision" = 1 WHERE id = 'worker'`,
-      );
+      await storage.repos.agents.recordWorkerSource("worker", "p1", 1);
       await repo.delete("p1");
       await storage.repos.extensions.delete("e1");
       expect(await storage.repos.agents.findAgentById("worker")).toMatchObject({
         sourceAgentProfileId: "p1",
         sourceAgentProfileRevision: 1,
       });
+    });
+
+    test("availability batches long lists and rejects conflicting managed owners", async () => {
+      const repo = storage.repos.agentProfiles;
+      const now = "2026-12-15T10:00:00.000Z";
+      const ids = Array.from({ length: 501 }, (_, index) => `profile-${index}`);
+      await storage.transaction(async () => {
+        for (const id of ids)
+          await repo.insert(id, {
+            name: id,
+            description: "Synthetic",
+            payload: "{}",
+            actor: null,
+            now,
+          });
+        for (const id of ["owner-a", "owner-b"]) {
+          await storage.repos.extensions.insert({
+            id,
+            name: id,
+            description: "Synthetic",
+            runtime: "api",
+            manifestJson: "{}",
+            contentHash: id,
+            priority: 1,
+            configJson: "{}",
+            createdByAgentId: null,
+            actor: null,
+            now,
+          });
+        }
+        await storage.repos.extensions.upsertAsset({
+          id: "asset-a",
+          extensionId: "owner-a",
+          kind: "agent-profile",
+          name: "profile-0",
+          assetId: ids[0]!,
+          seededHash: "hash",
+          enabledBefore: null,
+          actor: null,
+          now,
+        });
+      });
+      const availability = await repo.listAvailability([...ids, "missing", ids[0]!]);
+      expect(availability.size).toBe(501);
+      expect(availability.get(ids[0]!)).toBe(false);
+      expect(availability.get(ids[500]!)).toBe(true);
+      expect(availability.has("missing")).toBe(false);
+      // Simulate conflicting historical data without the repository's write guard.
+      await storage.executor.run(sql`INSERT INTO extension_assets
+        (id, "extensionId", kind, name, "assetId", "seededHash", state)
+        VALUES ('asset-b', 'owner-b', 'agent-profile', 'profile-0', ${ids[0]!}, 'hash', 'managed')`);
+      await expect(repo.listAvailability(ids)).rejects.toThrow("conflicting managed owners");
+      await expect(repo.isAvailable(ids[0]!)).rejects.toThrow("conflicting managed owners");
     });
   });
 }

@@ -24,6 +24,7 @@ import {
   scheduleProfileUpdate,
   taskProfileError,
 } from "../be/db/model-profiles";
+import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import {
   changesScheduleTarget,
@@ -331,7 +332,7 @@ export async function handleSchedules(
       itemType: "schedule",
     });
     listSchedules.respond(res, 200, {
-      schedules: decoratedSchedules,
+      schedules: await withManagedBy("schedule", decoratedSchedules),
       count: decoratedSchedules.length,
     });
     return true;
@@ -522,7 +523,7 @@ export async function handleSchedules(
         createdBy: trustedUserId ?? undefined,
       });
 
-      createSchedule.respond(res, 201, schedule);
+      createSchedule.respond(res, 201, await withAssetOwner("schedule", schedule));
     } catch (error) {
       // The profile or group was deleted between taskProfileError and the insert.
       if (modelGroupRefError(error)) {
@@ -580,7 +581,11 @@ export async function handleSchedules(
 
       const { workflowRunIds, task } = result;
       const updatedSchedule = await getScheduledTaskById(parsed.params.id);
-      runScheduleNow.respond(res, 200, { schedule: updatedSchedule, workflowRunIds, task });
+      runScheduleNow.respond(res, 200, {
+        schedule: updatedSchedule ? await withAssetOwner("schedule", updatedSchedule) : null,
+        workflowRunIds,
+        task,
+      });
     } catch (error) {
       jsonError(res, error instanceof Error ? error.message : "Failed to run schedule", 500);
     }
@@ -602,7 +607,7 @@ export async function handleSchedules(
       favoriteScope,
       itemType: "schedule",
     });
-    getSchedule.respond(res, 200, decorated ?? schedule);
+    getSchedule.respond(res, 200, await withAssetOwner("schedule", decorated ?? schedule));
     return true;
   }
 
@@ -897,7 +902,7 @@ export async function handleSchedules(
       jsonError(res, `Unknown model profile "${body.profile}".`, 400);
       return true;
     }
-    routeHandle.respond(res, 200, schedule);
+    routeHandle.respond(res, 200, schedule ? await withAssetOwner("schedule", schedule) : null);
     return true;
   }
 

@@ -27,6 +27,7 @@ const viewVerbs: Record<string, string[]> = {
   pages: ["page.launch"],
   apps: ["app.read", "app.use"],
   scripts: ["script.search"],
+  "agents-runtime": ["agent_profile.read"],
 };
 const baselineVerbs = ["favorite.write.own", "checklist.write.own"];
 
@@ -414,6 +415,7 @@ export const rbacAreaLevels: Scenario = {
         expectStatus(created, [201], `create ${area} role from levels`);
         const expected = new Set([
           ...baselineVerbs,
+          ...(area === "agents-runtime" ? ["agent_profile.write"] : []),
           ...(viewVerbs[area] ?? []),
           ...probes.map(([verb]) => verb),
         ]);
@@ -570,6 +572,11 @@ export const rbacAreaLevels: Scenario = {
           }
         }
         if (area === "agents-runtime") {
+          expectStatus(
+            await api("GET", "/api/agent-profiles", { apiKey }),
+            [200],
+            "Agents Manage includes access to reusable profiles",
+          );
           // A worker runs the setup script as bash at boot: Agents Manage edits the
           // profile, but only an admin changes the script.
           const profile = `/api/agents/${agentId}/profile`;

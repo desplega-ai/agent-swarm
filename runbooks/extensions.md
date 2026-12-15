@@ -227,6 +227,12 @@ Script updates preserve the existing executor when the package declares no execu
 
 ### Operator fields
 
+Read `managedBy` on a script, schedule, workflow, skill or reusable profile.
+The object contains `extensionId`, `extensionName` and `operatorFields`. Independent assets return `null`.
+Older APIs can omit this field. Do not infer ownership from a name.
+Use `GET /api/extensions/{id}` and its `assets` array to locate live assets by kind and ID.
+Script entries also include their scope. The manifest can describe a staged version with different assets.
+
 | Kind | Editable settings |
 |---|---|
 | Script | `key` |
@@ -662,3 +668,33 @@ A staged draft preserves the active revision. A disabled parent makes its profil
 Profile files remain inert. Worker creation needs separate authorization, and setup text needs explicit approval.
 Package changes and removal never synchronize existing workers.
 Uninstall removes pristine managed profiles and preserves independent copies and worker history.
+
+### Create a worker from a reviewed profile
+
+1. List profiles with `GET /api/agent-profiles`. Check `available` and `hasSetupScript`. The list omits file contents.
+2. Read `GET /api/agent-profiles/{id}`. Review `agentDefaults` and `files`, including any setup text. Keep the revision from this response.
+3. Send the ID and revision to `POST /api/runtime-pools/{id}/agents`. Use the pool ID in the path.
+
+```json
+{
+  "name": "build-worker",
+  "maxTasks": 2,
+  "agentProfile": { "id": "<reviewed-profile-id>", "revision": 1 }
+}
+```
+
+The caller needs both `agent_profile.read` and `runtime_pool.bind`. Profile editing uses a separate permission, `agent_profile.write`.
+Worker settings override the profile defaults. The API renders the files with the new worker's details.
+The example omits setup. To copy the reviewed script, set `agentProfile.includeSetupScript` to `true`.
+With RBAC enabled, a user needs `agent.setup-script.write` for this choice. Only a later worker boot can execute it.
+Setup placeholders expand to the selected worker values. Review the values and the resulting shell text before the first launch.
+The template renderer does not quote shell arguments.
+If the API returns 409, check the worker name and pool restrictions. For a changed or unavailable profile, preview the current revision before retrying.
+The API saves the worker, context history and pool binding in one transaction.
+The worker retains `sourceAgentProfileId` and `sourceAgentProfileRevision` after removal of the source.
+The supervisor omits `TEMPLATE_ID`. The resolved config response sets `suppressTemplate` for copied workers.
+The entrypoint and runner discard the remote template, even if the deployment defines it without a config row.
+The stored value and its export setting remain unchanged.
+This rule includes a later agent-specific template setting. Edit the worker directly to change a copy.
+A malformed profile appears as unavailable. Its preview returns 422. Other profiles remain usable.
+To use the remote registry, specify `templateId` alone. Combining both selectors returns 400.

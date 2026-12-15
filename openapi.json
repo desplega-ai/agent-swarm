@@ -850,6 +850,19 @@
               "null"
             ]
           },
+          "sourceAgentProfileId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceAgentProfileRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "exclusiveMinimum": 0
+          },
           "description": {
             "type": "string"
           },
@@ -1722,6 +1735,162 @@
           "agentId",
           "ok",
           "profiles"
+        ]
+      },
+      "AgentProfileSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "managedBy": {
+            "$ref": "#/components/schemas/ManagedBy"
+          },
+          "hasSetupScript": {
+            "type": "boolean"
+          },
+          "canEdit": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "revision",
+          "available",
+          "hasSetupScript",
+          "canEdit"
+        ]
+      },
+      "ManagedBy": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "extensionId": {
+            "type": "string"
+          },
+          "extensionName": {
+            "type": "string"
+          },
+          "operatorFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "extensionId",
+          "extensionName",
+          "operatorFields"
+        ]
+      },
+      "AgentProfile": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AgentProfileSummary"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "sourceTemplateName": {
+                "type": "string"
+              },
+              "agentDefaults": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "maxTasks": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  },
+                  "isLead": {
+                    "type": "boolean",
+                    "enum": [
+                      false
+                    ]
+                  }
+                },
+                "required": [
+                  "role",
+                  "capabilities",
+                  "maxTasks",
+                  "isLead"
+                ],
+                "additionalProperties": false
+              },
+              "files": {
+                "type": "object",
+                "properties": {
+                  "claudeMd": {
+                    "type": "string",
+                    "maxLength": 262144
+                  },
+                  "soulMd": {
+                    "type": "string",
+                    "maxLength": 262144
+                  },
+                  "identityMd": {
+                    "type": "string",
+                    "maxLength": 262144
+                  },
+                  "toolsMd": {
+                    "type": "string",
+                    "maxLength": 262144
+                  },
+                  "heartbeatMd": {
+                    "type": "string",
+                    "maxLength": 262144
+                  },
+                  "setupScript": {
+                    "type": "string",
+                    "maxLength": 262144
+                  }
+                },
+                "required": [
+                  "claudeMd",
+                  "soulMd",
+                  "identityMd",
+                  "toolsMd",
+                  "heartbeatMd",
+                  "setupScript"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "sourceTemplateName",
+              "agentDefaults",
+              "files"
+            ]
+          }
         ]
       },
       "AssetSummary": {
@@ -5245,6 +5414,9 @@
       "Skill": {
         "type": "object",
         "properties": {
+          "managedBy": {
+            "$ref": "#/components/schemas/ManagedBy"
+          },
           "id": {
             "type": "string"
           },
@@ -6287,6 +6459,9 @@
       "Workflow": {
         "type": "object",
         "properties": {
+          "managedBy": {
+            "$ref": "#/components/schemas/ManagedBy"
+          },
           "id": {
             "type": "string",
             "format": "uuid"
@@ -9681,6 +9856,10 @@
                       "items": {
                         "$ref": "#/components/schemas/SwarmConfig"
                       }
+                    },
+                    "suppressTemplate": {
+                      "type": "boolean",
+                      "description": "Ignore remote template defaults for this worker, including a deployment environment value."
                     },
                     "message": {
                       "type": "string"
@@ -20074,6 +20253,126 @@
         }
       }
     },
+    "/api/agent-profiles": {
+      "get": {
+        "operationId": "agentProfiles_list",
+        "summary": "List reusable worker profiles",
+        "tags": [
+          "Agent profiles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "agent_profile.read"
+        },
+        "responses": {
+          "200": {
+            "description": "Worker profiles",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profiles": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentProfileSummary"
+                      }
+                    }
+                  },
+                  "required": [
+                    "profiles"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/agent-profiles/{id}": {
+      "get": {
+        "operationId": "agentProfiles_get",
+        "summary": "Preview a worker profile revision",
+        "tags": [
+          "Agent profiles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "agent_profile.read"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Exact defaults and inert files for this revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfile"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid stored profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/assets/key-audit": {
       "get": {
         "summary": "Audit asset namespace invariants",
@@ -27958,6 +28257,48 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "assets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "script",
+                              "schedule",
+                              "workflow",
+                              "skill",
+                              "agent-profile"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "scope": {
+                            "type": "string",
+                            "enum": [
+                              "global",
+                              "agent"
+                            ]
+                          },
+                          "scopeId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "name"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -27965,7 +28306,8 @@
                     "manifest",
                     "operations",
                     "activeOperations",
-                    "files"
+                    "files",
+                    "assets"
                   ]
                 }
               }
@@ -53124,6 +53466,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid"
@@ -53501,6 +53846,9 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
+                              },
                               "id": {
                                 "type": "string",
                                 "format": "uuid"
@@ -53699,6 +54047,9 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
+                              },
                               "id": {
                                 "type": "string",
                                 "format": "uuid"
@@ -53946,6 +54297,9 @@
                         "null"
                       ],
                       "properties": {
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
+                        },
                         "id": {
                           "type": "string",
                           "format": "uuid"
@@ -54205,6 +54559,9 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid"
@@ -54602,6 +54959,9 @@
                     "null"
                   ],
                   "properties": {
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid"
@@ -55030,6 +55390,9 @@
                     "null"
                   ],
                   "properties": {
+                    "managedBy": {
+                      "$ref": "#/components/schemas/ManagedBy"
+                    },
                     "id": {
                       "type": "string",
                       "format": "uuid"
@@ -70623,6 +70986,9 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "managedBy": {
+                            "$ref": "#/components/schemas/ManagedBy"
+                          },
                           "id": {
                             "type": "string"
                           },
@@ -70830,6 +71196,9 @@
                     "script": {
                       "type": "object",
                       "properties": {
+                        "managedBy": {
+                          "$ref": "#/components/schemas/ManagedBy"
+                        },
                         "id": {
                           "type": "string"
                         },
@@ -73007,6 +73376,9 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
+                              },
                               "id": {
                                 "type": "string",
                                 "format": "uuid"
@@ -73203,6 +73575,9 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "managedBy": {
+                                "$ref": "#/components/schemas/ManagedBy"
+                              },
                               "id": {
                                 "type": "string",
                                 "format": "uuid"
@@ -81663,6 +82038,9 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "managedBy": {
+                            "$ref": "#/components/schemas/ManagedBy"
+                          },
                           "id": {
                             "type": "string",
                             "format": "uuid"
@@ -85249,9 +85627,44 @@
                     "minimum": 1,
                     "maximum": 100
                   },
+                  "description": {
+                    "type": "string"
+                  },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "capabilities": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "templateId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "agentProfile": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "revision": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0
+                      },
+                      "includeSetupScript": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "revision"
+                    ],
+                    "additionalProperties": false
                   }
                 },
                 "required": [

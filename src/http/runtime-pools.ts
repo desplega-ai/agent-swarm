@@ -359,8 +359,8 @@ export async function handleRuntimePools(
         : undefined;
     if (matched === bindAgentRoute && !binding) return true;
     const rbac = matched.def.rbac;
+    const caller = await agentFirstPrincipal(req, agentId);
     if (rbac && "permission" in rbac) {
-      const caller = await agentFirstPrincipal(req, agentId);
       const poolId = binding
         ? (binding.body.poolId ??
           (await getAgentById(binding.params.id))?.runtimePoolId ??
@@ -457,7 +457,9 @@ export async function handleRuntimePools(
       createAgentRoute.respond(
         res,
         200,
-        scrubResponse({ agent: await createPoolAgent(parsed.params.id, parsed.body, actor) }),
+        scrubResponse({
+          agent: await createPoolAgent(parsed.params.id, parsed.body, actor, caller),
+        }),
       );
       return true;
     }

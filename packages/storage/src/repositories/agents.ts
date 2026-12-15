@@ -18,6 +18,7 @@ export type AgentStatus = (typeof AGENT_STATUSES)[number];
 export type AgentHeaderRow = Pick<
   AgentRow,
   | "id"
+  | "sourceAgentProfileId"
   | "name"
   | "isLead"
   | "status"
@@ -250,6 +251,7 @@ export interface AgentsRepository {
   listLegacySkillLinks(id: string): Promise<Array<AgentInstallRow & { skillId: string }>>;
   // ---- agents ----
   findAgentById(id: string): Promise<AgentRow | null>;
+  recordWorkerSource(agentId: string, profileId: string, revision: number): Promise<void>;
   /** The identity columns only: no profile markdown, for per-request auth checks. */
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null>;
   /** The full row as a plain record (an agent_history snapshot). */
@@ -513,9 +515,15 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     return this.db.get<AgentRow>(sql`SELECT * FROM agents WHERE id = ${id}`);
   }
 
+  /** Keep provenance after the source profile is removed. */
+  async recordWorkerSource(agentId: string, profileId: string, revision: number): Promise<void> {
+    await this.db.run(sql`UPDATE agents SET "sourceAgentProfileId" = ${profileId},
+      "sourceAgentProfileRevision" = ${revision} WHERE id = ${agentId}`);
+  }
+
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null> {
     return this.db.get<AgentHeaderRow>(
-      sql`SELECT id, name, "isLead", status, role, capabilities, "maxTasks", "emptyPollCount", provider, harness_provider, "lastUpdatedAt" FROM agents WHERE id = ${id}`,
+      sql`SELECT id, name, "isLead", status, role, capabilities, "maxTasks", "emptyPollCount", provider, harness_provider, "sourceAgentProfileId", "lastUpdatedAt" FROM agents WHERE id = ${id}`,
     );
   }
 
