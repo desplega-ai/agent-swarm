@@ -429,6 +429,10 @@
       "description": "The real hook and codex-hook commands report native tool calls to an extension: sentinel blocked, rewritten, control passes, API down passes, no extension means no round trip",
       "scenarios": ["native-tool-hooks"]
     },
+    "extension-post-events": {
+      "description": "A real extension receives post.schedule.fired for HTTP and MCP run-now, a one-time run-now and a failing workflow target, and post.memory.changed for a multi-chunk agent store, a swarm store, edit, move and delete: one event each, ids and fixed errors only, no template, content or agent-scope name, key or tags; an unchanged edit announces nothing",
+      "scenarios": ["extension-post-events"]
+    },
     "claude-dynamic-prompt-cache-ttl": {
       "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",
       "scenarios": ["core-prompt-cache-ttl"]
