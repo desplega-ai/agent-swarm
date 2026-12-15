@@ -67,6 +67,7 @@ src/tests/swarm-api-fetch-callers.test.ts  # laptop CLI commands that send the o
 src/be/migrations/  # migration runner and SQL files
 
 # Escape hatch: races and budgets that need injected readers and limits no route exposes.
+src/tests/workflow-wait-time.test.ts  # the API cannot hold a timer step between inserting its wait and parking it while the real poller processes another timer
 src/tests/workflow-agent-task-retry.test.ts  # the API cannot pause the retry poller or advance nextRetryAt to order a poller tick against a sibling failure and a manual run retry
 src/tests/scheduler-occurrence.test.ts  # replaying a timer's stale snapshot while a manual script is paused or after it throws requires in-process control of dispatch and polling
 src/tests/primitives-object-webhooks.test.ts  # interleaved applyFileChange races, reindex byte/time budgets and replica ensure races need injected readers, gates and limits; the HTTP paths are in scripts/e2e/scenarios/knowledge-objects.ts
