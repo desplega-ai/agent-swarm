@@ -8,8 +8,9 @@ const extension: SwarmExtension = (api) => {
     await ctx.state.set("lastPurged", { changeId: event.changeId, ids: event.memoryIds.length });
   });
   api.on("post.memory.rated", async (event, ctx) => {
-    await ctx.state.incr("rated");
+    // Set before incr: a test that sees the count also sees this event.
     await ctx.state.set("lastRated", event);
+    await ctx.state.incr("rated");
   });
 };
 
