@@ -1,6 +1,7 @@
 import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
+import { cancelQuietly, claimTask, createAssignedTask } from "./core-helpers";
 import {
   callTool,
   ensureLead,
@@ -27,12 +28,47 @@ const vetoHooks = (mark: string) => `
 import { block, type SwarmExtension } from "swarm-extension";
 
 const extension: SwarmExtension = (api) => {
+  // Parks a write in its handler until the scenario sets go-<label>, so another writer can commit meanwhile.
+  const hold = async (ctx: { state: { incr(k: string): Promise<number>; get(k: string): Promise<unknown> } }, label: string) => {
+    await ctx.state.incr("paused-" + label);
+    const deadline = Date.now() + 1_500;
+    while (Date.now() < deadline && !(await ctx.state.get("go-" + label))) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  const pauseLabel = (text: string) => text.match(/${mark}-pause-([a-z]+)/)?.[1];
   api.on("pre.memory.write", async (event, ctx) => {
+    const all = (event.content ?? "") + " " + (event.newKey ?? "") + " " + (event.target.name ?? "");
+    // Automatic writes must never reach the hook: count any that do.
+    if (all.includes("${mark}-auto")) {
+      await ctx.state.incr("auto");
+      return block("automatic write judged");
+    }
+    // Record what the hook sees of a store that carries a secret.
+    if (event.operation === "store" && all.includes("${mark}-secret")) {
+      await ctx.state.set("secret-" + event.target.scope, {
+        name: event.target.name ?? null,
+        tags: event.target.tags ?? [],
+        content: event.content ?? null,
+      });
+      return;
+    }
     if (event.operation === "delete") {
+      const label = pauseLabel(event.target.name ?? "");
+      if (label) await hold(ctx, label);
       if ((event.target.name ?? "").includes("${mark}-keep")) return block("kept by policy");
       return;
     }
     const text = (event.content ?? "") + " " + (event.newKey ?? "");
+    const label = pauseLabel(text);
+    if (label) {
+      await hold(ctx, label);
+      return;
+    }
+    // The policy the race tries to slip past: east and red never together.
+    if (text.includes("${mark}-east") && text.includes("${mark}-red")) {
+      return block(\`policy (\${event.operation} via \${event.writer.origin})\`);
+    }
     if (text.includes("${mark}-recurse")) {
       // Its own write carries the block marker: only the skip lets it through.
       await ctx.swarm.memory_store({
@@ -314,6 +350,256 @@ export const memoryWriteVeto: Scenario = {
       );
       const errors = (await runs(thrower.id)).filter((row) => row.action === "error");
       expect(errors.length === 2, `expected 2 thrower errors, got ${errors.length}`);
+
+      const stateValue = (key: string): unknown => {
+        const row = ctx.db.get<{ value: string }>(
+          sql`SELECT value FROM kv_entries WHERE namespace = ${`task:agent:${veto.agentId}`} AND key = ${`ext:${VETO}:${key}`}`,
+        );
+        return row ? JSON.parse(row.value) : null;
+      };
+
+      // --- A document is judged by its first chunk, whichever chunk the call names: two deletes and a move.
+      const longStored = expectToolOk(
+        await store(
+          Array.from(
+            { length: 40 },
+            (_, index) =>
+              `Paragraph ${index} of the ${mark} handbook covers diet, habitat, migration and the herd.`,
+          ).join("\n\n"),
+          { name: `${mark}-keep long`, key: `/e2e-veto/${mark}-long` },
+        ),
+        "store of a long kept document",
+      );
+      const longIds = (longStored.data.memoryIds as unknown[]).map(String);
+      expect(longIds.length > 1, `long content was not chunked: ${longIds.length}`);
+      const laterChunk = longIds[1]!;
+      expectToolError(
+        await callTool(session, "memory-delete", { memoryId: laterChunk }),
+        "MCP delete via a later chunk",
+        "kept by policy",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/memory/${laterChunk}`, { agentId: writer }),
+        [409],
+        "HTTP delete via a later chunk",
+      );
+      expectToolError(
+        await callTool(session, "memory-edit", {
+          memoryId: laterChunk,
+          newKey: `/e2e-veto/${mark}-red-${mark}-east`,
+          intent: "e2e veto move via a later chunk",
+        }),
+        "move via a later chunk",
+        blocked("move"),
+      );
+      const chunkSubjects = (await runs(veto.id))
+        .filter((row) => row.action === "block")
+        .map((row) => String(row.subject))
+        .filter((subject) => longIds.some((id) => subject.endsWith(id)))
+        .sort();
+      const firstChunkSubjects = [
+        `memory delete agent: ${longIds[0]}`,
+        `memory delete agent: ${longIds[0]}`,
+        `memory move agent: ${longIds[0]}`,
+      ].sort();
+      expect(
+        JSON.stringify(chunkSubjects) === JSON.stringify(firstChunkSubjects),
+        `later-chunk writes: expected ${JSON.stringify(firstChunkSubjects)}, got ${JSON.stringify(chunkSubjects)}`,
+      );
+
+      // --- The hook sees a store's name and tags scrubbed, as storage stores them.
+      const fakeToken = `ghp_${"a1B2".repeat(9)}`;
+      storedId(
+        await store(`${mark}-secret token ${fakeToken} in a note`, { tags: [`tag-${fakeToken}`] }),
+        "store with a secret in the derived name and a tag",
+      );
+      const secretLeadSession = await ctx.connectMcp(lead);
+      try {
+        expectToolOk(
+          await callTool(secretLeadSession, "inject-learning", {
+            agentId: writer,
+            learning: `${mark}-secret rotate ${fakeToken} weekly`,
+            category: "best-practice",
+          }),
+          "inject-learning with a secret in the derived name",
+        );
+      } finally {
+        await secretLeadSession.close();
+      }
+      for (const scope of ["agent", "swarm"]) {
+        // A derived name can cut the token short, so look for its prefix, not the whole token.
+        const seen = JSON.stringify(stateValue(`secret-${scope}`));
+        expect(
+          seen !== "null" && !seen.includes("ghp_") && seen.includes("[REDACTED:github_token]"),
+          `the ${scope} store hook saw an unscrubbed name, tag or content: ${seen}`,
+        );
+      }
+
+      // --- A write that commits while the hook runs makes the judged write refuse, never land unjudged.
+      const session2 = await ctx.connectMcp(writer);
+      const waitPaused = async (label: string) => {
+        const paused = await pollUntil(
+          () => Number(stateValue(`paused-${label}`) ?? 0) >= 1,
+          5_000,
+          25,
+        );
+        expect(paused, `the ${label} write never reached the hook`);
+      };
+      const release = async (label: string) => {
+        const namespace = encodeURIComponent(`task:agent:${veto.agentId}`);
+        const key = encodeURIComponent(`ext:${VETO}:go-${label}`);
+        expectStatus(
+          await ctx.api("PUT", `/api/kv/_/${namespace}/${key}`, {
+            agentId: veto.agentId,
+            body: { value: true },
+          }),
+          [200],
+          `release the ${label} write`,
+        );
+      };
+      const changed = "changed while a pre.memory.write extension judged this write";
+      try {
+        for (const by of ["key", "id"] as const) {
+          const raceKey = `/e2e-veto/${mark}-race-${by}`;
+          const raceId = storedId(
+            await store(`${mark}-west ${mark}-blue`, { key: raceKey }),
+            `${by} race seed`,
+          );
+          const paused = callTool(session, "memory-edit", {
+            ...(by === "key" ? { key: raceKey, scope: "agent" } : { memoryId: raceId }),
+            mode: "exact",
+            oldString: `${mark}-blue`,
+            newString: `${mark}-red ${mark}-pause-${by}`,
+            intent: `e2e paused edit by ${by}`,
+          });
+          await waitPaused(by);
+          expectToolOk(
+            await callTool(session2, "memory-edit", {
+              memoryId: raceId,
+              mode: "exact",
+              oldString: `${mark}-west`,
+              newString: `${mark}-east`,
+              intent: "e2e concurrent edit",
+            }),
+            `concurrent edit during the ${by} race`,
+          );
+          await release(by);
+          expectToolError(await paused, `edit by ${by} judged before a concurrent write`, changed);
+          const after = memoryRow(raceId);
+          expect(
+            after?.content === `${mark}-east ${mark}-blue` && after.version === 2,
+            `the ${by} race stored an unjudged result: ${JSON.stringify(after)}`,
+          );
+          // The same result written directly is what the policy refuses.
+          expectToolError(
+            await callTool(session, "memory-edit", {
+              memoryId: raceId,
+              mode: "exact",
+              oldString: `${mark}-blue`,
+              newString: `${mark}-red`,
+              intent: "e2e direct east red",
+            }),
+            `direct east red after the ${by} race`,
+            blocked("edit"),
+          );
+        }
+
+        // An explicit expectedVersion still decides on its own while the hook is active.
+        const versioned = storedId(await store(`versioned ${mark}`), "expectedVersion seed");
+        expectToolError(
+          await callTool(session, "memory-edit", {
+            memoryId: versioned,
+            content: `versioned ${mark} stale`,
+            expectedVersion: 2,
+            intent: "e2e stale expectedVersion",
+          }),
+          "stale expectedVersion",
+          "memory version conflict",
+        );
+        expectToolOk(
+          await callTool(session, "memory-edit", {
+            memoryId: versioned,
+            content: `versioned ${mark} current`,
+            expectedVersion: 1,
+            intent: "e2e current expectedVersion",
+          }),
+          "current expectedVersion",
+        );
+
+        // A delete judged before a concurrent edit refuses, over MCP and HTTP; the row stays.
+        for (const via of ["mcp", "http"] as const) {
+          const label = `del${via}`;
+          const doomed = storedId(
+            await store(`doomed ${mark} ${via}`, { name: `${mark}-pause-${label}` }),
+            `${via} delete race seed`,
+          );
+          const paused =
+            via === "mcp"
+              ? callTool(session, "memory-delete", { memoryId: doomed })
+              : ctx.api("DELETE", `/api/memory/${doomed}`, { agentId: writer });
+          await waitPaused(label);
+          expectToolOk(
+            await callTool(session2, "memory-edit", {
+              memoryId: doomed,
+              content: `doomed ${mark} ${via} edited`,
+              intent: "e2e edit during a delete",
+            }),
+            `concurrent edit during the ${via} delete`,
+          );
+          await release(label);
+          const outcome = await paused;
+          if (via === "mcp") {
+            expectToolError(
+              outcome as Awaited<ReturnType<typeof store>>,
+              "MCP delete judged before an edit",
+              changed,
+            );
+          } else {
+            const response = outcome as Awaited<ReturnType<typeof ctx.api>>;
+            expectStatus(response, [409], "HTTP delete judged before an edit");
+            const body = asRecord(response.json);
+            expect(
+              String(body.error).includes(changed) && body.blockedBy === undefined,
+              `HTTP delete conflict body: ${JSON.stringify(body)}`,
+            );
+          }
+          expect(
+            memoryRow(doomed)?.version === 2,
+            `the ${via} delete removed a row it never judged`,
+          );
+        }
+      } finally {
+        await session2.close();
+      }
+
+      // --- Task completion stores its memory without reaching the hook.
+      const taskId = await createAssignedTask(ctx, writer, `veto completion ${ctx.nonce}`);
+      try {
+        await claimTask(ctx, writer, taskId);
+        expectToolOk(
+          await callTool(session, "store-progress", {
+            taskId,
+            status: "completed",
+            output: `completion ${mark}-auto done`,
+          }),
+          "complete a task with the probe active",
+        );
+        const stored = await pollUntil(
+          () =>
+            (ctx.db.get<{ n: number }>(
+              sql`SELECT count(*) AS n FROM agent_memory WHERE source = 'task_completion' AND content LIKE ${`%completion ${mark}-auto%`}`,
+            )?.n ?? 0) > 0,
+          15_000,
+          200,
+        );
+        expect(stored, "the task completion memory was not stored with the probe active");
+        expect(
+          stateValue("auto") === null,
+          `the hook judged an automatic write: ${String(stateValue("auto"))}`,
+        );
+      } finally {
+        await cancelQuietly(ctx, taskId);
+      }
 
       // --- Control: with the probes gone, a marked store goes through again.
       for (const id of extensionIds.splice(0)) {

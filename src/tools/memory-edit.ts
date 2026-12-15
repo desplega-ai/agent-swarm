@@ -14,8 +14,9 @@ import { applyEditMode } from "@/be/memory/providers/storage-store";
 import {
   gateMemoryWrite,
   isMemoryWriteGated,
+  judgedRow,
+  memoryDocumentTarget,
   memoryWriteBlockedMessage,
-  memoryWriteTarget,
   toolWriter,
 } from "@/be/memory/write-gate";
 import { can } from "@/rbac";
@@ -147,15 +148,15 @@ export const registerMemoryEditTool = (server: McpServer) => {
 
       try {
         const agent = await getAgentById(requestInfo.agentId);
-        const isLead = agent?.isLead ?? false;
-        if (newKey) {
-          assertKeyWritable(newKey, "key", {
-            principal: { kind: "agent", agentId: requestInfo.agentId, isLead },
-            source: "mcp",
-          });
-        }
+        const principal = {
+          kind: "agent" as const,
+          agentId: requestInfo.agentId,
+          isLead: agent?.isLead ?? false,
+        };
+        if (newKey) assertKeyWritable(newKey, "key", { principal, source: "mcp" });
 
         const store = getMemoryStore();
+        const gated = isMemoryWriteGated();
         let target: AgentMemory | null = null;
         // Key+scope edits already constrain the owner in store.edit(). IDs do not.
         // Keep this boundary gate out of the internal indexer/store write path.
@@ -168,7 +169,7 @@ export const registerMemoryEditTool = (server: McpServer) => {
           }
           target = memory;
           const decision = can({
-            principal: { kind: "agent", agentId: requestInfo.agentId, isLead },
+            principal,
             verb: "memory.edit.any",
             resource: { kind: "owned", ownerAgentId: memory.agentId, scope: memory.scope },
             source: "mcp",
@@ -183,9 +184,15 @@ export const registerMemoryEditTool = (server: McpServer) => {
           }
         }
         // A key+scope edit resolves its row the way store.edit does, so the hook
-        // judges the row the edit will write. A missing row is left to store.edit.
-        if (!target && key && scope && isMemoryWriteGated()) {
+        // judges the row the edit will write.
+        if (!target && key && scope && gated) {
           target = await store.peekByKey(key, scope, requestInfo.agentId);
+          // Refuse here as store.edit would: a row stored after this read was never judged.
+          if (!target) {
+            return toolErr("Memory edit failed: memory not found", {
+              data: { yourAgentId: requestInfo.agentId },
+            });
+          }
         }
         const contentEdited =
           content !== undefined || oldString !== undefined || newString !== undefined;
@@ -193,13 +200,16 @@ export const registerMemoryEditTool = (server: McpServer) => {
           target && contentEdited
             ? editedContent(mode, target.content, { content, oldString, newString })
             : undefined;
-        // An edit store.edit will refuse (oldString missing or ambiguous) writes nothing: no hook.
-        if (target && (!contentEdited || nextContent !== undefined)) {
+        // An edit store.edit will refuse (oldString missing or ambiguous, or a
+        // content edit of a multi-chunk document) writes nothing: no hook.
+        const refused =
+          contentEdited && (nextContent === undefined || (target?.totalChunks ?? 1) !== 1);
+        if (target && gated && !refused) {
           const moving = newKey !== undefined && newKey !== target.key;
           const veto = await gateMemoryWrite({
             operation: moving ? "move" : "edit",
-            writer: toolWriter(requestInfo, isLead),
-            target: memoryWriteTarget(target),
+            writer: toolWriter(requestInfo, principal),
+            target: await memoryDocumentTarget(target),
             ...(nextContent !== undefined ? { content: nextContent } : {}),
             ...(moving ? { newKey } : {}),
           });
@@ -221,6 +231,9 @@ export const registerMemoryEditTool = (server: McpServer) => {
           newString,
           intent,
           expectedVersion,
+          // The edit commits only if the row is still the one judged (or, for a
+          // refused edit, the one it was refused against).
+          ...(gated && target ? { judged: judgedRow(target) } : {}),
           changedByAgentId: requestInfo.agentId,
           newKey,
         });

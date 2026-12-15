@@ -426,7 +426,7 @@
       "scenarios": ["credential-select-hook"]
     },
     "extension-memory-veto": {
-      "description": "A pre.memory.write extension blocks marked memory stores, edits, moves and deletes over MCP, HTTP DELETE (409), the script SDK and inject-learning: no row changes and no post.memory.changed; a throwing handler fails open, the probe's own nested write is not judged, and without the probe the write goes through",
+      "description": "A pre.memory.write extension blocks marked memory stores, edits, moves and deletes over MCP, HTTP DELETE (409), the script SDK and inject-learning: no row changes and no post.memory.changed; a throwing handler fails open, the probe's own nested write is not judged, a later chunk is judged as its document's first chunk, names and tags arrive scrubbed, an edit or delete judged before a concurrent write refuses with a conflict, task completion never reaches the hook, and without the probe the write goes through",
       "scenarios": ["memory-write-veto"]
     },
     "extension-native-tools": {

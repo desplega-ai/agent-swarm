@@ -43,6 +43,7 @@ import type {
   MemoryVecPopulateStats,
   MemoryWriteOptions,
 } from "../types";
+import { assertJudgedRow, type JudgedMemoryRow } from "../write-conflict";
 
 const VECTOR_BYTES = EMBEDDING_DIMENSIONS * Float32Array.BYTES_PER_ELEMENT;
 
@@ -993,6 +994,7 @@ export class StorageMemoryStore implements MemoryStore {
           });
 
       if (!row) throw new Error("memory not found");
+      assertJudgedRow(input.judged, row);
       // A pure move (newKey, no content fields) may span every chunk; any
       // content edit still needs a single-chunk row.
       const moveOnly =
@@ -1168,12 +1170,17 @@ export class StorageMemoryStore implements MemoryStore {
     await this.deleteFtsRows(ids);
   }
 
-  async delete(id: string, actorAgentId?: string | null): Promise<boolean> {
+  async delete(
+    id: string,
+    actorAgentId?: string | null,
+    judged?: JudgedMemoryRow,
+  ): Promise<boolean> {
     const storage = getStorage();
     const repo = storage.repos.memory;
     return storage.transaction(async () => {
       const row = await repo.findMemoryById(id);
       if (!row) return false;
+      assertJudgedRow(judged, row);
       // Explicit keys identify a document. Legacy generated keys identify only a row.
       const owner = row.key ? { key: row.key, scope: row.scope, agentId: row.agentId } : null;
       const ids = owner ? await repo.listDocumentIds(owner) : [id];

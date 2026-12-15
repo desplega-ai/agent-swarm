@@ -1,3 +1,5 @@
+import { getMemoryStore } from "@/be/memory";
+import type { JudgedMemoryRow } from "@/be/memory/write-conflict";
 import type { MemoryWriteEvent, MemoryWriteTarget } from "@/extensions/contract";
 import { dispatchPre, extensionIdForAgent, hasHandlers } from "@/extensions/dispatcher";
 import type { AgentMemory } from "@/types";
@@ -16,19 +18,37 @@ export function isMemoryWriteGated(): boolean {
   return hasHandlers("pre.memory.write");
 }
 
-/** The writer of a tool call. Memory tools are swarm MCP tools, so a call is never `native`. */
+/**
+ * The writer of a tool call, from the agent principal the tool already built for
+ * `can()`. Memory tools are swarm MCP tools, so a call is never `native`.
+ */
 export function toolWriter(
-  requestInfo: { agentId?: string; callOrigin: "mcp" | "script-sdk" | "extension" | "native" },
-  isLead: boolean,
+  requestInfo: { callOrigin: "mcp" | "script-sdk" | "extension" | "native" },
+  principal: { agentId: string; isLead: boolean },
 ): MemoryWriteEvent["writer"] {
   return {
-    agentId: requestInfo.agentId ?? null,
-    isLead,
+    agentId: principal.agentId,
+    isLead: principal.isLead,
     origin: requestInfo.callOrigin === "native" ? "mcp" : requestInfo.callOrigin,
   };
 }
 
-/** The stored document a write targets, as `pre.memory.write` sees it. */
+export function judgedRow(memory: AgentMemory): JudgedMemoryRow {
+  return { id: memory.id, version: memory.version ?? 1 };
+}
+
+/**
+ * The document a move or delete through `memory` affects, as the hook sees it.
+ * A keyed document is named by its first chunk, as its post event names it,
+ * whichever chunk the caller addressed.
+ */
+export async function memoryDocumentTarget(memory: AgentMemory): Promise<MemoryWriteTarget> {
+  if (!memory.key || (memory.chunkIndex ?? 0) === 0) return memoryWriteTarget(memory);
+  const first = await getMemoryStore().peekByKey(memory.key, memory.scope, memory.agentId);
+  return memoryWriteTarget(first ?? memory);
+}
+
+/** The stored row a write targets, as `pre.memory.write` sees it. */
 export function memoryWriteTarget(memory: AgentMemory): MemoryWriteTarget {
   const chunks = memory.totalChunks ?? 1;
   return {
@@ -60,8 +80,15 @@ export async function gateMemoryWrite(
   input: Omit<MemoryWriteEvent, "writeId">,
 ): Promise<MemoryWriteVeto | null> {
   if (!hasHandlers("pre.memory.write")) return null;
+  // Storage scrubs the name, tags and content it writes: the hook sees the same text.
+  const { name, tags } = input.target;
   const event: MemoryWriteEvent = {
     ...input,
+    target: {
+      ...input.target,
+      ...(name === undefined ? {} : { name: scrubSecrets(name) }),
+      ...(tags === undefined ? {} : { tags: tags.map((tag) => scrubSecrets(tag)) }),
+    },
     ...(input.content === undefined ? {} : { content: scrubSecrets(input.content) }),
     writeId: crypto.randomUUID(),
   };

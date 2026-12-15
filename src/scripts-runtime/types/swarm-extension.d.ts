@@ -1024,7 +1024,7 @@ declare module "swarm-extension" {
    * in-process as the policy point, so name, key and tags are set for both scopes.
    */
   export interface MemoryWriteTarget {
-    /** The document id. Absent on `store`. */
+    /** The document id: its first chunk's, whichever chunk the caller named. Absent on `store`. */
     id?: string;
     scope: "agent" | "swarm";
     source: "manual" | "file_index" | "session_summary" | "task_completion";

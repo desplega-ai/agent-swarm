@@ -2,10 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
 import { getMemoryStore } from "@/be/memory";
+import { MemoryWriteConflictError } from "@/be/memory/write-conflict";
 import {
   gateMemoryWrite,
+  isMemoryWriteGated,
+  judgedRow,
+  memoryDocumentTarget,
   memoryWriteBlockedMessage,
-  memoryWriteTarget,
   toolWriter,
 } from "@/be/memory/write-gate";
 import { can } from "@/rbac";
@@ -43,12 +46,13 @@ export const registerMemoryDeleteTool = (server: McpServer) => {
 
       // Permission check: own agent-scoped memories, or the lead for swarm-scoped ones
       const agent = await getAgentById(requestInfo.agentId);
+      const principal = {
+        kind: "agent" as const,
+        agentId: requestInfo.agentId,
+        isLead: agent?.isLead ?? false,
+      };
       const decision = can({
-        principal: {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: agent?.isLead ?? false,
-        },
+        principal,
         verb: "memory.delete.any",
         resource: { kind: "owned", ownerAgentId: memory.agentId, scope: memory.scope },
         source: "mcp",
@@ -60,18 +64,34 @@ export const registerMemoryDeleteTool = (server: McpServer) => {
         );
       }
 
-      const veto = await gateMemoryWrite({
-        operation: "delete",
-        writer: toolWriter(requestInfo, agent?.isLead ?? false),
-        target: memoryWriteTarget(memory),
-      });
-      if (veto) {
-        return toolErr(memoryWriteBlockedMessage("delete", veto), {
+      const gated = isMemoryWriteGated();
+      if (gated) {
+        const veto = await gateMemoryWrite({
+          operation: "delete",
+          writer: toolWriter(requestInfo, principal),
+          target: await memoryDocumentTarget(memory),
+        });
+        if (veto) {
+          return toolErr(memoryWriteBlockedMessage("delete", veto), {
+            data: { yourAgentId: requestInfo.agentId },
+          });
+        }
+      }
+
+      let deleted: boolean;
+      try {
+        // A judged delete commits only if the row is still the version the hook saw.
+        deleted = await store.delete(
+          memoryId,
+          requestInfo.agentId,
+          gated ? judgedRow(memory) : undefined,
+        );
+      } catch (err) {
+        if (!(err instanceof MemoryWriteConflictError)) throw err;
+        return toolErr(`Memory delete failed: ${err.message}`, {
           data: { yourAgentId: requestInfo.agentId },
         });
       }
-
-      const deleted = await store.delete(memoryId, requestInfo.agentId);
 
       const message = deleted
         ? `Memory "${memoryId}" deleted.`

@@ -39,12 +39,13 @@ export const registerInjectLearningTool = (server: McpServer) => {
 
       // Validate caller is the lead agent
       const callerAgent = await getAgentById(requestInfo.agentId);
+      const principal = {
+        kind: "agent" as const,
+        agentId: requestInfo.agentId,
+        isLead: callerAgent?.isLead ?? false,
+      };
       const decision = can({
-        principal: {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: callerAgent?.isLead ?? false,
-        },
+        principal,
         verb: "memory.learning.inject",
         resource: { kind: "agent", agentId: targetAgentId },
         source: "mcp",
@@ -64,7 +65,7 @@ export const registerInjectLearningTool = (server: McpServer) => {
       const name = `Lead feedback: ${category} — ${learning.slice(0, 60)}`;
       const veto = await gateMemoryWrite({
         operation: "store",
-        writer: toolWriter(requestInfo, callerAgent?.isLead ?? false),
+        writer: toolWriter(requestInfo, principal),
         target: {
           scope: "swarm",
           source: "manual",

@@ -33920,7 +33920,7 @@
             }
           },
           "409": {
-            "description": "A `pre.memory.write` extension handler blocked the delete",
+            "description": "A `pre.memory.write` extension handler blocked the delete (`blockedBy` names it), or the memory changed while the handler ran",
             "content": {
               "application/json": {
                 "schema": {
@@ -33946,8 +33946,7 @@
                     }
                   },
                   "required": [
-                    "error",
-                    "blockedBy"
+                    "error"
                   ]
                 }
               }

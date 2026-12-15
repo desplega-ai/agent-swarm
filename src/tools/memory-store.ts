@@ -121,7 +121,7 @@ export const registerMemoryStoreTool = (server: McpServer) => {
         if (storeKey) assertKeyWritable(storeKey, "key", writer);
         const veto = await gateMemoryWrite({
           operation: "store",
-          writer: toolWriter(requestInfo, writer.principal.isLead),
+          writer: toolWriter(requestInfo, writer.principal),
           target: {
             scope,
             source: "manual",
