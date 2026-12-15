@@ -54,13 +54,14 @@ curl -s "$MCP_BASE_URL/api/extensions/type-defs" \
 | `pre.chat.route` | before buffered Chat SDK messages (Telegram, Slack, Discord, Teams) become a task | `block(reason)`, or `modify({ target: { kind: "agent", agentId } })`, `{ kind: "lead" }`, `{ kind: "broadcast" }`, `{ kind: "workflow", workflowId }` |
 | `pre.heartbeat.remediate` | after the heartbeat sweep finds a stalled task | `modify({ proposedAction: "record" | "fail" | "supersede-resume" })` |
 | `pre.credential.select` | when a worker asks which pooled keys it may use, on every spawn (1 s budget) | `modify({ candidates })`: a subset of `event.candidates`, in pick order. Fails open |
+| `pre.schedule.fire` | before a schedule fires (timer, startup catch-up, or run-now), before its occurrence is claimed; `{ schedule, trigger, scheduledFor?, firedAt, fireId }` (2 s budget, fails open, no template or params) | `block(reason)`: nothing dispatches and no error counts; a timer fire moves to the next slot, a one-time schedule is disabled, run-now returns HTTP 409 or an MCP error. Or nothing |
 | `pre.tool.call` | before an agent MCP tool call runs | `block(reason)` or `modify({ args })` |
 | `post.task.created`, `post.task.completed`, `post.task.failed`, `post.task.cancelled`, `post.task.superseded`, `post.task.progress`, `post.task.skipped`, `post.task.reopened`, `post.task.unassigned` | after the change is committed | none |
 | `post.slack.message`, `post.tool.call` | after the message or tool call finished | none |
 | `post.chat.message` | after a Chat SDK message is received (before buffering) or sent; `direction` is `inbound` or `outbound` | none |
 | `post.approval.resolved` | after a person answers an approval request, workflow or standalone (not on timeout or cancel) | none |
 | `post.task.budgetRefused` | after a task is refused by a daily spend budget | none |
-| `post.schedule.fired` | after a schedule fires (timer, startup catch-up, or run-now) and its target is dispatched; `{ schedule, trigger, outcome, fireId, taskId?, workflowRunIds?, error? }`; no template, params or script args; `error` is a fixed message, never the raw error; dedupe on `fireId` (unique per run-now of a recurring schedule) | none |
+| `post.schedule.fired` | after a schedule fires (timer, startup catch-up, or run-now) and its target is dispatched or blocked; `{ schedule, trigger, outcome, fireId, taskId?, workflowRunIds?, error?, blockedBy?, reason? }`; `outcome` `blocked` for a `pre.schedule.fire` block; no template, params or script args; `error` is a fixed message, never the raw error; dedupe on `fireId` (unique per run-now of a recurring schedule) | none |
 | `post.workflow.run.finished` | after a workflow run turns terminal (`completed`, `failed`, `cancelled`, `skipped`), once per live-to-terminal change, so a retried run can fire again; `{ runId, workflowId, status }` | none |
 | `post.email.received`, `post.kapso.message` | after an inbound AgentMail or Kapso message is received | none |
 | `post.vcs.event` | after a GitHub, GitLab, or Azure DevOps webhook event; `{ provider, kind, action, repo, number?, ... }` | none |
