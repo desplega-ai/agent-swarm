@@ -1068,7 +1068,7 @@ A `wait` node pauses a workflow until either a duration elapses or a named event
 
 `timeoutMs` accepts integers from `1` to `31_536_000_000` (1 year). Effective resolution is ~5s (poller cadence). Omit it for an unbounded wait (no `timeout` port needed).
 
-For disposable e2e stacks, `AGENT_SWARM_TEST_MODE=true` at API boot changes both the wait and retry poller ticks from 5000 ms to 50 ms. It does not shorten `durationMs`, `timeoutMs` or a retry policy's computed backoff. The flag is deployment-only and is not for production.
+For disposable e2e stacks, `AGENT_SWARM_TEST_MODE=true` at API boot changes both the wait and retry poller ticks from 5000 ms to 50 ms. New `mode: "time"` waits use the shorter of `durationMs` and 50 ms. The timer resumes on the next poll after it is due, so 50 ms is not a completion deadline. Workflow definitions, existing timers, event timeouts and retry backoffs keep their original values. The flag is deployment-only and is not for production.
 
 `scope` semantics:
 
