@@ -18,33 +18,43 @@ export function supersededOpencodeInstructionPaths(): string[] {
   });
 }
 
-/** Native approval always requires verified content. Ordinary snapshots replace
- * the entire shared source, including older versions and SDK change notices. */
+function renderedMirror(path: string): string | undefined {
+  try {
+    return `Instructions from: ${path}\n${readFileSync(path, "utf8")}`.trimEnd();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Discovery may still render the session-start version after a profile edit. */
+export function captureOpencodeMirrors(paths: ReadonlySet<string>) {
+  return new Map(Array.from(paths, (path) => [path, renderedMirror(path)] as const));
+}
+
+/** Native approval always checks against the live mirror, never a cached version. */
 export function stripOpencodeProfileMirrors(
   text: string,
   ignored: ReadonlySet<string>,
-  mode: "verified" | "ordinary-snapshot" = "verified",
+  ordinary?: { initial: ReadonlyMap<string, string | undefined>; notice: boolean },
 ): string {
   const blocks = text.split(
     /(?=^(?:Instructions from: |The instructions from |New instructions apply from:$|The instructions changed:$))/m,
   );
   const kept = blocks.filter((block) => {
-    const source =
-      /^Instructions from: ([^\r\n]+)/.exec(block)?.[1] ??
-      /^The instructions from (.+?) (?:no longer apply\.|changed\. Here's the diff:)/.exec(
+    const source = /^Instructions from: ([^\r\n]+)/.exec(block)?.[1];
+    if (source) {
+      if (!ignored.has(source)) return true;
+      const content = block.trimEnd();
+      return content !== ordinary?.initial.get(source) && content !== renderedMirror(source);
+    }
+    // Only ordinary transcript notices can describe a mirror by diff instead
+    // of full contents. Never apply this exception to repository discovery.
+    if (!ordinary?.notice) return true;
+    const changed =
+      /^The instructions from (.+?) (?:no longer apply\.|changed\. Here's the diff:)\r?$/m.exec(
         block,
       )?.[1];
-    if (!source || !ignored.has(source)) return true;
-    if (mode === "ordinary-snapshot") return false;
-    // Rendered headers are repository-controlled text, not provenance. Exclude
-    // only a complete block whose bytes match the actual superseded mirror.
-    // Missing/unreadable/changed mirrors and update diffs stay fail-closed.
-    try {
-      const rendered = `Instructions from: ${source}\n${readFileSync(source, "utf8")}`;
-      return block.trimEnd() !== rendered.trimEnd();
-    } catch {
-      return true;
-    }
+    return !changed || !ignored.has(changed);
   });
   return kept.length === blocks.length ? text : kept.join("").trimEnd();
 }

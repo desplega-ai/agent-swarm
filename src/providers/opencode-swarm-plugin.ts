@@ -28,7 +28,10 @@ import {
   nativeInstructionsFromContext,
   verifyOpencodeAgentFingerprint,
 } from "./opencode-agent-fingerprint";
-import { stripOpencodeProfileMirrors } from "./opencode-instruction-sources";
+import {
+  captureOpencodeMirrors,
+  stripOpencodeProfileMirrors,
+} from "./opencode-instruction-sources";
 import {
   apiHeaders,
   checkShouldBlockPolling,
@@ -80,7 +83,10 @@ type SessionRequest = Extract<Parameters<SessionHook>[0], { system: unknown }>;
 
 /** Keep native discovery (including nested project notes). Strip only profile
  * file blocks from OpenCode's rendered discovery sources and update notices. */
-function omitProfileMirrors(event: SessionRequest, strip: (text: string) => string): void {
+function omitProfileMirrors(
+  event: SessionRequest,
+  strip: (text: string, notice?: boolean) => string,
+): void {
   for (const [index, part] of event.system.entries()) {
     const experimental = part.metadata?.experimental as
       | { instructions?: { key: string; text: string }[] }
@@ -107,14 +113,14 @@ function omitProfileMirrors(event: SessionRequest, strip: (text: string) => stri
       event.messages[index] = {
         ...message,
         content: message.content.map((part) =>
-          part.type === "text" ? { ...part, text: strip(part.text) } : part,
+          part.type === "text" ? { ...part, text: strip(part.text, true) } : part,
         ),
       };
     } else if (message.role === "user" && message.metadata?.instruction) {
       event.messages[index] = {
         ...message,
         content: message.content.map((part) =>
-          part.type === "text" ? { ...part, text: strip(part.text) } : part,
+          part.type === "text" ? { ...part, text: strip(part.text, true) } : part,
         ),
       };
     }
@@ -177,11 +183,12 @@ export function createOpencodeSwarmPlugin(
   let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
   let approvedFingerprint: string | undefined;
   const ignoredInstructions = new Set(options.ignoredInstructionPaths);
-  const stripMirrors = (text: string) =>
+  const initial = native ? undefined : captureOpencodeMirrors(ignoredInstructions);
+  const stripMirrors = (text: string, notice = false) =>
     stripOpencodeProfileMirrors(
       text,
       ignoredInstructions,
-      native ? "verified" : "ordinary-snapshot",
+      initial ? { initial, notice } : undefined,
     );
   const sessionInstructions = options.instructionFiles
     ? resolveTemplateFromCode("system.agent.session_instruction_files", {

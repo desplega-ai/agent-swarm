@@ -392,6 +392,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
       const update = `The instructions from ${mirrorPath} changed. Here's the diff:\n-STALE_PROFILE\n+UPDATED_PROFILE`;
       const projectUpdate =
         "The instructions from /repo/CLAUDE.md changed. Here's the diff:\n+PROJECT_UPDATE";
+      const project = `Instructions from: /repo/CLAUDE.md\nPROJECT_RULES\nInstructions from: ${mirrorPath}\nKEEP_THIS_PROJECT_RULE`;
       for (const hook of ["context", "compaction"]) {
         const event = {
           sessionID: "ses_native_child",
@@ -409,7 +410,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
                     },
                     {
                       key: "core/cwd-instructions",
-                      text: "Instructions from: /repo/CLAUDE.md\nPROJECT_RULES",
+                      text: project,
                     },
                   ],
                 },
@@ -424,6 +425,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
               content: [{ type: "text", text: update }],
             },
             { role: "user", content: [{ type: "text", text: update }] },
+            { role: "system", content: [{ type: "text", text: project }] },
           ],
         };
         await host.sessionHooks[hook]?.fn(event);
@@ -431,11 +433,12 @@ describe("OpencodeAdapter — host and config wiring", () => {
           projectUpdate,
           "",
           update,
+          project,
         ]);
         const context = event.system.map((part) => part.text).join("\n");
         expect(context).toContain(instructionFiles.claudeMdPath);
         expect(context).toContain(instructionFiles.toolsMdPath);
-        expect(context).toContain("PROJECT_RULES");
+        expect(context).toContain(project);
         expect(context).not.toContain("STALE_PROFILE");
       }
     } finally {
