@@ -9,6 +9,7 @@ import {
 } from "node:http";
 import {
   closeDb,
+  createAgent,
   createUser,
   getDbClient,
   getWorkflowRun,
@@ -97,6 +98,7 @@ describe("Workflow HTTP API v2", () => {
       // ignore
     }
     initDb(TEST_DB_PATH);
+    await createAgent({ id: headers["X-Agent-ID"], name: "workflow-http", status: "idle" });
     await initWorkflows();
 
     server = createTestServer();

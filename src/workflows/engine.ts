@@ -13,17 +13,20 @@ import {
   getLatestStepForNode,
   getStepByIdempotencyKey,
   getStepCountForNode,
+  getWorkflow,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
   pinWorkflowDefinition,
   updateWorkflowRun,
   updateWorkflowRunStep,
 } from "../be/db";
+import { hashPinnedDefinition } from "../be/db/workflow-run-definitions";
 import {
   getChildWorkflowRunId,
   getRunLineageBlock,
   isParentStepAttemptCurrent,
 } from "../be/db/workflow-runs";
+import { AutomationWriteError } from "../be/extensions/automation-write";
 import { getStorage } from "../be/storage";
 import { WorkflowReplayStateError } from "../be/workflow-replay";
 import type { ExtensionIdentity } from "../extensions/identity";
@@ -394,6 +397,18 @@ async function createRunWithInitialState(
       options.triggeredByAgentId,
       options.extension,
     );
+    if (principal.ok && principal.extension) {
+      const live = await getWorkflow(pinSource.id);
+      if (
+        !live?.enabled ||
+        hashPinnedDefinition(live).hash !== hashPinnedDefinition(pinSource).hash
+      ) {
+        throw new AutomationWriteError(
+          "The managed workflow changed before execution. Read it again before triggering.",
+          409,
+        );
+      }
+    }
     await createWorkflowRun({
       id: runId,
       workflowId: workflow.id,

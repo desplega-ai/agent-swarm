@@ -428,11 +428,22 @@ Package updates keep operator settings. Schedule timing, parameters, worker sele
 Workflow updates preserve enablement, cooldown, triggers, description, input, parameters, directory, repository and key.
 New workflow input defaults fill missing keys. Existing values take precedence.
 Script keys and skill enablement remain local. Managed agent profiles have no editable settings.
-The server defines the complete field list in `src/be/extensions/operator-fields.ts`.
+Use `managedBy.operatorFields` for the exact field names. Check the list again after an upgrade.
+
+You can save a full form if the package fields still match. A change to package content rejects the entire save.
+HTTP returns 403 with code `managed_by_extension` and the extension name and ID.
+MCP reports the same reason and suggests `asset-fork`. Create an independent copy to change the content.
+This rule covers deletion, node edits, bundled skill files and remote sync.
+File imports cannot overwrite managed assets. Disabling the extension keeps the lock in effect.
+Enable the extension and check its dependencies before you enable a managed schedule or workflow.
+
+To edit an independent profile, include its current `revision` and changed fields in `PATCH /api/agent-profiles/{id}`.
+To delete it, send the revision in the DELETE body. Both operations require `agent_profile.write`.
+If the server returns 409, review the current profile before you retry. Existing workers keep their local instructions.
 
 An asset has ownership state `managed` or `replaced` in `extension_assets`.
 A managed asset receives package content updates while its original identity and package fields still match.
-A content edit becomes a preserved replacement. It keeps its ID, content and enabled state.
+An edit from an earlier release becomes a preserved replacement. It keeps its ID, content and enabled state.
 Updates, enablement and uninstall never overwrite or delete that copy.
 The extension reserves that asset name until a version drops it or you uninstall the extension.
 Renaming, deleting, or recreating a copy never transfers ownership to a different ID.

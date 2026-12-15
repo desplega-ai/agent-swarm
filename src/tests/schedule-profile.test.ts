@@ -21,8 +21,10 @@ import { createModelProfile, deleteModelProfile } from "../be/db/model-profiles"
 import { reloadModelsCatalog } from "../be/model-catalog-store";
 import { handleSchedules } from "../http/schedules";
 import { registerCreateScheduleTool } from "../tools/schedules/create-schedule";
-import { registerPatchScheduleTool } from "../tools/schedules/patch-schedule";
-import { registerUpdateScheduleTool } from "../tools/schedules/update-schedule";
+import {
+  registerPatchScheduleTool,
+  registerUpdateScheduleTool,
+} from "../tools/schedules/update-schedule";
 import type { AgentCredStatus } from "../types";
 import { setRequestAuth } from "../utils/request-auth-context";
 import { listenOnFreePort } from "./test-net";

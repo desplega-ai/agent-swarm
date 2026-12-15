@@ -12,10 +12,41 @@ export const EXTENSION_WORKFLOW_NODE_TYPES = [
   "wait",
 ] as const;
 
-/** Apply the same restrictions to nodes, fan-out bodies, and validators. */
-export function extensionWorkflowNodeProblems(
-  node: Pick<WorkflowNode, "id" | "type" | "config" | "validation">,
-): string[] {
+type ExecutionNode = Pick<WorkflowNode, "id" | "type" | "config" | "validation">;
+
+/** Use one traversal for runtime policy and package dependency checks. */
+export function workflowExecutionNodes(node: ExecutionNode): ExecutionNode[] {
+  const nodes = [node];
+  if (node.type === "foreach") {
+    const body = node.config.body;
+    if (body && typeof body === "object" && !Array.isArray(body)) {
+      const spec = body as { type?: unknown; config?: unknown };
+      nodes.push(
+        ...workflowExecutionNodes({
+          id: `${node.id}.body`,
+          type: String(spec.type),
+          config: (spec.config ?? {}) as Record<string, unknown>,
+        }),
+      );
+    }
+  }
+  if (node.validation) {
+    nodes.push(
+      ...workflowExecutionNodes({
+        id: `${node.id}.validation`,
+        type: node.validation.executor || "validate",
+        config: node.validation.config,
+      }),
+    );
+  }
+  return nodes;
+}
+
+export function extensionWorkflowNodeProblems(node: ExecutionNode): string[] {
+  return workflowExecutionNodes(node).flatMap(executorProblems);
+}
+
+function executorProblems(node: ExecutionNode): string[] {
   const problems: string[] = [];
   if (!(EXTENSION_WORKFLOW_NODE_TYPES as readonly string[]).includes(node.type)) {
     problems.push(
@@ -25,28 +56,6 @@ export function extensionWorkflowNodeProblems(
   if (node.type === "validate" && node.config.prompt && !node.config.schema) {
     problems.push(
       `Node "${node.id}" cannot use prompt-based validation in an extension workflow. Use schema validation.`,
-    );
-  }
-  if (node.type === "foreach") {
-    const body = node.config.body;
-    if (body && typeof body === "object" && !Array.isArray(body)) {
-      const spec = body as { type?: unknown; config?: unknown };
-      problems.push(
-        ...extensionWorkflowNodeProblems({
-          id: `${node.id}.body`,
-          type: String(spec.type),
-          config: (spec.config ?? {}) as Record<string, unknown>,
-        }),
-      );
-    }
-  }
-  if (node.validation) {
-    problems.push(
-      ...extensionWorkflowNodeProblems({
-        id: `${node.id}.validation`,
-        type: node.validation.executor || "validate",
-        config: node.validation.config,
-      }),
     );
   }
   return problems;

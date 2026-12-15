@@ -12,6 +12,7 @@ import { join } from "node:path";
 import * as preflightAlerts from "../automation-preflight-alert";
 import {
   closeDb,
+  createAgent,
   createUser,
   createWorkflow,
   createWorkflowRun,
@@ -218,6 +219,7 @@ beforeAll(async () => {
   closeDb();
   await removeDbFiles();
   initDb(TEST_DB_PATH);
+  for (const id of [agentA, agentB]) await createAgent({ id, name: `idem-${id}`, status: "idle" });
   server = createTestServer();
   baseUrl = `http://localhost:${await listenOnFreePort(server)}`;
 });
@@ -636,7 +638,12 @@ describe("POST /api/workflows/{id}/trigger with Idempotency-Key", () => {
     // and the key, in one transaction. The process then dies.
     const runId = crypto.randomUUID();
     await getDbClient().transaction(async () => {
-      await createWorkflowRun({ id: runId, workflowId: workflow.id, triggerType: "api" });
+      await createWorkflowRun({
+        id: runId,
+        workflowId: workflow.id,
+        triggerType: "api",
+        principal: JSON.stringify({ ok: true, agentId: agentA }),
+      });
       await updateWorkflowRun(runId, { context: { trigger: body } });
       await idempotencyDb.recordAcceptedWorkflowOperation(
         {

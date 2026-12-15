@@ -4540,6 +4540,20 @@ export const AgentProfilePayloadSchema = z
   .strict();
 export type AgentProfilePayload = z.infer<typeof AgentProfilePayloadSchema>;
 
+export const AgentProfileUpdateSchema = AgentProfilePayloadSchema.partial()
+  .extend({
+    revision: z.number().int().positive(),
+    name: z.string().trim().min(1).max(200).optional(),
+    agentDefaults: AgentProfilePayloadSchema.shape.agentDefaults.partial().optional(),
+    files: AgentProfilePayloadSchema.shape.files.partial().optional(),
+  })
+  .strict();
+export type AgentProfileUpdate = z.infer<typeof AgentProfileUpdateSchema>;
+
+export const AgentProfileDeleteSchema = z
+  .object({ revision: z.number().int().positive() })
+  .strict();
+
 export const AgentProfileSummarySchema = z
   .object({
     id: z.string(),

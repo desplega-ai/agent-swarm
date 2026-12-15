@@ -5801,10 +5801,18 @@ export interface paths {
         get: operations["agentProfiles_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete an independent worker profile
+         * @description Existing workers keep their files and source revision. Supply the revision you reviewed.
+         */
+        delete: operations["agentProfiles_delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit an independent worker profile
+         * @description Changes apply only to future workers. Supply the revision you reviewed.
+         */
+        patch: operations["agentProfiles_update"];
         trace?: never;
     };
     "/api/assets/key-audit": {
@@ -23217,8 +23225,17 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Schedule is disabled */
+                /** @description Schedule is disabled or unavailable */
                 400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden schedule execution */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -23488,7 +23505,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Deferral or target owned by another agent */
+                /** @description Forbidden mutation or asset managed by an extension */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -23540,6 +23557,15 @@ export interface paths {
                             /** @enum {boolean} */
                             success: true;
                         };
+                    };
+                };
+                /** @description Forbidden mutation or asset managed by an extension */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Schedule not found */
@@ -23695,7 +23721,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Deferral or target owned by another agent */
+                /** @description Forbidden mutation or asset managed by an extension */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -26804,7 +26830,16 @@ export interface paths {
                         };
                     };
                 };
-                /** @description System-managed skills cannot be edited */
+                /** @description Validation error */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Skill write forbidden */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -26849,7 +26884,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description System-managed skills cannot be deleted */
+                /** @description Skill deletion forbidden */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -26975,6 +27010,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Skill write forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Skill not found */
                 404: {
                     headers: {
@@ -27077,6 +27121,15 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description Skill write forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Skill not found */
                 404: {
                     headers: {
@@ -27113,6 +27166,15 @@ export interface paths {
                             success: true;
                             skill: components["schemas"]["Skill"] | null;
                         };
+                    };
+                };
+                /** @description Skill write forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Skill or file not found */
@@ -27320,6 +27382,15 @@ export interface paths {
                             checked: number;
                             errors: string[];
                         };
+                    };
+                };
+                /** @description Skill write forbidden */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
             };
@@ -33442,7 +33513,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Env var or secret input requires config.read.secrets */
+                /** @description Forbidden input or asset managed by an extension */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33685,7 +33756,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Env var or secret input requires config.read.secrets */
+                /** @description Forbidden input or asset managed by an extension */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33724,6 +33795,15 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content?: never;
+                };
+                /** @description Forbidden mutation or asset managed by an extension */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
                 };
                 /** @description Workflow not found */
                 404: {
@@ -33777,7 +33857,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Stored env var or secret input requires config.read.secrets */
+                /** @description Forbidden input or asset managed by an extension */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33876,7 +33956,7 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
-                /** @description Stored env var or secret input requires config.read.secrets */
+                /** @description Forbidden input or asset managed by an extension */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -33951,6 +34031,15 @@ export interface paths {
                 };
                 /** @description Unauthorized */
                 401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Forbidden execution */
+                403: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -37123,6 +37212,164 @@ export interface operations {
             };
         };
     };
+    agentProfiles_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    revision: number;
+                };
+            };
+        };
+        responses: {
+            /** @description Profile deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {boolean} */
+                        deleted: true;
+                    };
+                };
+            };
+            /** @description Invalid revision */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied or profile managed by an extension */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Stale revision */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    agentProfiles_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    sourceTemplateName?: string;
+                    description?: string;
+                    agentDefaults?: {
+                        role?: string;
+                        capabilities?: string[];
+                        maxTasks?: number;
+                        /** @enum {boolean} */
+                        isLead?: false;
+                    };
+                    files?: {
+                        claudeMd?: string;
+                        soulMd?: string;
+                        identityMd?: string;
+                        toolsMd?: string;
+                        heartbeatMd?: string;
+                        setupScript?: string;
+                    };
+                    revision: number;
+                    name?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Updated worker profile */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentProfile"];
+                };
+            };
+            /** @description Invalid profile changes */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied or profile managed by an extension */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Profile not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Stale revision or duplicate profile name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invalid stored profile */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     extensions_install: {
         parameters: {
             query?: never;
@@ -40247,7 +40494,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Global write requires lead agent */
+            /** @description Script write forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -40477,7 +40724,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Global delete requires lead agent */
+            /** @description Script deletion forbidden */
             403: {
                 headers: {
                     [name: string]: unknown;

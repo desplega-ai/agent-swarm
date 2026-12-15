@@ -403,6 +403,7 @@ describe("restart recovery", () => {
       id: runId,
       workflowId: workflow.id,
       triggerType: "manual",
+      principal: JSON.stringify({ ok: true, agentId }),
       definitionHash: await pinWorkflowDefinition(workflow),
     });
     await updateWorkflowRun(runId, { context: { n1: { value: "first" } } });

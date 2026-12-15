@@ -150,6 +150,7 @@ function areaProbes(missing: string, agentId: string, nonce: string): Record<str
       ["oauth-authorization.manage", "DELETE", `/api/oauth-authorizations/${missing}`, 404],
     ],
     "agents-runtime": [
+      ["agent_profile.write", "PATCH", `/api/agent-profiles/${missing}`, 404, { revision: 1 }],
       [
         "agent.profile.update.any",
         "PUT",
@@ -415,7 +416,6 @@ export const rbacAreaLevels: Scenario = {
         expectStatus(created, [201], `create ${area} role from levels`);
         const expected = new Set([
           ...baselineVerbs,
-          ...(area === "agents-runtime" ? ["agent_profile.write"] : []),
           ...(viewVerbs[area] ?? []),
           ...probes.map(([verb]) => verb),
         ]);

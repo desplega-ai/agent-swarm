@@ -104,14 +104,3 @@ export function packageContent(
   const record = Object.fromEntries(Object.entries(value));
   return Object.fromEntries(PACKAGE_FIELDS[kind].map((field) => [field, record[field]]));
 }
-
-/** Validate stored fields before a user mutation. Request flags need separate validation. */
-export function assertKnownAssetFields(kind: ExtensionAssetKind, fields: readonly string[]): void {
-  for (const field of fields) {
-    if (
-      !isOperatorField(kind, field) &&
-      !(PACKAGE_FIELDS[kind] as readonly string[]).includes(field)
-    )
-      throw new Error(`Unknown ${kind} field: ${field}`);
-  }
-}

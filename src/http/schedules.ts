@@ -24,6 +24,12 @@ import {
   scheduleProfileUpdate,
   taskProfileError,
 } from "../be/db/model-profiles";
+import {
+  AutomationWriteError,
+  checkScheduleUserWrite,
+  normalizeScheduleUserChanges,
+} from "../be/extensions/automation-write";
+import { checkManagedWrite, ManagedAssetError } from "../be/extensions/managed-lock";
 import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import {
@@ -32,6 +38,7 @@ import {
   validateRecurringTiming,
 } from "../be/schedules/validate";
 import { getScript } from "../be/scripts/db";
+import { getStorage } from "../be/storage";
 import { can } from "../rbac";
 import { calculateNextRun, dispatchManualSchedule } from "../scheduler/scheduler";
 import {
@@ -175,7 +182,8 @@ const runScheduleNow = route({
         task: AgentTaskSchema.optional(),
       }),
     },
-    400: { description: "Schedule is disabled" },
+    400: { description: "Schedule is disabled or unavailable" },
+    403: { description: "Forbidden schedule execution" },
     404: { description: "Schedule not found" },
   },
   rbac: { permission: "schedule.run.any" },
@@ -248,7 +256,7 @@ const updateSchedule = route({
   responses: {
     200: { description: "Schedule updated", schema: ScheduledTaskSchema.nullable() },
     400: { description: "Validation error" },
-    403: { description: "Deferral or target owned by another agent" },
+    403: { description: "Forbidden mutation or asset managed by an extension" },
     404: { description: "Schedule not found" },
     409: { description: "Duplicate name" },
   },
@@ -270,7 +278,7 @@ const patchSchedule = route({
   responses: {
     200: { description: "Schedule patched", schema: ScheduledTaskSchema.nullable() },
     400: { description: "Validation error" },
-    403: { description: "Deferral or target owned by another agent" },
+    403: { description: "Forbidden mutation or asset managed by an extension" },
     404: { description: "Schedule not found" },
     409: { description: "Duplicate name" },
   },
@@ -289,6 +297,7 @@ const deleteSchedule = route({
   params: z.object({ id: z.string() }),
   responses: {
     200: { description: "Schedule deleted", schema: z.object({ success: z.literal(true) }) },
+    403: { description: "Forbidden mutation or asset managed by an extension" },
     404: { description: "Schedule not found" },
   },
   rbac: {
@@ -587,7 +596,12 @@ export async function handleSchedules(
         task,
       });
     } catch (error) {
-      jsonError(res, error instanceof Error ? error.message : "Failed to run schedule", 500);
+      if (error instanceof ManagedAssetError) throw error;
+      jsonError(
+        res,
+        error instanceof Error ? error.message : "Failed to run schedule",
+        error instanceof AutomationWriteError ? error.status : 500,
+      );
     }
     return true;
   }
@@ -618,317 +632,333 @@ export async function handleSchedules(
     const routeHandle = updateSchedule.match(req.method, pathSegments)
       ? updateSchedule
       : patchSchedule;
-    const parsed = await routeHandle.parse(req, res, pathSegments, queryParams);
-    if (!parsed) return true;
-    const body = parsed.body as Record<string, unknown>;
-    if (parsed.body.key !== undefined) {
-      try {
-        body.key = await authorizeHttpAssetKeyWrite(req, myAgentId, parsed.body.key);
-      } catch (error) {
-        if (error instanceof AssetKeyAuthorizationError) {
-          jsonError(res, error.message, error.statusCode);
-          return true;
-        }
-        throw error;
-      }
-    }
-    // The escape hatch is a request flag, not a schedule column. `body` aliases
-    // `parsed.body`, so read the flag before stripping it.
-    const allowCustomModel = parsed.body.allowCustomModel;
-    delete body.allowCustomModel;
-    const existing = await getScheduledTaskById(parsed.params.id);
-    if (!existing) {
-      jsonError(res, "Schedule not found", 404);
-      return true;
-    }
-    if (workerWritesRestricted()) {
-      const writer = await writePrincipal(getRequestAuth(req), myAgentId);
-      if (!canWriteSchedule(writer, existing, "http", parsed.body)) {
-        jsonError(
-          res,
-          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          403,
-        );
-        return true;
-      }
-    } else if (existing.taskType === "deferred") {
-      // A deferral continues its owner's task, in that task's chat thread when
-      // it has one (src/scheduler/schedule-task.ts). An agent may change it only
-      // as its owner or a lead, as in the patch-schedule and update-schedule tools.
-      const principal = await agentFirstPrincipal(req, myAgentId);
-      if (
-        principal.kind === "agent" &&
-        !can({
-          principal,
-          verb: "schedule.deferral.update.any",
-          resource: { kind: "owned", ownerAgentId: existing.createdByAgentId },
-          source: "http",
-        }).allow
-      ) {
-        jsonError(
-          res,
-          `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`,
-          403,
-        );
-        return true;
-      }
-    }
-    // A schedule fires as its creator. An agent may change what it runs only
-    // as its creator or a lead, as in the patch-schedule and update-schedule tools.
-    if (changesScheduleTarget(existing, parsed.body)) {
-      const principal = await agentFirstPrincipal(req, myAgentId);
-      if (
-        principal.kind === "agent" &&
-        !can({
-          principal,
-          verb: "schedule.target.update.any",
-          resource: { kind: "owned", ownerAgentId: existing.createdByAgentId },
-          source: "http",
-        }).allow
-      ) {
-        jsonError(
-          res,
-          `Schedule "${existing.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName, scriptArgs or params.`,
-          403,
-        );
-        return true;
-      }
-    }
-    // A move to another agent re-judges the stored model against the new harness.
-    const agentChanged =
-      parsed.body.targetAgentId !== undefined &&
-      parsed.body.targetAgentId !== existing.targetAgentId;
-    const profileUpdate = await scheduleProfileUpdate(existing, parsed.body);
-    if (profileUpdate.error !== undefined) {
-      jsonError(res, profileUpdate.error, 400);
-      return true;
-    }
-    if (parsed.body.model !== undefined || parsed.body.modelTier !== undefined) {
-      const normalizedModel = splitLegacyModelAlias({
-        model: parsed.body.model,
-        modelTier: parsed.body.modelTier,
-      });
-      // A model the schedule already stores is not re-judged, so an unrelated edit still saves.
-      if (normalizedModel.model !== existing.model || agentChanged) {
-        const modelError = await explicitModelErrorForAgent({
-          model: normalizedModel.model,
-          allowCustomModel: allowCustomModel || normalizedModel.model === existing.model,
-          agentId: parsed.body.targetAgentId ?? existing.targetAgentId,
-        });
-        if (modelError) {
-          jsonError(res, modelError, 400);
-          return true;
-        }
-      }
-      if (parsed.body.model !== undefined) body.model = normalizedModel.model ?? null;
-      if (parsed.body.modelTier !== undefined || normalizedModel.modelTier) {
-        body.modelTier = normalizedModel.modelTier ?? null;
-      }
-    } else if (
-      agentChanged &&
-      existing.model &&
-      !profileUpdate.fields.profile &&
-      !profileUpdate.fields.modelGroup
-    ) {
-      // Harness only: the stored id already passed the catalog check when it was written.
-      const modelError = await explicitModelErrorForAgent({
-        model: existing.model,
-        allowCustomModel: true,
-        agentId: parsed.body.targetAgentId ?? existing.targetAgentId,
-      });
-      if (modelError) {
-        jsonError(res, modelError, 400);
-        return true;
-      }
-    }
-    Object.assign(body, profileUpdate.fields);
-
-    // Reject updates on completed one-time schedules
-    if (existing.scheduleType === "one_time" && !existing.enabled && existing.lastRunAt) {
-      jsonError(res, "One-time schedule has already executed. Create a new one instead.", 400);
-      return true;
-    }
-
-    // Validate merged timing state — catches cases where one side is null in the DB
-    // and the patch nulls the other, which the schema-level check cannot see.
-    if (existing.scheduleType !== "one_time") {
-      const timing = mergeScheduleTiming(
-        {
-          cronExpression: existing.cronExpression ?? null,
-          intervalMs: existing.intervalMs ?? null,
-        },
-        { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-      );
-      if (validateRecurringTiming(timing)) {
-        jsonError(res, "At least one of intervalMs or cronExpression must be set", 400);
-        return true;
-      }
-    }
-
-    if (parsed.body.cronExpression) {
-      try {
-        CronExpressionParser.parse(parsed.body.cronExpression);
-      } catch {
-        jsonError(res, "Invalid cron expression", 400);
-        return true;
-      }
-    }
-
-    if (parsed.body.targetAgentId) {
-      const agent = await getAgentById(parsed.body.targetAgentId);
-      if (!agent) {
-        jsonError(res, "Target agent not found", 400);
-        return true;
-      }
-      if (isExtensionAgent(agent)) {
-        jsonError(res, extensionAgentAssignmentError(agent), 400);
-        return true;
-      }
-    }
-
-    // Cross-field targetType validation — merge patch over existing, then
-    // check the target-specific field is present and (for workflow/script)
-    // resolves to a real row.
-    const mergedTargetType = parsed.body.targetType ?? existing.targetType;
-    const mergedTaskTemplate =
-      parsed.body.taskTemplate !== undefined ? parsed.body.taskTemplate : existing.taskTemplate;
-    const mergedWorkflowId =
-      parsed.body.workflowId !== undefined ? parsed.body.workflowId : existing.workflowId;
-    const mergedScriptName =
-      parsed.body.scriptName !== undefined ? parsed.body.scriptName : existing.scriptName;
-
-    if (mergedTargetType === "agent-task" && !mergedTaskTemplate) {
-      jsonError(res, "taskTemplate is required when targetType is 'agent-task'.", 400);
-      return true;
-    }
-    if (mergedTargetType === "workflow") {
-      if (!mergedWorkflowId) {
-        jsonError(res, "workflowId is required when targetType is 'workflow'.", 400);
-        return true;
-      }
-      if (!(await getWorkflow(mergedWorkflowId))) {
-        jsonError(res, `Workflow not found: ${mergedWorkflowId}`, 400);
-        return true;
-      }
-    }
-    if (mergedTargetType === "script") {
-      if (!mergedScriptName) {
-        jsonError(res, "scriptName is required when targetType is 'script'.", 400);
-        return true;
-      }
-      if (!(await getScript({ name: mergedScriptName, scope: "global" }))) {
-        jsonError(res, `Script not found: ${mergedScriptName}`, 400);
-        return true;
-      }
-    }
-
-    if (parsed.body.name && parsed.body.name !== existing.name) {
-      const nameConflict = await getScheduledTaskByName(parsed.body.name);
-      if (nameConflict) {
-        jsonError(res, "Schedule with this name already exists", 409);
-        return true;
-      }
-    }
-
-    if (typeof parsed.body.nextRunAt === "string" && !parseScheduleInstant(parsed.body.nextRunAt)) {
-      jsonError(res, "nextRunAt must be a valid timestamp.", 400);
-      return true;
-    }
-    // Recalculate nextRunAt when timing fields or enabled status changes
-    const newEnabled = parsed.body.enabled !== undefined ? parsed.body.enabled : existing.enabled;
-    const cronTimezoneChanged =
-      Boolean(existing.cronExpression) &&
-      parsed.body.timezone !== undefined &&
-      parsed.body.timezone !== existing.timezone;
-    if (existing.scheduleType === "one_time") {
-      const deadline =
-        parsed.body.nextRunAt === undefined ? existing.nextRunAt : parsed.body.nextRunAt;
-      if (newEnabled && !deadline) {
-        jsonError(res, "Set nextRunAt to enable a one-time schedule without a deadline.", 400);
-        return true;
-      }
-    } else {
-      if (!newEnabled) {
-        // Only the pause write should clear the deadline. An edit based on a
-        // paused snapshot could otherwise clear a concurrent resume's next run.
-        body.nextRunAt = parsed.body.enabled === false ? null : undefined;
-      } else if (
-        parsed.body.cronExpression !== undefined ||
-        parsed.body.intervalMs !== undefined ||
-        cronTimezoneChanged ||
-        (parsed.body.enabled === true && !existing.enabled)
-      ) {
-        const timing = mergeScheduleTiming(
-          {
-            cronExpression: existing.cronExpression ?? null,
-            intervalMs: existing.intervalMs ?? null,
-          },
-          { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-        );
-        if (timing.mergedCron || timing.mergedInterval) {
+    const requestParsed = await routeHandle.parse(req, res, pathSegments, queryParams);
+    if (!requestParsed) return true;
+    try {
+      const schedule = await getStorage().transaction(async () => {
+        const existing = await getScheduledTaskById(requestParsed.params.id);
+        if (!existing) throw new AutomationWriteError("Schedule not found", 404);
+        const parsed = {
+          ...requestParsed,
+          body: normalizeScheduleUserChanges(existing, requestParsed.body),
+        };
+        const body = parsed.body as Record<string, unknown>;
+        if (parsed.body.key !== undefined) {
           try {
-            body.nextRunAt = calculateNextRun({
-              ...existing,
-              cronExpression: timing.mergedCron ?? undefined,
-              intervalMs: timing.mergedInterval ?? undefined,
-              timezone: parsed.body.timezone ?? existing.timezone,
-            });
-          } catch {
-            jsonError(res, "Cannot calculate the next run for this schedule.", 400);
-            return true;
+            body.key = await authorizeHttpAssetKeyWrite(req, myAgentId, parsed.body.key);
+          } catch (error) {
+            if (error instanceof AssetKeyAuthorizationError) {
+              throw new AutomationWriteError(error.message, error.statusCode);
+            }
+            throw error;
           }
         }
-      }
-      if (newEnabled && body.nextRunAt === null) {
-        jsonError(res, "Disable the recurring schedule to clear nextRunAt.", 400);
-        return true;
-      }
-    }
+        // The escape hatch is a request flag, not a schedule column. `body` aliases
+        // `parsed.body`, so read the flag before stripping it.
+        const allowCustomModel = parsed.body.allowCustomModel;
+        delete body.allowCustomModel;
+        if (workerWritesRestricted()) {
+          const writer = await writePrincipal(getRequestAuth(req), myAgentId);
+          if (!canWriteSchedule(writer, existing, "http", parsed.body)) {
+            throw new AutomationWriteError(
+              "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+              403,
+            );
+          }
+        } else if (existing.taskType === "deferred") {
+          // A deferral continues its owner's task, in that task's chat thread when
+          // it has one (src/scheduler/schedule-task.ts). An agent may change it only
+          // as its owner or a lead, as in the patch-schedule and update-schedule tools.
+          const principal = await agentFirstPrincipal(req, myAgentId);
+          if (
+            principal.kind === "agent" &&
+            !can({
+              principal,
+              verb: "schedule.deferral.update.any",
+              resource: { kind: "owned", ownerAgentId: existing.createdByAgentId },
+              source: "http",
+            }).allow
+          ) {
+            throw new AutomationWriteError(
+              `Schedule "${existing.name}" defers another agent's task. Only that agent or a lead can change it.`,
+              403,
+            );
+          }
+        }
+        // A schedule fires as its creator. An agent may change what it runs only
+        // as its creator or a lead, as in the patch-schedule and update-schedule tools.
+        if (changesScheduleTarget(existing, parsed.body)) {
+          const principal = await agentFirstPrincipal(req, myAgentId);
+          if (
+            principal.kind === "agent" &&
+            !can({
+              principal,
+              verb: "schedule.target.update.any",
+              resource: { kind: "owned", ownerAgentId: existing.createdByAgentId },
+              source: "http",
+            }).allow
+          ) {
+            throw new AutomationWriteError(
+              `Schedule "${existing.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName, scriptArgs or params.`,
+              403,
+            );
+          }
+        }
+        // A move to another agent re-judges the stored model against the new harness.
+        const agentChanged =
+          parsed.body.targetAgentId !== undefined &&
+          parsed.body.targetAgentId !== existing.targetAgentId;
+        const profileUpdate = await scheduleProfileUpdate(existing, parsed.body);
+        if (profileUpdate.error !== undefined) {
+          throw new AutomationWriteError(profileUpdate.error, 400);
+        }
+        if (parsed.body.model !== undefined || parsed.body.modelTier !== undefined) {
+          const normalizedModel = splitLegacyModelAlias({
+            model: parsed.body.model,
+            modelTier: parsed.body.modelTier,
+          });
+          // A model the schedule already stores is not re-judged, so an unrelated edit still saves.
+          if (normalizedModel.model !== existing.model || agentChanged) {
+            const modelError = await explicitModelErrorForAgent({
+              model: normalizedModel.model,
+              allowCustomModel: allowCustomModel || normalizedModel.model === existing.model,
+              agentId: parsed.body.targetAgentId ?? existing.targetAgentId,
+            });
+            if (modelError) {
+              throw new AutomationWriteError(modelError, 400);
+            }
+          }
+          if (parsed.body.model !== undefined) body.model = normalizedModel.model ?? null;
+          if (parsed.body.modelTier !== undefined || normalizedModel.modelTier) {
+            body.modelTier = normalizedModel.modelTier ?? null;
+          }
+        } else if (
+          agentChanged &&
+          existing.model &&
+          !profileUpdate.fields.profile &&
+          !profileUpdate.fields.modelGroup
+        ) {
+          // Harness only: the stored id already passed the catalog check when it was written.
+          const modelError = await explicitModelErrorForAgent({
+            model: existing.model,
+            allowCustomModel: true,
+            agentId: parsed.body.targetAgentId ?? existing.targetAgentId,
+          });
+          if (modelError) {
+            throw new AutomationWriteError(modelError, 400);
+          }
+        }
+        Object.assign(body, profileUpdate.fields);
 
-    // The audit pair describes this write: the person is null when unknown,
-    // never left over from an earlier writer.
-    body.updatedBy = await resolveHttpAuditUserId(req, myAgentId);
-    body.updatedByAgentId = myAgentId ?? null;
-    let schedule: Awaited<ReturnType<typeof updateScheduledTask>>;
-    try {
-      schedule = await updateScheduledTask(parsed.params.id, body);
+        // Reject updates on completed one-time schedules
+        if (existing.scheduleType === "one_time" && !existing.enabled && existing.lastRunAt) {
+          throw new AutomationWriteError(
+            "One-time schedule has already executed. Create a new one instead.",
+            400,
+          );
+        }
+
+        // Validate merged timing state — catches cases where one side is null in the DB
+        // and the patch nulls the other, which the schema-level check cannot see.
+        if (existing.scheduleType !== "one_time") {
+          const timing = mergeScheduleTiming(
+            {
+              cronExpression: existing.cronExpression ?? null,
+              intervalMs: existing.intervalMs ?? null,
+            },
+            { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
+          );
+          if (validateRecurringTiming(timing)) {
+            throw new AutomationWriteError(
+              "At least one of intervalMs or cronExpression must be set",
+              400,
+            );
+          }
+        }
+
+        if (parsed.body.cronExpression) {
+          try {
+            CronExpressionParser.parse(parsed.body.cronExpression);
+          } catch {
+            throw new AutomationWriteError("Invalid cron expression", 400);
+          }
+        }
+
+        if (parsed.body.targetAgentId) {
+          const agent = await getAgentById(parsed.body.targetAgentId);
+          if (!agent) {
+            throw new AutomationWriteError("Target agent not found", 400);
+          }
+          if (isExtensionAgent(agent)) {
+            throw new AutomationWriteError(extensionAgentAssignmentError(agent), 400);
+          }
+        }
+
+        // Cross-field targetType validation — merge patch over existing, then
+        // check the target-specific field is present and (for workflow/script)
+        // resolves to a real row.
+        const mergedTargetType = parsed.body.targetType ?? existing.targetType;
+        const mergedTaskTemplate =
+          parsed.body.taskTemplate !== undefined ? parsed.body.taskTemplate : existing.taskTemplate;
+        const mergedWorkflowId =
+          parsed.body.workflowId !== undefined ? parsed.body.workflowId : existing.workflowId;
+        const mergedScriptName =
+          parsed.body.scriptName !== undefined ? parsed.body.scriptName : existing.scriptName;
+
+        if (mergedTargetType === "agent-task" && !mergedTaskTemplate) {
+          throw new AutomationWriteError(
+            "taskTemplate is required when targetType is 'agent-task'.",
+            400,
+          );
+        }
+        if (mergedTargetType === "workflow") {
+          if (!mergedWorkflowId) {
+            throw new AutomationWriteError(
+              "workflowId is required when targetType is 'workflow'.",
+              400,
+            );
+          }
+          if (!(await getWorkflow(mergedWorkflowId))) {
+            throw new AutomationWriteError(`Workflow not found: ${mergedWorkflowId}`, 400);
+          }
+        }
+        if (mergedTargetType === "script") {
+          if (!mergedScriptName) {
+            throw new AutomationWriteError(
+              "scriptName is required when targetType is 'script'.",
+              400,
+            );
+          }
+          if (!(await getScript({ name: mergedScriptName, scope: "global" }))) {
+            throw new AutomationWriteError(`Script not found: ${mergedScriptName}`, 400);
+          }
+        }
+
+        if (parsed.body.name && parsed.body.name !== existing.name) {
+          const nameConflict = await getScheduledTaskByName(parsed.body.name);
+          if (nameConflict) {
+            throw new AutomationWriteError("Schedule with this name already exists", 409);
+          }
+        }
+
+        if (
+          typeof parsed.body.nextRunAt === "string" &&
+          !parseScheduleInstant(parsed.body.nextRunAt)
+        ) {
+          throw new AutomationWriteError("nextRunAt must be a valid timestamp.", 400);
+        }
+        // Recalculate nextRunAt when timing fields or enabled status changes
+        const newEnabled =
+          parsed.body.enabled !== undefined ? parsed.body.enabled : existing.enabled;
+        const cronTimezoneChanged =
+          Boolean(existing.cronExpression) &&
+          parsed.body.timezone !== undefined &&
+          parsed.body.timezone !== existing.timezone;
+        if (existing.scheduleType === "one_time") {
+          const deadline =
+            parsed.body.nextRunAt === undefined ? existing.nextRunAt : parsed.body.nextRunAt;
+          if (newEnabled && !deadline) {
+            throw new AutomationWriteError(
+              "Set nextRunAt to enable a one-time schedule without a deadline.",
+              400,
+            );
+          }
+        } else {
+          if (!newEnabled) {
+            // Only the pause write should clear the deadline. An edit based on a
+            // paused snapshot could otherwise clear a concurrent resume's next run.
+            body.nextRunAt = parsed.body.enabled === false ? null : undefined;
+          } else if (
+            parsed.body.cronExpression !== undefined ||
+            parsed.body.intervalMs !== undefined ||
+            cronTimezoneChanged ||
+            (parsed.body.enabled === true && !existing.enabled)
+          ) {
+            const timing = mergeScheduleTiming(
+              {
+                cronExpression: existing.cronExpression ?? null,
+                intervalMs: existing.intervalMs ?? null,
+              },
+              { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
+            );
+            if (timing.mergedCron || timing.mergedInterval) {
+              try {
+                body.nextRunAt = calculateNextRun({
+                  ...existing,
+                  cronExpression: timing.mergedCron ?? undefined,
+                  intervalMs: timing.mergedInterval ?? undefined,
+                  timezone: parsed.body.timezone ?? existing.timezone,
+                });
+              } catch {
+                throw new AutomationWriteError(
+                  "Cannot calculate the next run for this schedule.",
+                  400,
+                );
+              }
+            }
+          }
+          if (newEnabled && body.nextRunAt === null) {
+            throw new AutomationWriteError(
+              "Disable the recurring schedule to clear nextRunAt.",
+              400,
+            );
+          }
+        }
+
+        // The audit pair describes this write: the person is null when unknown,
+        // never left over from an earlier writer.
+        body.updatedBy = await resolveHttpAuditUserId(req, myAgentId);
+        body.updatedByAgentId = myAgentId ?? null;
+        const effective = await checkScheduleUserWrite(existing, body);
+        let schedule: Awaited<ReturnType<typeof updateScheduledTask>>;
+        try {
+          schedule = await updateScheduledTask(parsed.params.id, effective);
+        } catch (error) {
+          // The profile or group was deleted between scheduleProfileUpdate and the write.
+          if (modelGroupRefError(error)) {
+            throw new AutomationWriteError(`Unknown model group "${body.modelGroup}".`, 400);
+          }
+          if (modelProfileRefError(error) !== "missing") throw error;
+          throw new AutomationWriteError(`Unknown model profile "${body.profile}".`, 400);
+        }
+        return schedule;
+      });
+      routeHandle.respond(res, 200, schedule ? await withAssetOwner("schedule", schedule) : null);
     } catch (error) {
-      // The profile or group was deleted between scheduleProfileUpdate and the write.
-      if (modelGroupRefError(error)) {
-        jsonError(res, `Unknown model group "${body.modelGroup}".`, 400);
-        return true;
-      }
-      if (modelProfileRefError(error) !== "missing") throw error;
-      jsonError(res, `Unknown model profile "${body.profile}".`, 400);
-      return true;
+      if (!(error instanceof AutomationWriteError)) throw error;
+      jsonError(res, error.message, error.status);
     }
-    routeHandle.respond(res, 200, schedule ? await withAssetOwner("schedule", schedule) : null);
     return true;
   }
 
   if (deleteSchedule.match(req.method, pathSegments)) {
     const parsed = await deleteSchedule.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (workerWritesRestricted()) {
-      const principal = await writePrincipal(getRequestAuth(req), myAgentId);
-      const existing = await getScheduledTaskById(parsed.params.id);
-      if (!existing) {
-        jsonError(res, "Schedule not found", 404);
-        return true;
-      }
-      if (!canWriteSchedule(principal, existing, "http")) {
-        jsonError(
-          res,
-          "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
-          403,
-        );
-        return true;
-      }
-    }
-    const deleted = await deleteScheduledTask(parsed.params.id);
+    try {
+      await getStorage().transaction(async () => {
+        if (workerWritesRestricted()) {
+          const principal = await writePrincipal(getRequestAuth(req), myAgentId);
+          const existing = await getScheduledTaskById(parsed.params.id);
+          if (!existing) {
+            throw new AutomationWriteError("Schedule not found", 404);
+          }
+          if (!canWriteSchedule(principal, existing, "http")) {
+            throw new AutomationWriteError(
+              "Forbidden: changing schedules requires a lead, operator, user, or the owner of a deferral.",
+              403,
+            );
+          }
+        }
+        await checkManagedWrite("schedule", parsed.params.id, "delete");
+        const deleted = await deleteScheduledTask(parsed.params.id);
 
-    if (!deleted) {
-      jsonError(res, "Schedule not found", 404);
+        if (!deleted) {
+          throw new AutomationWriteError("Schedule not found", 404);
+        }
+      });
+    } catch (error) {
+      if (!(error instanceof AutomationWriteError)) throw error;
+      jsonError(res, error.message, error.status);
       return true;
     }
 

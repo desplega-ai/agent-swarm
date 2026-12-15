@@ -31,7 +31,23 @@ A new install is disabled and inert. A lead, operator, or dashboard user must en
 
 Installing a template or inline bundle whose content changed stages a new version without activating it. Operator and dashboard reinstalls activate an enabled package if permissions do not expand. A lead reinstall always stages the update. Workers may stage updates while an extension is enabled, but cannot PATCH or change its live config/priority. Ask a lead or operator to make those changes. `EXTENSION_ALLOW_LEAD_ACTIVATION=false` restricts activation to operators/dashboard users.
 
-Uninstall (`extension-delete`, disabled extensions only) deletes the assets you never edited and detaches the ones you did, so your edits survive.
+Uninstall (`extension-delete`, disabled extensions only) removes managed assets and preserves independent copies and edits from earlier releases.
+
+### Edit settings
+
+Read `managedBy.operatorFields` for the current asset. Check `extensionId` and `extensionName` before you save.
+Independent assets have `managedBy: null`. A disabled package keeps its lock.
+
+- Scripts allow only the key.
+- Schedules allow timing, enablement, parameters, priority, worker, model settings and key.
+- Workflows allow enablement, parameters, input, cooldown, triggers, description, directory, repository and key.
+- Skills allow only enablement. Keep bundled files and content unchanged.
+- Managed profiles allow no edits. Worker copies remain independent.
+
+A package edit or deletion returns HTTP 403 with code `managed_by_extension`. MCP returns the same reason and names the owner.
+Use `asset-fork` for a local copy. Never retry through a file import or remote sync. Mixed writes fail as a unit.
+Use `agent-profile-update` and `agent-profile-delete` with the reviewed revision for independent profiles.
+A stale revision returns 409. Read the current profile before retrying.
 
 ## Get the contract before you write hooks
 

@@ -9,6 +9,9 @@ import {
   type WorkflowIdempotencyClaim,
   workflowRequestFingerprint,
 } from "@/be/db/workflow-idempotency";
+import { assertWorkflowAvailable } from "@/be/extensions/automation-write";
+import { ManagedAssetError } from "@/be/extensions/managed-lock";
+import { getStorage } from "@/be/storage";
 import { IDEMPOTENCY_KEY_PATTERN } from "@/http/idempotency-key";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getExecutorRegistry, startWorkflowExecution } from "@/workflows";
@@ -112,6 +115,9 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
         let accepted: { runId: string; skipped: boolean } | undefined;
         let runId: string;
         try {
+          await getStorage().transaction(() =>
+            assertWorkflowAvailable(workflow, requestInfo.agentId, undefined, true),
+          );
           runId = await startWorkflowExecution(workflow, triggerData ?? {}, getExecutorRegistry(), {
             triggerType: "manual",
             triggeredByAgentId: requestInfo.agentId,
@@ -135,6 +141,7 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
               : undefined,
           });
         } catch (err) {
+          if (err instanceof ManagedAssetError) throw err;
           // A concurrent call with this key committed its run first; this one
           // created none.
           if (claim && err instanceof IdempotencyKeyTakenError) {
@@ -161,6 +168,7 @@ export const registerTriggerWorkflowTool = (server: McpServer) => {
           data: { runId, skipped: false },
         });
       } catch (err) {
+        if (err instanceof ManagedAssetError) throw err;
         if (err instanceof TriggerSchemaError) {
           // Re-fetch workflow so we can echo its triggerSchema for self-correction.
           // (Workflow existence was already proven above; this is best-effort.)

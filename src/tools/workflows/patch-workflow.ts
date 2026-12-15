@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import type { updateWorkflow } from "@/be/db";
+import { ManagedAssetError } from "@/be/extensions/managed-lock";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
@@ -12,7 +13,7 @@ import {
 } from "@/tools/utils";
 import { denyUnless } from "@/tools/write-gate";
 import type { WorkflowPatch } from "@/types";
-import { AssetKeySchema, WorkflowNodePatchSchema } from "@/types";
+import { AssetKeySchema, AutomationIntegrationIdSchema, WorkflowNodePatchSchema } from "@/types";
 import { getExecutorRegistry } from "@/workflows";
 import { agentMaySetServerRefInput } from "@/workflows/input";
 import { patchWorkflowDefinition } from "@/workflows/patch-definition";
@@ -36,6 +37,18 @@ export const registerPatchWorkflowTool = (server: McpServer) => {
       inputSchema: z.object({
         id: z.string().uuid().describe("Workflow ID to patch"),
         key: AssetKeySchema.optional().describe("Move to a logical namespace."),
+        params: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Set the workflow parameters."),
+        requiredParams: z
+          .array(z.string())
+          .optional()
+          .describe("Set the required parameter names."),
+        requires: z
+          .array(AutomationIntegrationIdSchema)
+          .optional()
+          .describe("Set the required integrations."),
         update: z
           .array(
             z.object({
@@ -84,7 +97,21 @@ export const registerPatchWorkflowTool = (server: McpServer) => {
         warnings: z.array(z.string()).optional(),
       }),
     },
-    async ({ id, key, update, delete: del, create, onNodeFailure, triggerSchema }, requestInfo) => {
+    async (
+      {
+        id,
+        key,
+        update,
+        delete: del,
+        create,
+        onNodeFailure,
+        triggerSchema,
+        params,
+        requiredParams,
+        requires,
+      },
+      requestInfo,
+    ) => {
       const denied = await denyUnless(
         requestInfo,
         "workflow.write.any",
@@ -102,6 +129,9 @@ export const registerPatchWorkflowTool = (server: McpServer) => {
             await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId),
           );
         }
+        if (params !== undefined) updates.params = params;
+        if (requiredParams !== undefined) updates.requiredParams = requiredParams;
+        if (requires !== undefined) updates.requires = requires;
         if (triggerSchema !== undefined) {
           updates.triggerSchema = triggerSchema;
         }
@@ -166,6 +196,7 @@ export const registerPatchWorkflowTool = (server: McpServer) => {
           },
         });
       } catch (err) {
+        if (err instanceof ManagedAssetError) throw err;
         return toolErr(String(err));
       }
     },

@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { type ApiResponse, asRecord, asString, expect, expectStatus } from "../http";
 import type { Scenario } from "../run";
 import { registerLead, retireAgent } from "./core-helpers";
 import {
@@ -12,6 +12,8 @@ export const extensionsOperatorFields: Scenario = {
   name: "extensions-operator-fields",
   order: 174.3,
   async run(ctx) {
+    const fixture = await ctx.startFixtureSut("base-db", ctx.llm.env);
+    ctx = { ...ctx, api: fixture.api, db: fixture.db, connectMcp: fixture.connectMcp };
     const name = `operator-fields-${ctx.nonce}`;
     const flag = await allowInlineBundles(ctx);
     const lead = await registerLead(ctx, "operator-fields");
@@ -74,11 +76,21 @@ export const extensionsOperatorFields: Scenario = {
       "copy.json": JSON.stringify({ ...workflow(revision), name: `${name}-copy` }),
       "guide/SKILL.md": `---\nname: ${name}-guide\ndescription: Package guide\n---\nGuide revision ${revision}\n`,
     });
-    const expectCallerReview = async (scheduleId: string) => {
+    const expectManagedRefusal = (response: ApiResponse, label: string) => {
+      expectStatus(response, [403], label);
+      const error = asRecord(response.json);
+      expect(
+        error.code === "managed_by_extension" &&
+          error.extensionId === extensionId &&
+          error.extensionName === name,
+        `${label} must identify the managed package`,
+      );
+    };
+    const expectCallerReview = async (scheduleId: string, stage: string) => {
       const before = asRecord((await ctx.api("GET", `/api/schedules/${scheduleId}`)).json);
       for (let attempt = 0; attempt < 2; attempt++) {
         const paused = await ctx.api("POST", `/api/schedules/${scheduleId}/run`);
-        expectStatus(paused, [500], "refuse a schedule without a verified caller");
+        expectStatus(paused, [500], `refuse a schedule without a verified caller ${stage}`);
         expect(
           String(asRecord(paused.json).error).includes("caller review"),
           "schedule refusal identifies caller review",
@@ -213,7 +225,14 @@ export const extensionsOperatorFields: Scenario = {
           "set operator namespace",
         );
       }
-      expectStatus(
+      const scriptSettings = () =>
+        JSON.stringify(
+          ctx.db.query(
+            sql`SELECT id, source, executor FROM scripts WHERE id = ${runId} OR id = ${keptScriptId} ORDER BY id`,
+          ),
+        );
+      const beforeScriptWrites = scriptSettings();
+      expectManagedRefusal(
         await ctx.api("POST", "/api/scripts/upsert", {
           agentId: lead,
           body: {
@@ -225,10 +244,9 @@ export const extensionsOperatorFields: Scenario = {
             executor: "quickjs",
           },
         }),
-        [200],
-        "select script executor",
+        "refuse a managed script executor change",
       );
-      expectStatus(
+      expectManagedRefusal(
         await ctx.api("POST", "/api/scripts/upsert", {
           agentId: lead,
           body: {
@@ -239,9 +257,19 @@ export const extensionsOperatorFields: Scenario = {
             intent: "Preserved script",
           },
         }),
-        [200],
-        "edit independent script content",
+        "refuse a managed script content change",
       );
+      expect(
+        scriptSettings() === beforeScriptWrites,
+        "refused script writes changed managed content",
+      );
+      // Reproduce settings and content that predate the managed write lock.
+      await fixture.restart({
+        offline: [
+          sql`UPDATE scripts SET executor = 'quickjs' WHERE id = ${runId}`,
+          sql`UPDATE scripts SET source = ${script(99)} WHERE id = ${keptScriptId}`,
+        ],
+      });
 
       await installInlineBundle(
         ctx,
@@ -356,11 +384,17 @@ export const extensionsOperatorFields: Scenario = {
       );
 
       // A renamed or deleted replacement keeps its original ID and name reservation.
-      expectStatus(
+      expectManagedRefusal(
         await ctx.api("PUT", `/api/workflows/${copyId}`, { body: { name: `${name}-my-copy` } }),
-        [200],
-        "rename local workflow",
+        "refuse a managed workflow rename",
       );
+      expect(
+        asRecord((await ctx.api("GET", `/api/workflows/${copyId}`)).json).name === `${name}-copy`,
+        "refused rename changed the managed workflow",
+      );
+      await fixture.restart({
+        offline: [sql`UPDATE workflows SET name = ${`${name}-my-copy`} WHERE id = ${copyId}`],
+      });
       await installInlineBundle(ctx, { ...manifest, version: "5.0.0" }, files(3));
       expect(
         !ctx.db.get(sql`SELECT id FROM workflows WHERE name = ${`${name}-copy`}`),
@@ -391,16 +425,25 @@ export const extensionsOperatorFields: Scenario = {
         ).includes('"revision":77'),
         "upgrade overwrote a same-name user row",
       );
-      expectStatus(
+      expectManagedRefusal(
         await ctx.api("PATCH", `/api/schedules/${nestedId}`, {
           body: { description: "Local replacement" },
         }),
-        [200],
-        "edit package schedule content",
+        "refuse a managed schedule content change",
       );
+      const nestedBeforeDrift = asRecord((await ctx.api("GET", `/api/schedules/${nestedId}`)).json);
+      expect(
+        nestedBeforeDrift.description !== "Local replacement",
+        "refused schedule write changed managed content",
+      );
+      await fixture.restart({
+        offline: [
+          sql`UPDATE scheduled_tasks SET description = 'Local replacement' WHERE id = ${nestedId}`,
+        ],
+      });
       detachedScheduleId = nestedId;
       await installInlineBundle(ctx, { ...manifest, version: "6.1.0" }, files(4));
-      await expectCallerReview(nestedId);
+      await expectCallerReview(nestedId, "before dropping the package asset");
       await installInlineBundle(
         ctx,
         {
@@ -425,7 +468,7 @@ export const extensionsOperatorFields: Scenario = {
         !!ctx.db.get(sql`SELECT id FROM scheduled_tasks WHERE id = ${nestedId}`),
         "dropped replacement preserves its exact ID",
       );
-      await expectCallerReview(nestedId);
+      await expectCallerReview(nestedId, "after dropping the package asset");
       for (const action of ["disable", "enable", "disable"])
         expectStatus(
           await ctx.api("POST", `/api/extensions/${id}/${action}`),
@@ -442,7 +485,7 @@ export const extensionsOperatorFields: Scenario = {
       );
       expectStatus(await ctx.api("DELETE", `/api/extensions/${id}`), [200], "uninstall package");
       extensionId = undefined;
-      await expectCallerReview(nestedId);
+      await expectCallerReview(nestedId, "after uninstall");
       expect(
         ctx.db.get<{ source: string }>(sql`SELECT source FROM scripts WHERE id = ${keptScriptId}`)
           ?.source === script(99),
@@ -458,16 +501,21 @@ export const extensionsOperatorFields: Scenario = {
         "uninstall retained managed schedule",
       );
     } finally {
-      if (extensionId) {
-        await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
-        await ctx.api("DELETE", `/api/extensions/${extensionId}`);
+      try {
+        if (extensionId) {
+          await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
+          await ctx.api("DELETE", `/api/extensions/${extensionId}`);
+        }
+        if (replacementWorkflowId)
+          await ctx.api("DELETE", `/api/workflows/${replacementWorkflowId}`);
+        if (keptScriptId)
+          await ctx.api("DELETE", `/api/scripts/${name}-kept?scope=global`, { agentId: lead });
+        if (detachedScheduleId) await ctx.api("DELETE", `/api/schedules/${detachedScheduleId}`);
+        await retireAgent(ctx, lead);
+        await ctx.api("DELETE", `/api/config/${flag}`);
+      } finally {
+        await fixture.stop();
       }
-      if (replacementWorkflowId) await ctx.api("DELETE", `/api/workflows/${replacementWorkflowId}`);
-      if (keptScriptId)
-        await ctx.api("DELETE", `/api/scripts/${name}-kept?scope=global`, { agentId: lead });
-      if (detachedScheduleId) await ctx.api("DELETE", `/api/schedules/${detachedScheduleId}`);
-      await retireAgent(ctx, lead);
-      await ctx.api("DELETE", `/api/config/${flag}`);
     }
   },
 };

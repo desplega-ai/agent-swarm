@@ -158,6 +158,11 @@ async function insertScriptWithVersion(
   });
 }
 
+/** Return null if another writer already claimed this name in the same scope. */
+export function insertScriptIfAbsent(args: ScriptWriteArgs): Promise<ScriptRecord | null> {
+  return insertScriptWithVersion(args, "ignore");
+}
+
 export async function insertScript(args: ScriptWriteArgs): Promise<ScriptRecord> {
   const script = await insertScriptWithVersion(args);
   if (!script) throw new Error("Failed to insert script");
@@ -173,7 +178,7 @@ export async function upsertScriptByName(args: ScriptWriteArgs): Promise<UpsertS
   const shouldEmbed = args.embeddingMode !== "skip";
   let existing = await getScript(args);
   if (!existing) {
-    const script = await insertScriptWithVersion(args, "ignore");
+    const script = await insertScriptIfAbsent(args);
     if (script) {
       if (!script.isScratch && shouldEmbed) {
         await embedScript(script);

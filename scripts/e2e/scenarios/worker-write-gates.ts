@@ -105,6 +105,12 @@ export const workerWriteGates: Scenario = {
     const sc = await make("/api/schedules", schedule);
     const other = await registerWorker(ctx, "other-write-worker");
     const admin = await createUser(ctx, "write-settings-admin");
+    // A previous scenario can already have registered the first user.
+    expectStatus(
+      await ctx.api("PUT", `/api/users/${admin}/roles`, { body: { roles: ["admin"] } }),
+      [200],
+      "grant the fixture user permission to change worker settings",
+    );
     const token = await ctx.api("POST", `/api/users/${admin}/mcp-tokens`, {
       body: { label: "worker write restrictions" },
     });

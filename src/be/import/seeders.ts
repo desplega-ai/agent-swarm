@@ -34,7 +34,7 @@ import {
   scriptHash,
   skillHash,
 } from "../extensions/assets";
-import { getScript, getScriptById, upsertScriptByName } from "../scripts/db";
+import { getScript, getScriptById, insertScriptIfAbsent, upsertScriptByName } from "../scripts/db";
 import { getSeedState } from "../seed/state-db";
 import type { Seeder, SeedItem } from "../seed/types";
 import { getStorage } from "../storage";
@@ -81,6 +81,10 @@ export async function recordOwnership(
   });
 }
 
+async function hasPackageOwner(kind: ImportKind, id: string): Promise<boolean> {
+  return kind !== "agent" && !!(await getStorage().repos.extensions.findAssetOwner(kind, id));
+}
+
 type Target = { id: string | null } | "conflict";
 
 /** Pick the row an item writes to. Adoption under `overwrite` is recorded right away. */
@@ -93,10 +97,15 @@ async function resolveTarget(
   findByName: (name: string) => Promise<string | null>,
 ): Promise<Target> {
   const owned = await getOwnedId(source.id, kind, key);
-  if (owned && (await exists(owned))) return { id: owned };
+  if (owned && (await exists(owned))) {
+    if (await hasPackageOwner(kind, owned)) return "conflict";
+    // Script writes use the global name. A renamed or moved script is no longer that target.
+    if (kind === "script" && (await findByName(name)) !== owned) return "conflict";
+    return { id: owned };
+  }
   const named = await findByName(name);
   if (!named) return { id: null };
-  if (await isOwned(kind, named)) return "conflict";
+  if ((await hasPackageOwner(kind, named)) || (await isOwned(kind, named))) return "conflict";
   // A built-in seeded row: adopting it would leave two seeders fighting over it.
   if (await getSeedState(kind, name)) return "conflict";
   if (source.onConflict !== "overwrite") return "conflict";
@@ -190,7 +199,9 @@ async function partition<T extends { key: string; hash: string }>(
 ): Promise<Resolved<T>[]> {
   const resolved: Resolved<T>[] = [];
   for (const item of items) {
-    const target = await resolveTarget(source, kind, item.key, nameOf(item), exists, findByName);
+    const target = await getStorage().transaction(() =>
+      resolveTarget(source, kind, item.key, nameOf(item), exists, findByName),
+    );
     if (target === "conflict") {
       conflicts.push(
         `${kind} ${item.key}: a same-named ${kind} exists that this source does not own`,
@@ -216,8 +227,18 @@ function seeder<T extends SeedItem & { targetId: string | null }>(
     upstreamHash: (item) =>
       item.targetId ? upstreamHash(item as T & { targetId: string }) : Promise.resolve(null),
     async apply(item) {
-      const id = await apply(item);
-      await recordOwnership(source.id, kind, item.key, id);
+      await getStorage().transaction(async () => {
+        if (item.targetId && (await hasPackageOwner(kind, item.targetId))) {
+          throw new Error(`An extension manages ${kind} ${item.key}`);
+        }
+        const id = await apply(item);
+        // A name-based upsert can resolve to a different row after preparation.
+        // Roll the whole write back before recording ownership in that case.
+        if ((item.targetId && item.targetId !== id) || (await hasPackageOwner(kind, id))) {
+          throw new Error(`The owner of ${kind} ${item.key} changed during import`);
+        }
+        await recordOwnership(source.id, kind, item.key, id);
+      });
     },
   };
 }
@@ -232,7 +253,7 @@ function scriptsSeeder(source: ImportSource, items: Resolved<ImportedScript>[]) 
       return live ? scriptHash(liveScriptSpec(live)) : null;
     },
     async (item) => {
-      const result = await upsertScriptByName({
+      const write = {
         name: item.key,
         scope: "global",
         scopeId: null,
@@ -243,8 +264,17 @@ function scriptsSeeder(source: ImportSource, items: Resolved<ImportedScript>[]) 
         changeReason: `Imported from source ${source.id}`,
         // The post-listen backfill embeds it; boot must not wait on a provider.
         embeddingMode: "skip",
-      });
-      return result.script.id;
+      } as const;
+      // The script might have been created after the source was read.
+      // Never let an unowned name turn into an upsert during that interval.
+      if (!item.targetId) {
+        const created = await insertScriptIfAbsent(write);
+        if (!created) throw new Error(`The global script ${item.key} appeared during import`);
+        return created.id;
+      }
+      if ((await getScript(write))?.id !== item.targetId)
+        throw new Error(`The global script ${item.key} changed during import`);
+      return (await upsertScriptByName(write)).script.id;
     },
   );
 }

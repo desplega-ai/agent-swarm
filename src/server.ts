@@ -13,6 +13,7 @@ import { isRbacEnabled } from "./rbac";
 import { getSlackConfiguration } from "./slack/config";
 import { isSlackLeaveThreadDisabled } from "./slack/left-threads";
 import { registerAcceptSteerTool } from "./tools/accept-steer";
+import { registerAgentProfileTools } from "./tools/agent-profiles";
 import { registerAppActionRunTool } from "./tools/app-action-run";
 import { registerAppActionStatusTool } from "./tools/app-action-status";
 import { registerAppCatalogTool } from "./tools/app-catalog";
@@ -511,6 +512,7 @@ export async function createServer(
   // catalog tools and stop. script-connections / script-apis stay out — they
   // are lead-only security admin and excluded from the scripts SDK too.
   if (scriptsOnly) {
+    registerAgentProfileTools(server);
     registerScriptSearchTool(server);
     registerScriptRunTool(server);
     registerScriptUpsertTool(server);
@@ -627,6 +629,7 @@ export async function createServer(
 
   // Profiles capability - agent profile management
   if (hasCapability("profiles")) {
+    registerAgentProfileTools(server);
     registerUpdateProfileTool(server);
     registerContextHistoryTool(server);
     registerContextDiffTool(server);

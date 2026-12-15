@@ -1,6 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { deleteWorkflow } from "@/be/db";
+import { checkManagedWrite, ManagedAssetError } from "@/be/extensions/managed-lock";
+import { getStorage } from "@/be/storage";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { denyUnless } from "@/tools/write-gate";
 
@@ -24,12 +26,16 @@ export const registerDeleteWorkflowTool = (server: McpServer) => {
       );
       if (denied) return denied;
       try {
-        const deleted = await deleteWorkflow(id, "mcp");
+        const deleted = await getStorage().transaction(async () => {
+          await checkManagedWrite("workflow", id, "delete");
+          return deleteWorkflow(id, "mcp");
+        });
         if (!deleted) {
           return toolErr(`Workflow not found: ${id}`);
         }
         return toolOk(`Deleted workflow ${id}.`);
       } catch (err) {
+        if (err instanceof ManagedAssetError) throw err;
         return toolErr(String(err));
       }
     },

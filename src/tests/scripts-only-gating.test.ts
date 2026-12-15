@@ -16,6 +16,8 @@ import { listenOnFreePort } from "./test-net";
 
 const TEST_DB_PATH = "./test-scripts-only-gating.sqlite";
 const SCRIPT_TOOL_NAMES = [
+  "agent-profile-delete",
+  "agent-profile-update",
   "extension-delete",
   "extension-enable",
   "extension-disable",

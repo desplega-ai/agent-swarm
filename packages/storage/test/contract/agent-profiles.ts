@@ -47,7 +47,9 @@ export function agentProfilesContract(engine: ContractEngine): void {
       expect(await repo.update("p1", 1, value)).toBeNull();
       expect(await repo.findById("p1")).toEqual(changed);
       await expect(repo.insert("p2", value)).rejects.toThrow();
-      expect(await repo.delete("p1")).toBe(true);
+      expect(await repo.delete("p1", 1)).toBe(false);
+      expect(await repo.findById("p1")).toEqual(changed);
+      expect(await repo.delete("p1", 2)).toBe(true);
       expect(await repo.findByName(value.name)).toBeNull();
     });
 

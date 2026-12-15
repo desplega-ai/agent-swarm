@@ -41,6 +41,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * file importing one of these counts as gated.
  */
 const GATE_HELPER_SPECIFIERS = [
+  "be/agent-profiles", // Profile mutations check agent_profile.write in their transaction.
   "tools/write-gate", // denyUnless checks restricted writes.
   "worker-write-restriction", // canWriteSchedule checks edits and deletes, including deferrals.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.

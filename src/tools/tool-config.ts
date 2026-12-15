@@ -114,6 +114,8 @@ export const DEFERRED_TOOLS = new Set([
 
   // Profiles (3)
   "update-profile",
+  "agent-profile-update",
+  "agent-profile-delete",
   "context-history",
   "context-diff",
 

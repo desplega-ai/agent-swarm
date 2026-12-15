@@ -38,8 +38,10 @@ import { createStandaloneScheduleTask } from "../scheduler/schedule-task";
 import { registerGetSwarmTool } from "../tools/get-swarm";
 import { registerJoinSwarmTool } from "../tools/join-swarm";
 import { registerCreateScheduleTool } from "../tools/schedules/create-schedule";
-import { registerPatchScheduleTool } from "../tools/schedules/patch-schedule";
-import { registerUpdateScheduleTool } from "../tools/schedules/update-schedule";
+import {
+  registerPatchScheduleTool,
+  registerUpdateScheduleTool,
+} from "../tools/schedules/update-schedule";
 import { registerSendTaskTool } from "../tools/send-task";
 import { registerUpdateProfileTool } from "../tools/update-profile";
 import { setRequestAuth } from "../utils/request-auth-context";

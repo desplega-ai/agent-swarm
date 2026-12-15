@@ -3,6 +3,8 @@ import { z } from "zod";
 import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
 import { getWorkflow } from "@/be/db";
+import { ManagedAssetError } from "@/be/extensions/managed-lock";
+import { getStorage } from "@/be/storage";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
@@ -13,6 +15,7 @@ import {
 import { denyUnless } from "@/tools/write-gate";
 import {
   AssetKeySchema,
+  AutomationIntegrationIdSchema,
   CooldownConfigSchema,
   InputValueSchema,
   TriggerConfigSchema,
@@ -67,6 +70,18 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
         cooldown: CooldownConfigSchema.optional()
           .nullable()
           .describe("New cooldown configuration (null to remove)"),
+        params: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("Set the workflow parameters."),
+        requiredParams: z
+          .array(z.string())
+          .optional()
+          .describe("Set the required parameter names."),
+        requires: z
+          .array(AutomationIntegrationIdSchema)
+          .optional()
+          .describe("Set the required integrations."),
         input: z
           .record(z.string(), InputValueSchema)
           .optional()
@@ -116,6 +131,9 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
         vcsRepo,
         enabled,
         triggerSchema,
+        params,
+        requiredParams,
+        requires,
       },
       requestInfo,
     ) => {
@@ -126,99 +144,108 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
       );
       if (denied) return denied;
       try {
-        // Check workflow exists
-        const existing = await getWorkflow(id);
-        if (!existing) {
-          return toolErr(`Workflow not found: ${id}`);
-        }
-
-        // Validate new definition if provided
-        if (definition) {
-          const validation = validateDefinition(definition, getExecutorRegistry(), {
-            legacyNodeIds: definitionNodeIds(existing.definition),
-          });
-          if (!validation.valid) {
-            return toolErr(`Invalid definition: ${validation.errors.join("; ")}`);
+        return await getStorage().transaction(async () => {
+          // Check workflow exists
+          const existing = await getWorkflow(id);
+          if (!existing) {
+            return toolErr(`Workflow not found: ${id}`);
           }
-        }
-        // A stored definition moving to another repo is judged again: its
-        // static profiles now check against that repo's credential pool.
-        const repoChanged =
-          vcsRepo !== undefined && (vcsRepo ?? null) !== (existing.vcsRepo ?? null);
-        const judged = definition ?? (repoChanged ? existing.definition : undefined);
-        if (judged) {
-          const modelErrors = await workflowModelErrors(judged, {
-            vcsRepo: vcsRepo === undefined ? existing.vcsRepo : vcsRepo,
-          });
-          if (modelErrors.length > 0) {
-            return toolErr(`Invalid definition: ${modelErrors.join("; ")}`);
+
+          // Validate new definition if provided
+          if (definition) {
+            const validation = validateDefinition(definition, getExecutorRegistry(), {
+              legacyNodeIds: definitionNodeIds(existing.definition),
+            });
+            if (!validation.valid) {
+              return toolErr(`Invalid definition: ${validation.errors.join("; ")}`);
+            }
           }
-        }
+          // A stored definition moving to another repo is judged again: its
+          // static profiles now check against that repo's credential pool.
+          const repoChanged =
+            vcsRepo !== undefined && (vcsRepo ?? null) !== (existing.vcsRepo ?? null);
+          const judged = definition ?? (repoChanged ? existing.definition : undefined);
+          if (judged) {
+            const modelErrors = await workflowModelErrors(judged, {
+              vcsRepo: vcsRepo === undefined ? existing.vcsRepo : vcsRepo,
+            });
+            if (modelErrors.length > 0) {
+              return toolErr(`Invalid definition: ${modelErrors.join("; ")}`);
+            }
+          }
 
-        // New ref input, or a new definition over stored ref input, decides
-        // where server-resolved values go: both need config.read.secrets.
-        const refKeys =
-          input !== undefined || definition
-            ? serverRefInputKeys(input !== undefined ? input : existing.input, existing.params)
-            : [];
-        if (
-          refKeys.length > 0 &&
-          !(requestInfo.agentId && (await agentMaySetServerRefInput(requestInfo.agentId)))
-        ) {
-          return toolErr(serverRefInputDeniedMessage(refKeys));
-        }
+          // New ref input, or a new definition over stored ref input, decides
+          // where server-resolved values go: both need config.read.secrets.
+          const refKeys =
+            input !== undefined || params !== undefined || definition
+              ? serverRefInputKeys(
+                  input !== undefined ? input : existing.input,
+                  params ?? existing.params,
+                )
+              : [];
+          if (
+            refKeys.length > 0 &&
+            !(requestInfo.agentId && (await agentMaySetServerRefInput(requestInfo.agentId)))
+          ) {
+            return toolErr(serverRefInputDeniedMessage(refKeys));
+          }
 
-        const updatedBy =
-          (await resolveTaskAuditUserId(requestInfo.auditSourceTaskId, requestInfo.agentId)) ??
-          undefined;
-        const assetKey =
-          key === undefined
-            ? undefined
-            : await authorizeAssetKeyWrite(
-                key,
-                await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId),
-              );
-        // Snapshot + update in one transaction: concurrent full updates would
-        // otherwise allocate the same version number, and the loser would
-        // fail (or worse, commit with no history row).
-        const { workflow, version } = await snapshotAndUpdateWorkflow(
-          id,
-          {
-            key: assetKey,
-            name,
-            description,
-            definition,
-            triggers,
-            cooldown: cooldown === null ? null : cooldown,
-            input: input === null ? null : input,
-            dir: dir === null ? null : dir,
-            vcsRepo: vcsRepo === null ? null : vcsRepo,
-            enabled,
-            triggerSchema: triggerSchema === null ? null : triggerSchema,
-            updatedBy,
-          },
-          { changedByAgentId: requestInfo.agentId },
-        );
-        if (!workflow) {
-          return toolErr(`Workflow not found: ${id}`);
-        }
-        const longScriptTimeoutHint = definition
-          ? findLongScriptTimeoutHint(definition.nodes)
-          : undefined;
-        const warnings = await workflowSaveWarnings(workflow.definition, getExecutorRegistry());
-        return toolOk(withSaveWarnings(`Updated workflow "${workflow.name}".`, warnings), {
-          details: withSaveWarnings(
-            `Updated workflow "${workflow.name}" (${id}). Version ${version.version} snapshot created.`,
-            warnings,
-          ),
-          data: {
-            workflow,
-            versionCreated: version.version,
-            ...(warnings.length > 0 ? { warnings } : {}),
-            ...(longScriptTimeoutHint ? { longScriptTimeoutHint } : {}),
-          },
+          const updatedBy =
+            (await resolveTaskAuditUserId(requestInfo.auditSourceTaskId, requestInfo.agentId)) ??
+            undefined;
+          const assetKey =
+            key === undefined
+              ? undefined
+              : await authorizeAssetKeyWrite(
+                  key,
+                  await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId),
+                );
+          // Snapshot + update in one transaction: concurrent full updates would
+          // otherwise allocate the same version number, and the loser would
+          // fail (or worse, commit with no history row).
+          const { workflow, version } = await snapshotAndUpdateWorkflow(
+            id,
+            {
+              key: assetKey,
+              name,
+              description,
+              definition,
+              triggers,
+              cooldown: cooldown === null ? null : cooldown,
+              input: input === null ? null : input,
+              dir: dir === null ? null : dir,
+              vcsRepo: vcsRepo === null ? null : vcsRepo,
+              enabled,
+              triggerSchema: triggerSchema === null ? null : triggerSchema,
+              params,
+              requiredParams,
+              requires,
+              updatedBy,
+            },
+            { changedByAgentId: requestInfo.agentId },
+          );
+          if (!workflow) {
+            return toolErr(`Workflow not found: ${id}`);
+          }
+          const longScriptTimeoutHint = definition
+            ? findLongScriptTimeoutHint(definition.nodes)
+            : undefined;
+          const warnings = await workflowSaveWarnings(workflow.definition, getExecutorRegistry());
+          return toolOk(withSaveWarnings(`Updated workflow "${workflow.name}".`, warnings), {
+            details: withSaveWarnings(
+              `Updated workflow "${workflow.name}" (${id}). Version ${version.version} snapshot created.`,
+              warnings,
+            ),
+            data: {
+              workflow,
+              versionCreated: version.version,
+              ...(warnings.length > 0 ? { warnings } : {}),
+              ...(longScriptTimeoutHint ? { longScriptTimeoutHint } : {}),
+            },
+          });
         });
       } catch (err) {
+        if (err instanceof ManagedAssetError) throw err;
         return toolErr(String(err));
       }
     },

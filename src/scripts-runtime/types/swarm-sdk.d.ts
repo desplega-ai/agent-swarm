@@ -981,6 +981,25 @@ declare module "swarm-sdk" {
     extension_disable(args: { id: string }): Promise<unknown>;
     extension_activate_version(args: { id: string; version: number }): Promise<unknown>;
 
+    // --- reusable worker profiles ---
+    agent_profile_update(args: {
+      id: string;
+      revision: number;
+      name?: string;
+      description?: string;
+      sourceTemplateName?: string;
+      agentDefaults?: { role?: string; capabilities?: string[]; maxTasks?: number; isLead?: false };
+      files?: {
+        claudeMd?: string;
+        soulMd?: string;
+        identityMd?: string;
+        toolsMd?: string;
+        heartbeatMd?: string;
+        setupScript?: string;
+      };
+    }): Promise<unknown>;
+    agent_profile_delete(args: { id: string; revision: number }): Promise<unknown>;
+
     // --- runtime pools ---
     runtime_pool_list(args?: Record<string, never>): Promise<unknown>;
     runtime_pool_upsert(args: Record<string, unknown>): Promise<unknown>;

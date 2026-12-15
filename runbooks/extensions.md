@@ -213,7 +213,7 @@ The operator enables the extension, then installs the skill on each agent with t
 | Uninstall (disabled only) | Deleted if pristine, detached if edited | Same rule |
 
 An upgrade is `activate-version` or an install that activates the new version.
-A content edit changes ownership to `replaced` before any automatic update or toggle.
+A content edit from an earlier release changes ownership to `replaced` before any automatic update or toggle.
 A replacement keeps its content and enabled state through upgrades, disable, enable and uninstall.
 Dropping its package name or uninstalling its extension removes only the tracking record.
 If a replacement has no verified creator, the server records the original asset ID.
@@ -240,6 +240,25 @@ Script entries also include their scope. The manifest can describe a staged vers
 | Workflow | `enabled`, `params`, `input`, `cooldown`, `triggers`, `description`, `dir`, `vcsRepo`, `key` |
 | Skill | `isEnabled` |
 | Agent profile | None |
+
+### Write protection
+
+The API checks authorization first. It checks the current owner and the requested changes in the write transaction.
+You can submit a complete form with unchanged package fields. A changed package field rejects the entire save, including any settings.
+If an upgrade changed those fields while the form was open, refresh the asset before saving.
+The lock also applies to deletes, workflow node patches, skill files and remote sync.
+A disabled extension retains ownership. Enable the parent and repair missing dependencies before enabling a managed automation.
+
+HTTP returns 403 with `code: "managed_by_extension"`, `extensionId`, `extensionName` and an error message.
+MCP returns the same owner, `reason: "managed_by_extension"` and `forkTool: "asset-fork"`.
+A file import reports a conflict on first adoption and on replay, even with `onConflict: overwrite`.
+Import checks use the live ID and script scope. A private script can share a global script's name.
+
+For independent profiles, send the current `revision` with PATCH or DELETE on `/api/agent-profiles/{id}`.
+Use `agent-profile-update` or `agent-profile-delete` through MCP. Both operations require `agent_profile.write`.
+PATCH merges supplied defaults and files, then validates the complete profile. A stale revision returns 409.
+A changed profile gets a new revision. Unchanged values retain the current revision.
+Editing or deleting a profile leaves existing workers and their instructions intact.
 
 ### Upgrade existing installations
 
@@ -557,6 +576,10 @@ An update that adds an operation stays inactive until an authorized caller activ
 Removing hooks does not change the supported operations.
 
 Managed schedules and workflows verify the enabled parent, active version, exact asset ID, and declared target before execution.
+A sub-workflow must belong to the same active installation as its parent.
+For a static reference, install the child first and use its workflow ID in a package update.
+The engine checks the child at run creation, including scheduled runs and dynamic references.
+
 Extension workflows support `agent-task`, `code-match`, `foreach`, `property-match`, `sub-workflow`, `swarm-script`, `validate` and `wait`.
 A real worker executes each agent task. The task retains the originating installation and version.
 Use schema or presence checks for validation. Prompt validation and direct notification nodes require operations outside the ordinary extension policy.

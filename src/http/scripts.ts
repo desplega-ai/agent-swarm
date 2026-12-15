@@ -6,6 +6,7 @@ import { listAppRecords } from "../apps/store";
 import { resolveHttpAuditUserId } from "../be/audit-user";
 import { getAgentHeader, getScriptRun, recordInlineScriptRun, upsertKv } from "../be/db";
 import { createEvent } from "../be/events";
+import { changedAssetFields, checkManagedWrite } from "../be/extensions/managed-lock";
 import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
 import {
   getScriptApiConnectionDescriptors,
@@ -33,7 +34,7 @@ import {
   upsertScriptByName,
 } from "../be/scripts/db";
 import { callDurableObject } from "../be/scripts/durable";
-import { searchScripts } from "../be/scripts/embeddings";
+import { embedScript, searchScripts } from "../be/scripts/embeddings";
 import { extractArgsJsonSchema } from "../be/scripts/extract-schema";
 import { runScriptWithRunCredential } from "../be/scripts/run-credential";
 import { refuseSourceWithSecrets } from "../be/scripts/source-secrets";
@@ -306,7 +307,7 @@ const upsertRoute = route({
       }),
     },
     400: { description: "Validation or typecheck failure" },
-    403: { description: "Global write requires lead agent" },
+    403: { description: "Script write forbidden" },
   },
   rbac: { permission: "script.global.write" },
 });
@@ -367,7 +368,7 @@ const deleteRoute = route({
   responses: {
     200: { description: "Delete result", schema: z.object({ deleted: z.boolean() }) },
     400: { description: "Validation error" },
-    403: { description: "Global delete requires lead agent" },
+    403: { description: "Script deletion forbidden" },
     409: { description: "Script is referenced by an app definition" },
   },
   rbac: { permission: "script.global.delete" },
@@ -789,22 +790,65 @@ export async function handleScripts(
         ? await getScript({ name: parsed.body.name, scope: "agent", scopeId: agent.id })
         : null;
     const argsJsonSchema = await extractArgsJsonSchema(parsed.body.source);
-    const result = await upsertScriptByName({
-      name: parsed.body.name,
-      scope: parsed.body.scope,
-      scopeId: parsed.body.scope === "agent" ? agent.id : null,
-      source: parsed.body.source,
-      description: parsed.body.description,
-      intent: parsed.body.intent,
-      signatureJson: signatureJsonFor(parsed.body.source),
-      argsJsonSchema,
-      fsMode: parsed.body.fsMode,
-      executor: parsed.body.executor,
-      agentId: agent.id,
-      isScratch: false,
-      typeChecked: true,
-      createdBy,
+    const signatureJson = signatureJsonFor(parsed.body.source);
+    const outcome = await getStorage().transaction(async () => {
+      const liveAgent = await getAgentHeader(agent.id);
+      if (
+        !liveAgent ||
+        (parsed.body.scope === "global" &&
+          !can({
+            principal: { kind: "agent", agentId: agent.id, isLead: liveAgent.isLead },
+            verb: "script.global.write",
+            resource: { kind: "owned", scope: "global" },
+            source: "http",
+          }).allow)
+      )
+        return { forbidden: true } as const;
+      const identity = {
+        name: parsed.body.name,
+        scope: parsed.body.scope,
+        scopeId: parsed.body.scope === "agent" ? agent.id : null,
+      };
+      const existing = await getScript(identity);
+      const changes = {
+        source: parsed.body.source,
+        description: parsed.body.description,
+        intent: parsed.body.intent,
+        signatureJson,
+        argsJsonSchema,
+        fsMode: parsed.body.fsMode,
+        executor: parsed.body.executor,
+        isScratch: false,
+        typeChecked: true,
+      };
+      if (existing)
+        await checkManagedWrite("script", existing.id, changedAssetFields(existing, changes));
+      const result = await upsertScriptByName({
+        ...identity,
+        ...changes,
+        agentId: agent.id,
+        createdBy,
+        // Network inference must remain outside a replayable transaction.
+        embeddingMode: "skip",
+      });
+      const shouldEmbed =
+        !existing ||
+        !result.contentDeduped ||
+        existing.isScratch ||
+        changedAssetFields(existing, {
+          description: changes.description,
+          intent: changes.intent,
+          signatureJson,
+          argsJsonSchema,
+        }).length > 0;
+      return { result, shouldEmbed };
     });
+    if ("forbidden" in outcome) {
+      jsonError(res, "Script write requires an authorized agent", 403);
+      return true;
+    }
+    const { result } = outcome;
+    if (outcome.shouldEmbed) await embedScript(result.script);
 
     if (parsed.body.scope === "global" && !result.contentDeduped) {
       await emitGlobalUpsertEvent({
@@ -1058,7 +1102,7 @@ export async function handleScripts(
     let autoSaved: { slug: string; reason: string } | undefined;
     if (parsed.body.source && ok) {
       const slug = scratchSlug(parsed.body.intent, parsed.body.source);
-      await upsertScriptByName({
+      const scratchWrite = {
         name: slug,
         scope: "agent",
         scopeId: agent.id,
@@ -1072,6 +1116,26 @@ export async function handleScripts(
         typeChecked: false,
         changeReason: "Auto-saved successful inline run",
         createdBy: await resolveHttpAuditUserId(req, agent.id),
+        embeddingMode: "skip",
+      } as const;
+      await getStorage().transaction(async () => {
+        const existing = await getScript(scratchWrite);
+        if (existing) {
+          await checkManagedWrite(
+            "script",
+            existing.id,
+            changedAssetFields(existing, {
+              source: scratchWrite.source,
+              description: scratchWrite.description,
+              intent: scratchWrite.intent,
+              signatureJson: scratchWrite.signatureJson,
+              fsMode: scratchWrite.fsMode,
+              isScratch: scratchWrite.isScratch,
+              typeChecked: scratchWrite.typeChecked,
+            }),
+          );
+        }
+        await upsertScriptByName(scratchWrite);
       });
       autoSaved = { slug, reason: "successful_inline_run" };
     }
@@ -1298,8 +1362,21 @@ export async function handleScripts(
     // the transaction and the DELETE, leaving the app with a dangling
     // scriptId that only an operator can edit out.
     const outcome = await getStorage().transaction(async () => {
+      const liveAgent = await getAgentHeader(agent.id);
+      if (
+        !liveAgent ||
+        (identity.scope === "global" &&
+          !can({
+            principal: { kind: "agent", agentId: agent.id, isLead: liveAgent.isLead },
+            verb: "script.global.delete",
+            resource: { kind: "owned", scope: "global" },
+            source: "http",
+          }).allow)
+      )
+        return { forbidden: true } as const;
       const existing = await getScript(identity);
       if (existing) {
+        await checkManagedWrite("script", existing.id, "delete");
         // An app that wires this script as a source or a script action would be
         // left with a dangling reference: its definition stops parsing and every
         // write 409s "needs repair". Refuse the delete instead. UPDATES stay
@@ -1309,6 +1386,10 @@ export async function handleScripts(
       }
       return { deleted: await deleteScript(identity) };
     });
+    if ("forbidden" in outcome) {
+      jsonError(res, "Script deletion requires an authorized agent", 403);
+      return true;
+    }
     if ("blocked" in outcome) {
       json(
         res,

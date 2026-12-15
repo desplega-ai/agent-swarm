@@ -21,6 +21,7 @@ import { startTaskSearchBackfill, stopTaskSearchBackfill } from "../be/db/tasks/
 import { startDbRetention, stopDbRetention } from "../be/db-retention";
 import { seedDbRetentionDefaults } from "../be/db-retention-defaults";
 import { startEventLoopLagProbe, stopEventLoopLagProbe, withLoopPath } from "../be/event-loop-lag";
+import { ManagedAssetError } from "../be/extensions/managed-lock";
 import { startHumanFreeDrain, stopHumanFreeDrain } from "../be/human-free-drain";
 import { initMcpEventsDispatcher } from "../be/mcp-events/dispatcher";
 import { startMcpOverflowSweep, stopMcpOverflowSweep } from "../be/mcp-overflow-sweep";
@@ -189,6 +190,7 @@ import { handleUsers } from "./users";
 import {
   getPathSegments,
   httpServerSemconvAttributes,
+  json,
   loopPathForRequest,
   parseQueryParams,
   redactShareTokenInPath,
@@ -518,6 +520,15 @@ const httpServer = createHttpServer(async (req, res) => {
         res.writeHead(404);
         res.end("Not Found");
       } catch (err) {
+        if (err instanceof ManagedAssetError) {
+          const { extensionId, extensionName } = err.owner;
+          json(
+            res,
+            { error: scrubSecrets(err.message), code: err.code, extensionId, extensionName },
+            403,
+          );
+          return;
+        }
         if (span) {
           span.recordException(err);
           span.setStatus({ code: 2, message: err instanceof Error ? err.message : String(err) });

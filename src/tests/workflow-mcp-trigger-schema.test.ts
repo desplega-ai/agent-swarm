@@ -82,7 +82,7 @@ function buildServerWithTools() {
 
   const callTool =
     (name: string) =>
-    async (args: Record<string, unknown>, agentId = "agent-test", sourceTaskId?: string) => {
+    async (args: Record<string, unknown>, agentId = defaultCallerId, sourceTaskId?: string) => {
       const tool = registeredTools[name];
       expect(tool).toBeDefined();
       const extra = {
@@ -143,6 +143,7 @@ const swarmScriptDefinition = (timeoutMs: number): WorkflowDefinition => ({
 });
 
 const createdWorkflowIds: string[] = [];
+let defaultCallerId: string;
 let nameCounter = 0;
 const uniqueName = (prefix: string) =>
   `${prefix}-${++nameCounter}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -160,6 +161,7 @@ describe("MCP create-workflow / update-workflow / patch-workflow accept triggerS
       // File doesn't exist
     }
     initDb(TEST_DB_PATH);
+    defaultCallerId = (await createAgent({ name: "workflow-mcp", status: "idle" })).id;
     await initWorkflows();
     tools = buildServerWithTools();
     server = createTestServer();
@@ -479,7 +481,7 @@ describe("MCP create-workflow / update-workflow / patch-workflow accept triggerS
       definition: { nodes: [{ id: "n", type: "property-match", config: { conditions: [] } }] },
     });
     createdWorkflowIds.push(workflow.id);
-    const sdk = scriptSdk(crypto.randomUUID());
+    const sdk = scriptSdk(defaultCallerId);
     const args = {
       id: workflow.id,
       triggerData: { pr: 9 },
@@ -524,7 +526,7 @@ describe("MCP create-workflow / update-workflow / patch-workflow accept triggerS
     createdWorkflowIds.push(workflow.id);
 
     const started = performance.now();
-    const triggered = (await scriptSdk(crypto.randomUUID()).workflow_trigger({
+    const triggered = (await scriptSdk(defaultCallerId).workflow_trigger({
       id: workflow.id,
       triggerData: {},
       wait: false,

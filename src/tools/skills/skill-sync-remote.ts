@@ -1,18 +1,34 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { getSkillById, listSkills, updateSkill } from "@/be/db";
-import { parseSkillContent } from "@/be/skill-parser";
+import { getSkillById, listSkills } from "@/be/db";
+import { ManagedAssetError } from "@/be/extensions/managed-lock";
+import { applyRemoteSkillContent, prepareRemoteSkillSync, SkillWriteError } from "@/be/skill-write";
 import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import { fetchRemoteSkillFile } from "@/github/skill-file";
 import { writePrincipal } from "@/http/request-principal";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import type { Skill } from "@/types";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
-function contentHash(content: string): string {
-  const hash = new Bun.CryptoHasher("sha256").update(content).digest("hex");
-  return hash;
+async function authorizeRemoteSkillWrite(skill: Skill, agentId: string | undefined): Promise<void> {
+  if (!workerWritesRestricted()) return;
+  const principal = await writePrincipal(getCurrentRequestAuth(), agentId, "anonymous-agent");
+  if (principal.kind === "user" || principal.kind === "operator") return;
+  if (
+    !can({
+      principal,
+      verb: "skill.update.any",
+      resource: { kind: "owned", ownerAgentId: skill.ownerAgentId },
+      source: "mcp",
+    }).allow
+  ) {
+    throw new SkillWriteError(
+      "Forbidden: syncing a remote skill requires the lead agent or the skill owner.",
+      403,
+    );
+  }
 }
 
 export const registerSkillSyncRemoteTool = (server: McpServer) => {
@@ -69,9 +85,21 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
         const skills = args.skillId
           ? await (async () => {
               const skill = await getSkillById(args.skillId!);
-              return skill && skill.type === "remote" ? [skill] : [];
+              if (!skill) return [];
+              const live = await prepareRemoteSkillSync(skill.id, (current) =>
+                authorizeRemoteSkillWrite(current, requestInfo.agentId),
+              );
+              return live.type === "remote" ? [live] : [];
             })()
           : await listSkills({ type: "remote" });
+
+        if (!args.skillId) {
+          for (const skill of skills) {
+            await prepareRemoteSkillSync(skill.id, (live) =>
+              authorizeRemoteSkillWrite(live, requestInfo.agentId),
+            );
+          }
+        }
 
         let updated = 0;
         const errors: string[] = [];
@@ -87,6 +115,7 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
           if (!skill.sourceRepo) continue;
 
           try {
+            await authorizeRemoteSkillWrite(skill, requestInfo.agentId);
             const fetched = await fetchRemoteSkillFile(
               skill.sourceRepo,
               skill.sourceBranch,
@@ -97,34 +126,19 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
               continue;
             }
 
-            const newContent = fetched.content;
-            const newHash = contentHash(newContent);
-            const now = new Date().toISOString();
-
-            if (args.force || newHash !== skill.sourceHash) {
-              const parsed = parseSkillContent(newContent);
-              await updateSkill(skill.id, {
-                content: newContent,
-                name: parsed.name,
-                description: parsed.description,
-                allowedTools: parsed.allowedTools,
-                model: parsed.model,
-                effort: parsed.effort,
-                context: parsed.context,
-                agent: parsed.agent,
-                disableModelInvocation: parsed.disableModelInvocation,
-                userInvocable: parsed.userInvocable,
-                sourceHash: newHash,
-                lastFetchedAt: now,
-                updatedByAgentId: requestInfo.agentId ?? null,
-                updatedBy,
-              });
+            if (
+              await applyRemoteSkillContent(
+                skill,
+                fetched.content,
+                args.force,
+                { userId: updatedBy, agentId: requestInfo.agentId ?? null },
+                (live) => authorizeRemoteSkillWrite(live, requestInfo.agentId),
+              )
+            )
               updated++;
-            } else {
-              // Content unchanged — still update lastFetchedAt
-              await updateSkill(skill.id, { lastFetchedAt: now });
-            }
           } catch (err) {
+            if (err instanceof ManagedAssetError) throw err;
+            if (err instanceof SkillWriteError && err.status === 403) throw err;
             errors.push(`${skill.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
           }
         }
@@ -139,6 +153,7 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
           },
         });
       } catch (error) {
+        if (error instanceof ManagedAssetError) throw error;
         const message = error instanceof Error ? error.message : "Unknown error";
         return toolErr(`Failed: ${message}`, {
           data: {

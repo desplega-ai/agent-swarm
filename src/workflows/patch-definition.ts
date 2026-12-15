@@ -1,4 +1,5 @@
 import { getWorkflow, updateWorkflow } from "../be/db";
+import { checkWorkflowUserWrite } from "../be/extensions/automation-write";
 import { getStorage } from "../be/storage";
 import type { Workflow, WorkflowDefinition, WorkflowPatch } from "../types";
 import { applyDefinitionPatch, definitionNodeIds, validateDefinition } from "./definition";
@@ -75,6 +76,8 @@ export async function patchWorkflowDefinition(options: {
     if (modelErrors.length > 0) {
       return { ok: false, reason: "invalid", errors: modelErrors };
     }
+
+    await checkWorkflowUserWrite(existing, { ...updates, definition: patchResult.definition });
 
     let version: number | null = null;
     if (snapshotOptional) {

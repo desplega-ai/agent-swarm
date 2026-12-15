@@ -20,8 +20,10 @@ import {
   initDb,
 } from "../be/db";
 import { registerDeleteScheduleTool } from "../tools/schedules/delete-schedule";
-import { registerPatchScheduleTool } from "../tools/schedules/patch-schedule";
-import { registerUpdateScheduleTool } from "../tools/schedules/update-schedule";
+import {
+  registerPatchScheduleTool,
+  registerUpdateScheduleTool,
+} from "../tools/schedules/update-schedule";
 
 const TEST_DB_PATH = "./test-update-schedule-mcp-tool.sqlite";
 

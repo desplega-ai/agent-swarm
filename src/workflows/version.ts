@@ -1,4 +1,5 @@
 import { createWorkflowVersion, getWorkflow, getWorkflowVersions, updateWorkflow } from "../be/db";
+import { checkWorkflowUserWrite } from "../be/extensions/automation-write";
 import { getStorage } from "../be/storage";
 import type { Workflow, WorkflowSnapshot, WorkflowVersion } from "../types";
 
@@ -80,6 +81,8 @@ export async function snapshotAndUpdateWorkflow(
   opts: { changedByAgentId?: string; snapshotOptional?: boolean } = {},
 ): Promise<{ workflow: Workflow | null; version: WorkflowVersion | null }> {
   return await getStorage().transaction(async () => {
+    const current = await getWorkflow(workflowId);
+    if (current) await checkWorkflowUserWrite(current, updates);
     let version: WorkflowVersion | null = null;
     if (opts.snapshotOptional) {
       try {

@@ -1048,9 +1048,10 @@ export async function dispatchManualSchedule(
   return result;
 }
 
-export async function runScheduleNow(scheduleId: string): Promise<void> {
-  const schedule = await getScheduledTaskById(scheduleId);
-  if (!schedule) throw new Error(`Schedule not found: ${scheduleId}`);
+/** Pass the authorized row when the caller has already checked access to its execution inputs. */
+export async function runScheduleNow(target: string | ScheduledTask): Promise<void> {
+  const schedule = typeof target === "string" ? await getScheduledTaskById(target) : target;
+  if (!schedule) throw new Error(`Schedule not found: ${target}`);
   if (!(await dispatchManualSchedule(schedule))) {
     throw new Error(`Schedule is disabled or rescheduled: ${schedule.name}`);
   }

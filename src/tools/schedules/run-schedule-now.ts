@@ -74,7 +74,7 @@ export const registerRunScheduleNowTool = (server: McpServer) => {
       }
 
       try {
-        await runScheduleNow(schedule.id);
+        await runScheduleNow(schedule);
 
         // Re-fetch to get updated lastRunAt
         const updated = await getScheduledTaskById(schedule.id);

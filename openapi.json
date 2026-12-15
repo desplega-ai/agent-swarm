@@ -20371,6 +20371,293 @@
             }
           }
         }
+      },
+      "patch": {
+        "operationId": "agentProfiles_update",
+        "summary": "Edit an independent worker profile",
+        "description": "Changes apply only to future workers. Supply the revision you reviewed.",
+        "tags": [
+          "Agent profiles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "agent_profile.write"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sourceTemplateName": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "agentDefaults": {
+                    "type": "object",
+                    "properties": {
+                      "role": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      "capabilities": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "maxTasks": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      "isLead": {
+                        "type": "boolean",
+                        "enum": [
+                          false
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "files": {
+                    "type": "object",
+                    "properties": {
+                      "claudeMd": {
+                        "type": "string",
+                        "maxLength": 262144
+                      },
+                      "soulMd": {
+                        "type": "string",
+                        "maxLength": 262144
+                      },
+                      "identityMd": {
+                        "type": "string",
+                        "maxLength": 262144
+                      },
+                      "toolsMd": {
+                        "type": "string",
+                        "maxLength": 262144
+                      },
+                      "heartbeatMd": {
+                        "type": "string",
+                        "maxLength": 262144
+                      },
+                      "setupScript": {
+                        "type": "string",
+                        "maxLength": 262144
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated worker profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentProfile"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid profile changes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied or profile managed by an extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision or duplicate profile name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid stored profile",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "agentProfiles_delete",
+        "summary": "Delete an independent worker profile",
+        "description": "Existing workers keep their files and source revision. Supply the revision you reviewed.",
+        "tags": [
+          "Agent profiles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "agent_profile.write"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "required": [
+                  "revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Profile deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deleted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "deleted"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Permission denied or profile managed by an extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Profile not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/assets/key-audit": {
@@ -54508,7 +54795,17 @@
             }
           },
           "400": {
-            "description": "Schedule is disabled",
+            "description": "Schedule is disabled or unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden schedule execution",
             "content": {
               "application/json": {
                 "schema": {
@@ -55166,7 +55463,7 @@
             }
           },
           "403": {
-            "description": "Deferral or target owned by another agent",
+            "description": "Forbidden mutation or asset managed by an extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -55597,7 +55894,7 @@
             }
           },
           "403": {
-            "description": "Deferral or target owned by another agent",
+            "description": "Forbidden mutation or asset managed by an extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -55669,6 +55966,16 @@
                   "required": [
                     "success"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden mutation or asset managed by an extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -68607,8 +68914,18 @@
               }
             }
           },
+          "400": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "403": {
-            "description": "System-managed skills cannot be edited",
+            "description": "Skill write forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -68675,7 +68992,7 @@
             }
           },
           "403": {
-            "description": "System-managed skills cannot be deleted",
+            "description": "Skill deletion forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -68910,6 +69227,16 @@
               }
             }
           },
+          "403": {
+            "description": "Skill write forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Skill not found",
             "content": {
@@ -69081,6 +69408,16 @@
               }
             }
           },
+          "403": {
+            "description": "Skill write forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Skill not found",
             "content": {
@@ -69153,6 +69490,16 @@
                     "success",
                     "skill"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Skill write forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -69426,6 +69773,16 @@
                     "checked",
                     "errors"
                   ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Skill write forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -70240,7 +70597,7 @@
             }
           },
           "403": {
-            "description": "Global write requires lead agent",
+            "description": "Script write forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -70784,7 +71141,7 @@
             }
           },
           "403": {
-            "description": "Global delete requires lead agent",
+            "description": "Script deletion forbidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -82659,7 +83016,7 @@
             }
           },
           "403": {
-            "description": "Env var or secret input requires config.read.secrets",
+            "description": "Forbidden input or asset managed by an extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -83265,7 +83622,7 @@
             }
           },
           "403": {
-            "description": "Env var or secret input requires config.read.secrets",
+            "description": "Forbidden input or asset managed by an extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -83370,7 +83727,7 @@
             }
           },
           "403": {
-            "description": "Stored env var or secret input requires config.read.secrets",
+            "description": "Forbidden input or asset managed by an extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -83417,6 +83774,16 @@
         "responses": {
           "204": {
             "description": "Workflow deleted"
+          },
+          "403": {
+            "description": "Forbidden mutation or asset managed by an extension",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "404": {
             "description": "Workflow not found",
@@ -83567,7 +83934,7 @@
             }
           },
           "403": {
-            "description": "Stored env var or secret input requires config.read.secrets",
+            "description": "Forbidden input or asset managed by an extension",
             "content": {
               "application/json": {
                 "schema": {
@@ -83674,6 +84041,16 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden execution",
             "content": {
               "application/json": {
                 "schema": {

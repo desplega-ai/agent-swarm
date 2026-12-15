@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
+import { ManagedAssetError } from "@/be/extensions/managed-lock";
 import {
   createToolRegistrar,
   findLongScriptTimeoutHint,
@@ -89,6 +90,7 @@ export const registerPatchWorkflowNodeTool = (server: McpServer) => {
           },
         );
       } catch (err) {
+        if (err instanceof ManagedAssetError) throw err;
         return toolErr(String(err));
       }
     },

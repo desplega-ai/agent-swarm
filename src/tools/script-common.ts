@@ -172,9 +172,18 @@ export function scriptsApiToolResult(
   const toolData = { status: res.status, data };
   const failure = describeScriptFailure(res.ok, res.status, data);
   if (failure) {
+    const managed =
+      isRecord(data) && data.code === "managed_by_extension"
+        ? {
+            reason: "managed_by_extension",
+            extensionId: data.extensionId,
+            extensionName: data.extensionName,
+            forkTool: "asset-fork",
+          }
+        : {};
     return toolErr(failure.message, {
       details: failure.details ?? capDetails(args.failureDetails?.(data)),
-      data: toolData,
+      data: { ...toolData, ...managed },
     });
   }
 

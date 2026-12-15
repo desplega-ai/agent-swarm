@@ -315,17 +315,20 @@ export const extensionsAssetKinds: Scenario = {
       } finally {
         await ctx.api("DELETE", `/api/workflows/${unrelatedId}`);
       }
-      expectStatus(
-        await ctx.api("PATCH", `/api/schedules/${blockedId}`, { body: { enabled: true } }),
-        [200],
-        "enable integration-gated schedule locally",
-      );
+      for (const path of [`/api/schedules/${blockedId}`, `/api/workflows/${gatedId}`]) {
+        const enable = await ctx.api("PUT", path, { body: { enabled: true } });
+        expectStatus(enable, [400], "missing integration prevents enablement");
+        expect(
+          String(asRecord(enable.json).error).includes("needs_setup:"),
+          "missing integration must report setup failure",
+        );
+        expect(
+          asRecord((await ctx.api("GET", path)).json).enabled === false,
+          "the failed enablement changed the stored flag",
+        );
+      }
       const blocked = await ctx.api("POST", `/api/schedules/${blockedId}/run`);
-      expectStatus(blocked, [500], "missing integration prevents manual dispatch");
-      expect(
-        String(asRecord(blocked.json).error).includes("needs_setup:"),
-        "missing integration must report setup failure",
-      );
+      expectStatus(blocked, [400], "a disabled schedule cannot dispatch");
       expect(
         !ctx.db.get(sql`SELECT id FROM agent_tasks WHERE "scheduleId" = ${blockedId}`),
         "missing integration created a task",

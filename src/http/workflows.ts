@@ -31,6 +31,8 @@ import {
   WORKFLOW_RUN_TREE_MAX_DEPTH,
   WorkflowRunTreeError,
 } from "../be/db/workflow-runs";
+import { AutomationWriteError, assertWorkflowAvailable } from "../be/extensions/automation-write";
+import { checkManagedWrite, ManagedAssetError } from "../be/extensions/managed-lock";
 import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
 import { getStorage } from "../be/storage";
 import {
@@ -202,7 +204,7 @@ const createWorkflowRoute = route({
   responses: {
     201: { description: "Workflow created", schema: WorkflowSaveResponseSchema },
     400: { description: "Invalid definition, or a malformed Idempotency-Key" },
-    403: { description: "Env var or secret input requires config.read.secrets" },
+    403: { description: "Forbidden input or asset managed by an extension" },
     409: { description: "Idempotency-Key was already used for a different request" },
     410: { description: "The workflow created under this Idempotency-Key was deleted" },
   },
@@ -263,7 +265,7 @@ const updateWorkflowRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid definition" },
-    403: { description: "Env var or secret input requires config.read.secrets" },
+    403: { description: "Forbidden input or asset managed by an extension" },
     404: { description: "Workflow not found" },
   },
   rbac: {
@@ -286,7 +288,7 @@ const patchWorkflowRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid patch or resulting definition" },
-    403: { description: "Stored env var or secret input requires config.read.secrets" },
+    403: { description: "Forbidden input or asset managed by an extension" },
     404: { description: "Workflow not found" },
   },
   rbac: {
@@ -309,7 +311,7 @@ const patchWorkflowNodeRoute = route({
       schema: WorkflowSaveResponseSchema,
     },
     400: { description: "Invalid patch or resulting definition" },
-    403: { description: "Stored env var or secret input requires config.read.secrets" },
+    403: { description: "Forbidden input or asset managed by an extension" },
     404: { description: "Workflow or node not found" },
   },
   rbac: {
@@ -327,6 +329,7 @@ const deleteWorkflowRoute = route({
   params: z.object({ id: z.string() }),
   responses: {
     204: { description: "Workflow deleted" },
+    403: { description: "Forbidden mutation or asset managed by an extension" },
     404: { description: "Workflow not found" },
   },
   rbac: {
@@ -361,6 +364,7 @@ const triggerWorkflowRoute = route({
     },
     400: { description: "Workflow is disabled, or a malformed Idempotency-Key" },
     401: { description: "Unauthorized" },
+    403: { description: "Forbidden execution" },
     404: { description: "Workflow not found" },
     409: { description: "Idempotency-Key was already used for a different request" },
     410: { description: "The workflow triggered under this Idempotency-Key was deleted" },
@@ -643,6 +647,10 @@ export async function handleWorkflows(
         getExecutorRegistry(),
       );
     } catch (err) {
+      if (err instanceof AutomationWriteError) {
+        jsonError(res, err.message, err.status);
+        return true;
+      }
       if (err instanceof TriggerSchemaError) {
         triggerSchemaErrorResponse(res, err.message, err.validationErrors);
       } else if (err instanceof WebhookError) {
@@ -990,96 +998,99 @@ export async function handleWorkflows(
     const { id } = parsed.params;
     const body = parsed.body;
 
-    // Check workflow exists before snapshotting
-    const existing = await getWorkflow(id);
-    if (!existing) {
-      res.writeHead(404);
-      res.end();
-      return true;
-    }
-
-    // Validate new definition if provided
-    if (body.definition) {
-      const validation = validateDefinition(body.definition, getExecutorRegistry(), {
-        legacyNodeIds: definitionNodeIds(existing.definition),
-      });
-      if (!validation.valid) {
-        jsonError(res, `Invalid definition: ${validation.errors.join("; ")}`, 400);
-        return true;
-      }
-    }
-    // A stored definition moving to another repo is judged again: its static
-    // profiles now check against that repo's credential pool.
-    const repoChanged =
-      body.vcsRepo !== undefined && (body.vcsRepo ?? null) !== (existing.vcsRepo ?? null);
-    const judged = body.definition ?? (repoChanged ? existing.definition : undefined);
-    if (judged) {
-      const modelErrors = await workflowModelErrors(judged, {
-        vcsRepo: body.vcsRepo === undefined ? existing.vcsRepo : body.vcsRepo,
-      });
-      if (modelErrors.length > 0) {
-        jsonError(res, `Invalid definition: ${modelErrors.join("; ")}`, 400);
-        return true;
-      }
-    }
-
-    // New ref input or params, or a new definition over stored ref input,
-    // decides where server-resolved values go: all need config.read.secrets.
-    const refKeys =
-      body.input !== undefined || body.params !== undefined || body.definition
-        ? serverRefInputKeys(
-            body.input !== undefined ? body.input : existing.input,
-            body.params !== undefined ? body.params : existing.params,
-          )
-        : [];
-    if (refKeys.length > 0 && (await requestSecretReadScope(req)) !== "all") {
-      jsonError(res, serverRefInputDeniedMessage(refKeys), 403);
-      return true;
-    }
-
-    const updatedBy2 = (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined;
-    let key: string | undefined;
-    if (body.key !== undefined) {
-      try {
-        key = await authorizeHttpAssetKeyWrite(req, myAgentId, body.key);
-      } catch (error) {
-        if (error instanceof AssetKeyAuthorizationError) {
-          jsonError(res, error.message, error.statusCode);
-          return true;
+    try {
+      const workflow = await getStorage().transaction(async () => {
+        // Check workflow exists before snapshotting
+        const existing = await getWorkflow(id);
+        if (!existing) {
+          throw new AutomationWriteError("Workflow not found", 404);
         }
-        throw error;
-      }
+
+        // Validate new definition if provided
+        if (body.definition) {
+          const validation = validateDefinition(body.definition, getExecutorRegistry(), {
+            legacyNodeIds: definitionNodeIds(existing.definition),
+          });
+          if (!validation.valid) {
+            throw new AutomationWriteError(
+              `Invalid definition: ${validation.errors.join("; ")}`,
+              400,
+            );
+          }
+        }
+        // A stored definition moving to another repo is judged again: its static
+        // profiles now check against that repo's credential pool.
+        const repoChanged =
+          body.vcsRepo !== undefined && (body.vcsRepo ?? null) !== (existing.vcsRepo ?? null);
+        const judged = body.definition ?? (repoChanged ? existing.definition : undefined);
+        if (judged) {
+          const modelErrors = await workflowModelErrors(judged, {
+            vcsRepo: body.vcsRepo === undefined ? existing.vcsRepo : body.vcsRepo,
+          });
+          if (modelErrors.length > 0) {
+            throw new AutomationWriteError(`Invalid definition: ${modelErrors.join("; ")}`, 400);
+          }
+        }
+
+        // New ref input or params, or a new definition over stored ref input,
+        // decides where server-resolved values go: all need config.read.secrets.
+        const refKeys =
+          body.input !== undefined || body.params !== undefined || body.definition
+            ? serverRefInputKeys(
+                body.input !== undefined ? body.input : existing.input,
+                body.params !== undefined ? body.params : existing.params,
+              )
+            : [];
+        if (refKeys.length > 0 && (await requestSecretReadScope(req)) !== "all") {
+          throw new AutomationWriteError(serverRefInputDeniedMessage(refKeys), 403);
+        }
+
+        const updatedBy2 = (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined;
+        let key: string | undefined;
+        if (body.key !== undefined) {
+          try {
+            key = await authorizeHttpAssetKeyWrite(req, myAgentId, body.key);
+          } catch (error) {
+            if (error instanceof AssetKeyAuthorizationError) {
+              throw new AutomationWriteError(error.message, error.statusCode);
+            }
+            throw error;
+          }
+        }
+        // Snapshot + update in one transaction: concurrent full updates would
+        // otherwise allocate the same version, and the loser's edit would commit
+        // with no history row. Snapshot failure still does not block the update.
+        const { workflow } = await snapshotAndUpdateWorkflow(
+          id,
+          {
+            key,
+            name: body.name,
+            description: body.description,
+            definition: body.definition,
+            triggers: body.triggers,
+            cooldown: body.cooldown === null ? null : body.cooldown,
+            input: body.input === null ? null : body.input,
+            triggerSchema: body.triggerSchema === null ? null : body.triggerSchema,
+            params: body.params,
+            requiredParams: body.requiredParams,
+            requires: body.requires,
+            dir: body.dir === null ? null : body.dir,
+            vcsRepo: body.vcsRepo === null ? null : body.vcsRepo,
+            enabled: body.enabled,
+            updatedBy: updatedBy2,
+          },
+          { changedByAgentId: myAgentId, snapshotOptional: true },
+        );
+        if (!workflow) {
+          throw new AutomationWriteError("Workflow not found", 404);
+        }
+        return workflow;
+      });
+      updateWorkflowRoute.respond(res, 200, await workflowSaveResponse(workflow));
+    } catch (error) {
+      if (!(error instanceof AutomationWriteError)) throw error;
+      jsonError(res, error.message, error.status);
     }
-    // Snapshot + update in one transaction: concurrent full updates would
-    // otherwise allocate the same version, and the loser's edit would commit
-    // with no history row. Snapshot failure still does not block the update.
-    const { workflow } = await snapshotAndUpdateWorkflow(
-      id,
-      {
-        key,
-        name: body.name,
-        description: body.description,
-        definition: body.definition,
-        triggers: body.triggers,
-        cooldown: body.cooldown === null ? null : body.cooldown,
-        input: body.input === null ? null : body.input,
-        triggerSchema: body.triggerSchema === null ? null : body.triggerSchema,
-        params: body.params,
-        requiredParams: body.requiredParams,
-        requires: body.requires,
-        dir: body.dir === null ? null : body.dir,
-        vcsRepo: body.vcsRepo === null ? null : body.vcsRepo,
-        enabled: body.enabled,
-        updatedBy: updatedBy2,
-      },
-      { changedByAgentId: myAgentId, snapshotOptional: true },
-    );
-    if (!workflow) {
-      res.writeHead(404);
-      res.end();
-      return true;
-    }
-    updateWorkflowRoute.respond(res, 200, await workflowSaveResponse(workflow));
     return true;
   }
 
@@ -1088,9 +1099,13 @@ export async function handleWorkflows(
     if (!parsed) return true;
     if (await refuseRestrictedWrite(req, res, myAgentId, "workflow.write.any")) return true;
     try {
-      const deleted = await deleteWorkflow(parsed.params.id, "api");
+      const deleted = await getStorage().transaction(async () => {
+        await checkManagedWrite("workflow", parsed.params.id, "delete");
+        return deleteWorkflow(parsed.params.id, "api");
+      });
       res.writeHead(deleted ? 204 : 404);
     } catch (err) {
+      if (err instanceof ManagedAssetError) throw err;
       jsonError(res, String(err), 500);
       return true;
     }
@@ -1163,6 +1178,9 @@ export async function handleWorkflows(
     let runId: string;
     let accepted: { runId: string; skipped: boolean } | undefined;
     try {
+      await getStorage().transaction(() =>
+        assertWorkflowAvailable(workflow, myAgentId, undefined, true),
+      );
       runId = await startWorkflowExecution(workflow, body, getExecutorRegistry(), {
         triggerType: "api",
         triggeredByAgentId: myAgentId,
@@ -1183,6 +1201,10 @@ export async function handleWorkflows(
           : undefined,
       });
     } catch (err) {
+      if (err instanceof AutomationWriteError) {
+        jsonError(res, err.message, err.status);
+        return true;
+      }
       if (err instanceof TriggerSchemaError) {
         triggerSchemaErrorResponse(res, err.message, err.validationErrors);
         return true;

@@ -57,8 +57,12 @@ export class AgentProfilesRepository {
     const live = await this.findById(id);
     return live?.revision === revision ? live : null;
   }
-  async delete(id: string): Promise<boolean> {
-    return (await this.db.run(sql`DELETE FROM agent_profiles WHERE id = ${id}`)).changes > 0;
+  async delete(id: string, revision?: number): Promise<boolean> {
+    const query =
+      revision === undefined
+        ? sql`DELETE FROM agent_profiles WHERE id = ${id}`
+        : sql`DELETE FROM agent_profiles WHERE id = ${id} AND revision = ${revision}`;
+    return (await this.db.run(query)).changes > 0;
   }
   /** A profile has no enabled flag. Its exact owning installation determines availability. */
   async isAvailable(id: string): Promise<boolean> {

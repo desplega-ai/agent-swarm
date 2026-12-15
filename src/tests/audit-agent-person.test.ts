@@ -43,8 +43,10 @@ import { handleWorkflows } from "../http/workflows";
 import { SwarmConfig } from "../scripts-runtime/swarm-config";
 import { createSwarmSdk } from "../scripts-runtime/swarm-sdk";
 import { registerCreateScheduleTool } from "../tools/schedules/create-schedule";
-import { registerPatchScheduleTool } from "../tools/schedules/patch-schedule";
-import { registerUpdateScheduleTool } from "../tools/schedules/update-schedule";
+import {
+  registerPatchScheduleTool,
+  registerUpdateScheduleTool,
+} from "../tools/schedules/update-schedule";
 import { registerSkillCreateTool } from "../tools/skills/skill-create";
 import { registerSkillInstallRemoteTool } from "../tools/skills/skill-install-remote";
 import { registerSkillSyncRemoteTool } from "../tools/skills/skill-sync-remote";

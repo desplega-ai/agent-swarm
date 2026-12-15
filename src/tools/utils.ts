@@ -20,6 +20,7 @@ import type {
 import * as z from "zod";
 import { upsertKv } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
+import { ManagedAssetError } from "../be/extensions/managed-lock";
 import { getStorage } from "../be/storage";
 import { MCP_OVERFLOW_NAMESPACE, mcpOverflowNamespace } from "../kv-overflow";
 import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "../kv-view";
@@ -495,6 +496,8 @@ const restrictedWriteNudge = (r: SwarmToolResult): string | undefined =>
     : undefined;
 
 export const NUDGES: Record<string, (result: SwarmToolResult) => string | undefined> = {
+  managed_by_extension: () =>
+    "Use asset-fork to create an independent copy before editing package content.",
   "app-action-run": appActionRunningNudge,
   "app-action-status": appActionRunningNudge,
   "defer-task": (r) =>
@@ -596,7 +599,11 @@ const scrubMiddleware: FinalizeMiddleware = (result) =>
 
 const nudgeMiddleware: FinalizeMiddleware = (result, ctx) => {
   if (result.nudge) return result;
-  const nudge = NUDGES[ctx.toolName]?.(result);
+  const key =
+    !result.ok && result.data?.reason === "managed_by_extension"
+      ? "managed_by_extension"
+      : ctx.toolName;
+  const nudge = NUDGES[key]?.(result);
   return nudge ? { ...result, nudge } : result;
 };
 
@@ -1348,6 +1355,12 @@ export const createToolRegistrar = (server: McpServer) => {
                   meta: Meta,
                 ) => SwarmToolResult | Promise<SwarmToolResult>
               )(effectiveArgs, requestInfo, meta);
+            } catch (error) {
+              if (!(error instanceof ManagedAssetError)) throw error;
+              const { extensionId, extensionName } = error.owner;
+              outcome = toolErr(error.message, {
+                data: { reason: error.code, extensionId, extensionName, forkTool: "asset-fork" },
+              });
             } finally {
               durationMs = Date.now() - startedAt;
             }

@@ -25,8 +25,10 @@ import {
   registerRegisterChatChannelTool,
   registerUnregisterChatChannelTool,
 } from "../tools/register-chat-channel";
-import { registerPatchScheduleTool } from "../tools/schedules/patch-schedule";
-import { registerUpdateScheduleTool } from "../tools/schedules/update-schedule";
+import {
+  registerPatchScheduleTool,
+  registerUpdateScheduleTool,
+} from "../tools/schedules/update-schedule";
 import { registerSendTaskTool } from "../tools/send-task";
 import type { Agent } from "../types";
 import { startTelegramHarness, type TelegramHarness } from "./chat-sdk-harness";

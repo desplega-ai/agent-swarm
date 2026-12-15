@@ -1,6 +1,7 @@
-import { type Engine, sql } from "../db";
+import { type Engine, editDbFixture, loadDbFixture, sql } from "../db";
 import { type ApiClient, asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { FixtureSut, Scenario, ScenarioContext } from "../run";
+import { registerLead } from "./slack-helpers";
 
 async function installCoder({ api, db }: FixtureSut) {
   const response = await api("POST", "/api/extensions/install", {
@@ -53,6 +54,259 @@ export async function withIndependentProfile(
     await fixture.stop();
   }
 }
+
+/** Exercise independent profile writes through the same boundaries as managed profiles. */
+export const agentProfileControls: Scenario = {
+  name: "agent-profile-controls",
+  order: 174.9,
+  async run(ctx) {
+    const role = "profile-editor";
+    const { fixture: database } = editDbFixture(
+      await loadDbFixture("base-db"),
+      "1a-5-profile-controls",
+      (db) => {
+        db.run('INSERT INTO roles (id, name, "isBuiltin", "grantsAll") VALUES (?, ?, 0, 0)', [
+          role,
+          role,
+        ]);
+        db.run('INSERT INTO role_permissions ("roleId", verb) VALUES (?, ?)', [
+          role,
+          "agent_profile.write",
+        ]);
+      },
+      { migrate: true },
+    );
+    const fixture = await ctx.startFixtureSut(database, {
+      ...ctx.llm.env,
+      RBAC_ENABLED: "true",
+      RBAC_DEFAULT_ROLE: "admin",
+      RUNTIME_POOLS_ENABLED: "true",
+    });
+    const { api, db } = fixture;
+    try {
+      const source = await installCoder(fixture);
+      const id = crypto.randomUUID();
+      const peer = crypto.randomUUID();
+      await fixture.restart({
+        offline: [id, peer].map(
+          (profileId) => sql`INSERT INTO agent_profiles
+            (id, name, description, payload, revision, "createdAt", "updatedAt")
+            SELECT ${profileId}, ${`local-${profileId}`}, description, payload, 1, "createdAt", "updatedAt"
+            FROM agent_profiles WHERE id = ${source.id}`,
+        ),
+      });
+      const path = `/api/agent-profiles/${id}`;
+      const read = async () => {
+        const response = await api("GET", path);
+        expectStatus(response, [200], "read the independent profile");
+        return asRecord(response.json);
+      };
+      const stored = () =>
+        JSON.stringify(db.get(sql`SELECT * FROM agent_profiles WHERE id = ${id}`));
+      const before = await read();
+      expect(before.managedBy === null && before.canEdit === true, "the copy is not independent");
+      const originalStored = stored();
+      expectStatus(
+        await api("PATCH", path, {
+          body: { revision: 1, files: { soulMd: asRecord(before.files).soulMd } },
+        }),
+        [200],
+        "accept an unchanged profile with the original stored key order",
+      );
+      expect(stored() === originalStored, "JSON key order changed an unchanged profile revision");
+      // The write permission does not require the read permission or setup approval.
+      const makeUser = async (label: string, roles: string[]) => {
+        const created = await api("POST", "/api/users", { body: { name: label } });
+        expectStatus(created, [200], "create a profile user");
+        const userId = asString(asRecord(asRecord(created.json).user).id, "profile user ID");
+        expectStatus(
+          await api("PUT", `/api/users/${userId}/roles`, { body: { roles } }),
+          [200],
+          "assign profile permissions",
+        );
+        const minted = await api("POST", `/api/users/${userId}/mcp-tokens`, { body: {} });
+        expectStatus(minted, [200], "mint a profile user token");
+        return { userId, token: asString(asRecord(minted.json).plaintext, "profile user token") };
+      };
+      await makeUser("Profile admin", ["admin"]);
+      const editor = await makeUser("Profile editor", [role]);
+      const viewer = await makeUser("Profile viewer", ["viewer"]);
+      const revision = 1;
+      const edited = await api("PATCH", path, {
+        apiKey: editor.token,
+        body: {
+          revision,
+          name: "Independent Coder",
+          description: "Local instructions",
+          agentDefaults: { role: "local-coder", capabilities: ["local"], maxTasks: 2 },
+          files: {
+            claudeMd: "Local worker instructions",
+            setupScript: "echo inert-profile-script",
+          },
+        },
+      });
+      expectStatus(edited, [200], "edit an independent profile with its write permission");
+      const updated = asRecord(edited.json);
+      expect(
+        updated.revision === 2 &&
+          updated.name === "Independent Coder" &&
+          updated.description === "Local instructions" &&
+          asRecord(updated.agentDefaults).role === "local-coder" &&
+          asRecord(updated.agentDefaults).isLead === false &&
+          asRecord(updated.files).claudeMd === "Local worker instructions" &&
+          asRecord(updated.files).soulMd === asRecord(before.files).soulMd &&
+          updated.hasSetupScript === true,
+        "the profile update lost a changed field or an omitted nested field",
+      );
+      expect(
+        db.get<{ updated_by: string }>(sql`SELECT updated_by FROM agent_profiles WHERE id = ${id}`)
+          ?.updated_by === editor.userId,
+        "profile attribution did not use the authenticated user",
+      );
+      const saved = stored();
+      expectStatus(
+        await api("PATCH", path, {
+          body: { revision: 2, files: { claudeMd: "Local worker instructions" } },
+        }),
+        [200],
+        "accept an unchanged profile",
+      );
+      expect(stored() === saved, "an unchanged edit changed the revision or audit columns");
+      for (const [method, body, status] of [
+        ["PATCH", { revision: 1, description: "stale" }, 409],
+        ["DELETE", { revision: 1 }, 409],
+        ["PATCH", { description: "missing revision" }, 400],
+        ["DELETE", { revision: 0 }, 400],
+        ["PATCH", { revision: 2, agentDefaults: { role: "lead" } }, 400],
+        ["PATCH", { revision: 2, files: { claudeMd: "x".repeat(262_145) } }, 400],
+        ["PATCH", { revision: 2, name: `local-${peer}` }, 409],
+        ["PATCH", { revision: 2, isLead: true }, 400],
+      ] as const) {
+        expectStatus(
+          await api(method, path, { body }),
+          [status],
+          "reject an invalid profile write",
+        );
+        expect(stored() === saved, "a rejected write changed the profile");
+      }
+      for (const method of ["PATCH", "DELETE"]) {
+        expectStatus(
+          await api(method, path, { apiKey: viewer.token, body: { revision: 2 } }),
+          [403],
+          "refuse a user without profile write permission",
+        );
+        expectStatus(
+          await api(method, `/api/agent-profiles/${crypto.randomUUID()}`, {
+            body: { revision: 1 },
+          }),
+          [404],
+          "report an absent profile to an authorized caller",
+        );
+      }
+
+      const controller = await api("POST", "/api/runtime-controllers", {
+        body: { name: "independent-profile-controller", kind: "docker", placement: "remote" },
+      });
+      expectStatus(controller, [200], "create an offline controller");
+      const pool = await api("POST", "/api/runtime-pools", {
+        body: {
+          name: "independent-profile-pool",
+          kind: "docker",
+          placements: [asRecord(asRecord(controller.json).controller).id],
+          image: "e2e-api-only",
+          lifecycle: "per-task",
+          maxRuntimes: 1,
+        },
+      });
+      expectStatus(pool, [200], "create an offline worker pool");
+      const poolId = asString(asRecord(asRecord(pool.json).pool).id, "offline pool ID");
+      const created = await api("POST", `/api/runtime-pools/${poolId}/agents`, {
+        body: { name: "independent-profile-worker", agentProfile: { id, revision: 2 } },
+      });
+      expectStatus(created, [200], "create a worker from the independent profile");
+      const worker = asRecord(asRecord(created.json).agent);
+      const workerId = asString(worker.id, "worker ID");
+      expect(
+        worker.sourceAgentProfileId === id &&
+          worker.sourceAgentProfileRevision === 2 &&
+          worker.claudeMd === "Local worker instructions" &&
+          !worker.setupScript,
+        "the worker lost the reviewed copy or executed an unapproved setup choice",
+      );
+      const workerState = () =>
+        JSON.stringify({
+          agent: db.get(sql`SELECT * FROM agents WHERE id = ${workerId}`),
+          versions: db.query(
+            sql`SELECT * FROM context_versions WHERE "agentId" = ${workerId} ORDER BY id`,
+          ),
+        });
+      const workerBefore = workerState();
+      const lead = await registerLead({ ...ctx, api }, `profile-controls-lead-${ctx.nonce}`);
+      const leadMcp = await fixture.connectMcp(lead);
+      const workerMcp = await fixture.connectMcp(workerId);
+      try {
+        for (const tool of ["agent-profile-update", "agent-profile-delete"]) {
+          const denied = await workerMcp.callTool(tool, { id, revision: 2 });
+          expect(denied.isError === true, "an ordinary worker changed an independent profile");
+          const stale = await leadMcp.callTool(tool, { id, revision: 1 });
+          expect(
+            stale.isError === true && asRecord(stale.structuredContent).status === 409,
+            "MCP did not preserve the stale revision error",
+          );
+        }
+        const changed = await leadMcp.callTool("agent-profile-update", {
+          id,
+          revision: 2,
+          files: { claudeMd: "Future worker instructions" },
+        });
+        expect(
+          changed.isError !== true &&
+            asRecord(asRecord(changed.structuredContent).profile).revision === 3 &&
+            asRecord((await read()).files).claudeMd === "Future worker instructions",
+          "MCP did not update the independent profile",
+        );
+        const removedPeer = await leadMcp.callTool("agent-profile-delete", {
+          id: peer,
+          revision: 1,
+        });
+        expect(
+          removedPeer.isError !== true && asRecord(removedPeer.structuredContent).deleted === true,
+          "MCP did not delete an independent profile",
+        );
+      } finally {
+        await workerMcp.close();
+        await leadMcp.close();
+      }
+      expectStatus(
+        await api("DELETE", path, { apiKey: editor.token, body: { revision: 3 } }),
+        [200],
+        "delete the source profile after worker creation",
+      );
+      expectStatus(await api("GET", path), [404], "the profile no longer exists");
+      expect(
+        workerState() === workerBefore,
+        "a profile write or deletion changed the existing worker",
+      );
+      expectStatus(
+        await api("PUT", `/api/agents/${workerId}/profile`, {
+          body: { claudeMd: "Worker-specific instructions" },
+        }),
+        [200],
+        "edit the worker after deleting its source",
+      );
+      const retained = await api("GET", `/api/agents/${workerId}`);
+      expectStatus(retained, [200], "read the retained worker");
+      expect(
+        asRecord(retained.json).claudeMd === "Worker-specific instructions" &&
+          asRecord(retained.json).sourceAgentProfileId === id &&
+          asRecord(retained.json).sourceAgentProfileRevision === 2,
+        "the worker lost its independent contents or source attribution",
+      );
+    } finally {
+      await fixture.stop();
+    }
+  },
+};
 
 // Require a prior context write in the same transaction. Only the test worker can trip this fault.
 function failSecondFile(engine: Engine) {

@@ -54,7 +54,7 @@ import {
   upsertSkillFiles,
 } from "../db";
 import { getAgentHeader, isExtensionAgent, isRetiredExtensionAgent } from "../db/agents";
-import { deleteScript, getScript, upsertScriptByName } from "../scripts/db";
+import { deleteScript, getScript, insertScriptIfAbsent, upsertScriptByName } from "../scripts/db";
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
@@ -615,17 +615,22 @@ const scriptAdapter: Adapter<ScriptPlan> = {
   async create(plan, agentId, actor) {
     return await writeScript(plan, agentId, actor);
   },
-  async update(plan, _id, agentId, actor) {
+  async update(plan, id, agentId, actor) {
     // upsertScriptByName keeps the original creator and records agentId on the new version.
-    await writeScript(plan, agentId, actor);
+    await writeScript(plan, agentId, actor, id);
   },
   async remove(row) {
     await deleteScript({ name: row.name, scope: "global" });
   },
 };
 
-async function writeScript(plan: ScriptPlan, agentId: string | undefined, actor: Actor) {
-  const result = await upsertScriptByName({
+async function writeScript(
+  plan: ScriptPlan,
+  agentId: string | undefined,
+  actor: Actor,
+  expectedId?: string,
+) {
+  const write = {
     name: plan.name,
     scope: "global",
     scopeId: null,
@@ -641,9 +646,15 @@ async function writeScript(plan: ScriptPlan, agentId: string | undefined, actor:
     changeReason: "Installed by extension",
     embeddingMode: "skip",
     createdBy: actor,
-  });
-  // Embedding calls out to a provider; never inside the write lock.
-  const script = result.script;
+  } as const;
+  const script = expectedId
+    ? (await upsertScriptByName(write)).script
+    : await insertScriptIfAbsent(write);
+  if (!script || (expectedId && script.id !== expectedId))
+    throw new ExtensionAssetConflictError([
+      `The global script "${plan.name}" changed during installation`,
+    ]);
+  // Defer provider work until the transaction commits.
   getStorage().afterCommit(async () => {
     await embedScript(script);
   });
@@ -982,6 +993,23 @@ export async function listAssetRows(extensionId: string): Promise<ExtensionAsset
   return rows;
 }
 
+/** An inconsistent import or second installation must never grant the installer write access. */
+async function writableAssetRows(extensionId: string): Promise<ExtensionAssetRow[]> {
+  const rows = await listAssetRows(extensionId);
+  const { assets, extensions } = getStorage().repos;
+  for (const row of rows) {
+    if (row.state !== "managed") continue;
+    const owner = await extensions.findAssetOwner(row.kind, row.assetId);
+    if (
+      owner?.extensionId !== extensionId ||
+      (await assets.isImportedEntity(row.kind, row.assetId))
+    ) {
+      throw new ExtensionAssetConflictError([`Conflicting owners for ${row.kind} "${row.name}"`]);
+    }
+  }
+  return rows;
+}
+
 async function upsertAssetRow(args: {
   extensionId: string;
   kind: ExtensionAssetKind;
@@ -1103,7 +1131,7 @@ export async function reconcileAssets(args: {
     detached: [],
   };
   const tracked = new Map(
-    (await listAssetRows(args.extensionId)).map((row) => [`${row.kind}:${row.name}`, row]),
+    (await writableAssetRows(args.extensionId)).map((row) => [`${row.kind}:${row.name}`, row]),
   );
 
   const desired = planItems(args.plan);
@@ -1221,7 +1249,7 @@ export async function setAssetsEnabled(
 ): Promise<void> {
   const by = actor ?? null;
   await getStorage().transaction(async () => {
-    const rows = await listAssetRows(extensionId);
+    const rows = await writableAssetRows(extensionId);
     rows.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
     if (!on) rows.reverse();
     for (const row of rows) {
@@ -1262,7 +1290,7 @@ export async function setAssetsEnabled(
 /** Uninstall: delete pristine assets, detach edited ones. Call inside the delete transaction. */
 export async function removeAssets(extensionId: string): Promise<RemoveResult> {
   const result: RemoveResult = { deleted: [], detached: [] };
-  for (const row of sortForRemoval(await listAssetRows(extensionId))) {
+  for (const row of sortForRemoval(await writableAssetRows(extensionId))) {
     const outcome = await removeTrackedAsset(row);
     if (outcome) result[outcome].push({ kind: row.kind, name: row.name });
   }

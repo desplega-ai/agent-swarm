@@ -1,10 +1,21 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { agentProfilePreview, agentProfileSummary } from "../be/agent-profiles";
+import {
+  AgentProfileMutationError,
+  agentProfilePreview,
+  agentProfileSummary,
+  mutateAgentProfile,
+} from "../be/agent-profiles";
+import { resolveHttpAuditUserId } from "../be/audit-user";
 import { getManagedBy, withManagedBy } from "../be/extensions/ownership";
 import { getStorage } from "../be/storage";
 import { can } from "../rbac";
-import { AgentProfileSchema, AgentProfileSummarySchema } from "../types";
+import {
+  AgentProfileDeleteSchema,
+  AgentProfileSchema,
+  AgentProfileSummarySchema,
+  AgentProfileUpdateSchema,
+} from "../types";
 import { agentFirstPrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
@@ -46,6 +57,48 @@ const getProfile = route({
   },
 });
 
+const updateProfile = route({
+  method: "patch",
+  path: "/api/agent-profiles/{id}",
+  pattern: ["api", "agent-profiles", null],
+  operationId: "agentProfiles_update",
+  summary: "Edit an independent worker profile",
+  description: "Changes apply only to future workers. Supply the revision you reviewed.",
+  tags: ["Agent profiles"],
+  params: z.object({ id: z.string().min(1) }),
+  body: AgentProfileUpdateSchema,
+  rbac: { permission: "agent_profile.write" },
+  responses: {
+    200: { description: "Updated worker profile", schema: AgentProfileSchema },
+    400: { description: "Invalid profile changes" },
+    403: { description: "Permission denied or profile managed by an extension" },
+    404: { description: "Profile not found" },
+    409: { description: "Stale revision or duplicate profile name" },
+    422: { description: "Invalid stored profile" },
+  },
+});
+
+const deleteProfile = route({
+  method: "delete",
+  path: "/api/agent-profiles/{id}",
+  pattern: ["api", "agent-profiles", null],
+  operationId: "agentProfiles_delete",
+  summary: "Delete an independent worker profile",
+  description:
+    "Existing workers keep their files and source revision. Supply the revision you reviewed.",
+  tags: ["Agent profiles"],
+  params: z.object({ id: z.string().min(1) }),
+  body: AgentProfileDeleteSchema,
+  rbac: { permission: "agent_profile.write" },
+  responses: {
+    200: { description: "Profile deleted", schema: z.object({ deleted: z.literal(true) }) },
+    400: { description: "Invalid revision" },
+    403: { description: "Permission denied or profile managed by an extension" },
+    404: { description: "Profile not found" },
+    409: { description: "Stale revision" },
+  },
+});
+
 export async function handleAgentProfiles(
   req: IncomingMessage,
   res: ServerResponse,
@@ -53,8 +106,33 @@ export async function handleAgentProfiles(
   queryParams: URLSearchParams,
   agentId: string | undefined,
 ): Promise<boolean> {
-  const matched = [listProfiles, getProfile].find((item) => item.match(req.method, pathSegments));
+  const matched = [listProfiles, getProfile, updateProfile, deleteProfile].find((item) =>
+    item.match(req.method, pathSegments),
+  );
   if (!matched) return false;
+  if (matched === updateProfile || matched === deleteProfile) {
+    const parsed = await matched.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    try {
+      const result = await mutateAgentProfile(
+        parsed.params.id,
+        matched === deleteProfile ? { revision: parsed.body.revision, delete: true } : parsed.body,
+        {
+          source: "http",
+          resolve: async () => ({
+            principal: await agentFirstPrincipal(req, agentId),
+            actor: await resolveHttpAuditUserId(req, agentId),
+          }),
+        },
+      );
+      if (result.profile) updateProfile.respond(res, 200, result.profile);
+      else deleteProfile.respond(res, 200, { deleted: true });
+    } catch (error) {
+      if (!(error instanceof AgentProfileMutationError)) throw error;
+      jsonError(res, error.message, error.status);
+    }
+    return true;
+  }
   const principal = await agentFirstPrincipal(req, agentId);
   const decision = can({ principal, verb: "agent_profile.read", source: "http" });
   if (!decision.allow) {

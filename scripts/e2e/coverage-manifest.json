@@ -427,6 +427,8 @@
         "extension-agent-profiles",
         "extension-profile-copy-rollback",
         "extension-agent-profile-workers",
+        "extensions-managed-lock",
+        "agent-profile-controls",
         "extensions-operator-fields",
         "upgrade-extension-asset-hashes",
         "extensions-snapshot-integrity"

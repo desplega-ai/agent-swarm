@@ -8143,7 +8143,7 @@ function byteSize(content: string): number {
   return Buffer.byteLength(content, "utf8");
 }
 
-function normalizeSkillFileInput(input: SkillFileInput): NormalizedSkillFileInput {
+export function normalizeSkillFileInput(input: SkillFileInput): NormalizedSkillFileInput {
   const path = normalizeSkillFilePath(input.path);
   const isBinary = input.isBinary === true;
   const content = isBinary ? input.content || BINARY_SKILL_FILE_PLACEHOLDER : input.content;
