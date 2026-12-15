@@ -144,6 +144,7 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
         },
       },
     },
+    sessionHistory: new Map<string, Array<{ text: string; metadata: Record<string, unknown> }>>(),
     /** Session hooks the plugins registered, with their options. */
     sessionHooks: {} as Record<
       string,
@@ -273,7 +274,8 @@ function installHost(host: FakeHost, onCreate?: (options: Record<string, unknown
               // Registered when the session config carries a per-task env.
               shell: { hook: async () => {} },
               session: {
-                context: async () => [],
+                context: async ({ sessionID }: { sessionID: string }) =>
+                  host.sessionHistory.get(sessionID) ?? [],
                 hook: async (
                   name: string,
                   fn: (event: unknown) => unknown,
@@ -414,6 +416,13 @@ describe("OpencodeAdapter — host and config wiring", () => {
       expect(firstEdit.messages[0].content[0].text).not.toContain("UPDATED_PROFILE");
       await writeFile(mirrorPath, "LATEST_PROFILE");
       const update = `The instructions from ${mirrorPath} changed. Here's the diff:\n-STALE_PROFILE\n+UPDATED_PROFILE`;
+      // The SDK retains notice metadata in history, but not in model messages.
+      nativeHost.sessionHistory.set(SESSION_ID, [
+        {
+          metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
+          text: update,
+        },
+      ]);
       const projectUpdate =
         "The instructions from /repo/CLAUDE.md changed. Here's the diff:\n+PROJECT_UPDATE";
       const project = `Instructions from: /repo/CLAUDE.md\nPROJECT_RULES\nInstructions from: ${mirrorPath}\nKEEP_THIS_PROJECT_RULE`;
@@ -463,12 +472,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
           nativeHost.sessionHooks[hook].fn({
             sessionID: SESSION_ID,
             system: [],
-            messages: [
-              {
-                metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
-                text: update,
-              },
-            ],
+            messages: [{ role: "system", content: [{ type: "text", text: update }] }],
           }),
         ).rejects.toThrow("reapproval");
         expect(event.messages.map((message) => message.content[0].text)).toEqual([
