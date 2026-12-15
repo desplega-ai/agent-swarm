@@ -59,6 +59,13 @@ import {
   isCodexOAuthConfigKey,
 } from "../providers/codex-oauth/env-keys.js";
 import { loadAllCodexOAuthSlots } from "../providers/codex-oauth/storage.js";
+import { deriveGrokKeySuffix } from "../providers/grok-oauth/auth-json.js";
+import {
+  countGrokOAuthPoolSlots,
+  GROK_OAUTH_POOL_SLOTS_ENV,
+  isGrokOAuthConfigKey,
+} from "../providers/grok-oauth/env-keys.js";
+import { loadAllGrokOAuthSlots } from "../providers/grok-oauth/storage.js";
 import {
   type CostData,
   createProviderAdapter,
@@ -158,6 +165,7 @@ import {
 import {
   createWindowStreamReporter,
   reportCredentialOutcomeThenFinish,
+  reportKeyRateLimit,
   reportKeyRateLimitWindows,
   reportTerminalSessionWindows,
 } from "./credential-outcome-report.ts";
@@ -211,6 +219,7 @@ import {
   updateWorkerDeliveryMode,
   type WorkerRegistration,
 } from "./push-delivery";
+import { classifyRateLimitOutcome } from "./rate-limit-outcome.ts";
 import {
   type ResumeSessionCandidate,
   type ResumeSessionResolution,
@@ -1057,7 +1066,8 @@ export async function fetchResolvedEnv(
   // Codex OAuth rows carry refresh tokens; keep them out of every env this
   // loader builds, even when an older entrypoint exported them at boot.
   for (const key of Object.keys(env)) {
-    if (isCodexOAuthConfigKey(key) || isAntigravityOAuthConfigKey(key)) delete env[key];
+    if (isCodexOAuthConfigKey(key) || isAntigravityOAuthConfigKey(key) || isGrokOAuthConfigKey(key))
+      delete env[key];
   }
   const repoId = sessionContext?.repoId;
   let scriptsOnlyConfigValue: string | undefined;
@@ -1123,7 +1133,11 @@ export async function fetchResolvedEnv(
               continue;
             }
             // Read on demand via codex-oauth/storage.ts and antigravity-oauth/storage.ts.
-            if (isCodexOAuthConfigKey(config.key) || isAntigravityOAuthConfigKey(config.key)) {
+            if (
+              isCodexOAuthConfigKey(config.key) ||
+              isAntigravityOAuthConfigKey(config.key) ||
+              isGrokOAuthConfigKey(config.key)
+            ) {
               continue;
             }
             // Lets the scrubber redact `KEY=value` dumps of secret rows whose
@@ -1172,6 +1186,8 @@ export async function fetchResolvedEnv(
         const antigravityPoolSlots = countAntigravityOAuthPoolSlots(data.configs ?? []);
         env[ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV] =
           antigravityPoolSlots > 0 ? String(antigravityPoolSlots) : undefined;
+        const grokPoolSlots = countGrokOAuthPoolSlots(data.configs ?? []);
+        env[GROK_OAUTH_POOL_SLOTS_ENV] = grokPoolSlots > 0 ? String(grokPoolSlots) : undefined;
       }
     } catch (error) {
       console.warn(`[env-reload] Could not fetch config, using current env: ${error}`);
@@ -1473,6 +1489,7 @@ export const RELOADABLE_ENV_KEYS: ReadonlySet<string> = new Set([
   // `checkAntigravityCredentials` read them from process.env at boot.
   CODEX_OAUTH_POOL_SLOTS_ENV,
   ANTIGRAVITY_OAUTH_POOL_SLOTS_ENV,
+  GROK_OAUTH_POOL_SLOTS_ENV,
   // The worktree reaper reads these on every call (resolveWorktreeReaperConfig).
   "WORKTREE_REAPER_MODE",
   "WORKTREE_TTL_HOURS",
@@ -2493,6 +2510,114 @@ export async function resolveAntigravityOAuthCredentialInfo(
   }
 }
 
+export interface GrokOAuthCredentialInfo {
+  selection: CredentialSelection;
+  isPoolBacked: boolean;
+}
+
+/**
+ * Resolve a SuperGrok OAuth slot from `grok_oauth_<n>` in the config store,
+ * with rate-limit/auth-bench awareness via `/api/keys/available`. Returns null
+ * when no slot is configured.
+ */
+export async function resolveGrokOAuthCredentialInfo(
+  apiUrl?: string,
+  apiKey?: string,
+): Promise<GrokOAuthCredentialInfo | null> {
+  if (!apiUrl || !apiKey) return null;
+  try {
+    const slots = await loadAllGrokOAuthSlots(apiUrl, apiKey);
+    if (slots.length === 0) return null;
+    const allSlotIndices = slots.map((s) => s.slot);
+    const totalKeys = Math.max(...allSlotIndices) + 1;
+    const slotByIndex = new Map(slots.map((s) => [s.slot, s]));
+    const keySuffixes = Array.from({ length: totalKeys }, (_, idx) => {
+      const entry = slotByIndex.get(idx);
+      return entry ? deriveGrokKeySuffix(entry.auth, idx) : "";
+    });
+    let availableIndices: number[] | undefined;
+    let spendCappedIndices: number[] | undefined;
+    let rejectedIndices: number[] | undefined;
+    let seatBlockedIndices: number[] | undefined;
+    let authFailureFence: number | undefined;
+    try {
+      const params = new URLSearchParams({
+        keyType: "GROK_OAUTH",
+        totalKeys: String(totalKeys),
+        keySuffixes: keySuffixes.join(","),
+      });
+      const resp = await fetch(`${apiUrl}/api/keys/available?${params.toString()}`, {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          availableIndices: number[];
+          spendCappedIndices?: number[];
+          rejectedIndices?: number[];
+          seatBlockedIndices?: number[];
+          authFailureFence?: number;
+        };
+        availableIndices = data.availableIndices;
+        spendCappedIndices = data.spendCappedIndices;
+        rejectedIndices = data.rejectedIndices;
+        seatBlockedIndices = data.seatBlockedIndices;
+        authFailureFence = data.authFailureFence;
+      }
+    } catch {
+      // Non-critical: fall through to random selection.
+    }
+
+    const spendCappedSet = new Set(spendCappedIndices ?? []);
+    const uncappedSlots = allSlotIndices.filter((i) => !spendCappedSet.has(i));
+    if (spendCappedSet.size > 0 && uncappedSlots.length === 0) {
+      throw new KeySpendCapError("GROK_OAUTH");
+    }
+    const hardExcluded = new Set<number>([
+      ...spendCappedSet,
+      ...(rejectedIndices ?? []),
+      ...(seatBlockedIndices ?? []),
+    ]);
+    const allowedSlots = allSlotIndices.filter((i) => !hardExcluded.has(i));
+    if (allowedSlots.length === 0) {
+      return null;
+    }
+
+    let selectedSlot: number;
+    if (availableIndices !== undefined) {
+      const eligible = allowedSlots.filter((i) => availableIndices!.includes(i));
+      const pool = eligible.length > 0 ? eligible : allowedSlots;
+      selectedSlot = pool[Math.floor(Math.random() * pool.length)]!;
+    } else {
+      selectedSlot = allowedSlots[Math.floor(Math.random() * allowedSlots.length)]!;
+    }
+
+    const slotEntry = slots.find((s) => s.slot === selectedSlot);
+    if (!slotEntry) return null;
+    const keySuffix = deriveGrokKeySuffix(slotEntry.auth, selectedSlot);
+    const selection: CredentialSelection = {
+      selected: keySuffix,
+      index: selectedSlot,
+      total: slots.length,
+      isRateLimitFallback: Boolean(availableIndices && !availableIndices.includes(selectedSlot)),
+      keyType: "GROK_OAUTH",
+      keySuffix,
+      authFailureFence,
+    };
+    console.log(
+      `[credentials] Selected GROK_OAUTH slot ${selectedSlot + 1}/${slots.length} [...${keySuffix}]`,
+    );
+    return { selection, isPoolBacked: true };
+  } catch (err) {
+    if (err instanceof KeySpendCapError) throw err;
+    console.warn(
+      scrubSecrets(
+        `[credentials] Grok OAuth pool selection failed (non-fatal): ${err instanceof Error ? err.message : String(err)}`,
+      ),
+    );
+    return null;
+  }
+}
+
 /**
  * The one subscription-first resolver for every harness. When the harness's
  * trait serves `model` on the ChatGPT subscription and the pool has a slot,
@@ -2625,9 +2750,18 @@ export async function reportKeyCompletionOutcome(opts: {
           failureReason,
         ),
     );
+  const isGrokAuthFailure =
+    credential.keyType === "GROK_OAUTH" &&
+    Boolean(
+      failureReason &&
+        /\[auth-error\]|authentication required|not signed in|grok.*(auth|credential)|invalid_grant|unauthorized|\b401\b/i.test(
+          failureReason,
+        ),
+    );
   if (
     (credential.keyType === "CODEX_OAUTH" && isCodexAuthFailureReason(failureReason)) ||
-    isAntigravityAuthFailure
+    isAntigravityAuthFailure ||
+    isGrokAuthFailure
   ) {
     await reportKeyAuthFailure(
       apiUrl,
@@ -2665,10 +2799,23 @@ export async function createSessionReportingAuthFailure(
     return await adapter.createSession(config);
   } catch (err) {
     if (report) {
+      const failureReason = err instanceof Error ? err.message : String(err);
+      const rl = classifyRateLimitOutcome({}, failureReason, Date.now());
+      if (rl.kind === "key") {
+        await reportKeyRateLimit(
+          report.apiUrl,
+          report.apiKey,
+          report.credential.keyType,
+          report.credential.keySuffix,
+          report.credential.keyIndex,
+          rl.rateLimitedUntil,
+          rl.spendCap,
+        );
+      }
       await reportKeyCompletionOutcome({
         ...report,
         exitCode: 1,
-        failureReason: err instanceof Error ? err.message : String(err),
+        failureReason,
       });
     }
     throw err;
@@ -5586,6 +5733,16 @@ export async function spawnProviderProcess(
   // config-store slot — gates whether `codexSlot` is set below (see
   // `CodexOAuthCredentialInfo`).
   const oauthIsPoolBacked = subscription.oauthInfo?.isPoolBacked ?? false;
+  // Grok's SuperGrok pool fills in only when the xAI API key is absent and
+  // the model is not an OpenRouter BYOK model (its own key authenticates it).
+  let grokOAuth: GrokOAuthCredentialInfo | null = null;
+  if (
+    adapter.name === "grok" &&
+    !model.startsWith("openrouter/") &&
+    !freshEnv.XAI_API_KEY?.trim()
+  ) {
+    grokOAuth = await resolveGrokOAuthCredentialInfo(opts.apiUrl, opts.apiKey);
+  }
   let antigravityOAuth: AntigravityOAuthCredentialInfo | null = null;
   if (adapter.name === "antigravity") {
     try {
@@ -5617,7 +5774,8 @@ export async function spawnProviderProcess(
       throw err;
     }
   }
-  const effectiveOAuthSelection = oauthSelection ?? antigravityOAuth?.selection;
+  const effectiveOAuthSelection =
+    oauthSelection ?? antigravityOAuth?.selection ?? grokOAuth?.selection;
   // The subscription credential suppresses API key billing in the adapter.
   // Report the same credential that authenticates the session.
   if (effectiveOAuthSelection && realTaskId) {
@@ -5686,6 +5844,8 @@ export async function spawnProviderProcess(
     antigravityKeySuffix: antigravityOAuth?.isPoolBacked
       ? antigravityOAuth.selection.keySuffix
       : undefined,
+    grokSlot: grokOAuth?.isPoolBacked ? grokOAuth.selection.index : undefined,
+    grokKeySuffix: grokOAuth?.isPoolBacked ? grokOAuth.selection.keySuffix : undefined,
     contextKey: opts.contextKey,
     reasoningEffort: reasoningEffortOverride,
     onPromptSkill: skillInvokes.promptSkill,
@@ -5728,7 +5888,9 @@ export async function spawnProviderProcess(
             ? oauthSelection
             : antigravityOAuth?.isPoolBacked
               ? antigravityOAuth.selection
-              : undefined;
+              : grokOAuth?.isPoolBacked
+                ? grokOAuth.selection
+                : undefined;
         const createdSession = await createSessionReportingAuthFailure(
           adapter,
           config,

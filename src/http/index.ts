@@ -121,6 +121,7 @@ import { handleFavorites } from "./favorites";
 import { handleFleetBenchmark } from "./fleet-benchmark";
 import { handleFs } from "./fs";
 import { handleGitHubToken } from "./github-token";
+import { handleGrokOAuthSlots } from "./grok-oauth-slots";
 import { handleHeartbeat } from "./heartbeat";
 import { handleImprovements } from "./improvements";
 import { handleInboxState } from "./inbox-state";
@@ -426,6 +427,7 @@ const httpServer = createHttpServer(async (req, res) => {
         () => handleCodexOAuthDevice(req, res, pathSegments, queryParams),
         () => handleCodexOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleCodexOAuthSlots(req, res, pathSegments, queryParams),
+        () => handleGrokOAuthSlots(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAuth(req, res, pathSegments, queryParams),
         () => handleAntigravityOAuthAccounts(req, res, pathSegments, queryParams),
         () => handleActiveSessions(req, res, pathSegments, queryParams, myAgentId),

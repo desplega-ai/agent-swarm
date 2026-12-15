@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { acquireOAuthRefreshLock, releaseOAuthRefreshLock } from "../be/db-queries/oauth";
 import { MAX_CODEX_OAUTH_SLOT } from "../providers/codex-oauth/storage";
+import { MAX_GROK_OAUTH_SLOT } from "../providers/grok-oauth/storage";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -13,24 +14,26 @@ import { jsonError } from "./utils";
  * refresh in `src/providers/codex-oauth/storage.ts`) can't import `be/db`,
  * so it serializes its refreshes through these endpoints instead.
  *
- * The only worker-side caller is the Codex pool, so these routes accept only
- * its `codex_oauth_<slot>` keys. Every other key in the table (the server's
- * `authz:<authorizationId>` refresh locks) stays server-owned: a worker must
- * not be able to hold it.
+ * Worker-side callers are the Codex pool (`codex_oauth_<slot>`) and the Grok
+ * pool (`grok:<slot>`), so these routes accept only those keys. Every other
+ * key in the table (the server's `authz:<authorizationId>` refresh locks)
+ * stays server-owned: a worker must not be able to hold it.
  */
 
 const MAX_LOCK_TTL_MS = 5 * 60 * 1000;
 // The regex spells out 0..100 so the OpenAPI pattern matches the runtime check.
-// The refine below keeps MAX_CODEX_OAUTH_SLOT the authority if it ever shrinks;
-// if it grows past 100, widen this regex too.
-const LOCK_KEY_PATTERN = /^codex_oauth_(0|[1-9]\d?|100)$/;
+// The refine below keeps the slot maxima the authority if they ever shrink;
+// if one grows past 100, widen this regex too.
+const LOCK_KEY_PATTERN = /^(codex_oauth_|grok:)(0|[1-9]\d?|100)$/;
 
 const LockKeySchema = z.object({
   key: z
     .string()
     .regex(LOCK_KEY_PATTERN)
     .refine(
-      (key) => Number(key.slice("codex_oauth_".length)) <= MAX_CODEX_OAUTH_SLOT,
+      (key) =>
+        Number(key.replace(/^(codex_oauth_|grok:)/, "")) <=
+        (key.startsWith("grok:") ? MAX_GROK_OAUTH_SLOT : MAX_CODEX_OAUTH_SLOT),
       "slot out of range",
     ),
 });

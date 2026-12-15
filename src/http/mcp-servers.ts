@@ -22,6 +22,7 @@ import { ensureMcpToken } from "../oauth/ensure-mcp-token";
 import { assertUrlSafe, publicEndpointSsrfOptions } from "../oauth/mcp-wrapper";
 import { isAntigravityOAuthConfigKey } from "../providers/antigravity-oauth/env-keys";
 import { isCodexOAuthConfigKey } from "../providers/codex-oauth/env-keys";
+import { isGrokOAuthConfigKey } from "../providers/grok-oauth/env-keys";
 import {
   can,
   isRbacEnabled,
@@ -333,7 +334,8 @@ export async function handleMcpServers(
           !isApiOnlyConfigKey(c.key) &&
           !isInternalConfigKey(c.key) &&
           !isCodexOAuthConfigKey(c.key) &&
-          !isAntigravityOAuthConfigKey(c.key),
+          !isAntigravityOAuthConfigKey(c.key) &&
+          !isGrokOAuthConfigKey(c.key),
       );
       const configMap = new Map(configs.map((c) => [c.key, c.value]));
 
@@ -354,7 +356,12 @@ export async function handleMcpServers(
               const parsed = JSON.parse(server.envConfigKeys);
               if (Array.isArray(parsed)) {
                 for (const key of parsed) {
-                  if (isCodexOAuthConfigKey(key) || isAntigravityOAuthConfigKey(key)) continue;
+                  if (
+                    isCodexOAuthConfigKey(key) ||
+                    isAntigravityOAuthConfigKey(key) ||
+                    isGrokOAuthConfigKey(key)
+                  )
+                    continue;
                   const value = configMap.get(key);
                   if (value !== undefined) {
                     resolvedEnv[key] = value;
@@ -364,7 +371,11 @@ export async function handleMcpServers(
                 for (const [envVar, configKey] of Object.entries(
                   parsed as Record<string, string>,
                 )) {
-                  if (isCodexOAuthConfigKey(configKey) || isAntigravityOAuthConfigKey(configKey))
+                  if (
+                    isCodexOAuthConfigKey(configKey) ||
+                    isAntigravityOAuthConfigKey(configKey) ||
+                    isGrokOAuthConfigKey(configKey)
+                  )
                     continue;
                   const value = configMap.get(configKey);
                   if (value !== undefined) {
