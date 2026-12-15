@@ -148,6 +148,62 @@ export function isPrivateAddress(address: string): boolean {
   return v6 !== null && isBlockedIPv6Bytes(v6);
 }
 
+// [network, prefix length] pairs an internal service may use: private,
+// CGNAT and loopback. Not link-local (cloud metadata) or the other blocked ranges.
+const SERVICE_IPV4_RANGES = (
+  [
+    ["10.0.0.0", 8],
+    ["100.64.0.0", 10],
+    ["127.0.0.0", 8],
+    ["172.16.0.0", 12],
+    ["192.168.0.0", 16],
+  ] as Array<[string, number]>
+).map(([network, bits]) => ({ start: parseIPv4(network) as number, size: 2 ** (32 - bits) }));
+
+// Block list of cloud metadata addresses inside the service ranges above or
+// fc00::/7. Only the addresses listed here are refused; a block list cannot be
+// complete. Metadata addresses in link-local or IETF protocol ranges are
+// already refused by those ranges.
+const METADATA_IPV4 = new Set(["100.100.100.200"].map((address) => parseIPv4(address) as number));
+const METADATA_IPV6 = [
+  "fd00:ec2::254",
+  "fd00:ec2::23",
+  "fd20:ce::254",
+  "fd00:42::42",
+  "fd00:c1::a9fe:a9fe",
+].map((address) => parseIPv6(address) as Uint8Array);
+
+function isServiceIPv4Number(value: number): boolean {
+  if (METADATA_IPV4.has(value)) return false;
+  return SERVICE_IPV4_RANGES.some(({ start, size }) => value >= start && value < start + size);
+}
+
+/**
+ * True for a private address an internal service can listen on: IPv4 private,
+ * CGNAT and loopback (also IPv4-mapped), IPv6 loopback and unique local. False
+ * for public, link-local, unspecified, multicast and reserved addresses, and
+ * for the metadata addresses in METADATA_IPV4 and METADATA_IPV6.
+ */
+function isServiceAddress(address: string): boolean {
+  const host = stripBrackets(address.trim().toLowerCase());
+  const v4 = parseIPv4(host);
+  if (v4 !== null) return isServiceIPv4Number(v4);
+  const bytes = parseIPv6(host);
+  if (!bytes) return false;
+  if (bytes.every((byte, index) => byte === (index === 15 ? 1 : 0))) return true; // ::1
+  if (
+    bytes.subarray(0, 10).every((byte) => byte === 0) &&
+    bytes[10] === 0xff &&
+    bytes[11] === 0xff
+  ) {
+    return isServiceIPv4Number(embeddedIPv4(bytes, 12));
+  }
+  if (METADATA_IPV6.some((metadata) => bytes.every((byte, index) => byte === metadata[index]))) {
+    return false;
+  }
+  return ((bytes[0] ?? 0) & 0xfe) === 0xfc; // fc00::/7 unique local
+}
+
 function isIPv4Literal(host: string): boolean {
   return parseIPv4(host) !== null;
 }
@@ -232,6 +288,16 @@ export type GuardedFetchOptions = {
   resolve?: (hostname: string) => Promise<string[]>;
   /** A destination the host itself is calling (for example the swarm API). Skips the policy. */
   isTrusted?: (url: URL) => boolean;
+  /**
+   * A destination the policy still applies to (allowlist, address pinning),
+   * but which may be a private or loopback address. Match one exact origin,
+   * never a suffix or a range. The exemption holds only when the IP literal
+   * or EVERY resolved address is a service address (`isServiceAddress`); a
+   * loopback name is resolved too. A public or mixed answer set gets the
+   * normal policy. A link-local address and the metadata addresses in
+   * METADATA_IPV4 and METADATA_IPV6 stay refused.
+   */
+  allowPrivateOrigin?: (url: URL) => boolean;
   /** Extra check run on every hop before the policy; throw to refuse the hop. */
   checkUrl?: (url: URL) => void;
   /** Prefix of refusal messages. Without it, messages name the script egress settings. */
@@ -341,13 +407,16 @@ export async function assertEgressAllowed(
   if (policy.allowPrivate) return null;
 
   const host = stripBrackets(url.hostname);
+  const privateAllowed = options.allowPrivateOrigin?.(url) === true;
   const denied = () =>
     new EgressDeniedError(
       `${label}: ${url.host} is a private or loopback address.${options.label ? "" : " Add it to SCRIPT_EGRESS_ALLOWLIST or set SCRIPT_EGRESS_ALLOW_PRIVATE=true"}`,
     );
-  if (isLoopbackName(host)) throw denied();
+  // An allowed loopback name falls through: it is resolved, checked and pinned
+  // like any other name, so a hosts file cannot point it elsewhere.
+  if (isLoopbackName(host) && !privateAllowed) throw denied();
   if (isIPv4Literal(host) || isIPv6Literal(host)) {
-    if (isPrivateAddress(host)) throw denied();
+    if (isPrivateAddress(host) && !(privateAllowed && isServiceAddress(host))) throw denied();
     return null;
   }
   let addresses: string[];
@@ -362,7 +431,10 @@ export async function assertEgressAllowed(
     throw new EgressDeniedError(`${label}: ${host} resolved to no address`);
   }
   // Deny when ANY answer is private: a mixed answer set is a rebinding setup.
-  if (addresses.some(isPrivateAddress)) throw denied();
+  // An allowed private origin passes only when EVERY answer is a service
+  // address, and it still connects to the address checked here.
+  const allService = privateAllowed && addresses.every(isServiceAddress);
+  if (!allService && addresses.some(isPrivateAddress)) throw denied();
   return addresses.find(isIPv4Literal) ?? (addresses[0] as string);
 }
 
