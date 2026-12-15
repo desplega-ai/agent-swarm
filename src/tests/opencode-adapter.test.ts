@@ -388,6 +388,11 @@ describe("OpencodeAdapter — host and config wiring", () => {
       expect(await readFile(notesPath!, "utf8")).toBe(claudeMd);
       expect(await readFile(toolsPath!, "utf8")).toBe("Tools B");
       expect(host.created).toEqual([{ location: { directory: testConfig().cwd }, agent: "swarm" }]);
+      const { host: nativeHost } = await runSession([succeeded], {
+        ...testConfig({ systemPrompt, instructionFiles }),
+        opencodeAgent: "team/project-reviewer",
+        authorizeOpencodeAgent: approvedSyntheticAgent,
+      });
       await writeFile(mirrorPath, "UPDATED_PROFILE");
       const fullNotice = (body: string) => ({
         role: "system",
@@ -404,6 +409,7 @@ describe("OpencodeAdapter — host and config wiring", () => {
         system: [],
         messages: [fullNotice("UPDATED_PROFILE")],
       };
+      await nativeHost.sessionHooks.context?.fn(structuredClone(firstEdit));
       await host.sessionHooks.context?.fn(firstEdit);
       expect(firstEdit.messages[0].content[0].text).not.toContain("UPDATED_PROFILE");
       await writeFile(mirrorPath, "LATEST_PROFILE");
@@ -448,7 +454,23 @@ describe("OpencodeAdapter — host and config wiring", () => {
             fullNotice("LATEST_PROFILE"),
           ],
         };
+        const nativeChild = structuredClone(event);
+        await nativeHost.sessionHooks[hook].fn(nativeChild);
         await host.sessionHooks[hook]?.fn(event);
+        expect(nativeChild.messages).toEqual(event.messages);
+        expect(nativeChild.system).toEqual(event.system);
+        await expect(
+          nativeHost.sessionHooks[hook].fn({
+            sessionID: SESSION_ID,
+            system: [],
+            messages: [
+              {
+                metadata: { notice: "instructions", instructionSources: ["core/instructions"] },
+                text: update,
+              },
+            ],
+          }),
+        ).rejects.toThrow("reapproval");
         expect(event.messages.map((message) => message.content[0].text)).toEqual([
           projectUpdate,
           "",

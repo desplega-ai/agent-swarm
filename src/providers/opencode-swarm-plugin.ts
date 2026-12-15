@@ -183,25 +183,30 @@ export function createOpencodeSwarmPlugin(
   let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
   let approvedFingerprint: string | undefined;
   const ignoredInstructions = new Set(options.ignoredInstructionPaths);
-  const versions = !native && ignoredInstructions.size ? new Set<string>() : undefined;
+  const versions = ignoredInstructions.size ? new Set<string>() : undefined;
   if (versions) captureOpencodeMirrors(ignoredInstructions, versions);
-  const stripMirrors = (text: string, notice = false) =>
-    stripOpencodeProfileMirrors(
-      text,
-      ignoredInstructions,
-      versions ? { versions, notice } : undefined,
-    );
   const sessionInstructions = options.instructionFiles
     ? resolveTemplateFromCode("system.agent.session_instruction_files", {
         ...options.instructionFiles,
       }).text
     : undefined;
   const applyInstructionSnapshot = (event: SessionRequest) => {
-    if (versions) captureOpencodeMirrors(ignoredInstructions, versions);
     // Native children do not inherit the primary swarm agent's prompt.
     // Give them the pinned read paths before removing discovered shared mirrors.
     if (sessionInstructions) event.system.push({ type: "text", text: sessionInstructions });
-    if (ignoredInstructions.size) omitProfileMirrors(event, stripMirrors);
+    if (!versions) return;
+    captureOpencodeMirrors(ignoredInstructions, versions);
+    // Only the selected root has native approval. Its children use the same
+    // private snapshot filtering as an ordinary host.
+    const root = native?.rootSessionId();
+    const ordinary = !native || (root !== undefined && event.sessionID !== root);
+    omitProfileMirrors(event, (text, notice = false) =>
+      stripOpencodeProfileMirrors(
+        text,
+        ignoredInstructions,
+        ordinary ? { versions, notice } : undefined,
+      ),
+    );
   };
   /** Built-in calls in flight, so the post report carries a real duration. */
   const nativeStartedAt = new Map<string, number>();
