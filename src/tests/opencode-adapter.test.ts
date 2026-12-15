@@ -389,6 +389,24 @@ describe("OpencodeAdapter — host and config wiring", () => {
       expect(await readFile(toolsPath!, "utf8")).toBe("Tools B");
       expect(host.created).toEqual([{ location: { directory: testConfig().cwd }, agent: "swarm" }]);
       await writeFile(mirrorPath, "UPDATED_PROFILE");
+      const fullNotice = (body: string) => ({
+        role: "system",
+        content: [
+          {
+            type: "text",
+            text: `The instructions changed:\nInstructions from: ${mirrorPath}\n${body}`,
+          },
+        ],
+      });
+      const firstEdit = {
+        sessionID: "ses_native_child",
+        agent: "general",
+        system: [],
+        messages: [fullNotice("UPDATED_PROFILE")],
+      };
+      await host.sessionHooks.context?.fn(firstEdit);
+      expect(firstEdit.messages[0].content[0].text).not.toContain("UPDATED_PROFILE");
+      await writeFile(mirrorPath, "LATEST_PROFILE");
       const update = `The instructions from ${mirrorPath} changed. Here's the diff:\n-STALE_PROFILE\n+UPDATED_PROFILE`;
       const projectUpdate =
         "The instructions from /repo/CLAUDE.md changed. Here's the diff:\n+PROJECT_UPDATE";
@@ -426,6 +444,8 @@ describe("OpencodeAdapter — host and config wiring", () => {
             },
             { role: "user", content: [{ type: "text", text: update }] },
             { role: "system", content: [{ type: "text", text: project }] },
+            fullNotice("UPDATED_PROFILE"),
+            fullNotice("LATEST_PROFILE"),
           ],
         };
         await host.sessionHooks[hook]?.fn(event);
@@ -434,6 +454,8 @@ describe("OpencodeAdapter — host and config wiring", () => {
           "",
           update,
           project,
+          "The instructions changed:",
+          "The instructions changed:",
         ]);
         const context = event.system.map((part) => part.text).join("\n");
         expect(context).toContain(instructionFiles.claudeMdPath);

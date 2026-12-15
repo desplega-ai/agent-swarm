@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -26,16 +27,24 @@ function renderedMirror(path: string): string | undefined {
   }
 }
 
-/** Discovery may still render the session-start version after a profile edit. */
-export function captureOpencodeMirrors(paths: ReadonlySet<string>) {
-  return new Map(Array.from(paths, (path) => [path, renderedMirror(path)] as const));
+function mirrorDigest(rendered: string): string {
+  return createHash("sha256").update(rendered).digest("hex");
+}
+
+/** History replays earlier versions. Only learn from disk, never from notices.
+ * The rendered header binds each digest to its exact mirror path. */
+export function captureOpencodeMirrors(paths: ReadonlySet<string>, versions: Set<string>): void {
+  for (const path of paths) {
+    const rendered = renderedMirror(path);
+    if (rendered !== undefined) versions.add(mirrorDigest(rendered));
+  }
 }
 
 /** Native approval always checks against the live mirror, never a cached version. */
 export function stripOpencodeProfileMirrors(
   text: string,
   ignored: ReadonlySet<string>,
-  ordinary?: { initial: ReadonlyMap<string, string | undefined>; notice: boolean },
+  ordinary?: { versions: ReadonlySet<string>; notice: boolean },
 ): string {
   const blocks = text.split(
     /(?=^(?:Instructions from: |The instructions from |New instructions apply from:$|The instructions changed:$))/m,
@@ -45,7 +54,9 @@ export function stripOpencodeProfileMirrors(
     if (source) {
       if (!ignored.has(source)) return true;
       const content = block.trimEnd();
-      return content !== ordinary?.initial.get(source) && content !== renderedMirror(source);
+      return ordinary
+        ? !ordinary.versions.has(mirrorDigest(content))
+        : content !== renderedMirror(source);
     }
     // Only ordinary transcript notices can describe a mirror by diff instead
     // of full contents. Never apply this exception to repository discovery.

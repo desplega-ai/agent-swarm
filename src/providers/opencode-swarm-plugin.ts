@@ -183,12 +183,13 @@ export function createOpencodeSwarmPlugin(
   let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
   let approvedFingerprint: string | undefined;
   const ignoredInstructions = new Set(options.ignoredInstructionPaths);
-  const initial = native ? undefined : captureOpencodeMirrors(ignoredInstructions);
+  const versions = !native && ignoredInstructions.size ? new Set<string>() : undefined;
+  if (versions) captureOpencodeMirrors(ignoredInstructions, versions);
   const stripMirrors = (text: string, notice = false) =>
     stripOpencodeProfileMirrors(
       text,
       ignoredInstructions,
-      initial ? { initial, notice } : undefined,
+      versions ? { versions, notice } : undefined,
     );
   const sessionInstructions = options.instructionFiles
     ? resolveTemplateFromCode("system.agent.session_instruction_files", {
@@ -196,6 +197,7 @@ export function createOpencodeSwarmPlugin(
       }).text
     : undefined;
   const applyInstructionSnapshot = (event: SessionRequest) => {
+    if (versions) captureOpencodeMirrors(ignoredInstructions, versions);
     // Native children do not inherit the primary swarm agent's prompt.
     // Give them the pinned read paths before removing discovered shared mirrors.
     if (sessionInstructions) event.system.push({ type: "text", text: sessionInstructions });
