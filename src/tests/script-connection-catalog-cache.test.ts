@@ -51,21 +51,31 @@ test("the cached catalog keeps compact JSON and isolates scopes and mutations pe
       operations: [{ ...operation, responseSchema: { type: "object" } }],
     }),
   };
+  let schemaReads = 0;
   const list = spyOn(getStorage().repos.scripts, "listConnectionCatalog").mockResolvedValue([
-    row,
+    {
+      ...row,
+      get generated_runtime_json() {
+        schemaReads++;
+        return row.generated_runtime_json;
+      },
+    },
     { ...row, slug: "broken", generated_runtime_json: "{" },
     { ...row, slug: "disabled", enabled: 0 },
   ]);
   invalidateScriptConnectionCatalog();
   try {
     const catalog = await loadScriptConnectionCatalog();
-    expect(JSON.parse(catalog[0]!.generatedRuntimeJson!).operations).toEqual([operation]);
     expect(await getScriptApiConnectionDescriptors({ agentId: "other" })).toEqual([]);
+    await getScriptMcpConnectionDescriptors({ agentId: "owner" });
+    expect(schemaReads).toBe(0);
     const [first] = await getScriptApiConnectionDescriptors({ agentId: "owner" });
     if (!first || !("operations" in first)) throw new Error("Missing OpenAPI descriptor");
+    expect(JSON.parse(catalog[0]!.generatedRuntimeJson!).operations).toEqual([operation]);
     first.operations[0]!.parameters[0]!.name = "changed";
     const again = await getScriptApiConnectionDescriptors({ agentId: "owner" });
     expect(again).toEqual([expect.objectContaining({ operations: [operation] })]);
+    expect(schemaReads).toBe(1);
     expect(list).toHaveBeenCalledTimes(1);
   } finally {
     list.mockRestore();

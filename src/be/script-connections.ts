@@ -2064,11 +2064,10 @@ export async function loadScriptConnectionCatalog(): Promise<ScriptConnectionCat
   return entry.catalog;
 }
 
-// Project once per catalog refresh. Keep JSON so each run gets independent
-// objects without parsing and forwarding the full schemas to the executor.
+// Keep JSON so each run gets independent objects without forwarding schemas.
 function compactRuntimeJson(row: ScriptConnectionCatalogRow): string | null {
   const json = row.generated_runtime_json;
-  if (!json || row.enabled !== 1) return null;
+  if (!json) return null;
   try {
     // Generated OpenAPI descriptors can omit kind. Use the row's kind.
     if (row.kind === "openapi") {
@@ -2101,14 +2100,27 @@ function compactRuntimeJson(row: ScriptConnectionCatalogRow): string | null {
 }
 
 function catalogFromRows(rows: ScriptConnectionCatalogRow[]): ScriptConnectionCatalog {
-  return rows.map((row) => ({
-    slug: row.slug,
-    kind: row.kind as ScriptConnectionKind,
-    scope: row.scope as ScriptConnectionScope,
-    scopeId: row.scope_id,
-    enabled: row.enabled === 1,
-    generatedRuntimeJson: compactRuntimeJson(row),
-  }));
+  return rows.map((row) => {
+    const enabled = row.enabled === 1;
+    let source = enabled ? row : null;
+    let compact: string | null = null;
+    return {
+      slug: row.slug,
+      kind: row.kind as ScriptConnectionKind,
+      scope: row.scope as ScriptConnectionScope,
+      scopeId: row.scope_id,
+      enabled,
+      // Wait for the first matching kind and scope, then release the full row.
+      // Cache even a null result so a malformed schema is only parsed once.
+      get generatedRuntimeJson() {
+        if (source) {
+          compact = compactRuntimeJson(source);
+          source = null;
+        }
+        return compact;
+      },
+    };
+  });
 }
 
 function catalogRuntimeDescriptors<T>(
@@ -2124,9 +2136,10 @@ function catalogRuntimeDescriptors<T>(
         applies(connection.scope, connection.scopeId, context),
     )
     .map((connection) => {
-      if (!connection.generatedRuntimeJson) return null;
+      const json = connection.generatedRuntimeJson;
+      if (!json) return null;
       try {
-        return JSON.parse(connection.generatedRuntimeJson) as T;
+        return JSON.parse(json) as T;
       } catch {
         return null;
       }
