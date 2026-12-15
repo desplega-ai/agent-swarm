@@ -1224,6 +1224,35 @@ export function workflowsContract(engine: ContractEngine): void {
       expect(await repo.resolveWaitState("w1", "timeout", null, T2)).toBeNull();
     });
 
+    test("a timer stays pending while its step is running, even on a retry", async () => {
+      await workflow("w1");
+      await run("r1");
+      await step("step-t", "r1", { nodeType: "wait", retryCount: 1 });
+      await repo.insertWaitState(wait("t", { mode: "time", wakeUpAt: PAST }));
+
+      expect(await repo.resolveWaitState("t", "fired", null, T1)).toBeNull();
+      expect(await repo.findWaitStateById("t")).toMatchObject({
+        status: "pending",
+        resolvedAt: null,
+      });
+      expect(await repo.parkRunningStep("r1", "step-t")).toBe(true);
+      expect(await repo.resolveWaitState("t", "fired", null, T2)).toMatchObject({
+        status: "fired",
+        resolvedAt: T2,
+      });
+    });
+
+    test("an event arriving before its step parks still records the signal", async () => {
+      await workflow("w1");
+      await run("r1");
+      await step("step-e", "r1", { nodeType: "wait" });
+      await repo.insertWaitState(wait("e", { eventName: "ready" }));
+      expect(await repo.resolveWaitState("e", "fired", '{"ok":true}', T1)).toMatchObject({
+        status: "fired",
+        firedPayload: '{"ok":true}',
+      });
+    });
+
     test("wait scans: due, event names, by event", async () => {
       const future = "2099-01-01T00:00:00.000Z";
       await repo.insertWaitState(wait("t-due", { mode: "time", wakeUpAt: PAST }));

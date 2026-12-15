@@ -760,7 +760,7 @@ export interface WorkflowsRepository {
   listPendingEventWaitNames(): Promise<string[]>;
   /** Pending event waits on `eventName` (of `runId` when given), in insertion order. */
   listPendingWaitsByEvent(eventName: string, runId?: string): Promise<WaitStateRow[]>;
-  /** pending → `status`. Null when the wait was not pending. */
+  /** pending → `status`. Null if already resolved or a time wait's step is still running. */
   resolveWaitState(
     id: string,
     status: string,
@@ -1758,10 +1758,16 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     firedPayload: string | null,
     now: string,
   ): Promise<WaitStateRow | null> {
+    // A timer can expire between its insert and the step parking. Leave it
+    // pending for the next poll; an event signal cannot be polled again.
     return this.db.get<WaitStateRow>(sql`
       UPDATE wait_states
          SET status = ${status}, "firedPayload" = ${jsonText(firedPayload)}, "resolvedAt" = ${now}, "updatedAt" = ${now}
        WHERE id = ${id} AND status = 'pending'
+         AND (mode <> 'time' OR NOT EXISTS (
+           SELECT 1 FROM workflow_run_steps s
+            WHERE s.id = wait_states."workflowRunStepId" AND s.status = 'running'
+         ))
        RETURNING *`);
   }
 
