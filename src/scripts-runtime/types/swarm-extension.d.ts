@@ -1018,6 +1018,48 @@ declare module "swarm-extension" {
     changeId: string;
     at: string;
   }
+  /**
+   * The memory a deliberate write targets. For `store` it holds the requested
+   * fields and no `id`; otherwise it is the stored document. Pre handlers run
+   * in-process as the policy point, so name, key and tags are set for both scopes.
+   */
+  export interface MemoryWriteTarget {
+    /** The document id. Absent on `store`. */
+    id?: string;
+    scope: "agent" | "swarm";
+    source: "manual" | "file_index" | "session_summary" | "task_completion";
+    ownerAgentId: string | null;
+    /** Stored documents only. */
+    chunks?: number;
+    /** Single-chunk stored documents only. */
+    version?: number;
+    contentHash?: string;
+    key?: string;
+    name?: string;
+    tags?: string[];
+  }
+  /**
+   * A deliberate memory write is about to run, before its transaction opens.
+   * Return `block(reason)` to refuse it: nothing is written and no
+   * `post.memory.changed` fires. Automatic writes never reach it.
+   */
+  export interface MemoryWriteEvent {
+    /** `move` is an edit with a new key; it may change the content too. */
+    operation: "store" | "edit" | "move" | "delete";
+    writer: {
+      /** Null for the operator key or a dashboard user. */
+      agentId: string | null;
+      isLead: boolean;
+      origin: "mcp" | "script-sdk" | "extension" | "http";
+    };
+    target: MemoryWriteTarget;
+    /** Store: the new text. Edit or move with a content change: the text after the edit. Secret-scrubbed. */
+    content?: string;
+    /** Move: the destination key. */
+    newKey?: string;
+    /** A fresh id per write attempt. */
+    writeId: string;
+  }
   export type VcsProvider = "github" | "gitlab" | "azure-devops" | "bitbucket";
   /**
    * The provider object the event is about, as the provider names it. GitLab
@@ -1113,6 +1155,11 @@ declare module "swarm-extension" {
       event: CredentialSelectEvent;
       modify: CredentialSelectModify;
       result: PreResult<CredentialSelectModify>;
+    };
+    "pre.memory.write": {
+      event: MemoryWriteEvent;
+      modify: never;
+      result: PreResult<never>;
     };
     "pre.tool.call": {
       event: ToolCallEvent;

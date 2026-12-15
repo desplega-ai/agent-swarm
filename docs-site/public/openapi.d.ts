@@ -13241,6 +13241,21 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description A `pre.memory.write` extension handler blocked the delete */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            blockedBy: {
+                                id: string;
+                                name: string;
+                            };
+                        };
+                    };
+                };
             };
         };
         options?: never;

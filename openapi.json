@@ -33918,6 +33918,40 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "A `pre.memory.write` extension handler blocked the delete",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "blockedBy": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "blockedBy"
+                  ]
+                }
+              }
+            }
           }
         }
       },

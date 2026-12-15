@@ -58,6 +58,12 @@ export interface MemoryStore {
   ): Promise<AgentMemory[]>;
   get(id: string): Promise<AgentMemory | null>;
   peek(id: string): Promise<AgentMemory | null>;
+  /** The first chunk of a keyed document, read the way `edit` resolves key+scope; no access bump. */
+  peekByKey(
+    key: string,
+    scope: AgentMemoryScope,
+    agentId: string | null,
+  ): Promise<AgentMemory | null>;
   search(
     embedding: Float32Array,
     agentId: string,

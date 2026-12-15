@@ -528,6 +528,15 @@ export class StorageMemoryStore implements MemoryStore {
     return rowToAgentMemory(row);
   }
 
+  async peekByKey(
+    key: string,
+    scope: AgentMemoryScope,
+    agentId: string | null,
+  ): Promise<AgentMemory | null> {
+    const row = await memoryRepo().findFirstChunk({ key, scope, agentId });
+    return row ? rowToAgentMemory(row) : null;
+  }
+
   async search(
     embedding: Float32Array,
     agentId: string,

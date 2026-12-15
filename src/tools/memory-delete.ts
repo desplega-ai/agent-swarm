@@ -2,6 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
 import { getMemoryStore } from "@/be/memory";
+import {
+  gateMemoryWrite,
+  memoryWriteBlockedMessage,
+  memoryWriteTarget,
+  toolWriter,
+} from "@/be/memory/write-gate";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
@@ -52,6 +58,17 @@ export const registerMemoryDeleteTool = (server: McpServer) => {
           "Permission denied. You can only delete your own agent-scoped memories; only the lead can delete swarm memories.",
           { data: { yourAgentId: requestInfo.agentId } },
         );
+      }
+
+      const veto = await gateMemoryWrite({
+        operation: "delete",
+        writer: toolWriter(requestInfo, agent?.isLead ?? false),
+        target: memoryWriteTarget(memory),
+      });
+      if (veto) {
+        return toolErr(memoryWriteBlockedMessage("delete", veto), {
+          data: { yourAgentId: requestInfo.agentId },
+        });
       }
 
       const deleted = await store.delete(memoryId, requestInfo.agentId);

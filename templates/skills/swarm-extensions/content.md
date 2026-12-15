@@ -54,6 +54,7 @@ curl -s "$MCP_BASE_URL/api/extensions/type-defs" \
 | `pre.chat.route` | before buffered Chat SDK messages (Telegram, Slack, Discord, Teams) become a task | `block(reason)`, or `modify({ target: { kind: "agent", agentId } })`, `{ kind: "lead" }`, `{ kind: "broadcast" }`, `{ kind: "workflow", workflowId }` |
 | `pre.heartbeat.remediate` | after the heartbeat sweep finds a stalled task | `modify({ proposedAction: "record" | "fail" | "supersede-resume" })` |
 | `pre.credential.select` | when a worker asks which pooled keys it may use, on every spawn (1 s budget) | `modify({ candidates })`: a subset of `event.candidates`, in pick order. Fails open |
+| `pre.memory.write` | before a deliberate memory store, edit, move or delete (MCP memory tools and `inject-learning` from agents, scripts and extensions, plus `DELETE /api/memory/{id}`); `{ operation, writer, target, content?, newKey?, writeId }`; full scrubbed content; 2 s budget; skips your own `ctx.swarm` writes; never on automatic writes. Not yet on `/api/memory/index`, `/api/memory/edit` or learnings | `block(reason)` only. Fails open |
 | `pre.tool.call` | before an agent MCP tool call runs | `block(reason)` or `modify({ args })` |
 | `post.task.created`, `post.task.completed`, `post.task.failed`, `post.task.cancelled`, `post.task.superseded`, `post.task.progress`, `post.task.skipped`, `post.task.reopened`, `post.task.unassigned` | after the change is committed | none |
 | `post.slack.message`, `post.tool.call` | after the message or tool call finished | none |
