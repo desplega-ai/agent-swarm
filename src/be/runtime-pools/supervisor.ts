@@ -267,8 +267,8 @@ export async function provisionRuntime(
             ...(pool.workspace.sizeGb ? { sizeGb: pool.workspace.sizeGb } : {}),
           }
         : undefined;
-    // pool is the sweep's copy. The last read before the provider call: an edit saved after it
-    // still reaches the provider; one saved before it waits for the next sweep.
+    // pool is the sweep's copy. Read again before the provider call to skip a needless runtime,
+    // and after it, because an edit can land while the call is in flight.
     if (poolChangedSince(pool, await getRuntimePool(pool.id))) {
       await markRuntimeTerminated(runtimeId, "Pool changed during provision");
       return false;
@@ -296,6 +296,18 @@ export async function provisionRuntime(
     if (signal?.aborted) {
       await controller.terminate(handle, "Supervisor stopped during provision");
       await markRuntimeTerminated(runtimeId, "Supervisor stopped during provision");
+      return false;
+    }
+    if (poolChangedSince(pool, await getRuntimePool(pool.id))) {
+      const reason = "Pool changed during provision";
+      // Revoke first: the worker may already have registered while the delete is in flight.
+      await markRuntimeTerminated(runtimeId, reason);
+      try {
+        await controller.terminate(handle, reason);
+      } catch (terminateError) {
+        // The row holds no handle, so the orphan sweep deletes the pod after its grace period.
+        reportSupervisorError(terminateError);
+      }
       return false;
     }
     // Fail closed: an old remote controller drops the field and would start an ephemeral runtime.

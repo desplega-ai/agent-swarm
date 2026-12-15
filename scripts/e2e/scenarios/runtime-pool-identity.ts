@@ -16,8 +16,10 @@ function fakeKubernetes(namespace: string) {
   const collection = `/api/v1/namespaces/${namespace}/pods`;
   const pods = new Map<string, PodBody & { metadata: { uid: string } }>();
   const created: PodBody[] = [];
+  const deleted: string[] = [];
   let lists = 0;
   let hold: ListHold | null = null;
+  let postHold: (ListHold & { poolId: string }) | null = null;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -29,10 +31,21 @@ function fakeKubernetes(namespace: string) {
         created.push(body);
         const pod = { ...body, metadata: { ...body.metadata, uid: crypto.randomUUID() } };
         pods.set(body.metadata.name, pod);
+        if (postHold && body.metadata.labels["swarm.pool-id"] === postHold.poolId) {
+          const { state, release } = postHold;
+          postHold = null;
+          server.timeout(req, 0);
+          req.signal.addEventListener("abort", () => {
+            if (!state.released) state.aborted = true;
+          });
+          state.held = true;
+          await release;
+        }
         return Response.json(pod);
       }
       if (req.method === "DELETE") {
         pods.delete(name);
+        deleted.push(name);
         return Response.json({});
       }
       if (name) {
@@ -72,7 +85,20 @@ function fakeKubernetes(namespace: string) {
       },
     };
   }
-  return { server, created, pauseList };
+  /** Holds the answer to the pool's next pod create until release; the pod already exists. */
+  function pausePost(poolId: string) {
+    const release = Promise.withResolvers<void>();
+    const state = { held: false, released: false, aborted: false };
+    postHold = { state, release: release.promise, poolId };
+    return {
+      state,
+      release: () => {
+        state.released = true;
+        release.resolve();
+      },
+    };
+  }
+  return { server, created, deleted, pauseList, pausePost };
 }
 
 function poolOf(response: { json: unknown }): Record<string, unknown> {
@@ -327,8 +353,59 @@ export const runtimePoolIdentity: Scenario = {
             movedPod()?.metadata.namespace === "e2e-b",
             `Moved pool pod went to ${movedPod()?.metadata.namespace}, not e2e-b`,
           );
+
+          // Cleared while the pod create is in flight: the pod made with the old ServiceAccount
+          // is deleted, and the next sweep's pod runs as the controller's.
+          const inflight = await api("POST", "/api/runtime-pools", {
+            body: pool("e2e-inflight-identity", { identity: "inflight-sa" }),
+          });
+          expectStatus(inflight, [200], "create pool for the in-flight race");
+          const inflightId = String(poolOf(inflight).id);
+          const post = kubernetes.pausePost(inflightId);
+          let inflightAgent: string;
+          let stalePod: string | undefined;
+          try {
+            inflightAgent = await poolAgentWithTask(
+              api,
+              inflightId,
+              `e2e-inflight-identity-${ctx.nonce}`,
+            );
+            expect(
+              await pollUntil(() => post.state.held, 30_000, 50),
+              "The supervisor did not send the pod create",
+            );
+            stalePod = kubernetes.created.find(
+              (pod) => pod.metadata.labels["swarm.agent-id"] === inflightAgent,
+            )?.metadata.name;
+            const clearedInflight = await api("PATCH", `/api/runtime-pools/${inflightId}`, {
+              body: { identity: null },
+            });
+            expectStatus(clearedInflight, [200], "clear the identity while the pod create is held");
+          } finally {
+            post.release();
+          }
+          expect(!post.state.aborted, "The held pod create closed before its release");
+          expect(
+            await pollUntil(() => !!stalePod && kubernetes.deleted.includes(stalePod), 30_000, 100),
+            "The pod created with the cleared ServiceAccount was not deleted",
+          );
+          const inflightPods = () =>
+            kubernetes.created.filter(
+              (pod) => pod.metadata.labels["swarm.agent-id"] === inflightAgent,
+            );
+          expect(
+            await pollUntil(() => inflightPods().length >= 2, 30_000, 100),
+            "The supervisor did not replace the deleted pod",
+          );
+          expect(
+            inflightPods()[0]?.spec.serviceAccountName === "inflight-sa" &&
+              inflightPods()[1]?.spec.serviceAccountName === "controller-sa",
+            `In-flight pods ran as ${inflightPods()
+              .map((pod) => pod.spec.serviceAccountName)
+              .join(", ")}, not inflight-sa then controller-sa`,
+          );
           ctx.log(
-            "runtime-pool-identity: trait and name refusal, pool identity on pods, controller fallback, identity cleared and pool moved mid-sweep",
+            "runtime-pool-identity: trait and name refusal, pool identity on pods, controller fallback, identity cleared and pool moved mid-sweep, identity cleared mid-create",
           );
         } finally {
           await sut.stop();
