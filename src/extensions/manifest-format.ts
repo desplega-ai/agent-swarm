@@ -34,12 +34,15 @@ export function parseManifestText(filename: string, text: string): ExtensionMani
   return parsed.data;
 }
 
-/** Every single-file bundle path the manifest points at: hooks, scripts, workflow files. */
+/** Return the hook, script, workflow, and task files that the manifest declares. */
 export function referencedBundlePaths(manifest: ExtensionManifest): string[] {
   return [
     ...(manifest.assets.hooks ? [manifest.assets.hooks] : []),
     ...(manifest.assets.scripts ?? []).map((script) => script.file),
     ...(manifest.assets.workflows ?? []).map((workflow) => workflow.file),
+    ...(manifest.assets.schedules ?? []).flatMap((schedule) =>
+      schedule.task ? [schedule.task] : [],
+    ),
   ];
 }
 

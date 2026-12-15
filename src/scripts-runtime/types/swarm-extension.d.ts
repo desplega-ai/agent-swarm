@@ -412,7 +412,16 @@ declare module "swarm-extension" {
   export interface ExtensionScheduleAsset {
     name: string;
     description?: string;
-    script: string;
+    script?: string;
+    workflow?: string;
+    task?: string;
+    taskType?: string;
+    tags?: readonly string[];
+    modelTier?: "smol" | "regular" | "smart" | "ultra";
+    requires?: ReadonlyArray<
+      "slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs"
+    >;
+    placeholders?: readonly string[];
     cronExpression?: string;
     intervalMs?: number;
     timezone?: string;
@@ -422,6 +431,10 @@ declare module "swarm-extension" {
     file: string;
   }
   export interface ExtensionSkillAsset {
+    dir: string;
+  }
+  export interface ExtensionAgentProfileAsset {
+    name: string;
     dir: string;
   }
   export interface ExtensionManifest {
@@ -436,6 +449,7 @@ declare module "swarm-extension" {
       schedules?: readonly ExtensionScheduleAsset[];
       workflows?: readonly ExtensionWorkflowAsset[];
       skills?: readonly ExtensionSkillAsset[];
+      agentProfiles?: readonly ExtensionAgentProfileAsset[];
     };
     homepage?: string;
     author?: string;

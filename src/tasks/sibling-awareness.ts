@@ -19,6 +19,7 @@ import {
 } from "../be/db";
 import { applyPreTaskCreate } from "../extensions/apply-task-create";
 import type { TaskCreateEvent, TaskCreateOrigin } from "../extensions/contract";
+import type { RequestInfo } from "../tools/utils";
 import type { AgentTask } from "../types";
 import { TaskCreationBlockedError } from "./errors";
 import {
@@ -167,6 +168,7 @@ export async function prepareTaskWithSiblingAwareness(
     origin?: TaskCreateOrigin;
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
+    requestInfo?: RequestInfo;
   } = {},
 ): Promise<PreparedTaskCreate> {
   const preCreate = await applyPreTaskCreate({
@@ -176,6 +178,7 @@ export async function prepareTaskWithSiblingAwareness(
     origin: args.origin ?? "rest",
     allowCustomModel: args.allowCustomModel,
     slack: args.slack,
+    requestInfo: args.requestInfo,
   });
   if (preCreate.kind === "blocked") {
     throw new TaskCreationBlockedError(preCreate.reason, preCreate.extension);
@@ -190,6 +193,7 @@ export async function createTaskWithSiblingAwareness(
     origin?: TaskCreateOrigin;
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
+    requestInfo?: RequestInfo;
   } = {},
 ): Promise<AgentTask> {
   const { description: d, options: o } = await prepareTaskWithSiblingAwareness(

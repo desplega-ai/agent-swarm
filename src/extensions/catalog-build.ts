@@ -3,8 +3,10 @@
  * Used by `scripts/build-extension-catalog.ts` and tests only; the API reads the
  * generated `catalog.generated.json` because the compiled binary has no `templates/`.
  */
+
 import { join } from "node:path";
 import { parseSkillContent } from "../be/skill-parser";
+import { parseAgentProfile, profileSourceFiles } from "./agent-profiles";
 import type { ExtensionCatalogEntry } from "./catalog";
 import {
   MANIFEST_FILENAMES,
@@ -13,6 +15,9 @@ import {
   referencedBundlePaths,
   skillDirs,
 } from "./manifest-format";
+
+// Only the catalog build can select an official template. Inline bundles supply their own files.
+const officialProfileSources = new Map([["worker-profiles/profiles/coder", "coder"]]);
 
 /** Read every `<templatesDir>/<name>/` into a catalog entry. Throws on the first invalid template. */
 export async function buildExtensionCatalog(
@@ -83,6 +88,33 @@ export async function buildExtensionCatalog(
         const path = relative.split("\\").join("/");
         files[`${dir}/files/${path}`] = await Bun.file(join(filesRoot, relative)).text();
       }
+    }
+    for (const profile of manifest.assets.agentProfiles ?? []) {
+      const sharedPath = referencedBundlePaths(manifest).find(
+        (path) => path === profile.dir || path.startsWith(`${profile.dir}/`),
+      );
+      if (sharedPath) {
+        throw new Error(`Manifest file must be outside profile directories: ${sharedPath}`);
+      }
+      const template = officialProfileSources.get(`${directory}/${profile.dir}`);
+      if (template) {
+        const source = join(templatesDir, "..", "official", template);
+        const config = await Bun.file(join(source, "config.json")).text();
+        files[`${profile.dir}/config.json`] = config;
+        for (const path of profileSourceFiles(config)) {
+          files[`${profile.dir}/${path}`] = await Bun.file(join(source, path)).text();
+        }
+      } else {
+        const source = join(root, profile.dir);
+        for await (const relative of new Bun.Glob("**/*").scan({ cwd: source, onlyFiles: true })) {
+          files[`${profile.dir}/${relative}`] = await Bun.file(join(source, relative)).text();
+        }
+      }
+      const declared = new Set(parseAgentProfile(profile.dir, files).paths);
+      const extra = Object.keys(files).filter(
+        (path) => path.startsWith(`${profile.dir}/`) && !declared.has(path),
+      );
+      if (extra.length) throw new Error(`Undeclared profile files: ${extra.join(", ")}`);
     }
     const readme = Bun.file(join(root, "README.md"));
     catalog[manifest.name] = {

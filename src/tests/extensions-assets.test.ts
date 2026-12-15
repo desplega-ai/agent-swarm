@@ -458,8 +458,8 @@ describe("extension assets", () => {
     const { extension, assets } = await install(bundle({ workflow: WORKFLOW, skill: SKILL }));
     expect(assets?.created).toEqual([
       { kind: "script", name: "digest-collect" },
-      { kind: "schedule", name: "digest-daily" },
       { kind: "workflow", name: "digest-report" },
+      { kind: "schedule", name: "digest-daily" },
       { kind: "skill", name: "digest-guide" },
     ]);
     const agentId = await extAgentId();
@@ -528,8 +528,8 @@ describe("extension assets", () => {
     expect(await uninstallExtension(extension.id)).toEqual({
       deleted: [
         { kind: "skill", name: "digest-guide" },
-        { kind: "workflow", name: "digest-report" },
         { kind: "schedule", name: "digest-daily" },
+        { kind: "workflow", name: "digest-report" },
         { kind: "script", name: "digest-collect" },
       ],
       detached: [],

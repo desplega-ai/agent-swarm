@@ -4383,13 +4383,58 @@ export const ExtensionScheduleAssetSchema = z
   .object({
     name: ExtensionAssetNameSchema.describe("Schedule name. Must start with `<extension name>-`."),
     description: z.string().min(1).optional(),
-    script: ExtensionAssetNameSchema.describe("Name of a script declared in `assets.scripts`."),
+    script: ExtensionAssetNameSchema.optional().describe(
+      "Name of a script declared in assets.scripts.",
+    ),
+    workflow: ExtensionAssetNameSchema.optional().describe(
+      "Name of a workflow declared in this bundle.",
+    ),
+    task: ExtensionBundlePathSchema.optional().describe("Bundle path of the Markdown task prompt."),
+    taskType: z.string().max(50).optional(),
+    tags: z.array(z.string()).readonly().optional(),
+    modelTier: ModelTierSchema.optional(),
+    requires: z.array(AutomationIntegrationIdSchema).readonly().optional(),
+    placeholders: z.array(z.string().min(1)).readonly().optional(),
     cronExpression: z.string().min(1).optional(),
     intervalMs: z.number().int().positive().optional(),
     timezone: z.string().min(1).optional(),
     args: z.record(z.string(), z.unknown()).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((schedule, ctx) => {
+    if (
+      [schedule.script, schedule.workflow, schedule.task].filter((target) => target !== undefined)
+        .length !== 1
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A schedule needs exactly one target: script, workflow, or task",
+      });
+    }
+    if ((schedule.cronExpression === undefined) === (schedule.intervalMs === undefined)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A schedule needs exactly one timing mode: cronExpression or intervalMs",
+      });
+    }
+    if (schedule.script === undefined && schedule.args !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["args"],
+        message: "Only script schedules accept args",
+      });
+    }
+    if (schedule.task === undefined) {
+      for (const field of ["taskType", "tags", "modelTier"] as const) {
+        if (schedule[field] !== undefined)
+          ctx.addIssue({
+            code: "custom",
+            path: [field],
+            message: "Only task schedules accept this field",
+          });
+      }
+    }
+  });
 export type ExtensionScheduleAsset = z.infer<typeof ExtensionScheduleAssetSchema>;
 
 export const ExtensionWorkflowAssetSchema = z
@@ -4410,6 +4455,49 @@ export const ExtensionSkillAssetSchema = z
   .strict();
 export type ExtensionSkillAsset = z.infer<typeof ExtensionSkillAssetSchema>;
 
+export const ExtensionAgentProfileAssetSchema = z
+  .object({
+    name: ExtensionAssetNameSchema,
+    dir: ExtensionBundlePathSchema,
+  })
+  .strict();
+export type ExtensionAgentProfileAsset = z.infer<typeof ExtensionAgentProfileAssetSchema>;
+
+/** A reusable worker template. Installation never executes its files. */
+export const AgentProfilePayloadSchema = z
+  .object({
+    sourceTemplateName: z.string().min(1),
+    description: z.string(),
+    agentDefaults: z
+      .object({
+        role: z
+          .string()
+          .trim()
+          .min(1)
+          .max(100)
+          .refine(
+            (role) => !["lead", "extension"].includes(role.trim().toLowerCase()),
+            "A profile must declare a worker role",
+          ),
+        capabilities: z.array(z.string()),
+        maxTasks: z.number().int().min(1).max(100),
+        isLead: z.literal(false),
+      })
+      .strict(),
+    files: z
+      .object({
+        claudeMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
+        soulMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
+        identityMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
+        toolsMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
+        heartbeatMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
+        setupScript: z.string().max(MAX_PROFILE_FILE_LENGTH),
+      })
+      .strict(),
+  })
+  .strict();
+export type AgentProfilePayload = z.infer<typeof AgentProfilePayloadSchema>;
+
 /** The content of a workflow file an extension ships (`assets.workflows[].file`). */
 export const ExtensionWorkflowFileSchema = z
   .object({
@@ -4421,6 +4509,8 @@ export const ExtensionWorkflowFileSchema = z
     cooldown: CooldownConfigSchema.optional(),
     input: z.record(z.string(), InputValueSchema).optional(),
     triggerSchema: z.record(z.string(), z.unknown()).optional(),
+    requires: z.array(AutomationIntegrationIdSchema).optional(),
+    placeholders: z.array(z.string().min(1)).optional(),
   })
   .strict();
 export type ExtensionWorkflowFile = z.infer<typeof ExtensionWorkflowFileSchema>;
@@ -4440,6 +4530,7 @@ export const ExtensionManifestSchema = z
         schedules: z.array(ExtensionScheduleAssetSchema).readonly().optional(),
         workflows: z.array(ExtensionWorkflowAssetSchema).readonly().optional(),
         skills: z.array(ExtensionSkillAssetSchema).readonly().optional(),
+        agentProfiles: z.array(ExtensionAgentProfileAssetSchema).readonly().optional(),
       })
       .strict(),
     homepage: z.string().url().optional(),
@@ -4460,7 +4551,8 @@ export const ExtensionManifestSchema = z
       !manifest.assets.scripts?.length &&
       !manifest.assets.schedules?.length &&
       !manifest.assets.workflows?.length &&
-      !manifest.assets.skills?.length
+      !manifest.assets.skills?.length &&
+      !manifest.assets.agentProfiles?.length
     ) {
       ctx.addIssue({
         code: "custom",
@@ -4485,9 +4577,12 @@ export const ExtensionManifestSchema = z
       checkName("script", script.name, ["assets", "scripts", index, "name"]);
       scriptNames.add(script.name);
     }
+    for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
+      checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);
+    }
     for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
       checkName("schedule", schedule.name, ["assets", "schedules", index, "name"]);
-      if (!scriptNames.has(schedule.script)) {
+      if (schedule.script !== undefined && !scriptNames.has(schedule.script)) {
         ctx.addIssue({
           code: "custom",
           path: ["assets", "schedules", index, "script"],

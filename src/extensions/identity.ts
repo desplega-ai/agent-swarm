@@ -110,11 +110,52 @@ export async function extensionAssetIdentity(
       !live ||
       !declared ||
       live.name !== declared.name ||
-      live.targetType !== "script" ||
-      live.scriptName !== declared.script ||
-      canonical(JSON.parse(live.scriptArgs ?? "{}")) !== canonical(declared.args ?? {})
+      canonical(JSON.parse(live.requiredParams ?? "[]")) !==
+        canonical(declared.placeholders ?? []) ||
+      canonical(JSON.parse(live.requires ?? "[]")) !== canonical(declared.requires ?? [])
     ) {
       throw new Error("The managed schedule no longer matches its declared target");
+    }
+    if (declared.script) {
+      if (
+        live.targetType !== "script" ||
+        live.scriptName !== declared.script ||
+        live.workflowId ||
+        live.taskTemplate ||
+        canonical(JSON.parse(live.scriptArgs ?? "{}")) !== canonical(declared.args ?? {})
+      ) {
+        throw new Error("The managed schedule no longer matches its declared script");
+      }
+    } else if (declared.workflow) {
+      const target = live.workflowId
+        ? await getStorage().repos.workflows.findWorkflowById(live.workflowId)
+        : null;
+      const owners = target
+        ? await getStorage().repos.extensions.findAssetsById("workflow", target.id)
+        : [];
+      if (
+        live.targetType !== "workflow" ||
+        live.scriptName ||
+        live.taskTemplate ||
+        !target ||
+        target.name !== declared.workflow ||
+        owners.length !== 1 ||
+        owners[0]!.extensionId !== identity.extensionId
+      ) {
+        throw new Error("The managed schedule no longer matches its declared workflow");
+      }
+      // Verify the exact active workflow definition before granting its package identity.
+      await extensionAssetIdentity("workflow", target.id);
+    } else if (
+      !declared.task ||
+      live.targetType !== "agent-task" ||
+      live.workflowId ||
+      live.scriptName ||
+      live.taskTemplate !== files[declared.task] ||
+      (live.taskType ?? null) !== (declared.taskType ?? null) ||
+      canonical(JSON.parse(live.tags ?? "[]")) !== canonical(declared.tags ?? [])
+    ) {
+      throw new Error("The managed schedule no longer matches its declared task");
     }
   } else {
     const { getWorkflow } = await import("../be/db");
@@ -126,7 +167,9 @@ export async function extensionAssetIdentity(
       !live ||
       !declared ||
       live.name !== declared.name ||
-      canonical(live.definition) !== canonical(declared.definition)
+      canonical(live.definition) !== canonical(declared.definition) ||
+      canonical(live.requiredParams ?? []) !== canonical(declared.placeholders ?? []) ||
+      canonical(live.requires ?? []) !== canonical(declared.requires ?? [])
     ) {
       throw new Error("The managed workflow no longer matches its declared definition");
     }

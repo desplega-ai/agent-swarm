@@ -1,4 +1,5 @@
 import { agentFsWebhooksContract } from "./agent-fs-webhooks";
+import { agentProfilesContract } from "./agent-profiles";
 import { agentsContract } from "./agents";
 import { assetsContract } from "./assets";
 import { chatContract } from "./chat";
@@ -37,6 +38,7 @@ export type { ContractEngine } from "./env";
 /** The repository contract suite. Every engine runs all of it. */
 export function runStorageContract(engine: ContractEngine): void {
   clientContract(engine);
+  agentProfilesContract(engine);
   extensionsContract(engine);
   modelsContract(engine);
   runtimePoolsContract(engine);

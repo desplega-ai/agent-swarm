@@ -5,6 +5,7 @@ import type { SqlExecutor } from "./executor";
 import type { MemorySearchIndexes } from "./memory-indexes";
 import type { QueryReader } from "./query-reader";
 import type { AgentFsWebhooksRepository } from "./repositories/agent-fs-webhooks";
+import type { AgentProfilesRepository } from "./repositories/agent-profiles";
 import type { AgentsRepository } from "./repositories/agents";
 import type { AssetsRepository } from "./repositories/assets";
 import type { ChatRepository } from "./repositories/chat";
@@ -37,6 +38,7 @@ import type { WorkflowsRepository } from "./repositories/workflows";
 
 /** Every domain repository, by domain name. */
 export type Repositories = {
+  agentProfiles: AgentProfilesRepository;
   extensions: ExtensionsRepository;
   models: ModelsRepository;
   runtimePools: RuntimePoolsRepository;

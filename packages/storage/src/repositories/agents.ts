@@ -58,6 +58,8 @@ export type AgentRow = {
   runtime_pool_id: string | null;
   runtime_provision_attempts: number;
   runtime_provision_retry_at: string | null;
+  sourceAgentProfileId: string | null;
+  sourceAgentProfileRevision: number | null;
 };
 
 export type NewAgent = {

@@ -1,4 +1,5 @@
 import {
+  AgentProfilesRepository,
   type Capabilities,
   type DbClient,
   type QueryReader,
@@ -64,6 +65,7 @@ export function createPostgresStorage(client: DbClient, options: PostgresStorage
     ...(options.queryReader ? { queryReader: options.queryReader } : {}),
     memoryIndexes: new PostgresMemoryIndexes(memory, options.vectorSearch, client),
     repos: {
+      agentProfiles: new AgentProfilesRepository(executor),
       extensions: new PostgresExtensionsRepository(executor),
       models: new PostgresModelsRepository(executor),
       runtimePools: new PostgresRuntimePoolsRepository(executor),

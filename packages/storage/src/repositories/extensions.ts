@@ -120,7 +120,7 @@ export type ExtensionColumnUpdate = {
 export type ExtensionAssetRow = {
   id: string;
   extensionId: string;
-  kind: "script" | "schedule" | "workflow" | "skill";
+  kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
   assetId: string;
   name: string;
   seededHash: string;

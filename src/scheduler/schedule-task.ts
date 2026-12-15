@@ -1,13 +1,21 @@
 import { createTaskExtended, getAgentById, getTaskById } from "@/be/db";
+import { taskProfileError } from "@/be/db/model-profiles";
 import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { carryUnhandledSteering } from "@/be/steering";
 import { getStorage } from "@/be/storage";
+import {
+  type ExtensionIdentity,
+  extensionAssetIdentity,
+  resolveExtensionIdentity,
+} from "@/extensions/identity";
 import { chatThreadOfContextKey, scheduleContextKey } from "@/tasks/context-key";
 import {
   type PreparedTaskCreate,
   prepareTaskWithSiblingAwareness,
 } from "@/tasks/sibling-awareness";
 import type { AgentTask, ScheduledTask } from "@/types";
+import { getCurrentRequestUserId, runWithRequestAuth } from "@/utils/request-auth-context";
+import { assertScheduleSnapshot } from "./schedule-snapshot";
 
 /**
  * Whether the task's own answer is posted to its chat thread. Mirrors the
@@ -50,6 +58,11 @@ async function scheduleTaskContextKey(schedule: ScheduledTask): Promise<string> 
   return scheduleContextKey({ scheduleId: schedule.id });
 }
 
+type PreparedScheduleTask = PreparedTaskCreate & {
+  extensionIdentity?: ExtensionIdentity | null;
+  scheduleSnapshot?: ScheduledTask;
+};
+
 /**
  * Run the `pre.task.create` extension hooks for a schedule firing. Call this OUTSIDE
  * the transaction that creates the task: the dispatcher skips hooks while a
@@ -58,11 +71,28 @@ async function scheduleTaskContextKey(schedule: ScheduledTask): Promise<string> 
 export async function prepareStandaloneScheduleTask(
   schedule: ScheduledTask,
   extraTags: string[] = [],
-): Promise<PreparedTaskCreate> {
+  expectedIdentity?: ExtensionIdentity | null,
+  sourceSnapshot?: ScheduledTask,
+): Promise<PreparedScheduleTask> {
   if (!schedule.taskTemplate) {
     throw new Error(`Schedule "${schedule.name}" has no taskTemplate (targetType=agent-task)`);
   }
-  return await prepareTaskWithSiblingAwareness(
+
+  const identity = await extensionAssetIdentity("schedule", schedule.id);
+  if (
+    expectedIdentity !== undefined &&
+    ((identity?.extensionId ?? null) !== (expectedIdentity?.extensionId ?? null) ||
+      (identity?.version ?? null) !== (expectedIdentity?.version ?? null))
+  ) {
+    throw new Error("The schedule installation changed before task preparation");
+  }
+
+  if (identity) {
+    const profileError = await taskProfileError({ ...schedule, agentId: schedule.targetAgentId });
+    if (profileError) throw new Error(profileError);
+  }
+  const extension = identity ? await resolveExtensionIdentity(identity) : undefined;
+  const prepared = await prepareTaskWithSiblingAwareness(
     schedule.taskTemplate,
     {
       key: schedule.key,
@@ -79,7 +109,9 @@ export async function prepareStandaloneScheduleTask(
       modelGroup: schedule.modelGroup,
       scheduleId: schedule.id,
       source: "schedule",
-      requestedByUserId: schedule.createdBy,
+      requestedByUserId: extension
+        ? (getCurrentRequestUserId() ?? schedule.createdBy)
+        : schedule.createdBy,
       contextKey: await scheduleTaskContextKey(schedule),
       // Set only by `defer-task`. An explicit parent wins over the sibling-awareness
       // auto-wiring (see withSiblingAwareness in src/tasks/sibling-awareness.ts), so
@@ -89,8 +121,29 @@ export async function prepareStandaloneScheduleTask(
       // creator's onCompleted/onFailed. Other schedules start new work.
       inheritParentFollowUpConfig: schedule.taskType === "deferred" && !!schedule.parentTaskId,
     },
-    { origin: "schedule" },
+    {
+      origin: "schedule",
+      ...(extension
+        ? {
+            requestInfo: {
+              extension,
+              callOrigin: "extension",
+              sessionId: undefined,
+              agentId: undefined,
+              runtimeInstanceId: undefined,
+              sourceTaskId: undefined,
+              auditSourceTaskId: undefined,
+              contextKey: undefined,
+            },
+          }
+        : {}),
+    },
   );
+  return {
+    ...prepared,
+    extensionIdentity: identity,
+    scheduleSnapshot: sourceSnapshot ?? (identity ? schedule : undefined),
+  };
 }
 
 /**
@@ -100,11 +153,28 @@ export async function prepareStandaloneScheduleTask(
 export async function createStandaloneScheduleTask(
   schedule: ScheduledTask,
   extraTags: string[] = [],
-  prepared?: PreparedTaskCreate,
+  prepared?: PreparedScheduleTask,
 ): Promise<AgentTask> {
-  const { description, options } =
-    prepared ?? (await prepareStandaloneScheduleTask(schedule, extraTags));
-  const task = await createTaskExtended(description, options);
+  const ready = prepared ?? (await prepareStandaloneScheduleTask(schedule, extraTags));
+  const { description, options } = ready;
+  if (ready.scheduleSnapshot) await assertScheduleSnapshot(ready.scheduleSnapshot);
+  if (ready.extensionIdentity) {
+    const profileError = await taskProfileError(options);
+    if (profileError) throw new Error(profileError);
+  }
+  const identity = await extensionAssetIdentity("schedule", schedule.id);
+  if (
+    (identity?.extensionId ?? null) !== (ready.extensionIdentity?.extensionId ?? null) ||
+    (identity?.version ?? null) !== (ready.extensionIdentity?.version ?? null)
+  ) {
+    throw new Error("The schedule installation changed during task preparation");
+  }
+  const extension = ready.extensionIdentity
+    ? await resolveExtensionIdentity(ready.extensionIdentity)
+    : null;
+  const task = extension
+    ? await runWithRequestAuth(extension, () => createTaskExtended(description, options))
+    : await createTaskExtended(description, options);
   // Both timer and event dispatch wrap this helper in a transaction. Transfer
   // pending watchers before the resume task becomes visible or its schedule is
   // disabled; their own schedules retain the original ceilings.

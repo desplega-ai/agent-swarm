@@ -35437,8 +35437,18 @@ export interface components {
                     /** @description Schedule name. Must start with `<extension name>-`. */
                     name: string;
                     description?: string;
-                    /** @description Name of a script declared in `assets.scripts`. */
-                    script: string;
+                    /** @description Name of a script declared in assets.scripts. */
+                    script?: string;
+                    /** @description Name of a workflow declared in this bundle. */
+                    workflow?: string;
+                    /** @description Bundle path of the Markdown task prompt. */
+                    task?: string;
+                    taskType?: string;
+                    tags?: string[];
+                    /** @enum {string} */
+                    modelTier?: "smol" | "regular" | "smart" | "ultra";
+                    requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
+                    placeholders?: string[];
                     cronExpression?: string;
                     intervalMs?: number;
                     timezone?: string;
@@ -35452,6 +35462,10 @@ export interface components {
                 }[];
                 skills?: {
                     /** @description Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
+                    dir: string;
+                }[];
+                agentProfiles?: {
+                    name: string;
                     dir: string;
                 }[];
             };
@@ -36973,27 +36987,27 @@ export interface operations {
                         assets: {
                             created: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             updated: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             skipped: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                         } | null;
@@ -37153,12 +37167,12 @@ export interface operations {
                         assets: {
                             deleted: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                             detached: {
                                 /** @enum {string} */
-                                kind: "script" | "schedule" | "workflow" | "skill";
+                                kind: "script" | "schedule" | "workflow" | "skill" | "agent-profile";
                                 name: string;
                             }[];
                         };

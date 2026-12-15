@@ -527,6 +527,7 @@
     }
   },
   "agents": {
+    "sourceAgentProfileId": { "exempt": "identifier retained after source profile removal" },
     "id": {
       "exempt": "identifier"
     },
@@ -1159,6 +1160,32 @@
     "data": "scrubbed",
     "createdAt": {
       "exempt": "timestamp"
+    }
+  },
+  "agent_profiles": {
+    "id": {
+      "exempt": "identifier"
+    },
+    "name": {
+      "exempt": "validated asset name"
+    },
+    "description": {
+      "exempt": "template content must retain exact bytes"
+    },
+    "payload": {
+      "exempt": "normalized inert template files and defaults must retain exact bytes"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "updatedAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "identifier"
+    },
+    "updated_by": {
+      "exempt": "identifier"
     }
   },
   "extension_assets": {

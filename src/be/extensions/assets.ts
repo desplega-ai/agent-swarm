@@ -14,11 +14,14 @@
  * when called.
  */
 import type { ExtensionAssetRow as StoredExtensionAssetRow } from "@desplega/storage";
+import { parseAgentProfile } from "../../extensions/agent-profiles";
 import { parseWorkflowText, skillDirs } from "../../extensions/manifest-format";
 import { calculateNextRun } from "../../scheduler/scheduler";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
 import type {
+  AgentProfilePayload,
+  AutomationIntegrationId,
   ExtensionManifest,
   ExtensionWorkflowFile,
   ScheduledTask,
@@ -29,6 +32,7 @@ import type {
 import { getExecutorRegistry } from "../../workflows";
 import { validateDefinition } from "../../workflows/definition";
 import { extensionWorkflowDefinitionProblems } from "../../workflows/extension-nodes";
+import { getAutomationSetupStates, preflightAutomation } from "../automation-preflight";
 import {
   computeContentHash,
   createScheduledTask,
@@ -55,7 +59,7 @@ import { typecheckScript } from "../scripts/typecheck";
 import { type ParsedSkill, parseSkillContent } from "../skill-parser";
 import { getStorage } from "../storage";
 
-export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill";
+export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill" | "agent-profile";
 
 /**
  * Every script field the install writes. A user edit to any of them (the source, or
@@ -77,15 +81,26 @@ type ScheduleSpec = {
   description: string | null;
   /** The target: a user who points the schedule elsewhere has edited it. */
   targetType: ScheduledTask["targetType"];
-  workflowId: string | null;
+  workflowName: string | null;
   taskTemplate: string | null;
-  scriptName: string;
+  taskType: string | null;
+  tags: string[];
+  scriptName: string | null;
+  requiredParams: string[];
+  requires: AutomationIntegrationId[];
+
   cronExpression: string | null;
   intervalMs: number | null;
   timezone: string;
   scriptArgs: Record<string, unknown>;
 };
-type SchedulePlan = { kind: "schedule"; name: string; spec: ScheduleSpec; hash: string };
+type SchedulePlan = {
+  kind: "schedule";
+  name: string;
+  spec: ScheduleSpec;
+  modelTier?: ScheduledTask["modelTier"];
+  hash: string;
+};
 
 export type WorkflowSpec = {
   name: string;
@@ -96,7 +111,11 @@ export type WorkflowSpec = {
   input: ExtensionWorkflowFile["input"] | null;
   triggerSchema: ExtensionWorkflowFile["triggerSchema"] | null;
 };
-type WorkflowPlan = { kind: "workflow"; name: string; spec: WorkflowSpec; hash: string };
+type ExtensionWorkflowSpec = WorkflowSpec & {
+  requiredParams: string[];
+  requires: AutomationIntegrationId[];
+};
+type WorkflowPlan = { kind: "workflow"; name: string; spec: ExtensionWorkflowSpec; hash: string };
 
 export type SkillFileSpec = { path: string; content: string };
 /**
@@ -131,13 +150,20 @@ type SkillPlan = {
   hash: string;
 };
 
-type Plan = ScriptPlan | SchedulePlan | WorkflowPlan | SkillPlan;
+type AgentProfilePlan = {
+  kind: "agent-profile";
+  name: string;
+  payload: AgentProfilePayload;
+  hash: string;
+};
+type Plan = ScriptPlan | SchedulePlan | WorkflowPlan | SkillPlan | AgentProfilePlan;
 
 export type AssetPlan = {
   scripts: ScriptPlan[];
   schedules: SchedulePlan[];
   workflows: WorkflowPlan[];
   skills: SkillPlan[];
+  agentProfiles: AgentProfilePlan[];
 };
 
 export type PreflightResult = { ok: true; plan: AssetPlan } | { ok: false; diagnostics: string[] };
@@ -208,15 +234,43 @@ export function liveScriptSpec(script: ScriptRecord): ScriptSpec {
   };
 }
 
-function liveScheduleSpec(schedule: ScheduledTask): ScheduleSpec {
+// Keep the hashes of existing script schedules and workflows byte-compatible.
+// Only new target types need a workflow name instead of the old null ID.
+function scheduleHash(spec: ScheduleSpec): string {
+  const { workflowName, taskType, tags, requires, requiredParams, ...target } = spec;
+  return hashOf({
+    ...target,
+    ...(target.targetType === "script" && !workflowName ? { workflowId: null } : { workflowName }),
+    taskType: taskType ?? undefined,
+    tags: tags.length ? tags : undefined,
+    requires: requires.length ? requires : undefined,
+    requiredParams: requiredParams.length ? requiredParams : undefined,
+  });
+}
+
+function workflowHash(spec: ExtensionWorkflowSpec): string {
+  return hashOf({
+    ...spec,
+    requires: spec.requires.length ? spec.requires : undefined,
+    requiredParams: spec.requiredParams.length ? spec.requiredParams : undefined,
+  });
+}
+
+async function liveScheduleSpec(schedule: ScheduledTask): Promise<ScheduleSpec | null> {
+  const workflow = schedule.workflowId ? await getWorkflow(schedule.workflowId) : null;
+  if (schedule.targetType === "workflow" && !workflow) return null;
   return {
     name: schedule.name,
     // An update writes "" for a missing description; hash it as missing.
     description: schedule.description || null,
     targetType: schedule.targetType,
-    workflowId: schedule.workflowId ?? null,
+    workflowName: workflow?.name ?? null,
     taskTemplate: schedule.taskTemplate ?? null,
-    scriptName: schedule.scriptName ?? "",
+    scriptName: schedule.scriptName ?? null,
+    taskType: schedule.taskType ?? null,
+    tags: [...(schedule.tags ?? [])],
+    requiredParams: schedule.requiredParams ?? [],
+    requires: [...(schedule.requires ?? [])],
     cronExpression: schedule.cronExpression ?? null,
     intervalMs: schedule.intervalMs ?? null,
     timezone: schedule.timezone,
@@ -334,29 +388,6 @@ export async function preflightAssets(
     scripts.push({ kind: "script", name: script.name, ...spec, hash: scriptHash(spec) });
   }
 
-  const schedules: SchedulePlan[] = [];
-  for (const schedule of manifest.assets.schedules ?? []) {
-    const spec: ScheduleSpec = {
-      name: schedule.name,
-      description: schedule.description || null,
-      targetType: "script",
-      workflowId: null,
-      taskTemplate: null,
-      scriptName: schedule.script,
-      cronExpression: schedule.cronExpression ?? null,
-      intervalMs: schedule.intervalMs ?? null,
-      timezone: schedule.timezone ?? "UTC",
-      scriptArgs: schedule.args ?? {},
-    };
-    try {
-      calculateNextRun(timingOf(spec));
-    } catch (error) {
-      diagnostics.push(`schedule ${schedule.name}: ${errorText(error)}`);
-      continue;
-    }
-    schedules.push({ kind: "schedule", name: schedule.name, spec, hash: hashOf(spec) });
-  }
-
   const workflows: WorkflowPlan[] = [];
   for (const asset of manifest.assets.workflows ?? []) {
     const text = files[asset.file];
@@ -381,7 +412,7 @@ export async function preflightAssets(
       diagnostics.push(...runtimeProblems.map((problem) => `workflow ${parsed.name}: ${problem}`));
       continue;
     }
-    const spec: WorkflowSpec = {
+    const spec: ExtensionWorkflowSpec = {
       name: parsed.name,
       description: parsed.description || null,
       definition: parsed.definition,
@@ -389,8 +420,53 @@ export async function preflightAssets(
       cooldown: parsed.cooldown ?? null,
       input: parsed.input ?? null,
       triggerSchema: parsed.triggerSchema ?? null,
+      requiredParams: parsed.placeholders ?? [],
+      requires: parsed.requires ?? [],
     };
-    workflows.push({ kind: "workflow", name: parsed.name, spec, hash: hashOf(spec) });
+    workflows.push({ kind: "workflow", name: parsed.name, spec, hash: workflowHash(spec) });
+  }
+
+  const schedules: SchedulePlan[] = [];
+  for (const schedule of manifest.assets.schedules ?? []) {
+    const spec: ScheduleSpec = {
+      name: schedule.name,
+      description: schedule.description || null,
+      targetType: schedule.script ? "script" : schedule.workflow ? "workflow" : "agent-task",
+      workflowName: schedule.workflow ?? null,
+      taskTemplate: schedule.task ? (files[schedule.task] ?? null) : null,
+      taskType: schedule.taskType ?? null,
+      tags: [...(schedule.tags ?? [])],
+      scriptName: schedule.script ?? null,
+      requiredParams: [...(schedule.placeholders ?? [])],
+      requires: [...(schedule.requires ?? [])],
+      cronExpression: schedule.cronExpression ?? null,
+      intervalMs: schedule.intervalMs ?? null,
+      timezone: schedule.timezone ?? "UTC",
+      scriptArgs: schedule.args ?? {},
+    };
+    if (schedule.task && !spec.taskTemplate?.trim()) {
+      diagnostics.push(`schedule ${schedule.name}: task prompt is missing or empty`);
+      continue;
+    }
+    if (schedule.workflow && !workflows.some((workflow) => workflow.name === schedule.workflow)) {
+      diagnostics.push(
+        `schedule ${schedule.name}: workflow "${schedule.workflow}" is not declared in this bundle`,
+      );
+      continue;
+    }
+    try {
+      calculateNextRun(timingOf(spec));
+    } catch (error) {
+      diagnostics.push(`schedule ${schedule.name}: ${errorText(error)}`);
+      continue;
+    }
+    schedules.push({
+      kind: "schedule",
+      name: schedule.name,
+      spec,
+      modelTier: schedule.modelTier,
+      hash: scheduleHash(spec),
+    });
   }
 
   const skills: SkillPlan[] = [];
@@ -429,6 +505,20 @@ export async function preflightAssets(
     });
   }
 
+  const agentProfiles: AgentProfilePlan[] = [];
+  for (const profile of manifest.assets.agentProfiles ?? []) {
+    try {
+      const { payload } = parseAgentProfile(profile.dir, files);
+      agentProfiles.push({
+        kind: "agent-profile",
+        name: profile.name,
+        payload,
+        hash: hashOf({ payload, description: payload.description }),
+      });
+    } catch (error) {
+      diagnostics.push(`agent-profile ${profile.name}: ${errorText(error)}`);
+    }
+  }
   const seen = new Set<string>();
   for (const item of [...workflows, ...skills]) {
     const key = `${item.kind}:${item.name}`;
@@ -438,7 +528,7 @@ export async function preflightAssets(
 
   return diagnostics.length > 0
     ? { ok: false, diagnostics }
-    : { ok: true, plan: { scripts, schedules, workflows, skills } };
+    : { ok: true, plan: { scripts, schedules, workflows, skills, agentProfiles } };
 }
 
 function errorText(error: unknown): string {
@@ -459,7 +549,8 @@ function timingOf(spec: {
 
 // ─── Adapters ───────────────────────────────────────────────────────────────
 
-type Live = { id: string; hash: string };
+// A missing dependency prevents comparison. Never adopt or delete an unverifiable asset.
+type Live = { id: string; hash: string | null };
 type Actor = string | null;
 
 type Adapter<P extends Plan> = {
@@ -521,9 +612,12 @@ async function writeScript(plan: ScriptPlan, agentId: string | undefined, actor:
 const scheduleAdapter: Adapter<SchedulePlan> = {
   async find(name) {
     const schedule = await getScheduledTaskByName(name);
-    return schedule ? { id: schedule.id, hash: hashOf(liveScheduleSpec(schedule)) } : null;
+    if (!schedule) return null;
+    const spec = await liveScheduleSpec(schedule);
+    return { id: schedule.id, hash: spec && scheduleHash(spec) };
   },
   async create(plan, agentId, actor) {
+    const workflowId = await scheduleWorkflowId(plan);
     const schedule = await createScheduledTask({
       name: plan.spec.name,
       description: plan.spec.description ?? undefined,
@@ -531,7 +625,15 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
       intervalMs: plan.spec.intervalMs ?? undefined,
       timezone: plan.spec.timezone,
       targetType: plan.spec.targetType,
-      scriptName: plan.spec.scriptName,
+      workflowId,
+      taskTemplate: plan.spec.taskTemplate ?? undefined,
+      taskType: plan.spec.taskType ?? undefined,
+      tags: plan.spec.tags,
+      modelTier: plan.modelTier,
+      requiredParams: plan.spec.requiredParams,
+      requires: plan.spec.requires,
+      params: {},
+      scriptName: plan.spec.scriptName ?? undefined,
       scriptArgs: plan.spec.scriptArgs,
       enabled: false,
       nextRunAt: undefined,
@@ -553,6 +655,17 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
       cronExpression: spec.cronExpression,
       intervalMs: spec.intervalMs,
       timezone: spec.timezone,
+      targetType: spec.targetType,
+      workflowId: (await scheduleWorkflowId(plan)) ?? null,
+      taskTemplate: spec.taskTemplate,
+      taskType: spec.taskType,
+      tags: spec.tags,
+      requiredParams: spec.requiredParams,
+      requires: spec.requires,
+      // Model selection and worker assignment remain operator settings.
+      ...(spec.targetType !== "agent-task"
+        ? { model: null, modelTier: null, profile: null, modelGroup: null, targetAgentId: null }
+        : {}),
       scriptName: spec.scriptName,
       scriptArgs: spec.scriptArgs,
       ...(live.enabled && timingChanged ? { nextRunAt: calculateNextRun(timingOf(spec)) } : {}),
@@ -570,6 +683,7 @@ const scheduleAdapter: Adapter<SchedulePlan> = {
     async set(id, on, actor) {
       const schedule = await getScheduledTaskById(id);
       if (!schedule) return;
+      if (on && !(await scheduleReady(schedule))) return;
       await updateScheduledTask(id, {
         enabled: on,
         // Disable must null nextRunAt; enable recomputes it (same rule as PUT /api/schedules).
@@ -588,7 +702,16 @@ async function findWorkflowByName(name: string): Promise<Workflow | null> {
 const workflowAdapter: Adapter<WorkflowPlan> = {
   async find(name) {
     const workflow = await findWorkflowByName(name);
-    return workflow ? { id: workflow.id, hash: hashOf(liveWorkflowSpec(workflow)) } : null;
+    return workflow
+      ? {
+          id: workflow.id,
+          hash: workflowHash({
+            ...liveWorkflowSpec(workflow),
+            requiredParams: workflow.requiredParams ?? [],
+            requires: workflow.requires ?? [],
+          }),
+        }
+      : null;
   },
   async create(plan, agentId, actor) {
     const workflow = await createWorkflow({
@@ -599,6 +722,9 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
       cooldown: plan.spec.cooldown ?? undefined,
       input: plan.spec.input ?? undefined,
       triggerSchema: plan.spec.triggerSchema ?? undefined,
+      requiredParams: plan.spec.requiredParams,
+      requires: plan.spec.requires,
+      params: {},
       createdByAgentId: agentId,
       createdBy: actor ?? undefined,
       enabled: false,
@@ -613,11 +739,27 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
       cooldown: plan.spec.cooldown ?? null,
       input: plan.spec.input ?? null,
       triggerSchema: plan.spec.triggerSchema ?? null,
+      requiredParams: plan.spec.requiredParams,
+      requires: plan.spec.requires,
       updatedBy: actor,
       updatedByAgentId: agentId,
     });
   },
   async remove(row) {
+    // Keep local schedules and their target IDs. Never transfer package code to a local owner.
+    const dependents = await getStorage().repos.schedules.listScheduledTasks({
+      targetType: "workflow",
+      workflowId: row.assetId,
+      hideCompleted: true,
+    });
+    for (const schedule of dependents) {
+      await updateScheduledTask(schedule.id, {
+        enabled: false,
+        nextRunAt: null,
+        lastErrorAt: new Date().toISOString(),
+        lastErrorMessage: `Missing workflow "${row.name}". Choose another workflow before enabling this schedule.`,
+      });
+    }
     await deleteWorkflow(row.assetId);
   },
   enabled: {
@@ -625,6 +767,14 @@ const workflowAdapter: Adapter<WorkflowPlan> = {
       return (await getWorkflow(id))?.enabled ?? null;
     },
     async set(id, on, actor) {
+      const workflow = await getWorkflow(id);
+      if (
+        on &&
+        (!workflow ||
+          preflightAutomation({ ...workflow, kind: "workflow" }, await getAutomationSetupStates())
+            .state === "needs_setup")
+      )
+        return;
       await updateWorkflow(id, { enabled: on, ...(actor ? { updatedBy: actor } : {}) });
     },
   },
@@ -690,19 +840,92 @@ const skillAdapter: Adapter<SkillPlan> = {
   },
 };
 
+async function scheduleWorkflowId(plan: SchedulePlan): Promise<string | undefined> {
+  if (!plan.spec.workflowName) return undefined;
+  const workflow = await findWorkflowByName(plan.spec.workflowName);
+  if (!workflow)
+    throw new ExtensionAssetConflictError([`Missing workflow "${plan.spec.workflowName}"`]);
+  return workflow.id;
+}
+
+async function scheduleReady(schedule: ScheduledTask): Promise<boolean> {
+  if (
+    preflightAutomation({ ...schedule, kind: "schedule" }, await getAutomationSetupStates())
+      .state === "needs_setup"
+  )
+    return false;
+  if (schedule.targetType === "workflow")
+    return !!schedule.workflowId && (await getWorkflow(schedule.workflowId))?.enabled === true;
+  if (schedule.targetType === "script")
+    return (
+      !!schedule.scriptName && !!(await getScript({ name: schedule.scriptName, scope: "global" }))
+    );
+  return !!schedule.taskTemplate;
+}
+
+const agentProfileAdapter: Adapter<AgentProfilePlan> = {
+  async find(name) {
+    const profile = await getStorage().repos.agentProfiles.findByName(name);
+    return profile
+      ? {
+          id: profile.id,
+          hash: hashOf({ payload: JSON.parse(profile.payload), description: profile.description }),
+        }
+      : null;
+  },
+  async create(plan, _agentId, actor) {
+    const id = crypto.randomUUID();
+    await getStorage().repos.agentProfiles.insert(id, {
+      name: plan.name,
+      description: plan.payload.description,
+      payload: JSON.stringify(canonicalJson(plan.payload)),
+      actor,
+      now: new Date().toISOString(),
+    });
+    return id;
+  },
+  async update(plan, id, _agentId, actor) {
+    const repo = getStorage().repos.agentProfiles;
+    const live = await repo.findById(id);
+    if (
+      !live ||
+      !(await repo.update(id, live.revision, {
+        name: plan.name,
+        description: plan.payload.description,
+        payload: JSON.stringify(canonicalJson(plan.payload)),
+        actor,
+        now: new Date().toISOString(),
+      }))
+    )
+      throw new ExtensionAssetConflictError([
+        `Profile "${plan.name}" changed during reconciliation`,
+      ]);
+  },
+  async remove(row) {
+    await getStorage().repos.agentProfiles.delete(row.assetId);
+  },
+};
+
 const ADAPTERS: { [K in ExtensionAssetKind]: Adapter<Extract<Plan, { kind: K }>> } = {
   script: scriptAdapter,
   schedule: scheduleAdapter,
   workflow: workflowAdapter,
   skill: skillAdapter,
+  "agent-profile": agentProfileAdapter,
 };
 
 function adapterFor(kind: ExtensionAssetKind): Adapter<Plan> {
   return ADAPTERS[kind] as Adapter<Plan>;
 }
 
-/** Scripts first (schedules and swarm-script nodes call them), skills last. */
-const KIND_ORDER: ExtensionAssetKind[] = ["script", "schedule", "workflow", "skill"];
+/** Write dependencies before schedules, then skills and agent profiles. */
+const KIND_ORDER: ExtensionAssetKind[] = [
+  "script",
+  "workflow",
+  "schedule",
+  "skill",
+  "agent-profile",
+];
 
 // ─── Provenance ─────────────────────────────────────────────────────────────
 
@@ -772,14 +995,19 @@ export async function reconcileAssets(args: {
 
   const desired: Plan[] = [
     ...args.plan.scripts,
-    ...args.plan.schedules,
     ...args.plan.workflows,
+    ...args.plan.schedules,
     ...args.plan.skills,
+    ...args.plan.agentProfiles,
   ];
   const conflicts: string[] = [];
   for (const item of desired) {
     const row = tracked.get(`${item.kind}:${item.name}`);
     const live = await adapterFor(item.kind).find(item.name);
+    if (live?.hash === null) {
+      conflicts.push(`Schedule "${item.name}" has a missing workflow target`);
+      continue;
+    }
     // A tracked name whose live row has another id was deleted and recreated by
     // someone else: that row is not ours, same as an untracked name.
     if (live && (!row || live.id !== row.assetId)) {
@@ -869,7 +1097,10 @@ export async function setAssetsEnabled(
 ): Promise<void> {
   const by = actor ?? null;
   await getStorage().transaction(async () => {
-    for (const row of await listAssetRows(extensionId)) {
+    const rows = await listAssetRows(extensionId);
+    rows.sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+    if (!on) rows.reverse();
+    for (const row of rows) {
       const toggle = adapterFor(row.kind).enabled;
       if (!toggle) continue;
       const current = await toggle.get(row.assetId);
@@ -879,6 +1110,7 @@ export async function setAssetsEnabled(
         if (row.enabledBefore === null) continue;
         const restore = row.enabledBefore === 1;
         if (restore !== current) await toggle.set(row.assetId, restore, by);
+        // A failed setup check leaves the asset off. Only an explicit enable may start it later.
         await setEnabledBefore(row, null, by);
       } else {
         // Already paused by us: keep the first recorded state.

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import {
+  AgentProfilesRepository,
   type Capabilities,
   type DbClient,
   type MemoryReadExecutor,
@@ -88,6 +89,7 @@ export function createSqliteStorage(client: DbClient, options: SqliteStorageOpti
       searchReader: options.memorySearchReader,
     }),
     repos: {
+      agentProfiles: new AgentProfilesRepository(executor),
       extensions: new SqliteExtensionsRepository(executor),
       models: new SqliteModelsRepository(executor),
       runtimePools: new SqliteRuntimePoolsRepository(executor),

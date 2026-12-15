@@ -24,6 +24,7 @@ const BUNDLED_ENTRIES = [
   "slack-reply-gate",
   "sql-admin-only",
   "task-digest",
+  "worker-profiles",
 ];
 
 describe("predefined extension catalog", () => {

@@ -1,0 +1,8 @@
+name: worker-profiles
+description: Reusable worker profiles from the official templates
+version: 1.0.0
+runtime: api
+assets:
+  agentProfiles:
+    - name: worker-profiles-coder
+      dir: profiles/coder

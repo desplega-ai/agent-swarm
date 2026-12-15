@@ -11,6 +11,7 @@ type ExtensionManifest = {
     schedules?: Array<{ name: string; script: string; intervalMs: number }>;
     workflows?: Array<{ file: string }>;
     skills?: Array<{ dir: string }>;
+    agentProfiles?: Array<{ name: string; dir: string }>;
   };
 };
 
@@ -143,9 +144,23 @@ export const extensionsHookless: Scenario = {
         schedules: [{ name: `${name}-daily`, script: `${name}-run`, intervalMs: 86_400_000 }],
         workflows: [{ file: "workflows/child.yaml" }],
         skills: [{ dir: `skills/${name}-guide` }],
+        agentProfiles: [{ name: `${name}-worker`, dir: "profiles/worker" }],
       },
     };
     let files = {
+      "profiles/worker/config.json": JSON.stringify({
+        name: "fixture-worker",
+        displayName: "Worker",
+        description: "Inert fixture",
+        version: "1.0.0",
+        category: "community",
+        icon: "code",
+        author: "Fixture",
+        createdAt: "2026-12-15",
+        lastUpdatedAt: "2026-12-15",
+        agentDefaults: { role: "worker", capabilities: [], maxTasks: 1 },
+        files: {},
+      }),
       "scripts/run.ts": SCRIPT,
       "workflows/child.yaml": JSON.stringify({
         name: `${name}-child`,
@@ -210,6 +225,7 @@ export const extensionsHookless: Scenario = {
         "installer and runtime identity are distinct",
       );
       expect(inventory(ctx) === before, "installation changed the complete agent inventory");
+      expect(!!assetId(ctx, id, "agent-profile"), "mixed package has no reusable profile");
       const scheduleId = assetId(ctx, id, "schedule");
       const childId = assetId(ctx, id, "workflow");
       const skillRow = ctx.db.get<{ scope: string; ownerAgentId: string | null }>(

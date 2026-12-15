@@ -256,3 +256,77 @@ Durable event origins preserve recursion control after restart and uninstall.
 
 These SDK checks do not sandbox trusted hooks. Hooks execute inside the API process.
 Review imports, direct network requests, and module side effects before activation.
+
+### Schedule targets and setup
+
+A schedule declares exactly one target and one timing mode:
+
+```yaml
+schedules:
+  - name: reports-script
+    script: reports-collect
+    args: { format: json }
+    intervalMs: 86400000
+  - name: reports-workflow
+    workflow: reports-summary
+    cronExpression: "0 9 * * *"
+  - name: reports-task
+    task: tasks/report.md
+    taskType: report
+    tags: [report]
+    modelTier: regular
+    placeholders: [REPORT_NAME]
+    requires: [github]
+    intervalMs: 86400000
+```
+
+The manifest must declare the script and workflow targets in the same bundle.
+Task targets read their prompt from the referenced Markdown file.
+Only script targets accept `args`.
+Only task targets accept `taskType`, `tags`, and a portable `modelTier` default.
+The schedule field `profile` selects a local model profile. It does not select an agent profile.
+Operators can select a worker and a local model after installation.
+Worker changes recheck model compatibility.
+Package updates retain the operator's model selection and parameter values.
+
+Schedules and workflow files accept `requires` and `placeholders`.
+Installation stores placeholders as required parameters and initializes `params` to an empty object.
+Missing parameters, integrations, or targets prevent dispatch, including manual runs.
+Configure values through the existing schedule or workflow update endpoint.
+For example, a task file can contain `Write {{REPORT_NAME}}.`.
+The scheduler renders the configured value before it creates the task.
+
+### Reusable agent profiles
+
+An agent profile stores defaults and files for a future worker.
+It has no execution identity.
+Installation, enablement, and updates create no worker, reserve no slot, and execute no setup script.
+The optional `worker-profiles` catalog package includes the official Coder template:
+
+```yaml
+name: worker-profiles
+description: Reusable worker profiles
+version: 1.0.0
+runtime: api
+assets:
+  agentProfiles:
+    - name: worker-profiles-coder
+      dir: profiles/coder
+```
+
+Each directory contains `config.json` in the existing worker template format.
+The config declares a worker role, capabilities, capacity, and instruction files.
+Supported file keys are `claudeMd`, `soulMd`, `identityMd`, `toolsMd`, `heartbeatMd`, and `setupScript`.
+An absent or null key stores an empty field. Coder omits `heartbeatMd`.
+Every declared path stays inside its profile directory. Undeclared files and unsupported defaults fail validation.
+A profile cannot grant Lead status, choose an agent ID, bind a runtime, or install credentials.
+
+The catalog build copies the official Coder files into a self-contained bundle.
+The API reads that bundle. It neither reads the checkout nor fetches a remote template.
+The remote `TEMPLATE_ID` flow remains separate.
+
+Managed profiles retain their IDs across updates. Content changes increment an integer revision.
+A staged draft preserves the active revision. A disabled parent makes its profiles unavailable for new workers.
+Profile files remain inert. Worker creation needs separate authorization, and setup text needs explicit approval.
+Package changes and removal never synchronize existing workers.
+Uninstall removes pristine managed profiles and preserves independent copies and worker history.

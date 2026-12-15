@@ -307,7 +307,17 @@
         "evidence": "src/be/db.ts:7012 INSERT now = new Date().toISOString() (:7009); only writer"
       }
     },
+    "agent_profiles": {
+      "revision": {
+        "class": "bigint",
+        "evidence": "Repository increments the integer content revision."
+      }
+    },
     "agents": {
+      "sourceAgentProfileRevision": {
+        "class": "bigint",
+        "evidence": "Copied source profile revision, retained after removal."
+      },
       "capabilities": {
         "class": "jsonb",
         "evidence": "agents.ts:447 updateAgentProfile COALESCE(${u.capabilities}) where src/be/db.ts:3990 JSON.stringify or null; DEFAULT '[]'; snapshot restore copies"

@@ -45,10 +45,14 @@ import { handleScheduleTrigger } from "@/workflows/triggers";
 import { computeContentHash } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
 import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
-import { assertExtensionScript, extensionAssetIdentity } from "../extensions/identity";
+import {
+  assertExtensionScript,
+  type ExtensionIdentity,
+  extensionAssetIdentity,
+} from "../extensions/identity";
 import { ensure } from "../utils/business-use";
+import { getCurrentRequestUserId } from "../utils/request-auth-context";
 import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
-
 import {
   dispatchDeferredTaskWait,
   initDeferredTaskWaits,
@@ -57,6 +61,7 @@ import {
   reconcileDeferredTaskWaits,
   stopDeferredTaskWaits,
 } from "./deferred-task-waits";
+import { assertScheduleSnapshot, ScheduleChangedError } from "./schedule-snapshot";
 import { createStandaloneScheduleTask, prepareStandaloneScheduleTask } from "./schedule-task";
 
 export { createStandaloneScheduleTask } from "./schedule-task";
@@ -105,17 +110,29 @@ const SCHEDULE_SCRIPT_TIMEOUT_MS = 60_000;
  * scripts-runtime — no agent/LLM in the loop. Reuses the same `runScriptWithRunCredential()`
  * path as the `swarm-script` workflow executor.
  */
-export async function executeScheduleScript(schedule: ScheduledTask): Promise<void> {
+export async function executeScheduleScript(
+  schedule: ScheduledTask,
+  expectedIdentity?: ExtensionIdentity | null,
+  snapshot?: ScheduledTask,
+): Promise<void> {
   if (!schedule.scriptName) {
     throw new Error(`Schedule "${schedule.name}" has no scriptName (targetType=script)`);
   }
 
+  if (snapshot) await assertScheduleSnapshot(snapshot);
   const script = await getScript({ name: schedule.scriptName, scope: "global" });
   if (!script) {
     throw new Error(`Script '${schedule.scriptName}' not found`);
   }
 
   const extension = await extensionAssetIdentity("schedule", schedule.id);
+  if (
+    expectedIdentity !== undefined &&
+    ((extension?.extensionId ?? null) !== (expectedIdentity?.extensionId ?? null) ||
+      (extension?.version ?? null) !== (expectedIdentity?.version ?? null))
+  ) {
+    throw new Error("The schedule installation changed before script dispatch");
+  }
   if (extension) await assertExtensionScript(extension, script);
   const agentId = extension ? "" : (schedule.createdByAgentId ?? "schedule");
   const args = schedule.scriptArgs ?? {};
@@ -185,6 +202,7 @@ export async function executeScheduleScript(schedule: ScheduledTask): Promise<vo
 
   let output: Awaited<ReturnType<typeof runScriptWithRunCredential>>;
   try {
+    if (snapshot) await assertScheduleSnapshot(snapshot);
     if (extension) {
       output = await runScriptAsExtensionWithRunCredential(
         {
@@ -319,7 +337,10 @@ export async function dispatchScheduleTarget(
   schedule: ScheduledTask,
   extraTags: string[] = [],
 ): Promise<DispatchScheduleResult> {
-  await extensionAssetIdentity("schedule", schedule.id);
+  const snapshot = schedule;
+  const extension = await extensionAssetIdentity("schedule", schedule.id);
+  // A removed installation no longer has an owner. Check that the schedule still exists too.
+  await assertScheduleSnapshot(snapshot);
   const deferred = await dispatchDeferredTaskWait(schedule.id, "ceiling", extraTags);
   if (deferred) return { triggeredWorkflows: false, ...deferred };
 
@@ -357,10 +378,16 @@ export async function dispatchScheduleTarget(
         scheduleName: schedule.name,
         firedAt: new Date().toISOString(),
       };
+      await assertScheduleSnapshot(snapshot);
       const runId = await startWorkflowExecution(workflow, triggerData, registry, {
         triggerType: "schedule",
-        triggeredByAgentId: await scheduledWorkflowPrincipal(schedule, workflow),
-        requestedByUserId: schedule.createdBy,
+        triggeredByAgentId: extension
+          ? undefined
+          : await scheduledWorkflowPrincipal(schedule, workflow),
+        extension: extension ?? undefined,
+        requestedByUserId: extension
+          ? (getCurrentRequestUserId() ?? schedule.createdBy)
+          : schedule.createdBy,
         scheduleId: schedule.id,
       });
       await throwIfWorkflowNeedsSetup(schedule.id, [runId]);
@@ -370,7 +397,7 @@ export async function dispatchScheduleTarget(
       return { triggeredWorkflows: true, workflowRunIds: [runId] };
     }
     case "script": {
-      await executeScheduleScript(schedule);
+      await executeScheduleScript(schedule, extension, snapshot);
       return { triggeredWorkflows: false };
     }
     default: {
@@ -378,7 +405,7 @@ export async function dispatchScheduleTarget(
       let triggeredWorkflows = false;
       let workflowRunIds: string[] | undefined;
       const registry = resolveExecutorRegistry();
-      if (registry) {
+      if (registry && !extension) {
         const runIds = await handleScheduleTrigger(schedule.id, schedule, registry);
         if (runIds.length > 0) {
           await throwIfWorkflowNeedsSetup(schedule.id, runIds);
@@ -391,7 +418,12 @@ export async function dispatchScheduleTarget(
       }
       if (!triggeredWorkflows) {
         // Extension hooks must run before the transaction opens (see schedule-task.ts).
-        const prepared = await prepareStandaloneScheduleTask(schedule, extraTags);
+        const prepared = await prepareStandaloneScheduleTask(
+          schedule,
+          extraTags,
+          extension,
+          snapshot,
+        );
         const task = await getStorage().transaction(async () =>
           createStandaloneScheduleTask(schedule, extraTags, prepared),
         );
@@ -582,7 +614,7 @@ async function claimScheduleOccurrence(
       nextRunAt,
       ...(schedule.scheduleType === "one_time" ? { enabled: false } : {}),
     }))!;
-    return { schedule, claimed, dispatched: undefined };
+    return { schedule: current, claimed, dispatched: undefined };
   });
 }
 
@@ -716,6 +748,8 @@ export async function executeSchedule(
     });
   } catch (err) {
     if (signal?.aborted && !claimed) return;
+    // An operator edit invalidates the occurrence. Do not penalize the new settings.
+    if (err instanceof ScheduleChangedError) return;
     if (err instanceof AutomationNeedsSetupError) {
       // Preflight records its own diagnostic. The claim already advanced the
       // cadence, so no retry/backoff or second schedule advancement is needed.
@@ -923,7 +957,10 @@ export async function dispatchManualSchedule(
     } catch (error) {
       // A script or workflow may already have produced effects. Keep the claim
       // and record the failure. Preflight persists its own diagnostic.
-      if (!(error instanceof AutomationNeedsSetupError)) {
+      if (
+        !(error instanceof AutomationNeedsSetupError) &&
+        !(error instanceof ScheduleChangedError)
+      ) {
         await updateClaimedSchedule(occurrence.claimed, {
           lastErrorAt: new Date().toISOString(),
           lastErrorMessage: (error instanceof Error ? error.message : String(error)).slice(0, 500),

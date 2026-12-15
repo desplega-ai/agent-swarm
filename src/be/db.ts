@@ -5009,7 +5009,7 @@ export interface UpdateScheduledTaskData {
   cronExpression?: string | null;
   intervalMs?: number | null;
   taskTemplate?: string | null;
-  taskType?: string;
+  taskType?: string | null;
   tags?: string[];
   priority?: number;
   targetAgentId?: string | null;

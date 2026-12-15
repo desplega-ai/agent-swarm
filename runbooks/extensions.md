@@ -4,7 +4,7 @@ Operator guide: [docs-site guides/extensions.mdx](../docs-site/content/docs/(doc
 
 Extensions package assets for the swarm. Optional TypeScript hooks run inside the API server.
 Each extension bundle contains a manifest and the files it references.
-A bundle needs at least one asset. It can contain hooks, scripts, schedules, workflows and skills.
+A bundle needs at least one asset. It can contain hooks, scripts, schedules, workflows, skills, and agent profiles.
 Extensions install from the predefined catalog in `templates/extensions/`. With `EXTENSION_ALLOW_INLINE_INSTALL` on they can also install from an inline bundle.
 
 ## Lead activation and trust
@@ -105,12 +105,13 @@ The generator embeds the directory's `README.md`.
 A YAML manifest references it with `# yaml-language-server: $schema=../manifest.schema.json`.
 A JSON manifest references it with `"$schema": "../manifest.schema.json"`.
 
-The manifest can declare four asset lists besides `hooks`:
+The manifest can declare five asset lists besides `hooks`:
 
 - `assets.scripts[]`: `name`, `file`, `description`, and optional `intent` (defaults to `description`).
-- `assets.schedules[]`: `name`, optional `description`, `script`, exactly one of `cronExpression` or `intervalMs`, optional `timezone` (default `UTC`), and optional `args`.
+- `assets.schedules[]`: `name`, one target (`script`, `workflow`, or `task`), one timing mode, optional setup requirements, and target settings.
 - `assets.workflows[]`: `file`, the bundle path of a YAML or JSON workflow file.
 - `assets.skills[]`: `dir`, a bundle directory that holds `SKILL.md` and optional `files/**`.
+- `assets.agentProfiles[]`: `name` and `dir`, the directory containing the template config and declared files.
 
 A workflow file matches `ExtensionWorkflowFileSchema`: optional `$schema`, `name`, optional `description`, `definition`, and optional `triggers`, `cooldown`, `input`, and `triggerSchema`.
 The name comes from the file, not the manifest.
@@ -208,8 +209,8 @@ The operator enables the extension, then installs the skill on each agent with t
 An upgrade is `activate-version` or an install that activates the new version.
 It applies the seed runner's three-way rule (`src/be/seed/runner.ts`).
 Detach keeps the live asset and drops its `extension_assets` row.
-Writes run in dependency order: scripts, schedules, workflows, skills.
-Removal runs in reverse: skills, workflows, schedules, scripts.
+Writes run in dependency order: scripts, workflows, schedules, skills, and agent profiles.
+Removal runs in reverse: agent profiles, skills, schedules, workflows, and scripts.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
 
 ### Inline install
@@ -422,7 +423,7 @@ One route, discriminated by `phase`:
 - Heartbeat events cover remediation after stall classification only.
 - Worker runtime hooks do not run.
 - Extensions install from the catalog. Inline bundles are rejected unless `EXTENSION_ALLOW_INLINE_INSTALL` is on.
-- A bundle needs at least one asset. It can contain hooks, scripts, schedules, workflows and skills.
+- A bundle needs at least one asset. It can contain hooks, scripts, schedules, workflows, skills, and agent profiles.
 - No connections, config defaults, KV seeds, pages, apps, prompt templates, task templates, or `requires.repos`.
 - No `lifecycle.setup` or `lifecycle.teardown`, and no `permissions`.
 - No marketplace or remote install.
@@ -511,3 +512,85 @@ It preserves uncertain subscriptions. Automatic subscriptions need an unchanged 
 If a later seed removed the evidence, the identity stays inactive for review.
 Cleanup archives verified default links and the identity before deletion. It preserves historical actor IDs.
 The public delete guard remains active. Normal restore refuses retired extension identities.
+
+### Schedule targets and setup
+
+A schedule declares exactly one target and one timing mode:
+
+```yaml
+schedules:
+  - name: reports-script
+    script: reports-collect
+    args: { format: json }
+    intervalMs: 86400000
+  - name: reports-workflow
+    workflow: reports-summary
+    cronExpression: "0 9 * * *"
+  - name: reports-task
+    task: tasks/report.md
+    taskType: report
+    tags: [report]
+    modelTier: regular
+    placeholders: [REPORT_NAME]
+    requires: [github]
+    intervalMs: 86400000
+```
+
+The manifest must declare the script and workflow targets in the same bundle.
+Task targets read their prompt from the referenced Markdown file.
+Only script targets accept `args`.
+Only task targets accept `taskType`, `tags`, and a portable `modelTier` default.
+The schedule field `profile` selects a local model profile. It does not select an agent profile.
+Operators can select a worker and a local model after installation.
+Worker changes recheck model compatibility.
+Package updates retain the operator's model selection and parameter values.
+
+Schedules and workflow files accept `requires` and `placeholders`.
+Installation stores placeholders as required parameters and initializes `params` to an empty object.
+Missing parameters, integrations, or targets prevent dispatch, including manual runs.
+When setup is incomplete, enabling the package leaves the affected asset off.
+Configure it through the schedule or workflow update endpoint and enable it explicitly.
+A later package restart respects that disabled state.
+
+A schedule run checks its execution settings again after task hooks finish.
+If the settings changed, the scheduler discards the stale task without increasing the failure count.
+A manual run of a managed schedule records the authenticated user as requester.
+The extension remains the execution identity. Ordinary schedules retain their previous requester rules.
+Managed task schedules also check compatibility between the model and the worker before insertion.
+For example, a task file can contain `Write {{REPORT_NAME}}.`.
+The scheduler renders the configured value before it creates the task.
+
+### Reusable agent profiles
+
+An agent profile stores defaults and files for a future worker.
+It has no execution identity.
+Installation, enablement, and updates create no worker, reserve no slot, and execute no setup script.
+The optional `worker-profiles` catalog package includes the official Coder template:
+
+```yaml
+name: worker-profiles
+description: Reusable worker profiles
+version: 1.0.0
+runtime: api
+assets:
+  agentProfiles:
+    - name: worker-profiles-coder
+      dir: profiles/coder
+```
+
+Each directory contains `config.json` in the existing worker template format.
+The config declares a worker role, capabilities, capacity, and instruction files.
+Supported file keys are `claudeMd`, `soulMd`, `identityMd`, `toolsMd`, `heartbeatMd`, and `setupScript`.
+An absent or null key stores an empty field. Coder omits `heartbeatMd`.
+Every declared path stays inside its profile directory. Undeclared files and unsupported defaults fail validation.
+A profile cannot grant Lead status, choose an agent ID, bind a runtime, or install credentials.
+
+The catalog build copies the official Coder files into a self-contained bundle.
+The API reads that bundle. It neither reads the checkout nor fetches a remote template.
+The remote `TEMPLATE_ID` flow remains separate.
+
+Managed profiles retain their IDs across updates. Content changes increment an integer revision.
+A staged draft preserves the active revision. A disabled parent makes its profiles unavailable for new workers.
+Profile files remain inert. Worker creation needs separate authorization, and setup text needs explicit approval.
+Package changes and removal never synchronize existing workers.
+Uninstall removes pristine managed profiles and preserves independent copies and worker history.

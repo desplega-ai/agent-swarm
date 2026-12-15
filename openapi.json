@@ -2462,7 +2462,59 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 200,
-                      "description": "Name of a script declared in `assets.scripts`."
+                      "description": "Name of a script declared in assets.scripts."
+                    },
+                    "workflow": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Name of a workflow declared in this bundle."
+                    },
+                    "task": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of the Markdown task prompt."
+                    },
+                    "taskType": {
+                      "type": "string",
+                      "maxLength": 50
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "modelTier": {
+                      "type": "string",
+                      "enum": [
+                        "smol",
+                        "regular",
+                        "smart",
+                        "ultra"
+                      ]
+                    },
+                    "requires": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "slack",
+                          "github",
+                          "linear",
+                          "jira",
+                          "gsc",
+                          "agentmail",
+                          "agentfs"
+                        ]
+                      }
+                    },
+                    "placeholders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
                     },
                     "cronExpression": {
                       "type": "string",
@@ -2482,8 +2534,7 @@
                     }
                   },
                   "required": [
-                    "name",
-                    "script"
+                    "name"
                   ],
                   "additionalProperties": false
                 }
@@ -2517,6 +2568,28 @@
                     }
                   },
                   "required": [
+                    "dir"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "agentProfiles": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "dir": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "name",
                     "dir"
                   ],
                   "additionalProperties": false
@@ -27570,7 +27643,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -27594,7 +27668,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -27618,7 +27693,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -27642,7 +27718,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -27666,7 +27743,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -28058,7 +28136,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {
@@ -28082,7 +28161,8 @@
                                   "script",
                                   "schedule",
                                   "workflow",
-                                  "skill"
+                                  "skill",
+                                  "agent-profile"
                                 ]
                               },
                               "name": {

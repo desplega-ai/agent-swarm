@@ -83,10 +83,65 @@
                 "minLength": 1
               },
               "script": {
+                "description": "Name of a script declared in assets.scripts.",
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 200,
-                "description": "Name of a script declared in `assets.scripts`."
+                "maxLength": 200
+              },
+              "workflow": {
+                "description": "Name of a workflow declared in this bundle.",
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "task": {
+                "description": "Bundle path of the Markdown task prompt.",
+                "type": "string",
+                "minLength": 1
+              },
+              "taskType": {
+                "type": "string",
+                "maxLength": 50
+              },
+              "tags": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "modelTier": {
+                "type": "string",
+                "enum": [
+                  "smol",
+                  "regular",
+                  "smart",
+                  "ultra"
+                ]
+              },
+              "requires": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "slack",
+                    "github",
+                    "linear",
+                    "jira",
+                    "gsc",
+                    "agentmail",
+                    "agentfs"
+                  ]
+                }
+              },
+              "placeholders": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
               },
               "cronExpression": {
                 "type": "string",
@@ -110,8 +165,7 @@
               }
             },
             "required": [
-              "name",
-              "script"
+              "name"
             ],
             "additionalProperties": false
           }
@@ -147,6 +201,29 @@
               }
             },
             "required": [
+              "dir"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "agentProfiles": {
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "dir": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "name",
               "dir"
             ],
             "additionalProperties": false

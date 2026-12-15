@@ -1,4 +1,5 @@
 export * from "./agent-fs-webhooks";
+export * from "./agent-profiles";
 export * from "./agents";
 export * from "./assets";
 export * from "./chat";
