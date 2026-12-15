@@ -52,6 +52,7 @@ import {
   setRuntimeCredentialReady,
   upsertRuntimeInstance,
 } from "../be/multi-runtime";
+import { choosePromptCacheTtl, PROMPT_CACHE_TTL_REASONS } from "../be/prompt-cache-ttl";
 import { getUserGrant } from "../be/rbac-roles";
 import { getPoolForAgent, resolvePoolDelivery } from "../be/runtime-pools/db";
 import { isAgentOnDemand, listOnDemandAgentIds } from "../be/runtime-pools/reachability";
@@ -490,6 +491,30 @@ const getAgentSetupScript = route({
     },
     404: { description: "Agent not found" },
   },
+});
+
+const getAgentPromptCacheTtl = route({
+  method: "get",
+  path: "/api/agents/{id}/prompt-cache-ttl",
+  pattern: ["api", "agents", null, "prompt-cache-ttl"],
+  summary: "Prompt cache TTL for a Claude session of this agent that starts now",
+  tags: ["Agents"],
+  params: z.object({ id: z.string() }),
+  query: z.object({
+    taskId: z.string().optional().describe("Task of the starting session; its own row is ignored"),
+  }),
+  responses: {
+    200: {
+      description:
+        "ttl is null when CLAUDE_PROMPT_CACHE_TTL_DYNAMIC is off for the agent or an explicit TTL row exists",
+      schema: z.object({
+        ttl: z.enum(["5m", "1h"]).nullable(),
+        reason: z.enum(PROMPT_CACHE_TTL_REASONS),
+      }),
+    },
+    404: { description: "Agent not found" },
+  },
+  rbac: { ungated: "worker runner reads the cache TTL for its own new session; no user flow" },
 });
 
 /** Operator view of a runtime instance: internal `metadata` omitted, server-derived `isLive` added. */
@@ -1008,6 +1033,22 @@ export async function handleAgentsRest(
       setupScript: agent.setupScript ?? null,
       globalSetupScript,
     });
+    return true;
+  }
+
+  if (getAgentPromptCacheTtl.match(req.method, pathSegments)) {
+    const parsed = await getAgentPromptCacheTtl.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const agent = await getAgentById(parsed.params.id);
+    if (!agent) {
+      jsonError(res, "Agent not found", 404);
+      return true;
+    }
+    getAgentPromptCacheTtl.respond(
+      res,
+      200,
+      await choosePromptCacheTtl(agent, parsed.query.taskId),
+    );
     return true;
   }
 
