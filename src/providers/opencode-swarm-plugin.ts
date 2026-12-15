@@ -80,8 +80,7 @@ type SessionRequest = Extract<Parameters<SessionHook>[0], { system: unknown }>;
 
 /** Keep native discovery (including nested project notes). Strip only profile
  * file blocks from OpenCode's rendered discovery sources and update notices. */
-function omitProfileMirrors(event: SessionRequest, ignored: ReadonlySet<string>): void {
-  const strip = (text: string) => stripOpencodeProfileMirrors(text, ignored);
+function omitProfileMirrors(event: SessionRequest, strip: (text: string) => string): void {
   for (const [index, part] of event.system.entries()) {
     const experimental = part.metadata?.experimental as
       | { instructions?: { key: string; text: string }[] }
@@ -178,6 +177,12 @@ export function createOpencodeSwarmPlugin(
   let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
   let approvedFingerprint: string | undefined;
   const ignoredInstructions = new Set(options.ignoredInstructionPaths);
+  const stripMirrors = (text: string) =>
+    stripOpencodeProfileMirrors(
+      text,
+      ignoredInstructions,
+      native ? "verified" : "ordinary-snapshot",
+    );
   const sessionInstructions = options.instructionFiles
     ? resolveTemplateFromCode("system.agent.session_instruction_files", {
         ...options.instructionFiles,
@@ -187,7 +192,7 @@ export function createOpencodeSwarmPlugin(
     // Native children do not inherit the primary swarm agent's prompt.
     // Give them the pinned read paths before removing discovered shared mirrors.
     if (sessionInstructions) event.system.push({ type: "text", text: sessionInstructions });
-    if (ignoredInstructions.size) omitProfileMirrors(event, ignoredInstructions);
+    if (ignoredInstructions.size) omitProfileMirrors(event, stripMirrors);
   };
   /** Built-in calls in flight, so the post report carries a real duration. */
   const nativeStartedAt = new Map<string, number>();

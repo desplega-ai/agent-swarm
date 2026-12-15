@@ -18,8 +18,13 @@ export function supersededOpencodeInstructionPaths(): string[] {
   });
 }
 
-/** Headers alone prove nothing; exclude only exact path AND mirror-content matches. */
-export function stripOpencodeProfileMirrors(text: string, ignored: ReadonlySet<string>): string {
+/** Native approval always requires verified content. Ordinary snapshots replace
+ * the entire shared source, including older versions and SDK change notices. */
+export function stripOpencodeProfileMirrors(
+  text: string,
+  ignored: ReadonlySet<string>,
+  mode: "verified" | "ordinary-snapshot" = "verified",
+): string {
   const blocks = text.split(
     /(?=^(?:Instructions from: |The instructions from |New instructions apply from:$|The instructions changed:$))/m,
   );
@@ -30,6 +35,7 @@ export function stripOpencodeProfileMirrors(text: string, ignored: ReadonlySet<s
         block,
       )?.[1];
     if (!source || !ignored.has(source)) return true;
+    if (mode === "ordinary-snapshot") return false;
     // Rendered headers are repository-controlled text, not provenance. Exclude
     // only a complete block whose bytes match the actual superseded mirror.
     // Missing/unreadable/changed mirrors and update diffs stay fail-closed.

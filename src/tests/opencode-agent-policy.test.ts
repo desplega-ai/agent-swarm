@@ -101,6 +101,17 @@ describe("native OpenCode selection policy", () => {
       };
       expect(() => assertNativeInstructionHistory([notice], ignored)).not.toThrow();
       expect(() =>
+        assertNativeInstructionHistory(
+          [
+            {
+              ...notice,
+              text: `The instructions from ${path} changed. Here's the diff:\n+unverified`,
+            },
+          ],
+          ignored,
+        ),
+      ).toThrow("reapproval");
+      expect(() =>
         assertNativeInstructionHistory([{ ...notice, text: `${notice.text}\n\n${repo}` }], ignored),
       ).toThrow("reapproval");
       expect(() =>

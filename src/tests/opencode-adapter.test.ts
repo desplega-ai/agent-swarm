@@ -388,6 +388,10 @@ describe("OpencodeAdapter — host and config wiring", () => {
       expect(await readFile(notesPath!, "utf8")).toBe(claudeMd);
       expect(await readFile(toolsPath!, "utf8")).toBe("Tools B");
       expect(host.created).toEqual([{ location: { directory: testConfig().cwd }, agent: "swarm" }]);
+      await writeFile(mirrorPath, "UPDATED_PROFILE");
+      const update = `The instructions from ${mirrorPath} changed. Here's the diff:\n-STALE_PROFILE\n+UPDATED_PROFILE`;
+      const projectUpdate =
+        "The instructions from /repo/CLAUDE.md changed. Here's the diff:\n+PROJECT_UPDATE";
       for (const hook of ["context", "compaction"]) {
         const event = {
           sessionID: "ses_native_child",
@@ -412,9 +416,22 @@ describe("OpencodeAdapter — host and config wiring", () => {
               },
             },
           ],
-          messages: [],
+          messages: [
+            { role: "system", content: [{ type: "text", text: `${update}\n\n${projectUpdate}` }] },
+            {
+              role: "user",
+              metadata: { instruction: true },
+              content: [{ type: "text", text: update }],
+            },
+            { role: "user", content: [{ type: "text", text: update }] },
+          ],
         };
         await host.sessionHooks[hook]?.fn(event);
+        expect(event.messages.map((message) => message.content[0].text)).toEqual([
+          projectUpdate,
+          "",
+          update,
+        ]);
         const context = event.system.map((part) => part.text).join("\n");
         expect(context).toContain(instructionFiles.claudeMdPath);
         expect(context).toContain(instructionFiles.toolsMdPath);
