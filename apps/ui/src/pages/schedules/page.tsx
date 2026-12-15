@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useSchedulesSavings } from "@/api/hooks/use-savings";
 import { useCreateSchedule, useScheduledTasks, useUpdateSchedule } from "@/api/hooks/use-schedules";
 import type {
@@ -44,6 +45,8 @@ import { modelTierLabel } from "@/lib/model-tiers";
 import { cronTimezone, describeCron, formatInterval, scheduleCadence } from "@/lib/schedule-format";
 import { formatSmartTime, formatUTCTime } from "@/lib/utils";
 import { formatUsd } from "@/pages/usage/usage-format";
+import { ManagedByBadge } from "../../components/shared/managed-by-badge";
+import { MANAGED_ASSETS_MIN_VERSION } from "../../lib/managed-assets";
 
 export default function SchedulesPage() {
   const navigate = useNavigate();
@@ -54,6 +57,7 @@ export default function SchedulesPage() {
   const createSchedule = useCreateSchedule();
   const updateSchedule = useUpdateSchedule();
   const favoriteToggle = useFavoriteToggle("schedule");
+  const showOwnership = useFeatureGate(MANAGED_ASSETS_MIN_VERSION).supported;
   const [dialogOpen, setDialogOpen] = useState(false);
   const search = readStringParam(searchParams, "search");
   const isMobile = useIsMobile();
@@ -143,8 +147,11 @@ export default function SchedulesPage() {
         headerName: "Name",
         flex: 1,
         minWidth: 200,
-        cellRenderer: (params: { value: string }) => (
-          <span className="font-semibold">{params.value}</span>
+        cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-semibold">{params.value}</span>
+            {showOwnership && <ManagedByBadge managedBy={params.data?.managedBy} />}
+          </span>
         ),
       },
       {
@@ -360,7 +367,14 @@ export default function SchedulesPage() {
         },
       },
     ],
-    [agentMap, favoriteToggle, handleToggleEnabled, savingsBySchedule, status?.automations],
+    [
+      agentMap,
+      favoriteToggle,
+      handleToggleEnabled,
+      savingsBySchedule,
+      showOwnership,
+      status?.automations,
+    ],
   );
 
   const onRowClicked = useCallback(
@@ -480,6 +494,9 @@ export default function SchedulesPage() {
                   schedule.enabled && schedule.nextRunAt
                     ? `next ${formatSmartTime(schedule.nextRunAt)}`
                     : null,
+                  showOwnership && schedule.managedBy ? (
+                    <ManagedByBadge key="managed" managedBy={schedule.managedBy} asLink={false} />
+                  ) : null,
                 ]}
               />
             );

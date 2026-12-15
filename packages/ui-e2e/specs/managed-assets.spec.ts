@@ -1,0 +1,415 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "../fixtures";
+
+type Installation = { extension: { id: string; createdBy?: string } };
+type Profile = { id: string; revision: number; files: { claudeMd: string; setupScript: string } };
+
+async function followAsset(page: Page, extensionId: string, name: string) {
+  await page.goto(`/settings/extensions/${extensionId}`);
+  await page
+    .getByTestId("extension-active-assets")
+    .getByRole("link", { name, exact: true })
+    .click();
+}
+
+async function fork(page: Page, source: string, copy: string) {
+  await page.getByRole("button", { name: "Fork", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Fork / });
+  const name = dialog.getByLabel("Name", { exact: true });
+  await expect(name).toHaveValue(`${source}-copy`);
+  await name.fill(copy);
+  const created = page.waitForResponse(
+    (r) => r.url().endsWith("/fork") && r.request().method() === "POST",
+  );
+  await dialog.getByRole("button", { name: "Fork", exact: true }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  return (await response.json()).id as string;
+}
+
+test("a managed schedule saves only timing and its fork keeps the package dependency @local", async ({
+  api,
+  seed,
+  asUser,
+  clean,
+  swarm,
+  request,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const user = await asUser(seed!.user.id);
+  const tab = await user.open();
+  const { extension } = await user.api.post<Installation>("/api/extensions/install", {
+    template: "task-digest",
+  });
+  const path = `/api/extensions/${extension.id}`;
+  let copyId: string | undefined;
+  let removed = false;
+  try {
+    expect(extension.createdBy).toBe(seed!.user.id);
+    await api.post(`${path}/enable`, {});
+    const name = "task-digest-daily";
+    await tab.goto("/schedules");
+    const badge = tab.getByRole("link", { name: "Managed by extension task-digest", exact: true });
+    await expect(badge).toHaveAttribute("href", `/settings/extensions/${extension.id}`);
+    await badge.click();
+    await expect(tab).toHaveURL(new RegExp(`/settings/extensions/${extension.id}$`));
+    await tab
+      .getByTestId("extension-active-assets")
+      .getByRole("link", { name, exact: true })
+      .click();
+    await expect(tab.getByTestId("managed-by-badge")).toHaveAttribute(
+      "href",
+      `/settings/extensions/${extension.id}`,
+    );
+    const url = new URL(tab.url()).pathname;
+    expect(url).toMatch(/^\/schedules\/[^/]+$/);
+    const remove = tab.getByRole("button", { name: "Delete", exact: true });
+    await expect(remove).toHaveCount(0);
+    const edit = tab.getByRole("button", { name: "Edit", exact: true });
+    await edit.click();
+    const dialog = tab.getByRole("dialog", { name: "Edit Schedule" });
+    const target = dialog.getByTestId("managed-schedule-target");
+    const script = target.getByLabel("Script", { exact: true });
+    await expect(script).toHaveValue("task-digest-collect");
+    await expect(script).not.toBeEditable();
+    const args = target.getByLabel("Script Args (JSON)");
+    await expect(args).not.toBeEditable();
+    expect(JSON.parse(await args.inputValue())).toEqual({ hours: 24 });
+    const cron = dialog.getByLabel(/Cron Expression/);
+    await cron.fill("15 7 * * *");
+    const saved = tab.waitForResponse(
+      (r) =>
+        new URL(r.url()).pathname === `/api${url}` &&
+        ["PUT", "PATCH"].includes(r.request().method()),
+    );
+    await dialog.getByRole("button", { name: "Update" }).click();
+    const response = await saved;
+    expect(response.status()).toBe(200);
+    expect(response.request().postDataJSON()).toEqual({
+      cronExpression: "15 7 * * *",
+      intervalMs: null,
+    });
+    const mixed = await request.put(`${swarm.apiUrl}/api${url}`, {
+      headers: { Authorization: `Bearer ${swarm.apiKey}` },
+      data: { cronExpression: "0 3 * * *", scriptArgs: { hours: 8 } },
+    });
+    expect(mixed.status()).toBe(403);
+    expect(await mixed.json()).toMatchObject({
+      code: "managed_by_extension",
+      extensionId: extension.id,
+    });
+    await tab.reload();
+    await edit.click();
+    await expect(cron).toHaveValue("15 7 * * *");
+    expect(JSON.parse(await args.inputValue())).toEqual({ hours: 24 });
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    const copy = `digest-local-${Date.now()}`;
+    copyId = await fork(tab, name, copy);
+    await expect(tab).toHaveURL(new RegExp(`/schedules/${copyId}$`));
+    await expect(remove).toBeVisible();
+    await expect(tab.getByTestId("managed-by-badge")).toHaveCount(0);
+    expect(await user.api.get(`/api/schedules/${copyId}`)).toMatchObject({
+      enabled: false,
+      managedBy: null,
+    });
+    await api.post(`${path}/disable`, {});
+    await tab.goto(`/settings/extensions/${extension.id}`);
+    await tab.getByRole("button", { name: "Delete extension" }).click();
+    await expect(
+      tab.getByTestId("extension-dependent-copies").getByRole("link", { name: copy }),
+    ).toHaveAttribute("href", `/schedules/${copyId}`);
+    await tab.goto("/schedules");
+    await api.delete(path);
+    removed = true;
+    await tab.goto(`/schedules/${copyId}`);
+    await expect(tab.getByTestId("schedule-dependency-error")).toContainText("task-digest-collect");
+  } finally {
+    await tab.close();
+    if (copyId) await user.api.delete(`/api/schedules/${copyId}`);
+    if (!removed) {
+      await api.post(`${path}/disable`, {});
+      await api.delete(path);
+    }
+  }
+  await clean.assertClean();
+});
+
+test("a managed agent task shows its full instructions read-only @local", async ({
+  api,
+  page,
+  seed,
+  swarm,
+  request,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const name = `report-${Date.now()}`;
+  const task = "Prepare a report from the last seven days.";
+  const flag = await api.put<{ id: string }>("/api/config", {
+    scope: "global",
+    key: "EXTENSION_ALLOW_INLINE_INSTALL",
+    value: "true",
+    isSecret: false,
+  });
+  let path: string | undefined;
+  try {
+    await expect
+      .poll(
+        async () => {
+          const res = await request.post(`${swarm.apiUrl}/api/extensions/install`, {
+            headers: { Authorization: `Bearer ${swarm.apiKey}` },
+            data: { manifest: {}, files: {} },
+          });
+          return res.status() === 400 && !(await res.text()).includes("inline_install_disabled");
+        },
+        { timeout: 15000 },
+      )
+      .toBe(true);
+    const { extension } = await api.post<Installation>("/api/extensions/install", {
+      manifest: {
+        name,
+        description: "Report schedule",
+        version: "1.0.0",
+        runtime: "api",
+        assets: {
+          schedules: [
+            { name: `${name}-task`, task: "task.md", taskType: "report", intervalMs: 86400000 },
+          ],
+        },
+      },
+      files: { "task.md": task },
+    });
+    path = `/api/extensions/${extension.id}`;
+    await api.post(`${path}/enable`, {});
+    await followAsset(page, extension.id, `${name}-task`);
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const template = page.getByTestId("managed-schedule-target").getByLabel("Task Template");
+    await expect(template).toHaveValue(task);
+    await expect(template).not.toBeEditable();
+    await clean.assertClean();
+  } finally {
+    await page.goto("/settings/connections");
+    await api.delete(`/api/config/${flag.id}`);
+    if (path) {
+      await api.post(`${path}/disable`, {});
+      await api.delete(path);
+    }
+  }
+});
+
+test("the Coder preview requires a new selection after a change and copies instructions once @local", async ({
+  api,
+  page,
+  seed,
+  swarm,
+  request,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const nonce = Date.now();
+  const workerName = `coder-test-${nonce}`;
+  const name = "worker-profiles-coder";
+  const copy = `local-coder-${nonce}`;
+  const workers = async () =>
+    (await api.get<{ agents: { id: string }[] }>("/api/agents")).agents.map((a) => a.id).sort();
+  const before = await workers();
+  const { extension } = await api.post<Installation>("/api/extensions/install", {
+    template: "worker-profiles",
+  });
+  const path = `/api/extensions/${extension.id}`;
+  let poolId: string | undefined;
+  let controllerId: string | undefined;
+  let workerId: string | undefined;
+  let copyPath: string | undefined;
+  let flagId: string | undefined;
+  let disabled = false;
+  try {
+    await api.post(`${path}/enable`, {});
+    expect(await workers()).toEqual(before);
+    await followAsset(page, extension.id, name);
+    const sheet = page.getByRole("dialog", { name: new RegExp(name) });
+    await expect(sheet.getByTestId("managed-by-badge")).toHaveText("worker-profiles");
+    await expect(sheet.getByRole("heading", { name: "Setup script" })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
+    const sourcePath = `/api/agent-profiles/${new URL(page.url()).searchParams.get("profile")}`;
+    const source = await api.get<Profile>(sourcePath);
+    expect(source.files.setupScript).toBeTruthy();
+    const id = await fork(page, name, copy);
+    copyPath = `/api/agent-profiles/${id}`;
+    const detail = page.getByRole("dialog", { name: copy, exact: true });
+    await detail.getByRole("button", { name: "Edit profile" }).click();
+    const edit = page.getByRole("dialog", { name: `Edit ${copy}` });
+    const instructions = edit.getByLabel("CLAUDE.md");
+    await expect(instructions).toHaveValue(source.files.claudeMd);
+    await instructions.fill("Review the project before each change.");
+    await edit.getByRole("button", { name: "Save profile" }).click();
+    await expect(detail).toContainText(/Revision\s*2(?!\d)/);
+    await expect(detail.getByRole("button", { name: "Delete profile" })).toBeVisible();
+    expect(await workers()).toEqual(before);
+    await api.post(`${path}/disable`, {});
+    disabled = true;
+    flagId = (
+      await api.put<{ id: string }>("/api/config", {
+        scope: "global",
+        key: "RUNTIME_POOLS_ENABLED",
+        value: "true",
+      })
+    ).id;
+    await expect
+      .poll(
+        async () =>
+          (await api.get<{ runtime_pools: { enabled: boolean } }>("/status")).runtime_pools.enabled,
+      )
+      .toBe(true);
+    controllerId = (
+      await api.post<{ controller: { id: string } }>("/api/runtime-controllers", {
+        name: `offline-${nonce}`,
+        kind: "docker",
+        placement: "remote",
+      })
+    ).controller.id;
+    poolId = (
+      await api.post<{ pool: { id: string } }>("/api/runtime-pools", {
+        name: `offline-${nonce}`,
+        kind: "docker",
+        placements: [controllerId],
+        image: "synthetic-never-launched",
+        enabled: false,
+        maxRuntimes: 2,
+      })
+    ).pool.id;
+    await page.goto(`/settings/runtime-pools/${poolId}`);
+    await page.getByRole("button", { name: "Create agent", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Create agent on this pool" });
+    await dialog.getByRole("radio", { name: "Template ID" }).click();
+    await dialog.locator("#pool-agent-template").fill("official/coder");
+    await dialog.getByRole("radio", { name: "Profile" }).click();
+    await expect(dialog.locator("#pool-agent-template")).toHaveCount(0);
+    await dialog.getByRole("combobox", { name: /Profile/ }).click();
+    await expect(page.getByRole("option", { name: new RegExp(name) })).toBeDisabled();
+    await page.getByRole("option", { name: copy }).click();
+    const preview = dialog.getByRole("region", { name: "Profile preview" });
+    await expect(preview).toContainText("Revision 2");
+    const setup = preview.getByRole("switch", { name: "Include setup script" });
+    await expect(setup).not.toBeChecked();
+    await dialog.locator("#pool-agent-name").fill(workerName);
+    const create = dialog.getByRole("button", { name: "Create agent", exact: true });
+    const submit = async () => {
+      const response = page.waitForResponse(
+        (r) =>
+          r.url().endsWith(`/api/runtime-pools/${poolId}/agents`) &&
+          r.request().method() === "POST",
+      );
+      await create.click();
+      return response;
+    };
+    // A second editor changes the profile while this preview is still open.
+    const reviewed = "Require a test for every change.";
+    await api.patch(copyPath, { revision: 2, files: { claudeMd: reviewed } });
+    const stale = await submit();
+    expect(stale.status()).toBe(409);
+    expect(await workers()).toEqual(before);
+    await expect(preview).toContainText("This profile changed");
+    await expect(create).toBeDisabled();
+    await preview.getByRole("button", { name: "Use revision 3" }).click();
+    await expect(setup).not.toBeChecked();
+    const created = await submit();
+    expect(created.status()).toBe(200);
+    const { agent } = await created.json();
+    workerId = agent.id;
+    const body = created.request().postDataJSON();
+    expect(body).not.toHaveProperty("templateId");
+    expect(body.agentProfile).toMatchObject({ id, revision: 3 });
+    expect(body.agentProfile.includeSetupScript).toBeFalsy();
+    expect(agent).toMatchObject({
+      name: workerName,
+      status: "offline",
+      runtimePoolId: poolId,
+      sourceAgentProfileId: id,
+      sourceAgentProfileRevision: 3,
+      claudeMd: reviewed,
+      setupScript: "",
+    });
+    await api.patch(copyPath, { revision: 3, files: { claudeMd: "For future workers only." } });
+    expect(await api.get(copyPath)).toMatchObject({
+      revision: 4,
+      files: { claudeMd: "For future workers only." },
+    });
+    expect(await api.get(sourcePath)).toMatchObject({
+      revision: source.revision,
+      files: source.files,
+      available: false,
+    });
+    await page.goto(`/agents?view=profiles&profile=${id}`);
+    await expect(detail).toContainText(/Revision\s*4(?!\d)/);
+    const reads: string[] = [];
+    const detailUrl = copyPath;
+    page.on("request", (req) => {
+      if (req.method() === "GET" && new URL(req.url()).pathname === detailUrl)
+        reads.push(req.url());
+    });
+    await detail.getByRole("button", { name: "Delete profile" }).click();
+    const removed = page.waitForResponse(
+      (r) => r.request().method() === "DELETE" && new URL(r.url()).pathname === detailUrl,
+    );
+    await page.getByRole("alertdialog").getByRole("button", { name: "Delete profile" }).click();
+    const result = await removed;
+    expect(result.status()).toBe(200);
+    copyPath = undefined;
+    expect(result.request().postDataJSON()).toEqual({ revision: 4 });
+    await expect(detail).toBeHidden();
+    await expect(page.getByText(name, { exact: true })).toBeVisible();
+    await expect(page.getByText(copy, { exact: true })).toHaveCount(0);
+    expect(reads).toEqual([]);
+    expect(await api.get(`/api/agents/${workerId}`)).toMatchObject({
+      claudeMd: reviewed,
+      setupScript: "",
+      sourceAgentProfileRevision: 3,
+    });
+    await checkOlderApi(page, poolId);
+  } finally {
+    await page.goto("/settings/connections");
+    if (workerId) {
+      await api.put(`/api/agents/${workerId}/runtime-pool`, { poolId: null });
+      await api.post(`/api/agents/${workerId}/delete`, {
+        reason: "Remove the offline test worker",
+      });
+    }
+    if (poolId) await api.delete(`/api/runtime-pools/${poolId}`);
+    if (controllerId) await api.delete(`/api/runtime-controllers/${controllerId}`);
+    if (flagId) await api.delete(`/api/config/${flagId}`);
+    if (copyPath) {
+      const { revision } = await api.get<Profile>(copyPath);
+      const deleted = await request.delete(`${swarm.apiUrl}${copyPath}`, {
+        headers: { Authorization: `Bearer ${swarm.apiKey}` },
+        data: { revision },
+      });
+      expect(deleted.status()).toBe(200);
+    }
+    if (!disabled) await api.post(`${path}/disable`, {});
+    await api.delete(path);
+  }
+});
+
+async function checkOlderApi(page: Page, poolId: string) {
+  // The local API normally enables all features through dev mode.
+  await page.route("**/api/stats", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
+  });
+  await page.route("**/health", (route) =>
+    route.fulfill({ json: { status: "ok", version: "2.19.4" } }),
+  );
+  const requests: string[] = [];
+  page.on("request", (req) => {
+    if (new URL(req.url()).pathname.startsWith("/api/agent-profiles")) requests.push(req.url());
+  });
+  await page.goto("/agents?view=profiles");
+  await expect(page.getByText("e2e-worker-a", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Profiles" })).toHaveCount(0);
+  await page.goto(`/settings/runtime-pools/${poolId}`);
+  await page.getByRole("button", { name: "Create agent", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Create agent on this pool" });
+  await expect(dialog.getByRole("radio", { name: "Profile" })).toHaveCount(0);
+  await expect(dialog.locator("#pool-agent-template")).toBeEditable();
+  expect(requests).toEqual([]);
+}

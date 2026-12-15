@@ -170,7 +170,7 @@ export async function handleAgentProfiles(
     getProfile.respond(res, 200, {
       ...preview,
       managedBy,
-      canEdit: canWrite && managedBy === null,
+      canEdit: canWrite && preview.available && managedBy === null,
     });
   }
   return true;

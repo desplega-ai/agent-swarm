@@ -2,6 +2,7 @@ import type { ColDef, RowClickedEvent } from "ag-grid-community";
 import { Search, SquareCode } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useScriptsSavings } from "@/api/hooks/use-savings";
 import { useScriptRuns } from "@/api/hooks/use-script-runs";
 import { useScripts } from "@/api/hooks/use-scripts";
@@ -11,6 +12,7 @@ import { ScriptRunsGrid, ScriptRunsStatusFilter } from "@/components/scripts/scr
 import { DataGridColumnsMenu } from "@/components/shared/columns-menu";
 import { DataGrid, HIDE_WHEN_COMPACT, useDataGridColumns } from "@/components/shared/data-grid";
 import { EmptyState } from "@/components/shared/empty-state";
+import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -27,6 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { cn, formatSmartTime } from "@/lib/utils";
 import { formatUsd } from "@/pages/usage/usage-format";
 
@@ -46,6 +49,7 @@ export default function ScriptsPage() {
     ? (scopeParam as ScriptScope | "all")
     : "all";
   const includeScratch = readBooleanParam(searchParams, "scratch");
+  const { supported: showOwner } = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
 
   const { data: scripts, isLoading: scriptsLoading } = useScripts({
     scope: scopeFilter,
@@ -92,6 +96,9 @@ export default function ScriptsPage() {
         cellRenderer: (params: { value: string; data?: ScriptListItem }) => (
           <span className="flex min-w-0 items-center gap-2">
             <span className="truncate font-semibold">{params.value}</span>
+            {showOwner && params.data?.managedBy ? (
+              <ManagedByBadge managedBy={params.data.managedBy} />
+            ) : null}
             {params.data?.kind === "durable" && <DurableBadge />}
             {params.data?.isScratch && (
               <Badge variant="outline" size="tag">
@@ -166,7 +173,7 @@ export default function ScriptsPage() {
         valueFormatter: (params) => (params.value ? formatSmartTime(params.value) : ""),
       },
     ],
-    [runCounts, savingsByName, sharedNames],
+    [runCounts, savingsByName, sharedNames, showOwner],
   );
 
   const onScriptRowClicked = useCallback(
@@ -307,6 +314,12 @@ export default function ScriptsPage() {
                         {script.isScratch ? "scratch" : script.scope}
                       </Badge>
                     </span>
+                  }
+                  // The badge is a link, so it sits under the row link, not inside it.
+                  extras={
+                    showOwner && script.managedBy ? (
+                      <ManagedByBadge managedBy={script.managedBy} />
+                    ) : undefined
                   }
                   meta={[
                     `v${script.version}`,

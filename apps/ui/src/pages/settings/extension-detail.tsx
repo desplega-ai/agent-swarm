@@ -16,7 +16,9 @@ import {
   useExtensionVersions,
   usePatchExtension,
 } from "@/api/hooks/use-extensions";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import type {
+  ExtensionManagedAsset,
   ExtensionManifest,
   ExtensionRun,
   ExtensionStatus,
@@ -27,6 +29,7 @@ import { ScriptSourceEditor } from "@/components/scripts/script-source-editor";
 import { AgentLink } from "@/components/shared/agent-link";
 import { CollapsibleDescription } from "@/components/shared/collapsible-description";
 import { DataGrid } from "@/components/shared/data-grid";
+import { UserChip } from "@/components/shared/user-chip";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -53,6 +56,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { useUserLookup } from "@/hooks/use-user-name";
+import { assetHref, MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
 import { formatSmartTime } from "@/lib/utils";
 
@@ -163,8 +168,8 @@ function VersionsGrid({
   );
 }
 
-/** Tail of the extension run log. */
-function RunLogGrid({ runs }: { runs: ExtensionRun[] }) {
+/** Tail of the extension run log. Each row names the extension and the version that ran. */
+function RunLogGrid({ runs, extensionName }: { runs: ExtensionRun[]; extensionName: string }) {
   const columnDefs = useMemo<ColDef<ExtensionRun>[]>(
     () => [
       {
@@ -178,7 +183,14 @@ function RunLogGrid({ runs }: { runs: ExtensionRun[] }) {
           </span>
         ),
       },
-      { headerName: "Version", field: "version", width: 90, suppressSizeToFit: true },
+      {
+        headerName: "Executed as",
+        colId: "executedAs",
+        width: 200,
+        suppressSizeToFit: true,
+        valueGetter: (p) => (p.data ? `${extensionName} v${p.data.version}` : ""),
+        cellClass: "font-mono text-xs",
+      },
       {
         headerName: "Event",
         field: "event",
@@ -246,7 +258,7 @@ function RunLogGrid({ runs }: { runs: ExtensionRun[] }) {
         ),
       },
     ],
-    [],
+    [extensionName],
   );
 
   return (
@@ -326,6 +338,7 @@ function BundleFiles({
 
 /** Scripts, schedules, skills, and workflows the manifest declares. */
 function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
+  const hasHooks = Boolean(assets.hooks);
   const scripts = assets.scripts ?? [];
   const schedules = assets.schedules ?? [];
   const skills = assets.skills ?? [];
@@ -338,7 +351,9 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
   ) {
     return (
       <p className="text-sm text-muted-foreground">
-        Hooks only — this bundle declares no scripts, schedules, skills, or workflows.
+        {hasHooks
+          ? "Hooks only. This bundle declares no scripts, schedules, skills, or workflows."
+          : "This bundle declares no hooks and no assets."}
       </p>
     );
   }
@@ -415,6 +430,90 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
   );
 }
 
+const ASSET_KIND_LABEL: Record<ExtensionManagedAsset["kind"], string> = {
+  script: "Scripts",
+  schedule: "Schedules",
+  workflow: "Workflows",
+  skill: "Skills",
+  "agent-profile": "Agent profiles",
+};
+
+const ASSET_KIND_ORDER: ExtensionManagedAsset["kind"][] = [
+  "script",
+  "schedule",
+  "workflow",
+  "skill",
+  "agent-profile",
+];
+
+/** The assets the extension manages now, each linked to its own page. */
+function ActiveAssets({ assets }: { assets: ExtensionManagedAsset[] }) {
+  if (assets.length === 0) {
+    return (
+      <p className="text-sm text-muted-foreground">This extension manages no assets right now.</p>
+    );
+  }
+  return (
+    <div data-testid="extension-active-assets" className="flex flex-col gap-4">
+      {ASSET_KIND_ORDER.map((kind) => {
+        const ofKind = assets
+          .filter((asset) => asset.kind === kind)
+          .sort((a, b) => a.name.localeCompare(b.name));
+        if (ofKind.length === 0) return null;
+        const headingId = `extension-assets-${kind}`;
+        return (
+          <div key={kind} className="flex flex-col gap-1.5">
+            <h4
+              id={headingId}
+              className="text-xs font-medium uppercase tracking-wide text-muted-foreground"
+            >
+              {ASSET_KIND_LABEL[kind]}
+            </h4>
+            <ul aria-labelledby={headingId} className="flex flex-col gap-1.5">
+              {ofKind.map((asset) => (
+                <li key={asset.id} className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                  <Link
+                    to={assetHref(asset.kind, asset.id)}
+                    data-testid="extension-asset-link"
+                    data-kind={asset.kind}
+                    data-asset-id={asset.id}
+                    className="min-w-0 break-all font-mono underline-offset-2 hover:underline"
+                  >
+                    {asset.name}
+                  </Link>
+                  {asset.scope ? (
+                    <Badge
+                      variant="outline"
+                      size="tag"
+                      title={asset.scopeId ? `Scope ID ${asset.scopeId}` : undefined}
+                    >
+                      {asset.scope}
+                    </Badge>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Who installed the extension: an agent, a known person, or nothing on record. */
+function Installer({
+  agentId,
+  userId,
+}: {
+  agentId: string | null;
+  userId: string | null | undefined;
+}) {
+  const lookupUser = useUserLookup();
+  if (agentId) return <AgentLink agentId={agentId} />;
+  if (userId) return <UserChip userRef={userId} user={lookupUser(userId)} />;
+  return <span className="text-muted-foreground">Not recorded</span>;
+}
+
 /**
  * One installed extension: its manifest and the active snapshot's files
  * (read-only — bundles come from the catalog, see `/settings/extensions/new`),
@@ -447,6 +546,7 @@ export function ExtensionDetail({
   const { data: versions } = useExtensionVersions(extensionId, { enabled: live });
   const { data: runs } = useExtensionRuns(extensionId, { enabled: live });
   const { data: typeDefsText } = useExtensionTypeDefs();
+  const { supported: ownershipSupported } = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
 
   const [priority, setPriority] = useState("0");
   const [configText, setConfigText] = useState("{}");
@@ -499,6 +599,9 @@ export function ExtensionDetail({
   }
 
   const { extension, manifest, files } = bundle;
+  const hasHooks = Boolean(manifest.assets.hooks);
+  const activeAssets = ownershipSupported ? bundle.assets : undefined;
+  const dependentCopies = ownershipSupported ? (bundle.dependentCopies ?? []) : [];
 
   function parseConfig(): Record<string, unknown> | null {
     const text = configText.trim();
@@ -631,17 +734,15 @@ export function ExtensionDetail({
             <InfoRow label="Runtime">
               <span className="font-mono text-xs">{manifest.runtime}</span>
             </InfoRow>
-            {manifest.assets.hooks && (
-              <InfoRow label="Hooks asset">
+            <InfoRow label="Hooks">
+              {manifest.assets.hooks ? (
                 <span className="font-mono text-xs break-all">{manifest.assets.hooks}</span>
-              </InfoRow>
-            )}
-            <InfoRow label="Installer">
-              {extension.createdByAgentId ? (
-                <AgentLink agentId={extension.createdByAgentId} />
               ) : (
-                "Operator or user"
+                <span className="text-xs text-muted-foreground">None</span>
               )}
+            </InfoRow>
+            <InfoRow label="Installer">
+              <Installer agentId={extension.createdByAgentId} userId={extension.createdBy} />
             </InfoRow>
             <InfoRow label="Supported operations">
               <span className="text-xs">{bundle.activeOperations.join(", ")}</span>
@@ -692,7 +793,11 @@ export function ExtensionDetail({
           <CardTitle>Assets</CardTitle>
         </CardHeader>
         <CardContent>
-          <ManifestAssets assets={manifest.assets} />
+          {activeAssets ? (
+            <ActiveAssets assets={activeAssets} />
+          ) : (
+            <ManifestAssets assets={manifest.assets} />
+          )}
         </CardContent>
       </Card>
 
@@ -770,10 +875,12 @@ export function ExtensionDetail({
         <CardContent>
           {(runs?.length ?? 0) === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No runs yet. Entries appear when an extension handles an event or runs a script.
+              {hasHooks
+                ? "No runs yet. Entries appear when the extension handles an event or runs a script."
+                : "No runs yet. Entries appear when a schedule or workflow of the extension runs a script."}
             </p>
           ) : (
-            <RunLogGrid runs={runs ?? []} />
+            <RunLogGrid runs={runs ?? []} extensionName={extension.name} />
           )}
         </CardContent>
       </Card>
@@ -783,11 +890,38 @@ export function ExtensionDetail({
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {extension.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              Removes the extension. The scripts, schedules, workflows, and skills it installed are
-              deleted, except ones edited since install, which are kept and detached. You can
-              reinstall it from the catalog.
+              Removes the extension and the assets it manages. Replaced assets and forks stay. You
+              can reinstall it from the catalog.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {dependentCopies.length > 0 ? (
+            <div className="flex flex-col gap-2 text-sm">
+              <p id="extension-dependent-copies-note">
+                {dependentCopies.length === 1
+                  ? "This copy uses an asset of this extension. It pauses until you choose a new target:"
+                  : `These ${dependentCopies.length} copies use assets of this extension. They pause until you choose a new target:`}
+              </p>
+              <ul
+                data-testid="extension-dependent-copies"
+                aria-labelledby="extension-dependent-copies-note"
+                className="flex max-h-48 flex-col gap-1 overflow-y-auto rounded-md border p-2"
+              >
+                {dependentCopies.map((copy) => (
+                  <li key={`${copy.kind}:${copy.id}`} className="flex min-w-0 items-center gap-2">
+                    <Badge variant="outline" size="tag">
+                      {copy.kind}
+                    </Badge>
+                    <Link
+                      to={assetHref(copy.kind, copy.id)}
+                      className="min-w-0 break-all font-mono underline-offset-2 hover:underline"
+                    >
+                      {copy.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction

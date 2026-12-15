@@ -11,6 +11,7 @@ import {
   withFavoriteFlags,
 } from "../be/db";
 import { getDbRetentionStats } from "../be/db-retention";
+import { withManagedBy } from "../be/extensions/ownership";
 import { isSteeringEnabled } from "../be/steering";
 import type { AgentLog } from "../types";
 import { AgentLogSchema, ScheduledTaskSchema } from "../types";
@@ -302,11 +303,13 @@ export async function handleStats(
     const favoriteScope = (await resolveHttpFavoriteOwner(req, myAgentId))?.scope;
     const favoriteOpts = { favoriteScope, itemType: "schedule" as const };
     // Opt-in: API, MCP and script callers that don't ask keep the full rows.
+    const rows =
+      parsed.query.fields === "slim"
+        ? await getScheduledTasks(filters, { slim: true })
+        : await getScheduledTasks(filters);
+    const decorated = await withFavoriteFlags(rows, favoriteOpts);
     listScheduledTasks.respond(res, 200, {
-      scheduledTasks:
-        parsed.query.fields === "slim"
-          ? await withFavoriteFlags(await getScheduledTasks(filters, { slim: true }), favoriteOpts)
-          : await withFavoriteFlags(await getScheduledTasks(filters), favoriteOpts),
+      scheduledTasks: await withManagedBy("schedule", decorated),
     });
     return true;
   }

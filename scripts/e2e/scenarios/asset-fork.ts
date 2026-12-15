@@ -996,6 +996,21 @@ async function exercise(ctx: ScenarioContext) {
       [200],
       "disable mixed parent",
     );
+    const preview = await ctx.api("GET", `/api/extensions/${extensionId}`);
+    expectStatus(preview, [200], "preview affected copies before removal");
+    const affected = asRecords(preview.json, "dependentCopies");
+    expect(
+      new Set(affected.map((copy) => copy.id)).size === affected.length,
+      "duplicate dependent copy",
+    );
+    for (const copy of [schedule, workflow, workflowSchedule, twoTargets]) {
+      expect(
+        affected.some(
+          (row) => row.id === copy.id && row.name === copy.name && row.kind === copy.kind,
+        ),
+        `missing removal warning for ${copy.name}`,
+      );
+    }
     expectStatus(
       await ctx.api("DELETE", `/api/extensions/${extensionId}`),
       [200],

@@ -2600,6 +2600,12 @@
               "null"
             ]
           },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "type": "string"
           },
@@ -28799,6 +28805,32 @@
                           "name"
                         ]
                       }
+                    },
+                    "dependentCopies": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "schedule",
+                              "workflow"
+                            ]
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "id",
+                          "name"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -28807,7 +28839,8 @@
                     "operations",
                     "activeOperations",
                     "files",
-                    "assets"
+                    "assets",
+                    "dependentCopies"
                   ]
                 }
               }

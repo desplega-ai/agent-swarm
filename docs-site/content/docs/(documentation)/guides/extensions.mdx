@@ -460,6 +460,19 @@ Verified legacy identities retire only after conversion commits. Blocked cleanup
 The server preserves historical attribution and other workers’ subscriptions.
 If an old state key conflicts with an existing key, both values remain available for review.
 
+### Manage an asset in the dashboard
+
+Open **Settings > Extensions** and select **Details**. The **Assets** card links to the assets in the active version.
+The installer appears in the bundle details. Each run shows the extension name and the version that ran.
+
+Select an asset to see which settings you can change. Select its extension badge to return to the package.
+For example, you can change when the daily digest runs. To change the script or its arguments, select **Fork** and enter a new name.
+
+![The daily digest schedule shows its extension, editable settings and Fork button.](/guides/extensions/managed-schedule.png)
+
+Before you delete an extension, the dashboard lists copies that will pause because they use its scripts or workflows.
+Open a paused copy to see which target needs a replacement. Select a new target before you enable the copy.
+
 ### Fork an asset
 
 A fork gives you an editable copy with its own ID. Package updates leave your copy alone.
@@ -772,6 +785,14 @@ Package changes and removal never synchronize existing workers.
 Uninstall removes pristine managed profiles and preserves independent copies and worker history.
 
 ### Create a worker
+
+In **Agents**, select **Profiles** to review installed profiles separately from workers.
+Select a profile to inspect its revision, defaults, instruction files and setup script.
+To customize a managed profile, select **Fork**. You can edit or delete the independent profile without changing existing workers.
+
+Open a runtime pool and select **Create agent**. Choose **Profile**, then select an available profile.
+Review the files before you create the worker. If the revision changes, review the new preview and select that revision again.
+Leave **Include setup script** off unless you approve the script. To use a remote template, select **Template ID** instead.
 
 With runtime pools enabled, use `GET /api/agent-profiles` to find an available profile.
 Preview its defaults and files with `GET /api/agent-profiles/{id}`.

@@ -56,6 +56,17 @@ mock.module("@/api/hooks/use-agents", () => ({
 mock.module("@/api/hooks/use-favorites", () => ({
   useFavoriteToggle: noopMutation,
 }));
+mock.module("@/api/hooks/use-feature-gate", () => ({
+  useFeatureGate: () => ({ supported: true }),
+}));
+mock.module("../../../components/shared/managed-by-badge", () => ({
+  ManagedByBadge: ({ managedBy }: { managedBy?: { extensionName: string } | null }) =>
+    managedBy ? <span data-testid="managed-by-badge">{managedBy.extensionName}</span> : null,
+}));
+mock.module("../../../components/shared/managed-notice", () => ({
+  ManagedNotice: ({ managedBy }: { managedBy?: { extensionName: string } | null }) =>
+    managedBy ? <div data-testid="managed-notice">Managed by {managedBy.extensionName}</div> : null,
+}));
 mock.module("@/api/hooks/use-models-catalog", () => ({
   useModelsCatalog: () => ({ data: undefined }),
 }));
@@ -200,6 +211,15 @@ mock.module("@/components/ui/alert-dialog", () => ({
   AlertDialogHeader: () => null,
   AlertDialogTitle: () => null,
 }));
+mock.module("@/components/ui/alert-callout", () => ({
+  AlertCallout: ({ title, children }: { title?: ReactNode; children?: ReactNode }) => (
+    <div role="note">
+      {title}
+      {children}
+    </div>
+  ),
+}));
+mock.module("@/components/ui/textarea", () => ({ Textarea: () => null }));
 mock.module("@/components/ui/badge", () => ({
   Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
@@ -321,6 +341,36 @@ afterEach(() => {
 });
 
 describe("ScheduleDetailPage", () => {
+  test("a managed schedule hides Delete", () => {
+    state.schedule = makeSchedule({
+      id: "sched-managed",
+      managedBy: {
+        extensionId: "ext-1",
+        extensionName: "task-digest",
+        operatorFields: ["enabled", "cronExpression", "intervalMs"],
+      },
+    });
+    state.tasks = { tasks: [], total: 0 };
+
+    const html = renderSchedulePage("/schedules/sched-managed");
+    expect(html).not.toContain(" Delete</button>");
+  });
+
+  test("an independent copy keeps Delete and shows a broken dependency", () => {
+    state.schedule = makeSchedule({
+      id: "sched-copy",
+      managedBy: null,
+      enabled: false,
+      dependencyError: 'Script "task-digest-run" is missing.',
+    });
+    state.tasks = { tasks: [], total: 0 };
+
+    const html = renderSchedulePage("/schedules/sched-copy");
+    expect(html).toContain(" Delete</button>");
+    expect(html).toContain("Paused: a dependency needs repair");
+    expect(html).toContain("task-digest-run");
+  });
+
   test("includes all implicitly bound workflows in KPIs, links, and Runs table when targetType is agent-task", () => {
     state.schedule = makeSchedule();
     state.boundWorkflows = [

@@ -2,6 +2,7 @@ import type { ColDef, RowClickedEvent } from "ag-grid-community";
 import { Copy } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useScriptRuns } from "@/api/hooks/use-script-runs";
 import { useScript, useScriptTypeDefs, useScriptVersions } from "@/api/hooks/use-scripts";
 import type { ScriptVersion } from "@/api/types";
@@ -18,6 +19,8 @@ import { ScriptSourceEditor } from "@/components/scripts/script-source-editor";
 import { ActionSheetItem } from "@/components/sessions-v2/mobile/action-sheet";
 import { DataGrid } from "@/components/shared/data-grid";
 import { DetailHeader } from "@/components/shared/detail-header";
+import { ManagedByBadge } from "@/components/shared/managed-by-badge";
+import { ManagedNotice } from "@/components/shared/managed-notice";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -26,6 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { formatSmartTime } from "@/lib/utils";
 
 // Server cap on GET /api/script-runs.
@@ -43,6 +47,8 @@ export default function ScriptDetailPage() {
   const isPhone = useIsPhone();
   const { copy } = useCopyToClipboard();
   const { data: script, isLoading } = useScript(id ?? "");
+  const { supported: showOwner } = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
+  const managedBy = showOwner ? (script?.managedBy ?? null) : null;
   const durable = isDurableSignature(script?.signature);
   // Objects exist only on durable scripts; the API tab only on the others.
   const activeTab: Tab =
@@ -138,6 +144,7 @@ export default function ScriptDetailPage() {
                 <Badge key="version" variant="outline" size="tag" className="font-mono">
                   v{script.version}
                 </Badge>,
+                managedBy ? <ManagedByBadge key="owner" managedBy={managedBy} /> : null,
                 durable ? <DurableBadge key="durable" /> : null,
                 script.isScratch ? (
                   <Badge key="scratch" variant="outline" size="tag">
@@ -155,6 +162,7 @@ export default function ScriptDetailPage() {
               <Badge variant="outline" size="tag" className="font-mono">
                 v{script.version}
               </Badge>
+              {managedBy ? <ManagedByBadge managedBy={managedBy} /> : null}
               {durable ? <DurableBadge /> : null}
               <SavingsHeaderAmount
                 target={{ scriptName: script.name }}
@@ -176,6 +184,10 @@ export default function ScriptDetailPage() {
         }
         description={script.description || undefined}
       />
+
+      {managedBy ? (
+        <ManagedNotice managedBy={managedBy} kind="script" id={script.id} name={script.name} />
+      ) : null}
 
       <Tabs
         value={activeTab}

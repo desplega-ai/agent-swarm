@@ -152,3 +152,105 @@ test("Edit holds the dialog open until a delayed save lands", async () => {
   await expectSaveHoldsDialog(dialog);
   expect(dialog.openChanges).toEqual([]);
 });
+
+const managedSchedule = {
+  id: "s2",
+  key: "shared/s2/",
+  name: "task-digest-daily",
+  targetType: "script",
+  scriptName: "task-digest-run",
+  scriptArgs: { window: "24h" },
+  cronExpression: "0 9 * * *",
+  tags: ["digest"],
+  priority: 50,
+  enabled: true,
+  timezone: "UTC",
+  createdAt: "2026-12-01T00:00:00Z",
+  lastUpdatedAt: "2026-12-01T00:00:00Z",
+  managedBy: {
+    extensionId: "ext-1",
+    extensionName: "task-digest",
+    operatorFields: ["enabled", "cronExpression", "intervalMs", "timezone", "params", "priority"],
+  },
+} as unknown as ScheduledTask;
+
+/** Mounts Edit for a managed schedule and records what each save sends. */
+async function mountManagedEdit() {
+  const sent: Record<string, unknown>[] = [];
+  const openChanges: boolean[] = [];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EditScheduleDialog
+          schedule={managedSchedule}
+          agents={[]}
+          open
+          onOpenChange={(open) => openChanges.push(open)}
+          onSubmit={async (data) => {
+            sent.push(data);
+          }}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  unmount = async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  };
+  const field = (label: string) => {
+    const target = [...container.querySelectorAll("label")].find(
+      (item) => item.textContent === label,
+    );
+    return container.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      `#${CSS.escape(target?.htmlFor ?? "")}`,
+    );
+  };
+  const type = async (input: HTMLInputElement | null, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(input, value);
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  const submit = async () =>
+    act(async () => {
+      container
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent === label);
+  return { container, sent, openChanges, field, type, submit, button };
+}
+
+test("Edit on a managed schedule shows the target read-only and sends only a changed cron", async () => {
+  const dialog = await mountManagedEdit();
+  expect(dialog.field("Script")?.readOnly).toBe(true);
+  expect(dialog.field("Script")?.value).toBe("task-digest-run");
+  expect(dialog.field("Script Args (JSON)")?.readOnly).toBe(true);
+  expect(dialog.field("Name *")?.readOnly).toBe(true);
+  expect(dialog.field("Description")?.readOnly).toBe(true);
+  expect(dialog.button("Agent Task")).toBeUndefined();
+
+  await dialog.type(dialog.field("Cron Expression *") as HTMLInputElement, "0 7 * * *");
+  await dialog.submit();
+  expect(dialog.sent).toEqual([{ cronExpression: "0 7 * * *", intervalMs: null }]);
+});
+
+test("Edit on a managed schedule sends the cron and interval pair on a switch", async () => {
+  const dialog = await mountManagedEdit();
+  await act(async () => dialog.button("Interval")?.click());
+  await dialog.type(dialog.field("Interval (minutes)") as HTMLInputElement, "30");
+  await dialog.submit();
+  expect(dialog.sent).toEqual([{ intervalMs: 1_800_000, cronExpression: null }]);
+});
+
+test("Edit on a managed schedule with no change closes without a save", async () => {
+  const dialog = await mountManagedEdit();
+  await dialog.submit();
+  expect(dialog.sent).toEqual([]);
+  expect(dialog.openChanges).toEqual([false]);
+});

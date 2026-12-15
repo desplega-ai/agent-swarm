@@ -266,6 +266,63 @@ export function extensionsContract(engine: ContractEngine): void {
       await expect(repo.listManagedAssets("e1")).rejects.toThrow("conflicting managed owners");
     });
 
+    test("the removal preview follows live package targets and copy IDs only", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await storage.executor.run(sql`INSERT INTO workflows (id, name, definition, "createdAt", "lastUpdatedAt")
+        VALUES ('target', 'package', '{"nodes":[]}', ${T0}, ${T0}),
+          ('copy', 'renamed', '{"nodes":[]}', ${T0}, ${T0})`);
+      await repo.upsertAsset({
+        id: "link",
+        kind: "workflow",
+        extensionId: "e1",
+        assetId: "target",
+        name: "package",
+        seededHash: "hash",
+        enabledBefore: null,
+        actor: null,
+        now: T0,
+      });
+      const { assets } = storage.repos;
+      await assets.insertFork(
+        {
+          kind: "workflow",
+          assetId: "copy",
+          agentId: "agent-a",
+          userId: null,
+          revision: 1,
+          diagnostic: null,
+        },
+        T0,
+      );
+      await assets.replaceForkDependencies(
+        "workflow",
+        "copy",
+        ["first", "second"].map((reference) => ({
+          reference,
+          kind: "workflow" as const,
+          assetId: "copy",
+          selector: "target",
+          targetKind: "workflow" as const,
+          targetId: "target",
+          targetName: "package",
+          scope: "swarm" as const,
+          scopeId: null,
+          extensionId: "e1",
+          extensionName: "ext-e1",
+        })),
+        T0,
+      );
+      expect(await repo.listDependentCopies("e1")).toEqual([
+        { kind: "workflow", id: "copy", name: "renamed" },
+      ]);
+      expect(await repo.listDependentCopies("other")).toEqual([]);
+      await storage.executor.run(sql`UPDATE extension_assets SET state='replaced' WHERE id='link'`);
+      expect(await repo.listDependentCopies("e1")).toEqual([]);
+      await storage.executor.run(sql`UPDATE extension_assets SET state='managed' WHERE id='link'`);
+      await storage.executor.run(sql`DELETE FROM workflows WHERE id='target'`);
+      expect(await repo.listDependentCopies("e1")).toEqual([]);
+    });
+
     test("managed asset links project live identities without content or name adoption", async () => {
       await repo.insert(newExtension({ id: "e1" }));
       await storage.executor.run(sql`INSERT INTO scripts

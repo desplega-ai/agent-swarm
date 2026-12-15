@@ -631,6 +631,7 @@ export async function handleExtensions(
         version: extension.activeVersion,
       }),
       files: await getExtensionFiles(extension.id),
+      dependentCopies: await getStorage().repos.extensions.listDependentCopies(extension.id),
       assets: (await getStorage().repos.extensions.listManagedAssets(extension.id)).map(
         (asset) => ({
           kind: asset.kind,

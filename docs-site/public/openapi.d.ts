@@ -35631,6 +35631,7 @@ export interface components {
             lastError: string | null;
             agentId: string | null;
             createdByAgentId: string | null;
+            createdBy?: string | null;
             createdAt: string;
             updatedAt: string;
         };
@@ -37672,6 +37673,12 @@ export interface operations {
                             /** @enum {string} */
                             scope?: "global" | "agent";
                             scopeId?: string | null;
+                        }[];
+                        dependentCopies: {
+                            /** @enum {string} */
+                            kind: "schedule" | "workflow";
+                            id: string;
+                            name: string;
                         }[];
                     };
                 };

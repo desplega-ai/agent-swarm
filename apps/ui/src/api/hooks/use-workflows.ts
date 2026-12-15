@@ -125,6 +125,7 @@ export function useUpdateWorkflow() {
       );
       queryClient.invalidateQueries({ queryKey: ["workflows"] });
       queryClient.invalidateQueries({ queryKey: ["workflow"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension"] });
       void invalidateStatusQuery(queryClient);
     },
   });
@@ -136,6 +137,7 @@ export function useDeleteWorkflow() {
     mutationFn: (id: string) => api.deleteWorkflow(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["workflows"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension"] });
       void invalidateStatusQuery(queryClient);
     },
   });

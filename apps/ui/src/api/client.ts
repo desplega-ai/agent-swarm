@@ -13,6 +13,10 @@ import type {
   Agent,
   AgentAvatar,
   AgentMcpServersResponse,
+  AgentProfile,
+  AgentProfileSummary,
+  AgentProfilesResponse,
+  AgentProfileUpdateInput,
   AgentRuntimeInstancesResponse,
   AgentRuntimeResponse,
   AgentSkillsResponse,
@@ -32,6 +36,8 @@ import type {
   AppUserConfigResponse,
   AppUserConfigValue,
   AssetEntityType,
+  AssetForkKind,
+  AssetForkResult,
   AssetKeyAuditResult,
   AssetKeyMapping,
   AssetSummary,
@@ -543,6 +549,14 @@ async function credentialResponse<T>(res: Response, label: string): Promise<T> {
     );
   }
   return (await res.json()) as T;
+}
+
+/** The server's `error` message, or `label` with the HTTP status. */
+async function responseError(res: Response, label: string): Promise<Error> {
+  const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+  const message =
+    typeof body.error === "string" && body.error ? body.error : `${label} (${res.status})`;
+  return Object.assign(new Error(message), { status: res.status });
 }
 
 /** Unwrap the `{ extension }` envelope every extension lifecycle route answers with. */
@@ -1998,14 +2012,14 @@ class ApiClient {
       headers: this.getHeaders(),
       body: JSON.stringify(data),
     });
-    if (!res.ok) throw new Error(`Failed to update workflow: ${res.status}`);
+    if (!res.ok) throw await responseError(res, "Failed to update workflow");
     return res.json();
   }
 
   async deleteWorkflow(id: string): Promise<void> {
     const url = `${this.getBaseUrl()}/api/workflows/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to delete workflow: ${res.status}`);
+    if (!res.ok) throw await responseError(res, "Failed to delete workflow");
   }
 
   async triggerWorkflow(
@@ -2347,6 +2361,58 @@ class ApiClient {
   }
 
   // ── Extensions ──
+
+  /** Reusable worker profiles (`GET /api/agent-profiles`). Not a live worker's files. */
+  async fetchAgentProfiles(): Promise<AgentProfileSummary[]> {
+    const url = `${this.getBaseUrl()}/api/agent-profiles`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw await responseError(res, "Failed to fetch agent profiles");
+    const data = (await res.json()) as AgentProfilesResponse;
+    return data.profiles;
+  }
+
+  /** One exact profile revision with its defaults and inert files. */
+  async fetchAgentProfileRecord(id: string): Promise<AgentProfile> {
+    const url = `${this.getBaseUrl()}/api/agent-profiles/${encodeURIComponent(id)}`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw await responseError(res, "Failed to fetch agent profile");
+    return (await res.json()) as AgentProfile;
+  }
+
+  /** Edit an independent profile. A stale `revision` answers 409. */
+  async patchAgentProfileRecord(id: string, input: AgentProfileUpdateInput): Promise<AgentProfile> {
+    const url = `${this.getBaseUrl()}/api/agent-profiles/${encodeURIComponent(id)}`;
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: this.getHeaders(),
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw await responseError(res, "Failed to update agent profile");
+    return (await res.json()) as AgentProfile;
+  }
+
+  async deleteAgentProfileRecord(id: string, revision: number): Promise<{ deleted: true }> {
+    const url = `${this.getBaseUrl()}/api/agent-profiles/${encodeURIComponent(id)}`;
+    const res = await fetch(url, {
+      method: "DELETE",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ revision }),
+    });
+    if (!res.ok) throw await responseError(res, "Failed to delete agent profile");
+    return (await res.json()) as { deleted: true };
+  }
+
+  /** Copy an asset into an independent one that the user owns. */
+  async forkAsset(kind: AssetForkKind, id: string, name: string): Promise<AssetForkResult> {
+    const url = `${this.getBaseUrl()}/api/assets/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/fork`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) throw await responseError(res, "Failed to create a copy");
+    return (await res.json()) as AssetForkResult;
+  }
 
   async fetchExtensions(): Promise<Extension[]> {
     const url = `${this.getBaseUrl()}/api/extensions`;

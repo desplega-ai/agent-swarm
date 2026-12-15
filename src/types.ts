@@ -4751,6 +4751,7 @@ export const ExtensionSchema = z
     lastError: z.string().nullable(),
     agentId: z.string().nullable(),
     createdByAgentId: z.string().nullable(),
+    createdBy: z.string().nullable().optional(),
     createdAt: z.string(),
     updatedAt: z.string(),
   })
@@ -4788,6 +4789,13 @@ export const ExtensionDetailSchema = z.object({
   activeOperations: z.array(z.string()),
   files: z.record(z.string(), z.string()),
   assets: z.array(ExtensionManagedAssetSchema),
+  dependentCopies: z.array(
+    z.object({
+      kind: z.enum(["schedule", "workflow"]),
+      id: z.string(),
+      name: z.string(),
+    }),
+  ),
 });
 
 export const ExtensionFileSchema = z

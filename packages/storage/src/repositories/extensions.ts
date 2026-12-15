@@ -177,6 +177,7 @@ export type ExtensionManagedAsset = {
   scope: "global" | "agent" | null;
   scopeId: string | null;
 };
+type DependentCopy = { kind: "schedule" | "workflow"; id: string; name: string };
 
 export interface ExtensionsRepository {
   versionOperationsStatus(
@@ -267,6 +268,7 @@ export interface ExtensionsRepository {
   listAssetOwners(kind: string, assetIds: readonly string[]): Promise<ExtensionAssetOwner[]>;
   /** Live managed assets, ordered by kind and tracked name. Reject conflicting owners. */
   listManagedAssets(extensionId: string): Promise<ExtensionManagedAsset[]>;
+  listDependentCopies(extensionId: string): Promise<DependentCopy[]>;
   /** Insert, or update the row with the same extension, kind and name. */
   upsertAsset(asset: ExtensionAssetUpsert): Promise<void>;
   setAssetEnabledBefore(
@@ -637,6 +639,22 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       seen.add(key);
     }
     return rows;
+  }
+
+  /** Show a copy once, even when several nodes use the same package target. */
+  listDependentCopies(extensionId: string): Promise<DependentCopy[]> {
+    return this.db.query<DependentCopy>(sql`
+      SELECT DISTINCT d.kind AS kind, d."assetId" AS id, COALESCE(t.name, w.name) AS name
+      FROM extension_assets a
+      JOIN asset_fork_dependencies d ON d."targetKind" = a.kind AND d."targetId" = a."assetId"
+        AND d."extensionId" = a."extensionId"
+      LEFT JOIN scripts s ON a.kind = 'script' AND s.id = a."assetId"
+      LEFT JOIN workflows target ON a.kind = 'workflow' AND target.id = a."assetId"
+      LEFT JOIN scheduled_tasks t ON d.kind = 'schedule' AND t.id = d."assetId"
+      LEFT JOIN workflows w ON d.kind = 'workflow' AND w.id = d."assetId"
+      WHERE a."extensionId" = ${extensionId} AND a.state = 'managed'
+        AND COALESCE(t.id, w.id) IS NOT NULL AND COALESCE(s.id, target.id) IS NOT NULL
+      ORDER BY kind, name, id`);
   }
 
   listAssets(extensionId: string): Promise<ExtensionAssetRow[]> {

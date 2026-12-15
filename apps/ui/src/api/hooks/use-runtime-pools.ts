@@ -7,6 +7,7 @@ import type {
 } from "@/api/types";
 import { api, RuntimePoolApiError } from "../client";
 import { LIVE_POLL_MS } from "./live-poll";
+import { useAgentProfilesInvalidator } from "./use-agent-profiles";
 
 /** Runtimes poll cadence while a pool detail page is open (no realtime channel in v1). */
 const RUNTIMES_REFETCH_MS = 5_000;
@@ -110,11 +111,19 @@ export function useDeleteRuntimePool(id: string) {
   });
 }
 
+/**
+ * `input.agentProfile` sends the profile revision the user previewed. A stale
+ * revision fails, so the profile list and previews refresh after every attempt.
+ */
 export function useCreateRuntimePoolAgent(poolId: string) {
   const invalidate = useRuntimePoolInvalidator();
+  const invalidateProfiles = useAgentProfilesInvalidator();
   return useMutation({
     mutationFn: (input: RuntimePoolCreateAgentInput) => api.createRuntimePoolAgent(poolId, input),
     onSuccess: () => invalidate(),
+    onSettled: (_data, _error, input) => {
+      if (input.agentProfile) invalidateProfiles();
+    },
   });
 }
 

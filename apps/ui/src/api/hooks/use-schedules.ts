@@ -72,6 +72,7 @@ export function useUpdateSchedule() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["scheduled-tasks"] });
       queryClient.invalidateQueries({ queryKey: ["scheduled-task"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension"] });
       void invalidateStatusQuery(queryClient);
     },
   });
@@ -83,6 +84,7 @@ export function useDeleteSchedule() {
     mutationFn: (id: string) => api.deleteSchedule(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["scheduled-tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension"] });
       void invalidateStatusQuery(queryClient);
     },
   });

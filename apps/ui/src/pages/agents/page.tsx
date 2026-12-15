@@ -17,6 +17,7 @@ import { HarnessCell, harnessLabel } from "@/components/shared/harness-cell";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/ui/page-header";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Select,
   SelectContent,
@@ -24,12 +25,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
 import { savedRuntimeByAgent } from "@/lib/agent-saved-runtime";
 import { getAgentModelDisplay, getAgentModelPresentation } from "@/lib/agents-list-model-display";
 import { agentSearchText, matchesSearchTerms } from "@/lib/list-search";
+import { MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { formatSmartTime } from "@/lib/utils";
+import { ProfilesView } from "./profiles-view";
+
+type AgentsView = "workers" | "profiles";
+
+const VIEW_OPTIONS = [
+  { value: "workers", label: "Workers" },
+  { value: "profiles", label: "Profiles" },
+] as const satisfies ReadonlyArray<{ value: AgentsView; label: string }>;
 
 export default function AgentsPage() {
   const navigate = useNavigate();
@@ -42,7 +53,17 @@ export default function AgentsPage() {
   const statusFilter = readStringParam(searchParams, "status", "all");
 
   const modelColumnGate = useFeatureGate("1.77.2");
+  const profilesGate = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
   const isMobile = useIsMobile();
+  const wantsProfiles = readStringParam(searchParams, "view") === "profiles";
+  const view: AgentsView = wantsProfiles && profilesGate.supported ? "profiles" : "workers";
+  // A deep link to Profiles waits for the version check instead of flashing workers.
+  const gatePending =
+    wantsProfiles &&
+    !profilesGate.supported &&
+    !profilesGate.currentVersion &&
+    !profilesGate.isError;
+  const profileId = view === "profiles" ? readStringParam(searchParams, "profile") || null : null;
 
   const filteredAgents = useMemo(() => {
     if (!agents) return [];
@@ -210,9 +231,65 @@ export default function AgentsPage() {
     [navigate],
   );
 
+  const header = (
+    <PageHeader
+      title="Agents"
+      action={
+        profilesGate.supported ? (
+          <SegmentedControl
+            aria-label="Agents view"
+            size="sm"
+            value={view}
+            options={VIEW_OPTIONS}
+            onValueChange={(next) =>
+              setParam("view", next, {
+                defaultValue: "workers",
+                reset: ["profile", "search", "agentsPage", "agentProfilesPage"],
+              })
+            }
+          />
+        ) : undefined
+      }
+    />
+  );
+
+  if (gatePending) {
+    return (
+      <div className="flex flex-col flex-1 min-h-0 gap-4">
+        {header}
+        <Skeleton className="h-64 rounded-xl" />
+      </div>
+    );
+  }
+
+  if (view === "profiles") {
+    return (
+      <div className="flex flex-col flex-1 min-h-0 gap-4">
+        {header}
+        <div className="flex items-center gap-3">
+          <div className="relative flex-1 max-w-sm">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              placeholder="Search profiles..."
+              aria-label="Search profiles"
+              value={search}
+              onChange={(e) => setParam("search", e.target.value, { reset: ["agentProfilesPage"] })}
+              className="pl-9"
+            />
+          </div>
+        </div>
+        <ProfilesView
+          search={search}
+          profileId={profileId}
+          onOpenProfile={(id) => setParam("profile", id ?? "", { replace: false })}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col flex-1 min-h-0 gap-4">
-      <PageHeader title="Agents" />
+      {header}
 
       <div className="flex items-center gap-3">
         <div className="relative flex-1 max-w-sm">

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import type { Extension, ExtensionInstallInput, ExtensionPatchInput } from "@/api/types";
 import { api } from "../client";
+import { useInvalidateAssets } from "./use-assets";
 
 /** Run-log tail refresh cadence while the detail page is mounted. */
 const RUNS_REFETCH_MS = 10_000;
@@ -99,7 +100,9 @@ export function useExtensionCatalog() {
  */
 function useExtensionInvalidator() {
   const queryClient = useQueryClient();
+  const invalidateAssets = useInvalidateAssets();
   return (id?: string) => {
+    invalidateAssets();
     void queryClient.invalidateQueries({ queryKey: ["extensions"] });
     void queryClient.invalidateQueries({ queryKey: ["extension-catalog"] });
     if (id) {

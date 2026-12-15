@@ -2,10 +2,11 @@ import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-commu
 import { FolderTree, RefreshCw, ShieldCheck } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
-
 import { useSkills, useSkillUsage, useSyncRemoteSkills } from "@/api/hooks";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import type { Skill } from "@/api/types";
 import { DataGrid } from "@/components/shared/data-grid";
+import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,8 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
+import { MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { formatRelativeTime } from "@/lib/utils";
 import { AdoptionView } from "./components/adoption-view";
 import { SkillTypeBadge } from "./components/skill-type-badge";
@@ -71,6 +74,7 @@ export default function SkillsPage() {
     readStringParam(searchParams, "tab", "skills") === "adoption" ? "adoption" : "skills";
   const usageWindow = readUsageWindow(searchParams);
   const syncRemote = useSyncRemoteSkills();
+  const { supported: showOwner } = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
 
   const filters = useMemo(() => {
     const f: Record<string, string> = {};
@@ -116,6 +120,9 @@ export default function SkillsPage() {
                 </TooltipContent>
               </Tooltip>
             )}
+            {showOwner && params.data?.managedBy ? (
+              <ManagedByBadge managedBy={params.data.managedBy} />
+            ) : null}
           </span>
         ),
       },
@@ -200,11 +207,13 @@ export default function SkillsPage() {
         valueFormatter: (params) => (params.value ? formatRelativeTime(params.value) : "-"),
       },
     ],
-    [],
+    [showOwner],
   );
 
   const onRowClicked = useCallback(
     (event: RowClickedEvent<SkillRow>) => {
+      // The owner badge is a link of its own.
+      if (isRowNavigationSuppressed(event.event?.target)) return;
       if (event.data) void navigate(`/skills/${event.data.id}`);
     },
     [navigate],

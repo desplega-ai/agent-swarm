@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { ALL_WORKFLOW_RUNS_PER_WORKFLOW } from "@/api/client";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useWorkflowsSavings } from "@/api/hooks/use-savings";
 import { useAllWorkflowRuns, useUpdateWorkflow, useWorkflows } from "@/api/hooks/use-workflows";
 import type {
@@ -43,6 +44,8 @@ import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
 import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
 import { formatUsd } from "@/pages/usage/usage-format";
+import { ManagedByBadge } from "../../components/shared/managed-by-badge";
+import { MANAGED_ASSETS_MIN_VERSION } from "../../lib/managed-assets";
 
 function formatDuration(startedAt: string, finishedAt?: string): string {
   if (!finishedAt) return "—";
@@ -83,6 +86,7 @@ export default function WorkflowsPage() {
   const allRuns = allRunsData?.runs;
   const updateWorkflow = useUpdateWorkflow();
   const favoriteToggle = useFavoriteToggle("workflow");
+  const showOwnership = useFeatureGate(MANAGED_ASSETS_MIN_VERSION).supported;
   const workflowRows = useMemo(() => {
     return [...(workflows ?? [])].sort((a, b) => {
       if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
@@ -158,9 +162,12 @@ export default function WorkflowsPage() {
         headerName: "Name",
         flex: 1,
         minWidth: 200,
-        cellRenderer: (params: { value: string }) => (
-          <span className="block truncate font-semibold" title={params.value}>
-            {params.value}
+        cellRenderer: (params: ICellRendererParams<WorkflowSummary>) => (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="truncate font-semibold" title={params.value}>
+              {params.value}
+            </span>
+            {showOwnership && <ManagedByBadge managedBy={params.data?.managedBy} />}
           </span>
         ),
       },
@@ -251,7 +258,14 @@ export default function WorkflowsPage() {
         valueFormatter: (params) => (params.value ? formatSmartTime(params.value) : ""),
       },
     ],
-    [anyNeedsSetup, favoriteToggle, handleToggleEnabled, savingsById, status?.automations],
+    [
+      anyNeedsSetup,
+      favoriteToggle,
+      handleToggleEnabled,
+      savingsById,
+      showOwnership,
+      status?.automations,
+    ],
   );
 
   const onWorkflowRowClicked = useCallback(
@@ -566,6 +580,9 @@ export default function WorkflowsPage() {
                   meta={[
                     workflow.description,
                     `${workflow.nodeCount ?? 0} ${workflow.nodeCount === 1 ? "node" : "nodes"}`,
+                    showOwnership && workflow.managedBy ? (
+                      <ManagedByBadge key="managed" managedBy={workflow.managedBy} asLink={false} />
+                    ) : null,
                   ]}
                 />
               ))}

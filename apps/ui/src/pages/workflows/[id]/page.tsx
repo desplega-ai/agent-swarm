@@ -1,6 +1,7 @@
 import Editor from "@monaco-editor/react";
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
 import {
+  AlertTriangle,
   ArrowLeft,
   Bell,
   Check,
@@ -24,6 +25,7 @@ import { toast } from "sonner";
 import { api, TriggerSchemaApiError } from "@/api/client";
 import { LIVE_POLL_MS } from "@/api/hooks/live-poll";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
+import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { useScheduledTasks } from "@/api/hooks/use-schedules";
 import {
   useDeleteWorkflow,
@@ -104,6 +106,9 @@ import { getConfig } from "@/lib/config";
 import { modelTierLabel } from "@/lib/model-tiers";
 import { defineGithubThemes, MONACO_GITHUB_THEME } from "@/lib/monaco-themes";
 import { formatElapsed, formatSmartTime } from "@/lib/utils";
+import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
+import { ManagedNotice } from "../../../components/shared/managed-notice";
+import { canEditField, MANAGED_ASSETS_MIN_VERSION } from "../../../lib/managed-assets";
 import { PhoneDefinition, PhoneGraphDialog, PhoneNodeSheet } from "./phone-definition";
 import { PhoneRunsList } from "./phone-runs";
 import { ScrollTabsList } from "./scroll-tabs-list";
@@ -182,6 +187,7 @@ export default function WorkflowDetailPage() {
   const deleteWorkflow = useDeleteWorkflow();
   const triggerWorkflow = useTriggerWorkflow();
   const favoriteToggle = useFavoriteToggle("workflow");
+  const managedGate = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
   const activeTab = readStringParam(searchParams, "tab", "definition");
   const selectedNodeId = readStringParam(searchParams, "node") || null;
   const focusedParam = readStringParam(searchParams, "param") || undefined;
@@ -316,6 +322,11 @@ export default function WorkflowDetailPage() {
     return <p className="text-muted-foreground">Workflow not found.</p>;
   }
 
+  // The server sends `managedBy` only from the managed-assets release on, so the
+  // lock follows the data. The gate holds back the badge, notice and Fork.
+  const managedBy = workflow.managedBy ?? null;
+  const ownership = managedGate.supported ? managedBy : null;
+
   const tabTriggers = (
     <>
       <TabsTrigger value="definition">Definition</TabsTrigger>
@@ -382,9 +393,11 @@ export default function WorkflowDetailPage() {
                     <Star className={workflow.favorite ? "fill-current" : undefined} />
                     {workflow.favorite ? "Remove favorite" : "Add favorite"}
                   </DropdownMenuItem>
-                  <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
-                    <Trash2 className="h-4 w-4" /> Delete workflow
-                  </DropdownMenuItem>
+                  {!managedBy && (
+                    <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
+                      <Trash2 className="h-4 w-4" /> Delete workflow
+                    </DropdownMenuItem>
+                  )}
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
@@ -402,6 +415,7 @@ export default function WorkflowDetailPage() {
               <span className="text-xs text-muted-foreground">
                 {workflow.enabled ? "Enabled" : "Disabled"}
               </span>
+              <ManagedByBadge managedBy={ownership} />
               <Badge variant="outline" size="tag">
                 {workflow.definition.nodes.length} nodes · {workflow.definition.edges?.length ?? 0}{" "}
                 edges
@@ -437,6 +451,7 @@ export default function WorkflowDetailPage() {
                 <TooltipContent side="bottom">Back to Workflows</TooltipContent>
               </Tooltip>
               <h1 className="text-xl font-semibold min-w-0 truncate">{workflow.name}</h1>
+              <ManagedByBadge managedBy={ownership} />
               <WorkflowInfoPopover
                 description={workflow.description}
                 createdByAgentId={workflow.createdByAgentId}
@@ -487,10 +502,32 @@ export default function WorkflowDetailPage() {
                 triggerWorkflow={triggerWorkflow}
                 onSchemaRequired={() => setActiveTab("triggers")}
               />
-              <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
-                <Trash2 className="h-3 w-3 mr-1" /> Delete
-              </Button>
+              {!managedBy && (
+                <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
+                  <Trash2 className="h-3 w-3 mr-1" /> Delete
+                </Button>
+              )}
             </div>
+          </div>
+        )}
+        {(ownership || workflow.dependencyError) && (
+          <div className="mt-3 space-y-2">
+            <ManagedNotice
+              managedBy={ownership}
+              kind="workflow"
+              id={workflow.id}
+              name={workflow.name}
+            />
+            {workflow.dependencyError && (
+              <AlertCallout
+                tone="warning"
+                icon={AlertTriangle}
+                role="note"
+                title="Paused: a dependency needs repair"
+              >
+                <span data-testid="workflow-dependency-error">{workflow.dependencyError}</span>
+              </AlertCallout>
+            )}
           </div>
         )}
       </div>
@@ -649,6 +686,7 @@ export default function WorkflowDetailPage() {
             cooldown={workflow.cooldown}
             input={workflow.input}
             triggerSchema={workflow.triggerSchema}
+            schemaEditable={canEditField(managedBy, "triggerSchema")}
           />
         </TabsContent>
 
@@ -694,8 +732,8 @@ export default function WorkflowDetailPage() {
         </TabsContent>
       </Tabs>
 
-      {/* Delete dialog */}
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      {/* Delete dialog. A managed workflow has no Delete. */}
+      <AlertDialog open={deleteOpen && !managedBy} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Workflow</AlertDialogTitle>
@@ -1675,12 +1713,15 @@ function TriggersDetailPanel({
   cooldown,
   input,
   triggerSchema,
+  schemaEditable = true,
 }: {
   workflowId: string;
   triggers: TriggerConfig[];
   cooldown?: CooldownConfig;
   input?: Record<string, string>;
   triggerSchema?: Record<string, unknown>;
+  /** False on a managed workflow: the extension owns the schema. */
+  schemaEditable?: boolean;
 }) {
   return (
     <ScrollArea className="flex-1 min-h-0">
@@ -1721,7 +1762,11 @@ function TriggersDetailPanel({
           </section>
         )}
 
-        <TriggerSchemaSection workflowId={workflowId} triggerSchema={triggerSchema} />
+        <TriggerSchemaSection
+          workflowId={workflowId}
+          triggerSchema={triggerSchema}
+          editable={schemaEditable}
+        />
       </div>
     </ScrollArea>
   );
@@ -1831,9 +1876,12 @@ function sampleFromSchema(schema: unknown): unknown {
 function TriggerSchemaSection({
   workflowId,
   triggerSchema,
+  editable = true,
 }: {
   workflowId: string;
   triggerSchema?: Record<string, unknown>;
+  /** False shows the schema read-only, with no Edit and no Clear schema. */
+  editable?: boolean;
 }) {
   const updateWorkflow = useUpdateWorkflow();
   const triggerWorkflow = useTriggerWorkflow();
@@ -1993,7 +2041,7 @@ function TriggerSchemaSection({
     <section className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Trigger schema</h3>
-        {!editing && (
+        {!editing && editable && (
           <div className="flex items-center gap-1.5">
             <Button variant="outline" size="sm" onClick={startEdit}>
               Edit
@@ -2014,7 +2062,7 @@ function TriggerSchemaSection({
         JSON-Schema keywords are silently ignored.
       </p>
 
-      {editing ? (
+      {editing && editable ? (
         <div className="space-y-2">
           <JsonMonacoEditor
             value={draft}
@@ -2048,8 +2096,13 @@ function TriggerSchemaSection({
         </div>
       ) : (
         <div className="rounded-lg border border-dashed bg-card p-3 text-xs text-muted-foreground">
-          No trigger schema set — this workflow accepts any payload. Click{" "}
-          <span className="font-medium">Edit</span> to add one.
+          No trigger schema set. This workflow accepts any payload.
+          {editable && (
+            <>
+              {" "}
+              Click <span className="font-medium">Edit</span> to add one.
+            </>
+          )}
         </div>
       )}
 

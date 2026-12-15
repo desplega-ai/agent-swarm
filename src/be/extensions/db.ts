@@ -41,6 +41,7 @@ function rowToExtension(row: ExtensionRow): Extension {
     lastError: row.lastError ?? null,
     agentId: row.agentId ?? null,
     createdByAgentId: row.createdByAgentId ?? null,
+    createdBy: row.created_by ?? null,
   } as Extension;
 }
 

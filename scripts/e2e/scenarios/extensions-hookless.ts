@@ -162,6 +162,13 @@ async function checkAssetOwnership(
     const row = rows.find((row) => row.id === id);
     expect(row, `${kind} is absent from the ${fields} list`);
     expectManagedBy(row, kind, extensionId, extensionName);
+    if (kind === "schedule") {
+      const dashboard = await api("GET", `/api/scheduled-tasks?fields=${fields}`);
+      expectStatus(dashboard, [200], `dashboard schedule list ${fields}`);
+      const schedule = asRecords(dashboard.json, "scheduledTasks").find((item) => item.id === id);
+      expect(schedule, `schedule is absent from the dashboard ${fields} list`);
+      expectManagedBy(schedule, kind, extensionId, extensionName);
+    }
     const content = {
       script: "source",
       schedule: "taskTemplate",

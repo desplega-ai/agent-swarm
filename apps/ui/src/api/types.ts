@@ -430,7 +430,14 @@ export interface RuntimePoolCreateAgentInput {
   isLead?: boolean;
   harnessProvider?: ProviderName;
   maxTasks?: number;
+  /** Remote template. Exclusive with `agentProfile`. */
   templateId?: string;
+  /** Installed profile revision the user previewed. Exclusive with `templateId`. */
+  agentProfile?: {
+    id: string;
+    revision: number;
+    includeSetupScript?: boolean;
+  };
 }
 
 export interface RuntimeInstance {
@@ -1839,6 +1846,36 @@ export interface AgentUsageSummary {
 }
 
 export type ScheduledTaskTargetType = "agent-task" | "workflow" | "script";
+
+/** The extension that owns an asset. Only `operatorFields` stay editable on the asset. */
+export interface ManagedBy {
+  extensionId: string;
+  extensionName: string;
+  operatorFields: string[];
+}
+
+/** Asset kinds that `POST /api/assets/{kind}/{id}/fork` copies. */
+export type AssetForkKind = "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+
+/** A package asset that a fork still calls by name. */
+export interface ForkPackageDependency {
+  reference: string;
+  targetKind: "script" | "workflow";
+  targetId: string;
+  targetName: string;
+  scope: "global" | "agent" | "swarm";
+  scopeId: string | null;
+  extensionId: string;
+  extensionName: string;
+}
+
+/** `POST /api/assets/{kind}/{id}/fork` response: the new independent copy. */
+export interface AssetForkResult {
+  kind: AssetForkKind;
+  id: string;
+  name: string;
+  dependencies: ForkPackageDependency[];
+}
 export type AutomationIntegrationId =
   | "slack"
   | "github"
@@ -1849,6 +1886,10 @@ export type AutomationIntegrationId =
   | "agentfs";
 
 export interface ScheduledTask {
+  /** Set when an extension owns the schedule. Older APIs omit it. */
+  managedBy?: ManagedBy | null;
+  /** Why a fork is paused: a package dependency it calls is gone or changed. */
+  dependencyError?: string;
   id: string;
   key: string;
   name: string;
@@ -2042,6 +2083,10 @@ export interface CooldownConfig {
 }
 
 export interface Workflow {
+  /** Set when an extension owns the workflow. Older APIs omit it. */
+  managedBy?: ManagedBy | null;
+  /** Why a fork is paused: a package dependency it calls is gone or changed. */
+  dependencyError?: string;
   id: string;
   key: string;
   name: string;
@@ -2262,6 +2307,8 @@ export type ScriptFsMode = "none" | "workspace-rw";
 
 /** Lean projection served by `GET /api/scripts` — omits `source` and raw JSON blobs. */
 export interface ScriptListItem {
+  /** Set when an extension owns the script. Older APIs omit it. */
+  managedBy?: ManagedBy | null;
   id: string;
   name: string;
   scope: ScriptScope;
@@ -2411,6 +2458,8 @@ export interface Extension {
   lastError: string | null;
   agentId: string | null;
   createdByAgentId: string | null;
+  /** The person who installed the extension. Older APIs omit it. */
+  createdBy?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -2458,6 +2507,26 @@ export interface ExtensionBundle {
   extension: Extension;
   manifest: ExtensionManifest;
   files: Record<string, string>;
+  /** Assets the extension manages now. Older APIs omit it. */
+  assets?: ExtensionManagedAsset[];
+  /** Independent copies that call this extension's assets. Removal pauses them. */
+  dependentCopies?: ExtensionDependentCopy[];
+}
+
+/** One asset an extension manages. `scope` and `scopeId` are set for scripts. */
+export interface ExtensionManagedAsset {
+  kind: AssetForkKind;
+  id: string;
+  name: string;
+  scope?: ScriptScope;
+  scopeId?: string | null;
+}
+
+/** A fork that depends on an extension asset. */
+export interface ExtensionDependentCopy {
+  kind: "schedule" | "workflow";
+  id: string;
+  name: string;
 }
 
 /**
@@ -3121,6 +3190,8 @@ export type SkillType = "remote" | "personal";
 export type SkillScope = "global" | "swarm" | "agent";
 
 export interface Skill {
+  /** Set when an extension owns the skill. Older APIs omit it. */
+  managedBy?: ManagedBy | null;
   id: string;
   name: string;
   description: string;
@@ -3150,6 +3221,58 @@ export interface Skill {
   createdAt: string;
   lastUpdatedAt: string;
   lastFetchedAt: string | null;
+}
+
+/** Worker defaults of a reusable agent profile. */
+export interface AgentProfileDefaults {
+  role: string;
+  capabilities: string[];
+  maxTasks: number;
+  isLead: false;
+}
+
+/** Inert files of a reusable agent profile. Installation never runs `setupScript`. */
+export interface AgentProfileFiles {
+  claudeMd: string;
+  soulMd: string;
+  identityMd: string;
+  toolsMd: string;
+  heartbeatMd: string;
+  setupScript: string;
+}
+
+/** Row served by `GET /api/agent-profiles`. */
+export interface AgentProfileSummary {
+  id: string;
+  name: string;
+  description: string;
+  revision: number;
+  /** False while the owning extension is disabled or removed. */
+  available: boolean;
+  managedBy?: ManagedBy | null;
+  hasSetupScript: boolean;
+  canEdit: boolean;
+}
+
+/** `GET /api/agent-profiles/{id}`: one exact revision with its defaults and files. */
+export interface AgentProfile extends AgentProfileSummary {
+  sourceTemplateName: string;
+  agentDefaults: AgentProfileDefaults;
+  files: AgentProfileFiles;
+}
+
+export interface AgentProfilesResponse {
+  profiles: AgentProfileSummary[];
+}
+
+/** `PATCH /api/agent-profiles/{id}` body. `revision` must match the stored revision. */
+export interface AgentProfileUpdateInput {
+  revision: number;
+  name?: string;
+  description?: string;
+  sourceTemplateName?: string;
+  agentDefaults?: Partial<AgentProfileDefaults>;
+  files?: Partial<AgentProfileFiles>;
 }
 
 export interface AgentSkill extends Skill {
