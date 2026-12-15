@@ -163,6 +163,7 @@ export function extensionsContract(engine: ContractEngine): void {
       await repo.upsertAsset({ ...asset, id: "as2", assetId: "a2", enabledBefore: 1 });
       await repo.upsertAsset({ ...asset, id: "as3", kind: "skill", name: "k" });
       const assets = await repo.listAssets("e1");
+      expect(assets.every((row) => row.state === "managed")).toBe(true);
       expect(assets.map((row) => [row.id, row.kind, row.assetId, row.enabledBefore])).toEqual([
         ["as1", "script", "a2", 1],
         ["as3", "skill", "a1", null],
@@ -170,6 +171,17 @@ export function extensionsContract(engine: ContractEngine): void {
       await repo.setAssetEnabledBefore("as1", null, "u", T0);
       await repo.deleteAsset("as3");
       expect((await repo.listAssets("e1")).map((row) => row.enabledBefore)).toEqual([null]);
+      await repo.upsertAsset({
+        ...asset,
+        id: "ignored",
+        assetId: "a2",
+        state: "replaced",
+        enabledBefore: null,
+      });
+      expect(await repo.listAssets("e1")).toMatchObject([
+        { id: "as1", assetId: "a2", state: "replaced", enabledBefore: null },
+      ]);
+      expect(await repo.findAssetsById("script", "a2")).toEqual([]);
     });
 
     test("runs: newest first, ties in reverse insertion order, prune keeps the newest", async () => {
@@ -218,12 +230,16 @@ export function extensionsContract(engine: ContractEngine): void {
     test("runtime grants bind the version and content, while origin history survives uninstall", async () => {
       await repo.insert(newExtension({ id: "e1" }));
       await repo.recordVersionOperations("e1", 1, "hash-one", ["kv-get", "get-tasks"], "installer");
+      await repo.recordVersionOperations("e1", 1, "hash-one", ["db-query"], "migration");
       expect(await repo.listVersionOperations("e1", 1, "hash-one")).toEqual([
         "get-tasks",
         "kv-get",
       ]);
       expect(await repo.listVersionOperations("e1", 2, "hash-one")).toEqual([]);
       expect(await repo.listVersionOperations("e1", 1, "other-content")).toEqual([]);
+      expect(await repo.versionOperationsStatus("e1", 2, "hash-one")).toBe("unpinned");
+      expect(await repo.versionOperationsStatus("e1", 1, "hash-one")).toBe("matched");
+      expect(await repo.versionOperationsStatus("e1", 1, "other-content")).toBe("mismatched");
       await repo.recordOrigin("task", "task-one", { extensionId: "e1", version: 1 });
       await repo.recordOrigin("task", "task-one", {
         extensionId: "another-installation",
@@ -231,6 +247,11 @@ export function extensionsContract(engine: ContractEngine): void {
       });
       await repo.delete("e1");
       expect(await repo.findOrigin("task", "task-one")).toEqual({ extensionId: "e1", version: 1 });
+      await repo.recordOrigin("steering", "unknown-version", { extensionId: "e1", version: 0 });
+      expect(await repo.findOrigin("steering", "unknown-version")).toEqual({
+        extensionId: "e1",
+        version: 0,
+      });
       await expect(
         storage.transaction(async () => {
           await repo.recordOrigin("steering", "aborted", { extensionId: "e1", version: 1 });
@@ -238,6 +259,73 @@ export function extensionsContract(engine: ContractEngine): void {
         }),
       ).rejects.toThrow("rollback origin");
       expect(await repo.findOrigin("steering", "aborted")).toBeNull();
+    });
+
+    test("managed ownership rejects a second owner and preserves replacement reservations", async () => {
+      await repo.insert(newExtension({ id: "one" }));
+      await repo.insert(newExtension({ id: "two" }));
+      const asset = {
+        id: "asset-one",
+        extensionId: "one",
+        kind: "script",
+        assetId: "script-one",
+        name: "run",
+        seededHash: "hash",
+        enabledBefore: null,
+        actor: null,
+        now: T0,
+      };
+      await repo.upsertAsset(asset);
+      await expect(
+        storage.transaction(async () => {
+          await repo.upsertAsset({ ...asset, id: "asset-two", extensionId: "two" });
+        }),
+      ).rejects.toThrow("conflicting managed owners");
+      await repo.upsertAsset({ ...asset, state: "replaced" });
+      await repo.upsertAsset({ ...asset, id: "asset-two", extensionId: "two" });
+      expect(await repo.findAssetsById("script", "script-one")).toMatchObject([
+        { extensionId: "two" },
+      ]);
+      expect(await repo.listAssets("one")).toMatchObject([
+        { assetId: "script-one", state: "replaced" },
+      ]);
+    });
+
+    test("legacy state relocation preserves conflicts, timestamps and rollback", async () => {
+      const kv = storage.repos.kv;
+      const row = {
+        namespace: "task:agent:old",
+        key: "state",
+        value: "original",
+        value_type: "string",
+        expires_at: 99,
+        created_at: 1,
+        updated_at: 2,
+      };
+      await kv.upsertEntry(row);
+      await kv.upsertEntry({ ...row, key: "conflict" });
+      await kv.upsertEntry({
+        ...row,
+        namespace: "extension:new",
+        key: "conflict",
+        value: "destination",
+      });
+      await expect(
+        storage.transaction(async () => {
+          await repo.relocateLegacyState("old", "new");
+          throw new Error("rollback state");
+        }),
+      ).rejects.toThrow("rollback state");
+      expect(await kv.findEntry(row.namespace, row.key)).toEqual(row);
+      expect(await kv.findEntry("extension:new", row.key)).toBeNull();
+      expect(await storage.transaction(async () => repo.relocateLegacyState("old", "new"))).toBe(1);
+      expect(await kv.findEntry(row.namespace, row.key)).toBeNull();
+      expect(await kv.findEntry("extension:new", row.key)).toEqual({
+        ...row,
+        namespace: "extension:new",
+      });
+      expect((await kv.findEntry(row.namespace, "conflict"))?.value).toBe("original");
+      expect((await kv.findEntry("extension:new", "conflict"))?.value).toBe("destination");
     });
   });
 }

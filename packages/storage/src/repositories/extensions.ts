@@ -124,6 +124,7 @@ export type ExtensionAssetRow = {
   assetId: string;
   name: string;
   seededHash: string;
+  state: "managed" | "replaced";
   enabledBefore: number | null;
   created_by: string | null;
   updated_by: string | null;
@@ -138,6 +139,7 @@ export type ExtensionAssetUpsert = {
   assetId: string;
   name: string;
   seededHash: string;
+  state?: "managed" | "replaced";
   enabledBefore: number | null;
   actor: string | null;
   now: string;
@@ -159,6 +161,20 @@ export type NewExtensionRun = {
 export type ExtensionOriginRow = { extensionId: string; version: number };
 
 export interface ExtensionsRepository {
+  versionOperationsStatus(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+  ): Promise<"unpinned" | "matched" | "mismatched">;
+  /** Move non-conflicting state entries. Preserve both namespaces when a key already exists. */
+  relocateLegacyState(agentId: string, extensionId: string): Promise<number>;
+  /** Convert only verified managed runtime links. Historical creators and user copies stay unchanged. */
+  convertLegacyRuntimeReferences(
+    extensionId: string,
+    agentId: string,
+    version: number,
+    verifiedActiveVersion?: boolean,
+  ): Promise<void>;
   listVersionOperations(
     extensionId: string,
     version: number,
@@ -253,6 +269,93 @@ function flag(value: number | null): boolean | null {
 
 export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   constructor(protected readonly db: SqlExecutor) {}
+
+  async versionOperationsStatus(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+  ): Promise<"unpinned" | "matched" | "mismatched"> {
+    const rows = await this.db.query<{
+      contentHash: string;
+    }>(sql`SELECT DISTINCT "contentHash" FROM extension_permissions
+      WHERE "extensionId" = ${extensionId} AND version = ${version}`);
+    if (!rows.length) return "unpinned";
+    return rows.length === 1 && rows[0]!.contentHash === contentHash ? "matched" : "mismatched";
+  }
+
+  async relocateLegacyState(agentId: string, extensionId: string): Promise<number> {
+    const source = `task:agent:${agentId}`;
+    const destination = `extension:${extensionId}`;
+    // Move the original row, including its audit columns. Preserve both values on conflict.
+    await this.db.run(sql`UPDATE kv_entries SET namespace = ${destination}
+      WHERE namespace = ${source} AND NOT EXISTS (
+        SELECT 1 FROM kv_entries AS existing
+        WHERE existing.namespace = ${destination} AND existing.key = kv_entries.key
+      )`);
+    const remaining = await this.db.get<{ n: number }>(
+      sql`SELECT COUNT(*) AS n FROM kv_entries WHERE namespace = ${source}`,
+    );
+    return Number(remaining?.n ?? 0);
+  }
+
+  async convertLegacyRuntimeReferences(
+    extensionId: string,
+    agentId: string,
+    version: number,
+    verifiedActiveVersion = false,
+  ): Promise<void> {
+    for (const row of await this.listAssets(extensionId)) {
+      if (row.state !== "managed") continue;
+      if (row.kind === "schedule") {
+        const caller = await this.db.get<{ createdByAgentId: string | null }>(
+          sql`SELECT "createdByAgentId" FROM scheduled_tasks WHERE id = ${row.assetId}`,
+        );
+        if (caller?.createdByAgentId === agentId)
+          await this.recordOrigin("extension-caller-review:schedule", row.assetId, {
+            extensionId,
+            version,
+          });
+        await this.db.run(sql`UPDATE scheduled_tasks SET "createdByAgentId" = NULL
+          WHERE id = ${row.assetId} AND name = ${row.name} AND "createdByAgentId" = ${agentId}`);
+      } else if (row.kind === "workflow") {
+        const caller = await this.db.get<{ createdByAgentId: string | null }>(
+          sql`SELECT "createdByAgentId" FROM workflows WHERE id = ${row.assetId}`,
+        );
+        if (caller?.createdByAgentId === agentId)
+          await this.recordOrigin("extension-caller-review:workflow", row.assetId, {
+            extensionId,
+            version,
+          });
+        await this.db.run(sql`UPDATE workflows SET
+          "createdByAgentId" = CASE WHEN "createdByAgentId" = ${agentId} THEN NULL ELSE "createdByAgentId" END,
+          "updatedByAgentId" = CASE WHEN "updatedByAgentId" = ${agentId} THEN NULL ELSE "updatedByAgentId" END
+          WHERE id = ${row.assetId} AND name = ${row.name}`);
+      } else if (row.kind === "skill") {
+        await this.db.run(sql`UPDATE skills SET "ownerAgentId" = NULL
+          WHERE id = ${row.assetId} AND name = ${row.name} AND scope = 'global' AND "ownerAgentId" = ${agentId}`);
+      }
+    }
+    // A creator proves the installation, but it does not prove which version was active.
+    // Preserve the installation even when snapshots cannot prove its historical version.
+    const versions = await this.listVersions(extensionId);
+    const events = await this.db.query<{ kind: string; id: string; createdAt: string }>(sql`
+      SELECT 'task' AS kind, id, CAST("createdAt" AS TEXT) AS "createdAt" FROM agent_tasks WHERE "creatorAgentId" = ${agentId}
+      UNION ALL
+      SELECT 'steering' AS kind, id, CAST(created_at AS TEXT) AS "createdAt" FROM task_steering_messages WHERE created_by_agent_id = ${agentId}`);
+    for (const event of events) {
+      const createdAt = Date.parse(event.createdAt);
+      const candidates = versions.filter((snapshot) => Date.parse(snapshot.changedAt) <= createdAt);
+      // Zero records an unknown historical version. It grants no execution identity.
+      const historicalVersion =
+        verifiedActiveVersion &&
+        Number.isFinite(createdAt) &&
+        candidates.length === 1 &&
+        candidates[0]!.version === version
+          ? version
+          : 0;
+      await this.recordOrigin(event.kind, event.id, { extensionId, version: historicalVersion });
+    }
+  }
 
   findById(id: string): Promise<ExtensionRow | null> {
     return this.db.get<ExtensionRow>(sql`SELECT * FROM extensions WHERE id = ${id}`);
@@ -443,6 +546,9 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     operations: readonly string[],
     actor: string | null,
   ): Promise<void> {
+    const pinned = await this.db.get(sql`SELECT 1 AS pinned FROM extension_permissions
+      WHERE "extensionId" = ${extensionId} AND version = ${version} LIMIT 1`);
+    if (pinned) return;
     for (const operation of operations)
       await this.db.run(
         sql`INSERT INTO extension_permissions ("extensionId", version, operation, "contentHash", created_by, updated_by) VALUES (${extensionId}, ${version}, ${operation}, ${contentHash}, ${actor}, ${actor}) ON CONFLICT ("extensionId", version, operation) DO NOTHING`,
@@ -461,7 +567,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   findAssetsById(kind: string, assetId: string): Promise<ExtensionAssetRow[]> {
     return this.db.query<ExtensionAssetRow>(
-      sql`SELECT * FROM extension_assets WHERE kind = ${kind} AND "assetId" = ${assetId}`,
+      sql`SELECT * FROM extension_assets WHERE kind = ${kind} AND "assetId" = ${assetId} AND state = 'managed'`,
     );
   }
 
@@ -472,16 +578,21 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   }
 
   async upsertAsset(a: ExtensionAssetUpsert): Promise<void> {
+    if ((a.state ?? "managed") === "managed") {
+      const owners = await this.findAssetsById(a.kind, a.assetId);
+      if (owners.some((owner) => owner.extensionId !== a.extensionId || owner.name !== a.name))
+        throw new Error("The asset has conflicting managed owners");
+    }
     await this.db.run(sql`
       INSERT INTO extension_assets (
-        id, "extensionId", kind, "assetId", name, "seededHash", "enabledBefore",
+        id, "extensionId", kind, "assetId", name, "seededHash", state, "enabledBefore",
         created_by, updated_by, "createdAt", "updatedAt"
       ) VALUES (
-        ${a.id}, ${a.extensionId}, ${a.kind}, ${a.assetId}, ${a.name}, ${a.seededHash}, ${flag(a.enabledBefore)},
+        ${a.id}, ${a.extensionId}, ${a.kind}, ${a.assetId}, ${a.name}, ${a.seededHash}, ${a.state ?? "managed"}, ${flag(a.enabledBefore)},
         ${a.actor}, ${a.actor}, ${a.now}, ${a.now}
       )
       ON CONFLICT ("extensionId", kind, name) DO UPDATE SET
-        "assetId" = excluded."assetId", "seededHash" = excluded."seededHash",
+        "assetId" = excluded."assetId", "seededHash" = excluded."seededHash", state = excluded.state,
         "enabledBefore" = excluded."enabledBefore", updated_by = excluded.updated_by,
         "updatedAt" = excluded."updatedAt"`);
   }

@@ -73,6 +73,14 @@ export async function decideWorkflowRunPrincipal(
       };
     }
   }
+  if (
+    workflow &&
+    (await getStorage().repos.extensions.findOrigin(
+      "extension-caller-review:workflow",
+      workflow.id,
+    ))
+  )
+    return paused("The package workflow has no verified caller");
   const creator = workflow?.createdByAgentId;
   for (const id of [creator, triggeredByAgentId]) {
     if (id && (await isRetiredExtensionAgent(id)))
@@ -101,6 +109,16 @@ export async function resolveWorkflowRunPrincipal(
   if (!fresh && scoped?.runId === runId) return scoped.principal;
   const row = await getWorkflowRunPrincipalRow(runId);
   if (!row) return paused("The run has no execution identity");
+  if (
+    workflow &&
+    (await getStorage().repos.extensions.findOrigin(
+      "extension-caller-review:workflow",
+      workflow.id,
+    ))
+  ) {
+    const managed = await getStorage().repos.extensions.findAssetsById("workflow", workflow.id);
+    if (!managed.length) return paused("The package workflow has no verified caller");
+  }
   if (row.principal === null) {
     if (!workflow) return paused("This legacy run has no workflow");
     const owners = await getStorage().repos.extensions.findAssetsById("workflow", workflow.id);

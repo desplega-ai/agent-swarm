@@ -30,6 +30,7 @@ import { ExtensionManifestSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { listRegistered, registerLoaded, unregister } from "./dispatcher";
 import {
+  assertExecutableExtensionSnapshot,
   extensionOperations,
   revokeExtensionCredentials,
   supportedExtensionOperations,
@@ -39,6 +40,7 @@ import {
   type LoadableExtension,
   type LoadedExtension,
   loadExtension,
+  persistLoadError,
   removeExtensionTmpRoot,
 } from "./loader";
 import { initExtensionPostBridge, teardownExtensionPostBridge } from "./post-bridge";
@@ -91,21 +93,32 @@ async function loadableExtension(record: Extension): Promise<LoadableExtension> 
   // Always load the immutable selected version. The mutable current-file projection
   // can advance while an agent stages a draft after we read the extension row.
   const version = await getExtensionVersion(record.id, record.activeVersion);
-  if (!version) {
-    throw new ExtensionLifecycleError(
-      `Extension version ${record.activeVersion} was not found`,
-      404,
-    );
+  try {
+    if (!version) {
+      throw new ExtensionLifecycleError(
+        `Extension version ${record.activeVersion} was not found`,
+        404,
+      );
+    }
+    await assertExecutableExtensionSnapshot(version);
+    return {
+      record: {
+        ...record,
+        manifestJson: version.manifestJson,
+        contentHash: version.contentHash,
+      },
+      manifest: ExtensionManifestSchema.parse(JSON.parse(version.manifestJson)),
+      files: JSON.parse(version.filesJson) as Record<string, string>,
+    };
+  } catch (error) {
+    const current = await getExtensionById(record.id);
+    if (current?.activeVersion === record.activeVersion) {
+      revokeExtensionCredentials(record.id);
+      await removeRegistered(record.id);
+      await persistLoadError(record, error);
+    }
+    throw error;
   }
-  return {
-    record: {
-      ...record,
-      manifestJson: version.manifestJson,
-      contentHash: version.contentHash,
-    },
-    manifest: ExtensionManifestSchema.parse(JSON.parse(version.manifestJson)),
-    files: JSON.parse(version.filesJson) as Record<string, string>,
-  };
 }
 
 async function removeRegistered(id: string): Promise<void> {
@@ -265,7 +278,8 @@ export async function disableExtension(
   await recordLifecycleRequest(record, "disable", opts.agentId);
   const disabled = await getStorage().transaction(async () => {
     await checkCurrent(record.name, record);
-    await setAssetsEnabled(id, false, opts.by);
+    // A pending conversion must preserve the original tracking rows for retry.
+    if (!record.agentId) await setAssetsEnabled(id, false, opts.by);
     const row = await setExtensionState(id, {
       enabled: false,
       status: "disabled",
@@ -503,9 +517,6 @@ function scheduleReloadPoll(): void {
 
 export async function loadEnabledExtensions(): Promise<void> {
   initExtensionPostBridge();
-  // Only committed ownership conversions qualify for cleanup.
-  const { cleanupLegacyExtensionIdentities } = await import("../be/agent-history");
-  await cleanupLegacyExtensionIdentities();
   revokeExtensionCredentials();
   for (const loaded of listRegistered()) await removeRegistered(loaded.record.id);
   await cleanExtensionTmpRoot();

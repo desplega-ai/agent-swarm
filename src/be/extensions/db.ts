@@ -1,4 +1,5 @@
 import type { ExtensionRow } from "@desplega/storage";
+import { getCatalogEntry } from "../../extensions/catalog";
 import type {
   Extension,
   ExtensionManifest,
@@ -6,6 +7,7 @@ import type {
   ExtensionStatus,
   ExtensionVersion,
 } from "../../types";
+import { ExtensionManifestSchema } from "../../types";
 import { computeContentHash } from "../db";
 import { getStorage } from "../storage";
 
@@ -46,11 +48,56 @@ function canonicalFiles(files: Record<string, string>): Record<string, string> {
   return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-export function bundleContentHash(
+function legacyBundleContentHash(
   manifest: ExtensionManifest,
   files: Record<string, string>,
 ): string {
   return computeContentHash(JSON.stringify({ manifest, files: canonicalFiles(files) }));
+}
+
+/** Sort by code unit. Locale collation can equate distinct JSON keys after a JSONB round trip. */
+export function canonicalBundleJson(value: unknown): string {
+  return (
+    JSON.stringify(value, (_key, item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+      return Object.fromEntries(
+        Object.keys(item)
+          .sort()
+          .map((key) => [key, item[key]]),
+      );
+    }) ?? "null"
+  );
+}
+
+export function bundleContentHash(
+  manifest: ExtensionManifest,
+  files: Record<string, string>,
+): string {
+  return computeContentHash(canonicalBundleJson({ manifest, files }));
+}
+
+/** PostgreSQL JSON storage can reorder keys. Accept only digests from a known original serialization. */
+export function verifiedExtensionSnapshot(snapshot: ExtensionVersion): boolean {
+  try {
+    const original = JSON.parse(snapshot.manifestJson);
+    const manifest = ExtensionManifestSchema.parse(original);
+    const files = JSON.parse(snapshot.filesJson) as Record<string, string>;
+    if (
+      bundleContentHash(original, files) === snapshot.contentHash ||
+      legacyBundleContentHash(original, files) === snapshot.contentHash ||
+      legacyBundleContentHash(manifest, files) === snapshot.contentHash
+    )
+      return true;
+    const catalog = getCatalogEntry(manifest.name);
+    return (
+      !!catalog &&
+      canonicalBundleJson(manifest) === canonicalBundleJson(catalog.manifest) &&
+      canonicalBundleJson(files) === canonicalBundleJson(catalog.files) &&
+      legacyBundleContentHash(catalog.manifest, catalog.files) === snapshot.contentHash
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function installExtension(
@@ -129,7 +176,18 @@ export async function installExtension(
       return { extension: rowToExtension(row), isNew: true, contentDeduped: false };
     }
 
-    if (existing.contentHash === contentHash) {
+    const previousSnapshot = await extensions.getVersion(existing.id, existing.version);
+    // Re-uploading an unverifiable legacy snapshot must create a newly verifiable version.
+    if (
+      previousSnapshot &&
+      previousSnapshot.contentHash === existing.contentHash &&
+      verifiedExtensionSnapshot(previousSnapshot) &&
+      (existing.contentHash === contentHash ||
+        (canonicalBundleJson(JSON.parse(previousSnapshot.manifestJson)) ===
+          canonicalBundleJson(args.manifest) &&
+          canonicalBundleJson(JSON.parse(previousSnapshot.filesJson)) ===
+            canonicalBundleJson(files)))
+    ) {
       // After a rollback, the current files can match an earlier version.
       const selected =
         args.activate && existing.activeVersion !== existing.version
@@ -139,7 +197,7 @@ export async function installExtension(
         priority: args.priority ?? existing.priority,
         configJson: args.config === undefined ? existing.configJson : JSON.stringify(args.config),
         activeVersion:
-          args.activate && selected?.contentHash !== contentHash
+          args.activate && selected?.contentHash !== existing.contentHash
             ? existing.version
             : existing.activeVersion,
         actor,

@@ -4365,6 +4365,9 @@ const ExtensionBundlePathSchema = z
     "Must be a relative POSIX file path without empty, dot, or parent segments, at most 256 characters",
   );
 
+export const ExtensionAssetStateSchema = z.enum(["managed", "replaced"]);
+export type ExtensionAssetState = z.infer<typeof ExtensionAssetStateSchema>;
+
 const ExtensionAssetNameSchema = z.string().min(1).max(200);
 
 export const ExtensionScriptAssetSchema = z

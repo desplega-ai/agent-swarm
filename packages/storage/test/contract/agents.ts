@@ -201,12 +201,20 @@ export function agentsContract(engine: ContractEngine): void {
       await expect(
         storage.transaction(async () => {
           await repo.recordLegacyExtensionIdentity(evidence);
+          await repo.captureLegacyDefaultCreationEvidence("legacy", '{"format":1,"links":[]}');
           await repo.completeLegacyExtensionIdentity("legacy", T1);
           throw new Error("rollback conversion");
         }),
       ).rejects.toThrow("rollback conversion");
       expect(await repo.findLegacyExtensionIdentity("legacy")).toBeNull();
       await repo.recordLegacyExtensionIdentity(evidence);
+      await repo.captureLegacyDefaultCreationEvidence("legacy", '{"format":1,"links":[]}');
+      await repo.captureLegacyDefaultCreationEvidence("legacy", '{"format":1,"links":["changed"]}');
+      expect(await repo.findLegacyExtensionIdentity("legacy")).toMatchObject({
+        convertedAt: null,
+        defaultLinks: "[]",
+        defaultCreationEvidence: '{"format":1,"links":[]}',
+      });
       await repo.completeLegacyExtensionIdentity("legacy", T1);
       await repo.archiveLegacyDefaultLinks("legacy", '[{"skillId":"verified-default"}]');
       expect(await repo.findLegacyExtensionIdentity("legacy")).toMatchObject({

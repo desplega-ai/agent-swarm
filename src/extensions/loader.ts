@@ -82,7 +82,7 @@ async function writeRuntimeShims(directory: string): Promise<void> {
   ]);
 }
 
-async function persistLoadError(record: Extension, error: unknown): Promise<void> {
+export async function persistLoadError(record: Extension, error: unknown): Promise<void> {
   const message = scrubSecrets(error instanceof Error ? error.message : String(error));
   try {
     await insertExtensionRun({

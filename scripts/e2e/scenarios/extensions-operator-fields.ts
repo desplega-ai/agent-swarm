@@ -1,0 +1,473 @@
+import { sql } from "../db";
+import { asRecord, asString, expect, expectStatus } from "../http";
+import type { Scenario } from "../run";
+import { registerLead, retireAgent } from "./core-helpers";
+import {
+  allowInlineBundles,
+  installedAssetId,
+  installInlineBundle,
+} from "./extensions-asset-kinds";
+
+export const extensionsOperatorFields: Scenario = {
+  name: "extensions-operator-fields",
+  order: 174.3,
+  async run(ctx) {
+    const name = `operator-fields-${ctx.nonce}`;
+    const flag = await allowInlineBundles(ctx);
+    const lead = await registerLead(ctx, "operator-fields");
+    let extensionId: string | undefined;
+    let replacementWorkflowId: string | undefined;
+    let keptScriptId: string | undefined;
+    let detachedScheduleId: string | undefined;
+    const script = (revision: number) =>
+      `export default async function run() { return { revision: ${revision} }; }\n`;
+    const manifest = {
+      name,
+      description: "Operator settings fixture",
+      version: "1.0.0",
+      runtime: "api",
+      assets: {
+        scripts: [
+          { name: `${name}-run`, file: "run.ts", description: "Package script" },
+          { name: `${name}-kept`, file: "kept.ts", description: "Preserved script" },
+        ],
+        schedules: [
+          {
+            name: `${name}-script`,
+            script: `${name}-run`,
+            // These distinct JSON keys compare equal under locale collation.
+            args: { hours: 1, a: { zz: 1, b: 2, "e\u0301": 3, "\u00e9": 4 }, z: 3 },
+            cronExpression: "0 9 * * *",
+          },
+          {
+            name: `${name}-daily`,
+            task: "task.md",
+            cronExpression: "0 9 * * *",
+            timezone: "UTC",
+            placeholders: ["REPORT"],
+          },
+        ],
+        workflows: [{ file: "flow.json" }, { file: "copy.json" }],
+        skills: [{ dir: "guide" }],
+      },
+    };
+    const workflow = (revision: number, extra: Record<string, string> = {}) => ({
+      name: `${name}-flow`,
+      description: "Package description",
+      input: { report: "package", ...extra },
+      cooldown: { seconds: revision },
+      definition: {
+        nodes: [
+          {
+            id: "run",
+            type: "swarm-script",
+            config: { scriptName: `${name}-run`, scope: "global", args: { revision } },
+          },
+        ],
+      },
+    });
+    const files = (revision: number, extra: Record<string, string> = {}) => ({
+      "run.ts": script(revision),
+      "kept.ts": script(revision),
+      "task.md": `Package revision ${revision}: {{REPORT}}`,
+      "flow.json": JSON.stringify(workflow(revision, extra)),
+      "copy.json": JSON.stringify({ ...workflow(revision), name: `${name}-copy` }),
+      "guide/SKILL.md": `---\nname: ${name}-guide\ndescription: Package guide\n---\nGuide revision ${revision}\n`,
+    });
+    const expectCallerReview = async (scheduleId: string) => {
+      const before = asRecord((await ctx.api("GET", `/api/schedules/${scheduleId}`)).json);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const paused = await ctx.api("POST", `/api/schedules/${scheduleId}/run`);
+        expectStatus(paused, [500], "refuse a schedule without a verified caller");
+        expect(
+          String(asRecord(paused.json).error).includes("caller review"),
+          "schedule refusal identifies caller review",
+        );
+      }
+      const after = asRecord((await ctx.api("GET", `/api/schedules/${scheduleId}`)).json);
+      expect(
+        String(after.lastErrorMessage).includes("caller review"),
+        "schedule stores the caller review diagnostic",
+      );
+      expect(
+        JSON.stringify({
+          ...after,
+          lastErrorAt: before.lastErrorAt,
+          lastErrorMessage: before.lastErrorMessage,
+          lastUpdatedAt: before.lastUpdatedAt,
+        }) === JSON.stringify(before),
+        "caller review preserves the occurrence, error count and operator settings",
+      );
+      if (before.lastErrorMessage === after.lastErrorMessage)
+        expect(
+          before.lastUpdatedAt === after.lastUpdatedAt && before.lastErrorAt === after.lastErrorAt,
+          "repeated caller review does not write the schedule again",
+        );
+      expect(
+        !!ctx.db.get(
+          sql`SELECT "extensionId" FROM extension_origins WHERE kind = 'extension-caller-review:schedule' AND "entityId" = ${scheduleId}`,
+        ),
+        "schedule retains its durable caller review marker",
+      );
+      for (const table of [sql`script_runs`, sql`workflow_runs`, sql`agent_tasks`])
+        expect(
+          ctx.db.get<{ n: number }>(
+            sql`SELECT COUNT(*) AS n FROM ${table} WHERE "scheduleId" = ${scheduleId}`,
+          )?.n === 0,
+          "caller review creates no execution records",
+        );
+    };
+    try {
+      const agentCount = ctx.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM agents`)!.n;
+      extensionId = asString(
+        (await installInlineBundle(ctx, manifest, files(1))).id,
+        "extension id",
+      );
+      const id = extensionId;
+      const scheduleId = installedAssetId(ctx, id, "schedule", `${name}-daily`);
+      const workflowId = installedAssetId(ctx, id, "workflow", `${name}-flow`);
+      const copyId = installedAssetId(ctx, id, "workflow", `${name}-copy`);
+      replacementWorkflowId = copyId;
+      const skillId = installedAssetId(ctx, id, "skill");
+      const runId = installedAssetId(ctx, id, "script", `${name}-run`);
+      keptScriptId = installedAssetId(ctx, id, "script", `${name}-kept`);
+      expectStatus(await ctx.api("POST", `/api/extensions/${id}/enable`), [200], "enable package");
+      const nestedId = installedAssetId(ctx, id, "schedule", `${name}-script`);
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${id}/disable`),
+        [200],
+        "disable nested package",
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${id}/enable`),
+        [200],
+        "reload nested package digest",
+      );
+      const nested = ctx.db.get<{ scriptArgs: string }>(
+        sql`SELECT "scriptArgs" FROM scheduled_tasks WHERE id = ${nestedId}`,
+      );
+      const nestedArgs = JSON.parse(nested!.scriptArgs) as {
+        hours: number;
+        a: Record<string, number>;
+        z: number;
+      };
+      expect(
+        nestedArgs.hours === 1 &&
+          nestedArgs.a.zz === 1 &&
+          nestedArgs.a.b === 2 &&
+          nestedArgs.a["e\u0301"] === 3 &&
+          nestedArgs.a["\u00e9"] === 4 &&
+          nestedArgs.z === 3,
+        "nested argument values survive JSON storage and package reload",
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/schedules/${scheduleId}`, {
+          body: {
+            cronExpression: "0 6 * * *",
+            timezone: "Europe/Madrid",
+            params: { REPORT: "operator" },
+            priority: 8,
+          },
+        }),
+        [200],
+        "configure schedule",
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/schedules/${scheduleId}`, { body: { enabled: true } }),
+        [200],
+        "enable configured schedule",
+      );
+      const timing = asRecord(
+        (await ctx.api("GET", `/api/schedules/${scheduleId}`)).json,
+      ).nextRunAt;
+      expectStatus(
+        await ctx.api("PUT", `/api/workflows/${workflowId}`, {
+          body: {
+            enabled: false,
+            description: "Operator description",
+            cooldown: { seconds: 123 },
+            input: { report: "operator" },
+            params: {},
+            dir: "/tmp/operator-fields",
+            vcsRepo: "example/operator",
+          },
+        }),
+        [200],
+        "configure workflow",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/skills/${skillId}`, { body: { isEnabled: false } }),
+        [200],
+        "pause skill",
+      );
+      for (const [kind, assetId] of [
+        ["script", runId],
+        ["schedule", scheduleId],
+        ["workflow", workflowId],
+      ]) {
+        expectStatus(
+          await ctx.api("PATCH", `/api/assets/${kind}/${assetId}/key`, {
+            body: { key: `shared/${name}/${kind}/` },
+          }),
+          [200],
+          "set operator namespace",
+        );
+      }
+      expectStatus(
+        await ctx.api("POST", "/api/scripts/upsert", {
+          agentId: lead,
+          body: {
+            name: `${name}-run`,
+            scope: "global",
+            source: script(1),
+            description: "Package script",
+            intent: "Package script",
+            executor: "quickjs",
+          },
+        }),
+        [200],
+        "select script executor",
+      );
+      expectStatus(
+        await ctx.api("POST", "/api/scripts/upsert", {
+          agentId: lead,
+          body: {
+            name: `${name}-kept`,
+            scope: "global",
+            source: script(99),
+            description: "Preserved script",
+            intent: "Preserved script",
+          },
+        }),
+        [200],
+        "edit independent script content",
+      );
+
+      await installInlineBundle(
+        ctx,
+        { ...manifest, version: "2.0.0" },
+        files(2, { added: "new-default" }),
+      );
+      const schedule = asRecord((await ctx.api("GET", `/api/schedules/${scheduleId}`)).json);
+      expect(
+        schedule.taskTemplate === "Package revision 2: {{REPORT}}",
+        "schedule content did not update",
+      );
+      expect(
+        schedule.cronExpression === "0 6 * * *" &&
+          schedule.timezone === "Europe/Madrid" &&
+          schedule.nextRunAt === timing,
+        "schedule timing changed during package update",
+      );
+      expect(
+        asRecord(schedule.params).REPORT === "operator" &&
+          schedule.priority === 8 &&
+          schedule.enabled === true,
+        "schedule operator settings changed",
+      );
+      const flow = asRecord((await ctx.api("GET", `/api/workflows/${workflowId}`)).json);
+      expect(
+        asRecord(flow.input).report === "operator" && asRecord(flow.input).added === "new-default",
+        "workflow defaults replaced operator input",
+      );
+      expect(
+        asRecord(flow.cooldown).seconds === 123 &&
+          flow.description === "Operator description" &&
+          flow.enabled === false &&
+          flow.dir === "/tmp/operator-fields" &&
+          flow.vcsRepo === "example/operator",
+        "workflow operator settings changed",
+      );
+      expect(
+        JSON.stringify(flow.definition).includes('"revision":2'),
+        "workflow definition did not update",
+      );
+      expect(
+        ctx.db.get<{ isEnabled: number; content: string }>(
+          sql`SELECT "isEnabled", content FROM skills WHERE id = ${skillId}`,
+        )?.isEnabled === 0,
+        "skill pause changed",
+      );
+      expect(
+        ctx.db
+          .get<{ content: string }>(sql`SELECT content FROM skills WHERE id = ${skillId}`)
+          ?.content.includes("revision 2"),
+        "skill content did not update",
+      );
+      const run = ctx.db.get<{ source: string; executor: string; key: string }>(
+        sql`SELECT source, executor, key FROM scripts WHERE id = ${runId}`,
+      )!;
+      expect(
+        run.source === script(2) &&
+          run.executor === "quickjs" &&
+          run.key === `shared/${name}/script/`,
+        "script update reset executor or namespace",
+      );
+      expect(
+        ctx.db.get<{ source: string }>(sql`SELECT source FROM scripts WHERE id = ${keptScriptId}`)
+          ?.source === script(99),
+        "script edit was overwritten",
+      );
+      expect(
+        ctx.db.get<{ state: string }>(
+          sql`SELECT state FROM extension_assets WHERE "assetId" = ${keptScriptId}`,
+        )?.state === "replaced",
+        "script edit has no replacement reservation",
+      );
+      for (const [kind, assetId] of [
+        ["schedule", scheduleId],
+        ["workflow", workflowId],
+      ]) {
+        expect(
+          ctx.db.get<{ state: string }>(
+            sql`SELECT state FROM extension_assets WHERE "assetId" = ${assetId}`,
+          )?.state === "managed",
+          "operator edit detached ownership",
+        );
+        const table = kind === "schedule" ? sql`scheduled_tasks` : sql`workflows`;
+        expect(
+          ctx.db.get<{ key: string }>(sql`SELECT key FROM ${table} WHERE id = ${assetId}`)?.key ===
+            `shared/${name}/${kind}/`,
+          "operator namespace changed",
+        );
+      }
+
+      // Only input defaults change. The definition and all operator keys stay intact.
+      await installInlineBundle(
+        ctx,
+        { ...manifest, version: "3.0.0" },
+        files(2, { added: "changed-default", later: "third-default" }),
+      );
+      const inputOnly = asRecord((await ctx.api("GET", `/api/workflows/${workflowId}`)).json);
+      expect(
+        asRecord(inputOnly.input).added === "new-default" &&
+          asRecord(inputOnly.input).later === "third-default",
+        "input-only update lost existing keys or omitted new keys",
+      );
+      await installInlineBundle(
+        ctx,
+        { ...manifest, version: "4.0.0" },
+        files(2, { added: "changed-default", later: "third-default" }),
+      );
+      const repeated = asRecord((await ctx.api("GET", `/api/workflows/${workflowId}`)).json);
+      expect(
+        repeated.lastUpdatedAt === inputOnly.lastUpdatedAt,
+        "identical effective content wrote the workflow again",
+      );
+
+      // A renamed or deleted replacement keeps its original ID and name reservation.
+      expectStatus(
+        await ctx.api("PUT", `/api/workflows/${copyId}`, { body: { name: `${name}-my-copy` } }),
+        [200],
+        "rename local workflow",
+      );
+      await installInlineBundle(ctx, { ...manifest, version: "5.0.0" }, files(3));
+      expect(
+        !ctx.db.get(sql`SELECT id FROM workflows WHERE name = ${`${name}-copy`}`),
+        "upgrade recreated a renamed copy",
+      );
+      expectStatus(
+        await ctx.api("DELETE", `/api/workflows/${copyId}`),
+        [204],
+        "delete local workflow",
+      );
+      replacementWorkflowId = undefined;
+      const recreated = await ctx.api("POST", "/api/workflows", {
+        body: { ...workflow(77), name: `${name}-copy`, enabled: false },
+      });
+      expectStatus(recreated, [201], "create unrelated same-name workflow");
+      const recreatedId = asString(asRecord(recreated.json).id, "unrelated workflow id");
+      replacementWorkflowId = recreatedId;
+      await installInlineBundle(ctx, { ...manifest, version: "6.0.0" }, files(4));
+      expect(
+        ctx.db.get<{ assetId: string; state: string }>(
+          sql`SELECT "assetId", state FROM extension_assets WHERE "extensionId" = ${id} AND name = ${`${name}-copy`}`,
+        )?.assetId === copyId,
+        "name reuse transferred a reservation",
+      );
+      expect(
+        JSON.stringify(
+          asRecord((await ctx.api("GET", `/api/workflows/${recreatedId}`)).json).definition,
+        ).includes('"revision":77'),
+        "upgrade overwrote a same-name user row",
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/schedules/${nestedId}`, {
+          body: { description: "Local replacement" },
+        }),
+        [200],
+        "edit package schedule content",
+      );
+      detachedScheduleId = nestedId;
+      await installInlineBundle(ctx, { ...manifest, version: "6.1.0" }, files(4));
+      await expectCallerReview(nestedId);
+      await installInlineBundle(
+        ctx,
+        {
+          ...manifest,
+          version: "7.0.0",
+          assets: {
+            ...manifest.assets,
+            schedules: manifest.assets.schedules.filter(
+              (schedule) => schedule.name !== `${name}-script`,
+            ),
+          },
+        },
+        files(4),
+      );
+      expect(
+        !ctx.db.get(
+          sql`SELECT id FROM extension_assets WHERE "extensionId" = ${id} AND "assetId" = ${nestedId}`,
+        ),
+        "dropped replacement retains no package tracking",
+      );
+      expect(
+        !!ctx.db.get(sql`SELECT id FROM scheduled_tasks WHERE id = ${nestedId}`),
+        "dropped replacement preserves its exact ID",
+      );
+      await expectCallerReview(nestedId);
+      for (const action of ["disable", "enable", "disable"])
+        expectStatus(
+          await ctx.api("POST", `/api/extensions/${id}/${action}`),
+          [200],
+          "toggle package",
+        );
+      expect(
+        asRecord((await ctx.api("GET", `/api/workflows/${recreatedId}`)).json).enabled === false,
+        "package toggled an unrelated replacement",
+      );
+      expect(
+        ctx.db.get<{ n: number }>(sql`SELECT COUNT(*) AS n FROM agents`)!.n === agentCount,
+        "package created a runtime agent",
+      );
+      expectStatus(await ctx.api("DELETE", `/api/extensions/${id}`), [200], "uninstall package");
+      extensionId = undefined;
+      await expectCallerReview(nestedId);
+      expect(
+        ctx.db.get<{ source: string }>(sql`SELECT source FROM scripts WHERE id = ${keptScriptId}`)
+          ?.source === script(99),
+        "uninstall removed preserved script",
+      );
+      expectStatus(
+        await ctx.api("GET", `/api/workflows/${recreatedId}`),
+        [200],
+        "uninstall preserved unrelated workflow",
+      );
+      expect(
+        !ctx.db.get(sql`SELECT id FROM scheduled_tasks WHERE id = ${scheduleId}`),
+        "uninstall retained managed schedule",
+      );
+    } finally {
+      if (extensionId) {
+        await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
+        await ctx.api("DELETE", `/api/extensions/${extensionId}`);
+      }
+      if (replacementWorkflowId) await ctx.api("DELETE", `/api/workflows/${replacementWorkflowId}`);
+      if (keptScriptId)
+        await ctx.api("DELETE", `/api/scripts/${name}-kept?scope=global`, { agentId: lead });
+      if (detachedScheduleId) await ctx.api("DELETE", `/api/schedules/${detachedScheduleId}`);
+      await retireAgent(ctx, lead);
+      await ctx.api("DELETE", `/api/config/${flag}`);
+    }
+  },
+};

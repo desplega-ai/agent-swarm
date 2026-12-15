@@ -231,6 +231,7 @@ export type LegacyExtensionIdentityRow = {
   extensionName: string;
   agentSnapshot: string;
   defaultLinks: string;
+  defaultCreationEvidence?: string;
   convertedAt: string | null;
   createdAt: string;
   created_by: string | null;
@@ -243,6 +244,7 @@ export interface AgentsRepository {
   recordLegacyExtensionIdentity(row: LegacyExtensionIdentityRow): Promise<void>;
   completeLegacyExtensionIdentity(id: string, now: string): Promise<void>;
   archiveLegacyDefaultLinks(id: string, links: string): Promise<void>;
+  captureLegacyDefaultCreationEvidence(id: string, evidence: string): Promise<void>;
   legacyExtensionDeleteBlockers(id: string): Promise<string[]>;
   legacyCreationTime(id: string): Promise<string | null>;
   listLegacySkillLinks(id: string): Promise<Array<AgentInstallRow & { skillId: string }>>;
@@ -702,6 +704,10 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
     await this.db.run(
       sql`UPDATE extension_identity_retirements SET "defaultLinks" = ${links}, updated_by = 'system:extension-migration' WHERE id = ${id}`,
     );
+  }
+  async captureLegacyDefaultCreationEvidence(id: string, evidence: string): Promise<void> {
+    await this.db.run(sql`UPDATE extension_identity_retirements SET "defaultCreationEvidence" = ${evidence}
+      WHERE id = ${id} AND "defaultCreationEvidence" = '[]'`);
   }
   async legacyCreationTime(id: string): Promise<string | null> {
     return (

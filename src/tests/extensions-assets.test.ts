@@ -4,6 +4,7 @@ import {
   createAgent,
   createScheduledTask,
   createWorkflow,
+  deleteScheduledTask,
   getAgentSkills,
   getAllAgents,
   getDbClient,
@@ -265,6 +266,13 @@ describe("extension assets", () => {
     await updateScheduledTask(schedule!.id, { enabled: true });
     await enableExtension(extension.id);
     expect((await getScheduledTaskByName("digest-daily"))?.enabled).toBe(true);
+
+    // A missing managed asset with a free name is not an independent copy.
+    await deleteScheduledTask(schedule!.id);
+    await disableExtension(extension.id);
+    expect((await assetRows()).some((row) => row.kind === "schedule")).toBe(false);
+    const repaired = await install(bundle({ version: "2.0.0" }), true);
+    expect(repaired.assets?.created).toContainEqual({ kind: "schedule", name: "digest-daily" });
   });
 
   test("the scheduled script runs as the installation", async () => {
@@ -392,9 +400,8 @@ describe("extension assets", () => {
     expect(replacement.id).not.toBe(installed.id);
 
     // An upgrade must not adopt it.
-    await expect(install(bundle({ version: "2.0.0" }), true)).rejects.toThrow(
-      'script "digest-collect" already exists and does not belong to this extension',
-    );
+    const upgrade = await install(bundle({ version: "2.0.0" }), true);
+    expect(upgrade.assets?.skipped).toEqual([{ kind: "script", name: "digest-collect" }]);
 
     // Uninstall must not delete it.
     expect(await uninstallExtension(extension.id)).toEqual({
@@ -579,13 +586,15 @@ describe("extension assets", () => {
   test("uninstall detaches an edited workflow and keeps it", async () => {
     const { extension } = await install(bundle({ workflow: WORKFLOW }));
     const workflow = (await listWorkflows()).find((w) => w.name === "digest-report")!;
-    await updateWorkflow(workflow.id, { description: "edited by a user" });
+    await updateWorkflow(workflow.id, {
+      definition: { ...workflow.definition, onNodeFailure: "continue" },
+    });
     expect(await uninstallExtension(extension.id)).toMatchObject({
       detached: [{ kind: "workflow", name: "digest-report" }],
     });
-    expect((await listWorkflows()).find((w) => w.name === "digest-report")?.description).toBe(
-      "edited by a user",
-    );
+    expect(
+      (await listWorkflows()).find((w) => w.name === "digest-report")?.definition.onNodeFailure,
+    ).toBe("continue");
   });
 
   test("a skill name used anywhere else is a collision", async () => {

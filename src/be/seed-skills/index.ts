@@ -721,6 +721,7 @@ export const skillsSeeder: Seeder<SkillSeedItem> = {
 export async function verifiedLegacyDefaultSubscription(
   skillId: string,
   agentCreatedAt: string,
+  creationPreviouslyVerified = false,
 ): Promise<boolean> {
   const { skills, assets } = getStorage().repos;
   const row = await skills.findSkillById(skillId);
@@ -742,7 +743,7 @@ export async function verifiedLegacyDefaultSubscription(
   const state = await getSeedState("skill", skill.name);
   // Before conversion the database can still contain the previous release's bundled text.
   // A later seed alone cannot prove this was a default when the agent joined.
-  if (!state || state.seededAt > agentCreatedAt) return false;
+  if (!state || (!creationPreviouslyVerified && state.seededAt > agentCreatedAt)) return false;
   const files = await getSkillFiles(skillId);
   return (
     metadataAsSeeded(skill, files.length) &&

@@ -1,0 +1,433 @@
+{
+  "release": "95416efb85a19423772b095a3410f6c10d58c741",
+  "engine": "postgres",
+  "sourceHashes": {
+    "src/extensions/identity.ts": "eaf5601e8a0528226c818904a4be7cafb2eb16d06347df0fc3d71bf2b14adaf3",
+    "src/extensions/lifecycle.ts": "c63c12e0f7c0c515b0a1898b9c0e4703b043380989f9ff4bd738aa1c459c5c9a",
+    "src/be/extensions/assets.ts": "b5a1cd9da8a6ecf056f3d5108941239b1c4efc0600bd3a12a733719420317882",
+    "bun.lock": "6540587f4b072cb0d8064b98d16d60a4b917992acdfb90ee6e6a7cd94f814760"
+  },
+  "synthetic": true,
+  "note": "Only synthetic historical fixture data. No local credentials or secret configuration rows. The test key belongs only to this fixture.",
+  "secretsKey": "6p0nVoKJF/dML+ieiwUu9E1KFDOCvAXLstDZs5dkRIY=",
+  "installer": "2e8a47bf-2905-4ca9-9923-64cb93c0ccec",
+  "worker": "4d5f55ea-863e-405e-b91c-8fce36099aab",
+  "cases": {
+    "digest": {
+      "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+      "agentId": "0286585d-7f1b-4985-aa52-fd13a4947dca",
+      "expected": "edited-copy-blocker"
+    },
+    "eligible": {
+      "extensionId": "cc97dc78-e42c-4aef-b018-949d5f5103ed",
+      "agentId": "53a76d2d-7e11-4fa0-8321-71cf34d535a6",
+      "expected": "retire"
+    },
+    "cleanup-failure": {
+      "extensionId": "e5199e5d-5c6b-4f16-8735-9222fdf58362",
+      "agentId": "a589880c-5d97-48dd-a9e3-36e617ae9261",
+      "expected": "retire"
+    },
+    "orphan": {
+      "extensionId": null,
+      "agentId": "901fc509-6c8c-492a-a9bf-32ad5236d54b",
+      "expected": "retire"
+    },
+    "ambiguous-orphan": {
+      "extensionId": null,
+      "agentId": "5b0e814c-d280-44fc-b533-dc1dec685cb3",
+      "expected": "blocked"
+    },
+    "disabled-schedule": {
+      "extensionId": "f2fc62fa-540a-41a3-896d-77d4e6c9c48b",
+      "agentId": "99747c5d-34e5-4ef2-a40b-a2d0a90361f6",
+      "expected": "blocked"
+    },
+    "message": {
+      "extensionId": "c695ff3e-b2ba-4664-a681-1a419be7c1a1",
+      "agentId": "fb861a64-9183-46d3-a7be-8e614766707b",
+      "expected": "blocked"
+    },
+    "context": {
+      "extensionId": "9e00aa70-5df8-4d8d-8393-78775f1605b3",
+      "agentId": "66a2cd34-2938-48b1-b315-9311c2d19ef9",
+      "expected": "blocked"
+    },
+    "active-session": {
+      "extensionId": "be03fcaa-315e-4dfe-a476-865ceea679f4",
+      "agentId": "824b894b-908b-432d-a6b3-77ff50d4e8ce",
+      "expected": "blocked"
+    },
+    "pending-run": {
+      "extensionId": "1626a5ab-c538-469e-80fd-20fe03427d9a",
+      "agentId": "0eeb171c-5e1b-4d05-ba77-83aad66fca7a",
+      "expected": "blocked"
+    },
+    "mcp": {
+      "extensionId": "2e571008-8031-4ec5-b1be-95e8b14a0451",
+      "agentId": "414a4f2d-1e6f-4c69-b54e-78cc9cd5f703",
+      "expected": "blocked"
+    },
+    "mcp-binding": {
+      "extensionId": "4a008fb2-6a55-43d4-af7e-87b3a25c721b",
+      "agentId": "5c414a69-ed4d-4509-8217-7a8a697db06a",
+      "expected": "blocked"
+    },
+    "inbox": {
+      "extensionId": "8553d203-04e6-4ec7-9e24-45db6ef10dba",
+      "agentId": "3ac5424a-ed20-4dcf-82fb-a23903cb1a31",
+      "expected": "blocked"
+    },
+    "runtime-binding": {
+      "extensionId": "5f8f3203-bc33-4283-b2e4-1cd24528d65e",
+      "agentId": "0cc43fd1-e618-4e4e-82e6-d72fdd26aac1",
+      "expected": "blocked"
+    },
+    "owned-skill": {
+      "extensionId": "c8a1b0b5-2a3c-4c77-a7e3-5c7109f65997",
+      "agentId": "45042ff7-9c81-4e75-a6a5-a9982c8361fa",
+      "expected": "blocked"
+    },
+    "open-task": {
+      "extensionId": "f913e98e-a8ac-4c4c-8962-77d35b724e1e",
+      "agentId": "68f81302-3250-46b1-89ff-64acc86e82b2",
+      "expected": "blocked"
+    },
+    "imported-subscription": {
+      "extensionId": "dd04f1ab-ee67-437b-9ada-4b25abe8165b",
+      "agentId": "928817a9-815d-440c-bdf0-80d7e2d75c9f",
+      "expected": "blocked"
+    },
+    "disabled-subscription": {
+      "extensionId": "86f78615-7eda-4a80-bd6e-8587079c5a58",
+      "agentId": "cc789198-61bf-42f3-b3a7-b8411c1583aa",
+      "expected": "blocked"
+    },
+    "uncertain-subscription": {
+      "extensionId": "1e97bad0-d6ab-48e8-9082-089f4fa6e9e5",
+      "agentId": "6ec60415-159a-4f1b-90d0-59d36d8bada8",
+      "expected": "blocked"
+    },
+    "reseeded-subscription": {
+      "extensionId": "748d98a3-4bab-4992-bd3d-dfa89fd3e14f",
+      "agentId": "0beac62d-6f8f-430e-9e4f-3dfd114b580e",
+      "expected": "blocked"
+    },
+    "actor": {
+      "extensionId": "d3390d9b-d9cd-4695-9901-24b4becf5fc0",
+      "agentId": "bd156f0c-1abf-4e51-828a-1fc9c96d9cc4",
+      "expected": "retire"
+    },
+    "state": {
+      "extensionId": "dc2f022d-3197-4a51-8f87-c8272d0beb8f",
+      "agentId": "6dc2fdbb-29d6-46db-9cb5-b195654a2134",
+      "expected": "retire"
+    },
+    "control": {
+      "extensionId": "e437c21d-b7b8-4810-8eb5-0d3df1707d9a",
+      "agentId": "137af41d-a058-4f8b-9673-54c7baa411a9",
+      "expected": "retire"
+    },
+    "unverified": {
+      "extensionId": "6d0df4a9-3fc7-4420-9eca-f70723c83532",
+      "agentId": "44f27ee2-ecc1-49db-9734-f786e258579e",
+      "expected": "blocked"
+    }
+  },
+  "originalDefaultCount": 50,
+  "legacyAssets": [
+    {
+      "id": "142e123d-2f76-4157-be4e-c79be398b0e3",
+      "extensionId": "6d0df4a9-3fc7-4420-9eca-f70723c83532",
+      "kind": "script",
+      "assetId": "e64beedd-0b8b-4b8e-9c81-89a0a15ba13d",
+      "name": "legacy-unverified-collect",
+      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.636Z",
+      "updatedAt": "2026-12-15T17:55:04.636Z",
+      "_rowid": 9
+    },
+    {
+      "id": "25f6f8ea-8108-4e8e-9a6d-940afb648cae",
+      "extensionId": "e437c21d-b7b8-4810-8eb5-0d3df1707d9a",
+      "kind": "script",
+      "assetId": "ca45ca4d-effb-43d2-82ab-0bb4c57b538c",
+      "name": "legacy-control-collect",
+      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.107Z",
+      "updatedAt": "2026-12-15T17:55:04.107Z",
+      "_rowid": 5
+    },
+    {
+      "id": "2f6b33c3-4f2f-43b7-b04c-b3248c39f999",
+      "extensionId": "e437c21d-b7b8-4810-8eb5-0d3df1707d9a",
+      "kind": "workflow",
+      "assetId": "e96fcdde-b058-4422-aa92-1dab91354dbd",
+      "name": "legacy-control-report",
+      "seededHash": "dbd36c8b95cc2e9fbf800e645ed646026b73d8f94440ee3d474213781884466e",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.113Z",
+      "updatedAt": "2026-12-15T17:55:04.362Z",
+      "_rowid": 7
+    },
+    {
+      "id": "426de5a9-6e6c-4940-a011-8498389e8657",
+      "extensionId": "e437c21d-b7b8-4810-8eb5-0d3df1707d9a",
+      "kind": "skill",
+      "assetId": "002fa706-2450-4bc3-9489-1c7a423d6b14",
+      "name": "legacy-control-guide",
+      "seededHash": "5327d0c2c01efa108be3cac3f031b027f6d7c72d6bb8adec5f82aafeb273890e",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.119Z",
+      "updatedAt": "2026-12-15T17:55:04.360Z",
+      "_rowid": 8
+    },
+    {
+      "id": "6bc3c623-99cc-430e-b5e0-3d6018890f35",
+      "extensionId": "6d0df4a9-3fc7-4420-9eca-f70723c83532",
+      "kind": "workflow",
+      "assetId": "03947115-a8c5-44a0-9c0e-0ab5b4ef8fa1",
+      "name": "legacy-unverified-report",
+      "seededHash": "untrustworthy-legacy-baseline",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.639Z",
+      "updatedAt": "2026-12-15T17:55:04.703Z",
+      "_rowid": 11
+    },
+    {
+      "id": "75aba6db-9f28-41af-b7ad-81c3d43fc460",
+      "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+      "kind": "script",
+      "assetId": "d66fc30a-d4b0-476a-bf79-8eeda9cf343b",
+      "name": "task-digest-collect",
+      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:54:59.993Z",
+      "updatedAt": "2026-12-15T17:54:59.993Z",
+      "_rowid": 1
+    },
+    {
+      "id": "86195b7b-7166-453c-94bc-5a65371863b4",
+      "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+      "kind": "schedule",
+      "assetId": "b3abe62e-1bca-4976-800f-10affe74de2a",
+      "name": "task-digest-daily",
+      "seededHash": "e66c61251abbbfd096f7f77c8ab40262148c37e4f69dea16b7f6e10bd7ca54f3",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:54:59.997Z",
+      "updatedAt": "2026-12-15T17:55:00.121Z",
+      "_rowid": 2
+    },
+    {
+      "id": "9195e117-7a95-4e47-9a67-2bf8a83c107b",
+      "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+      "kind": "skill",
+      "assetId": "989f1415-f8fc-44e7-b8d0-83809e6d5c98",
+      "name": "task-digest-guide",
+      "seededHash": "5ac5113593d51e8eef91606c17d06163dedd88f49ab16235aa1e9159d70af4ab",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:00.010Z",
+      "updatedAt": "2026-12-15T17:55:00.126Z",
+      "_rowid": 4
+    },
+    {
+      "id": "a3cfd808-32f6-4072-af5e-000968cbb288",
+      "extensionId": "e437c21d-b7b8-4810-8eb5-0d3df1707d9a",
+      "kind": "schedule",
+      "assetId": "ca286113-ca9e-4d96-94e5-43c863344c05",
+      "name": "legacy-control-daily",
+      "seededHash": "4f6fe4f3b0bdfd224dd31cf950d2a3e0aa9511ce57423092c5823eb2f2e1d80c",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.111Z",
+      "updatedAt": "2026-12-15T17:55:04.356Z",
+      "_rowid": 6
+    },
+    {
+      "id": "bbcabf63-68bf-49d3-9436-a09f16600074",
+      "extensionId": "6d0df4a9-3fc7-4420-9eca-f70723c83532",
+      "kind": "schedule",
+      "assetId": "67431154-bdd1-4c0d-8c67-398868611be1",
+      "name": "legacy-unverified-daily",
+      "seededHash": "fb111885555053714bdfc419487fc56387d9e0b3c1b1910c8d90a68d112dd7cb",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.638Z",
+      "updatedAt": "2026-12-15T17:55:04.700Z",
+      "_rowid": 10
+    },
+    {
+      "id": "c637acec-bc47-410d-b9d3-f3a03cea2bef",
+      "extensionId": "6d0df4a9-3fc7-4420-9eca-f70723c83532",
+      "kind": "skill",
+      "assetId": "e726797a-4aeb-4b88-8d52-44e25b5b00cc",
+      "name": "legacy-unverified-guide",
+      "seededHash": "485e97350bc99f79f4734fd71b198a3160804241193338c94064eba04c1d70f2",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:55:04.647Z",
+      "updatedAt": "2026-12-15T17:55:04.702Z",
+      "_rowid": 12
+    },
+    {
+      "id": "c8a4c37c-b1d5-4d3a-b21b-d601e45c4040",
+      "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+      "kind": "workflow",
+      "assetId": "c3d4378a-943a-4dd2-8508-12aee9946314",
+      "name": "task-digest-report",
+      "seededHash": "383c84cca64c26c70390b30e587e2859bcff41d6b225818491c4bf8d8ffc1f4f",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-15T17:54:59.999Z",
+      "updatedAt": "2026-12-15T17:55:00.129Z",
+      "_rowid": 3
+    }
+  ],
+  "digest": {
+    "id": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+    "agentId": "0286585d-7f1b-4985-aa52-fd13a4947dca",
+    "assets": [
+      {
+        "id": "86195b7b-7166-453c-94bc-5a65371863b4",
+        "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+        "kind": "schedule",
+        "assetId": "b3abe62e-1bca-4976-800f-10affe74de2a",
+        "name": "task-digest-daily",
+        "seededHash": "e66c61251abbbfd096f7f77c8ab40262148c37e4f69dea16b7f6e10bd7ca54f3",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-15T17:54:59.997Z",
+        "updatedAt": "2026-12-15T17:55:00.121Z",
+        "_rowid": 2
+      },
+      {
+        "id": "75aba6db-9f28-41af-b7ad-81c3d43fc460",
+        "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+        "kind": "script",
+        "assetId": "d66fc30a-d4b0-476a-bf79-8eeda9cf343b",
+        "name": "task-digest-collect",
+        "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-15T17:54:59.993Z",
+        "updatedAt": "2026-12-15T17:54:59.993Z",
+        "_rowid": 1
+      },
+      {
+        "id": "9195e117-7a95-4e47-9a67-2bf8a83c107b",
+        "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+        "kind": "skill",
+        "assetId": "989f1415-f8fc-44e7-b8d0-83809e6d5c98",
+        "name": "task-digest-guide",
+        "seededHash": "5ac5113593d51e8eef91606c17d06163dedd88f49ab16235aa1e9159d70af4ab",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-15T17:55:00.010Z",
+        "updatedAt": "2026-12-15T17:55:00.126Z",
+        "_rowid": 4
+      },
+      {
+        "id": "c8a4c37c-b1d5-4d3a-b21b-d601e45c4040",
+        "extensionId": "9e0a9794-56c3-454d-8b26-ef5470c01c25",
+        "kind": "workflow",
+        "assetId": "c3d4378a-943a-4dd2-8508-12aee9946314",
+        "name": "task-digest-report",
+        "seededHash": "383c84cca64c26c70390b30e587e2859bcff41d6b225818491c4bf8d8ffc1f4f",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-15T17:54:59.999Z",
+        "updatedAt": "2026-12-15T17:55:00.129Z",
+        "_rowid": 3
+      }
+    ],
+    "manifest": {
+      "name": "task-digest",
+      "description": "Daily digest of tasks completed and failed in the last 24 hours",
+      "version": "1.0.0",
+      "runtime": "api",
+      "assets": {
+        "hooks": "hooks.ts",
+        "scripts": [
+          {
+            "name": "task-digest-collect",
+            "file": "scripts/collect.ts",
+            "description": "Count tasks completed and failed in the last 24 hours and summarize them",
+            "intent": "Produce a daily digest of swarm task outcomes"
+          }
+        ],
+        "schedules": [
+          {
+            "name": "task-digest-daily",
+            "description": "Runs task-digest-collect every day at 09:00 UTC",
+            "script": "task-digest-collect",
+            "cronExpression": "0 9 * * *",
+            "timezone": "UTC",
+            "args": {
+              "hours": 24
+            }
+          }
+        ],
+        "workflows": [
+          {
+            "file": "workflows/report.yaml"
+          }
+        ],
+        "skills": [
+          {
+            "dir": "skills/task-digest-guide"
+          }
+        ]
+      }
+    },
+    "files": {
+      "hooks.ts": "import type { SwarmExtension } from \"swarm-extension\";\n\nconst manifest = {\n  name: \"task-digest\",\n  description: \"Daily digest of tasks completed and failed in the last 24 hours\",\n  version: \"1.0.0\",\n  runtime: \"api\",\n  assets: { hooks: \"hooks.ts\" },\n} as const;\n\n// Keep a running count between digests; the scheduled script reads task history\n// directly, this counter is only a cheap live signal in the extension state.\nconst extension: SwarmExtension<typeof manifest> = (api) => {\n  api.on(\"post.task.completed\", async (_event, ctx) => {\n    await ctx.state.incr(\"completed\");\n  });\n  api.on(\"post.task.failed\", async (_event, ctx) => {\n    await ctx.state.incr(\"failed\");\n  });\n};\n\nexport default extension;\n",
+      "scripts/collect.ts": "import type { ScriptContext } from \"swarm-sdk\";\nimport { z } from \"zod\";\n\nexport const argsSchema = z.object({\n  hours: z\n    .number()\n    .int()\n    .positive()\n    .max(24 * 30)\n    .optional()\n    .describe(\"Look back this many hours (default 24)\"),\n});\n\ntype TaskRow = { agentId?: string | null };\ntype SdkResult = { success?: boolean; status?: number; data?: { tasks?: TaskRow[] } };\n\nasync function listTasks(\n  ctx: ScriptContext,\n  status: \"completed\" | \"failed\",\n  since: string,\n): Promise<TaskRow[]> {\n  const res = (await ctx.swarm.task_list({\n    status,\n    createdAfter: since,\n    limit: 500,\n  })) as SdkResult;\n  if (res?.success === false) throw new Error(`task_list ${status} failed (${res.status})`);\n  return Array.isArray(res?.data?.tasks) ? res.data.tasks : [];\n}\n\n/** Count tasks completed and failed in the last N hours, grouped by agent. */\nexport default async function collect(args: z.input<typeof argsSchema>, ctx: ScriptContext) {\n  const parsed = argsSchema.safeParse(args ?? {});\n  if (!parsed.success) return { ok: false, error: `invalid args: ${parsed.error.message}` };\n  const hours = parsed.data.hours ?? 24;\n  const since = new Date(Date.now() - hours * 3_600_000).toISOString();\n\n  const completed = await listTasks(ctx, \"completed\", since);\n  const failed = await listTasks(ctx, \"failed\", since);\n\n  const byAgent: Record<string, { completed: number; failed: number }> = {};\n  for (const [status, tasks] of [\n    [\"completed\", completed],\n    [\"failed\", failed],\n  ] as const) {\n    for (const task of tasks) {\n      const agent = task.agentId || \"(unassigned)\";\n      byAgent[agent] ??= { completed: 0, failed: 0 };\n      byAgent[agent][status]++;\n    }\n  }\n\n  return {\n    ok: true,\n    since,\n    completed: completed.length,\n    failed: failed.length,\n    byAgent,\n    summary: `${completed.length} completed, ${failed.length} failed in the last ${hours}h`,\n  };\n}\n",
+      "skills/task-digest-guide/SKILL.md": "---\nname: task-digest-guide\ndescription: Read the task-digest extension's output. Use when someone asks how many tasks completed or failed recently, or which agents did them.\n---\n\n# Reading the task digest\n\nThe `task-digest` extension ships a script, a schedule and a workflow that count recent task outcomes.\n\n## Get a digest\n\n- Run the script: `script-run name=\"task-digest-collect\" scope=\"global\" args={\"hours\": 24}`.\n- Or trigger the `task-digest-report` workflow; its `collect` step output holds the same result.\n- The `task-digest-daily` schedule runs the script every day at 09:00 UTC while the extension is enabled.\n\n## Read the result\n\n| Field | Meaning |\n|---|---|\n| `completed`, `failed` | Task counts in the window |\n| `byAgent` | Per-agent `{completed, failed}`; `(unassigned)` for tasks with no agent |\n| `since` | Start of the window (ISO time) |\n| `summary` | One line you can paste into a reply |\n\nA sample result is bundled as `files/example-output.json`.\n\nCounts come from `task_list` with a limit of 500 per status, so a very busy window can undercount.\n",
+      "skills/task-digest-guide/files/example-output.json": "{\n  \"ok\": true,\n  \"since\": \"2026-09-23T09:00:00.000Z\",\n  \"completed\": 42,\n  \"failed\": 3,\n  \"byAgent\": {\n    \"(unassigned)\": { \"completed\": 2, \"failed\": 0 }\n  },\n  \"summary\": \"42 completed, 3 failed in the last 24h\"\n}\n",
+      "workflows/report.yaml": "# A workflow file an extension ships. Its name must start with \"task-digest-\".\nname: task-digest-report\ndescription: Collect the task digest on demand. Trigger it manually.\ndefinition:\n  nodes:\n    - id: collect\n      type: swarm-script\n      label: Collect the digest\n      config:\n        scriptName: task-digest-collect\n        scope: global\n        args:\n          hours: 24\n"
+    },
+    "editedSource": "export default async function run() { return { preserved: 'operator-source' }; }",
+    "draftVersion": 2,
+    "activeVersion": 1
+  },
+  "controlId": "e437c21d-b7b8-4810-8eb5-0d3df1707d9a",
+  "oldRun": "8df10ff0-c3e9-491b-9a40-220ac4213bff",
+  "pendingRun": "7cdc1acb-634a-4165-b696-e2128694c5e4",
+  "pendingEvent": "legacy.fixture.resume",
+  "channelId": "6d7436e0-35a4-442f-a6b2-5469a474461e",
+  "messageId": "8188141f-c4a6-4304-ac07-4e95fe955563",
+  "contextId": "3c1ea867-e8de-4d75-aa38-fbd799b86142",
+  "sessionId": "0f894dde-b326-42d7-95ef-73414c5de5ac",
+  "historyId": "a737a870-1499-4293-bdf3-c98c931b6a12",
+  "auditId": "7295f760-c77f-495a-8765-3054db8d6445",
+  "inboxId": "fb1e3139-ff6f-469a-b8bd-a81ecfa46228",
+  "mcpId": "13eedf3d-23be-46fb-a89d-fcfe601965e0",
+  "actorTaskId": "aaa9b80d-73fc-490c-8bd0-172d0c477ed1",
+  "blockerScheduleId": "65d23deb-3ec9-4459-af69-aa67b0df3bfc"
+}

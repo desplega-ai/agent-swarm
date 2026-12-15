@@ -65,7 +65,7 @@ export class AgentProfilesRepository {
     if (!(await this.findById(id))) return false;
     const owners = await this.db.query<{ enabled: number }>(sql`
       SELECT e.enabled FROM extension_assets a JOIN extensions e ON e.id = a."extensionId"
-      WHERE a.kind = 'agent-profile' AND a."assetId" = ${id}`);
+      WHERE a.kind = 'agent-profile' AND a."assetId" = ${id} AND a.state = 'managed'`);
     return owners.length === 0 || (owners.length === 1 && owners[0]!.enabled === 1);
   }
 }

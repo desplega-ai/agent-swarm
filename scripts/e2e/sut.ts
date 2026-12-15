@@ -9,8 +9,13 @@ import {
   dropPostgresDatabase,
   type Engine,
   loadDbFixture,
+  openReadOnlyDb,
   preparePostgresQueryReader,
+  type ReadOnlyDb,
+  restorePostgresFixture,
   restoreSqliteFixture,
+  type SqlQuery,
+  seedOfflineDb,
 } from "./db";
 
 export const repoRoot = `${import.meta.dir}/../..`;
@@ -63,6 +68,7 @@ export type Sut = {
   env: Record<string, string>;
   /** `--coverage`: each API process writes `<dir>/<stamp>-<n>/lcov.info`. */
   coverageDir?: string;
+  startupError?: string;
 };
 
 export function minimalEnv(): Record<string, string> {
@@ -130,7 +136,7 @@ function spawnSutProcess(logPath: string, env: Record<string, string>, command: 
   const writer = Bun.file(logPath).writer();
   // --no-orphans: the SUT env is built from scratch, so the flag cannot be inherited.
   // A runner that is SIGKILLed never reaches stopSut; the server then exits on its own.
-  const child = Bun.spawn(["bun", "--no-orphans", ...command], {
+  const child = Bun.spawn(["bun", "--no-env-file", "--no-orphans", ...command], {
     cwd: repoRoot,
     env,
     stdout: "pipe",
@@ -147,6 +153,7 @@ async function launch(
   sut: Sut,
   keep: boolean,
   extraEnv: Record<string, string> = {},
+  retainFailure = false,
 ): Promise<void> {
   const spawned = spawnSutProcess(
     sut.logPath,
@@ -156,10 +163,10 @@ async function launch(
   sut.process = spawned.child;
   sut.flushLog = spawned.flushLog;
   sut.drains = spawned.drains;
-  if (!sut.coverageDir) return waitForHealth(sut, keep);
+  if (!sut.coverageDir) return waitForHealth(sut, keep, retainFailure);
   try {
     // keep: a failed coverage boot must not delete the state the plain boot reuses.
-    await waitForHealth(sut, true);
+    await waitForHealth(sut, keep, true);
   } catch (error) {
     // Coverage never fails the run: this process boots plain, and the report says so.
     const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
@@ -170,11 +177,11 @@ async function launch(
     sut.coverageDir = undefined;
     sut.logPath = `${sut.logPaths[0]}.plain-${sut.logPaths.length}`;
     sut.logPaths.push(sut.logPath);
-    await launch(sut, keep, extraEnv);
+    await launch(sut, keep, extraEnv, retainFailure);
   }
 }
 
-async function waitForHealth(sut: Sut, keep: boolean): Promise<void> {
+async function waitForHealth(sut: Sut, keep: boolean, retainFailure = false): Promise<void> {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     if (sut.process.exitCode !== null) break;
@@ -193,7 +200,7 @@ async function waitForHealth(sut: Sut, keep: boolean): Promise<void> {
     console.log(`KEEP db: ${keptDb(sut)}`);
     for (const path of sut.logPaths) console.log(`KEEP API log: ${path}`);
     for (const path of sut.tempPaths) console.log(`KEEP temp: ${path}`);
-  } else {
+  } else if (!retainFailure) {
     await deleteSutState(sut);
   }
   throw new Error(`API server did not become healthy within 60 seconds\n${tail}`);
@@ -259,6 +266,7 @@ export async function startSut(
    * `empty` makes a database with no tables, for a `prepare` that needs one (db-copy).
    */
   postgresDatabase: "migrated" | "empty" = "migrated",
+  boot: { allowFailure?: boolean } = {},
 ): Promise<Sut> {
   const stamp = `${Date.now()}-${randomBytes(4).toString("hex")}`;
   const port = await reservedPort();
@@ -358,25 +366,41 @@ export async function startSut(
     flushLog: () => {},
     drains: Promise.resolve(),
   };
-  await prepare?.(sut);
-  // After prepare: db-copy needs a database with no tables, and the reader role
-  // needs the tables (it applies the chain when nothing else did; a migrated clone
-  // has it already).
-  if (databaseUrl) {
-    const databaseQueryUrl = await preparePostgresQueryReader(
-      databaseUrl,
-      sut.env.E2E_POSTGRES_SEED_SQL,
-    );
-    sut.env = { ...sut.env, DATABASE_QUERY_URL: databaseQueryUrl };
+  try {
+    await prepare?.(sut);
+    // Restore must finish before the reader prepares the migration chain.
+    if (databaseUrl) {
+      const databaseQueryUrl = await preparePostgresQueryReader(
+        databaseUrl,
+        sut.env.E2E_POSTGRES_SEED_SQL,
+      );
+      sut.env = { ...sut.env, DATABASE_QUERY_URL: databaseQueryUrl };
+    }
+  } catch (error) {
+    await deleteSutState(sut);
+    throw error;
   }
-  await launch(sut, keep);
+  try {
+    await launch(sut, keep, {}, boot.allowFailure);
+  } catch (error) {
+    if (!boot.allowFailure) throw error;
+    sut.startupError = error instanceof Error ? error.message : String(error);
+  }
   return sut;
 }
 
+export type FixtureBootOptions = {
+  /** Inspect the restored target engine before migrations or candidate startup. */
+  beforeStart?: (db: ReadOnlyDb, meta: Record<string, unknown>) => void | Promise<void>;
+  allowBootFailure?: boolean;
+  /** Add historical evidence while the target remains offline. */
+  offline?: (meta: Record<string, unknown>) => SqlQuery[];
+};
+
 /**
  * Boot a second, independent SUT on a database fixture (for example the database file a
- * base commit made). SQLite restores the dump into the SUT's file. Postgres takes the
- * operator path of the runbook: an API of this build starts once on the SQLite file (it
+ * base commit made). SQLite restores the dump into the SUT's file. A native Postgres
+ * dump restores directly before migrations and startup. Otherwise, an API of this build starts on SQLite (it
  * applies the newer migrations) and stops, then `agent-swarm db-copy` (decision D11)
  * copies the file into the SUT's new database, and the SUT boots on the copy with the
  * same encryption key.
@@ -386,14 +410,46 @@ export async function startFixtureSut(
   source: string | DbFixture,
   extraEnv: Record<string, string>,
   engine: Engine,
+  options: FixtureBootOptions = {},
 ): Promise<{ sut: Sut; fixture: DbFixture }> {
-  const fixture = typeof source === "string" ? await loadDbFixture(source) : source;
+  let fixture = typeof source === "string" ? await loadDbFixture(source) : source;
+  const inspect = async (prepared: Sut) => {
+    if (options.offline) await seedOfflineDb(sutDbTarget(prepared), options.offline(fixture.meta));
+    const db = openReadOnlyDb(sutDbTarget(prepared));
+    try {
+      await options.beforeStart?.(db, fixture.meta);
+    } finally {
+      db.close();
+    }
+  };
   const restore = async (prepared: Sut) => {
     await restoreSqliteFixture(prepared.dbPath, fixture);
     const keyFile = prepared.env.SECRETS_ENCRYPTION_KEY_FILE;
     if (keyFile && typeof fixture.meta.secretsKey === "string")
       await Bun.write(keyFile, fixture.meta.secretsKey);
+    await inspect(prepared);
   };
+  if (engine === "postgres" && fixture.postgres) {
+    const native = fixture.postgres;
+    fixture = { ...fixture, meta: native.meta };
+    const sut = await startSut(
+      keep,
+      { SLACK_DISABLE: "true" },
+      extraEnv,
+      undefined,
+      engine,
+      async (prepared) => {
+        await restorePostgresFixture(prepared.databaseUrl!, native.dump);
+        const keyFile = prepared.env.SECRETS_ENCRYPTION_KEY_FILE;
+        if (keyFile && typeof fixture.meta.secretsKey === "string")
+          await Bun.write(keyFile, fixture.meta.secretsKey);
+        await inspect(prepared);
+      },
+      "empty",
+      { allowFailure: options.allowBootFailure },
+    );
+    return { sut, fixture };
+  }
   if (engine === "sqlite") {
     const sut = await startSut(
       keep,
@@ -402,6 +458,8 @@ export async function startFixtureSut(
       undefined,
       engine,
       restore,
+      "migrated",
+      { allowFailure: options.allowBootFailure },
     );
     return { sut, fixture };
   }
@@ -482,11 +540,45 @@ export async function runDataCopyCli(
  * Restart only the API process while preserving every externalized SUT resource.
  * `extraEnv` applies to this process only; the next restart boots the base env again.
  */
-export async function restartSut(sut: Sut, extraEnv: Record<string, string> = {}): Promise<void> {
+export async function restartSut(
+  sut: Sut,
+  extraEnv: Record<string, string> = {},
+  keep = false,
+): Promise<void> {
   await stopSutProcess(sut);
   sut.logPath = `${sut.logPaths[0]}.restart-${sut.logPaths.length}`;
   sut.logPaths.push(sut.logPath);
-  await launch(sut, true, extraEnv);
+  await launch(sut, keep, extraEnv, true);
+  sut.startupError = undefined;
+}
+
+/** Probe the database process guard while the fixture API retains its lock. */
+export async function probeSutExclusivity(sut: Sut): Promise<{ exitCode: number; log: string }> {
+  const logPath = `${sut.logPaths[0]}.contender-${sut.logPaths.length}`;
+  sut.logPaths.push(logPath);
+  const spawned = spawnSutProcess(logPath, { ...sut.env, PORT: String(await reservedPort()) }, [
+    "run",
+    "src/http.ts",
+  ]);
+  let timer: Timer | undefined;
+  try {
+    const code = await Promise.race([
+      spawned.child.exited,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("Concurrent fixture API did not refuse the database")),
+          20_000,
+        );
+      }),
+    ]);
+    await spawned.drains;
+    return { exitCode: code, log: await Bun.file(logPath).text() };
+  } finally {
+    clearTimeout(timer);
+    if (spawned.child.exitCode === null) spawned.child.kill("SIGKILL");
+    await spawned.child.exited;
+    await spawned.drains;
+  }
 }
 
 export async function stopSut(sut: Sut, keep: boolean): Promise<void> {

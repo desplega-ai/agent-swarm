@@ -1189,6 +1189,7 @@
     }
   },
   "extension_assets": {
+    "state": { "exempt": "Ownership state validated by ExtensionAssetStateSchema." },
     "id": {
       "exempt": "identifier"
     },
@@ -4657,6 +4658,9 @@
     },
     "defaultLinks": {
       "exempt": "byte-exact subscription evidence with identifiers, flags and timestamps"
+    },
+    "defaultCreationEvidence": {
+      "exempt": "typed creation evidence with original subscription identifiers, flags and timestamps"
     },
     "convertedAt": {
       "exempt": "timestamp"

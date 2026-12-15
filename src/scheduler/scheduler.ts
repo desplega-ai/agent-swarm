@@ -43,11 +43,13 @@ import { workflowEventBus } from "@/workflows/event-bus";
 import type { ExecutorRegistry } from "@/workflows/executors/registry";
 import { handleScheduleTrigger } from "@/workflows/triggers";
 import { computeContentHash } from "../be/db";
+import { isRetiredExtensionAgent } from "../be/db/agents";
 import { withLoopPath } from "../be/event-loop-lag";
 import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
 import {
   assertExtensionScript,
   type ExtensionIdentity,
+  ExtensionIdentityError,
   extensionAssetIdentity,
 } from "../extensions/identity";
 import { ensure } from "../utils/business-use";
@@ -105,11 +107,71 @@ const appSyncRunArgsSchema = z.object({
 /** Wall-clock budget for one scheduled script fire, sandboxed or in-process. */
 const SCHEDULE_SCRIPT_TIMEOUT_MS = 60_000;
 
-/**
- * Execute a schedule's `targetType='script'` target directly via the
- * scripts-runtime — no agent/LLM in the loop. Reuses the same `runScriptWithRunCredential()`
- * path as the `swarm-script` workflow executor.
- */
+class ScheduleCallerReviewError extends Error {
+  constructor(reason: string) {
+    super(`Execution paused for caller review: ${reason}`);
+    this.name = "ScheduleCallerReviewError";
+  }
+}
+
+/** Record a changed diagnostic without consuming the occurrence or retry budget. */
+async function recordScheduleCallerReview(
+  schedule: ScheduledTask,
+  error: ScheduleCallerReviewError,
+) {
+  const message = scrubSecrets(error.message).slice(0, 500);
+  if ((await getScheduledTaskById(schedule.id))?.lastErrorMessage === message) return;
+  const recorded = await getStorage().transaction(async () => {
+    const current = await getScheduledTaskById(schedule.id);
+    if (
+      !current ||
+      current.lastUpdatedAt !== schedule.lastUpdatedAt ||
+      current.lastErrorMessage === message
+    )
+      return false;
+    await updateScheduledTask(schedule.id, {
+      lastErrorAt: new Date().toISOString(),
+      lastErrorMessage: message,
+    });
+    return true;
+  });
+  if (recorded) console.warn(`[Scheduler] Schedule "${schedule.name}": ${message}`);
+}
+
+/** Preserve ordinary callers and refuse unresolved extension authority. */
+async function checkedScheduleIdentity(schedule: ScheduledTask): Promise<ExtensionIdentity | null> {
+  try {
+    let identity: ExtensionIdentity | null;
+    try {
+      identity = await extensionAssetIdentity("schedule", schedule.id);
+    } catch (error) {
+      if (!(error instanceof ExtensionIdentityError))
+        throw new Error("Cannot read the schedule identity");
+      throw new ScheduleCallerReviewError(error.message);
+    }
+    if (
+      !identity &&
+      (await getStorage().repos.extensions.findOrigin(
+        "extension-caller-review:schedule",
+        schedule.id,
+      ))
+    )
+      throw new ScheduleCallerReviewError("the package schedule has no verified caller");
+    if (
+      !identity &&
+      schedule.createdByAgentId &&
+      (await isRetiredExtensionAgent(schedule.createdByAgentId))
+    )
+      throw new ScheduleCallerReviewError("the schedule creator is a retired extension identity");
+    return identity;
+  } catch (error) {
+    if (error instanceof ScheduleCallerReviewError)
+      await recordScheduleCallerReview(schedule, error);
+    throw error;
+  }
+}
+
+/** Execute the script with the schedule's verified caller. */
 export async function executeScheduleScript(
   schedule: ScheduledTask,
   expectedIdentity?: ExtensionIdentity | null,
@@ -125,7 +187,7 @@ export async function executeScheduleScript(
     throw new Error(`Script '${schedule.scriptName}' not found`);
   }
 
-  const extension = await extensionAssetIdentity("schedule", schedule.id);
+  const extension = await checkedScheduleIdentity(schedule);
   if (
     expectedIdentity !== undefined &&
     ((extension?.extensionId ?? null) !== (expectedIdentity?.extensionId ?? null) ||
@@ -338,7 +400,7 @@ export async function dispatchScheduleTarget(
   extraTags: string[] = [],
 ): Promise<DispatchScheduleResult> {
   const snapshot = schedule;
-  const extension = await extensionAssetIdentity("schedule", schedule.id);
+  const extension = await checkedScheduleIdentity(schedule);
   // A removed installation no longer has an owner. Check that the schedule still exists too.
   await assertScheduleSnapshot(snapshot);
   const deferred = await dispatchDeferredTaskWait(schedule.id, "ceiling", extraTags);
@@ -508,6 +570,12 @@ async function dispatchAndAnnounce(
   try {
     result = await dispatchScheduleTarget(schedule, extraTags);
   } catch (error) {
+    if (error instanceof ScheduleCallerReviewError) {
+      // A claim advances the schedule before dispatch. Record a late refusal on that
+      // exact claim, even when the earlier snapshot can no longer accept a write.
+      if (fire.trigger === "manual" && row.scheduleType !== "one_time") throw error;
+      await recordScheduleCallerReview(row, error);
+    }
     await announceScheduleFire(row, { ...fire, firedAt }, publicFireFailure(row, error));
     throw error;
   }
@@ -570,6 +638,7 @@ async function claimScheduleOccurrence(
   { signal, manual = false }: { signal?: AbortSignal; manual?: boolean } = {},
 ) {
   if (signal?.aborted || (!manual && !snapshot.nextRunAt)) return null;
+  await checkedScheduleIdentity(snapshot);
   // Run extension pre-hooks before opening the claim transaction. The snapshot
   // guard below still prevents a moved ceiling from consuming this preparation.
   const preparedWait = await prepareDeferredTaskWait(snapshot.id, "ceiling", extraTags);
@@ -750,6 +819,7 @@ export async function executeSchedule(
     if (signal?.aborted && !claimed) return;
     // An operator edit invalidates the occurrence. Do not penalize the new settings.
     if (err instanceof ScheduleChangedError) return;
+    if (err instanceof ScheduleCallerReviewError) return;
     if (err instanceof AutomationNeedsSetupError) {
       // Preflight records its own diagnostic. The claim already advanced the
       // cadence, so no retry/backoff or second schedule advancement is needed.
@@ -959,6 +1029,7 @@ export async function dispatchManualSchedule(
       // and record the failure. Preflight persists its own diagnostic.
       if (
         !(error instanceof AutomationNeedsSetupError) &&
+        !(error instanceof ScheduleCallerReviewError) &&
         !(error instanceof ScheduleChangedError)
       ) {
         await updateClaimedSchedule(occurrence.claimed, {

@@ -322,22 +322,57 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
         `INSERT INTO extension_identity_retirements (id, extensionName, agentSnapshot, defaultLinks, createdAt) VALUES (?, ?, '{}', '[]', ?)`,
         [retiredId, "removed-package", new Date().toISOString()],
       );
-      for (const [index, extensionId] of [foreignExtensionId, ownerExtensionId].entries()) {
-        const name = `legacy-owner-${index}-${ctx.nonce}`;
-        const manifest = JSON.stringify({
+      const definitionAt = (index: number) => ({
+        onNodeFailure: "fail",
+        nodes: [
+          {
+            id: "hold",
+            type: "wait",
+            config: { mode: "event", eventName },
+            next: { event: "unsafe" },
+          },
+          index === cases.length + 2
+            ? { id: "unsafe", type: "swarm-script", config: { scriptName: "no-operator" } }
+            : { id: "unsafe", type: "agent-task", config: { template: "historical task" } },
+        ],
+      });
+      const ownerName = `legacy-owner-${ctx.nonce}`;
+      const workflowNameAt = (index: number) => `${ownerName}-principal-${index}`;
+      const digest = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+      // The released writer hashed the manifest in schema order and sorted the file paths.
+      for (const extensionId of [foreignExtensionId, ownerExtensionId]) {
+        const owner = extensionId === ownerExtensionId;
+        const name = owner ? ownerName : `foreign-${ctx.nonce}`;
+        const files = Object.fromEntries(
+          (owner ? [cases.length - 2, cases.length - 1] : [0]).map((index) => [
+            `flow-${index}.json`,
+            JSON.stringify({
+              name: owner ? workflowNameAt(index) : `${name}-control`,
+              definition: definitionAt(index),
+            }),
+          ]),
+        );
+        const manifest = {
           name,
           description: "Historical ownership fixture",
           version: "1.0.0",
           runtime: "api",
-          assets: { skills: [{ dir: "guide" }] },
-        });
+          assets: { workflows: Object.keys(files).map((file) => ({ file })) },
+        };
+        const contentHash = digest(JSON.stringify({ manifest, files }));
         db.run(
-          "INSERT INTO extensions (id, name, manifestJson, contentHash, enabled, status) VALUES (?, ?, ?, 'fixture', 1, 'enabled')",
-          [extensionId, name, manifest],
+          "INSERT INTO extensions (id, name, manifestJson, contentHash, enabled, status) VALUES (?, ?, ?, ?, 1, 'enabled')",
+          [extensionId, name, JSON.stringify(manifest), contentHash],
         );
         db.run(
-          "INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash) VALUES (?, ?, 1, ?, '{}', 'fixture')",
-          [crypto.randomUUID(), extensionId, manifest],
+          "INSERT INTO extension_versions (id, extensionId, version, manifestJson, filesJson, contentHash) VALUES (?, ?, 1, ?, ?, ?)",
+          [
+            crypto.randomUUID(),
+            extensionId,
+            JSON.stringify(manifest),
+            JSON.stringify(files),
+            contentHash,
+          ],
         );
       }
       const ordinaryCaller = crypto.randomUUID();
@@ -364,33 +399,34 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
         const workflowId = crypto.randomUUID();
         const runId = crypto.randomUUID();
         const stepId = crypto.randomUUID();
-        const definition = {
-          nodes: [
-            {
-              id: "hold",
-              type: "wait",
-              config: { mode: "event", eventName },
-              next: { event: "unsafe" },
-            },
-            index === cases.length + 2
-              ? { id: "unsafe", type: "swarm-script", config: { scriptName: "no-operator" } }
-              : { id: "unsafe", type: "agent-task", config: { template: "historical task" } },
-          ],
-        };
+        const definition = definitionAt(index);
+        const workflowName = workflowNameAt(index);
         db.run("INSERT INTO workflows (id, name, definition) VALUES (?, ?, ?)", [
           workflowId,
-          `legacy-principal-${index}-${ctx.nonce}`,
+          workflowName,
           JSON.stringify(definition),
         ]);
         if (index === cases.length - 2 || index === cases.length - 1) {
+          // Old workflow hashes included the operator defaults. Keep the fixture independent of the current writer.
+          const content = {
+            name: workflowName,
+            definition,
+            description: null,
+            triggers: [],
+            cooldown: null,
+            input: null,
+            triggerSchema: null,
+          };
+          const hash = digest(
+            JSON.stringify(content, (_key, v) =>
+              v && typeof v === "object" && !Array.isArray(v)
+                ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)))
+                : v,
+            ),
+          );
           db.run(
-            "INSERT INTO extension_assets (id, extensionId, kind, assetId, name, seededHash) VALUES (?, ?, 'workflow', ?, ?, 'fixture')",
-            [
-              crypto.randomUUID(),
-              ownerExtensionId,
-              workflowId,
-              `legacy-principal-${index}-${ctx.nonce}`,
-            ],
+            "INSERT INTO extension_assets (id, extensionId, kind, assetId, name, seededHash) VALUES (?, ?, 'workflow', ?, ?, ?)",
+            [crypto.randomUUID(), ownerExtensionId, workflowId, workflowName, hash],
           );
         }
         db.run(
@@ -413,6 +449,18 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
   const fixture = await ctx.startFixtureSut(edited.fixture);
   const fctx = { ...ctx, api: fixture.api, db: fixture.db };
   try {
+    for (const id of [foreignExtensionId, ownerExtensionId]) {
+      expect(
+        fixture.db.get(sql`SELECT 1 FROM extensions WHERE id = ${id} AND status = 'enabled'`),
+        "historical installation failed to load",
+      );
+    }
+    expect(
+      fixture.db.query(
+        sql`SELECT id FROM extension_assets WHERE "extensionId" = ${ownerExtensionId} AND state='managed'`,
+      ).length === 2,
+      "historical workflows lost their verified owner",
+    );
     for (const [index, runId] of edited.result.entries()) {
       expectStatus(
         await fixture.api("POST", `/api/workflow-runs/${runId}/events`, {
@@ -444,7 +492,7 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
       }
       expect(
         detail.run.status === "waiting" && String(detail.run.error).includes("caller review"),
-        "historical identity did not pause visibly",
+        `historical identity ${index} did not pause visibly`,
       );
       expect(
         !fixture.db.get(sql`SELECT 1 FROM agent_tasks WHERE "workflowRunId" = ${runId}`),

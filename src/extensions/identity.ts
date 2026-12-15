@@ -1,4 +1,9 @@
-import { getExtensionById, getExtensionVersion } from "../be/extensions/db";
+import {
+  canonicalBundleJson,
+  getExtensionById,
+  getExtensionVersion,
+  verifiedExtensionSnapshot,
+} from "../be/extensions/db";
 import { getStorage } from "../be/storage";
 import type { ExtensionPrincipal } from "../rbac/types";
 import { type ExtensionManifest, ExtensionManifestSchema, type ExtensionVersion } from "../types";
@@ -9,17 +14,6 @@ import { parseWorkflowText } from "./manifest-format";
 import { catalogExtensionOperations, EXTENSION_STATE_OPERATIONS } from "./runtime-policy";
 
 export type ExtensionIdentity = { extensionId: string; version: number };
-
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
 
 export function extensionOperations(
   manifest: ExtensionManifest,
@@ -32,7 +26,8 @@ export function extensionOperations(
   });
   const trusted =
     !!entry &&
-    canonical(withoutHooks(entry.manifest)) === canonical(withoutHooks(manifest)) &&
+    canonicalBundleJson(withoutHooks(entry.manifest)) ===
+      canonicalBundleJson(withoutHooks(manifest)) &&
     Object.entries(files).every(([path, content]) => entry.files[path] === content) &&
     Object.entries(entry.files).every(
       ([path, content]) =>
@@ -45,34 +40,64 @@ export function extensionOperations(
 }
 
 async function snapshotOperations(snapshot: ExtensionVersion): Promise<string[]> {
+  if (!verifiedExtensionSnapshot(snapshot)) return [];
   const pinned = await getStorage().repos.extensions.listVersionOperations(
     snapshot.extensionId,
     snapshot.version,
     snapshot.contentHash,
   );
-  return pinned.length
+  const status = await getStorage().repos.extensions.versionOperationsStatus(
+    snapshot.extensionId,
+    snapshot.version,
+    snapshot.contentHash,
+  );
+  return status === "matched"
     ? pinned
-    : extensionOperations(
-        ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
-        JSON.parse(snapshot.filesJson),
-      );
+    : status === "mismatched"
+      ? []
+      : extensionOperations(
+          ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson)),
+          JSON.parse(snapshot.filesJson),
+        );
 }
 
 export async function supportedExtensionOperations(identity: ExtensionIdentity): Promise<string[]> {
   const snapshot = await getExtensionVersion(identity.extensionId, identity.version);
-  if (!snapshot) throw new Error("The extension snapshot is missing");
+  if (!snapshot) return [];
   return await snapshotOperations(snapshot);
+}
+
+/** Only explicit identity failures can pause a schedule. Storage errors remain operational errors. */
+export class ExtensionIdentityError extends Error {}
+
+export async function assertExecutableExtensionSnapshot(snapshot: ExtensionVersion): Promise<void> {
+  if (!verifiedExtensionSnapshot(snapshot))
+    throw new ExtensionIdentityError("The extension snapshot digest cannot be verified");
+  if (
+    (await getStorage().repos.extensions.versionOperationsStatus(
+      snapshot.extensionId,
+      snapshot.version,
+      snapshot.contentHash,
+    )) === "mismatched"
+  )
+    throw new ExtensionIdentityError("The extension permission pins do not match its snapshot");
 }
 
 async function resolveExtensionContext(identity: ExtensionIdentity) {
   const extension = await getExtensionById(identity.extensionId);
-  if (!extension?.enabled || extension.activeVersion !== identity.version || extension.agentId) {
-    throw new Error(
+  if (
+    !extension?.enabled ||
+    extension.status !== "enabled" ||
+    extension.activeVersion !== identity.version ||
+    extension.agentId
+  ) {
+    throw new ExtensionIdentityError(
       "Extension execution requires an enabled installation and its current version. Legacy identities require ownership conversion.",
     );
   }
   const snapshot = await getExtensionVersion(identity.extensionId, identity.version);
-  if (!snapshot) throw new Error("The extension snapshot is missing");
+  if (!snapshot) throw new ExtensionIdentityError("The extension snapshot is missing");
+  await assertExecutableExtensionSnapshot(snapshot);
   const principal: ExtensionPrincipal = {
     kind: "extension",
     extensionId: identity.extensionId,
@@ -95,10 +120,11 @@ export async function extensionAssetIdentity(
 ): Promise<ExtensionIdentity | null> {
   const rows = await getStorage().repos.extensions.findAssetsById(kind, assetId);
   if (rows.length === 0) return null;
-  if (rows.length !== 1) throw new Error("The asset has conflicting extension owners");
+  if (rows.length !== 1)
+    throw new ExtensionIdentityError("The asset has conflicting extension owners");
   const owner = rows[0]!;
   const extension = await getExtensionById(owner.extensionId);
-  if (!extension) throw new Error("The asset's extension is missing");
+  if (!extension) throw new ExtensionIdentityError("The asset's extension is missing");
   const identity = { extensionId: extension.id, version: extension.activeVersion };
   const { snapshot } = await resolveExtensionContext(identity);
   const manifest = ExtensionManifestSchema.parse(JSON.parse(snapshot.manifestJson));
@@ -110,11 +136,14 @@ export async function extensionAssetIdentity(
       !live ||
       !declared ||
       live.name !== declared.name ||
-      canonical(JSON.parse(live.requiredParams ?? "[]")) !==
-        canonical(declared.placeholders ?? []) ||
-      canonical(JSON.parse(live.requires ?? "[]")) !== canonical(declared.requires ?? [])
+      canonicalBundleJson(JSON.parse(live.requiredParams ?? "[]")) !==
+        canonicalBundleJson(declared.placeholders ?? []) ||
+      canonicalBundleJson(JSON.parse(live.requires ?? "[]")) !==
+        canonicalBundleJson(declared.requires ?? [])
     ) {
-      throw new Error("The managed schedule no longer matches its declared target");
+      throw new ExtensionIdentityError(
+        "The managed schedule no longer matches its declared target",
+      );
     }
     if (declared.script) {
       if (
@@ -122,9 +151,12 @@ export async function extensionAssetIdentity(
         live.scriptName !== declared.script ||
         live.workflowId ||
         live.taskTemplate ||
-        canonical(JSON.parse(live.scriptArgs ?? "{}")) !== canonical(declared.args ?? {})
+        canonicalBundleJson(JSON.parse(live.scriptArgs ?? "{}")) !==
+          canonicalBundleJson(declared.args ?? {})
       ) {
-        throw new Error("The managed schedule no longer matches its declared script");
+        throw new ExtensionIdentityError(
+          "The managed schedule no longer matches its declared script",
+        );
       }
     } else if (declared.workflow) {
       const target = live.workflowId
@@ -142,7 +174,9 @@ export async function extensionAssetIdentity(
         owners.length !== 1 ||
         owners[0]!.extensionId !== identity.extensionId
       ) {
-        throw new Error("The managed schedule no longer matches its declared workflow");
+        throw new ExtensionIdentityError(
+          "The managed schedule no longer matches its declared workflow",
+        );
       }
       // Verify the exact active workflow definition before granting its package identity.
       await extensionAssetIdentity("workflow", target.id);
@@ -153,9 +187,10 @@ export async function extensionAssetIdentity(
       live.scriptName ||
       live.taskTemplate !== files[declared.task] ||
       (live.taskType ?? null) !== (declared.taskType ?? null) ||
-      canonical(JSON.parse(live.tags ?? "[]")) !== canonical(declared.tags ?? [])
+      canonicalBundleJson(JSON.parse(live.tags ?? "[]")) !==
+        canonicalBundleJson(declared.tags ?? [])
     ) {
-      throw new Error("The managed schedule no longer matches its declared task");
+      throw new ExtensionIdentityError("The managed schedule no longer matches its declared task");
     }
   } else {
     const { getWorkflow } = await import("../be/db");
@@ -167,11 +202,14 @@ export async function extensionAssetIdentity(
       !live ||
       !declared ||
       live.name !== declared.name ||
-      canonical(live.definition) !== canonical(declared.definition) ||
-      canonical(live.requiredParams ?? []) !== canonical(declared.placeholders ?? []) ||
-      canonical(live.requires ?? []) !== canonical(declared.requires ?? [])
+      canonicalBundleJson(live.definition) !== canonicalBundleJson(declared.definition) ||
+      canonicalBundleJson(live.requiredParams ?? []) !==
+        canonicalBundleJson(declared.placeholders ?? []) ||
+      canonicalBundleJson(live.requires ?? []) !== canonicalBundleJson(declared.requires ?? [])
     ) {
-      throw new Error("The managed workflow no longer matches its declared definition");
+      throw new ExtensionIdentityError(
+        "The managed workflow no longer matches its declared definition",
+      );
     }
   }
   return identity;

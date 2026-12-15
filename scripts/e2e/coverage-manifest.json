@@ -424,7 +424,10 @@
         "platformb-extensions",
         "extensions-hookless",
         "extensions-asset-kinds",
-        "extension-agent-profiles"
+        "extension-agent-profiles",
+        "extensions-operator-fields",
+        "upgrade-extension-asset-hashes",
+        "extensions-snapshot-integrity"
       ]
     },
     "extension-credential-select": {

@@ -163,24 +163,30 @@ Never hand-edit either file.
 
 `src/be/extensions/assets.ts` owns asset writes.
 Migration `159_extension_assets.sql` adds the `extension_assets` provenance table: one row per asset the extension created.
-`seededHash` is the hash of what install wrote, without the enabled flag.
-A live asset whose hash still matches is pristine. Otherwise a user edited it.
-Assets are matched by name and then by `assetId`: a same-named asset with another id (the original was deleted and recreated) is not the extension's. An upgrade fails on it as a name collision, and uninstall leaves it alone.
+`seededHash` covers package content. Operator settings and runtime counters stay outside that hash.
+`src/be/extensions/operator-fields.ts` defines the package fields and operator fields.
+A tracking row has state `managed` or `replaced`.
+Only a managed row with matching content and the original ID can receive automatic writes.
+A replacement reserves the package name and records the original ID.
+Renaming, deleting or recreating a copy never transfers that reservation to another ID.
+An unrelated name collision without a tracking record still rejects installation.
 `enabledBefore` holds the schedule, workflow, or skill state to restore at the next enable.
 
-Each kind is an adapter in `assets.ts`. The hash covers these fields:
+Each adapter in `assets.ts` hashes the package fields for one kind.
 
 | Kind | Hash covers |
 |---|---|
 | Script | Source, description, intent, signature, args schema, and `fsMode` |
-| Schedule | Name, description, target (`targetType`, workflow, task template, script), timing, timezone, and args |
-| Workflow | Name, description, definition, triggers, cooldown, input, and `triggerSchema` |
+| Schedule | Name, description, target, task text, task type, tags, args, required parameters, and integrations |
+| Workflow | Name, definition, trigger schema, required parameters, and integrations |
 | Skill | Every field an update can change except the enabled flag, plus every bundled file |
+| Agent profile | Normalized defaults, description, instructions, bundled files, and setup text |
 
 Scripts are global. Creator and editor fields identify real actors.
 Scripts have no enabled state.
 They are live and callable from install, and `script-run` does not check extension state.
-Schedules use `targetType: script` and execute as the active installation.
+A managed schedule can target a script, a workflow, or a task.
+The server verifies the active installation before dispatch. A real worker handles each task.
 
 Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`) and retain the real creator.
 A disabled workflow ignores its triggers, and a manual trigger returns 400 `Workflow is disabled`.
@@ -207,11 +213,73 @@ The operator enables the extension, then installs the skill on each agent with t
 | Uninstall (disabled only) | Deleted if pristine, detached if edited | Same rule |
 
 An upgrade is `activate-version` or an install that activates the new version.
-It applies the seed runner's three-way rule (`src/be/seed/runner.ts`).
-Detach keeps the live asset and drops its `extension_assets` row.
+A content edit changes ownership to `replaced` before any automatic update or toggle.
+A replacement keeps its content and enabled state through upgrades, disable, enable and uninstall.
+Dropping its package name or uninstalling its extension removes only the tracking record.
+If a replacement has no verified creator, the server records the original asset ID.
+Schedules and workflows with that ID pause for caller review even after the tracking record disappears.
+Saving the same asset does not grant it a new caller. Review its content and dependencies.
+Create a separate, disabled copy as the intended caller. Check that caller's permissions before enabling the copy.
+Workflow updates merge input defaults with live input. Live values take precedence.
+An input-only update adds missing defaults. An unchanged effective result causes no asset write.
+Schedule updates preserve the operator's next run, worker selection and model selection.
+Script updates preserve the existing executor when the package declares no executor.
+
+### Operator fields
+
+| Kind | Editable settings |
+|---|---|
+| Script | `key` |
+| Schedule | `enabled`, `cronExpression`, `intervalMs`, `timezone`, `params`, `nextRunAt`, `priority`, `targetAgentId`, `model`, `modelTier`, `profile`, `modelGroup`, `key` |
+| Workflow | `enabled`, `params`, `input`, `cooldown`, `triggers`, `description`, `dir`, `vcsRepo`, `key` |
+| Skill | `isEnabled` |
+| Agent profile | None |
+
+### Upgrade existing installations
+
+Before asset seeders, imports, extension loading or requests, the API converts legacy hashes in one transaction.
+The conversion reads the immutable active snapshot, including when a newer inactive draft exists.
+It verifies the legacy digest and compares package fields with identical normalization.
+A previous release could skip a package update after a cron or input edit.
+For a name in the active manifest, an earlier immutable version can prove the exact stored baseline.
+The next upgrade then updates the package fields and keeps operator settings.
+The server pauses an older target that differs from the active declaration.
+Review the active version. Send `POST /api/extensions/{id}/activate-version` with its numeric `version` to apply the missed update.
+When an asset fails preflight, the server preserves it as a replacement. Other assets retain their own verified baselines.
+Install a corrected version before activation. Keep a replacement independent until you review the local copy.
+The API leaves tracking and links unchanged when legacy identity evidence is inconsistent.
+Review the original identity or validation error and restart after correcting the evidence. The next boot retries that installation.
+Only proven matches remain managed. Edited content and uncertain baselines become replacements.
+New bundle digests use deterministic nested key order. Historical digests require verifiable legacy serialization or exact trusted catalog evidence.
+An invalid digest or mismatched permission pins prevent loading and persist an error status.
+Version history remains readable with no supported operations for unverifiable versions.
+PostgreSQL may have reordered keys in an older inline manifest. If the original digest cannot be verified, submit the reviewed bundle again.
+The API stores a new version. Review its operations before activation. Existing independent copies remain intact.
+Historical task and steering origins retain the installation ID. Version zero explicitly means the historical version is unknown.
+Conversion preserves default subscription creation evidence before seeders run.
+Cleanup retries require identical original links and current trusted seed hashes. Initial uncertainty remains blocked after a seed update.
+The transaction also records legacy identity evidence and writes `extension-asset-hash-v2=complete` in maintenance state.
+A conversion failure aborts startup and preserves the prior database state.
+Committed diagnostics identify preserved copies by installation ID, kind and original asset ID.
+They include a reason without content or operator values.
+Cleanup follows the commit and retries blocked retirements on every boot.
+An old image can recreate a legacy link or orphan. The next candidate boot verifies that evidence again.
+State moves from `task:agent:<old-id>` to `extension:<installation-id>` with its expiry and timestamps.
+A conflicting key remains in both namespaces for review.
+Historical actor IDs and verified permission pins remain unchanged.
 Writes run in dependency order: scripts, workflows, schedules, skills, and agent profiles.
 Removal runs in reverse: agent profiles, skills, schedules, workflows, and scripts.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
+
+### Rollback to v2.19.4
+
+Freeze writes and stop dispatch before taking the pre-upgrade backup. Verify that the backup restores on a separate database.
+Keep writes frozen until you accept the upgrade or complete recovery.
+Never start the previous scheduler against the converted database. It can treat a missing schedule creator as the operator.
+Disabling the extension alone does not protect independent copies.
+Stop the candidate and all workers. Restore the full pre-upgrade database and its matching configuration.
+Start the previous application with dispatch isolated. Check installation links, worker settings, schedules and recent history before resuming work.
+If writes have resumed, preserve the current database and reconcile intervening changes before restoring. An image change alone cannot restore the old identities.
 
 ### Inline install
 
@@ -503,13 +571,13 @@ Review imports, direct network requests, and module side effects before activati
 
 An installation with a legacy runtime link cannot run before ownership conversion.
 Check the installation status and error before you retry. Never clear a link or delete an agent by name.
-The conversion must preserve the legacy state namespace and the original installer.
+The server moves legacy state to the installation namespace and retains the original installer.
 The server retains evidence of each verified relationship with the ownership decision.
 Only a committed conversion permits cleanup. The server retries blocked candidates on later starts.
 
 Cleanup checks for an offline, unbound identity and refuses to delete dependent data.
 It preserves uncertain subscriptions. Automatic subscriptions need an unchanged default and a link from the original creation interval.
-If a later seed removed the evidence, the identity stays inactive for review.
+If the first conversion cannot verify a link, the identity stays inactive for review.
 Cleanup archives verified default links and the identity before deletion. It preserves historical actor IDs.
 The public delete guard remains active. Normal restore refuses retired extension identities.
 

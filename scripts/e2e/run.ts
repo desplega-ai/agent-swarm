@@ -17,7 +17,14 @@ import {
   fetchUniverse,
   loadManifest,
 } from "./coverage";
-import { type DbFixture, dropPostgresTemplate, openReadOnlyDb, type ReadOnlyDb } from "./db";
+import {
+  type DbFixture,
+  dropPostgresTemplate,
+  openReadOnlyDb,
+  type ReadOnlyDb,
+  type SqlQuery,
+  seedOfflineDb,
+} from "./db";
 import { runHarnessLeg, stopHarnessChildren } from "./harness";
 import {
   type ApiClient,
@@ -60,6 +67,8 @@ import { TIMINGS_PATH } from "./shard-timings";
 import { type SlackHarness, startSlackMock, stopSlackMock } from "./slack";
 import {
   copySutKey,
+  type FixtureBootOptions,
+  probeSutExclusivity,
   repoRoot,
   restartSut,
   type Sut,
@@ -117,6 +126,7 @@ export type ScenarioContext = {
   startFixtureSut: (
     fixture: string | DbFixture,
     env?: Record<string, string>,
+    options?: FixtureBootOptions,
   ) => Promise<FixtureSut>;
   /**
    * The data copy of decision D11 (check 20), whatever engine the run uses: boot a new
@@ -172,6 +182,16 @@ export type FixtureSut = {
   db: ReadOnlyDb;
   /** The fixture's companion JSON (ids and values it holds). */
   meta: Record<string, unknown>;
+  /** The failure from an explicitly permitted failed initial boot. */
+  startupError?: string;
+  log: () => Promise<string>;
+  restart: (options?: {
+    env?: Record<string, string>;
+    allowFailure?: boolean;
+    /** Historical fixture edits only. The API and assertion connection stop first. */
+    offline?: SqlQuery[];
+  }) => Promise<void>;
+  probeExclusivity: () => Promise<{ exitCode: number; log: string }>;
   stop: () => Promise<void>;
 };
 export type Scenario = {
@@ -386,7 +406,7 @@ async function bootStack(options: Options, manifest: CoverageManifest, journalPa
         sut.flushLog();
         return Bun.file(sut.logPath).text();
       },
-      async startFixtureSut(source, env = {}) {
+      async startFixtureSut(source, env = {}, fixtureOptions = {}) {
         const fixtureStack: Stack = {};
         stacks.add(fixtureStack);
         const { sut: fixtureSut, fixture } = await startFixtureSut(
@@ -394,18 +414,41 @@ async function bootStack(options: Options, manifest: CoverageManifest, journalPa
           source,
           { ...options.sutEnv, ...env },
           options.engine,
+          fixtureOptions,
         );
         fixtureStack.sut = fixtureSut;
         const fixtureDb = openReadOnlyDb(sutDbTarget(fixtureSut));
         fixtureStack.db = fixtureDb;
-        return {
+        const handle: FixtureSut = {
           api: createApiClient(fixtureSut.baseUrl, fixtureSut.apiKey),
           connectMcp: createMcpConnector(fixtureSut.baseUrl, fixtureSut.apiKey),
           baseUrl: fixtureSut.baseUrl,
           db: fixtureDb,
           meta: fixture.meta,
+          startupError: fixtureSut.startupError,
+          async log() {
+            fixtureSut.flushLog();
+            return Bun.file(fixtureSut.logPath).text();
+          },
+          async restart(step = {}) {
+            fixtureDb.close();
+            await stopSutProcess(fixtureSut);
+            if (step.offline) await seedOfflineDb(sutDbTarget(fixtureSut), step.offline);
+            try {
+              await restartSut(fixtureSut, step.env, options.keep);
+              handle.startupError = undefined;
+              if (options.txReplay) await assertSutReplaysTransactions(fixtureSut.logPath);
+            } catch (error) {
+              if (!step.allowFailure) throw error;
+              handle.startupError = errorMessage(error);
+            }
+          },
+          probeExclusivity: () => probeSutExclusivity(fixtureSut),
           stop: () => stopStack(fixtureStack, options.keep),
         };
+        if (options.txReplay && !fixtureSut.startupError)
+          await assertSutReplaysTransactions(fixtureSut.logPath);
+        return handle;
       },
       async startDataCopy(copyOptions = {}) {
         const sourceStack: Stack = {};

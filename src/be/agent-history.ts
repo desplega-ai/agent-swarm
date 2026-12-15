@@ -187,6 +187,43 @@ export async function listAgentHistory(agentId?: string): Promise<AgentHistoryEv
 }
 
 const EXTENSION_MIGRATION_ACTOR = "system:extension-migration";
+type DefaultCreationLink = {
+  id: string;
+  agentId: string;
+  skillId: string;
+  installedAt: string;
+  isActive: number;
+  verified: boolean;
+};
+
+/** Preserve creation evidence before seeders can update trusted default content. */
+async function captureDefaultCreationEvidence(agent: Agent): Promise<void> {
+  const agents = getStorage().repos.agents;
+  const previous = await agents.findLegacyExtensionIdentity(agent.id);
+  if (previous?.defaultCreationEvidence && previous.defaultCreationEvidence !== "[]") return;
+  const joinedAt = await agents.legacyCreationTime(agent.id);
+  const { verifiedLegacyDefaultSubscription } = await import("./seed-skills");
+  const links: DefaultCreationLink[] = [];
+  for (const link of await agents.listLegacySkillLinks(agent.id)) {
+    links.push({
+      id: link.id,
+      agentId: link.agentId,
+      skillId: link.skillId,
+      installedAt: link.installedAt,
+      isActive: link.isActive,
+      verified:
+        !!joinedAt &&
+        link.isActive === 1 &&
+        link.installedAt >= agent.createdAt &&
+        link.installedAt <= joinedAt &&
+        (await verifiedLegacyDefaultSubscription(link.skillId, agent.createdAt)),
+    });
+  }
+  await agents.captureLegacyDefaultCreationEvidence(
+    agent.id,
+    JSON.stringify({ format: 1, agentCreatedAt: agent.createdAt, joinedAt, links }),
+  );
+}
 
 function isLegacyIdentity(agent: Agent, name: string): boolean {
   return (
@@ -249,6 +286,7 @@ export async function captureLegacyExtensionIdentity(extensionId: string): Promi
     created_by: EXTENSION_MIGRATION_ACTOR,
     updated_by: EXTENSION_MIGRATION_ACTOR,
   });
+  await captureDefaultCreationEvidence(agent);
   return agent.id;
 }
 
@@ -296,13 +334,36 @@ export async function cleanupLegacyExtensionIdentities(): Promise<{
         const joinedAt = await agents.legacyCreationTime(agent.id);
         const links = await agents.listLegacySkillLinks(agent.id);
         const { verifiedLegacyDefaultSubscription } = await import("./seed-skills");
+        const captured = JSON.parse(evidence.defaultCreationEvidence ?? "[]") as {
+          format?: number;
+          agentCreatedAt?: string;
+          joinedAt?: string | null;
+          links?: DefaultCreationLink[];
+        };
+        if (
+          captured.format !== 1 ||
+          captured.agentCreatedAt !== agent.createdAt ||
+          captured.joinedAt !== joinedAt ||
+          !Array.isArray(captured.links) ||
+          captured.links.length !== links.length
+        )
+          throw new Error("subscription creation evidence requires review");
         for (const link of links) {
+          const original = captured.links.find(
+            (row) =>
+              row.id === link.id &&
+              row.skillId === link.skillId &&
+              row.agentId === link.agentId &&
+              row.installedAt === link.installedAt &&
+              row.isActive === link.isActive,
+          );
           if (
+            !original?.verified ||
             !joinedAt ||
             link.isActive !== 1 ||
             link.installedAt < agent.createdAt ||
             link.installedAt > joinedAt ||
-            !(await verifiedLegacyDefaultSubscription(link.skillId, agent.createdAt))
+            !(await verifiedLegacyDefaultSubscription(link.skillId, agent.createdAt, true))
           )
             throw new Error("subscription provenance requires review");
         }
@@ -360,5 +421,6 @@ export async function captureUninstalledLegacyExtensionIdentities(): Promise<voi
       created_by: EXTENSION_MIGRATION_ACTOR,
       updated_by: EXTENSION_MIGRATION_ACTOR,
     });
+    await captureDefaultCreationEvidence(agent);
   }
 }

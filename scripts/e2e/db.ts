@@ -119,7 +119,12 @@ export async function seedOfflineDb(target: DbTarget, queries: SqlQuery[]): Prom
     db.transaction(() => {
       for (const query of queries) {
         const { text, params } = query.render("sqlite");
-        db.run(text, params as SQLQueryBindings[]);
+        db.run(
+          text,
+          params.map((value) =>
+            typeof value === "boolean" ? Number(value) : value,
+          ) as SQLQueryBindings[],
+        );
       }
     }).immediate();
   } finally {
@@ -361,17 +366,93 @@ function adminUrl(): string {
   return url;
 }
 
-export type DbFixture = { name: string; file: Uint8Array; meta: Record<string, unknown> };
+export type DbFixture = {
+  name: string;
+  file: Uint8Array;
+  meta: Record<string, unknown>;
+  /** A dump made on the historical PostgreSQL implementation, before candidate startup. */
+  postgres?: { dump: Uint8Array; meta: Record<string, unknown> };
+};
 
 /** A database fixture under scripts/e2e/fixtures: `<name>.sqlite.gz` + `<name>.json`. */
 export async function loadDbFixture(name: string): Promise<DbFixture> {
   const dir = resolve(import.meta.dir, "fixtures");
   const gz = new Uint8Array(await Bun.file(`${dir}/${name}.sqlite.gz`).arrayBuffer());
+  const native = Bun.file(`${dir}/${name}.postgres.sql.gz`);
   return {
     name,
     file: Bun.gunzipSync(gz),
     meta: (await Bun.file(`${dir}/${name}.json`).json()) as Record<string, unknown>,
+    ...((await native.exists())
+      ? {
+          postgres: {
+            dump: Bun.gunzipSync(new Uint8Array(await native.arrayBuffer())),
+            meta: await Bun.file(`${dir}/${name}.postgres.json`).json(),
+          },
+        }
+      : {}),
   };
+}
+
+/** Restore an old native dump into an empty disposable database. Do not boot another engine first. */
+export async function restorePostgresFixture(url: string, dump: Uint8Array): Promise<void> {
+  const child = Bun.spawn(
+    ["psql", "-X", "--set", "ON_ERROR_STOP=1", "--single-transaction", "--file", "-"],
+    {
+      env: postgresCliEnv(url),
+      stdin: dump,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  );
+  const [error, code] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+  if (code !== 0)
+    throw new Error(
+      `Native fixture restore failed (${code}): ${error.replaceAll(url, "<database>").slice(-2000)}`,
+    );
+}
+
+/** Capture a genuine PostgreSQL fixture without ownership or cluster-specific grants. */
+export async function dumpPostgresFixture(url: string): Promise<Uint8Array> {
+  const child = Bun.spawn(["pg_dump", "--no-owner", "--no-acl", "--format=plain"], {
+    env: postgresCliEnv(url),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [dump, error, code] = await Promise.all([
+    new Response(child.stdout).arrayBuffer(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  if (code !== 0)
+    throw new Error(
+      `Native fixture dump failed (${code}): ${error.replaceAll(url, "<database>").slice(-2000)}`,
+    );
+  return new Uint8Array(dump);
+}
+
+function postgresCliEnv(databaseUrl: string): Record<string, string> {
+  const url = new URL(databaseUrl);
+  return {
+    PATH: process.env.PATH ?? "",
+    PGHOST: url.hostname,
+    PGPORT: url.port || "5432",
+    PGUSER: decodeURIComponent(url.username),
+    PGPASSWORD: decodeURIComponent(url.password),
+    PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
+  };
+}
+
+/** Fold the WAL into the fixture before saving the single SQLite file. */
+export function checkpointSqliteFixture(path: string): void {
+  const db = new Database(path);
+  try {
+    db.run("PRAGMA wal_checkpoint(TRUNCATE)");
+    db.run("PRAGMA journal_mode=DELETE");
+    db.run("VACUUM");
+  } finally {
+    db.close();
+  }
 }
 
 /** Put a fixture's SQLite file in place before the SUT boots on it. */

@@ -825,6 +825,19 @@ try {
   if (isRbacEnabled()) throw err;
 }
 
+// Complete ownership conversion before seeders, imports, extension loading or user writes.
+// Failure must abort startup before any dispatch can occur.
+try {
+  const { upgradeExtensionAssetHashes } = await import("../be/extensions/asset-hash-upgrade");
+  await upgradeExtensionAssetHashes();
+} catch (err) {
+  console.error(
+    "[startup] Extension ownership conversion failed:",
+    scrubSecrets(err instanceof Error ? err.message : String(err)),
+  );
+  throw err;
+}
+
 // Seed the built-in entity catalog (scripts today; more kinds later) so
 // `script-search` & co. return useful hits from a fresh DB. Idempotent and
 // version-aware: a pristine entity updates when its source changes, a

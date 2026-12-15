@@ -415,8 +415,35 @@ To use one, enable the extension, then install the skill on each agent with the 
 An upgrade is a version activation, or an install that activates the new version.
 A detached asset stays in place, but the extension no longer tracks it.
 Uninstall works only on a disabled extension.
-It removes skills first, then workflows, schedules, and scripts.
+It removes managed profiles, skills, schedules, workflows, and scripts in that order.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
+
+### Operator settings and preserved copies
+
+Package updates keep operator settings. Schedule timing, parameters, worker selection and model selection remain local.
+Workflow updates preserve enablement, cooldown, triggers, description, input, parameters, directory, repository and key.
+New workflow input defaults fill missing keys. Existing values take precedence.
+Script keys and skill enablement remain local. Managed agent profiles have no editable settings.
+The server defines the complete field list in `src/be/extensions/operator-fields.ts`.
+
+An asset has ownership state `managed` or `replaced` in `extension_assets`.
+A managed asset receives package content updates while its original identity and package fields still match.
+A content edit becomes a preserved replacement. It keeps its ID, content and enabled state.
+Updates, enablement and uninstall never overwrite or delete that copy.
+The extension reserves that asset name until a version drops it or you uninstall the extension.
+Renaming, deleting, or recreating a copy never transfers ownership to a different ID.
+If a schedule or workflow has no verified caller, execution pauses for review.
+The copy cannot run with system permissions after you uninstall the extension.
+
+Before accepting requests, the upgrade compares each legacy asset with its verified active package snapshot.
+It ignores a newer inactive draft. Changes to operator settings retain ownership.
+Content edits and uncertain baselines become replacements. A failure rolls back the complete conversion and stops startup.
+The completion marker is `extension-asset-hash-v2` in maintenance state.
+Boot logs identify preserved copies by installation ID, kind, original asset ID and reason.
+Logs exclude source content, parameters and input values.
+Verified legacy identities retire only after conversion commits. Blocked cleanup retries on later boots.
+The server preserves historical attribution and other workers’ subscriptions.
+If an old state key conflicts with an existing key, both values remain available for review.
 
 ## Example hooks
 
@@ -615,6 +642,12 @@ Review imports, direct network requests, and module side effects before activati
 The upgrade verifies legacy relationships before changing ownership. Unconverted installations remain inert.
 Cleanup archives verified identities and preserves historical attribution. Live references and uncertain subscriptions delay deletion.
 Operators cannot restore a retired extension identity as a worker. Cleanup retries blocked candidates on later boots.
+
+An edited schedule or workflow can pause if the API cannot verify its caller. Review its content and dependencies.
+Create a disabled copy as the intended caller. Verify permissions before enabling the copy. A content edit alone grants no execution rights.
+
+Freeze writes and take a verified backup before upgrading. Keep dispatch isolated during recovery.
+Restore the pre-upgrade database before restarting the v2.19.4 scheduler. That scheduler can interpret a missing creator as the operator.
 
 ### Schedule targets and setup
 
