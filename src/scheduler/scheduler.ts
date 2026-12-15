@@ -43,7 +43,7 @@ import { computeContentHash } from "../be/db";
 import { withLoopPath } from "../be/event-loop-lag";
 import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
 import { ensure } from "../utils/business-use";
-import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
+import { scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 
 import {
   dispatchDeferredTaskWait,
@@ -247,9 +247,9 @@ async function recordScheduleScriptRun(run: {
       agentId: run.agentId,
       scriptName: run.scriptName,
       source: run.source,
-      args: scrubObject(run.args),
+      args: scrubObjectWithSweep(run.args),
       status: run.status,
-      output: scrubObject(run.output),
+      output: scrubObjectWithSweep(run.output),
       error: run.error === undefined ? undefined : scrubSecrets(run.error),
       startedAt: run.startedAt,
       finishedAt: new Date().toISOString(),

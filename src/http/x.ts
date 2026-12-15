@@ -23,7 +23,7 @@ import {
 } from "../scripts-runtime/executors/types";
 import { HOST_VALIDATED_ARGS } from "../scripts-runtime/host-validated-args";
 import type { RunScriptOutput } from "../scripts-runtime/loader";
-import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
+import { scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 import { validateJsonSchema } from "../workflows/json-schema-validator";
 import { route } from "./route-def";
 import {
@@ -312,10 +312,10 @@ export async function handleX(
       id: crypto.randomUUID(),
       agentId: endpoint.agentId,
       source: script.source,
-      args: scrubObject(args ?? null),
+      args: scrubObjectWithSweep(args ?? null),
       scriptName: script.name,
       status: ok ? "completed" : "failed",
-      output: scrubObject(output.result),
+      output: scrubObjectWithSweep(output.result),
       error: ok ? undefined : scrubSecrets(error?.message ?? "Script failed"),
       startedAt,
       finishedAt: new Date().toISOString(),
@@ -329,7 +329,12 @@ export async function handleX(
   scriptApiRoute.respond(
     res,
     200,
-    scrubObject({ ok, result: ok ? output.result : null, error, durationMs: output.durationMs }),
+    scrubObjectWithSweep({
+      ok,
+      result: ok ? output.result : null,
+      error,
+      durationMs: output.durationMs,
+    }),
   );
   return true;
 }

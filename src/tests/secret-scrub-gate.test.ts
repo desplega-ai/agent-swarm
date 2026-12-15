@@ -12,6 +12,8 @@ import {
   mayRedactForTesting,
   registerSensitiveKeyName,
   registerVolatileSecret,
+  scrubObject,
+  scrubObjectWithSweep,
   scrubSecrets,
   tokenRulesForTesting,
 } from "../utils/secret-scrubber";
@@ -103,6 +105,27 @@ describe("gate over the corpus", () => {
     const plain = "nothing to hide here";
     expect(scrub(plain)).toBe(plain);
     for (const p of buildPositives()) expect(scrub(p.text)).toBe(scrubSecrets(p.text));
+  });
+
+  test("object sweeps preserve nested redaction and key collisions, and refresh between calls", async () => {
+    const marker = "[REDACTED:GATE_CANARY_SECRET]";
+    const later = `later_${randomToken(30)}`;
+    const data = {
+      [volatile]: [{ value: volatile }, { value: `Authorization: Bearer ${volatile}` }],
+      [marker]: "keep both keys",
+      nested: [{ value: later }],
+    };
+    const first = scrubObjectWithSweep(data);
+    expect(first).toEqual(scrubObject(data));
+    expect(first[`${marker}#2`]).toBe("keep both keys");
+    expect(first.nested[0]?.value).toBe(later);
+    expect(JSON.stringify(first)).not.toContain(volatile);
+
+    await Promise.resolve();
+    registerVolatileSecret(later, "LATER_SECRET");
+    const second = scrubObjectWithSweep(data);
+    expect(second).toEqual(scrubObject(data));
+    expect(second.nested[0]?.value).toBe("[REDACTED:LATER_SECRET]");
   });
 });
 

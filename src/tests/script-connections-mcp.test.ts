@@ -325,21 +325,24 @@ describe("script MCP connections", () => {
         expect.objectContaining({
           kind: "mcp",
           connectionId: connection?.id,
-          tools: [
-            expect.objectContaining({
-              name: "echo-tool",
-              description: "Echo a message",
-            }),
-          ],
+          tools: [{ name: "echo-tool" }],
         }),
       );
 
-      const row = await getDbClient().get<{ generated_types: string | null }>(
-        "SELECT generated_types FROM script_connections WHERE id = ?",
-        [connection!.id],
-      );
-      expect(row?.generated_types).toContain("export interface ExternalMcp");
-      expect(row?.generated_types).toContain("echoTool(args:");
+      const stored = await getScriptConnectionById(connection!.id);
+      expect(JSON.parse(stored!.generatedRuntimeJson!).tools).toEqual([
+        {
+          name: "echo-tool",
+          description: "Echo a message",
+          inputSchema: {
+            type: "object",
+            required: ["message"],
+            properties: { message: { type: "string" } },
+          },
+        },
+      ]);
+      expect(stored?.generatedTypes).toContain("export interface ExternalMcp");
+      expect(stored?.generatedTypes).toContain("echoTool(args:");
       expect(fake.requests.some((request) => request.secretHeader === SECRET_VALUE)).toBe(true);
       expect(fake.requests.some((request) => request.staticHeader === "static-ok")).toBe(true);
 
@@ -753,7 +756,7 @@ describe("script MCP connections", () => {
             slug: "external",
             kind: "mcp",
             connectionId: "conn-1",
-            tools: [{ name: "echo-tool", inputSchema: {} }],
+            tools: [{ name: "echo-tool" }],
           },
         ],
         config,
@@ -803,10 +806,7 @@ describe("script MCP connections", () => {
             slug: "external",
             kind: "mcp",
             connectionId: "conn-1",
-            tools: [
-              { name: "foo-bar", inputSchema: {} },
-              { name: "foo_bar", inputSchema: {} },
-            ],
+            tools: [{ name: "foo-bar" }, { name: "foo_bar" }],
           },
         ],
         config,

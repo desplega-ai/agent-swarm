@@ -65,7 +65,7 @@ import {
   ScriptVersionRecordSchema,
 } from "../types";
 import { authUser, getCurrentRunProvenance, getRequestAuth } from "../utils/request-auth-context";
-import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
+import { scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 import { refuseAgentTokenWithout } from "./request-principal";
 import { route, runtimeInstanceHeader } from "./route-def";
 import { json, jsonError } from "./utils";
@@ -210,7 +210,7 @@ const scriptApiWithSecretSchema = ScriptApiRecordSchema.extend({
 });
 
 // Mirrors `RunScriptOutput` (scripts-runtime/loader.ts), scrubbed via
-// `scrubObject`, plus the two optional persistence-side-effect markers this
+// `scrubObjectWithSweep`, plus the two optional persistence-side-effect markers this
 // route adds.
 const scriptRunResponseSchema = z.object({
   result: z.unknown().optional(),
@@ -1099,13 +1099,13 @@ export async function handleScripts(
         // Scrub args + result before persisting: the stored row is later served
         // raw by GET /api/script-runs/{id} to the dashboard, so it needs the same
         // redaction guarantees as the scrubbed run response below.
-        args: scrubObject(parsed.body.args ?? null),
+        args: scrubObjectWithSweep(parsed.body.args ?? null),
         scriptName: parsed.body.name ?? "(inline source)",
         objectScriptId: isDurable ? namedScript?.id : undefined,
         objectId: parsed.body.object?.id,
         objectMethod: parsed.body.object?.method,
         status: ok ? "completed" : "failed",
-        output: scrubObject(output.result),
+        output: scrubObjectWithSweep(output.result),
         error: runError,
         startedAt,
         finishedAt: new Date().toISOString(),
@@ -1118,7 +1118,7 @@ export async function handleScripts(
     runRoute.respond(
       res,
       200,
-      scrubObject({
+      scrubObjectWithSweep({
         result: output.result,
         object,
         autoSaved,
