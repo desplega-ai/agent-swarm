@@ -27,11 +27,8 @@ export type PromptCacheTtlChoice = {
 /**
  * Main-thread prompt cache TTL for a Claude session that starts now.
  *
- * The cache matches on the exact prompt prefix, and each agent has its own
- * prefix, so the signal is per agent. Warm prefix (the agent had tool activity,
- * or another session of it produced output, in the last 4 minutes): 5m, the
- * cheaper write. Cold prefix: 1h, so the first call's rewrite of the shared
- * prefix serves the sessions of the next hour.
+ * Recent tool activity or a sibling heartbeat suggests a warm prefix.
+ * A heartbeat can be silent, and switching TTLs can require a new write.
  */
 export async function choosePromptCacheTtl(
   agent: { id: string; lastActivityAt?: string },
@@ -44,8 +41,11 @@ export async function choosePromptCacheTtl(
   }
   if (EXPLICIT_TTL_KEYS.some((key) => config.get(key))) return { ttl: null, reason: "explicit" };
 
-  const warm = (at: string | undefined) =>
-    at !== undefined && nowMs - Date.parse(at) <= PROMPT_CACHE_WARM_WINDOW_MS;
+  const warm = (at: string | undefined) => {
+    if (!at) return false;
+    const age = nowMs - Date.parse(at);
+    return age >= 0 && age <= PROMPT_CACHE_WARM_WINDOW_MS;
+  };
   if (warm(agent.lastActivityAt)) return { ttl: "5m", reason: "recent-activity" };
   const sessions = await getActiveSessions(agent.id);
   if (sessions.some((session) => session.taskId !== taskId && warm(session.lastHeartbeatAt))) {
