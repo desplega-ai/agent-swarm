@@ -945,10 +945,10 @@ async function executeStep(
     // transaction, stops a second execution.
     let reusableForeachStep: WorkflowRunStep | undefined;
     if (node.type === "foreach") {
-      // Foreach cannot loop. Only an unfinished parent without a live
-      // owner needs to be re-entered to drive its remaining items.
+      // Foreach cannot loop. A queued retry belongs to the poller, but a
+      // failed parent without one can start a new attempt for remaining items.
       const current = await getLatestStepForNode(runId, node.id);
-      if (current?.status === "failed") return { current };
+      if (current && isRetryPending(current)) return { current };
       if (current && (current.status === "completed" || executingSteps.has(current.id))) {
         return { current };
       }

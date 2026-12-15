@@ -586,6 +586,35 @@ describe("a node parks next to a completed sibling in one batch", () => {
     expect(await runStatus(runId)).toBe("completed");
   });
 
+  test("a live run can re-enter a failed foreach join with no queued retry", async () => {
+    const def = definition("agent-task", true);
+    const after = def.nodes.find((node) => node.id === "after")!;
+    after.type = "foreach";
+    after.config = { over: [{ id: "one" }], itemKey: "id", body: { type: "record", config: {} } };
+    after.next = "notify";
+    def.nodes.push({ id: "notify", type: "record", config: {} });
+    const { registry, runId } = await start(def, []);
+    const { ctx, successors, successorDebt } = await claimTask(def, runId, "park");
+
+    // A previous attempt failed before dispatch. No poller owns the parent.
+    const parent = await db.createWorkflowRunStep({
+      id: crypto.randomUUID(),
+      runId,
+      nodeId: after.id,
+      nodeType: after.type,
+      idempotencyKey: `${runId}:after:0`,
+    });
+    await db.updateWorkflowRunStep(parent.id, { status: "failed", nextRetryAt: null });
+    await engine.walkGraph(def, runId, ctx, successors, registry, undefined, undefined, {
+      successorDebt,
+    });
+
+    expect(executions(runId, "after#one")).toBe(1);
+    expect(executions(runId, "notify")).toBe(1);
+    expect((await stepsOf(runId, "after")).map((s) => s.status)).toEqual(["failed", "completed"]);
+    expect(await runStatus(runId)).toBe("completed");
+  });
+
   test("a new loop iteration can run a step that failed validation on the prior input", async () => {
     const conditions = [{ field: "park.taskOutput", op: "exists" }];
     const { registry, runId } = await start(
