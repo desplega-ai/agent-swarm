@@ -7973,8 +7973,8 @@ export async function getPendingWaitsByEvent(
 
 /**
  * Atomic state transition: pending → fired|timeout. Returns `{updated: true}`
- * iff the caller won the race. A timer whose step is still running stays
- * pending for the next poll and also returns `{updated: false}`.
+ * iff the caller won the race. While the run is live, a timer whose step is
+ * still running stays pending for the next poll and returns `{updated: false}`.
  */
 export async function resolveWaitState(
   id: string,

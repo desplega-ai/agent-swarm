@@ -1242,6 +1242,21 @@ export function workflowsContract(engine: ContractEngine): void {
       });
     });
 
+    test("a running step defers its timer only while its run can still park it", async () => {
+      await workflow("w1");
+      await run("r1", { status: "waiting" });
+      await step("step-t", "r1", { nodeType: "wait" });
+      await repo.insertWaitState(wait("t", { mode: "time", wakeUpAt: PAST }));
+      expect(await repo.resolveWaitState("t", "fired", null, T1)).toBeNull();
+
+      await storage.executor.run(sql`UPDATE workflow_runs SET status = 'failed' WHERE id = 'r1'`);
+      expect(await repo.parkRunningStep("r1", "step-t")).toBe(false);
+      expect(await repo.resolveWaitState("t", "fired", null, T2)).toMatchObject({
+        status: "fired",
+      });
+      expect(await repo.listDueWaitStates()).toHaveLength(0);
+    });
+
     test("an event arriving before its step parks still records the signal", async () => {
       await workflow("w1");
       await run("r1");

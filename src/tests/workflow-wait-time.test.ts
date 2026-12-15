@@ -104,6 +104,45 @@ describe("WaitExecutor — time mode end-to-end", () => {
     }
   });
 
+  test("a timer drains when a parallel sibling fails the run before parking", async () => {
+    const wf = await makeWorkflow("wait-sibling-failure", {
+      nodes: [
+        { id: "pause", type: "wait", config: { mode: "time", durationMs: 1 } },
+        { id: "sibling", type: "notify", config: { channel: "swarm", template: "fail" } },
+      ],
+    });
+    const inserted = Promise.withResolvers<void>();
+    const registry = createExecutorRegistry({
+      ...deps,
+      db: {
+        ...db,
+        async createWaitState(input) {
+          const wait = await db.createWaitState(input);
+          inserted.resolve();
+          await waitForRunStatus(input.workflowRunId, "failed");
+          return wait;
+        },
+      },
+    });
+    registry.get("notify").run = async () => {
+      await inserted.promise;
+      return { status: "failed", error: "sibling failed", retryable: false };
+    };
+
+    const runId = await startWorkflowExecution(wf, {}, registry);
+    const steps = await getWorkflowRunStepsByRunId(runId);
+    expect(steps.find((s) => s.nodeId === "sibling")?.status).toBe("failed");
+    const pause = steps.find((s) => s.nodeId === "pause")!;
+    expect(pause.status).toBe("running");
+    const wait = (await getWaitStateByStepId(pause.id))!;
+    const isDue = async () => (await getDueWaitStates()).some((row) => row.id === wait.id);
+    await waitUntil(isDue, () => "timer never became due");
+    await resumeWaitState(wait.id, "fired", undefined, registry);
+    expect(await isDue()).toBe(false);
+    expect((await db.getWaitStateById(wait.id))?.status).toBe("fired");
+    expect((await getWorkflowRun(runId))?.status).toBe("failed");
+  });
+
   test("workflow with a time-wait node pauses, then resumes via the poll path", async () => {
     const registry = createExecutorRegistry(deps);
 
