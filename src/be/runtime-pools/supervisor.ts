@@ -300,8 +300,8 @@ export async function provisionRuntime(
     }
     if (poolChangedSince(pool, await getRuntimePool(pool.id))) {
       const reason = "Pool changed during provision";
-      // Revoke first: the worker may already have registered while the delete is in flight.
-      await markRuntimeTerminated(runtimeId, reason);
+      // Before the delete: the worker may already have registered and claimed a task, which goes back.
+      await recoverRuntime(runtimeId, reason);
       try {
         await controller.terminate(handle, reason);
       } catch (terminateError) {

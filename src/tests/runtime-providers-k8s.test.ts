@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { isServiceAccountName, KubernetesRuntimeProvider } from "../runtime-providers/k8s";
+import { KubernetesRuntimeProvider } from "../runtime-providers/k8s";
 import {
   type ProvisionRequest,
   RUNTIME_LABELS,
@@ -84,20 +84,6 @@ describe("Kubernetes runtime provider", () => {
     }
     for (const namespace of ["../other", "UPPER", "a.b", "a".repeat(64)])
       expect(provider.checkConfig({ ...target, K8S_NAMESPACE: namespace }).ready).toBe(false);
-  });
-
-  test("accepts a ServiceAccount name only if Kubernetes would", () => {
-    // Kubernetes checks a ServiceAccount name as a DNS subdomain: 253 characters, no per-label limit.
-    for (const name of [
-      "pool-sa",
-      "team.pool-sa",
-      "a".repeat(64),
-      `team.${"a".repeat(64)}`,
-      "a".repeat(253),
-    ])
-      expect(isServiceAccountName(name)).toBe(true);
-    for (const name of ["", "Pool", "pool_sa", "-pool", "pool.", "a..b", "a".repeat(254)])
-      expect(isServiceAccountName(name)).toBe(false);
   });
 
   test("creates a worker pod with authoritative labels, resources, env, and no cluster token", async () => {

@@ -1,9 +1,12 @@
-import { type ApiClient, asRecord, expect, expectStatus, pollUntil } from "../http";
+import { type ApiClient, asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
 
 type PodBody = {
   metadata: { name: string; namespace?: string; labels: Record<string, string> };
-  spec: { serviceAccountName?: string };
+  spec: {
+    serviceAccountName?: string;
+    containers: { name: string; env: { name: string; value: string }[] }[];
+  };
 };
 
 type ListHold = {
@@ -105,25 +108,43 @@ function poolOf(response: { json: unknown }): Record<string, unknown> {
   return asRecord(asRecord(response.json).pool);
 }
 
-async function poolAgentWithTask(api: ApiClient, poolId: string, name: string): Promise<string> {
+async function poolAgentWithTask(api: ApiClient, poolId: string, name: string) {
   const agent = await api("POST", `/api/runtime-pools/${poolId}/agents`, {
     body: { name, maxTasks: 1 },
   });
   expectStatus(agent, [200], `create pool agent ${name}`);
   const agentId = String(asRecord(asRecord(agent.json).agent).id);
-  expectStatus(
-    await api("POST", "/api/tasks", {
-      body: {
-        task: `Wake ${name}`,
-        agentId,
-        routingReason: "human_pinned",
-        followUpConfig: { disabled: true },
-      },
-    }),
-    [201],
-    `create task for ${name}`,
-  );
-  return agentId;
+  const task = await api("POST", "/api/tasks", {
+    body: {
+      task: `Wake ${name}`,
+      agentId,
+      routingReason: "human_pinned",
+      followUpConfig: { disabled: true },
+    },
+  });
+  expectStatus(task, [201], `create task for ${name}`);
+  return { agentId, taskId: asString(asRecord(task.json).id, "task ID") };
+}
+
+async function registerPod(api: ApiClient, pod: PodBody, name: string) {
+  const worker = pod.spec.containers.find((container) => container.name === "worker");
+  const env = (key: string) => asString(worker?.env.find((v) => v.name === key)?.value, key);
+  const auth = { apiKey: env("API_KEY"), agentId: env("AGENT_ID") };
+  const runtimeId = env("SWARM_RUNTIME_INSTANCE_ID");
+  const registration = await api("POST", "/api/agents", {
+    ...auth,
+    body: {
+      name,
+      role: env("AGENT_ROLE"),
+      isLead: false,
+      maxTasks: Number(env("MAX_CONCURRENT_TASKS")),
+      provider: env("HARNESS_PROVIDER"),
+      harness_provider: env("HARNESS_PROVIDER"),
+      runtimeInstanceId: runtimeId,
+    },
+  });
+  expectStatus(registration, [200], "register worker from pod");
+  return { ...auth, headers: { "X-Runtime-Instance-ID": runtimeId } };
 }
 
 /**
@@ -211,6 +232,21 @@ export const runtimePoolIdentity: Scenario = {
           const sharedId = String(poolOf(shared).id);
           // Saved, a bad name would fail every provision and count toward the agent's retries.
           const nameRule = "Pool identity must be a Kubernetes service account name";
+          for (const [suffix, identity] of [
+            ["long-label", `team.${"a".repeat(64)}`],
+            ["max-length", "a".repeat(253)],
+          ] as const) {
+            const accepted = await api("POST", "/api/runtime-pools", {
+              body: pool(`e2e-${suffix}`, { identity }),
+            });
+            expectStatus(accepted, [200], `accept ${suffix} ServiceAccount name`);
+            expect(poolOf(accepted).identity === identity, "Pool did not retain its identity");
+          }
+          const tooLong = await api("POST", "/api/runtime-pools", {
+            body: pool("e2e-too-long", { identity: "a".repeat(254) }),
+          });
+          expectStatus(tooLong, [400], "refuse a 254-character ServiceAccount name");
+          expect(String(asRecord(tooLong.json).error).includes(nameRule), tooLong.text);
           const invalid = await api("POST", "/api/runtime-pools", {
             body: pool("e2e-invalid-identity", { identity: "Not_A_Name" }),
           });
@@ -234,8 +270,12 @@ export const runtimePoolIdentity: Scenario = {
             `A refused PATCH changed the identity to ${String(poolOf(kept).identity)}`,
           );
 
-          const ownAgent = await poolAgentWithTask(api, ownId, `e2e-own-identity-${ctx.nonce}`);
-          const sharedAgent = await poolAgentWithTask(
+          const { agentId: ownAgent } = await poolAgentWithTask(
+            api,
+            ownId,
+            `e2e-own-identity-${ctx.nonce}`,
+          );
+          const { agentId: sharedAgent } = await poolAgentWithTask(
             api,
             sharedId,
             `e2e-shared-identity-${ctx.nonce}`,
@@ -312,7 +352,11 @@ export const runtimePoolIdentity: Scenario = {
             const clearedRead = await api("GET", `/api/runtime-pools/${racingId}`);
             expectStatus(clearedRead, [200], "read the pool while the pod LIST is held");
             expect(poolOf(clearedRead).identity === null, "PATCH null did not clear the identity");
-            racingAgent = await poolAgentWithTask(api, racingId, `e2e-race-identity-${ctx.nonce}`);
+            ({ agentId: racingAgent } = await poolAgentWithTask(
+              api,
+              racingId,
+              `e2e-race-identity-${ctx.nonce}`,
+            ));
             const moved = await api("PATCH", `/api/runtime-pools/${movingId}`, {
               body: { placements: [secondId] },
             });
@@ -323,7 +367,11 @@ export const runtimePoolIdentity: Scenario = {
               JSON.stringify(poolOf(movedRead).placements) === JSON.stringify([secondId]),
               "PATCH did not move the pool",
             );
-            movingAgent = await poolAgentWithTask(api, movingId, `e2e-race-placement-${ctx.nonce}`);
+            ({ agentId: movingAgent } = await poolAgentWithTask(
+              api,
+              movingId,
+              `e2e-race-placement-${ctx.nonce}`,
+            ));
           } finally {
             list.release();
           }
@@ -355,28 +403,37 @@ export const runtimePoolIdentity: Scenario = {
           );
 
           // Cleared while the pod create is in flight: the pod made with the old ServiceAccount
-          // is deleted, and the next sweep's pod runs as the controller's.
+          // is deleted, its claimed task is recovered, and the next sweep's pod runs as the controller's.
           const inflight = await api("POST", "/api/runtime-pools", {
             body: pool("e2e-inflight-identity", { identity: "inflight-sa" }),
           });
           expectStatus(inflight, [200], "create pool for the in-flight race");
           const inflightId = String(poolOf(inflight).id);
           const post = kubernetes.pausePost(inflightId);
-          let inflightAgent: string;
-          let stalePod: string | undefined;
+          const workerName = `e2e-inflight-identity-${ctx.nonce}`;
+          let stalePod: PodBody;
+          let auth: Awaited<ReturnType<typeof registerPod>>;
+          let taskId: string;
           try {
-            inflightAgent = await poolAgentWithTask(
-              api,
-              inflightId,
-              `e2e-inflight-identity-${ctx.nonce}`,
-            );
+            const queued = await poolAgentWithTask(api, inflightId, workerName);
+            taskId = queued.taskId;
             expect(
               await pollUntil(() => post.state.held, 30_000, 50),
               "The supervisor did not send the pod create",
             );
-            stalePod = kubernetes.created.find(
-              (pod) => pod.metadata.labels["swarm.agent-id"] === inflightAgent,
-            )?.metadata.name;
+            const pod = podFor(queued.agentId);
+            expect(pod, "The held create did not contain the worker pod");
+            stalePod = pod;
+            auth = await registerPod(api, pod, workerName);
+            expectStatus(await api("POST", "/ping", auth), [204], "ping before create returns");
+            // The worker claims the task before the supervisor's check, as a fast pod can.
+            const polled = await api("GET", "/api/poll", auth);
+            expectStatus(polled, [200], "poll before create returns");
+            const claimed = asRecord(polled.json).trigger;
+            expect(
+              claimed !== null && asRecord(claimed).taskId === taskId,
+              `The worker did not claim the task before the create returned: ${polled.text}`,
+            );
             const clearedInflight = await api("PATCH", `/api/runtime-pools/${inflightId}`, {
               body: { identity: null },
             });
@@ -386,12 +443,19 @@ export const runtimePoolIdentity: Scenario = {
           }
           expect(!post.state.aborted, "The held pod create closed before its release");
           expect(
-            await pollUntil(() => !!stalePod && kubernetes.deleted.includes(stalePod), 30_000, 100),
+            await pollUntil(() => kubernetes.deleted.includes(stalePod.metadata.name), 30_000, 100),
             "The pod created with the cleared ServiceAccount was not deleted",
+          );
+          expectStatus(await api("GET", "/api/poll", auth), [401], "reject the retired worker");
+          const task = await api("GET", `/api/tasks/${taskId}`);
+          expectStatus(task, [200], "read task after retiring the worker");
+          expect(
+            asRecord(task.json).status !== "in_progress",
+            `The retired worker's task stayed in progress: ${task.text}`,
           );
           const inflightPods = () =>
             kubernetes.created.filter(
-              (pod) => pod.metadata.labels["swarm.agent-id"] === inflightAgent,
+              (pod) => pod.metadata.labels["swarm.agent-id"] === auth.agentId,
             );
           expect(
             await pollUntil(() => inflightPods().length >= 2, 30_000, 100),
@@ -403,6 +467,19 @@ export const runtimePoolIdentity: Scenario = {
             `In-flight pods ran as ${inflightPods()
               .map((pod) => pod.spec.serviceAccountName)
               .join(", ")}, not inflight-sa then controller-sa`,
+          );
+          const replacement = await registerPod(api, inflightPods()[1]!, workerName);
+          expect(
+            await pollUntil(
+              async () => {
+                const polled = await api("GET", "/api/poll", replacement);
+                expectStatus(polled, [200], "poll from replacement");
+                return asRecord(polled.json).trigger !== null;
+              },
+              30_000,
+              100,
+            ),
+            "The replacement received no work after the retired worker's task was recovered",
           );
           ctx.log(
             "runtime-pool-identity: trait and name refusal, pool identity on pods, controller fallback, identity cleared and pool moved mid-sweep, identity cleared mid-create",

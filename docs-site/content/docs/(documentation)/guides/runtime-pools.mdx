@@ -230,9 +230,11 @@ controller's default. The supervisor reads
 the pool again just before it asks the provider for a runtime, and skips the runtime if the
 identity, kind or placement changed. It reads the pool once more when the provider answers:
 if one of them changed while the request was in flight, it revokes the new runtime's
-credential and asks the provider to delete it, and the next sweep starts its replacement.
-The pod created with the previous ServiceAccount still exists until Kubernetes removes it,
-and a worker that registered and took a task before the provider answered keeps that task.
+credential, recovers any task its worker already claimed as it would for a runtime that died,
+and asks the provider to delete it; the next sweep starts its replacement. The pod created
+with the previous ServiceAccount exists until Kubernetes removes it, so a worker that
+registered and claimed a task before the provider answered can run that task under the
+previous ServiceAccount until its credential is revoked.
 An edit saved after that read leaves runtimes already started as they are, like every
 runtime that was running before the edit. A sweep already under way
 can still start runtimes with the previous `env` and `image`.
