@@ -59,6 +59,22 @@ directory for the profile mirrors, pre-boot backups, `identity-baselines.json`
 and its lock. With the variable unset, workers use the container's `/workspace`
 and keep the baseline file in `/tmp`.
 
+New and resumed local OpenCode tasks build the prompt and private `CLAUDE.md`
+and `TOOLS.md` copies from one `/me` snapshot. The worker keeps the last valid
+snapshot if refresh fails and preserves explicit empty fields. OpenCode reads
+the copies from the paths in the prompt while keeping the task's working
+directory and repository instructions. Native OpenCode child sessions receive
+the same private read paths, including during compaction, rather than losing
+profile instructions when the shared mirrors are filtered. Changes to the copies
+are not synced; use `update-profile` for persistent edits. The worker removes the
+copies when the session ends or fails to start.
+At boot, explicitly empty instructions also clear and baseline the shared
+mirrors, archiving old content first. A later switch to a mirror-based harness
+therefore cannot sync stale boot instructions over a newer server edit.
+If no profile revision has loaded yet, OpenCode snapshots the persisted mirrors
+instead of treating unknown fields as cleared. Missing fallback files fail
+preparation without launching a session.
+
 ## Worker MCP config
 
 Boot writes `/workspace/.mcp.json` with only the swarm HTTP server (plus the
@@ -394,7 +410,7 @@ this retains the native `llm-deepseek` route. The native Flash ID is
 `deepseek-flash` (V4.1 Flash); OpenRouter uses `deepseek/deepseek-v4.1-flash`.
 There is no fallback across providers when the selected route's key is missing.
 
-The full worker image installs `@deepseek-ai/dsh@0.3.0-rc.1` at build time
+The full worker image installs `@deepseek-ai/dsh@0.3.0-rc.2` at build time
 in `worker-full-base`, alongside the optional tools in `/opt/global-deps-full`.
 The slim image does not include dsh: use `worker-full` or provision the pinned
 package in your custom image before starting a dsh worker. Both the entrypoint

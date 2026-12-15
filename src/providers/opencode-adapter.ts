@@ -7,7 +7,8 @@
  * is a plain object (`opencode-swarm-plugin.ts`) passed to `OpenCode.create`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   baseUrlOverride,
@@ -465,6 +466,11 @@ const TOOL_RESULT_PREVIEW_CHARS = 500;
 // The last response body finishes streaming with the step; this only covers
 // a read still in flight when the session ends.
 const BILLING_SETTLE_MS = 2_000;
+// Same liveness window as Claude background work: ping inside the server's
+// 15-minute stale-session threshold, but never mask a silent job indefinitely.
+const BACKGROUND_HEARTBEAT_INTERVAL_MS = 60_000;
+const BACKGROUND_HEARTBEAT_MAX_IDLE_MS = 2 * 60 * 60_000;
+const BACKGROUND_HEARTBEAT_REQUEST_MS = 5_000;
 
 /** The swarm MCP server's name in the OpenCode config. */
 const SWARM_MCP_SERVER = "swarm";
@@ -477,11 +483,14 @@ type SessionEndHooks = {
   budgetMs: number;
   /** Cap on swarm MCP connect plus tool discovery before the first prompt. */
   admissionTimeoutMs: number;
+  /** Fail closed if a lifecycle read stops responding, even if it ignores cancellation. */
+  lifecycleReadTimeoutMs: number;
   syncIdentity: typeof syncIdentityFilesToServer;
 };
 const DEFAULT_SESSION_HOOKS: SessionEndHooks = {
   budgetMs: 10_000,
   admissionTimeoutMs: 30_000,
+  lifecycleReadTimeoutMs: 30_000,
   syncIdentity: syncIdentityFilesToServer,
 };
 let sessionHooks = DEFAULT_SESSION_HOOKS;
@@ -595,6 +604,25 @@ export class OpencodeSession implements ProviderSession {
   private completionPromise: Promise<ProviderResult>;
   private aborted = false;
   private completed = false;
+  private terminalCandidate = false;
+  private taskCloseCandidate = false;
+  // Prompt admission invalidates a candidate, but only execution events make
+  // an idle root active. Non-resuming notes must not be queued while idle.
+  private rootActive = false;
+  private readonly contextBoundNoteId = `msg_${crypto.randomUUID()}`;
+  private lifecycleGeneration = 0;
+  private checkingLifecycle = false;
+  private lifecycleCheckRequested = false;
+  private readonly lifecycle = new AbortController();
+  private snapshot: AbortController | undefined;
+  private readonly ownedSessions = new Set<string>();
+  private readonly parents = new Map<string, string>();
+  private pendingPrompts = 0;
+  private rootExecution = 0;
+  private backgroundPending = false;
+  private lastOwnedActivityAt = Date.now();
+  private backgroundHeartbeat: ReturnType<typeof setInterval> | undefined;
+  private heartbeatRequest: AbortController | undefined;
   // Cancels session-end network work when the session is aborted mid-finish.
   private readonly sessionEnd = new AbortController();
   private startedAt = Date.now();
@@ -628,14 +656,16 @@ export class OpencodeSession implements ProviderSession {
     this.completionPromise = new Promise<ProviderResult>((resolve) => {
       this.completionResolve = resolve;
     });
+    this.ownedSessions.add(_sessionId);
     this.observeContextBound = createContextBoundNote({
       threshold: contextBoundNoteThreshold(swarm.env ?? process.env),
       model: () => this.model,
-      canDeliver: () => !this.completed && !this.aborted,
+      canDeliver: () => !this.completed && !this.aborted && this.rootActive,
       // A steer is promoted at the next step boundary mid-work; `resume: false`
       // leaves an idle session idle. Same route as OpenCode's own Plan reminder.
       inject: (note) =>
         host.sessions.synthetic({
+          id: this.contextBoundNoteId,
           sessionID: _sessionId,
           text: note,
           delivery: "steer",
@@ -703,6 +733,34 @@ export class OpencodeSession implements ProviderSession {
       return;
     }
     const data = (ev as { data?: { sessionID?: string } }).data;
+    if (ev.type === "session.created" && ev.data.parentID) {
+      this.parents.set(ev.data.sessionID, ev.data.parentID);
+      this.discoverDescendants();
+    }
+    // Job notifications carry their owner under data.info, not data.sessionID.
+    const owner = ev.type === "experimental.job.updated" ? ev.data.info.sessionID : data?.sessionID;
+    if (owner && this.ownedSessions.has(owner)) {
+      this.lastOwnedActivityAt = Date.now();
+      if (ev.type === "experimental.job.updated" && ev.data.info.kind === "subagent") {
+        this.ownedSessions.add(ev.data.info.childSessionID);
+        this.discoverDescendants();
+      }
+      this.lifecycleGeneration++;
+      if (
+        owner === this._sessionId &&
+        (ev.type === "session.execution.started" || ev.type === "session.step.started")
+      ) {
+        this.rootActive = true;
+        this.taskCloseCandidate = false;
+        this.backgroundPending = false;
+        this.stopBackgroundHeartbeat();
+        this.terminalCandidate = false;
+        this.rootExecution++;
+        this.snapshot?.abort(new Error("root execution resumed"));
+      }
+      this.requestLifecycleCheck();
+      this.startBackgroundHeartbeat();
+    }
     if (data?.sessionID !== this._sessionId) return;
 
     this.emitDirect({ type: "raw_log", content: scrubSecrets(JSON.stringify(ev)) });
@@ -804,11 +862,9 @@ export class OpencodeSession implements ProviderSession {
         break;
 
       case "session.execution.succeeded":
-        void this.finish(async () => {
-          const cost = await this.buildCostData(false);
-          this.emit({ type: "result", cost, isError: false });
-          return { exitCode: 0, sessionId: this._sessionId, cost, isError: false };
-        });
+        this.rootActive = false;
+        this.terminalCandidate = true;
+        this.requestLifecycleCheck();
         break;
 
       case "session.execution.failed":
@@ -831,14 +887,253 @@ export class OpencodeSession implements ProviderSession {
     }
   }
 
+  private discoverDescendants(): void {
+    let added = true;
+    while (added) {
+      added = false;
+      for (const [child, parent] of this.parents) {
+        if (this.ownedSessions.has(parent) && !this.ownedSessions.has(child)) {
+          this.ownedSessions.add(child);
+          added = true;
+        }
+      }
+    }
+  }
+
+  private startBackgroundHeartbeat(): void {
+    if (
+      !this.backgroundPending ||
+      this.rootActive ||
+      this.aborted ||
+      this.completed ||
+      this.backgroundHeartbeat !== undefined ||
+      !this.swarm.apiUrl ||
+      !this.swarm.taskId
+    )
+      return;
+    this.backgroundHeartbeat = setInterval(
+      () => this.pingBackgroundHeartbeat(),
+      BACKGROUND_HEARTBEAT_INTERVAL_MS,
+    );
+  }
+
+  private stopBackgroundHeartbeat(): void {
+    if (this.backgroundHeartbeat !== undefined) clearInterval(this.backgroundHeartbeat);
+    this.backgroundHeartbeat = undefined;
+    this.heartbeatRequest?.abort();
+  }
+
+  private pingBackgroundHeartbeat(): void {
+    if (
+      !this.backgroundPending ||
+      this.rootActive ||
+      this.aborted ||
+      this.completed ||
+      Date.now() - this.lastOwnedActivityAt > BACKGROUND_HEARTBEAT_MAX_IDLE_MS
+    ) {
+      this.stopBackgroundHeartbeat();
+      return;
+    }
+    if (this.heartbeatRequest) return; // Bound both request duration and concurrency.
+    const request = new AbortController();
+    this.heartbeatRequest = request;
+    const timer = setTimeout(() => request.abort(), BACKGROUND_HEARTBEAT_REQUEST_MS);
+    const { apiUrl, taskId } = this.swarm;
+    void fetch(`${apiUrl}/api/active-sessions/heartbeat/${encodeURIComponent(taskId!)}`, {
+      method: "PUT",
+      headers: apiHeaders(this.swarm),
+      signal: request.signal,
+    })
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(timer);
+        if (this.heartbeatRequest === request) this.heartbeatRequest = undefined;
+      });
+  }
+
+  private requestLifecycleCheck(): void {
+    if (
+      (!this.terminalCandidate && !this.taskCloseCandidate) ||
+      this.aborted ||
+      this.completed ||
+      this.pendingPrompts > 0
+    )
+      return;
+    this.lifecycleCheckRequested = true;
+    if (this.checkingLifecycle) return;
+    this.checkingLifecycle = true;
+    void (async () => {
+      try {
+        do {
+          this.lifecycleCheckRequested = false;
+          const snapshot = new AbortController();
+          this.snapshot = snapshot;
+          try {
+            await this.checkLifecycle();
+          } catch (err) {
+            // A resumed root supersedes its old idle wait; it can legitimately
+            // run longer than a lifecycle read's budget. All other errors fail closed.
+            if (!snapshot.signal.aborted || err !== snapshot.signal.reason) throw err;
+          } finally {
+            this.snapshot = undefined;
+          }
+        } while (
+          this.lifecycleCheckRequested &&
+          (this.terminalCandidate || this.taskCloseCandidate) &&
+          !this.aborted &&
+          !this.completed &&
+          this.pendingPrompts === 0
+        );
+      } catch (err) {
+        this.fail(`opencode lifecycle read failed: ${errorMessage(err, "unknown error")}`);
+      } finally {
+        this.checkingLifecycle = false;
+      }
+    })();
+  }
+
+  private async readLifecycle<T>(read: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    this.lifecycle.signal.throwIfAborted();
+    const timeout = new AbortController();
+    const timer = setTimeout(
+      () => timeout.abort(new Error("lifecycle read timed out")),
+      sessionHooks.lifecycleReadTimeoutMs,
+    );
+    const signal = AbortSignal.any([
+      this.lifecycle.signal,
+      timeout.signal,
+      ...(this.snapshot ? [this.snapshot.signal] : []),
+    ]);
+    let cancel!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      cancel = () => reject(signal.reason);
+      if (signal.aborted) cancel();
+      else signal.addEventListener("abort", cancel, { once: true });
+    });
+    try {
+      return await Promise.race([
+        Promise.resolve().then(() => {
+          signal.throwIfAborted();
+          return read(signal);
+        }),
+        cancelled,
+      ]);
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
+  private async checkLifecycle(): Promise<void> {
+    if (
+      typeof this.host.experimental?.session?.wait !== "function" ||
+      typeof this.host.experimental?.job?.list !== "function" ||
+      typeof this.host.sessions.inbox?.list !== "function" ||
+      typeof this.host.sessions.active !== "function"
+    ) {
+      throw new Error("required SDK lifecycle APIs unavailable; use a compatible @opencode/sdk");
+    }
+    const generation = this.lifecycleGeneration;
+    const stoppingClosedTask = this.taskCloseCandidate && !this.terminalCandidate;
+    if (!stoppingClosedTask) {
+      await this.readLifecycle((signal) =>
+        this.host.experimental.session.wait({ sessionID: this._sessionId }, { signal }),
+      );
+    }
+    // Read in handoff order: a report can move job → inbox → active execution.
+    // job.list includes completed but unconsumed jobs, not just running ones.
+    const jobs = await this.readLifecycle((signal) =>
+      this.host.experimental.job.list(
+        { sessionID: this._sessionId, descendants: true },
+        { signal },
+      ),
+    );
+    if (!Array.isArray(jobs)) throw new Error("invalid descendant jobs response");
+    for (const job of jobs) {
+      if (
+        !job ||
+        typeof job.sessionID !== "string" ||
+        !job.sessionID ||
+        typeof job.id !== "string" ||
+        !job.id ||
+        typeof job.kind !== "string" ||
+        (job.kind === "subagent" && (typeof job.childSessionID !== "string" || !job.childSessionID))
+      ) {
+        throw new Error("invalid descendant job identifiers");
+      }
+      // The SDK's descendant-scoped read establishes ownership even if the
+      // session.created event preceded our subscription. Retain IDs after jobs vanish.
+      this.ownedSessions.add(job.sessionID);
+      if (job.kind === "subagent") this.ownedSessions.add(job.childSessionID);
+    }
+    this.discoverDescendants();
+    let inboxPending = false;
+    for (const sessionID of this.ownedSessions) {
+      const inbox = await this.readLifecycle((signal) =>
+        this.host.sessions.inbox.list({ sessionID }, { signal }),
+      );
+      if (!Array.isArray(inbox)) throw new Error("invalid session inbox response");
+      // A non-resuming reminder can finish admission after root success. It
+      // does not represent work or a child report; exclude only our exact note.
+      inboxPending ||= inbox.some(
+        (item) =>
+          !(
+            sessionID === this._sessionId &&
+            item?.type === "synthetic" &&
+            item.id === this.contextBoundNoteId
+          ),
+      );
+    }
+    const active = await this.readLifecycle((signal) => this.host.sessions.active({ signal }));
+    if (
+      !active ||
+      typeof active !== "object" ||
+      Array.isArray(active) ||
+      Object.entries(active).some(([id, value]) => !id || !value || value.type !== "running")
+    ) {
+      throw new Error("invalid active sessions response");
+    }
+    if (
+      this.aborted ||
+      this.completed ||
+      (!this.terminalCandidate && !this.taskCloseCandidate) ||
+      this.pendingPrompts > 0
+    )
+      return;
+    if (generation !== this.lifecycleGeneration) {
+      this.lifecycleCheckRequested = true;
+      return;
+    }
+    if (
+      jobs.length > 0 ||
+      inboxPending ||
+      Object.keys(active).some(
+        (id) => this.ownedSessions.has(id) && (!stoppingClosedTask || id !== this._sessionId),
+      )
+    ) {
+      this.backgroundPending = true;
+      this.startBackgroundHeartbeat();
+      return; // No polling: the next owned session/job event requests another check.
+    }
+    const completion = this.finish(async () => ({
+      exitCode: 0,
+      sessionId: this._sessionId,
+      cost: await this.buildCostData(false),
+      isError: false,
+    }));
+    if (stoppingClosedTask) {
+      void this.host.sessions.interrupt({ sessionID: this._sessionId }).catch(() => {});
+    }
+    await completion;
+  }
+
   /** Same file triggers the claude and pi hooks act on. */
   private onFileChanged(file: string): void {
     const path = file.startsWith("/") ? file : join(this.cwd, file);
     if (
       path === SOUL_MD_PATH ||
       path === IDENTITY_MD_PATH ||
-      path === TOOLS_MD_PATH ||
-      path === WORKSPACE_CLAUDE_MD_PATH
+      (!this.swarm.skipToolsMirror && (path === TOOLS_MD_PATH || path === WORKSPACE_CLAUDE_MD_PATH))
     ) {
       void syncIdentityFilesToServer(this.swarm, "self_edit");
     }
@@ -871,17 +1166,13 @@ export class OpencodeSession implements ProviderSession {
 
   /**
    * The task is closed, so the next step would only restate the stored output.
-   * Settle the session as a normal completion (cost report and session-end
-   * work), then interrupt the run.
+   * Use the serialized lifecycle check before interrupting: a successful close
+   * must not dispose native children or their pending reports.
    */
   private endAfterTaskClose(): void {
     if (this.aborted || this.completed) return;
-    void this.finish(async () => {
-      const cost = await this.buildCostData(false);
-      this.emit({ type: "result", cost, isError: false });
-      return { exitCode: 0, sessionId: this._sessionId, cost, isError: false };
-    });
-    void this.host.sessions.interrupt({ sessionID: this._sessionId }).catch(() => {});
+    this.taskCloseCandidate = true;
+    this.requestLifecycleCheck();
   }
 
   /** Settle the session as failed; also used when the event stream dies. */
@@ -950,6 +1241,9 @@ export class OpencodeSession implements ProviderSession {
   private async finish(settle: ProviderResult | (() => Promise<ProviderResult>)): Promise<void> {
     if (this.completed) return;
     this.completed = true;
+    this.backgroundPending = false;
+    this.stopBackgroundHeartbeat();
+    this.lifecycle.abort();
     const { signal } = this.sessionEnd;
     const result = typeof settle === "function" ? await settle() : settle;
     try {
@@ -958,8 +1252,44 @@ export class OpencodeSession implements ProviderSession {
       }
     } finally {
       this.sessionEnd.abort();
-      await settleWithin(this.host.close(), sessionHooks.budgetMs);
-      this.completionResolve({ ...result, appliedReasoningEffort: this.appliedReasoningEffort });
+      let disposed = false;
+      let cleanupFailure: string | undefined;
+      await settleWithin(
+        Promise.resolve()
+          .then(() => this.host.close())
+          .then(
+            () => {
+              disposed = true;
+            },
+            (err: unknown) => {
+              cleanupFailure = scrubSecrets(
+                `opencode host close failed; disposal not confirmed: ${errorMessage(err, "unknown error")}`,
+              );
+            },
+          ),
+        sessionHooks.budgetMs,
+      );
+      if (!disposed) {
+        cleanupFailure ??= "opencode host close timed out; disposal not confirmed";
+        this.emit({ type: "error", message: cleanupFailure });
+      }
+      const failureReason = this.aborted ? "aborted" : cleanupFailure;
+      const finalResult = failureReason
+        ? {
+            ...result,
+            exitCode: 1,
+            isError: true,
+            failureReason,
+            ...(result.cost ? { cost: { ...result.cost, isError: true } } : {}),
+          }
+        : result;
+      if (!finalResult.isError && finalResult.cost) {
+        this.emit({ type: "result", cost: finalResult.cost, isError: false });
+      }
+      this.completionResolve({
+        ...finalResult,
+        appliedReasoningEffort: this.appliedReasoningEffort,
+      });
     }
   }
 
@@ -973,7 +1303,16 @@ export class OpencodeSession implements ProviderSession {
       return;
     }
     this.aborted = true;
-    await this.host.sessions.interrupt({ sessionID: this._sessionId }).catch(() => {});
+    this.backgroundPending = false;
+    this.stopBackgroundHeartbeat();
+    this.lifecycle.abort();
+    await settleWithin(
+      this.host.sessions.interrupt(
+        { sessionID: this._sessionId },
+        { signal: AbortSignal.timeout(sessionHooks.budgetMs) },
+      ),
+      sessionHooks.budgetMs,
+    );
     await this.finish({
       exitCode: 1,
       sessionId: this._sessionId,
@@ -992,11 +1331,35 @@ export class OpencodeSession implements ProviderSession {
       // `steerModes` advertises queue only, so a "steer" request has already
       // been degraded upstream. Say so explicitly: OpenCode 2 defaults to steer.
       void mode;
-      await this.host.sessions.prompt({ sessionID: this._sessionId, text, delivery: "queue" });
+      await this.queuePrompt(text);
       this.recordUserPrompt(text);
       return { delivered: true, mode: "queue" };
     } catch (err) {
       return { delivered: false, reason: String(err) };
+    }
+  }
+
+  /** Prompt admission is not execution completion. Include it in settlement. */
+  async queuePrompt(text: string): Promise<void> {
+    if (this.completed || this.aborted) throw new Error("opencode session already completed");
+    const execution = this.rootExecution;
+    const candidate = this.terminalCandidate;
+    this.pendingPrompts++;
+    this.taskCloseCandidate = false;
+    this.terminalCandidate = false;
+    this.lifecycleGeneration++;
+    try {
+      await this.host.sessions.prompt({ sessionID: this._sessionId, text, delivery: "queue" });
+      if (this.completed || this.aborted) throw new Error("opencode session already completed");
+      // A terminal from the old busy period cannot complete newly queued work.
+      if (this.rootExecution === execution) this.terminalCandidate = false;
+    } catch (err) {
+      if (this.rootExecution === execution) this.terminalCandidate ||= candidate;
+      throw err;
+    } finally {
+      this.pendingPrompts--;
+      this.lifecycleGeneration++;
+      this.requestLifecycleCheck();
     }
   }
 }
@@ -1111,11 +1474,26 @@ export class OpencodeAdapter implements ProviderAdapter {
       taskId,
       isLead: config.role === "lead",
       env: config.env,
+      skipToolsMirror: !!config.instructionFiles,
     };
     const { sdk, version: opencodeVersion } = await loadOpencodeSdkImpl();
+    const ignoredInstructionPaths = config.instructionFiles
+      ? [
+          WORKSPACE_CLAUDE_MD_PATH,
+          TOOLS_MD_PATH,
+          join(process.env.OPENCODE_TEST_HOME ?? homedir(), ".claude", "CLAUDE.md"),
+        ].flatMap((path) => {
+          try {
+            return [path, realpathSync(path)];
+          } catch {
+            return [path];
+          }
+        })
+      : undefined;
     let listTools: OpencodeToolLister | undefined;
     let onContext: ((event: OpencodeRequestContext) => void) | undefined;
     const billing = config.model.startsWith("openrouter/") ? new OpenRouterBilling() : undefined;
+    let sessionId: string | undefined;
     // The config string carries the spliced provider key and the swarm MCP
     // bearer. It goes to the SDK only; nothing logs, writes, or uploads it,
     // and errors raised while the SDK parses it are scrubbed before they
@@ -1129,9 +1507,17 @@ export class OpencodeAdapter implements ProviderAdapter {
             onToolRegistry: (lister) => {
               listTools = lister;
             },
-            ...(billing ? { onOpenRouterResponse: (response) => billing.observe(response) } : {}),
+            ...(billing
+              ? {
+                  onOpenRouterResponse: (response, owner) => {
+                    if (owner === sessionId) billing.observe(response);
+                  },
+                }
+              : {}),
             onContext: (event) => onContext?.(event),
             mcpServers: Object.keys(mcp),
+            ignoredInstructionPaths,
+            instructionFiles: config.instructionFiles,
           }),
         ],
         log: {
@@ -1143,7 +1529,6 @@ export class OpencodeAdapter implements ProviderAdapter {
       throw new Error(scrubSecrets(`opencode host failed to start: ${errorMessage(err, "")}`));
     }
 
-    let sessionId: string;
     try {
       const created = await host.sessions.create({
         location: { directory: config.cwd },
@@ -1219,7 +1604,7 @@ export class OpencodeAdapter implements ProviderAdapter {
         onInline: config.onPromptSkill,
       });
       session.recordUserPrompt(prompt);
-      await host.sessions.prompt({ sessionID: sessionId, text: prompt, delivery: "queue" });
+      await session.queuePrompt(prompt);
     })().catch((err: unknown) => session.fail(scrubSecrets(errorMessage(err, String(err)))));
 
     return session;

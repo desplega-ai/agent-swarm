@@ -567,6 +567,638 @@ export const scriptKv: Scenario = {
         toolText(page).includes(ctx.nonce) && asRecord(structured(page).view).type === "string",
         "kv-get must page into a spilled result by path",
       );
+
+      // ── bounded kv-get pagination: oversized entry recovery without same-offset loop ──
+      const wireLimit = 10_000;
+      const assertWireBounded = (res: Awaited<ReturnType<typeof callToolOk>>, label: string) => {
+        const textBytes = Buffer.byteLength(toolText(res), "utf8");
+        const structuredBytes = Buffer.byteLength(JSON.stringify(structured(res)), "utf8");
+        expect(
+          textBytes <= wireLimit && structuredBytes <= wireLimit,
+          `${label} exceeded ${wireLimit}-byte cap (text=${textBytes}, structured=${structuredBytes})`,
+        );
+      };
+
+      const bigScript = "s".repeat(12_500);
+      const nodes = Array.from({ length: 46 }, (_, i) =>
+        i === 3
+          ? { id: "node-3", type: "script", config: { source: bigScript } }
+          : { id: `node-${i}`, type: "agent", label: `step ${i}` },
+      );
+      await callToolOk(mcp, "kv-set", {
+        key: "wf-nodes-oversized",
+        value: { workflow: { definition: { nodes } } },
+      });
+
+      const nodesPath = "workflow.definition.nodes";
+      const collectedIds: string[] = [];
+      let cursor: number | null = 0;
+      let blockedView: Record<string, unknown> | undefined;
+      let blockedMsg = "";
+      for (let step = 0; step < 10 && cursor !== null; step++) {
+        const res = await callToolOk(mcp, "kv-get", {
+          key: "wf-nodes-oversized",
+          path: nodesPath,
+          offset: cursor,
+        });
+        assertWireBounded(res, `nodes page offset=${cursor}`);
+        const body = structured(res);
+        const view = asRecord(body.view);
+        const next = (view.nextOffset ?? null) as number | null;
+        expect(
+          next === null || next > cursor,
+          `kv-get returned non-advancing nextOffset=${String(next)} at offset=${cursor}`,
+        );
+        const items = JSON.parse(asString(body.details, "details")) as Array<{ id: string }>;
+        collectedIds.push(...items.map((item) => item.id));
+        if (view.oversized !== undefined) {
+          blockedView = view;
+          blockedMsg = asString(body.message, "message");
+        }
+        cursor = next;
+      }
+
+      expect(
+        JSON.stringify(collectedIds) === JSON.stringify(["node-0", "node-1", "node-2"]),
+        `expected nodes 0..2 before oversized node 3, got ${JSON.stringify(collectedIds)}`,
+      );
+      expect(blockedView !== undefined, "expected view.oversized on 4th node");
+      const blockedOversized = asRecord(blockedView.oversized);
+      expect(
+        blockedView.offset === 3 &&
+          blockedView.returned === 0 &&
+          blockedView.nextOffset === null &&
+          blockedView.total === 46 &&
+          blockedOversized.offset === 3 &&
+          blockedOversized.narrowPath === `${nodesPath}.3` &&
+          blockedOversized.type === "object" &&
+          blockedOversized.bytes === Buffer.byteLength(JSON.stringify(nodes[3]), "utf8") &&
+          blockedOversized.resumeOffset === 4,
+        `unexpected oversized view: ${JSON.stringify(blockedView)}`,
+      );
+      expect(
+        blockedMsg.includes(`${nodesPath}.3`) && blockedMsg.includes("offset 4"),
+        `oversized message must name narrowPath and resumeOffset: ${blockedMsg}`,
+      );
+
+      // Recover oversized node 3 via narrowPath all the way to its nested script string.
+      const node3 = await callToolOk(mcp, "kv-get", {
+        key: "wf-nodes-oversized",
+        path: asString(blockedOversized.narrowPath, "narrowPath"),
+      });
+      assertWireBounded(node3, "node3 head");
+      expect(
+        JSON.stringify(JSON.parse(asString(structured(node3).details, "details"))) ===
+          JSON.stringify({ id: "node-3", type: "script" }) &&
+          asRecord(structured(node3).view).nextOffset === 2,
+        `node3 head slice wrong: ${JSON.stringify(structured(node3).view)}`,
+      );
+      const node3Config = await callToolOk(mcp, "kv-get", {
+        key: "wf-nodes-oversized",
+        path: `${nodesPath}.3`,
+        offset: 2,
+      });
+      const node3ConfigOversized = asRecord(asRecord(structured(node3Config).view).oversized);
+      expect(
+        asRecord(structured(node3Config).view).nextOffset === null &&
+          node3ConfigOversized.narrowPath === `${nodesPath}.3.config` &&
+          node3ConfigOversized.resumeOffset === null,
+        `node3 config oversized metadata wrong: ${JSON.stringify(structured(node3Config).view)}`,
+      );
+      const sourceBlocked = await callToolOk(mcp, "kv-get", {
+        key: "wf-nodes-oversized",
+        path: `${nodesPath}.3.config`,
+        offset: 0,
+      });
+      const sourcePath = asString(
+        asRecord(asRecord(structured(sourceBlocked).view).oversized).narrowPath,
+        "source narrowPath",
+      );
+      expect(sourcePath === `${nodesPath}.3.config.source`, `bad source path: ${sourcePath}`);
+
+      let recoveredScript = "";
+      let charCursor: number | null = 0;
+      for (let step = 0; step < 10 && charCursor !== null; step++) {
+        const chunk = await callToolOk(mcp, "kv-get", {
+          key: "wf-nodes-oversized",
+          path: sourcePath,
+          offset: charCursor,
+        });
+        assertWireBounded(chunk, `script chunk offset=${charCursor}`);
+        recoveredScript += JSON.parse(asString(structured(chunk).details, "details")) as string;
+        const next = (asRecord(structured(chunk).view).nextOffset ?? null) as number | null;
+        expect(next === null || next > charCursor, `string paging stalled at ${charCursor}`);
+        charCursor = next;
+      }
+      expect(recoveredScript === bigScript, "oversized script recovery must be lossless");
+      collectedIds.push("node-3");
+
+      // Resume parent array at resumeOffset (4) and collect the remaining 42 nodes with zero loss.
+      let resumeCursor: number | null = Number(blockedOversized.resumeOffset);
+      for (let step = 0; step < 30 && resumeCursor !== null; step++) {
+        const res = await callToolOk(mcp, "kv-get", {
+          key: "wf-nodes-oversized",
+          path: nodesPath,
+          offset: resumeCursor,
+        });
+        assertWireBounded(res, `resumed nodes offset=${resumeCursor}`);
+        const view = asRecord(structured(res).view);
+        expect(view.oversized === undefined, "normal resumed pages must not set oversized");
+        const items = JSON.parse(asString(structured(res).details, "details")) as Array<{
+          id: string;
+        }>;
+        collectedIds.push(...items.map((item) => item.id));
+        const next = (view.nextOffset ?? null) as number | null;
+        expect(next === null || next > resumeCursor, `resumed paging stalled at ${resumeCursor}`);
+        resumeCursor = next;
+      }
+      expect(
+        JSON.stringify(collectedIds) === JSON.stringify(nodes.map((n) => n.id)),
+        `lossless recovery mismatch: got ${collectedIds.length} of ${nodes.length}`,
+      );
+
+      // Edge cases: dotted key, unaddressable keys (empty + >1024), last-item, max-length path, controls.
+      const oversizedBlob = "z".repeat(12_000);
+      const overMaxKey = "m".repeat(1_030);
+      const slashKey = "\\".repeat(511);
+      await callToolOk(mcp, "kv-set", {
+        key: "oversized-edges",
+        value: {
+          single: [{ blob: oversizedBlob }],
+          dotted: { "a.b": oversizedBlob, tail: "ok" },
+          emptyKey: { "": oversizedBlob, after: "kept" },
+          overMax: { [overMaxKey]: oversizedBlob, after: "kept-over" },
+          emptyArr: [],
+        },
+      });
+
+      const single = await callToolOk(mcp, "kv-get", {
+        key: "oversized-edges",
+        path: "single",
+        offset: 0,
+      });
+      assertWireBounded(single, "single oversized");
+      const singleView = asRecord(structured(single).view);
+      const singleOversized = asRecord(singleView.oversized);
+      expect(
+        singleView.nextOffset === null &&
+          singleOversized.narrowPath === "single.0" &&
+          singleOversized.resumeOffset === null &&
+          !asString(structured(single).message, "message").includes("resume"),
+        `last-item oversized must not suggest resume: ${JSON.stringify(structured(single))}`,
+      );
+
+      const dotted = await callToolOk(mcp, "kv-get", {
+        key: "oversized-edges",
+        path: "dotted",
+        offset: 0,
+      });
+      const dottedOversized = asRecord(asRecord(structured(dotted).view).oversized);
+      expect(
+        asRecord(structured(dotted).view).nextOffset === null &&
+          dottedOversized.narrowPath === "dotted.a\\.b" &&
+          dottedOversized.resumeOffset === 1,
+        `dotted oversized view wrong: ${JSON.stringify(structured(dotted).view)}`,
+      );
+      const dottedNarrow = await callToolOk(mcp, "kv-get", {
+        key: "oversized-edges",
+        path: asString(dottedOversized.narrowPath, "dotted narrowPath"),
+        offset: 0,
+      });
+      expect(
+        asRecord(structured(dottedNarrow).view).type === "string",
+        "escaped dotted narrowPath must resolve",
+      );
+      const dottedTail = await callToolOk(mcp, "kv-get", {
+        key: "oversized-edges",
+        path: "dotted",
+        offset: 1,
+      });
+      expect(
+        JSON.stringify(JSON.parse(asString(structured(dottedTail).details, "details"))) ===
+          JSON.stringify({ tail: "ok" }),
+        "dotted resume must return tail key",
+      );
+
+      for (const [edgePath, expectedTail] of [
+        ["emptyKey", { after: "kept" }],
+        ["overMax", { after: "kept-over" }],
+      ] as const) {
+        const edge = await callToolOk(mcp, "kv-get", {
+          key: "oversized-edges",
+          path: edgePath,
+          offset: 0,
+        });
+        assertWireBounded(edge, `unaddressable ${edgePath}`);
+        const edgeBody = structured(edge);
+        const edgeView = asRecord(edgeBody.view);
+        const edgeOversized = asRecord(edgeView.oversized);
+        const edgeMsg = asString(edgeBody.message, "message");
+        expect(
+          edgeView.nextOffset === null &&
+            edgeOversized.narrowPath === null &&
+            edgeOversized.resumeOffset === 1 &&
+            !edgeMsg.includes("continue at view.nextOffset") &&
+            edgeMsg.includes("ctx.swarm.kv_get") &&
+            edgeMsg.includes("offset 1"),
+          `unaddressable ${edgePath} recovery wrong: ${JSON.stringify(edgeBody)}`,
+        );
+        const edgeResumed = await callToolOk(mcp, "kv-get", {
+          key: "oversized-edges",
+          path: edgePath,
+          offset: 1,
+        });
+        expect(
+          JSON.stringify(JSON.parse(asString(structured(edgeResumed).details, "details"))) ===
+            JSON.stringify(expectedTail),
+          `unaddressable ${edgePath} resume wrong`,
+        );
+      }
+
+      const maxKey = "k".repeat(512);
+      await callToolOk(mcp, "kv-set", {
+        key: maxKey,
+        value: { [slashKey]: [{ blob: oversizedBlob }, { ok: true }] },
+      });
+      const escapedSlashPath = "\\\\".repeat(511);
+      const slashBlocked = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: escapedSlashPath,
+        offset: 0,
+      });
+      assertWireBounded(slashBlocked, "max-length backslash path");
+      const slashOversized = asRecord(asRecord(structured(slashBlocked).view).oversized);
+      expect(
+        asRecord(structured(slashBlocked).view).nextOffset === null &&
+          slashOversized.narrowPath === `${escapedSlashPath}.0` &&
+          slashOversized.resumeOffset === 1,
+        `slash oversized view wrong: ${JSON.stringify(structured(slashBlocked).view)}`,
+      );
+      const slashFollowUp = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: asString(slashOversized.narrowPath, "slash narrowPath"),
+        offset: 0,
+      });
+      expect(
+        asRecord(structured(slashFollowUp).view).type === "object",
+        "max-length backslash narrowPath must resolve",
+      );
+
+      // Controls: empty array and past-end offset report returned=0, nextOffset=null, no oversized.
+      for (const ctrlArgs of [
+        { path: "emptyArr", offset: 0 },
+        { path: "dotted", offset: 99 },
+      ]) {
+        const ctrl = await callToolOk(mcp, "kv-get", {
+          key: "oversized-edges",
+          ...ctrlArgs,
+        });
+        const ctrlView = asRecord(structured(ctrl).view);
+        expect(
+          ctrlView.returned === 0 &&
+            ctrlView.nextOffset === null &&
+            ctrlView.oversized === undefined,
+          `control view must not set oversized: ${JSON.stringify(ctrlView)}`,
+        );
+      }
+
+      // Multibyte UTF-8 paths (repeat 900 and 920): full narrowPath fits once the redundant
+      // header is compacted, and both channels expose "special" + resume.
+      const longNamespace = `${nsName}-`.padEnd(512, "n");
+      for (const repeatCount of [900, 920]) {
+        const multiPath = "界".repeat(repeatCount);
+        await callToolOk(mcp, "kv-set", {
+          key: maxKey,
+          value: { [multiPath]: { special: bigScript, tail: "ok" } },
+        });
+        const multiBlocked = await callToolOk(mcp, "kv-get", {
+          key: maxKey,
+          path: multiPath,
+          offset: 0,
+        });
+        assertWireBounded(multiBlocked, `multibyte ${repeatCount} blocked`);
+        const multiView = asRecord(structured(multiBlocked).view);
+        const multiOversized = asRecord(multiView.oversized);
+        expect(
+          multiView.path === multiPath &&
+            multiView.type === "object" &&
+            multiView.total === 2 &&
+            multiView.offset === 0 &&
+            multiView.returned === 0 &&
+            multiView.nextOffset === null &&
+            multiOversized.offset === 0 &&
+            multiOversized.narrowPath === `${multiPath}.special` &&
+            multiOversized.type === "string" &&
+            multiOversized.resumeOffset === 1,
+          `multibyte ${repeatCount} oversized view wrong: ${JSON.stringify(multiView)}`,
+        );
+        const multiText = toolText(multiBlocked);
+        expect(
+          multiText.includes(`${multiPath}.special`) &&
+            multiText.includes("offset 1") &&
+            !multiText.includes("view.oversized.narrowPath"),
+          `multibyte ${repeatCount} text recovery wrong: ${multiText.slice(0, 300)}`,
+        );
+
+        const multiRecovered = await callToolOk(mcp, "kv-get", {
+          key: maxKey,
+          path: `${multiPath}.special`,
+          offset: 0,
+        });
+        assertWireBounded(multiRecovered, `multibyte ${repeatCount} recovered`);
+        const multiRecView = asRecord(structured(multiRecovered).view);
+        expect(
+          multiRecView.type === "string" &&
+            multiRecView.total === bigScript.length &&
+            multiRecView.offset === 0 &&
+            Number(multiRecView.returned) > 0 &&
+            Number(multiRecView.nextOffset) > 0 &&
+            /^s+$/.test(JSON.parse(asString(structured(multiRecovered).details, "details"))),
+          `multibyte ${repeatCount} narrow recovery wrong: ${JSON.stringify(multiRecView)}`,
+        );
+
+        const multiResumed = await callToolOk(mcp, "kv-get", {
+          key: maxKey,
+          path: multiPath,
+          offset: 1,
+        });
+        assertWireBounded(multiResumed, `multibyte ${repeatCount} resumed`);
+        expect(
+          asRecord(structured(multiResumed).view).nextOffset === null &&
+            JSON.stringify(JSON.parse(asString(structured(multiResumed).details, "details"))) ===
+              JSON.stringify({ tail: "ok" }),
+          `multibyte ${repeatCount} resume wrong`,
+        );
+      }
+
+      // Max-overhead multibyte path (512-byte namespace + 512-byte key + 3,045-byte path):
+      // structured keeps full narrowPath while text falls back to appending the escaped child segment.
+      const maxMultiPath = "界".repeat(1_015);
+      await callToolOk(mcp, "kv-set", {
+        namespace: longNamespace,
+        key: maxKey,
+        value: { [maxMultiPath]: { "a.b": bigScript, tail: "ok" } },
+      });
+      const maxMultiBlocked = await callToolOk(mcp, "kv-get", {
+        namespace: longNamespace,
+        key: maxKey,
+        path: maxMultiPath,
+        offset: 0,
+      });
+      assertWireBounded(maxMultiBlocked, "max-overhead multibyte blocked");
+      const maxMultiView = asRecord(structured(maxMultiBlocked).view);
+      const maxMultiOversized = asRecord(maxMultiView.oversized);
+      expect(
+        maxMultiView.nextOffset === null &&
+          maxMultiOversized.offset === 0 &&
+          maxMultiOversized.narrowPath === `${maxMultiPath}.a\\.b` &&
+          maxMultiOversized.type === "string" &&
+          maxMultiOversized.resumeOffset === 1,
+        `max-overhead multibyte view wrong: ${JSON.stringify(maxMultiView)}`,
+      );
+      const maxMultiText = toolText(maxMultiBlocked);
+      expect(
+        maxMultiText.includes('".a\\.b"') &&
+          maxMultiText.includes("offset 1") &&
+          !maxMultiText.includes("view.oversized.narrowPath"),
+        `max-overhead multibyte text wrong: ${maxMultiText.slice(0, 300)}`,
+      );
+      const maxMultiRecovered = await callToolOk(mcp, "kv-get", {
+        namespace: longNamespace,
+        key: maxKey,
+        path: `${maxMultiPath}.a\\.b`,
+        offset: 0,
+      });
+      assertWireBounded(maxMultiRecovered, "max-overhead multibyte recovered");
+      expect(
+        Number(asRecord(structured(maxMultiRecovered).view).returned) > 0,
+        "max-overhead multibyte recovery returned 0 chars",
+      );
+      const maxMultiResumed = await callToolOk(mcp, "kv-get", {
+        namespace: longNamespace,
+        key: maxKey,
+        path: maxMultiPath,
+        offset: 1,
+      });
+      assertWireBounded(maxMultiResumed, "max-overhead multibyte resumed");
+      expect(
+        JSON.stringify(JSON.parse(asString(structured(maxMultiResumed).details, "details"))) ===
+          JSON.stringify({ tail: "ok" }),
+        "max-overhead multibyte resume wrong",
+      );
+
+      // JSON-escaped double-quote path with max key + namespace stays bounded with full recovery.
+      const quotedPath = '"'.repeat(920);
+      await callToolOk(mcp, "kv-set", {
+        namespace: longNamespace,
+        key: maxKey,
+        value: { [quotedPath]: { special: bigScript, tail: "ok" } },
+      });
+      const quotedBlocked = await callToolOk(mcp, "kv-get", {
+        namespace: longNamespace,
+        key: maxKey,
+        path: quotedPath,
+        offset: 0,
+      });
+      assertWireBounded(quotedBlocked, "quoted path blocked");
+      const quotedOversized = asRecord(asRecord(structured(quotedBlocked).view).oversized);
+      expect(
+        quotedOversized.narrowPath === `${quotedPath}.special` &&
+          quotedOversized.resumeOffset === 1,
+        `quoted path oversized wrong: ${JSON.stringify(quotedOversized)}`,
+      );
+      const quotedText = toolText(quotedBlocked);
+      expect(
+        quotedText.includes("special") &&
+          quotedText.includes("offset 1") &&
+          !quotedText.includes("view.oversized.narrowPath"),
+        `quoted path text wrong: ${quotedText.slice(0, 300)}`,
+      );
+
+      // 6-byte JSON-escaped control-char path (\u0001 x 900 = 5,400 JSON bytes):
+      // structured drops narrowPath while both channels surface child segment, unbounded hint, and resume;
+      // narrowed recovery and offset resume stay within the cap via compact headers.
+      const ctrlPath = String.fromCharCode(1).repeat(900);
+      await callToolOk(mcp, "kv-set", {
+        key: maxKey,
+        value: { [ctrlPath]: { special: bigScript, tail: "ok" } },
+      });
+      const ctrlBlocked = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: ctrlPath,
+        offset: 0,
+      });
+      assertWireBounded(ctrlBlocked, "control-char path blocked");
+      const ctrlBlockedView = asRecord(structured(ctrlBlocked).view);
+      const ctrlBlockedOversized = asRecord(ctrlBlockedView.oversized);
+      expect(
+        ctrlBlockedView.nextOffset === null &&
+          ctrlBlockedOversized.offset === 0 &&
+          ctrlBlockedOversized.narrowPath === null &&
+          ctrlBlockedOversized.type === "string" &&
+          ctrlBlockedOversized.resumeOffset === 1,
+        `control-char path oversized view wrong: ${JSON.stringify(ctrlBlockedView)}`,
+      );
+      const ctrlBlockedText = toolText(ctrlBlocked);
+      expect(
+        ctrlBlockedText.includes('".special"') &&
+          ctrlBlockedText.includes("ctx.swarm.kv_get") &&
+          ctrlBlockedText.includes("offset 1") &&
+          !ctrlBlockedText.includes("view.oversized.narrowPath"),
+        `control-char path text wrong: ${ctrlBlockedText.slice(0, 300)}`,
+      );
+      const ctrlRecovered = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: `${ctrlPath}.special`,
+        offset: 0,
+      });
+      assertWireBounded(ctrlRecovered, "control-char path recovered");
+      const ctrlRecView = asRecord(structured(ctrlRecovered).view);
+      expect(
+        ctrlRecView.type === "string" &&
+          Number(ctrlRecView.returned) > 0 &&
+          Number(ctrlRecView.nextOffset) > 0,
+        `control-char path recovery wrong: ${JSON.stringify(ctrlRecView)}`,
+      );
+      const ctrlResumed = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: ctrlPath,
+        offset: 1,
+      });
+      assertWireBounded(ctrlResumed, "control-char path resumed");
+      expect(
+        asRecord(structured(ctrlResumed).view).nextOffset === null &&
+          JSON.stringify(JSON.parse(asString(structured(ctrlResumed).details, "details"))) ===
+            JSON.stringify({ tail: "ok" }),
+        "control-char path resume wrong",
+      );
+
+      // Root oversized entry whose child key alone is 5,400 JSON bytes: structured keeps
+      // narrowPath while text falls back to unbounded/script recovery.
+      await callToolOk(mcp, "kv-set", {
+        key: maxKey,
+        value: { [ctrlPath]: bigScript, tail: "ok" },
+      });
+      const ctrlRootBlocked = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        offset: 0,
+      });
+      assertWireBounded(ctrlRootBlocked, "control-char root blocked");
+      const ctrlRootView = asRecord(structured(ctrlRootBlocked).view);
+      const ctrlRootOversized = asRecord(ctrlRootView.oversized);
+      expect(
+        ctrlRootView.nextOffset === null &&
+          ctrlRootOversized.offset === 0 &&
+          ctrlRootOversized.narrowPath === ctrlPath &&
+          ctrlRootOversized.type === "string" &&
+          ctrlRootOversized.resumeOffset === 1,
+        `control-char root view wrong: ${JSON.stringify(ctrlRootView)}`,
+      );
+      const ctrlRootText = toolText(ctrlRootBlocked);
+      expect(
+        ctrlRootText.includes("ctx.swarm.kv_get") &&
+          ctrlRootText.includes("offset 1") &&
+          !ctrlRootText.includes("view.oversized.narrowPath"),
+        `control-char root text wrong: ${ctrlRootText.slice(0, 300)}`,
+      );
+      const ctrlRootRecovered = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: ctrlPath,
+        offset: 0,
+      });
+      assertWireBounded(ctrlRootRecovered, "control-char root recovered");
+      expect(
+        Number(asRecord(structured(ctrlRootRecovered).view).returned) > 0,
+        "control-char root recovery returned 0 chars",
+      );
+      const ctrlRootResumed = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        offset: 1,
+      });
+      assertWireBounded(ctrlRootResumed, "control-char root resumed");
+      expect(
+        JSON.stringify(JSON.parse(asString(structured(ctrlRootResumed).details, "details"))) ===
+          JSON.stringify({ tail: "ok" }),
+        "control-char root resume wrong",
+      );
+
+      // Unaddressable (empty key) under a 5,400-byte JSON-escaped path stays within the cap.
+      await callToolOk(mcp, "kv-set", {
+        key: maxKey,
+        value: { [ctrlPath]: { "": bigScript, tail: "ok" } },
+      });
+      const ctrlUnaddressable = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: ctrlPath,
+        offset: 0,
+      });
+      assertWireBounded(ctrlUnaddressable, "control-char unaddressable");
+      const ctrlUnaddrOversized = asRecord(asRecord(structured(ctrlUnaddressable).view).oversized);
+      expect(
+        ctrlUnaddrOversized.offset === 0 &&
+          ctrlUnaddrOversized.narrowPath === null &&
+          ctrlUnaddrOversized.resumeOffset === 1,
+        `control-char unaddressable oversized wrong: ${JSON.stringify(ctrlUnaddrOversized)}`,
+      );
+      const ctrlUnaddrText = toolText(ctrlUnaddressable);
+      expect(
+        ctrlUnaddrText.includes("ctx.swarm.kv_get") && ctrlUnaddrText.includes("offset 1"),
+        `control-char unaddressable text wrong: ${ctrlUnaddrText.slice(0, 300)}`,
+      );
+      const ctrlUnaddrResumed = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: ctrlPath,
+        offset: 1,
+      });
+      assertWireBounded(ctrlUnaddrResumed, "control-char unaddressable resumed");
+      expect(
+        JSON.stringify(JSON.parse(asString(structured(ctrlUnaddrResumed).details, "details"))) ===
+          JSON.stringify({ tail: "ok" }),
+        "control-char unaddressable resume wrong",
+      );
+
+      // Compact scalar and empty-page fallbacks under a 512-char key + 5,400-byte JSON-escaped path:
+      // without the compact fallbacks at kv-get.ts scalar/empty branches, structured bytes exceed 12 KB.
+      await callToolOk(mcp, "kv-set", {
+        key: maxKey,
+        value: { [ctrlPath]: 17 },
+      });
+      const ctrlScalar = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: ctrlPath,
+      });
+      assertWireBounded(ctrlScalar, "control-char compact scalar");
+      const ctrlScalarView = asRecord(structured(ctrlScalar).view);
+      expect(
+        ctrlScalarView.path === ctrlPath &&
+          ctrlScalarView.type === "number" &&
+          ctrlScalarView.total === undefined &&
+          JSON.parse(asString(structured(ctrlScalar).details, "details")) === 17 &&
+          toolText(ctrlScalar).includes("17"),
+        `control-char scalar view wrong: ${JSON.stringify(structured(ctrlScalar))}`,
+      );
+
+      await callToolOk(mcp, "kv-set", {
+        key: maxKey,
+        value: { [ctrlPath]: [] },
+      });
+      const ctrlEmpty = await callToolOk(mcp, "kv-get", {
+        key: maxKey,
+        path: ctrlPath,
+      });
+      assertWireBounded(ctrlEmpty, "control-char compact empty array");
+      const ctrlEmptyView = asRecord(structured(ctrlEmpty).view);
+      expect(
+        ctrlEmptyView.path === ctrlPath &&
+          ctrlEmptyView.type === "array" &&
+          ctrlEmptyView.total === 0 &&
+          ctrlEmptyView.returned === 0 &&
+          ctrlEmptyView.nextOffset === null &&
+          ctrlEmptyView.oversized === undefined &&
+          JSON.stringify(JSON.parse(asString(structured(ctrlEmpty).details, "details"))) === "[]" &&
+          toolText(ctrlEmpty).includes("[]"),
+        `control-char empty array view wrong: ${JSON.stringify(structured(ctrlEmpty))}`,
+      );
     });
   },
 };
