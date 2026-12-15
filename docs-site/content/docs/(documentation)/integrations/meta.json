@@ -10,6 +10,7 @@
     "linear",
     "jira",
     "sentry",
+    "signoz",
     "agentmail",
     "kapso",
     "chat-sdk",

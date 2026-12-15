@@ -15,6 +15,7 @@ import { useConfigs } from "@/api/hooks/use-config-api";
 import { useEnvPresence } from "@/api/hooks/use-integrations-meta";
 import { useMcpServers } from "@/api/hooks/use-mcp-servers";
 import { useOAuthApps, useScriptConnections } from "@/api/hooks/use-script-connections";
+import { useSigNozConnection } from "@/api/hooks/use-signoz";
 import type { OAuthAppSummary, ScriptConnection } from "@/api/types";
 import { IntegrationCard } from "@/components/integrations/integration-card";
 import { EmptyState } from "@/components/shared/empty-state";
@@ -55,7 +56,7 @@ const TOOL_GROUPS: ToolGroup[] = [
   },
   { title: "Email", tools: [...OAUTH_ONLY_TOOLS, ...catalogDefs(["agentmail"])] },
   { title: "CRM", tools: catalogDefs(["attio"]) },
-  { title: "Monitoring", tools: catalogDefs(["sentry", "gsc", "business-use"]) },
+  { title: "Monitoring", tools: catalogDefs(["sentry", "signoz", "gsc", "business-use"]) },
   { title: "Other", tools: catalogDefs(["agentfs", "composio", "serply"]) },
 ];
 const ALL_TOOLS = TOOL_GROUPS.flatMap((group) => group.tools);
@@ -216,6 +217,7 @@ function ToolCardGrid({
 }) {
   const { data: configs, isLoading, error } = useConfigs({ scope: "global" });
   const { data: presence } = useEnvPresence(PRESENCE_KEYS);
+  const signoz = useSigNozConnection();
 
   const statuses = useMemo(() => {
     const inputs = {
@@ -223,9 +225,10 @@ function ToolCardGrid({
       presence: presence ?? {},
       oauthApps,
       scriptConnections: connections,
+      live: { signoz: signoz.status },
     };
     return new Map(ALL_TOOLS.map((def) => [def.id, deriveProviderStatus(def, inputs)]));
-  }, [configs, presence, oauthApps, connections]);
+  }, [configs, presence, oauthApps, connections, signoz.status]);
 
   if (isLoading || connectionsLoading) {
     return (

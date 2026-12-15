@@ -282,6 +282,33 @@ export const workflowGithubJiraEventTriggers: Scenario = {
           author: { accountId: "acc-bob", displayName: "Bob Roe" },
         },
       };
+      // Jira sends rich comments as ADF; emoji, status and date carry their value in `attrs`.
+      const commentedAdf = {
+        ...commented,
+        comment: {
+          ...commented.comment,
+          id: "c2",
+          body: {
+            type: "doc",
+            version: 1,
+            content: [
+              {
+                type: "paragraph",
+                content: [
+                  { type: "text", text: "Looks good " },
+                  { type: "emoji", attrs: { shortName: ":thumbsup:", id: "1f44d", text: "👍" } },
+                  { type: "emoji", attrs: { shortName: ":shipit:" } },
+                  { type: "text", text: " moving to " },
+                  { type: "status", attrs: { text: "IN REVIEW", color: "blue" } },
+                  { type: "text", text: ", ship by " },
+                  { type: "date", attrs: { timestamp: "1767225600000" } },
+                  { type: "date", attrs: { timestamp: "" } },
+                ],
+              },
+            ],
+          },
+        },
+      };
       const jiraHits: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
         [d("jira-assigned"), assigned("acc-alice", "Alice Doe"), { assigned_to: "Alice Doe" }],
         [
@@ -290,6 +317,11 @@ export const workflowGithubJiraEventTriggers: Scenario = {
           { status: "Done", previous_status: "To Do" },
         ],
         [d("jira-commented"), commented, { comment: "Ship it", user_login: "Bob Roe" }],
+        [
+          d("jira-commented-adf"),
+          commentedAdf,
+          { comment: "Looks good 👍:shipit: moving to IN REVIEW, ship by 2026-01-01" },
+        ],
       ];
       const jiraMisses: Array<[string, Record<string, unknown>]> = [
         [d("jira-assigned-bob"), assigned("acc-bob", "Bob Roe")],
