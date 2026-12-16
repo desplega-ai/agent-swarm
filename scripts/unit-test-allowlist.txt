@@ -143,3 +143,4 @@ src/tests/agent-header-narrow-reads.test.ts  # counts in-process repository call
 src/tests/await-tasks-handoff.test.ts  # orders a follow-up after the reply and fires a timer inside one repository read; a scenario cannot interleave those steps deterministically
 src/tests/egress-guard.test.ts  # a private-origin exemption for a host that resolves to a private address, rebinding answers and redirect hops need an injected resolver and fetch no route exposes; the quickjs ctx.fs path is in scripts/e2e/scenarios/script-fs-private-agent-fs.ts
 src/tests/prompt-cache-ttl.test.ts  # The HTTP API cannot inject a fixed clock for future and four-minute heartbeat boundaries.
+src/tests/script-native-eperm-teardown.test.ts  # simulating EPERM on process.kill requires an in-process spy; the black-box E2E suite runs with its boot capabilities and cannot drop CAP_KILL or force EPERM
