@@ -40,6 +40,14 @@ import { getRetrievalsForAgent, hasRetrievalForTask } from "../be/memory/retriev
 import { dropReviewTaskCompletions, isReviewTaskId } from "../be/memory/review-recall-filter";
 import { searchMemoryCandidates } from "../be/memory/search-candidates";
 import { getUsefulnessStats } from "../be/memory/usefulness-stats";
+import { MemoryWriteConflictError } from "../be/memory/write-conflict";
+import {
+  gateMemoryWrite,
+  isMemoryWriteGated,
+  judgedRow,
+  memoryDocumentTarget,
+  memoryWriteBlockedMessage,
+} from "../be/memory/write-gate";
 import { getStorage } from "../be/storage";
 import { workerWritesRestricted } from "../be/worker-write-restriction";
 import { shouldPersistAutomaticTaskMemory } from "../memory/automatic-task-gate";
@@ -572,6 +580,14 @@ const deleteMemoryById = route({
     200: { description: "Memory deleted", schema: z.object({ deleted: z.boolean() }) },
     403: { description: "Caller may not delete this memory" },
     404: { description: "Memory not found" },
+    409: {
+      description:
+        "A `pre.memory.write` extension handler blocked the delete (`blockedBy` names it), or the memory changed while the handler ran",
+      schema: z.object({
+        error: z.string(),
+        blockedBy: z.object({ id: z.string(), name: z.string() }).optional(),
+      }),
+    },
   },
 });
 
@@ -1414,8 +1430,9 @@ export async function handleMemory(
       jsonError(res, "Memory not found", 404);
       return true;
     }
+    const principal = await ingestPrincipal(req, myAgentId);
     const decision = can({
-      principal: await ingestPrincipal(req, myAgentId),
+      principal,
       verb: "memory.delete.any",
       resource: { kind: "owned", ownerAgentId: memory.agentId, scope: memory.scope },
       source: "http",
@@ -1424,7 +1441,39 @@ export async function handleMemory(
       jsonError(res, `Forbidden: ${decision.reason}`, 403);
       return true;
     }
-    const deleted = await store.delete(parsed.params.id, myAgentId);
+    // The script SDK's memory_delete lands here, so this route shares the MCP tool's veto.
+    const gated = isMemoryWriteGated();
+    const veto = gated
+      ? await gateMemoryWrite({
+          operation: "delete",
+          writer: {
+            agentId: principal.kind === "agent" ? principal.agentId : null,
+            isLead: principal.kind === "agent" && principal.isLead,
+            origin: "http",
+          },
+          target: await memoryDocumentTarget(memory),
+        })
+      : null;
+    if (veto) {
+      deleteMemoryById.respond(res, 409, {
+        error: memoryWriteBlockedMessage("delete", veto),
+        blockedBy: veto.extension,
+      });
+      return true;
+    }
+    let deleted: boolean;
+    try {
+      // A judged delete commits only if the row is still the version the hook saw.
+      deleted = await store.delete(
+        parsed.params.id,
+        myAgentId,
+        gated ? judgedRow(memory) : undefined,
+      );
+    } catch (err) {
+      if (!(err instanceof MemoryWriteConflictError)) throw err;
+      deleteMemoryById.respond(res, 409, { error: err.message });
+      return true;
+    }
     if (!deleted) {
       jsonError(res, "Memory not found", 404);
       return true;
