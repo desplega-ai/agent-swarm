@@ -513,6 +513,13 @@ This rule covers deletion, node edits, bundled skill files and remote sync.
 File imports cannot overwrite managed assets. Disabling the extension keeps the lock in effect.
 Enable the extension and check its dependencies before you enable a managed schedule or workflow.
 
+Disabling a workflow does not pause its enabled timers. Each due occurrence fails with `Workflow <id> is disabled` and starts no run.
+The scheduler retries after 1, 5, 15 and 30 minutes. The fifth consecutive failure disables the timer, about 51 minutes after the first due time.
+If you enable the workflow before the fifth failure, the next retry runs it.
+After the fifth failure, a restart or a workflow enable does not enable the timer again. Enable the workflow first, then the timer.
+The timer then waits for its next scheduled time. If you enable the timer first, its next due occurrence disables it again.
+To pause a workflow and its timers together, also disable the timers, or disable the extension.
+
 To edit an independent profile, include its current `revision` and changed fields in `PATCH /api/agent-profiles/{id}`.
 To delete it, send the revision in the DELETE body. Both operations require `agent_profile.write`.
 If the server returns 409, review the current profile before you retry. Existing workers keep their local instructions.

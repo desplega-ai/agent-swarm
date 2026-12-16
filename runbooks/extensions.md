@@ -275,6 +275,9 @@ The server verifies the active installation before dispatch. A real worker handl
 
 Optional package workflows start with `enabled: false` (`createWorkflow` takes an optional `enabled`) and retain the real creator.
 A disabled workflow ignores its triggers, and a manual trigger returns 400 `Workflow is disabled`.
+A disabled workflow does not pause an enabled timer. The scheduler counts each due occurrence as an error and retries with backoff.
+The fifth consecutive error disables the timer, about 51 minutes after the first due time. A restart or a workflow enable does not enable it again.
+Boot pauses a built-in timer only when its workflow is missing or cannot run. To recover, enable the workflow first, then the timer.
 A `swarm-script` node can call the extension's own scripts, because reconcile writes scripts first in the same transaction.
 
 Optional package skills start with `scope: "global"`, `type: "personal"`, `ownerAgentId: null`, `systemDefault: false`, and `isEnabled: false`.
