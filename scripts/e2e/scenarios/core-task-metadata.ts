@@ -1,4 +1,5 @@
-import { asRecord, expect, expectStatus } from "../http";
+import { sql } from "../db";
+import { asRecord, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
 import {
   cancelQuietly,
@@ -8,6 +9,7 @@ import {
   registerLead,
   registerWorker,
   retireAgent,
+  withMcp,
 } from "./core-helpers";
 
 export const coreTaskMetadata: Scenario = {
@@ -135,7 +137,7 @@ export const coreTaskMetadata: Scenario = {
         "send-task resume explicit metadata overrides parent metadata",
       );
 
-      // 6. MCP create-task-plan forwards item.metadata to persisted tasks.
+      // 6. MCP create-task-plan forwards item.metadata and inherits parent metadata on resume.
       const planRes = await expectToolOk(conn, "create-task-plan", {
         tasks: [
           {
@@ -146,16 +148,104 @@ export const coreTaskMetadata: Scenario = {
             routingNote: "testing create-task-plan metadata forwarding",
             metadata: { nativeAgent: "reviewer", planStep: 1 },
           },
+          {
+            key: "resume-step",
+            task: `planned resume metadata task ${ctx.nonce}`,
+            agentId,
+            taskType: "resume",
+            parentTaskId: mcpTaskId,
+            routingReason: "continuity",
+            routingNote: "testing create-task-plan resume metadata inheritance",
+          },
         ],
       });
       const createdList = asRecord(planRes.data).tasks as Array<Record<string, unknown>>;
-      expect(Array.isArray(createdList) && createdList.length === 1, "create-task-plan created 1 task");
+      expect(
+        Array.isArray(createdList) && createdList.length === 2,
+        "create-task-plan created 2 tasks",
+      );
       const plannedTaskId = String(createdList[0]?.id);
-      cleanup.push(plannedTaskId);
+      const plannedResumeId = String(createdList[1]?.id);
+      cleanup.push(plannedTaskId, plannedResumeId);
       const plannedRead = await readTask(ctx, plannedTaskId);
       const plannedMeta = asRecord(plannedRead.metadata);
-      expect(plannedMeta.nativeAgent === "reviewer", "create-task-plan persisted metadata.nativeAgent");
+      expect(
+        plannedMeta.nativeAgent === "reviewer",
+        "create-task-plan persisted metadata.nativeAgent",
+      );
       expect(plannedMeta.planStep === 1, "create-task-plan persisted custom metadata keys");
+      const plannedResumeRead = await readTask(ctx, plannedResumeId);
+      expect(
+        asRecord(plannedResumeRead.metadata).nativeAgent === "reviewer",
+        "create-task-plan resume inherited parent metadata.nativeAgent",
+      );
+
+      // 7. Deferred wake-up inherits parent metadata when no explicit metadata is set.
+      const deferWorkerId = await registerWorker(ctx, "task-metadata-defer", { maxTasks: 2 });
+      try {
+        const depCreate = await ctx.api("POST", "/api/tasks", {
+          body: {
+            task: `defer wake dependency ${ctx.nonce}`,
+            agentId: deferWorkerId,
+            routingReason: "human_pinned",
+          },
+        });
+        expectStatus(depCreate, [201], "create defer dependency task");
+        const depTaskId = String(asRecord(depCreate.json).id);
+        cleanup.push(depTaskId);
+
+        const parentDeferCreate = await ctx.api("POST", "/api/tasks", {
+          body: {
+            task: `defer parent metadata task ${ctx.nonce}`,
+            agentId: deferWorkerId,
+            routingReason: "human_pinned",
+            metadata: { nativeAgent: "reviewer", deferredCheck: true },
+          },
+        });
+        expectStatus(parentDeferCreate, [201], "create defer parent task");
+        const parentDeferId = String(asRecord(parentDeferCreate.json).id);
+        cleanup.push(parentDeferId);
+
+        await claimTask(ctx, deferWorkerId, depTaskId);
+        await claimTask(ctx, deferWorkerId, parentDeferId);
+        await withMcp(ctx, deferWorkerId, async (workerConn) => {
+          await expectToolOk(workerConn, "defer-task", {
+            taskId: parentDeferId,
+            delayMs: 60_000,
+            wakeOn: { event: "settled", taskId: depTaskId },
+            summary: "Waiting on dependency task.",
+            note: "Resume with inherited nativeAgent metadata.",
+          });
+        });
+
+        const finishDep = await ctx.api("POST", `/api/tasks/${depTaskId}/finish`, {
+          agentId: deferWorkerId,
+          body: { status: "completed", output: "dependency settled" },
+        });
+        expectStatus(finishDep, [200], "settle defer dependency");
+
+        const woke = await pollUntil(
+          () =>
+            ctx.db.get<{ id: string }>(
+              sql`SELECT id FROM agent_tasks WHERE "parentTaskId" = ${parentDeferId} AND "taskType" = 'deferred'`,
+            ) !== null,
+          10_000,
+          100,
+        );
+        expect(woke, "deferred wake-up child task created");
+        const wakeRow = ctx.db.get<{ id: string }>(
+          sql`SELECT id FROM agent_tasks WHERE "parentTaskId" = ${parentDeferId} AND "taskType" = 'deferred'`,
+        );
+        const wakeTaskId = String(wakeRow?.id);
+        cleanup.push(wakeTaskId);
+        const wakeTask = await readTask(ctx, wakeTaskId);
+        expect(
+          asRecord(wakeTask.metadata).nativeAgent === "reviewer",
+          "deferred wake-up inherited parent metadata.nativeAgent",
+        );
+      } finally {
+        await retireAgent(ctx, deferWorkerId);
+      }
     } finally {
       await conn.close();
       for (const id of cleanup) await cancelQuietly(ctx, id);
