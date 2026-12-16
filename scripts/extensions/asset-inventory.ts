@@ -16,7 +16,7 @@
  * 2 usage, key or input error, 3 capture failure.
  *
  * Self-contained on purpose: node builtins and fetch only, so one file runs against the
- * current API and against v2.19.4. Do not import application modules.
+ * current API and against v2.19.4 and v2.19.5. Do not import application modules.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readFileSync, writeSync } from "node:fs";

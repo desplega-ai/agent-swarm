@@ -43,7 +43,7 @@ Skill enablement and script keys remain local.
 Read `managedBy.operatorFields` for the exact writable fields.
 
 The installer preserves legacy seed records. Those records alone do not make an image-only rollback safe.
-Follow the [database restoration procedure](./extensions.md#rollback-to-v2194) before enabling old dispatch.
+Follow the [database restoration procedure](./extensions.md#rollback-to-the-previous-image) before enabling old dispatch.
 
 ## Embedded scripts: `src/be/seed-scripts/`
 

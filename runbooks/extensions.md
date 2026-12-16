@@ -88,7 +88,7 @@ Review a preserved copy before editing it. If its caller is uncertain, execution
 Create a disabled copy as the intended caller. Check its permissions and dependencies before enabling it.
 Use `asset-fork` when you need independent content. The copy receives no package authority or automatic updates.
 Do not delete ownership or progress records to force adoption. Correct the reported validation, ownership, or dependency problem before retrying.
-Use the [rollback procedure](#rollback-to-v2194) when database recovery is necessary.
+Use the [rollback procedure](#rollback-to-the-previous-image) when database recovery is necessary.
 
 The catalog and inline lifecycle below applies to optional packages unless it states otherwise.
 
@@ -580,14 +580,28 @@ WHERE event = 'deleted' AND actor_ref = 'system:extension-migration' GROUP BY ag
 
 Keep reports private. They contain names and paths. Delete the key, captures, reports and scratch database after review.
 
-### Rollback to v2.19.4
+### Release scope
+
+`apps/ui/src/lib/managed-assets.ts` sets `MANAGED_ASSETS_MIN_VERSION` and `BUILTIN_EXTENSIONS_MIN_VERSION` to 2.19.6.
+These dashboard gates assume that release 2.19.6 ships managed assets and built-in extensions together.
+If a separate release ships first, raise the gate of each layer that it does not contain. Do this before that layer ships.
+Each gate must equal the first version that contains its layer.
+
+### Rollback to the previous image
 
 An image-only rollback is unsafe on a converted database. Retained seed hashes do not restore the old identities or execution policy.
 The previous scheduler can interpret a missing creator as the operator. Disabling an extension does not protect independent copies.
 The previous image also recreates legacy identities and returns HTTP 500 for built-in extension details on a converted database.
+Synthetic rehearsals used v2.19.4 on PostgreSQL and v2.19.5 on SQLite and PostgreSQL as the previous release.
+Both confirmed the HTTP 500 responses, the recreated identities, and an exact restoration of the verified backup. Neither tested the scheduler risk.
 
-1. Freeze writes and stop dispatch before taking the pre-upgrade backup.
+1. Stop all workers, the scheduler, dispatch, inbound webhooks, and integrations. Then freeze writes and take the pre-upgrade backup.
 2. Verify restoration on a separate database. Keep writes frozen until you accept the upgrade or complete recovery.
+   A failed built-in installation does not stop startup. Accept the upgrade only after these three checks pass:
+   - `GET /api/stats` reports `builtinExtensions.degraded: false`. Only a failure or deferral in `swarm-core`, or a failed marker write, sets it.
+   - `SELECT "seededHash" FROM seed_state WHERE kind = 'maintenance' AND key = 'builtin-extensions-adopted-v1'` returns `complete`. A false kind flag keeps it pending.
+   - The boot log has no `[builtin:<package>] FAILED` line and no `[builtin:<package>:<kind>]` count with `failed` above 0.
+     A failed optional package does not set `degraded`. To find one, search the boot log with `grep -E '\[builtin:[^]]+\] (FAILED|.*failed=[1-9])'`. Expect no output.
 3. Before rollback, freeze writes, stop dispatch, and stop the candidate and all workers.
 4. Restore the verified pre-upgrade database and its matching configuration. Use the previous image.
 5. Start that image with dispatch isolated. Check installation links, caller identities, worker settings, schedules, dependencies, and recent history.

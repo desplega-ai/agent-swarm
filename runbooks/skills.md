@@ -183,7 +183,7 @@ Retirement removes only skills with verified ownership, content, and metadata. T
 
 Use `asset-fork` for an editable recovery copy. The copy receives no package authority or later package updates.
 For rollback, freeze writes and restore the verified pre-upgrade database with the previous image before enabling old dispatch.
-An image-only rollback is unsafe on converted databases. Follow the [rollback procedure](./extensions.md#rollback-to-v2194).
+An image-only rollback is unsafe on converted databases. Follow the [rollback procedure](./extensions.md#rollback-to-the-previous-image).
 
 ## What CI enforces
 
