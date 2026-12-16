@@ -380,20 +380,35 @@ export const upgradeExtensionAssetHashes: Scenario = {
           "untouched released control became a replacement",
         );
         const unverified = meta.cases.unverified!;
+        const unverifiedWorkflow = tracked(f.db, unverified.extensionId!).find(
+          (row) => row.kind === "workflow",
+        );
         expect(
-          tracked(f.db, unverified.extensionId!).find((row) => row.kind === "workflow")?.state ===
-            "replaced",
+          unverifiedWorkflow?.state === "replaced",
           "unverified historical baseline acquired ownership",
         );
         const log = await f.log();
         expect(
-          log.includes("reason=package_content_changed") &&
-            log.includes("reason=unverified_baseline"),
-          "conversion omitted replacement reasons",
+          log.includes(
+            `extensionId=${meta.digest.id} extensionName=task-digest kind=script assetId=${assetId(meta, "script")} name=task-digest-collect state=replaced reason=package_content_changed`,
+          ) &&
+            log.includes(
+              `extensionId=${unverified.extensionId} extensionName=legacy-unverified kind=workflow assetId=${unverifiedWorkflow?.assetId} name=legacy-unverified-report state=replaced reason=unverified_baseline`,
+            ),
+          "conversion omitted replacement identities, names or reasons",
         );
         expect(
           (log.match(/\[extensions\] Asset hash upgrade: managed=/g) ?? []).length === 1,
           "conversion or replay published duplicate summaries",
+        );
+        expect(
+          log.includes(
+            `[extensions] Legacy cleanup deferred: live references require review (scheduled_tasks.targetAgentId) agentId=${meta.cases["disabled-schedule"]!.agentId} extensionName=legacy-disabled-schedule`,
+          ) &&
+            log.includes(
+              `[extensions] Legacy cleanup deferred: subscription provenance requires review agentId=${meta.cases["imported-subscription"]!.agentId} extensionName=legacy-imported-subscription`,
+            ),
+          "deferred cleanup omitted agent, extension name or live blockers",
         );
       });
 
@@ -1135,9 +1150,9 @@ export const upgradeExtensionAssetHashes: Scenario = {
         );
         expect(
           (await review.log()).includes(
-            `extensionId=${meta.digest.id} reason=legacy_identity_requires_review`,
+            `extensionId=${meta.digest.id} reason=legacy_identity_requires_review extensionName=task-digest`,
           ),
-          "committed identity review reason is missing",
+          "committed identity review reason or extension name is missing",
         );
         await review.restart({
           offline: [
@@ -1248,9 +1263,15 @@ export const upgradeExtensionAssetHashes: Scenario = {
             "failed preflight blocked the entire installation",
           );
           if (invalidWorkflow) {
+            const variantLog = await variant.log();
             expect(
-              (await variant.log()).includes("reason=legacy_preflight_requires_review"),
-              "missing preflight diagnostic",
+              variantLog.includes(
+                `extensionId=${id} reason=legacy_preflight_requires_review extensionName=task-digest`,
+              ) &&
+                variantLog.includes(
+                  `extensionId=${id} extensionName=task-digest kind=workflow assetId=${assetId(meta, "workflow")} name=task-digest-report state=replaced reason=unverified_baseline`,
+                ),
+              "missing preflight diagnostic or preserved workflow name",
             );
             expectStatus(
               await variant.api("POST", `/api/extensions/${id}/activate-version`, {
@@ -1312,9 +1333,13 @@ export const upgradeExtensionAssetHashes: Scenario = {
             current.updated_at === 1234567998,
           "state conflict overwrote a value or timestamp",
         );
+        const conflictLog = await conflict.log();
         expect(
-          (await conflict.log()).includes("stateConflicts=1"),
-          "state conflict diagnostic is missing",
+          conflictLog.includes("stateConflicts=1") &&
+            conflictLog.includes(
+              `extensionId=${state.extensionId} extensionName=legacy-state stateConflicts=1 reason=legacy_state_conflict`,
+            ),
+          "state conflict diagnostic is missing extension details",
         );
       } finally {
         await conflict.stop();
@@ -1362,6 +1387,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
           reservation.state === "replaced" && reservation.assetId === reused.assetId,
           "conversion claimed a reused name or changed its reservation",
         );
+        expect(
+          (await missing.log()).includes(
+            `extensionId=${meta.cases.unverified!.extensionId} extensionName=legacy-unverified kind=script assetId=${reused.assetId} name=${reused.name} state=replaced reason=identity_or_scope_changed`,
+          ),
+          "reused-name replacement diagnostic omitted name or reason",
+        );
         expectStatus(
           await missing.api(
             "POST",
@@ -1381,6 +1412,108 @@ export const upgradeExtensionAssetHashes: Scenario = {
         );
       } finally {
         await missing.stop();
+      }
+    });
+    await check("imported unchanged asset reports imported_entity", async () => {
+      const imported = meta.legacyAssets.find(
+        (row) => row.extensionId === meta.controlId && row.kind === "script",
+      )!;
+      const at = "2026-12-01T10:00:00.000Z";
+      const sut = await ctx.startFixtureSut(
+        source,
+        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          offline: () => [
+            sql`INSERT INTO import_items ("sourceId", kind, "itemKey", "entityId", "createdAt", "updatedAt") VALUES ('historical-fixture-import', 'script', ${imported.name}, ${imported.assetId}, ${at}, ${at})`,
+          ],
+          beforeStart(db) {
+            expect(!marker(db), "imported-entity fixture was already converted");
+          },
+        },
+      );
+      try {
+        expect(
+          tracked(sut.db, meta.controlId).find((row) => row.kind === "script")?.state ===
+            "replaced",
+          "imported entity retained managed ownership",
+        );
+        const log = await sut.log();
+        expect(
+          log.includes(
+            `extensionId=${meta.controlId} extensionName=legacy-control kind=script assetId=${imported.assetId} name=${imported.name} state=replaced reason=imported_entity`,
+          ),
+          "imported entity did not report reason=imported_entity",
+        );
+        expect(
+          !log.includes(
+            `assetId=${imported.assetId} name=${imported.name} state=replaced reason=package_content_changed`,
+          ),
+          "imported unchanged entity misreported package_content_changed",
+        );
+      } finally {
+        await sut.stop();
+      }
+    });
+    await check("diagnostic names are scrubbed and kept single-line", async () => {
+      const disabled = meta.cases["disabled-schedule"]!;
+      const unverified = meta.cases.unverified!;
+      const unverifiedWorkflow = meta.legacyAssets.find(
+        (row) => row.extensionId === unverified.extensionId && row.kind === "workflow",
+      )!;
+      const extSecret = "e2e-synthetic-ext-val-1234";
+      const assetSecret = "e2e-synthetic-asset-val-5678";
+      const unsafeExtName = `bad\nline\u2028\u009b31m API_KEY=${extSecret}`;
+      const unsafeAssetName = `asset\u2029api_key='${assetSecret}'`;
+      const sut = await ctx.startFixtureSut(
+        source,
+        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          offline: () => [
+            sql`UPDATE extensions SET name = ${unsafeExtName} WHERE id = ${disabled.extensionId}`,
+            sql`UPDATE agents SET name = ${`ext:${unsafeExtName}`}, description = ${`System agent for extension ${unsafeExtName}`} WHERE id = ${disabled.agentId}`,
+            sql`UPDATE extension_assets SET name = ${unsafeAssetName} WHERE id = ${unverifiedWorkflow.id}`,
+          ],
+          beforeStart(db) {
+            expect(!marker(db), "log-safety fixture was already converted");
+          },
+        },
+      );
+      try {
+        const log = await sut.log();
+        expect(
+          !log.includes(extSecret) && !log.includes(assetSecret),
+          "diagnostic log leaked a secret embedded in an extension or asset name",
+        );
+        const lines = log.split("\n");
+        const replacedLine = lines.find(
+          (line) =>
+            line.includes("[extensions] Asset hash upgrade:") &&
+            line.includes(`assetId=${unverifiedWorkflow.assetId}`),
+        );
+        const deferredLine = lines.find(
+          (line) =>
+            line.includes("[extensions] Legacy cleanup deferred:") &&
+            line.includes(`agentId=${disabled.agentId}`),
+        );
+        const hasUnsafeControl = (line: string) => /[\p{Cc}\u2028\u2029]/u.test(line);
+        expect(
+          Boolean(replacedLine) &&
+            !hasUnsafeControl(replacedLine!) &&
+            replacedLine!.includes(
+              `name="asset\\u2029api_key='[REDACTED:api_key]'" state=replaced reason=identity_or_scope_changed`,
+            ),
+          `replaced asset diagnostic was multiline or unredacted: ${replacedLine ?? "missing"}`,
+        );
+        expect(
+          Boolean(deferredLine) &&
+            !hasUnsafeControl(deferredLine!) &&
+            deferredLine!.includes(
+              `[extensions] Legacy cleanup deferred: live references require review (scheduled_tasks.targetAgentId) agentId=${disabled.agentId} extensionName="bad\\nline\\u2028\\u009b31m API_KEY=[REDACTED:API_KEY]"`,
+            ),
+          `deferred cleanup warning was multiline or unredacted: ${deferredLine ?? "missing"}`,
+        );
+      } finally {
+        await sut.stop();
       }
     });
     await check("conflicting managed owners abort the whole conversion", async () => {

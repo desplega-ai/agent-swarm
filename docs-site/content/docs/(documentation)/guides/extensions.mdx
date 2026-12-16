@@ -461,9 +461,19 @@ Before accepting requests, the upgrade compares each legacy asset with its verif
 It ignores a newer inactive draft. Changes to operator settings retain ownership.
 Content edits and uncertain baselines become replacements. A failure rolls back the complete conversion and stops startup.
 The completion marker is `extension-asset-hash-v2` in maintenance state.
-Boot logs identify preserved copies by installation ID, kind, original asset ID and reason.
-Logs exclude source content, parameters and input values.
-Verified legacy identities retire only after conversion commits. Blocked cleanup retries on later boots.
+Boot logs identify preserved copies by installation ID, extension name, kind, original asset ID, declared asset name and reason.
+Installation-level review diagnostics log the installation ID, extension name and reason (plus `stateConflicts` on state conflicts).
+Logs scrub secrets, escape names to one line, and exclude source content, parameters and input values.
+
+- `package_content_changed`: package fields changed locally, so the copy stays independent.
+- `unverified_baseline`: the active snapshot or legacy hash could not prove the original baseline.
+- `identity_or_scope_changed`: the original asset was renamed, changed scope, or was deleted while another row took its name.
+- `imported_entity`: a file import owns the asset, so the extension leaves it untouched.
+- `legacy_preflight_requires_review`: the active legacy snapshot failed asset validation. Install a corrected version before activation.
+- `legacy_identity_requires_review`: the legacy extension agent failed provenance checks and needs repair before restart.
+- `legacy_state_conflict`: a legacy KV key already existed in the extension namespace. Both values stay for review.
+
+Verified legacy identities retire only after conversion commits. Blocked cleanup retries on later boots and logs the reason, any live reference blockers, `agentId`, and `extensionName`.
 The server preserves historical attribution and other workers’ subscriptions.
 If an old state key conflicts with an existing key, both values remain available for review.
 

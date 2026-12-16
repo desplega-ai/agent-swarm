@@ -27,6 +27,15 @@ export const EXTENSION_ASSET_HASH_MARKER = "extension-asset-hash-v2";
 const ACTOR = "system:extension-migration";
 class ChangedUpgradeInputs extends Error {}
 
+function logToken(value: string): string {
+  const scrubbed = scrubSecrets(value);
+  if (/^[A-Za-z0-9._:/@-]+$/.test(scrubbed)) return scrubbed;
+  return JSON.stringify(scrubbed).replace(
+    /[\p{Cc}\u2028\u2029]/gu,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 function fingerprint(rows: ExtensionRow[]): string {
   return hashOf(
     rows.map(({ id, activeVersion, agentId, updatedAt }) => ({
@@ -134,7 +143,9 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
             if (hashOf(current) !== hashOf(prior)) throw new ChangedUpgradeInputs();
           }
           if (expected.active?.invalidAssets)
-            diagnostics.push(`extensionId=${extension.id} reason=legacy_preflight_requires_review`);
+            diagnostics.push(
+              `extensionId=${logToken(extension.id)} reason=legacy_preflight_requires_review extensionName=${logToken(extension.name)}`,
+            );
           let legacyId: string | null = null;
           try {
             // Evidence must precede every ownership decision and legacy link change.
@@ -142,7 +153,9 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
           } catch (error) {
             if (!(error instanceof LegacyExtensionEvidenceError)) throw error;
             counts.blocked++;
-            diagnostics.push(`extensionId=${extension.id} reason=legacy_identity_requires_review`);
+            diagnostics.push(
+              `extensionId=${logToken(extension.id)} reason=legacy_identity_requires_review extensionName=${logToken(extension.name)}`,
+            );
             continue;
           }
           for (const row of rows) {
@@ -156,6 +169,10 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
                 ? item.hash
                 : expected.baselines.get(row.id);
             const live = await trackedAssetLive(row);
+            const imported =
+              live && baseline
+                ? await storage.repos.assets.isImportedEntity(row.kind, row.assetId)
+                : false;
             if (
               !live &&
               !(await assetExists(row.kind, row.assetId)) &&
@@ -163,11 +180,7 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
             ) {
               await storage.repos.extensions.deleteAsset(row.id);
               counts.removed++;
-            } else if (
-              baseline &&
-              live?.hash === baseline &&
-              !(await storage.repos.assets.isImportedEntity(row.kind, row.assetId))
-            ) {
+            } else if (baseline && live?.hash === baseline && !imported) {
               await storage.repos.extensions.upsertAsset({
                 ...row,
                 seededHash: baseline,
@@ -177,10 +190,17 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
               });
               counts.managed++;
             } else {
+              const reason = !live
+                ? "identity_or_scope_changed"
+                : !baseline
+                  ? "unverified_baseline"
+                  : imported
+                    ? "imported_entity"
+                    : "package_content_changed";
               await markAssetReplaced(row, ACTOR);
               counts.replaced++;
               diagnostics.push(
-                `extensionId=${extension.id} kind=${row.kind} assetId=${row.assetId} state=replaced reason=${!live ? "identity_or_scope_changed" : !baseline ? "unverified_baseline" : "package_content_changed"}`,
+                `extensionId=${logToken(extension.id)} extensionName=${logToken(extension.name)} kind=${logToken(row.kind)} assetId=${logToken(row.assetId)} name=${logToken(row.name)} state=replaced reason=${reason}`,
               );
             }
           }
@@ -211,10 +231,16 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
               extension.activeVersion,
               !!expected.active,
             );
-            counts.stateConflicts += await storage.repos.extensions.relocateLegacyState(
+            const stateConflicts = await storage.repos.extensions.relocateLegacyState(
               legacyId,
               extension.id,
             );
+            counts.stateConflicts += stateConflicts;
+            if (stateConflicts > 0) {
+              diagnostics.push(
+                `extensionId=${logToken(extension.id)} extensionName=${logToken(extension.name)} stateConflicts=${stateConflicts} reason=legacy_state_conflict`,
+              );
+            }
             await storage.repos.extensions.updateColumns(
               extension.id,
               { agentId: null },

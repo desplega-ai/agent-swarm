@@ -187,6 +187,26 @@ export async function listAgentHistory(agentId?: string): Promise<AgentHistoryEv
 }
 
 const EXTENSION_MIGRATION_ACTOR = "system:extension-migration";
+
+function formatLogToken(value: string): string {
+  const scrubbed = scrubSecrets(value);
+  if (/^[A-Za-z0-9._:/@-]+$/.test(scrubbed)) return scrubbed;
+  return JSON.stringify(scrubbed).replace(
+    /[\p{Cc}\u2028\u2029]/gu,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+function formatSingleLineLogText(value: string): string {
+  return scrubSecrets(value)
+    .replaceAll("\r", "\\r")
+    .replaceAll("\n", "\\n")
+    .replaceAll("\t", "\\t")
+    .replace(
+      /[\p{Cc}\u2028\u2029]/gu,
+      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+}
 type DefaultCreationLink = {
   id: string;
   agentId: string;
@@ -326,11 +346,13 @@ export async function cleanupLegacyExtensionIdentities(): Promise<{
         if ((await storage.repos.extensions.list()).some((row) => row.agentId === agent.id))
           throw new Error("rollback relationship requires conversion");
         const counts = await agents.countDeleteBlockers(agent.id, TERMINAL_TASK_STATUSES);
-        if (
-          Object.values(counts).some((n) => n > 0) ||
-          (await agents.legacyExtensionDeleteBlockers(agent.id)).length
-        )
-          throw new Error("live references require review");
+        const countBlockers = Object.entries(counts)
+          .filter(([, count]) => count > 0)
+          .map(([code]) => code);
+        const refBlockers = await agents.legacyExtensionDeleteBlockers(agent.id);
+        const liveBlockers = [...new Set([...countBlockers, ...refBlockers])].sort();
+        if (liveBlockers.length)
+          throw new Error(`live references require review (${liveBlockers.join(", ")})`);
         const joinedAt = await agents.legacyCreationTime(agent.id);
         const links = await agents.listLegacySkillLinks(agent.id);
         const { verifiedLegacyDefaultSubscription } = await import("./seed-skills");
@@ -382,9 +404,14 @@ export async function cleanupLegacyExtensionIdentities(): Promise<{
       if (removed) deleted++;
     } catch (error) {
       blocked++;
+      const reason = formatSingleLineLogText(
+        error instanceof Error ? error.message : String(error),
+      );
       console.warn(
         "[extensions] Legacy cleanup deferred:",
-        scrubSecrets(error instanceof Error ? error.message : String(error)),
+        scrubSecrets(
+          `${reason} agentId=${formatLogToken(candidate.id)} extensionName=${formatLogToken(candidate.extensionName)}`,
+        ),
       );
     }
   }
