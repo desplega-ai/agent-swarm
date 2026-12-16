@@ -2,9 +2,9 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { workflowExecutionNodes } from "@desplega/extensions/workflow-nodes";
 import type { ForkAutomationKind, ForkAutomationRow, ForkDependencyRow } from "@desplega/storage";
 import { assetForkPrincipal } from "../../http/request-principal";
-import { decide } from "../../rbac";
+import { decide, type RbacPrincipal } from "../../rbac";
 import type { ForkPackageDependency, ScheduledTask, ScriptRecord, Workflow } from "../../types";
-import { getCurrentRequestAuth } from "../../utils/request-auth-context";
+import { getCurrentRequestAuth, type HttpRequestAuth } from "../../utils/request-auth-context";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { isActiveUser } from "../access-summary";
 import { renderAutomationTokens } from "../automation-preflight";
@@ -83,8 +83,25 @@ export async function assertForkCreator(
     !(await hasActiveCaller(callerOf(fork)))
   )
     return null;
-  let verified = principal?.kind === "agent" && fork.agentId === principal.agentId;
-  if (principal?.kind === "user" && fork.userId === principal.userId) {
+  return assertAuthenticatedCaller(callerOf(fork), auth, principal);
+}
+
+/** Deleting a fork removes its record. Its open runs keep the creator pinned at start. */
+export async function assertPinnedForkCaller(
+  caller: ForkCaller,
+  transportAgentId?: string,
+): Promise<ForkCaller> {
+  const auth = getCurrentRequestAuth();
+  return assertAuthenticatedCaller(caller, auth, await assetForkPrincipal(auth, transportAgentId));
+}
+
+async function assertAuthenticatedCaller(
+  caller: ForkCaller,
+  auth: HttpRequestAuth | null | undefined,
+  principal: RbacPrincipal | null,
+): Promise<ForkCaller> {
+  let verified = principal?.kind === "agent" && caller.agentId === principal.agentId;
+  if (principal?.kind === "user" && caller.userId === principal.userId) {
     verified = true;
     if (auth?.kind === "user" && auth.tokenId) {
       const token = await getStorage().repos.users.findUserTokenSummary(auth.tokenId);
@@ -103,8 +120,8 @@ export async function assertForkCreator(
       "Only the authenticated creator can change or manually execute this fork. Create your own fork to use another caller.",
       403,
     );
-  await checkCaller(callerOf(fork));
-  return callerOf(fork);
+  await checkCaller(caller);
+  return caller;
 }
 
 const staticValue = (value: unknown): value is string =>

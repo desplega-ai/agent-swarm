@@ -293,6 +293,89 @@ export const assetForkCaller: Scenario = {
       } finally {
         await conn.close();
       }
+      // Deleting a timer copy removes its fork record. Its open run keeps one pinned creator.
+      const held = await createWorkflow(
+        ctx,
+        "held",
+        {
+          nodes: [{ id: "hold", type: "agent-task", config: { template: "Hold", agentId: owner } }],
+        },
+        {},
+        lead,
+      );
+      const timer = await api("POST", "/api/schedules", {
+        agentId: lead,
+        body: {
+          name: `held-${ctx.nonce}`,
+          targetType: "workflow",
+          workflowId: held,
+          enabled: false,
+          cronExpression: "0 1 1 1 *",
+        },
+      });
+      expectStatus(timer, [201], "create a workflow timer");
+      const timerCopy = await api(
+        "POST",
+        `/api/assets/schedule/${asString(asRecord(timer.json).id, "timer ID")}/fork`,
+        { agentId: lead, body: { name: `held-copy-${ctx.nonce}` } },
+      );
+      expectStatus(timerCopy, [201], "copy the workflow timer as a Lead");
+      const timerPath = `/api/schedules/${asString(asRecord(timerCopy.json).id, "timer copy ID")}`;
+      expectStatus(
+        await api("PUT", timerPath, { agentId: lead, body: { enabled: true } }),
+        [200],
+        "enable the timer copy",
+      );
+      const fired = await api("POST", `${timerPath}/run`, { agentId: lead });
+      expectStatus(fired, [200], "start the timer copy as its creator");
+      const heldRun = asString(
+        (asRecord(fired.json).workflowRunIds as unknown[] | undefined)?.[0],
+        "timer copy run",
+      );
+      await expectRunStatus(ctx, heldRun, "waiting");
+      expectStatus(
+        await api("DELETE", timerPath, { agentId: lead }),
+        [200],
+        "delete the timer copy",
+      );
+      for (const auth of [{ apiKey: other }, { agentId: owner }, {}]) {
+        const denied = await api("POST", `/api/workflow-runs/${heldRun}/cancel`, {
+          ...auth,
+          body: {},
+        });
+        expectStatus(
+          denied,
+          [403],
+          "refuse another caller's cancel after the timer copy is deleted",
+        );
+        expect(
+          denied.text.includes("authenticated creator"),
+          `missing creator check on the orphaned run ${denied.text.slice(0, 200)}`,
+        );
+      }
+      // Only a cancel can use the creator stored on the run. A retry still needs the fork record.
+      const retried = await api("POST", `/api/workflow-runs/${heldRun}/retry`, {
+        agentId: lead,
+        body: {},
+      });
+      expectStatus(retried, [400], "refuse the creator's retry after the timer copy is deleted");
+      expect(
+        retried.text.includes("record no longer exists"),
+        `retry did not stop at the deleted fork record ${retried.text.slice(0, 200)}`,
+      );
+      expectStatus(
+        await api("POST", `/api/workflow-runs/${heldRun}/cancel`, { agentId: lead, body: {} }),
+        [200],
+        "cancel as the creator after the timer copy is deleted",
+      );
+      await expectRunStatus(ctx, heldRun, "cancelled");
+      // A repeated cancel is valid. MCP checks the same stored creator.
+      const leadMcp = await ctx.connectMcp(lead);
+      try {
+        await callToolOk(leadMcp, "cancel-workflow-run", { runId: heldRun });
+      } finally {
+        await leadMcp.close();
+      }
       checkUserRuns(2);
       const due = new Date(Date.now() + 3000).toISOString();
       const readSchedule = async () => asRecord((await api("GET", schedulePath)).json);

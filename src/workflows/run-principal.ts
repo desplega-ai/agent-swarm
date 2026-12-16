@@ -6,7 +6,9 @@ import {
   assertForkChild,
   assertForkCreator,
   assertForkEditor,
+  assertPinnedForkCaller,
   currentForkDispatch,
+  type ForkCaller,
   ForkDependencyError,
   type ForkRunOrigin,
   sameForkOrigin,
@@ -413,12 +415,14 @@ export async function assertRunControlCaller(
   const row = await getWorkflowRunPrincipalRow(runId);
   let isFork = !!(await getStorage().repos.assets.findFork("workflow", workflowId));
   let origin: unknown = { kind: "workflow", id: workflowId };
+  let pinned: ForkCaller | undefined;
   if (row?.principal) {
     try {
       const stored = JSON.parse(row.principal);
       if (stored?.kind === "fork") {
         isFork = true;
         origin = stored.fork;
+        pinned = pinnedForkCaller(stored);
       }
       if (
         action === "retry" &&
@@ -436,7 +440,7 @@ export async function assertRunControlCaller(
     }
   }
   if (!isFork) return;
-  if (action === "cancel") return assertForkRunCanceller(origin, transportAgentId);
+  if (action === "cancel") return assertForkRunCanceller(origin, pinned, transportAgentId);
   const principal = await resolveWorkflowRunPrincipal({ id: workflowId }, runId, true);
   if (!principal.ok || !principal.fork)
     throw new ForkDependencyError(
@@ -446,7 +450,11 @@ export async function assertRunControlCaller(
 }
 
 /** A changed revision or a missing target stops execution. It must not stop the creator's cancel. */
-async function assertForkRunCanceller(origin: unknown, transportAgentId?: string): Promise<void> {
+async function assertForkRunCanceller(
+  origin: unknown,
+  pinned: ForkCaller | undefined,
+  transportAgentId?: string,
+): Promise<void> {
   const fork = origin as Partial<ForkRunOrigin> | null | undefined;
   if (
     !fork ||
@@ -455,8 +463,29 @@ async function assertForkRunCanceller(origin: unknown, transportAgentId?: string
     !fork.id
   )
     throw new ForkDependencyError("The stored fork origin is invalid");
-  if (!(await assertForkCreator(fork.kind, fork.id, transportAgentId)))
-    throw new ForkDependencyError("The fork execution record no longer exists");
+  if (await assertForkCreator(fork.kind, fork.id, transportAgentId)) return;
+  // Deleting the fork's timer or workflow removes its record, not the run's creator.
+  // The server pinned that creator from the verified record when the run started.
+  if (!pinned) throw new ForkDependencyError("The fork execution record no longer exists");
+  await assertPinnedForkCaller(pinned, transportAgentId);
+}
+
+/** Trust only the identity shape the run reader accepts, with exactly one creator. */
+function pinnedForkCaller(stored: Record<string, unknown>): ForkCaller | undefined {
+  const origin = stored.fork as Partial<ForkRunOrigin> | null;
+  if (
+    !onlyKeys(stored, ["kind", "fork", "agentId", "userId"]) ||
+    !origin ||
+    typeof origin !== "object" ||
+    !onlyKeys(origin, ["kind", "id", "revision"]) ||
+    !Number.isSafeInteger(origin.revision) ||
+    (origin.revision as number) < 1
+  )
+    return undefined;
+  const { agentId, userId } = stored;
+  if (typeof agentId === "string" && agentId && userId === undefined) return { agentId };
+  if (typeof userId === "string" && userId && agentId === undefined) return { userId };
+  return undefined;
 }
 
 function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
