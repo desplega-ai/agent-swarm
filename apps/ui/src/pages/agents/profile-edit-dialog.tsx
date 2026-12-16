@@ -42,15 +42,16 @@ function toDraft(profile: AgentProfile): Draft {
     name: profile.name,
     description: profile.description,
     role: profile.agentDefaults.role,
-    capabilities: profile.agentDefaults.capabilities.join(", "),
+    capabilities: profile.agentDefaults.capabilities.join("\n"),
     maxTasks: String(profile.agentDefaults.maxTasks),
     files: { ...profile.files },
   };
 }
 
+/** One capability per line, so a capability can contain a comma. */
 function parseCapabilities(text: string) {
   return text
-    .split(",")
+    .split("\n")
     .map((item) => item.trim())
     .filter(Boolean);
 }
@@ -69,8 +70,10 @@ function changes(base: AgentProfile, draft: Draft): AgentProfileUpdateInput | nu
   }
   const defaults: NonNullable<AgentProfileUpdateInput["agentDefaults"]> = {};
   if (draft.role.trim() !== base.agentDefaults.role) defaults.role = draft.role.trim();
+  const storedCapabilities = base.agentDefaults.capabilities.join("\n");
   const capabilities = parseCapabilities(draft.capabilities);
-  if (capabilities.join("\n") !== base.agentDefaults.capabilities.join("\n"))
+  // Untouched text sends nothing, so the stored values stay exact.
+  if (draft.capabilities !== storedCapabilities && capabilities.join("\n") !== storedCapabilities)
     defaults.capabilities = capabilities;
   if (Number(draft.maxTasks) !== base.agentDefaults.maxTasks)
     defaults.maxTasks = Number(draft.maxTasks);
@@ -184,7 +187,7 @@ export function ProfileEditDialog({
               This discards your edits.
             </AlertCallout>
           ) : null}
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-4 sm:grid-cols-3">
             <SettingsRow label="Name" htmlFor="profile-edit-name" required>
               <Input
                 id="profile-edit-name"
@@ -198,19 +201,6 @@ export function ProfileEditDialog({
                 id="profile-edit-role"
                 value={draft.role}
                 onChange={(event) => setDraft((prev) => ({ ...prev, role: event.target.value }))}
-              />
-            </SettingsRow>
-            <SettingsRow
-              label="Capabilities"
-              htmlFor="profile-edit-capabilities"
-              helper="Separate with commas."
-            >
-              <Input
-                id="profile-edit-capabilities"
-                value={draft.capabilities}
-                onChange={(event) =>
-                  setDraft((prev) => ({ ...prev, capabilities: event.target.value }))
-                }
               />
             </SettingsRow>
             <SettingsRow label="Max tasks" htmlFor="profile-edit-max-tasks" required>
@@ -228,6 +218,21 @@ export function ProfileEditDialog({
               />
             </SettingsRow>
           </div>
+          <SettingsRow
+            label="Capabilities"
+            htmlFor="profile-edit-capabilities"
+            helper="One per line."
+          >
+            <Textarea
+              id="profile-edit-capabilities"
+              value={draft.capabilities}
+              onChange={(event) =>
+                setDraft((prev) => ({ ...prev, capabilities: event.target.value }))
+              }
+              rows={2}
+              spellCheck={false}
+            />
+          </SettingsRow>
           <SettingsRow label="Description" htmlFor="profile-edit-description">
             <Textarea
               id="profile-edit-description"

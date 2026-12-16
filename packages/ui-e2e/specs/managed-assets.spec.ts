@@ -481,6 +481,84 @@ test("the Coder preview requires a new selection after a change and copies instr
   }
 });
 
+test("a profile edit keeps capabilities that contain commas @local", async ({
+  api,
+  page,
+  seed,
+  swarm,
+  request,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const nonce = Date.now();
+  const name = "worker-profiles-coder";
+  const copy = `comma-caps-${nonce}`;
+  const { extension } = await api.post<Installation>("/api/extensions/install", {
+    template: "worker-profiles",
+  });
+  const path = `/api/extensions/${extension.id}`;
+  let copyPath: string | undefined;
+  try {
+    await api.post(`${path}/enable`, {});
+    await followAsset(page, extension.id, name);
+    const id = await fork(page, name, copy);
+    copyPath = `/api/agent-profiles/${id}`;
+    await api.patch(copyPath, {
+      revision: 1,
+      agentDefaults: { capabilities: ["build, test", "lint"] },
+    });
+    await page.goto(`/agents?view=profiles&profile=${id}`);
+    const detail = page.getByRole("dialog", { name: copy, exact: true });
+    await expect(detail).toContainText(/Revision\s*2(?!\d)/);
+    await detail.getByRole("button", { name: "Edit profile" }).click();
+    const edit = page.getByRole("dialog", { name: `Edit ${copy}` });
+    const save = edit.getByRole("button", { name: "Save profile" });
+    await expect(save).toBeDisabled();
+    await edit.getByLabel("Description").fill("Only description changed");
+    const descPatch = page.waitForResponse(
+      (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname === copyPath,
+    );
+    await save.click();
+    const descRes = await descPatch;
+    expect(descRes.status()).toBe(200);
+    expect(descRes.request().postDataJSON()).toEqual({
+      revision: 2,
+      description: "Only description changed",
+    });
+    expect(await api.get(copyPath)).toMatchObject({
+      revision: 3,
+      description: "Only description changed",
+      agentDefaults: { capabilities: ["build, test", "lint"] },
+    });
+
+    await expect(detail).toContainText(/Revision\s*3(?!\d)/);
+    await detail.getByRole("button", { name: "Edit profile" }).click();
+    const capabilities = edit.getByLabel("Capabilities", { exact: true });
+    await expect(capabilities).toHaveValue("build, test\nlint");
+    await capabilities.fill("build, test\ndeploy, verify");
+    const capsPatch = page.waitForResponse(
+      (r) => r.request().method() === "PATCH" && new URL(r.url()).pathname === copyPath,
+    );
+    await save.click();
+    expect((await capsPatch).status()).toBe(200);
+    expect(await api.get(copyPath)).toMatchObject({
+      revision: 4,
+      agentDefaults: { capabilities: ["build, test", "deploy, verify"] },
+    });
+  } finally {
+    await page.goto("/settings/connections");
+    if (copyPath) {
+      const { revision } = await api.get<Profile>(copyPath);
+      const deleted = await request.delete(`${swarm.apiUrl}${copyPath}`, {
+        headers: { Authorization: `Bearer ${swarm.apiKey}` },
+        data: { revision },
+      });
+      expect(deleted.status()).toBe(200);
+    }
+    await api.post(`${path}/disable`, {});
+    await api.delete(path);
+  }
+});
+
 async function checkViewerWithoutProfileRead(
   api: {
     delete<T>(path: string): Promise<T>;

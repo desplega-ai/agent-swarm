@@ -524,7 +524,28 @@ export async function createPoolAgent(
       throw new RuntimePoolError("Agent name already exists", 409);
     if (data.isLead && agents.some((agent) => agent.isLead))
       throw new RuntimePoolError("Only one lead agent is allowed", 409);
+    const agentId = crypto.randomUUID();
+    if (selection) {
+      // Registration applies pending imported instructions to IDENTITY.md and records import
+      // ownership. The reviewed copy would then replace them, and keeping them would change
+      // the reviewed copy. Refuse before registration consumes the pending import.
+      const pending = await storage.repos.assets.listPendingAssignmentsForAgent(agentId, data.name);
+      const instructionSources = [
+        ...new Set(
+          pending
+            .filter((row) => row.instructions !== null && row.instructionsHash !== null)
+            .map((row) => row.sourceId),
+        ),
+      ];
+      if (instructionSources.length > 0) {
+        throw new RuntimePoolError(
+          `Pending imported instructions from ${instructionSources.join(", ")} target "${data.name}". Create this worker without an agent profile, or choose another name.`,
+          409,
+        );
+      }
+    }
     const agent = await createAgent({
+      id: agentId,
       name: data.name,
       isLead: data.isLead ?? false,
       status: "offline",
