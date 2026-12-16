@@ -21,7 +21,10 @@ export interface BuiltinInventory {
   workflows: readonly Pick<SeedWorkflow, "name" | "definition" | "enabled">[];
   schedules: readonly SeedSchedule[];
   skills: readonly { name: string }[];
-  promptNames: ReadonlySet<string>;
+  promptRefs: {
+    skills: ReadonlySet<string>;
+    scripts: ReadonlySet<string>;
+  };
 }
 
 /** Research G section 4g includes both hard references and soft prompt references. */
@@ -32,6 +35,7 @@ const PROMPT_CORE = {
     "swarm-docs",
     "swarm-scripts",
     "code-quality",
+    "db-query-guidance",
     "memory",
     "scheduling",
     "heartbeat-runbook",
@@ -80,22 +84,59 @@ const EXTERNAL_EDGES = [
   },
 ] as const;
 
+const BACKTICK_TOKEN = "`([a-z][a-z0-9-]*)`";
+const EXPLICIT_TOKEN = "(?:`[a-z][a-z0-9-]*`|[a-z][a-z0-9]*-[a-z0-9-]+)";
+const LIST_BEFORE_KIND = new RegExp(
+  `(${EXPLICIT_TOKEN}(?:(?:,\\s*(?:and\\s+)?|\\s+and\\s+)${EXPLICIT_TOKEN})*)\\s+(skill|script)s?\\b`,
+  "gi",
+);
+const VERB_BEFORE_KIND =
+  /\b(?:load|use|read|see)\s+(?:the\s+)?(?:seeded\s+|global\s+)?`?([a-z][a-z0-9-]*)`?\s+(skill|script)\b/gi;
+const LIST_AFTER_KIND = new RegExp(
+  `\\b(skill|script)s?\\s+(?:\\(([^)]+)\\)|(${BACKTICK_TOKEN}(?:(?:,\\s*(?:and\\s+)?|\\s+and\\s+)${BACKTICK_TOKEN})*))`,
+  "gi",
+);
+
+/** Extract explicit skill and script references without matching bare backticked field names. */
+export function extractPromptAssetRefs(rawSource: string): {
+  skills: Set<string>;
+  scripts: Set<string>;
+} {
+  const source = rawSource.replaceAll("\\`", "`");
+  const refs = { skills: new Set<string>(), scripts: new Set<string>() };
+  const bucketFor = (kind: string) => (kind.toLowerCase() === "skill" ? refs.skills : refs.scripts);
+  for (const match of source.matchAll(LIST_BEFORE_KIND)) {
+    const bucket = bucketFor(match[2]!);
+    for (const token of match[1]!.matchAll(/`([a-z][a-z0-9-]*)`|([a-z][a-z0-9]*-[a-z0-9-]+)/gi))
+      bucket.add((token[1] ?? token[2]!).toLowerCase());
+  }
+  for (const match of source.matchAll(VERB_BEFORE_KIND)) {
+    bucketFor(match[2]!).add(match[1]!.toLowerCase());
+  }
+  for (const match of source.matchAll(LIST_AFTER_KIND)) {
+    const bucket = bucketFor(match[1]!);
+    const list = match[2] ?? match[3] ?? "";
+    for (const token of list.matchAll(/`([a-z][a-z0-9-]*)`/g)) bucket.add(token[1]!);
+  }
+  return refs;
+}
+
 // Keep the known contract for indirect references. Also catch new literal
-// references in default prompts, including inline Markdown inside TS strings.
-async function promptAssetNames(): Promise<Set<string>> {
+// skill and script references in default prompts and tool descriptions.
+async function promptAssetRefs(): Promise<{ skills: Set<string>; scripts: Set<string> }> {
   const root = join(import.meta.dir, "../src");
   const paths = ["heartbeat/templates.ts", "commands/runner.ts"];
   for await (const path of new Bun.Glob("prompts/**/*.ts").scan(root)) paths.push(path);
-  const names = new Set<string>();
-  for (const path of paths) {
-    const source = (await Bun.file(join(root, path)).text()).replaceAll("\\`", "`");
-    for (const match of source.matchAll(/`([a-z][a-z0-9-]*)`/g)) names.add(match[1]!);
-    for (const match of source.matchAll(
-      /\b(?:load|use|read) (?:the )?([a-z][a-z0-9-]*) (?:skill|script)\b/gi,
-    ))
-      names.add(match[1]!);
+  for await (const path of new Bun.Glob("tools/**/*.ts").scan(root)) {
+    if (!path.endsWith(".test.ts")) paths.push(path);
   }
-  return names;
+  const refs = { skills: new Set<string>(), scripts: new Set<string>() };
+  for (const path of paths) {
+    const found = extractPromptAssetRefs(await Bun.file(join(root, path)).text());
+    for (const name of found.skills) refs.skills.add(name);
+    for (const name of found.scripts) refs.scripts.add(name);
+  }
+  return refs;
 }
 
 export async function loadBuiltinInventory(): Promise<BuiltinInventory> {
@@ -113,7 +154,7 @@ export async function loadBuiltinInventory(): Promise<BuiltinInventory> {
   return {
     scripts: SEED_SCRIPTS,
     skills: await loadSeedSkills(),
-    promptNames: await promptAssetNames(),
+    promptRefs: await promptAssetRefs(),
     workflows: loadSeedWorkflowTemplates().map(
       ({ workflow, autoEnableCandidate, templateRecommendsEnabled }) => ({
         ...workflow,
@@ -174,7 +215,8 @@ export function builtinGroupProblems(
   }
   for (const kind of ["skills", "scripts"] as const) {
     const required = new Set<string>(PROMPT_CORE[kind]);
-    for (const { name } of inventory[kind]) if (inventory.promptNames.has(name)) required.add(name);
+    for (const { name } of inventory[kind])
+      if (inventory.promptRefs[kind].has(name)) required.add(name);
     for (const name of required)
       if (owners[kind].get(name) !== "swarm-core")
         problems.push(`${kind} asset ${name}: default prompts require swarm-core`);

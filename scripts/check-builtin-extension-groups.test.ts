@@ -4,6 +4,7 @@ import {
   type BuiltinInventory,
   builtinGroupProblems,
   checkBuiltinExtensionGroups,
+  extractPromptAssetRefs,
   loadBuiltinInventory,
   printBuiltinGroups,
 } from "./check-builtin-extension-groups";
@@ -95,14 +96,50 @@ describe("built-in grouping contracts", () => {
 
   test.each([
     ["skills", "work-on-task"],
+    ["skills", "db-query-guidance"],
     ["scripts", "slack-thread-flatten"],
-  ] as const)("keeps prompt references in core (%s, %s)", (kind, name) => {
+  ] as const)("keeps prompt and tool references in core (%s, %s)", (kind, name) => {
     const changed = groups();
     changed[0]![kind] = changed[0]![kind].filter((asset) => asset !== name);
     changed[1]![kind].push(name);
     expect(builtinGroupProblems(changed, inventory)).toContain(
       `${kind} asset ${name}: default prompts require swarm-core`,
     );
+  });
+
+  test("does not treat parameter names as required skills and parses explicit tool refs", () => {
+    expect(inventory.promptRefs.skills.has("learning")).toBe(false);
+    expect(inventory.promptRefs.skills.has("db-query-guidance")).toBe(true);
+    expect(inventory.promptRefs.skills.has("ui-spec")).toBe(true);
+    expect(inventory.promptRefs.scripts.has("slack-thread-flatten")).toBe(true);
+    const moved = groups();
+    moved[0]!.skills = moved[0]!.skills.filter((asset) => asset !== "learning");
+    moved[1]!.skills.push("learning");
+    expect(builtinGroupProblems(moved, inventory)).toEqual([]);
+
+    const refs = extractPromptAssetRefs(
+      [
+        "Pass a lesson as \\`learning\\` on \\`store-progress\\`; status \\`reviewing\\` is ignored.",
+        "See the db-query-guidance skill and the \\`pages\\` and \\`apps\\` skills.",
+        "Load the memory skill; use global scripts \\`schedule-health\\` and \\`task-failure-audit\\`.",
+        "A task that names a skill (\\`researching\\`, \\`planning\\`) runs the design-system-seed script.",
+        "Do not leak the \\`delegate\\` skill into script references.",
+      ].join("\n"),
+    );
+    expect([...refs.skills].sort()).toEqual([
+      "apps",
+      "db-query-guidance",
+      "delegate",
+      "memory",
+      "pages",
+      "planning",
+      "researching",
+    ]);
+    expect([...refs.scripts].sort()).toEqual([
+      "design-system-seed",
+      "schedule-health",
+      "task-failure-audit",
+    ]);
   });
 
   test.each([
