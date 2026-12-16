@@ -1375,8 +1375,11 @@ async function ownsScheduleTarget(extensionId: string, schedule: ScheduledTask):
 
 async function builtinScheduleReady(id: string): Promise<boolean> {
   const schedule = await getScheduledTaskById(id);
-  // An operator can leave a schedule enabled while setup is incomplete. Dispatch
-  // checks setup on each run. Only pause an existing timer if its target disappears.
+  // An operator can leave a schedule enabled while setup is incomplete or its workflow
+  // is disabled. Dispatch checks both on each run. Only pause an existing timer if its
+  // target disappears or cannot run.
+  if (schedule?.targetType === "workflow")
+    return !!schedule.workflowId && (await builtinWorkflowReady(schedule.workflowId));
   return !!schedule && (await scheduleTargetReady(schedule));
 }
 

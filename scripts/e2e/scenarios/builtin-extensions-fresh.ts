@@ -260,6 +260,32 @@ function verifyGates(inventory: BuiltinInventory, operatorEnabled: boolean): voi
     );
 }
 
+/** A disabled workflow is not a missing target. Boot keeps the operator's timer unchanged. */
+async function disabledWorkflowTarget(fixture: FixtureSut): Promise<void> {
+  const id = (query: string) => asString(fixture.db.get<{ id: string }>(query)?.id, query);
+  const workflow = `/api/workflows/${id("SELECT id FROM workflows WHERE name = 'dreaming'")}`;
+  const timer = `/api/schedules/${id("SELECT id FROM scheduled_tasks WHERE name = 'dreaming-daily'")}`;
+  const read = async () => asRecord((await fixture.api("GET", timer)).json);
+  const armed = await read();
+  expect(armed.enabled === true && armed.nextRunAt, "The zero-config timer is not armed");
+  const toggle = async (enabled: boolean) =>
+    expectStatus(
+      await fixture.api("PUT", workflow, { body: { enabled } }),
+      [200],
+      `Set the timer's workflow enabled=${enabled}`,
+    );
+  await toggle(false);
+  const before = durableSnapshot(fixture);
+  await fixture.restart();
+  stable(durableSnapshot(fixture), before, "Restart with an operator-disabled workflow target");
+  await toggle(true);
+  const resumed = await read();
+  expect(
+    resumed.enabled === true && resumed.nextRunAt === armed.nextRunAt,
+    `Enabling the workflow did not resume its timer without a restart: ${JSON.stringify(resumed)}`,
+  );
+}
+
 async function optionalDisable(fixture: FixtureSut): Promise<void> {
   const parent = (await parents(fixture)).find((row) => row.name === "swarm-dreaming")!;
   const id = asString(parent.id, "Dreaming installation ID");
@@ -544,6 +570,7 @@ export const builtinExtensionsFresh: Scenario = {
       );
       await bootLog(fixture, true);
       noSyntheticAgents(fixture, 1);
+      await disabledWorkflowTarget(fixture);
       await optionalDisable(fixture);
     } finally {
       await fixture.stop();
