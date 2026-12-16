@@ -2,9 +2,10 @@ import { BUILTIN_GROUPS, type BuiltinGroup } from "@desplega/extensions/builtin-
 import { SEEDED_ASSET_KINDS, selectedBuiltinKinds } from "@desplega/extensions/install-policy";
 import { installBuiltinExtension } from "../../extensions/lifecycle";
 import { scrubSecrets } from "../../utils/secret-scrubber";
+import { formatLogToken } from "../agent-history";
 import { agentFsProvisionSeeder } from "../seed/agent-fs-provision";
 import { runSeeder } from "../seed/runner";
-import { type BuiltinAssetCounts, emptyBuiltinAssetCounts } from "./assets";
+import { type AssetRef, type BuiltinAssetCounts, emptyBuiltinAssetCounts } from "./assets";
 import { composeBuiltinCatalog } from "./builtin-catalog";
 import { finishSeedAdoption } from "./builtin-progress";
 
@@ -38,14 +39,23 @@ function failedCounts(group: BuiltinGroup): BuiltinAssetCounts {
   return counts;
 }
 
-function logCounts(group: BuiltinGroup, counts: BuiltinAssetCounts): void {
+function logCounts(
+  group: BuiltinGroup,
+  counts: BuiltinAssetCounts,
+  deferred: readonly AssetRef[] = [],
+): void {
   for (const kind of SEEDED_ASSET_KINDS) {
     const count = counts[kind];
+    // The deferred count repeats on each boot. Name the assets, so that the operator can act.
+    const names = deferred
+      .filter((item) => item.kind === kind)
+      .map((item) => formatLogToken(item.name));
     console.log(
       scrubSecrets(
         `[builtin:${group.name}:${kind}] created=${count.created} updated=${count.updated} ` +
           `unchanged=${count.unchanged} replaced=${count.replaced} retired=${count.retired} ` +
-          `deferred=${count.deferred} failed=${count.failed}`,
+          `deferred=${count.deferred} failed=${count.failed}` +
+          (names.length ? ` deferredAssets=${names.join(",")}` : ""),
       ),
     );
   }
@@ -84,7 +94,7 @@ export async function runBuiltinExtensionsAtBoot(): Promise<boolean> {
       const [entry] = await composeBuiltinCatalog([group]);
       if (!entry) throw new Error("The built-in catalog entry is missing");
       const result = await installBuiltinExtension(entry);
-      logCounts(group, result.counts);
+      logCounts(group, result.counts, result.deferred);
       for (const { kind, name } of result.replacements)
         console.log(scrubSecrets(`[builtin:${group.name}:${kind}] preserved user copy ${name}`));
       if (

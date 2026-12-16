@@ -38,6 +38,24 @@ const tracking = (db: ReadOnlyDb, item: { kind: Kind; id: string }) =>
 const contentHash = (value: unknown) =>
   new Bun.CryptoHasher("sha256").update(asString(value, "Script source")).digest("hex");
 const on = (value: unknown) => value === true || value === 1;
+// The declared external script `claude-code-changelog-check` is not seeded.
+const DEFERRED = ["swarm-reports:workflow:claude-code-changelog-watch"];
+
+/** Each deferred count names its assets. The count repeats on each boot. */
+function deferredAssets(log: string): string[] {
+  const names: string[] = [];
+  for (const match of log.matchAll(
+    /^\[builtin:([^:\]]+):(\w+)\] created=\d+ updated=\d+ unchanged=\d+ replaced=\d+ retired=\d+ deferred=(\d+) failed=\d+(?: deferredAssets=(\S+))?$/gm,
+  )) {
+    const listed = match[4]?.split(",") ?? [];
+    expect(
+      listed.length === Number(match[3]),
+      `${match[1]}:${match[2]} did not name its deferred assets`,
+    );
+    names.push(...listed.map((name) => `${match[1]}:${match[2]}:${name}`));
+  }
+  return names;
+}
 
 function parsed(value: unknown): unknown {
   if (typeof value !== "string") return value;
@@ -476,6 +494,10 @@ export const upgradeBuiltinExtensions: Scenario = {
       );
       await fixture.restart({ env: { SEED_WORKFLOWS_ENABLED: "true" } });
       expect(marker(fixture.db) === "complete", "Returning workflows did not complete adoption");
+      expect(
+        canonical(deferredAssets(await fixture.log())) === canonical(DEFERRED),
+        "The adoption log did not identify the deferred workflow",
+      );
       ctx.log("Returning the workflow kind completed adoption");
       await assertCases(fixture, meta, true);
       assertAllIds(fixture, meta, true);
@@ -488,6 +510,10 @@ export const upgradeBuiltinExtensions: Scenario = {
       expect(
         !(await fixture.log()).includes("preserved user copy"),
         "Repeat boot reported a new replacement",
+      );
+      expect(
+        canonical(deferredAssets(await fixture.log())) === canonical(DEFERRED),
+        "The repeat boot did not identify the deferred workflow",
       );
       const script = meta.cases["script-historical"]!;
       const owner = asRecord((await detail(fixture, script)).managedBy);
