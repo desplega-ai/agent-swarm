@@ -20,6 +20,7 @@ const withSnapshot =
   process.env.NATIVE_AGENT_SCENARIO?.startsWith("snapshot-");
 const mutation = process.env.NATIVE_AGENT_SCENARIO?.replace(/^snapshot-/, "");
 const mirrorRace = mutation === "ordinary-mirror-race";
+const mirrorMarkdown = mutation === "ordinary-mirror-markdown";
 const mirror = join(process.env.OPENCODE_TEST_HOME!, ".claude", "CLAUDE.md");
 if (withSnapshot) {
   mkdirSync(join(process.env.OPENCODE_TEST_HOME!, ".claude"), { recursive: true });
@@ -62,7 +63,14 @@ writeFileSync(
   JSON.stringify({ instructions: ["policy.md"] }),
 );
 const inspected = await inspectNativeOpencodeAgent(directory, "project-reviewer", withSnapshot);
-if (withSnapshot) writeFileSync(mirror, "SUPERSEDED_PROFILE_AFTER_APPROVAL");
+if (withSnapshot) {
+  writeFileSync(
+    mirror,
+    mirrorMarkdown
+      ? "\uFEFFSUPERSEDED_PROFILE_MARKDOWN\n\n```text\nThe instructions changed:\n```"
+      : "SUPERSEDED_PROFILE_AFTER_APPROVAL",
+  );
+}
 const mismatch = [
   "changed",
   "permissions-changed",
@@ -238,7 +246,7 @@ try {
       systemPrompt: "SYNTHETIC_SWARM_ADAPTER",
       model: "helmcode/glm5.3",
       reasoningEffort: "low",
-      opencodeAgent: mirrorRace ? undefined : "project-reviewer",
+      opencodeAgent: mirrorRace || mirrorMarkdown ? undefined : "project-reviewer",
       instructionFiles,
       authorizeOpencodeAgent: async () => {
         if (denied) throw new Error("synthetic policy denial");

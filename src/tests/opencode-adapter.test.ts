@@ -358,7 +358,8 @@ describe("OpencodeAdapter — host and config wiring", () => {
       process.env.OPENCODE_TEST_HOME = directory;
       await mkdir(join(directory, ".claude"), { recursive: true });
       const mirrorPath = join(directory, ".claude", "CLAUDE.md");
-      await writeFile(mirrorPath, "STALE_PROFILE");
+      const initialMirror = "STALE_PROFILE\n\n```text\nThe instructions changed:\n```";
+      await writeFile(mirrorPath, `\uFEFF${initialMirror}`);
       const instructionFiles = {
         claudeMdPath: join(directory, "CLAUDE.md"),
         toolsMdPath: join(directory, "TOOLS.md"),
@@ -437,17 +438,17 @@ describe("OpencodeAdapter — host and config wiring", () => {
           system: [
             {
               type: "text",
-              text: `Instructions from: ${mirrorPath}\nSTALE_PROFILE`,
+              text: `Instructions from: ${mirrorPath}\n${initialMirror}`,
               metadata: {
                 experimental: {
                   instructions: [
                     {
                       key: "core/instructions",
-                      text: `Instructions from: ${mirrorPath}\nSTALE_PROFILE`,
+                      text: `Instructions from: ${mirrorPath}\n${initialMirror}\n\n${project}`,
                     },
                     {
                       key: "core/cwd-instructions",
-                      text: project,
+                      text: "Instructions from: /repo/nested/AGENTS.md\nNESTED_PROJECT_RULES",
                     },
                   ],
                 },
@@ -514,7 +515,9 @@ describe("OpencodeAdapter — host and config wiring", () => {
         expect(context).toContain(instructionFiles.claudeMdPath);
         expect(context).toContain(instructionFiles.toolsMdPath);
         expect(context).toContain(project);
+        expect(context).toContain("NESTED_PROJECT_RULES");
         expect(context).not.toContain("STALE_PROFILE");
+        expect(context).not.toContain("The instructions changed:");
       }
     } finally {
       if (previousHome === undefined) delete process.env.OPENCODE_TEST_HOME;

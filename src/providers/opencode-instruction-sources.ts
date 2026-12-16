@@ -19,9 +19,10 @@ export function supersededOpencodeInstructionPaths(): string[] {
   });
 }
 
-function renderedMirror(path: string): string | undefined {
+function renderedMirror(path: string, sdkDecode = false): string | undefined {
   try {
-    return `Instructions from: ${path}\n${readFileSync(path, "utf8")}`.trimEnd();
+    const contents = readFileSync(path, "utf8");
+    return `Instructions from: ${path}\n${sdkDecode ? contents.replace(/^\uFEFF/, "") : contents}`.trimEnd();
   } catch {
     return undefined;
   }
@@ -31,31 +32,68 @@ function mirrorDigest(rendered: string): string {
   return createHash("sha256").update(rendered).digest("hex");
 }
 
-/** History replays earlier versions. Only learn from disk, never from notices.
- * The rendered header binds each digest to its exact mirror path. */
-export function captureOpencodeMirrors(paths: ReadonlySet<string>, versions: Set<string>): void {
+type OpencodeMirrorVersions = Map<string, Map<number, Set<string>>>;
+
+/** History replays earlier versions. Only learn from disk, never from notices. */
+export function captureOpencodeMirrors(
+  paths: ReadonlySet<string>,
+  versions: OpencodeMirrorVersions = new Map(),
+): OpencodeMirrorVersions {
   for (const path of paths) {
-    const rendered = renderedMirror(path);
-    if (rendered !== undefined) versions.add(mirrorDigest(rendered));
+    const rendered = renderedMirror(path, true);
+    if (rendered === undefined) continue;
+    const lengths = versions.get(path) ?? new Map<number, Set<string>>();
+    const digests = lengths.get(rendered.length) ?? new Set<string>();
+    digests.add(mirrorDigest(rendered));
+    lengths.set(rendered.length, digests);
+    versions.set(path, lengths);
   }
+  return versions;
 }
 
 /** Native approval always checks against the live mirror, never a cached version. */
 export function stripOpencodeProfileMirrors(
   text: string,
   ignored: ReadonlySet<string>,
-  ordinary?: { versions: ReadonlySet<string>; notice: boolean },
+  ordinary?: { versions: OpencodeMirrorVersions; notice: boolean },
 ): string {
-  const blocks = text.split(
-    /(?=^(?:Instructions from: |The instructions from |New instructions apply from:$|The instructions changed:$))/m,
-  );
-  const kept = blocks.filter((block) => {
+  const starts =
+    /(?=^(?:Instructions from: |The instructions from |New instructions apply from:$|The instructions changed:$))/gm;
+  const boundaries = [
+    0,
+    ...Array.from(text.matchAll(starts), (match) => match.index).filter(Boolean),
+    text.length,
+  ];
+  const kept: string[] = [];
+  for (let i = 0; i < boundaries.length - 1; i++) {
+    const start = boundaries[i]!;
+    const block = text.slice(start, boundaries[i + 1]);
     const source = /^Instructions from: ([^\r\n]+)/.exec(block)?.[1];
-    if (source) {
-      if (!ignored.has(source)) return true;
-      const content = block.trimEnd();
-      if (!ordinary) return content !== renderedMirror(source);
-      if (ordinary.versions.has(mirrorDigest(content))) return false;
+    if (source && ignored.has(source)) {
+      if (!ordinary) {
+        if (block.trimEnd() !== renderedMirror(source)) kept.push(block);
+        continue;
+      }
+      // An instruction-like line can also be literal Markdown inside a mirror.
+      // Match a complete sampled version ending at a block boundary before stripping.
+      let matchedEnd = start;
+      let matchedBlock = i;
+      for (const [length, digests] of ordinary.versions.get(source) ?? []) {
+        const end = start + length;
+        if (end <= matchedEnd || end > text.length) continue;
+        let lastBlock = i;
+        // The final boundary is text.length and end cannot exceed it.
+        while (boundaries[lastBlock + 1]! < end) lastBlock++;
+        if (text.slice(end, boundaries[lastBlock + 1]).trim() !== "") continue;
+        if (digests.has(mirrorDigest(text.slice(start, end)))) {
+          matchedEnd = end;
+          matchedBlock = lastBlock;
+        }
+      }
+      if (matchedEnd > start) {
+        i = matchedBlock;
+        continue;
+      }
       // The hook has only rendered text. An unsampled SDK version and a
       // repository block with a matching header are indistinguishable here.
       throw new Error(
@@ -64,14 +102,14 @@ export function stripOpencodeProfileMirrors(
     }
     // Only ordinary transcript notices can describe a mirror by diff instead
     // of full contents. Never apply this exception to repository discovery.
-    if (!ordinary?.notice) return true;
-    const changed =
-      /^The instructions from (.+?) (?:no longer apply\.|changed\. Here's the diff:)\r?$/m.exec(
-        block,
-      )?.[1];
-    return !changed || !ignored.has(changed);
-  });
-  return kept.length === blocks.length ? text : kept.join("").trimEnd();
+    const changed = ordinary?.notice
+      ? /^The instructions from (.+?) (?:no longer apply\.|changed\. Here's the diff:)\r?$/m.exec(
+          block,
+        )?.[1]
+      : undefined;
+    if (!changed || !ignored.has(changed)) kept.push(block);
+  }
+  return kept.length === boundaries.length - 1 ? text : kept.join("").trimEnd();
 }
 
 /** Only classify proven mirror-only SDK notices. Unknown/mixed sources still deny. */

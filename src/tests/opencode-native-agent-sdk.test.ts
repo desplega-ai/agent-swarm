@@ -119,6 +119,13 @@ test("real SDK aborts an ordinary request when the shared mirror changes after d
   expect(result).toMatchObject({ mirrorRendered: true, rejected: true, models: [], closeCalls: 1 });
 }, 60_000);
 
+test("real SDK filters an ordinary UTF-8 BOM mirror containing Markdown examples", async () => {
+  const result = await runProbe("prompt", false, "snapshot-ordinary-mirror-markdown", true);
+  expect(result).toMatchObject({ rejected: false, output: "native adapter output", closeCalls: 1 });
+  expect(result.models).toHaveLength(1);
+  expect(result.models[0]).toMatchObject({ swarm: true, snapshot: true, mirrorLeaked: false });
+}, 60_000);
+
 test("setup-time snapshot is a negative control: native config overrides it after reload", async () => {
   const result = await runProbe("setup");
   expect(result.requests).toEqual([

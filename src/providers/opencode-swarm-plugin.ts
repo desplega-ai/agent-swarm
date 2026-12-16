@@ -183,8 +183,9 @@ export function createOpencodeSwarmPlugin(
   let nativeSnapshot: Awaited<ReturnType<Plugin.Context["agent"]["get"]>>["data"] | undefined;
   let approvedFingerprint: string | undefined;
   const ignoredInstructions = new Set(options.ignoredInstructionPaths);
-  const versions = ignoredInstructions.size ? new Set<string>() : undefined;
-  if (versions) captureOpencodeMirrors(ignoredInstructions, versions);
+  const versions = ignoredInstructions.size
+    ? captureOpencodeMirrors(ignoredInstructions)
+    : undefined;
   const sessionInstructions = options.instructionFiles
     ? resolveTemplateFromCode("system.agent.session_instruction_files", {
         ...options.instructionFiles,
