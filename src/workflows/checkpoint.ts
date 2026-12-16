@@ -1,7 +1,7 @@
 import { getWorkflowRun, updateWorkflowRun, updateWorkflowRunStep } from "../be/db";
 import { getRunLineageBlock } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
-import type { RetryPolicy } from "../types";
+import type { RetryPolicy, WorkflowRunStep } from "../types";
 
 /**
  * The execution a checkpoint belongs to: the step attempt (`retryCount`) that
@@ -185,6 +185,15 @@ function calculateBackoff(policy: RetryPolicy, attempt: number): number {
   }
 
   return Math.min(delay, policy.maxDelayMs);
+}
+
+/** True for a step that `checkpointStepPrincipalPause` parked before its executor ran. */
+export function awaitsPrincipalReview(step: Pick<WorkflowRunStep, "diagnostics">): boolean {
+  try {
+    return JSON.parse(step.diagnostics ?? "null")?.principalReviewRequired === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Keep uncertain legacy identities inert without failing their historical run. */

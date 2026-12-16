@@ -50,7 +50,7 @@ import {
   postApprovalCancellationUpdates,
 } from "./approval-notifications";
 import { shapeApprovalResolution } from "./approval-resolution";
-import { checkpointStepFailure } from "./checkpoint";
+import { awaitsPrincipalReview, checkpointStepFailure } from "./checkpoint";
 import { loadCompletedStepRouting } from "./completed-step-routing";
 import { FAILED_TASK_OUTPUT_PREFIX } from "./constants";
 import { getNextTargets } from "./definition";
@@ -1167,6 +1167,8 @@ export async function resumeFromChildRun(
       if (await getRunLineageBlock(run.id)) return null;
       const childId = await getChildWorkflowRunId(step.id, current.retryCount);
       const child = childId ? await getWorkflowRun(childId) : null;
+      // Caller review parks the step before its child starts. It waits for review.
+      if (!child && awaitsPrincipalReview(current)) return null;
       // The child row exists before the step parks, so a missing one was deleted.
       const outcome = child
         ? childRunOutcome(child)

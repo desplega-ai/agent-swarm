@@ -299,6 +299,7 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
   const deletedWorkerId = crypto.randomUUID();
   const foreignExtensionId = crypto.randomUUID();
   const ownerExtensionId = crypto.randomUUID();
+  const childWorkflowId = crypto.randomUUID();
   const cases = [
     null,
     "invalid JSON",
@@ -333,7 +334,9 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
           },
           index === cases.length + 2
             ? { id: "unsafe", type: "swarm-script", config: { scriptName: "no-operator" } }
-            : { id: "unsafe", type: "agent-task", config: { template: "historical task" } },
+            : index === 0
+              ? { id: "unsafe", type: "sub-workflow", config: { workflowId: childWorkflowId } }
+              : { id: "unsafe", type: "agent-task", config: { template: "historical task" } },
         ],
       });
       const ownerName = `legacy-owner-${ctx.nonce}`;
@@ -394,6 +397,11 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
           new Date().toISOString(),
         ],
       );
+      db.run("INSERT INTO workflows (id, name, definition) VALUES (?, ?, ?)", [
+        childWorkflowId,
+        `${ownerName}-child`,
+        JSON.stringify({ nodes: [{ id: "child", type: "agent-task", config: { template: "x" } }] }),
+      ]);
       const deletedWorker = JSON.stringify({ ok: true, agentId: deletedWorkerId });
       return [...cases, null, deletedWorker, deletedWorker].map((principal, index) => {
         const workflowId = crypto.randomUUID();
@@ -499,6 +507,20 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
         "historical identity dispatched a task",
       );
     }
+    // Recovery must not read the child that caller review never started as a deleted child.
+    const pausedChild = edited.result[0]!;
+    expectStatus(await fixture.api("POST", "/api/heartbeat/sweep"), [200], "run recovery");
+    const review = await getRunDetail(fctx, pausedChild);
+    expect(
+      review.run.status === "waiting" &&
+        String(review.run.error).includes("caller review") &&
+        review.steps.some((step) => step.nodeId === "unsafe" && step.status === "waiting"),
+      `recovery settled a sub-workflow step that waits for caller review: ${review.run.status} ${String(review.run.error)}`,
+    );
+    expect(
+      !fixture.db.get(sql`SELECT 1 FROM workflow_runs WHERE "workflowId" = ${childWorkflowId}`),
+      "caller review started the child workflow",
+    );
   } finally {
     await fixture.stop();
   }
