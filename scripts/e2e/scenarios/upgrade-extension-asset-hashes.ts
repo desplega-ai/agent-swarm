@@ -196,9 +196,9 @@ export const upgradeExtensionAssetHashes: Scenario = {
       source,
       {
         ...ctx.llm.env,
-        SEED_SCRIPTS: "false",
-        SEED_SCHEDULES: "false",
-        SEED_WORKFLOWS: "false",
+        SEED_SCRIPTS_ENABLED: "false",
+        SEED_SCHEDULES_ENABLED: "false",
+        SEED_WORKFLOWS_ENABLED: "false",
         EXTENSION_ALLOW_INLINE_INSTALL: "true",
       },
       {
@@ -1221,7 +1221,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
       let description = "";
       const review = await ctx.startFixtureSut(
         source,
-        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          ...ctx.llm.env,
+          SEED_SCRIPTS_ENABLED: "false",
+          SEED_SCHEDULES_ENABLED: "false",
+          SEED_WORKFLOWS_ENABLED: "false",
+        },
         {
           offline: () => [
             sql`CREATE TABLE e2e_ext_identity_restore (id TEXT PRIMARY KEY, description TEXT)`,
@@ -1357,9 +1362,9 @@ export const upgradeExtensionAssetHashes: Scenario = {
           source,
           {
             ...ctx.llm.env,
-            SEED_SCRIPTS: "false",
-            SEED_SCHEDULES: "false",
-            SEED_WORKFLOWS: "false",
+            SEED_SCRIPTS_ENABLED: "false",
+            SEED_SCHEDULES_ENABLED: "false",
+            SEED_WORKFLOWS_ENABLED: "false",
           },
           {
             offline: () => [
@@ -1434,7 +1439,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
       const state = meta.cases.state!;
       const conflict = await ctx.startFixtureSut(
         source,
-        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          ...ctx.llm.env,
+          SEED_SCRIPTS_ENABLED: "false",
+          SEED_SCHEDULES_ENABLED: "false",
+          SEED_WORKFLOWS_ENABLED: "false",
+        },
         {
           offline: () => [
             sql`INSERT INTO kv_entries (namespace, key, value, value_type, expires_at, created_at, updated_at) VALUES (${`extension:${state.extensionId}`}, 'ext:legacy-state:count', '99', 'integer', 4070908800001, 1234567001, 1234567998)`,
@@ -1477,7 +1487,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
       const userId = crypto.randomUUID();
       const missing = await ctx.startFixtureSut(
         source,
-        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          ...ctx.llm.env,
+          SEED_SCRIPTS_ENABLED: "false",
+          SEED_SCHEDULES_ENABLED: "false",
+          SEED_WORKFLOWS_ENABLED: "false",
+        },
         {
           offline: () => [
             sql`DELETE FROM scripts WHERE id = ${free.assetId}`,
@@ -1543,7 +1558,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
       const at = "2026-12-01T10:00:00.000Z";
       const sut = await ctx.startFixtureSut(
         source,
-        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          ...ctx.llm.env,
+          SEED_SCRIPTS_ENABLED: "false",
+          SEED_SCHEDULES_ENABLED: "false",
+          SEED_WORKFLOWS_ENABLED: "false",
+        },
         {
           offline: () => [
             sql`INSERT INTO import_items ("sourceId", kind, "itemKey", "entityId", "createdAt", "updatedAt") VALUES ('historical-fixture-import', 'script', ${imported.name}, ${imported.assetId}, ${at}, ${at})`,
@@ -1585,9 +1605,9 @@ export const upgradeExtensionAssetHashes: Scenario = {
           source,
           {
             ...ctx.llm.env,
-            SEED_SCRIPTS: "false",
-            SEED_SCHEDULES: "false",
-            SEED_WORKFLOWS: "false",
+            SEED_SCRIPTS_ENABLED: "false",
+            SEED_SCHEDULES_ENABLED: "false",
+            SEED_WORKFLOWS_ENABLED: "false",
           },
           {
             // A second exact identity for the same name makes the tracked creator ambiguous.
@@ -1639,7 +1659,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
       const unsafeAssetName = `asset\u2029api_key='${assetSecret}'`;
       const sut = await ctx.startFixtureSut(
         source,
-        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          ...ctx.llm.env,
+          SEED_SCRIPTS_ENABLED: "false",
+          SEED_SCHEDULES_ENABLED: "false",
+          SEED_WORKFLOWS_ENABLED: "false",
+        },
         {
           offline: () => [
             sql`UPDATE extensions SET name = ${unsafeExtName} WHERE id = ${disabled.extensionId}`,
@@ -1709,7 +1734,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
       let hashes = "";
       const conflict = await ctx.startFixtureSut(
         source,
-        { ...ctx.llm.env, SEED_SCRIPTS: "false", SEED_SCHEDULES: "false", SEED_WORKFLOWS: "false" },
+        {
+          ...ctx.llm.env,
+          SEED_SCRIPTS_ENABLED: "false",
+          SEED_SCHEDULES_ENABLED: "false",
+          SEED_WORKFLOWS_ENABLED: "false",
+        },
         {
           allowBootFailure: true,
           offline: () => [
