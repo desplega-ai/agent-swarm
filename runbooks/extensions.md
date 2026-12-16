@@ -451,9 +451,20 @@ Conversion preserves default subscription creation evidence before built-in inst
 Cleanup retries require identical original links and current trusted seed hashes. Initial uncertainty remains blocked after a seed update.
 The transaction also records legacy identity evidence and writes `extension-asset-hash-v2=complete` in maintenance state.
 A conversion failure aborts startup and preserves the prior database state.
-Committed diagnostics identify preserved copies by installation ID, kind and original asset ID.
-They include a reason without content or operator values.
+Committed diagnostics identify preserved copies by installation ID, extension name, kind, original asset ID, declared asset name and reason.
+Installation-level review diagnostics log the installation ID, extension name and reason (plus `stateConflicts` on state conflicts).
+Diagnostics scrub secrets, escape names to one line, and exclude content or operator values:
+
+- `package_content_changed`: live package fields differ from the verified package baseline. The local copy stays independent.
+- `unverified_baseline`: the active snapshot digest, preflight plan, or legacy hash cannot prove the original baseline. Review the asset before replacing or reinstalling.
+- `identity_or_scope_changed`: the original asset ID was renamed, changed scope or ownership, or was deleted while another row took its name. The extension keeps a name reservation without claiming the other row.
+- `imported_entity`: a file import owns the asset ID, so the extension preserves it as replaced.
+- `legacy_preflight_requires_review`: one or more assets in the active legacy snapshot failed validation. Valid assets keep their baselines. Invalid assets become preserved replacements (`unverified_baseline`). Install a corrected version before activation.
+- `legacy_identity_requires_review`: the legacy extension agent failed provenance checks, so that installation stays unconverted until repaired and restarted.
+- `legacy_state_conflict`: one or more legacy KV keys already existed in `extension:<installation-id>`. Both namespaces keep their values for review.
+
 Cleanup follows the commit and retries blocked retirements on every boot.
+Each deferred cleanup warning names the reason, any live reference blockers, the legacy `agentId`, and the `extensionName`.
 An old image can recreate a legacy link or orphan. The next candidate boot verifies that evidence again.
 State moves from `task:agent:<old-id>` to `extension:<installation-id>` with its expiry and timestamps.
 A conflicting key remains in both namespaces for review.
