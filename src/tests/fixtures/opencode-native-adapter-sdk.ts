@@ -21,10 +21,17 @@ const withSnapshot =
 const mutation = process.env.NATIVE_AGENT_SCENARIO?.replace(/^snapshot-/, "");
 const mirrorRace = mutation === "ordinary-mirror-race";
 const mirrorMarkdown = mutation === "ordinary-mirror-markdown";
+const nativeMirrorMarkdown = mutation === "native-mirror-markdown";
+const renderedMarkdownExample = "\n\n```text\nInstructions from: /example/AGENTS.md\n```\n";
 const mirror = join(process.env.OPENCODE_TEST_HOME!, ".claude", "CLAUDE.md");
 if (withSnapshot) {
   mkdirSync(join(process.env.OPENCODE_TEST_HOME!, ".claude"), { recursive: true });
-  writeFileSync(mirror, "SUPERSEDED_PROFILE_BEFORE_APPROVAL");
+  writeFileSync(
+    mirror,
+    nativeMirrorMarkdown
+      ? `\uFEFFSUPERSEDED_PROFILE_BEFORE_APPROVAL${renderedMarkdownExample}`
+      : "SUPERSEDED_PROFILE_BEFORE_APPROVAL",
+  );
 }
 const instructionFiles = withSnapshot
   ? {
@@ -68,7 +75,9 @@ if (withSnapshot) {
     mirror,
     mirrorMarkdown
       ? "\uFEFFSUPERSEDED_PROFILE_MARKDOWN\n\n```text\nThe instructions changed:\n```"
-      : "SUPERSEDED_PROFILE_AFTER_APPROVAL",
+      : nativeMirrorMarkdown
+        ? `\uFEFFSUPERSEDED_PROFILE_AFTER_APPROVAL${renderedMarkdownExample}`
+        : "SUPERSEDED_PROFILE_AFTER_APPROVAL",
   );
 }
 const mismatch = [

@@ -99,8 +99,11 @@ test("actual adapter policy denial never constructs a host or requests a model",
   expect(result.models).toEqual([]);
 }, 60_000);
 
-test("native approval composes with per-task profile instruction snapshots", async () => {
-  const result = await runProbe("prompt", false, "instruction-snapshot", true);
+test.each([
+  "instruction-snapshot",
+  "snapshot-native-mirror-markdown",
+])("native approval composes with per-task profile instruction snapshots (%s)", async (scenario) => {
+  const result = await runProbe("prompt", false, scenario, true);
   expect(result.output).toBe("native adapter output");
   expect(result.storedAgent).toBe("project-reviewer");
   expect(result.effectiveEdit).toBe("deny");

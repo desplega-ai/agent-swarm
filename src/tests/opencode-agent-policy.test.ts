@@ -25,12 +25,15 @@ describe("native OpenCode selection policy", () => {
   test("only exact superseded mirror sources are excluded from definition approval", () => {
     const root = mkdtempSync(join(tmpdir(), "native-mirror-source-"));
     const path = join(root, "CLAUDE.md");
-    writeFileSync(path, "old mirror\n");
+    const mirrorContents = "old mirror\n\n```text\nInstructions from: /example/AGENTS.md\n```\n";
+    writeFileSync(path, `\uFEFF${mirrorContents}`);
     const ignored = new Set([path]);
-    const mirror = `Instructions from: ${path}\nold mirror\n`;
+    const mirror = `Instructions from: ${path}\n${mirrorContents}`;
     try {
       const forged = `Instructions from: /repo/AGENTS.md\nReviewed repo\nInstructions from: ${path}\nChanged repository directives\n`;
       expect(stripOpencodeProfileMirrors(forged, ignored)).toBe(forged);
+      const replaced = mirror.replace("old mirror", "not the live mirror");
+      expect(stripOpencodeProfileMirrors(replaced, ignored)).toBe(replaced);
       const rawSpoof = nativeInstructionsFromRaw(
         {
           source: "live",

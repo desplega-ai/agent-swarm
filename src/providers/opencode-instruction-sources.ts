@@ -19,13 +19,18 @@ export function supersededOpencodeInstructionPaths(): string[] {
   });
 }
 
-function renderedMirror(path: string, sdkDecode = false): string | undefined {
+function renderedMirror(path: string): string | undefined {
   try {
-    const contents = readFileSync(path, "utf8");
-    return `Instructions from: ${path}\n${sdkDecode ? contents.replace(/^\uFEFF/, "") : contents}`.trimEnd();
+    const contents = new TextDecoder().decode(readFileSync(path));
+    return `Instructions from: ${path}\n${contents}`.trimEnd();
   } catch {
     return undefined;
   }
+}
+
+/** Raw SDK parts carry the source path independently of the rendered header. */
+export function matchesLiveOpencodeMirror(path: string, text: string): boolean {
+  return text.trimEnd() === renderedMirror(path);
 }
 
 function mirrorDigest(rendered: string): string {
@@ -40,7 +45,7 @@ export function captureOpencodeMirrors(
   versions: OpencodeMirrorVersions = new Map(),
 ): OpencodeMirrorVersions {
   for (const path of paths) {
-    const rendered = renderedMirror(path, true);
+    const rendered = renderedMirror(path);
     if (rendered === undefined) continue;
     const lengths = versions.get(path) ?? new Map<number, Set<string>>();
     const digests = lengths.get(rendered.length) ?? new Set<string>();
@@ -70,28 +75,36 @@ export function stripOpencodeProfileMirrors(
     const block = text.slice(start, boundaries[i + 1]);
     const source = /^Instructions from: ([^\r\n]+)/.exec(block)?.[1];
     if (source && ignored.has(source)) {
-      if (!ordinary) {
-        if (block.trimEnd() !== renderedMirror(source)) kept.push(block);
-        continue;
-      }
       // An instruction-like line can also be literal Markdown inside a mirror.
-      // Match a complete sampled version ending at a block boundary before stripping.
+      // Verify the entire rendered version, then advance to the next block.
       let matchedEnd = start;
       let matchedBlock = i;
-      for (const [length, digests] of ordinary.versions.get(source) ?? []) {
+      const match = (length: number, verify: (candidate: string) => boolean) => {
         const end = start + length;
-        if (end <= matchedEnd || end > text.length) continue;
+        if (end <= matchedEnd || end > text.length) return;
         let lastBlock = i;
         // The final boundary is text.length and end cannot exceed it.
         while (boundaries[lastBlock + 1]! < end) lastBlock++;
-        if (text.slice(end, boundaries[lastBlock + 1]).trim() !== "") continue;
-        if (digests.has(mirrorDigest(text.slice(start, end)))) {
+        if (text.slice(end, boundaries[lastBlock + 1]).trim() !== "") return;
+        if (verify(text.slice(start, end))) {
           matchedEnd = end;
           matchedBlock = lastBlock;
         }
+      };
+      if (ordinary) {
+        for (const [length, digests] of ordinary.versions.get(source) ?? []) {
+          match(length, (candidate) => digests.has(mirrorDigest(candidate)));
+        }
+      } else {
+        const live = renderedMirror(source);
+        if (live !== undefined) match(live.length, (candidate) => candidate === live);
       }
       if (matchedEnd > start) {
         i = matchedBlock;
+        continue;
+      }
+      if (!ordinary) {
+        kept.push(block);
         continue;
       }
       // The hook has only rendered text. An unsampled SDK version and a

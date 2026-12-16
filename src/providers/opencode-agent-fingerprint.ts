@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   isMirrorOnlyInstructionNotice,
+  matchesLiveOpencodeMirror,
   stripOpencodeProfileMirrors,
 } from "./opencode-instruction-sources";
 
@@ -31,7 +32,7 @@ export function nativeInstructionsFromRaw(
           part.ref.name &&
           ignored.has(part.ref.name) &&
           typeof part.text === "string" &&
-          stripOpencodeProfileMirrors(part.text, ignored) === ""
+          matchesLiveOpencodeMirror(part.ref.name, part.text)
         ),
     );
     if (parts.some((part) => typeof part.text !== "string"))
