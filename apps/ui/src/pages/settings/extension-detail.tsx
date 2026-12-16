@@ -1,5 +1,9 @@
-import type { ColDef, ICellRendererParams } from "ag-grid-community";
-import { Trash2 } from "lucide-react";
+import type {
+  ColDef,
+  ICellRendererParams,
+  SuppressHeaderKeyboardEventParams,
+} from "ag-grid-community";
+import { Info, Trash2 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
@@ -50,6 +54,7 @@ import { InfoRow } from "@/components/ui/info-row";
 import { InfoTip } from "@/components/ui/info-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Sheet,
   SheetContent,
@@ -210,6 +215,71 @@ function VersionsGrid({
   );
 }
 
+/**
+ * Run log column header with an info button that opens the column explanation
+ * in a popover, as on the Usage page. The button takes focus and opens on
+ * click, tap, Enter or Space. AG Grid's own header tooltip opens on hover only
+ * and has no background over the rows.
+ */
+function HelpHeader({ displayName, help }: { displayName: string; help: string }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  // AG Grid sorts on a click or a touch tap in the header cell, and its
+  // listeners run before the React handlers. A tap also cancels the click.
+  // Stop both at the button and toggle here.
+  useEffect(() => {
+    const button = trigger.current;
+    if (!button) return;
+    const toggle = (event: MouseEvent) => {
+      event.stopPropagation();
+      setOpen((value) => !value);
+    };
+    const keepTap = (event: TouchEvent) => event.stopPropagation();
+    button.addEventListener("click", toggle);
+    button.addEventListener("touchstart", keepTap, { passive: true });
+    return () => {
+      button.removeEventListener("click", toggle);
+      button.removeEventListener("touchstart", keepTap);
+    };
+  }, []);
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="ag-header-cell-text min-w-0 truncate">{displayName}</span>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger
+          ref={trigger}
+          type="button"
+          aria-label={`About ${displayName}`}
+          data-column-help=""
+          className="hit-area inline-flex shrink-0 cursor-help items-center rounded-sm text-muted-foreground/70 outline-none hover:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/60"
+        >
+          <Info aria-hidden className="size-3" />
+        </PopoverTrigger>
+        <PopoverContent
+          side="bottom"
+          align="start"
+          collisionPadding={16}
+          className="w-64 max-w-[calc(100vw-2rem)] p-3 text-xs"
+        >
+          {help}
+        </PopoverContent>
+      </Popover>
+    </span>
+  );
+}
+
+/**
+ * Keys on a header help button open the explanation and do not sort. Tab on
+ * the focused header cell moves to its help button.
+ */
+function helpHeaderKeys({ event }: SuppressHeaderKeyboardEventParams<ExtensionRun>): boolean {
+  const target = event.target;
+  if (target instanceof Element && target.closest("[data-column-help]")) {
+    return event.key !== "Tab";
+  }
+  return event.key === "Tab" && !event.shiftKey;
+}
+
 /** Tail of the extension run log. Each row names the extension and the version that ran. */
 function RunLogGrid({ runs, extensionName }: { runs: ExtensionRun[]; extensionName: string }) {
   const columnDefs = useMemo<ColDef<ExtensionRun>[]>(
@@ -272,8 +342,11 @@ function RunLogGrid({ runs, extensionName }: { runs: ExtensionRun[]; extensionNa
       },
       {
         headerName: "Initiating agent",
-        headerTooltip:
-          "The agent whose own request started this run. Empty when a person, an integration or the system started it.",
+        headerComponentParams: {
+          innerHeaderComponent: HelpHeader,
+          help: "The agent whose own request started this run. Empty when a person, an integration or the system started it.",
+        },
+        suppressHeaderKeyboardEvent: helpHeaderKeys,
         field: "agentId",
         width: 160,
         suppressSizeToFit: true,

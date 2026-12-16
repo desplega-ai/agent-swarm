@@ -226,3 +226,108 @@ for (const mode of ["failed", "pending"] as const) {
     }
   });
 }
+
+test("the Initiating agent help opens over the run rows and does not sort @local", async ({
+  browser,
+  page,
+  api,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const { extension } = await api.post<Installed>("/api/extensions/install", {
+    template: "task-digest",
+  });
+  const prefix = `/api/extensions/${extension.id}`;
+  // Hooks of this template do not run here, so the log rows are synthetic.
+  const agents = [seed!.agents.lead, null, seed!.agents.workerA, null];
+  const runs = Array.from({ length: 8 }, (_, index) => ({
+    id: `run-${index}`,
+    extensionId: extension.id,
+    version: 1,
+    event: "script.schedule",
+    action: "continue",
+    durationMs: 10 + index,
+    message: `synthetic run ${index}`,
+    agentId: agents[index % agents.length],
+    subject: `subject-${index}`,
+    createdAt: new Date(Date.now() - index * 60_000).toISOString(),
+  }));
+  try {
+    await page.route(
+      (url) => url.pathname === `${prefix}/runs`,
+      (route) => route.fulfill({ json: { runs } }),
+    );
+    await page.goto(`/settings/extensions/${extension.id}`);
+    const sheet = page.getByRole("dialog");
+    const header = sheet.getByRole("columnheader", { name: /Initiating agent/ });
+    const help = header.getByRole("button", { name: "About Initiating agent" });
+    const text = page.getByText(/^The agent whose own request started this run\./);
+    // Wide columns past Duration sit outside the rendered column window.
+    await expect(sheet.getByRole("gridcell", { name: "10 ms" })).toBeVisible();
+    const sort = await header.getAttribute("aria-sort");
+
+    await help.click();
+    await expect(text).toBeVisible();
+    // The explanation sits on top of the rows, on its own background.
+    const layer = await text.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const top = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      const panel = node.closest("[data-slot=popover-content]") ?? node;
+      const row = document.querySelector(".ag-center-cols-container .ag-row");
+      return {
+        onTop: top !== null && node.contains(top),
+        background: getComputedStyle(panel).backgroundColor,
+        overRows: (row?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY) < box.bottom,
+      };
+    });
+    expect(layer.onTop).toBe(true);
+    expect(layer.overRows).toBe(true);
+    expect(layer.background).not.toMatch(/^transparent$|rgba\(.*, 0\)$|\/ 0(\.\d+)?\)$/);
+    expect(await header.getAttribute("aria-sort")).toBe(sort);
+    await page.keyboard.press("Escape");
+    await expect(text).toBeHidden();
+    await expect(help).toBeFocused();
+
+    // Keyboard: Tab moves from the header cell to its help button, and Enter opens it.
+    await header.focus();
+    await page.keyboard.press("Tab");
+    await expect(help).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(text).toBeVisible();
+    expect(await header.getAttribute("aria-sort")).toBe(sort);
+    await page.keyboard.press("Escape");
+    await expect(text).toBeHidden();
+    await expect(sheet).toBeVisible();
+
+    // A touch tap opens the help too. AG Grid sorts on a header tap by itself.
+    const touch = await browser.newContext({
+      hasTouch: true,
+      viewport: page.viewportSize(),
+      storageState: await page.context().storageState(),
+    });
+    try {
+      const tab = await touch.newPage();
+      await tab.route(
+        (url) => url.pathname === `${prefix}/runs`,
+        (route) => route.fulfill({ json: { runs } }),
+      );
+      await tab.goto(page.url());
+      const touchHeader = tab
+        .getByRole("dialog")
+        .getByRole("columnheader", { name: /Initiating agent/ });
+      await touchHeader.getByRole("button", { name: "About Initiating agent" }).tap();
+      await expect(tab.getByText(/^The agent whose own request started this run\./)).toBeVisible();
+      expect(await touchHeader.getAttribute("aria-sort")).toBe(sort);
+    } finally {
+      await touch.close();
+    }
+
+    // A click on the label still sorts.
+    await header.getByText("Initiating agent", { exact: true }).click();
+    await expect(header).not.toHaveAttribute("aria-sort", sort ?? "none");
+    await clean.assertClean();
+  } finally {
+    await api.delete(prefix);
+  }
+});

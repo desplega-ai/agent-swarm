@@ -37,7 +37,9 @@ const FIELD_LABELS: Record<string, string> = {
   modelTier: "model tier",
   profile: "model profile",
   modelGroup: "model group",
-  key: "key",
+  // The asset key groups an asset (`shared/...` or `personal/<user>/...`).
+  // A bare "key" reads like the operator key or an API key.
+  key: "asset key (group path)",
   input: "input variables",
   cooldown: "cooldown",
   triggers: "triggers",
