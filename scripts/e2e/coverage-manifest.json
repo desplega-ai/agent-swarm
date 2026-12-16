@@ -425,9 +425,25 @@
       "description": "A pre.credential.select extension filters and reorders the keys GET /api/keys/available returns; no hook, a throw, a timeout, a block or a key not offered leaves the list unchanged",
       "scenarios": ["credential-select-hook"]
     },
+    "extension-memory-veto": {
+      "description": "A pre.memory.write extension blocks marked memory stores, edits, moves and deletes over MCP, HTTP DELETE (409), the script SDK and inject-learning: no row changes and no post.memory.changed; a throwing handler fails open, the probe's own nested write is not judged, a later chunk is judged as its document's first chunk, names and tags arrive scrubbed, an edit or delete judged before a concurrent write refuses with a conflict, task completion never reaches the hook, and without the probe the write goes through",
+      "scenarios": ["memory-write-veto"]
+    },
+    "extension-schedule-veto": {
+      "description": "A pre.schedule.fire extension blocks run-now before dispatch: HTTP 409 and an MCP tool error, no task, a recurring schedule keeps its next run and no lastRunAt, a one-time schedule is consumed; an untagged schedule still runs",
+      "scenarios": ["schedule-fire-veto"]
+    },
     "extension-native-tools": {
       "description": "The real hook and codex-hook commands report native tool calls to an extension: sentinel blocked, rewritten, control passes, API down passes, no extension means no round trip",
       "scenarios": ["native-tool-hooks"]
+    },
+    "extension-post-events": {
+      "description": "A real extension receives post.schedule.fired for HTTP and MCP run-now, a one-time run-now and a failing workflow target, and post.memory.changed for a multi-chunk agent store, a swarm store, edit, move and delete: one event each, ids and fixed errors only, no template, content or agent-scope name, key or tags; an unchanged edit announces nothing",
+      "scenarios": ["extension-post-events"]
+    },
+    "claude-dynamic-prompt-cache-ttl": {
+      "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",
+      "scenarios": ["core-prompt-cache-ttl"]
     },
     "hook-stop-after-close": {
       "description": "The real hook command stops Claude Code after a successful closing call (store-progress completed or failed, defer-task) on the session's own task, and does the Stop work first; a progress note, a refused call, another task, a subagent or a session with no task does not stop",
@@ -733,7 +749,13 @@
     },
     "script-sdk-calls": {
       "description": "A script drives ctx.swarm (kv, agent, tasks, memory rating aliases, read-only SQL), ctx.fs/ctx.sh scratch filesystem and ctx.stdlib on both executors, with effects visible through the API. Failed calls throw a typed SwarmToolError, and an unknown ctx.swarm method names the closest exposed ones.",
-      "scenarios": ["script-sdk-calls", "script-memory-rate", "script-tool-errors"]
+      "scenarios": [
+        "script-sdk-calls",
+        "script-memory-rate",
+        "script-tool-errors",
+        "script-fs-private-agent-fs",
+        "script-fs-stored-agent-fs-url"
+      ]
     },
     "script-tool-idempotency": {
       "description": "An Idempotency-Key on the scripts MCP bridge runs a write once and answers repeats from the first result; read-only tools, refusals and unkeyed calls run every time, and keys are scoped to the caller. One-off runs dedupe with an explicit per-call key, or with a run-level idempotencyKey on the script-run tool or API that keys every call, nested script_run included. A durable run re-executed after an API restart repeats none of its ctx.swarm writes.",

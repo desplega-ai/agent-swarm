@@ -1060,6 +1060,11 @@ echo ""
 # into .local would otherwise block worker-side mkdir into .local/share.
 chown -R worker:worker /home/worker/.local 2>/dev/null || true
 
+# Reclaim the glab config for worker. `glab auth login` above runs as root and
+# creates this directory root-owned (0750, files 0600), so every glab call by
+# worker, even `glab --version`, fails with "permission denied".
+chown -R worker:worker /home/worker/.config/glab-cli 2>/dev/null || true
+
 # Reclaim /home/worker/.claude for worker before dropping privileges.
 # The harness runs `mkdir /home/worker/.claude/session-env/<session-id>` as the
 # worker user before spawning each shell. If root wrote into .claude earlier in

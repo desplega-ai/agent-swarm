@@ -5136,6 +5136,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{id}/prompt-cache-ttl": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Prompt cache TTL for a Claude session of this agent that starts now */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Task of the starting session; its own row is ignored */
+                    taskId?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description ttl is null when CLAUDE_PROMPT_CACHE_TTL_DYNAMIC is off for the agent or an explicit TTL row exists */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string|null} */
+                            ttl: "5m" | "1h" | null;
+                            /** @enum {string} */
+                            reason: "disabled" | "explicit" | "recent-activity" | "live-session" | "cold";
+                        };
+                    };
+                };
+                /** @description Agent not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{id}/runtime-instances": {
         parameters: {
             query?: never;
@@ -13184,6 +13239,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description A `pre.memory.write` extension handler blocked the delete (`blockedBy` names it), or the memory changed while the handler ran */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            blockedBy?: {
+                                id: string;
+                                name: string;
+                            };
+                        };
                     };
                 };
             };
@@ -23176,6 +23246,15 @@ export interface paths {
                 };
                 /** @description Schedule not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension's pre.schedule.fire hook blocked the run */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
