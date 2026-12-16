@@ -1472,6 +1472,8 @@ export const upgradeExtensionAssetHashes: Scenario = {
             sql`UPDATE extensions SET name = ${unsafeExtName} WHERE id = ${disabled.extensionId}`,
             sql`UPDATE agents SET name = ${`ext:${unsafeExtName}`}, description = ${`System agent for extension ${unsafeExtName}`} WHERE id = ${disabled.agentId}`,
             sql`UPDATE extension_assets SET name = ${unsafeAssetName} WHERE id = ${unverifiedWorkflow.id}`,
+            // Make the startup load fail, so the loader warning must render the unsafe name.
+            sql`UPDATE extension_versions SET "contentHash" = 'e2e-unverifiable-digest' WHERE "extensionId" = ${disabled.extensionId}`,
           ],
           beforeStart(db) {
             expect(!marker(db), "log-safety fixture was already converted");
@@ -1511,6 +1513,16 @@ export const upgradeExtensionAssetHashes: Scenario = {
               `[extensions] Legacy cleanup deferred: live references require review (scheduled_tasks.targetAgentId) agentId=${disabled.agentId} extensionName="bad\\nline\\u2028\\u009b31m API_KEY=[REDACTED:API_KEY]"`,
             ),
           `deferred cleanup warning was multiline or unredacted: ${deferredLine ?? "missing"}`,
+        );
+        const loaderLine = lines.find((line) => line.includes('[extensions] Load failed for "bad'));
+        expect(
+          !log.includes("bad\nline") &&
+            Boolean(loaderLine) &&
+            !hasUnsafeControl(loaderLine!) &&
+            loaderLine!.includes(
+              `[extensions] Load failed for "bad\\nline\\u2028\\u009b31m API_KEY=[REDACTED:API_KEY]": The extension snapshot digest cannot be verified`,
+            ),
+          `extension loader warning was multiline or unredacted: ${loaderLine ?? "missing"}`,
         );
       } finally {
         await sut.stop();
