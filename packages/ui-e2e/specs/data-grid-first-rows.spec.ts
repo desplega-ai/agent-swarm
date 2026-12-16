@@ -46,11 +46,7 @@ test("agents grid shows an overlay, not an empty body, until its rows draw", asy
 
 // A quick filter that hides every row draws none, so the first-rows wait must
 // end on the filtered model and show the empty state instead of loading forever.
-test("a quick filter that matches nothing shows the empty state", async ({
-  page,
-  seed,
-  clean,
-}) => {
+test("a quick filter that matches nothing shows the empty state", async ({ page, seed, clean }) => {
   test.skip(!seed, "remote run without seed");
   await page.goto("/skills?search=e2e-no-such-skill-zz");
   await expect(page.getByText("No skills found")).toBeVisible();
