@@ -72,7 +72,8 @@ async function prepare(extension: ExtensionRow) {
   const baselines = new Map<string, string>();
   const history: ExtensionVersion[] = [];
   // A cron or input edit could have blocked an earlier upgrade. Only the active
-  // manifest can declare a name. Older versions can prove its last written hash.
+  // manifest can declare a name. Any other verified version can prove its last
+  // written hash, including a newer version before a rollback.
   const unresolved = rows.filter((row) => {
     if (row.state !== "managed" || (row.kind !== "schedule" && row.kind !== "workflow"))
       return false;
@@ -81,7 +82,7 @@ async function prepare(extension: ExtensionRow) {
   });
   if (unresolved.length) {
     for (const prior of await repo.listVersions(extension.id)) {
-      if (prior.version >= extension.activeVersion) continue;
+      if (prior.version === extension.activeVersion) continue;
       const previous = await inspectSnapshot(prior);
       if (!previous?.items) continue;
       const before = baselines.size;
