@@ -44,6 +44,40 @@ test("agents grid shows an overlay, not an empty body, until its rows draw", asy
   await clean.assertClean();
 });
 
+// The Agents list must not wait on the ~7 MB models.dev snapshot chunk: with
+// that chunk held, the lead's row still draws with its name and status.
+test("agents grid draws its rows before the models snapshot loads", async ({
+  page,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let intercepted = false;
+  await page.route("**/assets/modelsdev-cache-*.js", async (route) => {
+    intercepted = true;
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.goto("/agents", { waitUntil: "domcontentloaded" });
+    // main.tsx preloads the chunk on idle, so the hold is live before the row checks.
+    await expect.poll(() => intercepted).toBe(true);
+    const lead = page.locator(".ag-row", {
+      has: page.locator('.ag-cell[col-id="name"]', { hasText: "e2e-lead" }),
+    });
+    await expect(lead.first()).toBeVisible();
+    await expect(lead.first().locator('.ag-cell[col-id="status"]')).not.toBeEmpty();
+  } finally {
+    release();
+  }
+
+  await clean.assertClean();
+});
+
 // A quick filter that hides every row draws none, so the first-rows wait must
 // end on the filtered model and show the empty state instead of loading forever.
 test("a quick filter that matches nothing shows the empty state", async ({ page, seed, clean }) => {
