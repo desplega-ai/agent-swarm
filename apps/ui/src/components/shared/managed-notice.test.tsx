@@ -6,9 +6,13 @@ import type { AssetForkKind, ManagedBy, WhoamiGrants } from "../../api/types";
 import { RoutesContext } from "../../lib/command-palette/routes-context";
 import { GrantsContext, type GrantsState } from "../../lib/use-can";
 
-// `bun test` cannot resolve the `@/` alias of apps/ui.
-mock.module("@/lib/utils", () => require("../../lib/utils"));
-mock.module("@/components/ui/button", () => require("../ui/button"));
+// `bun test` cannot resolve the `@/` alias of apps/ui. Pre-import modules that
+// are also reached by relative ESM imports so `mock.module` never calls
+// `require()` on an async ESM module.
+const libUtils = await import("../../lib/utils");
+mock.module("@/lib/utils", () => libUtils);
+const uiButton = await import("../ui/button");
+mock.module("@/components/ui/button", () => uiButton);
 mock.module("../../api/hooks/use-assets", () => ({
   useForkAsset: () => ({ isPending: false, mutateAsync: async () => ({}) }),
 }));
