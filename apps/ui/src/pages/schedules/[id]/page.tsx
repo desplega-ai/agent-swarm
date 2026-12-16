@@ -1196,6 +1196,11 @@ export default function ScheduleDetailPage() {
   // ManagedNotice forks a managed schedule. An independent one, such as a recovery copy
   // that only its creator can change, forks from the header.
   const canForkCopy = managedGate.supported && !managedBy && forkAccess.canFork;
+  // A refused run starts nothing, so say why (for example a pause for caller review).
+  const runScheduleNow = () =>
+    runNow.mutate(schedule.id, {
+      onError: (error) => toast.error(automationErrorText(error.message, "schedule")),
+    });
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
@@ -1220,7 +1225,7 @@ export default function ScheduleDetailPage() {
                 size="icon"
                 className="shrink-0"
                 aria-label="Run now"
-                onClick={() => runNow.mutate(schedule.id)}
+                onClick={runScheduleNow}
                 disabled={!schedule.enabled || runNow.isPending}
               >
                 <Play />
@@ -1333,7 +1338,7 @@ export default function ScheduleDetailPage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => runNow.mutate(schedule.id)}
+                onClick={runScheduleNow}
                 disabled={!schedule.enabled || runNow.isPending}
               >
                 <Play className="h-3 w-3 mr-1" /> Run Now

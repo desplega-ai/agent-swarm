@@ -43,6 +43,10 @@ type Schedule = {
 const NO_CREATOR =
   "The operator key gives the copy no creator, so each run of the copy pauses. To run it, open the copy with your own token and select Fork.";
 
+/** The steps after a refused manual run (`CALLER_REVIEW_ACTION`, src/http/schedules.ts). */
+const RUN_REFUSAL_STEPS =
+  "No run started. To run this content, fork the schedule with your own user token or as the Lead. The fork starts disabled and has you as its creator. Review the fork, then enable it and run it.";
+
 const repHref = (extId: string, id: string) => `/settings/extensions/${extId}#replacement-${id}`;
 const restoreUrl = (extId: string, kind: Kind, id: string) =>
   `/api/extensions/${extId}/assets/${kind}/${id}/restore`;
@@ -724,8 +728,29 @@ test.describe("built-in extensions @local", () => {
           await expect(admin.api.post(`/api/schedules/${copyId}/run`, {})).rejects.toThrow(
             "failed: 403",
           );
-          const paused = await api.get<{ lastErrorMessage?: string }>(`/api/schedules/${copyId}`);
+          type Run = { lastErrorMessage?: string; lastRunAt?: string; nextRunAt?: string };
+          const paused = await api.get<Run>(`/api/schedules/${copyId}`);
           expect(paused.lastErrorMessage).toContain("caller review");
+          // Each Run now control (desktop header and phone header) shows the refusal with
+          // the fork steps. A control that drops the refusal leaves the admin with no reason.
+          for (const [viewport, control] of [
+            [{ width: 1440, height: 900 }, "Run Now"],
+            [{ width: 390, height: 844 }, "Run now"],
+          ] as const) {
+            await tab.setViewportSize(viewport);
+            await tab.goto(`/schedules/${copyId}`);
+            const refused = tab.waitForResponse(
+              (r) => new URL(r.url()).pathname === `/api/schedules/${copyId}/run`,
+            );
+            await btn(tab, control).click();
+            expect((await refused).status()).toBe(403);
+            const refusal = tab.getByText(/^Execution paused for caller review: /);
+            await expect(refusal).toBeVisible();
+            await expect(refusal).toContainText(RUN_REFUSAL_STEPS);
+          }
+          await tab.setViewportSize({ width: 1440, height: 900 });
+          const after = await api.get<Run>(`/api/schedules/${copyId}`);
+          expect([after.lastRunAt, after.nextRunAt]).toEqual([paused.lastRunAt, paused.nextRunAt]);
           await admin.api.patch(`/api/schedules/${copyId}`, { enabled: false });
         }
 
@@ -769,7 +794,10 @@ test.describe("built-in extensions @local", () => {
           await expect(toggle).not.toBeChecked();
         }
       }
+      const copyRun = `403 POST /api/schedules/${copies[0]!.id}/run`;
       expect(refusals).toEqual([
+        copyRun,
+        copyRun,
         expect.stringMatching(new RegExp(`^400 (PUT|PATCH) /api/workflows/${forks[1]!.id}$`)),
       ]);
       expect(pageErrors).toEqual([]);
