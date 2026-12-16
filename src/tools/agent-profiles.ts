@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { AgentProfileMutationError, mutateAgentProfile } from "@/be/agent-profiles";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { resolvePrincipalFromAuth } from "@/http/request-principal";
+import { resolvePrincipalFromAuth, writePrincipal } from "@/http/request-principal";
 import { AgentProfileDeleteSchema, AgentProfileUpdateSchema } from "@/types";
 import { authUserId, getCurrentRequestAuth } from "@/utils/request-auth-context";
 import {
@@ -24,6 +24,15 @@ function profileCaller(requestInfo: RequestInfo) {
     source: "mcp" as const,
     resolve: async () => {
       const auth = getCurrentRequestAuth();
+      // Page code is agent-authored: it writes as the page's agent, never with the
+      // viewer's grants, and the viewer is not the person behind the write.
+      if (auth?.page) {
+        const pageAgentId = auth.page.executionAgentId;
+        return {
+          principal: await writePrincipal(auth, pageAgentId),
+          actor: await resolveTaskAuditUserId(undefined, pageAgentId),
+        };
+      }
       return {
         principal: await resolvePrincipalFromAuth(auth, requestInfo.agentId, {
           precedence: "agent-first",

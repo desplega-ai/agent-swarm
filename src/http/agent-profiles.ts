@@ -6,7 +6,7 @@ import {
   agentProfileSummary,
   mutateAgentProfile,
 } from "../be/agent-profiles";
-import { resolveHttpAuditUserId } from "../be/audit-user";
+import { resolveHttpAuditUserId, resolveTaskAuditUserId } from "../be/audit-user";
 import { getManagedBy, withManagedBy } from "../be/extensions/ownership";
 import { getStorage } from "../be/storage";
 import { can } from "../rbac";
@@ -16,7 +16,8 @@ import {
   AgentProfileSummarySchema,
   AgentProfileUpdateSchema,
 } from "../types";
-import { agentFirstPrincipal } from "./request-principal";
+import { getRequestAuth } from "../utils/request-auth-context";
+import { agentFirstPrincipal, writePrincipal } from "./request-principal";
 import { route } from "./route-def";
 import { jsonError } from "./utils";
 
@@ -119,10 +120,22 @@ export async function handleAgentProfiles(
         matched === deleteProfile ? { revision: parsed.body.revision, delete: true } : parsed.body,
         {
           source: "http",
-          resolve: async () => ({
-            principal: await agentFirstPrincipal(req, agentId),
-            actor: await resolveHttpAuditUserId(req, agentId),
-          }),
+          resolve: async () => {
+            const auth = getRequestAuth(req);
+            // Page code is agent-authored: it writes as the page's agent, never with the
+            // viewer's grants, and the viewer is not the person behind the write.
+            if (auth?.page) {
+              const pageAgentId = auth.page.executionAgentId;
+              return {
+                principal: await writePrincipal(auth, pageAgentId),
+                actor: await resolveTaskAuditUserId(undefined, pageAgentId),
+              };
+            }
+            return {
+              principal: await agentFirstPrincipal(req, agentId),
+              actor: await resolveHttpAuditUserId(req, agentId),
+            };
+          },
         },
       );
       if (result.profile) updateProfile.respond(res, 200, result.profile);
