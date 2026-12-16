@@ -155,7 +155,7 @@ export function PoolAgentProfilePicker({
           >
             <div className="flex flex-wrap items-center gap-2">
               <span className="min-w-0 truncate font-mono text-sm font-medium">{shown.name}</span>
-              <ManagedByBadge managedBy={shown.managedBy} />
+              <ManagedByBadge managedBy={shown.managedBy} newTab />
               <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 Revision {shown.revision}
               </span>

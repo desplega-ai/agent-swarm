@@ -94,5 +94,20 @@ describe("links to the owning extension", () => {
     expect(html).toContain('href="/settings/extensions/ext-1"');
     const badge = render(operatorTab, <ManagedByBadge managedBy={managedBy} />);
     expect(badge).toContain('href="/settings/extensions/ext-1"');
+    expect(badge).not.toContain('target="_blank"');
+  });
+
+  test("a badge inside a form opens the extension in a new tab", () => {
+    const badge = render(operatorTab, <ManagedByBadge managedBy={managedBy} newTab />);
+    expect(badge).toContain('href="/settings/extensions/ext-1"');
+    expect(badge).toContain('target="_blank"');
+    expect(badge).toContain('rel="noopener noreferrer"');
+  });
+
+  test("the linked badge keeps the case of the extension name", () => {
+    const badge = render(operatorTab, <ManagedByBadge managedBy={managedBy} />);
+    const classes = /class="([^"]*)"/.exec(badge)?.[1].split(" ") ?? [];
+    expect(classes).toContain("normal-case");
+    expect(classes).not.toContain("uppercase");
   });
 });

@@ -95,7 +95,7 @@ export default function ScriptsPage() {
         minWidth: 200,
         cellRenderer: (params: { value: string; data?: ScriptListItem }) => (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-semibold">{params.value}</span>
+            <span className="max-w-full shrink-0 truncate font-semibold">{params.value}</span>
             {showOwner && params.data?.managedBy ? (
               <ManagedByBadge managedBy={params.data.managedBy} />
             ) : null}
