@@ -55,6 +55,11 @@ type ApplyPreTaskCreateArgs = {
   options: CreateTaskOptions;
   origin: TaskCreateOrigin;
   requestInfo?: RequestInfo;
+  /**
+   * The verified agent behind a request without `requestInfo`, such as a REST call by an agent.
+   * The run log records it as the initiating agent. Hooks do not see it.
+   */
+  initiatorAgentId?: string;
   slack?: TaskCreateEvent["slack"];
   /** The caller's escape hatch for an uncatalogued `model`; the harness check ignores it. */
   allowCustomModel?: boolean;
@@ -88,6 +93,8 @@ export async function applyPreTaskCreate(
   args: ApplyPreTaskCreateArgs,
 ): Promise<ApplyPreTaskCreateResult> {
   const creatingExtensionId = args.requestInfo?.extension?.extensionId;
+  // Never the assignee or the stored creator: routing picks the one, and follow-ups inherit the other.
+  const initiatorAgentId = args.requestInfo?.agentId || args.initiatorAgentId || undefined;
   const origin = args.requestInfo?.extension
     ? (`extension:${args.requestInfo.extension.name}` as const)
     : args.origin;
@@ -124,6 +131,7 @@ export async function applyPreTaskCreate(
       workflowEventBus.emit("task.create_blocked", {
         ...event,
         skipExtensionId: creatingExtensionId,
+        initiatorAgentId,
       });
     } catch (error) {
       console.error(
@@ -148,6 +156,7 @@ export async function applyPreTaskCreate(
     },
     {
       skipExtensionId: creatingExtensionId,
+      initiatorAgentId,
       transformModify: ({ data, currentPayload, extension }) => {
         const currentOptions = (currentPayload.options ?? {}) as CreateTaskOptions;
         const filtered: Record<string, unknown> = {};

@@ -799,6 +799,24 @@ export const extensionsHookless: Scenario = {
         );
       }
       await probeHook(1);
+      // Routing assigned the operator's task to a Lead. The run names no initiating agent.
+      let createdRun: Record<string, unknown> | undefined;
+      await pollUntil(
+        async () => {
+          const runs = await ctx.api("GET", `/api/extensions/${id}/runs`);
+          expectStatus(runs, [200], "read the hook run");
+          createdRun = asRecords(runs.json, "runs").find(
+            (run) => run.event === "post.task.created",
+          );
+          return Boolean(createdRun);
+        },
+        8_000,
+        100,
+      );
+      expect(
+        createdRun && createdRun.version === 3 && createdRun.agentId === null,
+        `post.task.created run is ${JSON.stringify(createdRun)}`,
+      );
       const draft = await install(
         ctx,
         {

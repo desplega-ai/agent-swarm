@@ -307,6 +307,16 @@ export default extension;
         expect(event.context).toEqual(context);
         expect(event.requester).toEqual(requester);
       }
+      // The stored creator stays in `requester`, but no verified agent made these requests.
+      let runs = await listExtensionRuns(recorder.id);
+      for (const deadline = Date.now() + 3_000; runs.length < 2 && Date.now() < deadline; ) {
+        await Bun.sleep(10);
+        runs = await listExtensionRuns(recorder.id);
+      }
+      expect(runs.map(({ event, agentId }) => ({ event, agentId }))).toEqual([
+        { event: "post.task.blocked", agentId: null },
+        { event: "post.task.blocked", agentId: null },
+      ]);
     });
   });
 
@@ -813,7 +823,7 @@ export default extension;
       contextKey: "task:agentmail:thread-1",
     });
     await startTask(apiTask.id);
-    const completedApi = await completeTask(apiTask.id, "done by API");
+    const completedApi = await completeTask(apiTask.id, "done by API", { statusKind: "agent" });
     const followUp = await createWorkerTaskFollowUp({
       task: completedApi!,
       status: "completed",
@@ -822,11 +832,15 @@ export default extension;
     expect(followUp).toMatchObject({ agentId: lead.id, parentTaskId: apiTask.id, priority: 50 });
 
     const chronological = (await listExtensionRuns(extension.id)).reverse();
-    expect(chronological.map(({ event, action }) => ({ event, action }))).toEqual([
-      { event: "pre.task.followUp", action: "block" },
-      { event: "pre.task.followUp", action: "continue" },
-      { event: "pre.task.create", action: "continue" },
-    ]);
+    // Only a completion that the worker reported names the worker. The server creates the
+    // follow-up itself, so its pre.task.create run has no initiating agent.
+    expect(chronological.map(({ event, action, agentId }) => ({ event, action, agentId }))).toEqual(
+      [
+        { event: "pre.task.followUp", action: "block", agentId: null },
+        { event: "pre.task.followUp", action: "continue", agentId: worker.id },
+        { event: "pre.task.create", action: "continue", agentId: null },
+      ],
+    );
 
     await disableExtension(extension.id);
     const secondSlackTask = await createTaskExtended("Second Slack work", {

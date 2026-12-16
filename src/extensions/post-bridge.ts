@@ -54,8 +54,11 @@ const onTaskCreated = observed("task.created", async (data) => {
 });
 
 const onTaskBlocked = observed("task.create_blocked", async (data) => {
-  const { skipExtensionId, ...event } = data as TaskBlockedEvent & { skipExtensionId?: string };
-  await dispatchPost("post.task.blocked", event, { skipExtensionId });
+  const { skipExtensionId, initiatorAgentId, ...event } = data as TaskBlockedEvent & {
+    skipExtensionId?: string;
+    initiatorAgentId?: string;
+  };
+  await dispatchPost("post.task.blocked", event, { skipExtensionId, initiatorAgentId });
 });
 
 const onTaskCompleted = observed("task.completed", async (data) => {

@@ -1,6 +1,7 @@
 import { sql, sqlIdent } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
+import { createUser, grantFixtureAdmin } from "./core-helpers";
 import {
   Cleanup,
   callTool,
@@ -24,6 +25,7 @@ async function extensionRow(ctx: ScenarioContext, id: string): Promise<Record<st
  * The extension routes and tools the `extensions` scenario leaves out: authoring type definitions,
  * the version list, the run log, and the lead-gated enable, disable, activate-version and delete
  * tools (worker refusals included). Installs only catalog templates and removes what it installs.
+ * The run log names an initiating agent only for an agent's own request, never the assignee.
  */
 export const platformbExtensions: Scenario = {
   name: "platformb-extensions",
@@ -197,6 +199,66 @@ export const platformbExtensions: Scenario = {
           String(block.subject).includes("no ticket here"),
         `Block run is ${JSON.stringify(block)}`,
       );
+      // Routing gave the operator's task to a Lead. The operator request has no agent.
+      expect(block.agentId === null, `An operator block names agent ${String(block.agentId)}`);
+
+      // --- the initiating agent is the caller: a person has none, an agent is itself.
+      const humanId = await createUser(ctx, "extension-initiator");
+      await grantFixtureAdmin(ctx, humanId);
+      response = await ctx.api("POST", `/api/users/${humanId}/mcp-tokens`, { body: {} });
+      expectStatus(response, [200], "create a user token for the human caller");
+      const humanKey = asString(asRecord(response.json).plaintext, "user token");
+      response = await ctx.api("POST", "/api/tasks", {
+        apiKey: humanKey,
+        body: {
+          task: `human pinned no ticket ${ctx.nonce}`,
+          agentId: workerId,
+          routingReason: "human_pinned",
+        },
+      });
+      expectStatus(response, [422], "the hook blocks a signed-in user's pinned task");
+      response = await ctx.api("POST", "/api/tasks", {
+        agentId: workerId,
+        body: { task: `worker routed no ticket ${ctx.nonce}` },
+      });
+      expectStatus(response, [422], "the hook blocks a worker's REST task");
+      const sent = expectToolOk(
+        await callTool(leadConn, "send-task", {
+          task: `lead sends ENG-1 ${ctx.nonce}`,
+          agentId: workerId,
+          routingReason: "skill",
+          routingNote: "The worker owns the extension probe.",
+        }),
+        "lead send-task to the worker",
+      );
+      taskIds.push(asString(asRecord(sent.data.task).id, "lead-sent task"));
+      response = await ctx.api("GET", `/api/extensions/${extensionId}/runs`);
+      expectStatus(response, [200], "list runs after the initiator probes");
+      const initiators = asRecords(response.json, "runs");
+      const initiator = (text: string) => {
+        const run = initiators.find((candidate) => String(candidate.subject).includes(text));
+        expect(run, `The run log has no entry for "${text}"`);
+        return {
+          origin: String(run.subject).split(":")[0],
+          action: run.action,
+          agent: run.agentId,
+        };
+      };
+      for (const [text, expected] of [
+        // A signed-in user is a person, not an agent. The worker is only the assignee.
+        ["human pinned no ticket", { origin: "rest", action: "block", agent: null }],
+        // A worker's REST request names the worker, not the Lead that routing picked.
+        ["worker routed no ticket", { origin: "rest", action: "block", agent: workerId }],
+        // A verified MCP call names its caller, not the worker it assigns.
+        ["lead sends ENG-1", { origin: "mcp", action: "continue", agent: leadId }],
+      ] as const) {
+        const actual = initiator(text);
+        expect(
+          JSON.stringify(actual) === JSON.stringify(expected),
+          `Run for "${text}" is ${JSON.stringify(actual)}, expected ${JSON.stringify(expected)}`,
+        );
+      }
+
       response = await ctx.api("GET", `/api/extensions/${extensionId}/runs?limit=1`);
       expectStatus(response, [200], "list runs with a limit");
       expect(asRecords(response.json, "runs").length === 1, "limit=1 did not cap the run log");

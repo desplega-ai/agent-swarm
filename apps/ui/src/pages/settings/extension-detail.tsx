@@ -244,14 +244,21 @@ function RunLogGrid({ runs, extensionName }: { runs: ExtensionRun[]; extensionNa
       },
       {
         headerName: "Initiating agent",
+        headerTooltip:
+          "The agent whose own request started this run. Empty when a person, an integration or the system started it.",
         field: "agentId",
-        width: 120,
+        width: 160,
         suppressSizeToFit: true,
-        cellRenderer: (p: ICellRendererParams<ExtensionRun>) => (
-          <span className="font-mono text-xs text-muted-foreground" title={p.data?.agentId ?? ""}>
-            {p.data?.agentId ? p.data.agentId.slice(0, 8) : "—"}
-          </span>
-        ),
+        cellRenderer: (p: ICellRendererParams<ExtensionRun>) =>
+          p.data?.agentId ? (
+            <span title={p.data.agentId}>
+              <AgentLink agentId={p.data.agentId} />
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground" title="No agent started this run">
+              —
+            </span>
+          ),
       },
       {
         headerName: "Subject",

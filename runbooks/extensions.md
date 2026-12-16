@@ -633,6 +633,12 @@ The server revokes that credential when the run ends.
 
 Permission records contain the installation ID and version. Script records also identify the run or workflow step.
 The extension run history distinguishes the runtime version from an initiating agent.
+The initiating agent is the agent whose own request caused the event, such as a tool call, an MCP `send-task` or a REST request with an agent identity.
+The run log never uses the task's assignee or stored creator as the initiator.
+It names the assignee only for task progress and for a completion, failure or skip that the assignee reported.
+A person, an integration, a workflow or the system leaves the field empty.
+Schedule fires leave the field empty, run-now requests included. The schedule's creator is not the initiator.
+Runs that earlier releases recorded can show the assigned agent for these events.
 Durable event origins preserve recursion control after restart and uninstall.
 
 These SDK checks do not sandbox trusted hooks. Hooks execute inside the API process.

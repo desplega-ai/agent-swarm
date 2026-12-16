@@ -10,7 +10,14 @@ import type { ExtensionHandler, LoadedExtension } from "./loader";
 
 type PreEventName = Extract<keyof SwarmEventMap, `pre.${string}`>;
 type PostEventName = Extract<keyof SwarmEventMap, `post.${string}`>;
-type DispatchOptions = { skipExtensionId?: string };
+type DispatchOptions = {
+  skipExtensionId?: string;
+  /**
+   * The verified agent behind a request whose payload has no `requestInfo`, such as a REST call.
+   * Only the run log reads it. Hooks never see it.
+   */
+  initiatorAgentId?: string;
+};
 type PreDispatchOptions<E extends PreEventName> = DispatchOptions & {
   /** Per-handler time limit for a hot path; never above `EXTENSION_HANDLER_TIMEOUT_MS`. */
   timeoutMs?: number;
@@ -102,11 +109,6 @@ function snippet(text: unknown, max = 80): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-/**
- * Who and what a run row refers to, so the run log can say which agent was
- * blocked and on what. Never stores the full payload: subjects are short and
- * secret-scrubbed.
- */
 function field(source: unknown, ...path: string[]): unknown {
   let current: unknown = source;
   for (const key of path) {
@@ -121,8 +123,38 @@ function stringField(source: unknown, ...path: string[]): string | null {
   return typeof value === "string" ? value : null;
 }
 
-export function runContext(event: keyof SwarmEventMap, payload: unknown): RunContext {
-  const requestAgent = stringField(payload, "requestInfo", "agentId");
+/** An agent ID, or null when absent or empty (extension calls send an empty `x-agent-id`). */
+function agentField(source: unknown, ...path: string[]): string | null {
+  return stringField(source, ...path) || null;
+}
+
+// Terminal status kinds where the assignee's own session or runner chose the outcome.
+// See TASK_STATUS_KINDS in src/types.ts.
+const ASSIGNEE_DECIDED_KINDS = new Set(["agent", "runner", "deferred"]);
+
+/** The assignee of a finished task, when its status kind says the assignee ended it. */
+function assigneeThatDecided(task: unknown): string | null {
+  const kind = stringField(task, "statusKind");
+  return kind && ASSIGNEE_DECIDED_KINDS.has(kind) ? agentField(task, "agentId") : null;
+}
+
+/**
+ * What a run row refers to: the initiating agent and a short subject.
+ *
+ * The initiating agent is the agent whose own request caused the event. Record it only from
+ * verified request data: `requestInfo`, the dispatch's `initiatorAgentId`, or a field that the
+ * server fills from the caller. Never use the assignee or the creator of a task as the
+ * initiator: routing can assign a task to the Lead, and a follow-up inherits its creator.
+ * People, integrations and system work have no initiating agent.
+ *
+ * The full payload is never stored. Subjects are short and secret-scrubbed.
+ */
+export function runContext(
+  event: keyof SwarmEventMap,
+  payload: unknown,
+  initiatorAgentId?: string,
+): RunContext {
+  const requestAgent = agentField(payload, "requestInfo", "agentId");
   let agentId: string | null = null;
   let subject: string | null = null;
   switch (event) {
@@ -132,20 +164,23 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `tool ${stringField(payload, "tool") ?? "?"}`;
       break;
     case "pre.task.create":
-      agentId = requestAgent ?? stringField(payload, "options", "agentId");
+      agentId = requestAgent ?? (initiatorAgentId || null);
       subject = `${stringField(payload, "origin") ?? "?"}: ${snippet(field(payload, "description"))}`;
       break;
     case "post.task.blocked":
-      agentId = stringField(payload, "requester", "agentId");
+      // `requester.agentId` can be the task's stored creator. Only the blocked request counts.
+      agentId = initiatorAgentId || null;
       subject = `${stringField(payload, "origin") ?? "?"}: ${stringField(payload, "extension", "name") ?? "?"}`;
       break;
     case "pre.task.followUp":
-      agentId = stringField(payload, "workerAgentId");
+      agentId = assigneeThatDecided(field(payload, "completedTask"))
+        ? agentField(payload, "workerAgentId")
+        : null;
       subject =
         `task ${stringField(payload, "completedTask", "id") ?? "?"} ${stringField(payload, "status") ?? ""}`.trim();
       break;
     case "pre.task.steer":
-      agentId = stringField(payload, "sender", "agentId");
+      agentId = agentField(payload, "sender", "agentId");
       subject = `${stringField(payload, "source") ?? "?"}: task ${stringField(payload, "task", "id") ?? "?"}`;
       break;
     case "pre.slack.route":
@@ -156,7 +191,8 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `approval ${stringField(payload, "requestId") ?? "?"}: ${stringField(payload, "status") ?? "?"}`;
       break;
     case "post.task.budgetRefused":
-      agentId = stringField(payload, "agentId");
+      // The agent whose claim the budget refused.
+      agentId = agentField(payload, "agentId");
       subject = `task ${stringField(payload, "task", "id") ?? "?"}: ${stringField(payload, "cause") ?? "?"} budget`;
       break;
     // Ids only: an email subject or a WhatsApp text is personal content.
@@ -183,14 +219,15 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `jira ${stringField(payload, "action") ?? "?"}: ${stringField(payload, "issueKey") ?? "?"}`;
       break;
     case "pre.credential.select": {
-      agentId = stringField(payload, "agentId");
+      agentId = agentField(payload, "agentId");
       const taskId = stringField(payload, "taskId");
       subject = `keys ${stringField(payload, "keyType") ?? "?"}${taskId ? `: task ${taskId}` : ""}`;
       break;
     }
     // An agent-scoped memory is private: its id only, never its key.
     case "pre.memory.write": {
-      agentId = stringField(payload, "writer", "agentId");
+      // The writer is the caller of this write. Null for the operator key, a person or an extension.
+      agentId = agentField(payload, "writer", "agentId");
       const scope = stringField(payload, "target", "scope") ?? "?";
       const target =
         stringField(payload, "target", "id") ??
@@ -199,19 +236,29 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `memory ${stringField(payload, "operation") ?? "?"} ${scope}: ${target}`;
       break;
     }
+    // The scheduler fires a schedule, or a run-now request does. The event does not name that
+    // caller, and the schedule's stored creator is not the initiator.
     case "pre.schedule.fire":
     case "post.schedule.fired": {
-      agentId = stringField(payload, "schedule", "createdByAgentId");
       const outcome = stringField(payload, "outcome");
       subject = `schedule ${stringField(payload, "schedule", "name") ?? "?"}: ${stringField(payload, "trigger") ?? "?"}${outcome ? ` ${outcome}` : ""}`;
       break;
     }
+    // The heartbeat sweep starts remediation. The task's assignee is its subject.
     case "pre.heartbeat.remediate":
-      agentId = stringField(payload, "task", "agentId");
       subject = `task ${stringField(payload, "task", "id") ?? "?"} ${stringField(payload, "classification") ?? ""} -> ${stringField(payload, "proposedAction") ?? ""}`;
       break;
     default: {
-      agentId = stringField(payload, "task", "agentId");
+      // The assignee reports progress and its own outcomes. A person, the Lead, a workflow or
+      // the system can create, cancel, reopen, supersede or unassign the task.
+      if (event === "post.task.progress") agentId = agentField(payload, "task", "agentId");
+      if (
+        event === "post.task.completed" ||
+        event === "post.task.failed" ||
+        event === "post.task.skipped"
+      ) {
+        agentId = assigneeThatDecided(field(payload, "task"));
+      }
       const taskId = stringField(payload, "task", "id");
       subject = taskId ? `task ${taskId}: ${snippet(field(payload, "task", "task"))}` : null;
     }
@@ -268,6 +315,7 @@ async function markFailure(
   error: unknown,
   durationMs: number,
   payload?: unknown,
+  initiatorAgentId?: string,
 ): Promise<void> {
   const timedOut = error instanceof ExtensionTimeoutError;
   const message = scrubSecrets(error instanceof Error ? error.message : String(error));
@@ -277,7 +325,7 @@ async function markFailure(
     timedOut ? "timeout" : "error",
     durationMs,
     message,
-    runContext(event, payload),
+    runContext(event, payload, initiatorAgentId),
   );
   try {
     const next = await recordExtensionFailure(
@@ -308,6 +356,7 @@ async function runHandler(
   event: keyof SwarmEventMap,
   payload: unknown,
   timeoutMs?: number,
+  initiatorAgentId?: string,
 ): Promise<{ ok: true; result: unknown; durationMs: number } | { ok: false }> {
   const controller = new AbortController();
   const invocations = activeInvocations.get(loaded) ?? new Set<AbortController>();
@@ -367,7 +416,7 @@ async function runHandler(
   } catch (error) {
     controller.abort(new ExtensionAbortedError());
     if (error instanceof ExtensionAbortedError) return { ok: false };
-    await markFailure(loaded, event, error, Date.now() - startedAt, payload);
+    await markFailure(loaded, event, error, Date.now() - startedAt, payload, initiatorAgentId);
     return { ok: false };
   } finally {
     controller.abort(new ExtensionAbortedError());
@@ -488,6 +537,7 @@ async function runPreChain<E extends PreEventName>(
       event,
       opts?.isolatePayload ? structuredClone(currentPayload) : currentPayload,
       opts?.timeoutMs,
+      opts?.initiatorAgentId,
     );
     if (!run.ok) continue;
     const result = run.result;
@@ -504,7 +554,7 @@ async function runPreChain<E extends PreEventName>(
         "continue",
         run.durationMs,
         undefined,
-        runContext(event, currentPayload),
+        runContext(event, currentPayload, opts?.initiatorAgentId),
       );
       continue;
     }
@@ -527,7 +577,7 @@ async function runPreChain<E extends PreEventName>(
         "block",
         run.durationMs,
         reason,
-        runContext(event, currentPayload),
+        runContext(event, currentPayload, opts?.initiatorAgentId),
       );
       return {
         action: "block",
@@ -564,10 +614,17 @@ async function runPreChain<E extends PreEventName>(
           "modify",
           run.durationMs,
           undefined,
-          runContext(event, currentPayload),
+          runContext(event, currentPayload, opts?.initiatorAgentId),
         );
       } catch (error) {
-        await markFailure(loaded, event, error, run.durationMs, currentPayload);
+        await markFailure(
+          loaded,
+          event,
+          error,
+          run.durationMs,
+          currentPayload,
+          opts?.initiatorAgentId,
+        );
       }
       continue;
     }
@@ -577,6 +634,7 @@ async function runPreChain<E extends PreEventName>(
       new Error("Extension pre handler returned an invalid result"),
       run.durationMs,
       currentPayload,
+      opts?.initiatorAgentId,
     );
   }
 
@@ -600,7 +658,14 @@ export async function dispatchPost<E extends PostEventName>(
       let failed = 0;
       for (const { loaded, handler } of handlers) {
         if (registry.get(loaded.record.id) !== loaded) continue;
-        const run = await runHandler(loaded, handler, event, payload);
+        const run = await runHandler(
+          loaded,
+          handler,
+          event,
+          payload,
+          undefined,
+          opts?.initiatorAgentId,
+        );
         if (run.ok) {
           await markSuccess(loaded);
           await writeRun(
@@ -609,7 +674,7 @@ export async function dispatchPost<E extends PostEventName>(
             "continue",
             run.durationMs,
             undefined,
-            runContext(event, payload),
+            runContext(event, payload, opts?.initiatorAgentId),
           );
         } else {
           failed += 1;

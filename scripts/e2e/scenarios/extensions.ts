@@ -1,6 +1,8 @@
-import { asRecord, expect, expectStatus } from "../http";
+import { sql } from "../db";
+import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
+import { claimTask } from "./core-helpers";
 import { ask, registerLead, registerWorker } from "./slack-helpers";
 
 /**
@@ -67,6 +69,7 @@ export const extensions: Scenario = {
   async run(ctx) {
     const installedIds = new Set<string>();
     const leftoverTaskIds: string[] = [];
+    let crashedTaskId: string | undefined;
     let leadConnection: McpConnection | undefined;
     let workerConnection: McpConnection | undefined;
 
@@ -315,12 +318,68 @@ export const extensions: Scenario = {
           JSON.stringify(message).includes("completed"),
         { timeoutMs: 30_000 },
       );
+
+      // The run log names the worker for an outcome it reported. A crash that the runner reports
+      // is not the agent's decision, so that run names no agent.
+      const crashed = await ctx.api("POST", "/api/tasks", {
+        body: {
+          task: `extension crashed task ${ctx.nonce}`,
+          routingReason: "human_pinned",
+          agentId: toolWorkerId,
+          source: "api",
+        },
+      });
+      expectStatus(crashed, [201], "create a task that the runner fails");
+      crashedTaskId = asString(asRecord(crashed.json).id, "crashed task id");
+      await claimTask(ctx, toolWorkerId, crashedTaskId);
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${crashedTaskId}/finish`, {
+          agentId: toolWorkerId,
+          body: { status: "failed", failureReason: "synthetic runner crash" },
+        }),
+        [200],
+        "the runner reports a crash",
+      );
+      let outcomeRuns: Record<string, unknown>[] = [];
+      const outcomeRun = (event: string, taskId: string) =>
+        outcomeRuns.find(
+          (run) => run.event === event && String(run.subject).startsWith(`task ${taskId}:`),
+        );
+      const recorded = await pollUntil(
+        async () => {
+          const runs = await ctx.api("GET", `/api/extensions/${notifyId}/runs`);
+          expectStatus(runs, [200], "list notify-on-complete runs");
+          outcomeRuns = asRecords(runs.json, "runs");
+          return Boolean(
+            outcomeRun("post.task.completed", toolTaskId) &&
+              outcomeRun("post.task.failed", crashedTaskId!),
+          );
+        },
+        15_000,
+        200,
+      );
+      expect(recorded, `notify-on-complete runs are ${JSON.stringify(outcomeRuns)}`);
+      expect(
+        outcomeRun("post.task.completed", toolTaskId)?.agentId === toolWorkerId,
+        "The worker's own completion does not name the worker",
+      );
+      expect(
+        outcomeRun("post.task.failed", crashedTaskId)?.agentId === null,
+        "A runner crash names the assignee as the initiating agent",
+      );
       await disable(ctx, verificationId);
       await disable(ctx, notifyId);
     } finally {
       await workerConnection?.close();
       await leadConnection?.close();
       await cleanupExtensions(ctx, installedIds);
+      // The crash wakes the Lead with a follow-up. Cancel it like the other leftovers.
+      if (crashedTaskId) {
+        const followUps = ctx.db.query<{ id: string }>(
+          sql`SELECT id FROM agent_tasks WHERE "parentTaskId" = ${crashedTaskId}`,
+        );
+        leftoverTaskIds.push(...followUps.map((task) => task.id));
+      }
       for (const taskId of leftoverTaskIds) {
         await ctx.api("POST", `/api/tasks/${taskId}/cancel`, { body: {} });
       }

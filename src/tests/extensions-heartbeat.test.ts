@@ -122,8 +122,9 @@ describe("pre.heartbeat.remediate extensions", () => {
     expect(findings.autoFailedTasks).toEqual([]);
     expect(findings.autoResumedTasks).toEqual([]);
     expect((await getTaskById(task.id))?.status).toBe("in_progress");
+    // The sweep, not the task's agent, starts remediation.
     expect(await listExtensionRuns(extension.id)).toMatchObject([
-      { event: "pre.heartbeat.remediate", action: "modify" },
+      { event: "pre.heartbeat.remediate", action: "modify", agentId: null },
     ]);
   });
 

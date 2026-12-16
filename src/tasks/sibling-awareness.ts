@@ -169,6 +169,7 @@ export async function prepareTaskWithSiblingAwareness(
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
     requestInfo?: RequestInfo;
+    initiatorAgentId?: string;
   } = {},
 ): Promise<PreparedTaskCreate> {
   const preCreate = await applyPreTaskCreate({
@@ -179,6 +180,7 @@ export async function prepareTaskWithSiblingAwareness(
     allowCustomModel: args.allowCustomModel,
     slack: args.slack,
     requestInfo: args.requestInfo,
+    initiatorAgentId: args.initiatorAgentId,
   });
   if (preCreate.kind === "blocked") {
     throw new TaskCreationBlockedError(preCreate.reason, preCreate.extension);
@@ -194,6 +196,7 @@ export async function createTaskWithSiblingAwareness(
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
     requestInfo?: RequestInfo;
+    initiatorAgentId?: string;
   } = {},
 ): Promise<AgentTask> {
   const { description: d, options: o } = await prepareTaskWithSiblingAwareness(

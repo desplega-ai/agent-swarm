@@ -8,7 +8,8 @@ describe("runContext", () => {
       description: `token=sk-ant-${"a".repeat(40)} ${"x".repeat(200)}`,
       options: { agentId: "pinned-agent" },
     });
-    expect(context.agentId).toBe("pinned-agent");
+    // An assignee is a routing target, not the agent that asked for the task.
+    expect(context.agentId).toBeNull();
     expect(context.subject?.startsWith("rest: ")).toBe(true);
     expect(context.subject?.length).toBeLessThan(100);
     expect(context.subject?.includes("sk-ant-")).toBe(false);
@@ -50,5 +51,31 @@ describe("runContext", () => {
         comment: "private",
       }),
     ).toEqual({ agentId: null, subject: "jira commented: ACME-7" });
+  });
+
+  test("schedule fires and memory writes never name a stored creator", () => {
+    const schedule = { id: "schedule-1", name: "nightly", createdByAgentId: "creator" };
+    // The scheduler or a run-now request fires the schedule, not the agent that created it.
+    expect(
+      runContext("pre.schedule.fire", { schedule, trigger: "timer", fireId: "schedule-1:t" }),
+    ).toEqual({ agentId: null, subject: "schedule nightly: timer" });
+    expect(
+      runContext("post.schedule.fired", {
+        schedule,
+        trigger: "manual",
+        fireId: "schedule-1:manual:1",
+        outcome: "blocked",
+      }),
+    ).toEqual({ agentId: null, subject: "schedule nightly: manual blocked" });
+    // The writer is the caller of the write. The operator key and extensions send none.
+    const write = (agentId: string | null) =>
+      runContext("pre.memory.write", {
+        operation: "store",
+        writer: { agentId, isLead: false, origin: "mcp" },
+        target: { scope: "swarm", key: "notes/a", ownerAgentId: "owner" },
+      });
+    expect(write("writer")).toEqual({ agentId: "writer", subject: "memory store swarm: notes/a" });
+    expect(write("").agentId).toBeNull();
+    expect(write(null).agentId).toBeNull();
   });
 });

@@ -1252,6 +1252,11 @@ async function resolveTaskWritePrincipal(
   return agentFirstPrincipal(req, myAgentId);
 }
 
+/** The agent a task write acts as: an agent token, or the shared key with `X-Agent-ID`. */
+function verifiedAgentId(principal: RbacPrincipal): string | undefined {
+  return principal.kind === "agent" && principal.agentId ? principal.agentId : undefined;
+}
+
 /**
  * May this caller bind a new task to a chat thread? The operator may. An agent needs the
  * lead's chat post permission. A user needs admin, or a role with `integration.chat.post`.
@@ -1711,7 +1716,11 @@ export async function handleTasks(
             profile: item.profile,
             modelGroup: item.modelGroup,
           },
-          { origin: "rest", allowCustomModel: item.allowCustomModel },
+          {
+            origin: "rest",
+            allowCustomModel: item.allowCustomModel,
+            initiatorAgentId: verifiedAgentId(principal),
+          },
         );
         preparedByIndex.push({
           index: i,
@@ -2043,7 +2052,11 @@ export async function handleTasks(
             ? { modelGroup: parentTask.modelGroup, fallbackHops: parentTask.fallbackHops }
             : {}),
         },
-        { origin: "rest", allowCustomModel: parsed.body.allowCustomModel },
+        {
+          origin: "rest",
+          allowCustomModel: parsed.body.allowCustomModel,
+          initiatorAgentId: verifiedAgentId(principal),
+        },
       );
       if (
         parsed.body.continueModelGroup &&
