@@ -119,7 +119,7 @@ const WAKE_ALREADY_ANSWERED = sql`(task."slackReplySent" = true OR EXISTS (
     AND reply.created_at >= task."createdAt"
     AND CASE WHEN EXISTS (SELECT 1 FROM agents lead WHERE lead.id = task."agentId" AND lead."isLead" = true)
       THEN (reply.kind = 'agent'
-        OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != task.id))
+        OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.deferral_abandoned_at IS NULL AND reply.task_id != task.id))
         AND ${slackReplyOnSameAsk(sql`reply.task_id`, sql`task.id`)}
       ELSE reply.kind = 'agent' AND reply.created_by = task."agentId"
         AND reply.task_id IN (task.id, task."parentTaskId")
