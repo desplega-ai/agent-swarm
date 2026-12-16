@@ -315,15 +315,20 @@ async function findCheckouts(
 
 /** Newest ctime of any file under `dir`, `node_modules` aside. Throws when part of it cannot be read. */
 async function newestCtimeUnder(dir: string): Promise<number> {
-  const found = await Bun.$`find ${dir} -name node_modules -prune -o -printf ${"%C@\n"}`
-    .quiet()
-    .nothrow();
-  if (found.exitCode !== 0) {
-    throw new Error(`find failed under ${dir}: ${found.stderr.toString().trim()}`);
-  }
-  let newest = 0;
-  for (const line of found.stdout.toString().split("\n")) {
-    if (line) newest = Math.max(newest, Number(line) * 1000);
+  const rootInfo = await lstat(dir);
+  let newest = rootInfo.ctimeMs;
+  if (!rootInfo.isDirectory()) return newest;
+  const stack: string[] = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    const entries = await readdir(current, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === "node_modules") continue;
+      const entryPath = join(current, entry.name);
+      const info = await lstat(entryPath);
+      if (info.ctimeMs > newest) newest = info.ctimeMs;
+      if (entry.isDirectory()) stack.push(entryPath);
+    }
   }
   return newest;
 }

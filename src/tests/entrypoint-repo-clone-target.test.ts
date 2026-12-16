@@ -32,6 +32,16 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+const CHILD_PATH = [
+  ...(process.platform === "darwin"
+    ? [
+        "/opt/homebrew/opt/coreutils/libexec/gnubin",
+        "/usr/local/opt/coreutils/libexec/gnubin",
+      ].filter((dir) => existsSync(dir))
+    : []),
+  process.env.PATH ?? "/usr/bin:/bin",
+].join(":");
+
 async function prepare(dir: string) {
   const result = await runChild(
     [
@@ -42,7 +52,7 @@ async function prepare(dir: string) {
       dir,
     ],
     {
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      env: { PATH: CHILD_PATH },
       timeoutMs: CHILD_PROCESS_TEST_BUDGET_MS,
     },
   );
