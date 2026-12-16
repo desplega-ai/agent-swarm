@@ -22,7 +22,7 @@ export const registerCancelWorkflowRunTool = (server: McpServer) => {
     async ({ runId, reason }, requestInfo) => {
       try {
         const run = await getWorkflowRunSummary(runId);
-        if (run) await assertForkRunCreator(run.workflowId, run.id, requestInfo.agentId);
+        if (run) await assertForkRunCreator(run.workflowId, run.id, requestInfo.agentId, "cancel");
         await cancelWorkflowRun(runId, reason);
         return toolOk(`Cancelled workflow run ${runId}.`);
       } catch (err) {

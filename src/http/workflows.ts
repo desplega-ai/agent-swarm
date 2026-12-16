@@ -1337,7 +1337,7 @@ export async function handleWorkflows(
     if (!parsed) return true;
     try {
       const run = await getWorkflowRunSummary(parsed.params.id);
-      if (run) await assertForkRunCreator(run.workflowId, run.id, myAgentId);
+      if (run) await assertForkRunCreator(run.workflowId, run.id, myAgentId, "cancel");
       await cancelWorkflowRun(parsed.params.id, parsed.body?.reason);
     } catch (err) {
       jsonError(res, String(err), err instanceof ForkDependencyError ? err.status : 400);
