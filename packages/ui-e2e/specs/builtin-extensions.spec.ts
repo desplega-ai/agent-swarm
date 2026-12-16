@@ -719,9 +719,10 @@ test.describe("built-in extensions @local", () => {
 
         if (kind === "schedule") {
           // What the warning says: an admin can enable the copy, but each run pauses.
+          // The pause is a typed refusal, never an internal error.
           await admin.api.patch(`/api/schedules/${copyId}`, { enabled: true });
           await expect(admin.api.post(`/api/schedules/${copyId}/run`, {})).rejects.toThrow(
-            "failed: 500",
+            "failed: 403",
           );
           const paused = await api.get<{ lastErrorMessage?: string }>(`/api/schedules/${copyId}`);
           expect(paused.lastErrorMessage).toContain("caller review");

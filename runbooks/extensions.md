@@ -456,7 +456,7 @@ The creator controls schedule and workflow copies only:
 
 - Only the creator can edit, enable or run a schedule or workflow copy that the Lead or a person created. Other callers get HTTP 403.
 - A schedule or workflow copy from the operator key has no creator. A person can edit and enable it, but each run pauses for caller review.
-  A manual workflow run waits with `Execution paused for caller review`. A manual schedule run fails with the same reason.
+  A manual workflow run waits with `Execution paused for caller review`. A manual schedule run returns HTTP 403 with the same reason and the fork steps, and starts no run.
 - To use a schedule or workflow copy that you cannot change or run, fork it. The fork keeps the content, starts disabled and has you as its creator.
   In the dashboard, open the copy with your own token and select **Fork**. The bare operator key cannot fork a schedule or workflow.
   With the API, send `POST /api/assets/{kind}/{id}/fork` with a new `name`, with a user token or as the Lead.
