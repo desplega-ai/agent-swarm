@@ -54082,6 +54082,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "An extension's pre.schedule.fire hook blocked the run",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }

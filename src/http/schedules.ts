@@ -32,7 +32,11 @@ import {
 } from "../be/schedules/validate";
 import { getScript } from "../be/scripts/db";
 import { can } from "../rbac";
-import { calculateNextRun, dispatchManualSchedule } from "../scheduler/scheduler";
+import {
+  calculateNextRun,
+  dispatchManualSchedule,
+  ScheduleFireBlockedError,
+} from "../scheduler/scheduler";
 import {
   AgentTaskSchema,
   AssetKeySchema,
@@ -176,6 +180,7 @@ const runScheduleNow = route({
     },
     400: { description: "Schedule is disabled" },
     404: { description: "Schedule not found" },
+    409: { description: "An extension's pre.schedule.fire hook blocked the run" },
   },
   rbac: { permission: "schedule.run.any" },
 });
@@ -582,6 +587,10 @@ export async function handleSchedules(
       const updatedSchedule = await getScheduledTaskById(parsed.params.id);
       runScheduleNow.respond(res, 200, { schedule: updatedSchedule, workflowRunIds, task });
     } catch (error) {
+      if (error instanceof ScheduleFireBlockedError) {
+        jsonError(res, error.message, 409);
+        return true;
+      }
       jsonError(res, error instanceof Error ? error.message : "Failed to run schedule", 500);
     }
     return true;

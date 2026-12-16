@@ -837,11 +837,32 @@ declare module "swarm-extension" {
      * `${schedule.id}:manual:<uuid>` for a run-now of a recurring schedule, unique per run.
      */
     fireId: string;
-    outcome: "dispatched" | "failed" | "needs_setup";
+    outcome: "dispatched" | "failed" | "needs_setup" | "blocked";
     taskId?: string;
     workflowRunIds?: string[];
-    /** A fixed message, never the raw error. Set when `outcome` is not `dispatched`. */
+    /** A fixed message, never the raw error. Set when `outcome` is `failed` or `needs_setup`. */
     error?: ScheduleFireError;
+    /** The extension whose `pre.schedule.fire` handler blocked the fire. Set when `outcome` is `blocked`. */
+    blockedBy?: {
+      id: string;
+      name: string;
+    };
+    /** The scrubbed block reason. Set when `outcome` is `blocked`. */
+    reason?: string;
+  }
+  /**
+   * A schedule is about to fire, before its occurrence is claimed or its target dispatched.
+   * Return `block(reason)` to stop it; a block consumes a timer, catch-up or one-time
+   * occurrence without counting an error. Defer-task wake-ups never reach it.
+   */
+  export interface ScheduleFireEvent {
+    schedule: ScheduleRef;
+    trigger: "timer" | "catch-up" | "manual";
+    /** The occurrence about to be claimed. Absent for a manual run of a recurring schedule. */
+    scheduledFor?: string;
+    firedAt: string;
+    /** The `fireId` the matching `post.schedule.fired` carries. */
+    fireId: string;
   }
   /** The raw error stays on the schedule's `lastErrorMessage` and its script or workflow run records. */
   export type ScheduleFireError =
@@ -1073,6 +1094,11 @@ declare module "swarm-extension" {
       event: HeartbeatRemediateEvent;
       modify: HeartbeatRemediateModify;
       result: PreResult<HeartbeatRemediateModify>;
+    };
+    "pre.schedule.fire": {
+      event: ScheduleFireEvent;
+      modify: never;
+      result: PreResult<never>;
     };
     "pre.credential.select": {
       event: CredentialSelectEvent;
