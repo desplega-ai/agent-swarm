@@ -138,10 +138,14 @@ export const extensionsOperatorFields: Scenario = {
       const before = asRecord((await ctx.api("GET", `/api/schedules/${scheduleId}`)).json);
       for (let attempt = 0; attempt < 2; attempt++) {
         const paused = await ctx.api("POST", `/api/schedules/${scheduleId}/run`);
-        expectStatus(paused, [500], `refuse a schedule without a verified caller ${stage}`);
+        // An intended refusal is never an internal error, and it tells the caller what to do.
+        expectStatus(paused, [403], `refuse a schedule without a verified caller ${stage}`);
+        const error = String(asRecord(paused.json).error);
         expect(
-          String(asRecord(paused.json).error).includes("caller review"),
-          "schedule refusal identifies caller review",
+          error.includes("caller review") &&
+            error.includes("No run started.") &&
+            error.includes("fork the schedule with your own user token or as the Lead"),
+          `schedule refusal does not identify caller review or the fork action: ${error}`,
         );
       }
       const after = asRecord((await ctx.api("GET", `/api/schedules/${scheduleId}`)).json);
