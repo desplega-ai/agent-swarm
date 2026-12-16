@@ -834,7 +834,8 @@ The initiating agent is the agent whose own request caused the event, such as a 
 The run log never uses the task's assignee or stored creator as the initiator.
 It names the assignee only for task progress and for a completion, failure or skip that the assignee reported.
 A person, an integration, a workflow or the system leaves the field empty.
-Schedule fires leave the field empty, run-now requests included. The schedule's creator is not the initiator.
+`pre.schedule.fire` and `post.schedule.fired` leave the field empty, also when an agent asks for a run-now. The run log does not record that agent.
+When a fire creates a task directly, its `pre.task.create` run also leaves the field empty. These runs never name the schedule's creator.
 Runs that earlier releases recorded can show the assigned agent for these events.
 Durable event origins preserve recursion control after restart and uninstall.
 
