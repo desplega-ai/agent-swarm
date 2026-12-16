@@ -8,6 +8,7 @@ import {
   cleanupLegacyExtensionIdentities,
   completeLegacyExtensionIdentityConversion,
   LegacyExtensionEvidenceError,
+  pendingTrackedLegacyIdentities,
 } from "../agent-history";
 import { getStorage } from "../storage";
 import {
@@ -105,7 +106,11 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
     const extensions = await storage.repos.extensions.list();
     const marker = await storage.repos.maintenance.getState(EXTENSION_ASSET_HASH_MARKER);
     const completed = marker === "complete";
-    const selected = extensions.filter((extension) => !completed || extension.agentId);
+    // A never-enabled installation has no link. Its tracked identity keeps a blocked one selected.
+    const pending = completed ? await pendingTrackedLegacyIdentities(extensions) : new Map();
+    const selected = extensions.filter(
+      (extension) => !completed || extension.agentId || pending.has(extension.id),
+    );
     if (completed && selected.length === 0) {
       await storage.transaction(async () => {
         await captureUninstalledLegacyExtensionIdentities();

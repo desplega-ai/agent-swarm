@@ -1,5 +1,9 @@
 import { getStorage } from "@/be/storage";
-import { formatLogToken, formatSingleLineLogText } from "../be/agent-history";
+import {
+  awaitsLegacyConversion,
+  formatLogToken,
+  formatSingleLineLogText,
+} from "../be/agent-history";
 import {
   type AssetPlan,
   preflightAssets,
@@ -168,7 +172,7 @@ function requireEmptyConfiguration(config: Record<string, unknown>) {
 }
 
 async function prepare(input: LoadableExtension, recordErrors = false) {
-  if (input.record.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  if (await awaitsLegacyConversion(input.record)) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   if (input.manifest.assets.hooks) return loadExtension(input, { recordErrors });
   requireEmptyConfiguration(JSON.parse(input.record.configJson));
 }
@@ -280,7 +284,7 @@ export async function disableExtension(
   const disabled = await getStorage().transaction(async () => {
     await checkCurrent(record.name, record);
     // A pending conversion must preserve the original tracking rows for retry.
-    if (!record.agentId) await setAssetsEnabled(id, false, opts.by);
+    if (!(await awaitsLegacyConversion(record))) await setAssetsEnabled(id, false, opts.by);
     const row = await setExtensionState(id, {
       enabled: false,
       status: "disabled",
@@ -302,7 +306,7 @@ export async function activateVersion(
 ): Promise<Extension> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
-  if (current.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  if (await awaitsLegacyConversion(current)) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   const input = await loadableExtension({ ...current, activeVersion: version });
   const plan = await planAssets(input.manifest, input.files);
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);
@@ -348,7 +352,8 @@ export async function installExtensionWithAssets(
 ): Promise<InstallWithAssetsResult> {
   const plan = await planAssets(args.manifest, args.files);
   const existing = await getExtensionByName(args.manifest.name);
-  if (existing?.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  if (existing && (await awaitsLegacyConversion(existing)))
+    throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   const operations = extensionOperations(args.manifest, args.files);
   const previous = existing?.enabled
     ? await supportedExtensionOperations({
@@ -431,7 +436,7 @@ export async function uninstallExtension(id: string, ownerOnly?: string): Promis
     await checkCurrent(record.name, record);
     if (record.enabled)
       throw new ExtensionLifecycleError("Disable the extension before uninstalling it");
-    if (record.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+    if (await awaitsLegacyConversion(record)) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
     const assets = await removeAssets(id);
     await deleteExtension(id, ownerOnly);
     return assets;

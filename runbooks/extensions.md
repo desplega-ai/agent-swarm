@@ -317,6 +317,9 @@ When an asset fails preflight, the server preserves it as a replacement. Other a
 Install a corrected version before activation. Keep a replacement independent until you review the local copy.
 The API leaves tracking and links unchanged when legacy identity evidence is inconsistent.
 Review the original identity or validation error and restart after correcting the evidence. The next boot retries that installation.
+An installation that was never enabled has no link. Its tracked assets identify the legacy agent.
+Until conversion, cleanup keeps that agent. The API refuses enable, uninstall, version activation and new versions for that installation.
+When tracked assets name more than one exact identity, correct the asset creators and restart. An exact identity that no tracked asset names is an orphan.
 Only proven matches remain managed. Edited content and uncertain baselines become replacements.
 New bundle digests use deterministic nested key order. Historical digests require verifiable legacy serialization or exact trusted catalog evidence.
 An invalid digest or mismatched permission pins prevent loading and persist an error status.

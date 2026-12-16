@@ -292,11 +292,7 @@ async function assetCreators(kind: string, id: string): Promise<Array<string | n
   }
 }
 
-/**
- * A released install creates its identity, but only enable links it. The released
- * installer records that identity on each original tracked asset. Accept exactly one.
- */
-async function trackedLegacyIdentity(extension: { id: string; name: string }) {
+async function trackedLegacyCandidates(extension: { id: string; name: string }) {
   const creators = new Set<string>();
   for (const row of await getStorage().repos.extensions.listAssets(extension.id)) {
     for (const id of await assetCreators(row.kind, row.assetId)) if (id) creators.add(id);
@@ -306,9 +302,59 @@ async function trackedLegacyIdentity(extension: { id: string; name: string }) {
     const agent = await getAgentById(id);
     if (agent && isLegacyIdentity(agent, extension.name)) found.push(id);
   }
+  return found;
+}
+
+/**
+ * A released install creates its identity, but only enable links it. The released
+ * installer records that identity on each original tracked asset. Accept exactly one.
+ */
+async function trackedLegacyIdentity(extension: { id: string; name: string }) {
+  const found = await trackedLegacyCandidates(extension);
   if (found.length > 1)
     throw new LegacyExtensionEvidenceError("Tracked assets name conflicting legacy identities");
   return found[0] ?? null;
+}
+
+/** Tracked legacy identities without conversion or orphan evidence. */
+async function unconvertedTrackedIdentities(extension: { id: string; name: string }) {
+  const ids: string[] = [];
+  for (const id of await trackedLegacyCandidates(extension)) {
+    if (!(await getStorage().repos.agents.findLegacyExtensionIdentity(id))) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Unlinked installations whose tracked legacy identities have no evidence yet. A
+ * blocked never-enabled installation stays here, so a later boot can retry it.
+ * Give the agents that the caller already read, so the agents table is read once.
+ */
+export async function pendingTrackedLegacyIdentities(
+  extensions: Array<{ id: string; name: string; agentId: string | null }>,
+  agents?: Array<{ name: string }>,
+): Promise<Map<string, string[]>> {
+  const names = new Set(
+    (agents ?? (await getAllAgents({ includeExtensions: true })))
+      .filter((agent) => agent.name.startsWith("ext:"))
+      .map((agent) => agent.name.slice(4)),
+  );
+  const pending = new Map<string, string[]>();
+  for (const extension of extensions) {
+    if (extension.agentId || !names.has(extension.name)) continue;
+    const ids = await unconvertedTrackedIdentities(extension);
+    if (ids.length) pending.set(extension.id, ids);
+  }
+  return pending;
+}
+
+/** A linked or unconverted never-enabled legacy installation must not run or change its assets. */
+export async function awaitsLegacyConversion(extension: {
+  id: string;
+  name: string;
+  agentId: string | null;
+}): Promise<boolean> {
+  return !!extension.agentId || (await unconvertedTrackedIdentities(extension)).length > 0;
 }
 
 /** Capture the original link before any ownership change in the conversion transaction. */
@@ -464,8 +510,12 @@ export async function cleanupLegacyExtensionIdentities(): Promise<{
 /** Capture orphan evidence in the same transaction as the conversion marker. */
 export async function captureUninstalledLegacyExtensionIdentities(): Promise<void> {
   const storage = getStorage();
-  const linked = new Set((await storage.repos.extensions.list()).map((row) => row.agentId));
+  const extensions = await storage.repos.extensions.list();
   const candidates = await getAllAgents({ includeExtensions: true });
+  const linked = new Set(extensions.map((row) => row.agentId));
+  // An installation that waits for review still owns its tracked identities.
+  for (const ids of (await pendingTrackedLegacyIdentities(extensions, candidates)).values())
+    for (const id of ids) linked.add(id);
   for (const row of candidates) {
     if (linked.has(row.id) || !row.name.startsWith("ext:")) continue;
     const agent = await getAgentById(row.id);
