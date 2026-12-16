@@ -9,6 +9,7 @@ import {
   type FullWidthCellKeyDownEvent,
   type GetRowIdParams,
   type GridReadyEvent,
+  type ModelUpdatedEvent,
   ModuleRegistry,
   NumberFilterModule,
   type PaginationChangedEvent,
@@ -473,6 +474,17 @@ export function DataGrid<TData>({
     [columnSizing, syncGridPaginationFromUrl],
   );
 
+  // AG Grid draws the first rows a few frames after `rowData` lands; until then
+  // the loading overlay covers the empty body. A filter that leaves no row to
+  // draw ends the wait too, so its no-rows overlay shows instead.
+  const [rowsDrawn, setRowsDrawn] = useState(false);
+  const markRowsDrawn = useCallback(() => setRowsDrawn(true), []);
+  const onModelUpdated = useCallback((event: ModelUpdatedEvent<TData>) => {
+    if (event.api.getDisplayedRowCount() > 0) return;
+    if (event.api.getGridOption("rowData")?.length) setRowsDrawn(true);
+  }, []);
+  const awaitingFirstRows = !rowsDrawn && (rowData?.length ?? 0) > 0;
+
   const onPaginationChanged = useCallback(
     (event: PaginationChangedEvent<TData>) => {
       if (!paginationEnabled) return;
@@ -562,7 +574,9 @@ export function DataGrid<TData>({
         paginationPageSize={urlPageSize}
         suppressPaginationPanel
         domLayout={domLayout}
-        loading={loading}
+        loading={loading || awaitingFirstRows}
+        onFirstDataRendered={markRowsDrawn}
+        onModelUpdated={onModelUpdated}
         overlayNoRowsTemplate={overlayNoRowsTemplate}
         overlayComponentParams={overlayComponentParams}
         onGridReady={onGridReady}
