@@ -580,7 +580,7 @@ export abstract class BaseSlackRepository implements SlackRepository {
         WHERE reply.channel_id = ${channelId} AND reply.thread_ts = ${threadTs}
           AND reply.created_at >= ${since}
           AND (reply.kind = 'agent'
-            OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.deferral_abandoned_at IS NULL AND reply.task_id != ${taskId}))
+            OR (reply.kind = 'outcome' AND reply.finalized_at IS NOT NULL AND reply.task_id != ${taskId}))
           AND ${slackReplyOnSameAsk(sql`reply.task_id`, sql`${taskId}`)}
       ) AS found`);
     return !!row?.found;

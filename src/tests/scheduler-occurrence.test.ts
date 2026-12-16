@@ -11,12 +11,14 @@ import {
   test,
 } from "bun:test";
 import { rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import * as db from "../be/db";
 import {
   type InstallExtensionArgs,
   installExtension,
   listExtensionRuns,
 } from "../be/extensions/db";
+import * as ownership from "../be/extensions/ownership";
 import { validateBundle } from "../be/extensions/validate";
 import { upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
@@ -27,6 +29,7 @@ import {
   installExtensionWithAssets,
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
+import { handleSchedules } from "../http/schedules";
 import * as scheduleTask from "../scheduler/schedule-task";
 import {
   dispatchManualSchedule,
@@ -37,8 +40,10 @@ import {
   stopScheduler,
 } from "../scheduler/scheduler";
 import * as scripts from "../scripts-runtime/loader";
+import { setRequestAuth } from "../utils/request-auth-context";
 import { workflowEventBus } from "../workflows/event-bus";
 import { ExecutorRegistry } from "../workflows/executors/registry";
+import { listenOnFreePort } from "./test-net";
 
 const dbPath = `./test-scheduler-occurrence-${crypto.randomUUID()}.sqlite`;
 const createTask = scheduleTask.createStandaloneScheduleTask;
@@ -848,27 +853,62 @@ export default extension;
       nextRunAt: new Date(Date.now() - 60_000).toISOString(),
     }))!;
     // Owner lookups fail once the task exists. A fire reuses the owner it read before
-    // the claim, so a timer fire and a run-now both stay successful.
+    // the claim, so a timer fire and a run-now both stay successful. The HTTP run-now
+    // reads the owner for its reply before dispatch, so it reports the run it started.
     let dispatched = false;
     dispatch.mockImplementation(async (snapshot, tags) => {
       const task = await createTask(snapshot, tags);
       dispatched = true;
       return task;
     });
+    const server = createServer((req, res) => {
+      setRequestAuth(req, { kind: "operator", fingerprint: "scheduler-occurrence-test" });
+      const segments = new URL(req.url ?? "/", "http://localhost").pathname
+        .split("/")
+        .filter(Boolean);
+      void handleSchedules(req, res, segments, new URLSearchParams(), undefined);
+    });
+    const port = await listenOnFreePort(server);
     const repo = getStorage().repos.extensions;
     const findAssetsById = repo.findAssetsById.bind(repo);
-    const lookup = spyOn(repo, "findAssetsById").mockImplementation(async (kind, id) => {
-      if (dispatched) throw new Error("owner lookup failed");
-      return findAssetsById(kind, id);
-    });
+    const withAssetOwner = ownership.withAssetOwner;
+    const lookups = [
+      spyOn(repo, "findAssetsById").mockImplementation(async (kind, id) => {
+        if (dispatched) throw new Error("owner lookup failed");
+        return findAssetsById(kind, id);
+      }),
+      spyOn(ownership, "withAssetOwner").mockImplementation(async (kind, row) => {
+        if (dispatched) throw new Error("owner lookup failed");
+        return withAssetOwner(kind, row);
+      }),
+    ];
+    let ran: { status: number; body: unknown };
     try {
       await executeSchedule(schedule);
       dispatched = false;
       await runScheduleNow(schedule.id);
+      expect(await tasksFor(schedule.id)).toHaveLength(2);
+      dispatched = false;
+      const response = await fetch(`http://localhost:${port}/api/schedules/${schedule.id}/run`, {
+        method: "POST",
+      });
+      ran = { status: response.status, body: await response.json() };
     } finally {
-      lookup.mockRestore();
+      for (const lookup of lookups) lookup.mockRestore();
+      server.close();
     }
-    expect(await tasksFor(schedule.id)).toHaveLength(2);
+    expect(ran).toMatchObject({
+      status: 200,
+      body: {
+        schedule: {
+          id: schedule.id,
+          managedBy: { extensionId, extensionName: "schedule-veto-probe" },
+        },
+        task: { id: expect.any(String) },
+      },
+    });
+    const taskId = (ran.body as { task: { id: string } }).task.id;
+    expect(await tasksFor(schedule.id)).toHaveLength(3);
     const after = (await db.getScheduledTaskById(schedule.id))!;
     expect(after).toMatchObject({ enabled: true, consecutiveErrors: 0 });
     expect(after.lastErrorMessage ?? null).toBeNull();
@@ -884,6 +924,12 @@ export default extension;
         trigger: "manual",
         outcome: "dispatched",
         originExtensionId: extensionId,
+      }),
+      expect.objectContaining({
+        trigger: "manual",
+        outcome: "dispatched",
+        originExtensionId: extensionId,
+        taskId,
       }),
     ]);
   });

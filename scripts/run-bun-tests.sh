@@ -47,7 +47,6 @@ if [[ -n "${CI:-}" || -n "${GITHUB_ACTIONS:-}" ]]; then
 fi
 
 run_args=("$@")
-bun_global_args=()
 
 if [[ "$is_ci" -eq 0 ]]; then
   filtered_args=()
@@ -57,7 +56,6 @@ if [[ "$is_ci" -eq 0 ]]; then
   has_changed=0
   has_shard=0
   has_watch=0
-  has_env_file=0
   positional_count=0
   first_positional=""
   after_double_dash=0
@@ -110,16 +108,7 @@ if [[ "$is_ci" -eq 0 ]]; then
         # Optional-value flag: Bun accepts `--bail=N`; bare `--bail` takes no next token.
         filtered_args+=("$arg")
         ;;
-      --env-file)
-        has_env_file=1
-        filtered_args+=("$arg")
-        skip_next=1
-        ;;
-      --env-file=*|--no-env-file)
-        has_env_file=1
-        filtered_args+=("$arg")
-        ;;
-      -t|--test-name-pattern|--timeout|--rerun-each|--retry|--max-concurrency|--parallel-delay|--reporter|--reporter-outfile|--timings|-r|--preload|--require|--path-ignore-patterns|--seed|--coverage-reporter|--coverage-dir|-c|--config|--cwd)
+      -t|--test-name-pattern|--timeout|--rerun-each|--retry|--max-concurrency|--parallel-delay|--reporter|--reporter-outfile|--timings|-r|--preload|--require|--path-ignore-patterns|--seed|--coverage-reporter|--coverage-dir|-c|--config|--cwd|--env-file)
         filtered_args+=("$arg")
         skip_next=1
         ;;
@@ -195,11 +184,6 @@ if [[ "$is_ci" -eq 0 ]]; then
     injected_args+=("--parallel=$workers")
   fi
 
-  if [[ "$has_env_file" -eq 0 ]]; then
-    # Keep local .env files from leaking developer settings into unit tests.
-    bun_global_args+=(--no-env-file)
-  fi
-
   run_args=("${injected_args[@]}" "${filtered_args[@]}")
 
   # Route local temp files into a validated private 0700 short non-indexed dir
@@ -214,7 +198,7 @@ if [[ "$is_ci" -eq 0 ]]; then
   # Pre-warm the SQLite migration template once so workers skip re-hashing
   # 280+ migration files and importing seed-prompt-templates.
   if [[ "$is_suite" -eq 1 && "${AGENT_SWARM_TEST_TEMPLATE_CACHE:-1}" != "0" && -z "${AGENT_SWARM_TEST_TEMPLATE_PATH:-}" && -f "scripts/warm-test-template.ts" ]]; then
-    warm_path=$(bun ${bun_global_args[@]+"${bun_global_args[@]}"} scripts/warm-test-template.ts 2>/dev/null || true)
+    warm_path=$(bun scripts/warm-test-template.ts 2>/dev/null || true)
     if [[ -n "$warm_path" && -f "$warm_path" ]]; then
       export AGENT_SWARM_TEST_TEMPLATE_PATH="$warm_path"
     fi
@@ -226,7 +210,7 @@ log_dir="${log_dir%/}"
 test_log="$(umask 077 && mktemp "${log_dir}/bun-test.log.XXXXXX")"
 
 set +e
-bun ${bun_global_args[@]+"${bun_global_args[@]}"} test "${run_args[@]}" 2>&1 | tee "$test_log"
+bun test "${run_args[@]}" 2>&1 | tee "$test_log"
 test_status="${PIPESTATUS[0]}"
 set -e
 
