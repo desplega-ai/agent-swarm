@@ -20,6 +20,7 @@ import {
 import { validateBundle } from "../be/extensions/validate";
 import { upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
+import { getStorage } from "../be/storage";
 import type { ScheduleFiredEvent } from "../extensions/contract";
 import {
   enableExtension,
@@ -846,12 +847,44 @@ export default extension;
       enabled: true,
       nextRunAt: new Date(Date.now() - 60_000).toISOString(),
     }))!;
-    await executeSchedule(schedule);
-    expect(await tasksFor(schedule.id)).toHaveLength(1);
+    // Owner lookups fail once the task exists. A fire reuses the owner it read before
+    // the claim, so a timer fire and a run-now both stay successful.
+    let dispatched = false;
+    dispatch.mockImplementation(async (snapshot, tags) => {
+      const task = await createTask(snapshot, tags);
+      dispatched = true;
+      return task;
+    });
+    const repo = getStorage().repos.extensions;
+    const findAssetsById = repo.findAssetsById.bind(repo);
+    const lookup = spyOn(repo, "findAssetsById").mockImplementation(async (kind, id) => {
+      if (dispatched) throw new Error("owner lookup failed");
+      return findAssetsById(kind, id);
+    });
+    try {
+      await executeSchedule(schedule);
+      dispatched = false;
+      await runScheduleNow(schedule.id);
+    } finally {
+      lookup.mockRestore();
+    }
+    expect(await tasksFor(schedule.id)).toHaveLength(2);
+    const after = (await db.getScheduledTaskById(schedule.id))!;
+    expect(after).toMatchObject({ enabled: true, consecutiveErrors: 0 });
+    expect(after.lastErrorMessage ?? null).toBeNull();
     expect(await runsFor(schedule.name)).toEqual([]);
     // The fire names its owner, so the owner's post hooks skip it too.
     expect(fired).toEqual([
-      expect.objectContaining({ outcome: "dispatched", originExtensionId: extensionId }),
+      expect.objectContaining({
+        trigger: "timer",
+        outcome: "dispatched",
+        originExtensionId: extensionId,
+      }),
+      expect.objectContaining({
+        trigger: "manual",
+        outcome: "dispatched",
+        originExtensionId: extensionId,
+      }),
     ]);
   });
 
