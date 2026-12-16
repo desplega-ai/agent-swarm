@@ -352,15 +352,68 @@ export const extensionPostEvents: Scenario = {
       expect(left === 1, `after the delete only the swarm memory remains, found ${left}`);
       await session.close();
 
-      // The run log: one ok row per delivered event, nothing failed.
-      const runs = await ctx.api("GET", `/api/extensions/${observer.id}/runs?limit=200`);
-      expectStatus(runs, [200], "read observer runs");
-      const rows = (asRecord(runs.json).runs as Json[]).filter(
-        (row) => row.event === "post.schedule.fired" || row.event === "post.memory.changed",
+      // The run log: one ok row per delivered event, nothing failed, and schedule runs never name the stored creator.
+      let rows: Json[] = [];
+      let scheduleRuns: Json[] = [];
+      const runsSettled = await pollUntil(
+        async () => {
+          const runs = await ctx.api("GET", `/api/extensions/${observer.id}/runs?limit=200`);
+          expectStatus(runs, [200], "read observer runs");
+          rows = (asRecord(runs.json).runs as Json[]).filter(
+            (row) => row.event === "post.schedule.fired" || row.event === "post.memory.changed",
+          );
+          scheduleRuns = rows.filter(
+            (row) => row.event === "post.schedule.fired" && String(row.subject).includes(ctx.nonce),
+          );
+          return scheduleRuns.length >= 4;
+        },
+        10_000,
+        100,
+      );
+      expect(
+        runsSettled,
+        `expected 4 post.schedule.fired runs, got ${JSON.stringify(scheduleRuns)}`,
       );
       expect(
         rows.every((row) => row.action !== "error"),
         `observer runs errored: ${JSON.stringify(rows.filter((row) => row.action === "error"))}`,
+      );
+      const actualScheduleRuns = scheduleRuns
+        .map((row) =>
+          JSON.stringify({
+            action: row.action,
+            agentId: row.agentId,
+            subject: row.subject,
+          }),
+        )
+        .sort();
+      const expectedScheduleRuns = [
+        {
+          action: "continue",
+          agentId: null,
+          subject: `schedule e2e-post-recurring-${ctx.nonce}: manual dispatched`,
+        },
+        {
+          action: "continue",
+          agentId: null,
+          subject: `schedule e2e-post-recurring-${ctx.nonce}: manual dispatched`,
+        },
+        {
+          action: "continue",
+          agentId: null,
+          subject: `schedule e2e-post-once-${ctx.nonce}: manual dispatched`,
+        },
+        {
+          action: "continue",
+          agentId: null,
+          subject: `schedule e2e-post-failing-${ctx.nonce}: manual failed`,
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .sort();
+      expect(
+        JSON.stringify(actualScheduleRuns) === JSON.stringify(expectedScheduleRuns),
+        `post.schedule.fired runs: expected ${JSON.stringify(expectedScheduleRuns)}, got ${JSON.stringify(actualScheduleRuns)}`,
       );
     } finally {
       if (extensionId) {

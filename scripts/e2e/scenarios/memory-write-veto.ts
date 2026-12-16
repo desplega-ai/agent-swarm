@@ -83,12 +83,16 @@ const extension: SwarmExtension = (api) => {
       // Its own write carries the block marker. The installation has no memory
       // permission, so the write is refused before it reaches any hook.
       try {
-        await ctx.swarm.memory_store({
+        const result = (await ctx.swarm.memory_store({
           content: "${mark}-block nested write",
           name: "nested write",
           scope: "agent",
+        })) as { success?: boolean; status?: number; data?: { error?: unknown } } | undefined;
+        await ctx.state.set("nested", {
+          outcome: result?.success
+            ? "stored"
+            : \`refused:\${result?.status ?? "unknown"}:\${String(result?.data?.error ?? "")}\`,
         });
-        await ctx.state.set("nested", { outcome: "stored" });
       } catch (error) {
         await ctx.state.set("nested", { outcome: String(error) });
       }
@@ -204,6 +208,15 @@ export const memoryWriteVeto: Scenario = {
       expectToolError(await store(`blocked store ${mark}-block`), "marked store", blocked("store"));
       expect(memoryCount(`blocked store ${mark}-block`) === 0, "a vetoed store wrote a row");
 
+      // --- Swarm store with a key: blocked over MCP; the run subject includes the swarm key.
+      const swarmKey = `/e2e-veto/${mark}-swarm`;
+      expectToolError(
+        await store(`blocked swarm ${mark}-block`, { scope: "swarm", key: swarmKey }),
+        "marked keyed swarm store",
+        blocked("store"),
+      );
+      expect(memoryCount(`blocked swarm ${mark}-block`) === 0, "a vetoed swarm store wrote a row");
+
       // --- Edit: the hook judges the text after an exact edit; the row keeps its version.
       expectToolError(
         await callTool(session, "memory-edit", {
@@ -259,6 +272,21 @@ export const memoryWriteVeto: Scenario = {
           asRecord(refusal.blockedBy).name === VETO,
         `409 names the extension and reason: ${JSON.stringify(refusal)}`,
       );
+      // Operator deletes (no X-Agent-ID, and empty X-Agent-ID) never name the stored memory owner.
+      for (const [label, opts] of [
+        ["operator HTTP delete of a kept memory", undefined],
+        ["empty X-Agent-ID HTTP delete of a kept memory", { headers: { "X-Agent-ID": "" } }],
+      ] as const) {
+        const operatorRefused = await ctx.api("DELETE", `/api/memory/${keptId}`, opts);
+        expectStatus(operatorRefused, [409], label);
+        const operatorRefusal = asRecord(operatorRefused.json);
+        expect(
+          String(operatorRefusal.error).includes("blocked this memory delete: kept by policy") &&
+            asRecord(operatorRefusal.blockedBy).id === veto.id &&
+            asRecord(operatorRefusal.blockedBy).name === VETO,
+          `${label}: ${JSON.stringify(operatorRefusal)}`,
+        );
+      }
       expect(memoryRow(keptId) !== null, "a vetoed delete removed the row");
       expectToolOk(
         await callTool(session, "memory-delete", { memoryId: allowedId }),
@@ -291,8 +319,8 @@ export const memoryWriteVeto: Scenario = {
         "the probe never tried its nested write",
       );
       expect(
-        nestedOutcome() !== "stored",
-        `the probe's own nested write was not refused: ${nestedOutcome()}`,
+        nestedOutcome()?.startsWith("refused:403:") ?? false,
+        `the probe's own nested write was not refused with 403: ${nestedOutcome()}`,
       );
       expect(memoryCount(`${mark}-block nested write`) === 0, "the probe's nested write landed");
 
@@ -353,33 +381,44 @@ export const memoryWriteVeto: Scenario = {
       await Bun.sleep(1_000);
       expect(postCount() === 6, `expected 6 post events for the writer, got ${postCount()}`);
 
-      // --- The run logs: one block row per veto, ids only for agent scope; two thrower errors.
+      // --- The run logs: one block row per veto with caller attribution and agent-scope privacy; two thrower errors.
       const runs = async (id: string) => {
         const response = await ctx.api("GET", `/api/extensions/${id}/runs?limit=200`);
         expectStatus(response, [200], "read probe runs");
         return asRecords(response.json, "runs").filter((row) => row.event === "pre.memory.write");
       };
+      const formatRun = (row: Record<string, unknown>) =>
+        JSON.stringify({ agentId: row.agentId, subject: row.subject });
       const blocks = (await runs(veto.id))
         .filter((row) => row.action === "block")
-        .map((row) => String(row.subject))
+        .map(formatRun)
         .sort();
       const expected = [
-        "memory store agent: new",
-        "memory store agent: new",
-        "memory store agent: new",
-        `memory edit agent: ${allowedId}`,
-        `memory move agent: ${allowedId}`,
-        `memory delete agent: ${keptId}`,
-        `memory delete agent: ${keptId}`,
-        `memory delete agent: ${keptId}`,
-        "memory store swarm: new",
-      ].sort();
+        { agentId: writer, subject: "memory store agent: new" },
+        { agentId: writer, subject: "memory store agent: new" },
+        { agentId: writer, subject: "memory store agent: new" },
+        { agentId: writer, subject: `memory store swarm: ${swarmKey}` },
+        { agentId: writer, subject: `memory edit agent: ${allowedId}` },
+        { agentId: writer, subject: `memory move agent: ${allowedId}` },
+        { agentId: writer, subject: `memory delete agent: ${keptId}` },
+        { agentId: writer, subject: `memory delete agent: ${keptId}` },
+        { agentId: writer, subject: `memory delete agent: ${keptId}` },
+        { agentId: null, subject: `memory delete agent: ${keptId}` },
+        { agentId: null, subject: `memory delete agent: ${keptId}` },
+        { agentId: lead, subject: "memory store swarm: new" },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .sort();
       expect(
         JSON.stringify(blocks) === JSON.stringify(expected),
         `veto blocks: expected ${JSON.stringify(expected)}, got ${JSON.stringify(blocks)}`,
       );
       const errors = (await runs(thrower.id)).filter((row) => row.action === "error");
       expect(errors.length === 2, `expected 2 thrower errors, got ${errors.length}`);
+      expect(
+        errors.every((row) => row.agentId === writer),
+        `thrower error runs must name the writer (${writer}): ${JSON.stringify(errors)}`,
+      );
 
       const stateValue = (key: string): unknown => {
         const row = ctx.db.get<{ value: string }>(
