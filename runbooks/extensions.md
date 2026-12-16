@@ -21,7 +21,7 @@ It composes the embedded sources into six packages:
 | `swarm-github` | GitHub scripts, workflows, schedules, and skills. |
 | `swarm-integrations` | Integration scripts, workflows, schedules, and skills. |
 
-`packages/extensions/src/builtin-groups.ts` owns the exact assignments. Run `bun run check:builtin-extension-groups --print` to inspect them.
+`packages/extensions/src/builtin-groups.ts` owns the exact assignments. Assign each new seeded skill, script, workflow, or schedule to one extension in that file. Run `bun run check:builtin-extension-groups` after any change. Pass `--print` to inspect the assignments.
 Built-in packages contain assets without hooks. Their records expose `source: "builtin"` and the `required` flag.
 They use reserved names and remain outside the public install catalog.
 REST, MCP, inline installs, and ordinary catalog installs cannot create or replace them.
@@ -33,7 +33,7 @@ The optional `worker-profiles` package, its profiles, and real workers remain ou
 
 ### Selection and provisioning
 
-The existing five flags retain their names and defaults:
+Keep the five `SEED_*` flags compatible. They retain their names and defaults:
 
 | Flag | Default | Effect |
 |---|---|---|
@@ -61,12 +61,12 @@ The installer classifies existing seeded assets before automatic writes. It pres
 Adoption requires verified legacy content, package metadata, scope, and ownership for the exact live row.
 Legacy digests use their original serialization. The comparison excludes operator settings without changing live values.
 Scripts require metadata evidence in addition to their source digest.
-The installer adopts the old `procmem-mine` prototype only if its source matches the known digest and its metadata matches the v2.17.3 release.
-It preserves other copies. Older copies can omit `ok` and leave Dreaming without a measurement. Review the copy before restoring the package script.
+The installer adopts the old `procmem-mine` prototype only with exact source matching the known digest and independently verified v2.17.3 metadata.
+It preserves all uncertain and non-matching copies. Older copies can omit `ok` and leave Dreaming without a measurement. Review the copy before restoring the package script.
 Only global scripts and ownerless swarm skills qualify in their intended scope.
 Another managed owner or an ambiguous identity blocks adoption.
 
-Verified matches become managed. Changed package content, metadata edits, unverifiable history, and unrelated same-name rows remain preserved replacements.
+Verified matches become managed. Changed package content, metadata edits, unverifiable legacy content or history, and unrelated same-name rows remain preserved replacements.
 A replacement retains its content and enabled state. It receives no automatic package writes, even if its content later matches.
 The reserved package name does not transfer to a renamed or recreated row.
 Managed assets retain their content locks. Read `managedBy.operatorFields` before changing settings.
@@ -537,7 +537,7 @@ The previous image also recreates legacy identities and returns HTTP 500 for bui
 
 1. Freeze writes and stop dispatch before taking the pre-upgrade backup.
 2. Verify restoration on a separate database. Keep writes frozen until you accept the upgrade or complete recovery.
-3. Stop the candidate and all workers before rollback.
+3. Before rollback, freeze writes, stop dispatch, and stop the candidate and all workers.
 4. Restore the verified pre-upgrade database and its matching configuration. Use the previous image.
 5. Start that image with dispatch isolated. Check installation links, caller identities, worker settings, schedules, dependencies, and recent history.
 6. Enable old dispatch only after the restored state passes those checks.
