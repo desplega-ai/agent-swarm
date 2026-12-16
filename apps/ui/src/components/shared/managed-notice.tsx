@@ -31,6 +31,17 @@ const COPY_PERMISSION: Record<AssetForkKind, string> = {
 const NEEDS_CALLER: ReadonlySet<AssetForkKind> = new Set(["schedule", "workflow"]);
 
 /**
+ * Whether this tab may open the Fork dialog for `kind`. `bareKey` is an
+ * operator-key tab that the server refuses as the caller of an automation copy.
+ */
+export function useForkAccess(kind: AssetForkKind) {
+  const { operatorTab } = useGrantsState();
+  const mayCopy = useCan(COPY_PERMISSION[kind]);
+  const bareKey = operatorTab && NEEDS_CALLER.has(kind);
+  return { mayCopy, bareKey, canFork: mayCopy && !bareKey };
+}
+
+/**
  * Tells the user when an extension owns this asset (with editable operator
  * fields and Fork) or when this copy replaces an extension's version. Renders
  * nothing for an independent asset or an older API.
@@ -51,10 +62,7 @@ export function ManagedNotice({
   name: string;
 }) {
   const [forkOpen, setForkOpen] = useState(false);
-  const { operatorTab } = useGrantsState();
-  const mayCopy = useCan(COPY_PERMISSION[kind]);
-  const bareKey = operatorTab && NEEDS_CALLER.has(kind);
-  const canFork = mayCopy && !bareKey;
+  const { mayCopy, bareKey, canFork } = useForkAccess(kind);
   const canSeeHref = useCanSeeHref();
   const noun = assetKindNoun(kind);
   if (!managedBy) {

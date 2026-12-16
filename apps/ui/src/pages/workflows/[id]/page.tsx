@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  GitFork,
   Mail,
   Maximize2,
   MessageSquare,
@@ -101,13 +102,14 @@ import {
   useUrlSearchState,
 } from "@/hooks/use-url-search-state";
 import { useVersionedValue } from "@/hooks/use-versioned-value";
-import { isAutomationSetupError } from "@/lib/automation-setup";
+import { automationErrorText, isAutomationSetupError } from "@/lib/automation-setup";
 import { getConfig } from "@/lib/config";
 import { modelTierLabel } from "@/lib/model-tiers";
 import { defineGithubThemes, MONACO_GITHUB_THEME } from "@/lib/monaco-themes";
 import { formatElapsed, formatSmartTime } from "@/lib/utils";
+import { ForkAssetDialog } from "../../../components/shared/fork-asset-dialog";
 import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
-import { ManagedNotice } from "../../../components/shared/managed-notice";
+import { ManagedNotice, useForkAccess } from "../../../components/shared/managed-notice";
 import {
   BUILTIN_EXTENSIONS_MIN_VERSION,
   canEditField,
@@ -210,6 +212,8 @@ export default function WorkflowDetailPage() {
     [setParam],
   );
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [forkOpen, setForkOpen] = useState(false);
+  const forkAccess = useForkAccess("workflow");
   const [inspectorOpen, setInspectorOpen] = useState(() => Boolean(selectedNodeId));
   const prevSelectedNodeIdRef = useRef(selectedNodeId);
 
@@ -332,6 +336,9 @@ export default function WorkflowDetailPage() {
   const managedBy = workflow.managedBy ?? null;
   const ownership = managedGate.supported ? managedBy : null;
   const replaces = builtinsGate.supported && !managedBy ? (workflow.replaces ?? null) : null;
+  // ManagedNotice forks a managed workflow. An independent one, such as a recovery copy
+  // that only its creator can change, forks from the header.
+  const canForkCopy = managedGate.supported && !managedBy && forkAccess.canFork;
 
   const tabTriggers = (
     <>
@@ -399,6 +406,11 @@ export default function WorkflowDetailPage() {
                     <Star className={workflow.favorite ? "fill-current" : undefined} />
                     {workflow.favorite ? "Remove favorite" : "Add favorite"}
                   </DropdownMenuItem>
+                  {canForkCopy && (
+                    <DropdownMenuItem onSelect={() => setForkOpen(true)}>
+                      <GitFork /> Fork workflow
+                    </DropdownMenuItem>
+                  )}
                   {!managedBy && (
                     <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
                       <Trash2 className="h-4 w-4" /> Delete workflow
@@ -412,10 +424,14 @@ export default function WorkflowDetailPage() {
                 checked={workflow.enabled}
                 aria-label={workflow.enabled ? "Disable workflow" : "Enable workflow"}
                 onCheckedChange={(checked) =>
-                  updateWorkflow.mutate({
-                    id: workflow.id,
-                    data: { enabled: checked },
-                  })
+                  updateWorkflow.mutate(
+                    { id: workflow.id, data: { enabled: checked } },
+                    // The switch stays put on a refusal, so say why (for example a fork caller lock).
+                    {
+                      onError: (error) =>
+                        toast.error(automationErrorText(error.message, "workflow")),
+                    },
+                  )
                 }
               />
               <span className="text-xs text-muted-foreground">
@@ -470,10 +486,14 @@ export default function WorkflowDetailPage() {
                 checked={workflow.enabled}
                 aria-label={workflow.enabled ? "Disable workflow" : "Enable workflow"}
                 onCheckedChange={(checked) =>
-                  updateWorkflow.mutate({
-                    id: workflow.id,
-                    data: { enabled: checked },
-                  })
+                  updateWorkflow.mutate(
+                    { id: workflow.id, data: { enabled: checked } },
+                    // The switch stays put on a refusal, so say why (for example a fork caller lock).
+                    {
+                      onError: (error) =>
+                        toast.error(automationErrorText(error.message, "workflow")),
+                    },
+                  )
                 }
               />
               <span className="text-xs text-muted-foreground">
@@ -508,6 +528,11 @@ export default function WorkflowDetailPage() {
                 triggerWorkflow={triggerWorkflow}
                 onSchemaRequired={() => setActiveTab("triggers")}
               />
+              {canForkCopy && (
+                <Button variant="outline" size="sm" onClick={() => setForkOpen(true)}>
+                  <GitFork className="h-3 w-3 mr-1" /> Fork
+                </Button>
+              )}
               {!managedBy && (
                 <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
                   <Trash2 className="h-3 w-3 mr-1" /> Delete
@@ -740,6 +765,15 @@ export default function WorkflowDetailPage() {
       </Tabs>
 
       {/* Delete dialog. A managed workflow has no Delete. */}
+      {canForkCopy && (
+        <ForkAssetDialog
+          kind="workflow"
+          id={workflow.id}
+          name={workflow.name}
+          open={forkOpen}
+          onOpenChange={setForkOpen}
+        />
+      )}
       <AlertDialog open={deleteOpen && !managedBy} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

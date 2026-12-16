@@ -675,6 +675,38 @@ function assertServerNormalizedReviewRequest(
       !qDesc.includes("Arbitrary description"),
       `${label}: server did not replace arbitrary question description`,
     );
+    // An admin decides from this text. With no differing field, the text must not claim user changes.
+    const changed = asset.differingFields.length > 0;
+    expect(
+      changed
+        ? qDesc.includes(`Changed fields: ${asset.differingFields.join(", ")}.`) &&
+            qDesc.includes("The swarm saves your changes")
+        : qDesc.includes(
+            "Changed fields: none. Each compared field equals the current extension version.",
+          ) &&
+            qDesc.includes("Restore changes no compared field.") &&
+            !qDesc.includes("your changes") &&
+            !qDesc.includes("A user copy replaces"),
+      `${label}: question ${asset.name} misstates its changed fields (${qDesc})`,
+    );
+    // The admin finds the asset by names that the question already shows. Only the creator
+    // of a schedule or workflow copy can edit it, so the text names the dashboard Fork action.
+    const copyName = `${asset.name}-recovery-${asset.reviewRevision.slice(4, 12)}`;
+    const automation = asset.kind === "workflow" || asset.kind === "schedule";
+    expect(
+      qDesc.includes(
+        `To review it, open Settings, then Extensions, and select Details on ${asset.extensionName}.`,
+      ) &&
+        qDesc.includes(`usually named "${copyName}"`) &&
+        !qDesc.includes(asset.assetId) &&
+        !qDesc.includes(asset.extensionId) &&
+        qDesc.includes("only the Lead can edit, enable or run it") === automation &&
+        qDesc.includes(
+          "open it in the dashboard with your own token and select Fork. You are the creator of the fork",
+        ) === automation &&
+        !qDesc.includes("/api/assets/"),
+      `${label}: question ${asset.name} does not explain review or recovery copy access (${qDesc})`,
+    );
     const options = asRecords(q, "options");
     const keepOpt = options.find((opt) => opt.value === DECISION_KEEP);
     const restoreOpt = options.find((opt) => opt.value === DECISION_RESTORE);
@@ -1993,6 +2025,44 @@ export const builtinReplacedReview: Scenario = {
         assetRow(fixture.db, "workflow", wfLeadResult.recoveryCopyId)?.description ===
           `Editable workflow recovery ${ctx.nonce}`,
         "Workflow recovery copy edit did not persist",
+      );
+      // The review text tells the admin: the Lead's copy is the Lead's, so fork it to edit it.
+      expect(
+        wfCopy.name === `${wfLeadTarget.name}-recovery-${wfLeadTarget.reviewRevision.slice(4, 12)}`,
+        `Workflow recovery copy name ${String(wfCopy.name)} differs from the review text`,
+      );
+      const adminCopyEdit = await fixture.api(
+        "PUT",
+        `/api/workflows/${wfLeadResult.recoveryCopyId}`,
+        { apiKey: admin.token, body: { description: `Admin edit ${ctx.nonce}` } },
+      );
+      expectStatus(adminCopyEdit, [403], "Admin cannot edit the Lead's workflow recovery copy");
+      expect(
+        adminCopyEdit.text.includes("Only the authenticated creator can change"),
+        `Admin edit refusal does not name the creator rule: ${adminCopyEdit.text}`,
+      );
+      const adminFork = await fixture.api(
+        "POST",
+        `/api/assets/workflow/${wfLeadResult.recoveryCopyId}/fork`,
+        { apiKey: admin.token, body: { name: `${wfLeadTarget.name}-admin-${ctx.nonce}` } },
+      );
+      expectStatus(adminFork, [201], "Admin forks the Lead's workflow recovery copy");
+      const adminForkId = asString(asRecord(adminFork.json).id, "Admin fork ID");
+      expectStatus(
+        await fixture.api("PUT", `/api/workflows/${adminForkId}`, {
+          apiKey: admin.token,
+          body: { description: `Admin fork edit ${ctx.nonce}` },
+        }),
+        [200],
+        "Admin edits the fork of the Lead's recovery copy",
+      );
+      expect(
+        canonical(parsed(assetRow(fixture.db, "workflow", adminForkId)?.definition)) ===
+          canonical(parsed(wfBefore.definition)) &&
+          !on(assetRow(fixture.db, "workflow", adminForkId)?.enabled) &&
+          assetRow(fixture.db, "workflow", wfLeadResult.recoveryCopyId)?.description ===
+            `Editable workflow recovery ${ctx.nonce}`,
+        "Admin fork lost the preserved definition, started enabled, or changed the Lead's copy",
       );
       assertRestoreAuditRows(
         fixture.db,

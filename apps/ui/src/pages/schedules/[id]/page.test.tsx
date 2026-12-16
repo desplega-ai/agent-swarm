@@ -66,6 +66,10 @@ mock.module("../../../components/shared/managed-by-badge", () => ({
 mock.module("../../../components/shared/managed-notice", () => ({
   ManagedNotice: ({ managedBy }: { managedBy?: { extensionName: string } | null }) =>
     managedBy ? <div data-testid="managed-notice">Managed by {managedBy.extensionName}</div> : null,
+  useForkAccess: () => ({ mayCopy: false, bareKey: false, canFork: false }),
+}));
+mock.module("../../../components/shared/fork-asset-dialog", () => ({
+  ForkAssetDialog: () => null,
 }));
 mock.module("@/api/hooks/use-models-catalog", () => ({
   useModelsCatalog: () => ({ data: undefined }),

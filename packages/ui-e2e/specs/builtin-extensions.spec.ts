@@ -20,7 +20,15 @@ type Ext = {
   required?: boolean;
   agentId: string | null;
 };
-type Replaced = Ref & { kind: Kind; assetId: string; name: string; reviewRevision: string };
+type Replaced = Ref & {
+  kind: Kind;
+  assetId: string;
+  name: string;
+  version: number;
+  differingFields: string[];
+  reviewRevision: string;
+};
+type Owned = { id: string; name: string; managedBy?: Ref | null };
 type Schedule = {
   enabled: boolean;
   cronExpression?: string;
@@ -30,6 +38,10 @@ type Schedule = {
   managedBy?: Ref | null;
   replaces?: Ref | null;
 };
+
+/** The restore warning for a schedule or workflow copy that the operator key makes. */
+const NO_CREATOR =
+  "The operator key gives the copy no creator, so each run of the copy pauses. To run it, open the copy with your own token and select Fork.";
 
 const repHref = (extId: string, id: string) => `/settings/extensions/${extId}#replacement-${id}`;
 const restoreUrl = (extId: string, kind: Kind, id: string) =>
@@ -391,6 +403,8 @@ test.describe("built-in extensions @local", () => {
       const dialog = tab.getByRole("alertdialog", { name: `Restore ${ref.name}?` });
       await expect(dialog).toContainText("separate recovery copy");
       await expect(dialog).toContainText("The copy starts disabled.");
+      // A person's token makes that person the creator, so the operator-key warning stays out.
+      await expect(dialog).not.toContainText(NO_CREATOR);
       const res = await submitRestore(tab, dialog, restoreUrl(reports.id, "schedule", id));
       expect(res.status()).toBe(200);
       expect(res.request().postDataJSON()).toEqual({ reviewRevision: ref.reviewRevision });
@@ -559,6 +573,212 @@ test.describe("built-in extensions @local", () => {
       if (roleId) await api.delete(`/api/rbac/roles/${roleId}`).catch(() => undefined);
     }
     for (const view of views) view.assertClean();
+    await clean.assertClean();
+  });
+
+  test("explains a copy with no changed field and says why an admin cannot enable a Lead fork", async ({
+    api,
+    asUser,
+    seed,
+    swarm,
+    clean,
+  }) => {
+    test.skip(!seed, "remote run without seed");
+    const core = (await getBuiltins(api))("swarm-core");
+    const plain = await getReplaced(api, "script", "fetch-readable");
+    expect(plain.differingFields).toEqual([]);
+    const asLead = async (method: "POST" | "DELETE", path: string, body?: unknown) => {
+      const res = await fetch(`${swarm.apiUrl}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${swarm.apiKey}`,
+          "X-Agent-ID": seed!.agents.lead,
+          "Content-Type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      expect(res.ok, `${method} ${path} as the Lead failed: ${res.status}`).toBe(true);
+      const text = await res.text();
+      return (text ? JSON.parse(text) : {}) as { id: string };
+    };
+    const workflows = await api.get<Owned[]>("/api/workflows");
+    const { schedules } = await api.get<{ schedules: Owned[] }>("/api/schedules");
+    const managedWorkflow = workflows.find((w) => w.managedBy);
+    const managedSchedule = schedules.find((s) => s.managedBy);
+    expect(managedWorkflow && managedSchedule, "No managed workflow or schedule").toBeTruthy();
+    const nonce = Date.now();
+    const forks: { kind: "workflow" | "schedule"; id: string }[] = [];
+    const admin = await asUser(seed!.user.id);
+    const tab = await admin.open();
+    const pageErrors: string[] = [];
+    const refusals: string[] = [];
+    tab.on("pageerror", (err) => pageErrors.push(err.message));
+    tab.on("response", (r) => {
+      const { pathname } = new URL(r.url());
+      if (pathname.startsWith("/api") && r.status() >= 400)
+        refusals.push(`${r.status()} ${r.request().method()} ${pathname}`);
+    });
+    try {
+      // A copy whose compared fields all equal the extension version is not proof of a user edit.
+      await tab.goto(repHref(core.id, plain.assetId));
+      const sheet = sheetOf(tab, "swarm-core");
+      const list = sheet.getByTestId("extension-replacements");
+      await expect(list).toContainText("Extension updates leave these copies unchanged.");
+      await expect(list).not.toContainText("You control");
+      const row = list.locator(`#replacement-${plain.assetId}`);
+      await expect(row).toContainText("Each compared field equals the extension version.");
+      await btn(row, "Restore").click();
+      const dialog = tab.getByRole("alertdialog", { name: `Restore ${plain.name}?` });
+      await expect(dialog).toContainText(
+        `No compared field changes. Each one already equals swarm-core v${plain.version}.`,
+      );
+      await btn(dialog, "Cancel").click();
+      await expect(dialog).toBeHidden();
+
+      // Only the creator of a schedule or workflow fork can enable it, so the switch must say why.
+      for (const [kind, source, name] of [
+        ["workflow", managedWorkflow!, "Enable workflow"],
+        ["schedule", managedSchedule!, "Enable schedule"],
+      ] as const) {
+        const fork = await asLead("POST", `/api/assets/${kind}/${source.id}/fork`, {
+          name: `${source.name}-lead-${nonce}`,
+        });
+        forks.push({ kind, id: fork.id });
+        await tab.goto(`/${kind}s/${fork.id}`);
+        const toggle = tab.getByRole("switch", { name }).filter({ visible: true });
+        await expect(toggle).not.toBeChecked();
+        const refused = tab.waitForResponse(
+          (r) =>
+            new URL(r.url()).pathname === `/api/${kind}s/${fork.id}` &&
+            r.request().method() !== "GET",
+        );
+        await toggle.click();
+        expect((await refused).status()).toBe(403);
+        await expect(tab.getByText(/Only the authenticated creator can change/)).toBeVisible();
+        await expect(toggle).not.toBeChecked();
+        // The admin cannot change this copy, so the page offers the admin's own fork.
+        await expect(btn(tab, "Fork")).toBeVisible();
+      }
+      expect(refusals).toEqual(
+        forks.map(({ kind, id }) =>
+          expect.stringMatching(new RegExp(`^403 (PUT|PATCH) /api/${kind}s/${id}$`)),
+        ),
+      );
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await tab.close();
+      for (const { kind, id } of forks)
+        await asLead("DELETE", `/api/${kind}s/${id}`).catch(() => undefined);
+    }
+    await clean.assertClean();
+  });
+
+  test("warns that an operator-key copy has no creator and lets an admin fork it from its page", async ({
+    api,
+    page,
+    asUser,
+    seed,
+    clean,
+  }) => {
+    test.skip(!seed, "remote run without seed");
+    const builtin = await getBuiltins(api);
+    const nonce = Date.now();
+    const copies: { kind: "workflow" | "schedule"; id: string }[] = [];
+    const forks: { kind: "workflow" | "schedule"; id: string }[] = [];
+    const admin = await asUser(seed!.user.id);
+    const tab = await admin.open();
+    const pageErrors: string[] = [];
+    const refusals: string[] = [];
+    tab.on("pageerror", (err) => pageErrors.push(err.message));
+    tab.on("response", (r) => {
+      const { pathname } = new URL(r.url());
+      if (pathname.startsWith("/api") && r.status() >= 400)
+        refusals.push(`${r.status()} ${r.request().method()} ${pathname}`);
+    });
+    try {
+      for (const [kind, name, ext] of [
+        ["schedule", "daily-blocker-digest", builtin("swarm-reports")],
+        ["workflow", "autopilot", builtin("swarm-github")],
+      ] as const) {
+        // The default page holds the operator key, so the server gives the copy no creator.
+        const item = await getReplaced(api, kind, name);
+        await page.goto(repHref(ext.id, item.assetId));
+        const sheet = sheetOf(page, ext.name);
+        await btn(sheet.locator(`#replacement-${item.assetId}`), "Restore").click();
+        const dialog = page.getByRole("alertdialog", { name: `Restore ${name}?` });
+        await expect(dialog).toContainText(NO_CREATOR);
+        const res = await submitRestore(page, dialog, restoreUrl(ext.id, kind, item.assetId));
+        expect(res.status()).toBe(200);
+        const copyId = ((await res.json()) as { recoveryCopyId: string }).recoveryCopyId;
+        copies.push({ kind, id: copyId });
+        await expect(sheet.getByTestId("extension-restored")).toContainText(NO_CREATOR);
+        // The operator key cannot fork an automation, so its tab shows no Fork.
+        await page.goto(`/${kind}s/${copyId}`);
+        await expect(page.getByRole("heading", { name: /-recovery-/ }).first()).toBeVisible();
+        await expect(btn(page, "Fork")).toHaveCount(0);
+
+        if (kind === "schedule") {
+          // What the warning says: an admin can enable the copy, but each run pauses.
+          await admin.api.patch(`/api/schedules/${copyId}`, { enabled: true });
+          await expect(admin.api.post(`/api/schedules/${copyId}/run`, {})).rejects.toThrow(
+            "failed: 500",
+          );
+          const paused = await api.get<{ lastErrorMessage?: string }>(`/api/schedules/${copyId}`);
+          expect(paused.lastErrorMessage).toContain("caller review");
+          await admin.api.patch(`/api/schedules/${copyId}`, { enabled: false });
+        }
+
+        // The admin forks the copy from its page and becomes the creator of the fork.
+        await tab.goto(`/${kind}s/${copyId}`);
+        await btn(tab, "Fork").click();
+        const forkDialog = tab.getByRole("dialog", { name: `Fork ${kind}` });
+        await forkDialog.getByLabel("Name", { exact: true }).fill(`${name}-admin-${nonce}`);
+        const created = tab.waitForResponse(
+          (r) => r.url().endsWith("/fork") && r.request().method() === "POST",
+        );
+        await btn(forkDialog, "Fork").click();
+        const forkRes = await created;
+        expect(forkRes.status()).toBe(201);
+        const forkId = ((await forkRes.json()) as { id: string }).id;
+        forks.push({ kind, id: forkId });
+        await expect(tab).toHaveURL(new RegExp(`/${kind}s/${forkId}$`));
+        const toggle = tab
+          .getByRole("switch", { name: `Enable ${kind}` })
+          .filter({ visible: true });
+        const saved = tab.waitForResponse(
+          (r) =>
+            new URL(r.url()).pathname === `/api/${kind}s/${forkId}` &&
+            r.request().method() !== "GET",
+        );
+        await toggle.click();
+        if (kind === "schedule") {
+          expect((await saved).status()).toBe(200);
+          await expect(
+            tab.getByRole("switch", { name: "Disable schedule" }).filter({ visible: true }),
+          ).toBeChecked();
+          // The fork has a verified caller, so a run starts.
+          await admin.api.post(`/api/schedules/${forkId}/run`, {});
+          await admin.api.patch(`/api/schedules/${forkId}`, { enabled: false });
+        } else {
+          // A refused enable names the missing setup in plain words, not the raw reason.
+          expect((await saved).status()).toBe(400);
+          const toast = tab.getByText(/^This workflow needs setup first\. Set /);
+          await expect(toast).toContainText("a repository URL");
+          await expect(tab.getByText(/needs_setup/)).toHaveCount(0);
+          await expect(toggle).not.toBeChecked();
+        }
+      }
+      expect(refusals).toEqual([
+        expect.stringMatching(new RegExp(`^400 (PUT|PATCH) /api/workflows/${forks[1]!.id}$`)),
+      ]);
+      expect(pageErrors).toEqual([]);
+    } finally {
+      await tab.close();
+      for (const { kind, id } of forks)
+        await admin.api.delete(`/api/${kind}s/${id}`).catch(() => undefined);
+      for (const { kind, id } of copies)
+        await api.delete(`/api/${kind}s/${id}`).catch(() => undefined);
+    }
     await clean.assertClean();
   });
 });

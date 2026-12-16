@@ -73,7 +73,7 @@ export function automationPurpose(automation: StatusAutomation): string {
     : `${name} runs when its configured trigger fires.`;
 }
 
-export function automationFixText(automation: StatusAutomation): string {
+export function automationFixText(automation: Pick<StatusAutomation, "missing">): string {
   const params = automation.missing.params.map(
     (param) => PARAMETER_LABELS[param] ?? param.replaceAll("_", " ").toLowerCase(),
   );
@@ -107,4 +107,19 @@ export function findAutomation(
 
 export function isAutomationSetupError(error: string | undefined): boolean {
   return error?.startsWith("needs_setup:") ?? false;
+}
+
+// `failureReason` of `preflightAutomation` (src/be/automation-preflight.ts).
+const SETUP_ERROR = /^needs_setup: params=\[([^\]]*)\] integrations=\[([^\]]*)\]$/;
+
+/**
+ * A server refusal in plain words. A `needs_setup:` reason names the setup
+ * values and integrations to add. Any other message stays unchanged.
+ */
+export function automationErrorText(message: string, noun: "schedule" | "workflow"): string {
+  const match = SETUP_ERROR.exec(message);
+  if (!match) return message;
+  const list = (items: string) => items.split(",").filter(Boolean);
+  const missing = { params: list(match[1]!), integrations: list(match[2]!) };
+  return `This ${noun} needs setup first. ${automationFixText({ missing })}`;
 }

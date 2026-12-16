@@ -42,6 +42,7 @@
  * Generic recovery (resume follow-ups and reboot retries) must skip review
  * work (`isReplacedReviewWork`): the check starts it again, inside this bound.
  */
+import { recoveryCopyName } from "@desplega/extensions/replacement-policy";
 import {
   type ReplacedAsset,
   type ReplacedAssetKind,
@@ -635,26 +636,56 @@ function plainText(text: string): string {
     .replace(/[\\`*_{}[\]()#+!|<>~&"]/g, "\\$&");
 }
 
-/** The question the admin sees. Only server facts, never caller text. */
+/**
+ * Only the creator of a schedule or workflow copy can edit, enable or run it
+ * (`assertForkCreator`). A Lead restore makes the Lead that creator, and a
+ * reused earlier copy keeps its own. Script and skill copies have no such lock.
+ * The dashboard shows Fork on an independent schedule or workflow to a person
+ * with their own token, so the text names that action and no ID.
+ */
+function recoveryCopyEditText(kind: ReplacedAsset["kind"]): string | null {
+  if (kind !== "workflow" && kind !== "schedule") return null;
+  return [
+    "The Lead creates the recovery copy, so only the Lead can edit, enable or run it.",
+    "If the server reuses an unchanged earlier copy, that copy keeps its name and creator.",
+    "To change a copy that you did not create, open it in the dashboard with your own token and select Fork. You are the creator of the fork, so you can edit, enable and run it.",
+  ].join(" ");
+}
+
+/**
+ * The question the admin sees. Only server facts, never caller text. With no
+ * differing field, the copy can be unverified history (no seed record): never
+ * claim that it holds user changes. The dashboard path uses names that the
+ * question already shows, so it adds no identifier.
+ */
 function renderReviewQuestion(asset: ReplacedAsset) {
-  const fields =
-    asset.differingFields.length > 0
-      ? asset.differingFields.map(plainText).join(", ")
-      : "none reported";
+  const changed = asset.differingFields.length > 0;
   const extension = plainText(asset.extensionName);
+  // The first name that a new copy tries. A taken name or a reused copy gives another name.
+  const copyName = plainText(recoveryCopyName(asset.kind, asset.name, asset.reviewRevision, 1));
   return {
     id: asset.reviewRevision,
     type: "single-select" as const,
     label: `Keep or restore the ${asset.kind} "${plainText(asset.name)}" of extension ${extension} (version ${asset.version})? Review ID: ${asset.reviewRevision}`,
     description: [
-      `A user copy replaces the ${asset.kind} of the built-in extension ${extension}. The extension does not update a replaced asset.`,
-      `Changed fields: ${fields}.`,
-      "Restore keeps the asset ID and operator settings. The swarm saves your changes in an independent recovery copy first.",
+      changed
+        ? `A user copy replaces the ${asset.kind} of the built-in extension ${extension}. The extension does not update a replaced asset.`
+        : `The swarm treats this ${asset.kind} as a user copy of the built-in extension ${extension}. The extension does not update a replaced asset.`,
+      changed
+        ? `Changed fields: ${asset.differingFields.map(plainText).join(", ")}.`
+        : "Changed fields: none. Each compared field equals the current extension version.",
+      `To review it, open Settings, then Extensions, and select Details on ${extension}. The section "Replaced by your copy" links to the ${asset.kind}.`,
+      changed
+        ? "Restore keeps the asset ID and operator settings. The swarm saves your changes in an independent recovery copy first."
+        : "Restore changes no compared field. It keeps the asset ID and operator settings, and the extension manages the asset again. The swarm saves an independent recovery copy first.",
       asset.kind === "script"
-        ? "You can call the recovery script by its new name."
-        : "The recovery copy starts disabled. If the extension is disabled, the original stays paused until you enable the extension.",
+        ? `The recovery script is usually named "${copyName}". You can call it by that name.`
+        : `The recovery copy is usually named "${copyName}". It starts disabled. If the extension is disabled, the original stays paused until you enable the extension.`,
+      recoveryCopyEditText(asset.kind),
       "Keep leaves your copy unchanged.",
-    ].join("\n\n"),
+    ]
+      .filter((paragraph): paragraph is string => paragraph !== null)
+      .join("\n\n"),
     required: true,
     options: [
       { value: KEEP, label: "Keep my copy", description: "Change nothing." },

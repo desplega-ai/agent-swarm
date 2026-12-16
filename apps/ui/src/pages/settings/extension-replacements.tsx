@@ -99,12 +99,15 @@ function fieldLabels(fields: readonly string[]): string[] {
 
 const LIST_FORMAT = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
 
-/** "Your copy changes the source code and description." */
+/**
+ * "Your copy changes the source code and description." With no differing field
+ * (for example a missing seed record), state the fact and never claim an edit.
+ */
 function differenceSentence(item: ReplacedAsset): string {
   const labels = fieldLabels(item.differingFields);
   return labels.length > 0
     ? `Your copy changes the ${LIST_FORMAT.format(labels)}.`
-    : "No package field differs from the extension version.";
+    : "Each compared field equals the extension version.";
 }
 
 /** Kinds whose recovery copy starts disabled, so it never runs next to the restored asset. */
@@ -113,6 +116,16 @@ const DISABLED_COPY_KINDS: ReadonlySet<ReplacedAsset["kind"]> = new Set([
   "workflow",
   "skill",
 ]);
+
+/**
+ * Kinds whose copy runs only with a verified creator. The bare operator key is no
+ * creator, so each run of its recovery copy pauses until a person or the Lead forks it.
+ */
+const CALLER_KINDS: ReadonlySet<ReplacedAsset["kind"]> = new Set(["schedule", "workflow"]);
+
+/** Said where the operator key makes a schedule or workflow copy. */
+const NO_CREATOR_TEXT =
+  "The operator key gives the copy no creator, so each run of the copy pauses. To run it, open the copy with your own token and select Fork.";
 
 /** Scroll a `#replacement-<assetId>` deep link to its row once the row exists. */
 function useReplacementDeepLink(items: readonly ReplacedAsset[]): string | null {
@@ -137,6 +150,8 @@ function useReplacementDeepLink(items: readonly ReplacedAsset[]): string | null 
 type RestoredCopy = Pick<ReplacedAsset, "kind" | "assetId"> & {
   name: string;
   recoveryCopyId: string;
+  /** The operator key made this schedule or workflow copy, so it has no creator. */
+  noCreator: boolean;
 };
 
 /**
@@ -150,6 +165,7 @@ function RestoreDialog({
   pending,
   refreshFailed,
   error,
+  operatorKey,
   onConfirm,
   onReviewCurrent,
   onClose,
@@ -160,6 +176,8 @@ function RestoreDialog({
   pending: boolean;
   refreshFailed: boolean;
   error: Error | null;
+  /** The tab holds the operator key, which gives a new copy no creator. */
+  operatorKey: boolean;
   onConfirm: (item: ReplacedAsset) => void;
   onReviewCurrent: (item: ReplacedAsset) => void;
   onClose: () => void;
@@ -203,10 +221,11 @@ function RestoreDialog({
                 The server first saves your current {noun} as a separate recovery copy.
                 {DISABLED_COPY_KINDS.has(item.kind) ? " The copy starts disabled." : null}
               </li>
+              {operatorKey && CALLER_KINDS.has(item.kind) && <li>{NO_CREATOR_TEXT}</li>}
               <li>
                 {item.differingFields.length > 0
                   ? `Then it restores the ${LIST_FORMAT.format(fieldLabels(item.differingFields))} from ${item.extensionName} v${item.version}.`
-                  : `Then it restores the package version from ${item.extensionName} v${item.version}.`}
+                  : `No compared field changes. Each one already equals ${item.extensionName} v${item.version}.`}
               </li>
               <li>
                 Your settings stay the same. If the extension is disabled, the asset stays paused
@@ -278,6 +297,7 @@ export function ExtensionReplacements({
   const { supported } = useFeatureGate(BUILTIN_EXTENSIONS_MIN_VERSION);
   const { data, isError, isFetching } = useReplacedAssets({ enabled: supported && active });
   const canRestore = useCanRestore();
+  const { operatorTab } = useGrantsState();
   const canSeeHref = useCanSeeHref();
   const restore = useRestoreExtensionAsset(extensionId);
   const [reviewed, setReviewed] = useState<ReplacedAsset | null>(null);
@@ -315,6 +335,7 @@ export function ExtensionReplacements({
               assetId: item.assetId,
               name: result.asset.name,
               recoveryCopyId: result.recoveryCopyId,
+              noCreator: operatorTab && CALLER_KINDS.has(item.kind),
             },
             ...prev.filter((copy) => copy.recoveryCopyId !== result.recoveryCopyId),
           ]);
@@ -332,9 +353,7 @@ export function ExtensionReplacements({
     <Card data-testid="extension-replacements">
       <CardHeader>
         <CardTitle>Replaced by your copy</CardTitle>
-        <CardDescription>
-          You control these copies. Extension updates leave them unchanged.
-        </CardDescription>
+        <CardDescription>Extension updates leave these copies unchanged.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {isError && (
@@ -349,6 +368,7 @@ export function ExtensionReplacements({
                 <li key={copy.recoveryCopyId} data-testid="extension-restored">
                   Restored <span className="font-mono">{copy.name}</span>. Your previous version is
                   a recovery copy.
+                  {copy.noCreator ? ` ${NO_CREATOR_TEXT}` : null}
                   {canSeeHref(assetHref(copy.kind, copy.recoveryCopyId)) ? (
                     <>
                       {" "}
@@ -443,6 +463,7 @@ export function ExtensionReplacements({
         pending={restore.isPending}
         refreshFailed={isError}
         error={restore.error}
+        operatorKey={operatorTab}
         onConfirm={confirm}
         onReviewCurrent={openReview}
         onClose={() => setReviewed(null)}

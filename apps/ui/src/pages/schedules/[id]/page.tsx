@@ -6,6 +6,7 @@ import {
   Bot,
   Clock,
   FileCode2,
+  GitFork,
   History,
   Pencil,
   Play,
@@ -15,6 +16,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { toast } from "sonner";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
@@ -112,7 +114,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { findModelOption, modelGroupsForSchedule } from "@/lib/agent-runtime-models";
-import { isAutomationSetupError } from "@/lib/automation-setup";
+import { automationErrorText, isAutomationSetupError } from "@/lib/automation-setup";
 import { formatCost } from "@/lib/cost-format";
 import { modelPickPatch, NO_MODEL_PICK } from "@/lib/model-pick";
 import { MODEL_TIER_OPTIONS, modelTierLabel } from "@/lib/model-tiers";
@@ -120,8 +122,9 @@ import { cronTimezone, describeCron, formatInterval } from "@/lib/schedule-forma
 import { taskListTitle } from "@/lib/task-title";
 import { cn, formatElapsed, formatRelativeTime, formatSmartTime, formatUTCTime } from "@/lib/utils";
 import { formatCount } from "@/pages/usage/usage-format";
+import { ForkAssetDialog } from "../../../components/shared/fork-asset-dialog";
 import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
-import { ManagedNotice } from "../../../components/shared/managed-notice";
+import { ManagedNotice, useForkAccess } from "../../../components/shared/managed-notice";
 import {
   BUILTIN_EXTENSIONS_MIN_VERSION,
   canEditField,
@@ -1003,6 +1006,8 @@ export default function ScheduleDetailPage() {
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [forkOpen, setForkOpen] = useState(false);
+  const forkAccess = useForkAccess("schedule");
 
   const [searchParams, setSearchParams] = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -1188,6 +1193,9 @@ export default function ScheduleDetailPage() {
   const managedBy = schedule.managedBy ?? null;
   const ownership = managedGate.supported ? managedBy : null;
   const replaces = builtinsGate.supported && !managedBy ? (schedule.replaces ?? null) : null;
+  // ManagedNotice forks a managed schedule. An independent one, such as a recovery copy
+  // that only its creator can change, forks from the header.
+  const canForkCopy = managedGate.supported && !managedBy && forkAccess.canFork;
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
@@ -1226,6 +1234,16 @@ export default function ScheduleDetailPage() {
               icon: Pencil,
               onSelect: () => setEditOpen(true),
             },
+            ...(canForkCopy
+              ? [
+                  {
+                    key: "fork",
+                    label: "Fork schedule",
+                    icon: GitFork,
+                    onSelect: () => setForkOpen(true),
+                  },
+                ]
+              : []),
             ...(managedBy
               ? []
               : [
@@ -1245,7 +1263,13 @@ export default function ScheduleDetailPage() {
                 <Switch
                   checked={schedule.enabled}
                   onCheckedChange={(checked) =>
-                    updateSchedule.mutate({ id: schedule.id, data: { enabled: checked } })
+                    updateSchedule.mutate(
+                      { id: schedule.id, data: { enabled: checked } },
+                      {
+                        onError: (error) =>
+                          toast.error(automationErrorText(error.message, "schedule")),
+                      },
+                    )
                   }
                 />
                 {schedule.enabled ? "Enabled" : "Disabled"}
@@ -1282,7 +1306,14 @@ export default function ScheduleDetailPage() {
                 checked={schedule.enabled}
                 aria-label={schedule.enabled ? "Disable schedule" : "Enable schedule"}
                 onCheckedChange={(checked) =>
-                  updateSchedule.mutate({ id: schedule.id, data: { enabled: checked } })
+                  updateSchedule.mutate(
+                    { id: schedule.id, data: { enabled: checked } },
+                    // The switch stays put on a refusal, so say why (for example a fork caller lock).
+                    {
+                      onError: (error) =>
+                        toast.error(automationErrorText(error.message, "schedule")),
+                    },
+                  )
                 }
               />
               <span className="text-xs text-muted-foreground">
@@ -1310,6 +1341,11 @@ export default function ScheduleDetailPage() {
               <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
                 <Pencil className="h-3 w-3 mr-1" /> Edit
               </Button>
+              {canForkCopy && (
+                <Button variant="outline" size="sm" onClick={() => setForkOpen(true)}>
+                  <GitFork className="h-3 w-3 mr-1" /> Fork
+                </Button>
+              )}
               {!managedBy && (
                 <Button variant="destructive-outline" size="sm" onClick={() => setDeleteOpen(true)}>
                   <Trash2 className="h-3 w-3 mr-1" /> Delete
@@ -1841,6 +1877,15 @@ export default function ScheduleDetailPage() {
       )}
 
       {/* Delete Confirmation. A managed schedule has no Delete. */}
+      {canForkCopy && (
+        <ForkAssetDialog
+          kind="schedule"
+          id={schedule.id}
+          name={schedule.name}
+          open={forkOpen}
+          onOpenChange={setForkOpen}
+        />
+      )}
       <AlertDialog open={deleteOpen && !managedBy} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>

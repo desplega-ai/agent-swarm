@@ -392,6 +392,12 @@ To recover a preserved automation with an uncertain caller, create a new copy as
 Use `GET /api/extensions/replaced-assets` or `extension-replaced-assets` to list live replacements.
 Each entry identifies the installation, active version, original asset ID, asset kind, name and changed fields.
 The response gives field names only. Keep the opaque `reviewRevision` with that entry.
+An empty `differingFields` list means that each compared field equals the extension version. It does not prove a user edit.
+For example, a missing seed record makes an unchanged asset a replacement.
+
+To review a replacement in the dashboard, open **Settings**, then **Extensions**, and select **Details** on the extension.
+The section **Replaced by your copy** links to each replaced asset and names its changed fields.
+The asset name is a link only for a person with access to that asset page. The review request uses this path, so it contains no asset ID.
 
 When a Lead is available, the server assigns a system task of type `extension-replaced-review`.
 If no Lead has registered, the server checks again at registration and on the next boot.
@@ -425,6 +431,39 @@ Save the returned `recoveryCopyId`. Repeating a completed restore creates no add
 HTTP 403 means the caller lacks authorization or a matching decision.
 On HTTP 409, fetch the list again and review the current revision. Never transfer an earlier choice to a new revision.
 If recovery fails, the transaction leaves the local asset intact.
+
+#### Edit a recovery copy
+
+The restorer creates the recovery copy. Recovery copies follow the ordinary rules for copies.
+
+| Restore | Creator of a new recovery copy |
+| --- | --- |
+| An admin selects **Restore** in the dashboard | That admin |
+| The Lead restores after an admin answers **Restore** | The Lead agent |
+| The operator key restores | None |
+
+A restore can reuse an unchanged copy of the same revision, for example a fork that someone made before the restore.
+That copy keeps its creator and its name.
+A new copy is named `<name>-recovery-<8 characters>`. The 8 characters follow `rr1_` in the review ID.
+If that name is taken, the server adds `-2`, `-3` and so on.
+The review request shows the first name.
+For a workflow copy that the Lead created, **Workflow details** on the workflow page names the Lead.
+If the server refuses to enable or disable a copy, the dashboard shows the reason.
+For a missing setup value or integration, the dashboard names what to set or connect.
+
+The creator controls schedule and workflow copies only:
+
+- Only the creator can edit, enable or run a schedule or workflow copy that the Lead or a person created. Other callers get HTTP 403.
+- A schedule or workflow copy from the operator key has no creator. A person can edit and enable it, but each run pauses for caller review.
+  A manual workflow run waits with `Execution paused for caller review`. A manual schedule run fails with the same reason.
+- To use a schedule or workflow copy that you cannot change or run, fork it. The fork keeps the content, starts disabled and has you as its creator.
+  In the dashboard, open the copy with your own token and select **Fork**. The bare operator key cannot fork a schedule or workflow.
+  With the API, send `POST /api/assets/{kind}/{id}/fork` with a new `name`, with a user token or as the Lead.
+- The Lead can also change its own copy when an admin asks for it.
+- An admin can edit a skill copy directly. A Lead changes a script copy, as for any global script.
+
+A fork starts disabled and receives no package updates.
+To enable a fork, set its setup values and connect its integrations first.
 
 ### Upgrade existing installations
 
