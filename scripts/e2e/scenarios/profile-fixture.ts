@@ -1,7 +1,8 @@
 import { type Engine, editDbFixture, loadDbFixture, sql } from "../db";
 import { type ApiClient, asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { FixtureSut, Scenario, ScenarioContext } from "../run";
-import { registerLead } from "./slack-helpers";
+import { claimTask, createAssignedTask } from "./core-helpers";
+import { registerLead, registerWorker } from "./slack-helpers";
 
 async function installCoder({ api, db }: FixtureSut) {
   const response = await api("POST", "/api/extensions/install", {
@@ -128,7 +129,7 @@ export const agentProfileControls: Scenario = {
         expectStatus(minted, [200], "mint a profile user token");
         return { userId, token: asString(asRecord(minted.json).plaintext, "profile user token") };
       };
-      await makeUser("Profile admin", ["admin"]);
+      const admin = await makeUser("Profile admin", ["admin"]);
       const editor = await makeUser("Profile editor", [role]);
       const viewer = await makeUser("Profile viewer", ["viewer"]);
       const revision = 1;
@@ -277,8 +278,116 @@ export const agentProfileControls: Scenario = {
         await workerMcp.close();
         await leadMcp.close();
       }
+
+      // A page is agent-authored code. It writes as the page's agent, never with its viewer's
+      // grants, and its viewer is not the person behind the write.
+      const fixtureCtx = { ...ctx, api };
+      const pageWorker = await registerWorker(fixtureCtx, `profile-page-worker-${ctx.nonce}`);
+      const leadTask = await createAssignedTask(fixtureCtx, lead, `profile page ${ctx.nonce}`, {
+        requestedByUserId: viewer.userId,
+      });
+      await claimTask(fixtureCtx, lead, leadTask);
+      const createPage = async (agentId: string, label: string) => {
+        const created = await api("POST", "/api/pages", {
+          agentId,
+          body: {
+            slug: `profile-page-${label}-${ctx.nonce}`,
+            title: "Profile page",
+            body: "<p>hi</p>",
+            contentType: "text/html",
+            authMode: "authed",
+          },
+        });
+        expectStatus(created, [201], "an agent creates a page");
+        return asString(asRecord(created.json).id, "page ID");
+      };
+      // An admin user views pages through the proxy. The agent MCP transport refuses user
+      // sessions, so MCP calls carry an operator viewer's session.
+      const launchPage = async (pageId: string, apiKey?: string) => {
+        const launch = await api("POST", `/api/pages/${pageId}/launch`, { apiKey });
+        expectStatus(launch, [204], "launch a page session");
+        const cookie =
+          (launch.headers.getSetCookie?.()[0] ?? launch.headers.get("set-cookie") ?? "").split(
+            ";",
+          )[0] ?? "";
+        return {
+          proxy: { apiKey: null, headers: { Cookie: cookie, "X-Swarm-Page-Id": pageId } } as const,
+          mcp: { "X-Page-Id": pageId, "X-Page-Session": cookie.slice(cookie.indexOf("=") + 1) },
+        };
+      };
+      const updatedBy = () =>
+        db.get<{ updated_by: string | null }>(
+          sql`SELECT updated_by FROM agent_profiles WHERE id = ${id}`,
+        )?.updated_by;
+      const workerPageId = await createPage(pageWorker, "worker");
+      const leadPageId = await createPage(lead, "lead");
+      const workerPage = await launchPage(workerPageId, admin.token);
+      const beforePages = stored();
+      for (const [method, body] of [
+        ["PATCH", { revision: 3, description: "Worker page edit" }],
+        ["DELETE", { revision: 3 }],
+      ] as const) {
+        expectStatus(
+          await api(method, `/@swarm${path}`, { ...workerPage.proxy, body }),
+          [403],
+          "a worker's page used its admin viewer's grants",
+        );
+      }
+      // The page session wins over the transport agent: here the lead, whose own call may write.
+      const workerPageMcp = await fixture.connectMcp(lead, {
+        headers: (await launchPage(workerPageId)).mcp,
+      });
+      try {
+        for (const [tool, args] of [
+          ["agent-profile-update", { id, revision: 3, description: "Worker page edit" }],
+          ["agent-profile-delete", { id, revision: 3 }],
+        ] as const) {
+          const denied = await workerPageMcp.callTool(tool, args);
+          expect(
+            denied.isError === true && asRecord(denied.structuredContent).status === 403,
+            "a worker's page used its transport agent's grants over MCP",
+          );
+        }
+      } finally {
+        await workerPageMcp.close();
+      }
+      expect(stored() === beforePages, "a refused page write changed the profile");
       expectStatus(
-        await api("DELETE", path, { apiKey: editor.token, body: { revision: 3 } }),
+        await api("PATCH", `/@swarm${path}`, {
+          ...(await launchPage(leadPageId, admin.token)).proxy,
+          body: { revision: 3, description: "Lead page edit" },
+        }),
+        [200],
+        "a lead's page edits a profile as the lead",
+      );
+      expect(
+        updatedBy() === viewer.userId,
+        "a page write was not attributed through the page's agent",
+      );
+      // The transport agent is an ordinary worker. The page's lead still makes the write.
+      const leadPageMcp = await fixture.connectMcp(pageWorker, {
+        headers: (await launchPage(leadPageId)).mcp,
+      });
+      try {
+        const changed = await leadPageMcp.callTool("agent-profile-update", {
+          id,
+          revision: 4,
+          description: "Lead page MCP edit",
+        });
+        expect(
+          changed.isError !== true &&
+            asRecord(asRecord(changed.structuredContent).profile).revision === 5,
+          "a lead's page did not edit a profile over MCP",
+        );
+      } finally {
+        await leadPageMcp.close();
+      }
+      expect(
+        updatedBy() === viewer.userId,
+        "an MCP page write was not attributed through the page's agent",
+      );
+      expectStatus(
+        await api("DELETE", path, { apiKey: editor.token, body: { revision: 5 } }),
         [200],
         "delete the source profile after worker creation",
       );
