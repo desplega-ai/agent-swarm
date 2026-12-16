@@ -218,6 +218,7 @@ A replacement keeps its content and enabled state through upgrades, disable, ena
 Dropping its package name or uninstalling its extension removes only the tracking record.
 If a replacement has no verified creator, the server records the original asset ID.
 Schedules and workflows with that ID pause for caller review even after the tracking record disappears.
+A manual run of such a schedule returns HTTP 403 with the reason and the fork steps. It starts no run.
 Saving the same asset does not grant it a new caller. Review its content and dependencies.
 Create a separate, disabled copy as the intended caller. Check that caller's permissions before enabling the copy.
 Workflow updates merge input defaults with live input. Live values take precedence.

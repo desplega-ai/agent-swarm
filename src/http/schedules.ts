@@ -44,6 +44,7 @@ import { can } from "../rbac";
 import {
   calculateNextRun,
   dispatchManualSchedule,
+  ScheduleCallerReviewError,
   ScheduleFireBlockedError,
 } from "../scheduler/scheduler";
 import {
@@ -194,6 +195,10 @@ const runScheduleNow = route({
   },
   rbac: { permission: "schedule.run.any" },
 });
+
+/** What to do when a manual run pauses for caller review. The runbook gives the same steps. */
+const CALLER_REVIEW_ACTION =
+  "No run started. To run this content, fork the schedule with your own user token or as the Lead. The fork starts disabled and has you as its creator. Review the fork, then enable it and run it.";
 
 const listSchedules = route({
   method: "get",
@@ -608,6 +613,11 @@ export async function handleSchedules(
       if (error instanceof ManagedAssetError) throw error;
       if (error instanceof ScheduleFireBlockedError) {
         jsonError(res, error.message, 409);
+        return true;
+      }
+      // An intended refusal, not a server fault: the schedule has no verified caller.
+      if (error instanceof ScheduleCallerReviewError) {
+        jsonError(res, `${error.message}. ${CALLER_REVIEW_ACTION}`, 403);
         return true;
       }
       jsonError(
