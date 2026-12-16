@@ -37,6 +37,8 @@ type Meta = {
   inboxId: string;
   actorTaskId: string;
   blockerScheduleId: string;
+  neverEnabled: { extensionId: string; agentId: string; assets: Row[] };
+  rollback: { extensionId: string; agentId: string; assets: Row[]; cron: string };
 };
 const marker = (db: ReadOnlyDb) =>
   db.get<{ seededHash: string }>(
@@ -68,6 +70,15 @@ function normalize(value: unknown): unknown {
       .map(([key, item]) => [key, normalize(item)]),
   );
 }
+// These released installs stay outside the generic retire and block lists.
+const legacyAgentIds = (meta: Meta) =>
+  new Set([
+    ...Object.values(meta.cases).map((row) => row.agentId),
+    meta.neverEnabled.agentId,
+    meta.rollback.agentId,
+  ]);
+const trackedAsset = (rows: Row[], kind: string) =>
+  asString(rows.find((row) => row.kind === kind)?.assetId, `tracked ${kind}`);
 function assetId(meta: Meta, kind: string): string {
   return asString(
     meta.digest.assets.find((row) => row.kind === kind)?.assetId,
@@ -244,7 +255,7 @@ export const upgradeExtensionAssetHashes: Scenario = {
           before.defaults = db.query(
             'SELECT id, name, "systemDefault", scope, "ownerAgentId" FROM skills ORDER BY id',
           );
-          const legacyIds = new Set(Object.values(meta.cases).map((row) => row.agentId));
+          const legacyIds = legacyAgentIds(meta);
           before.otherLinks = db
             .query<Row>("SELECT * FROM agent_skills ORDER BY id")
             .filter((row) => !legacyIds.has(String(row.agentId)));
@@ -261,6 +272,31 @@ export const upgradeExtensionAssetHashes: Scenario = {
           expect(
             tracked(db, meta.controlId).length === 4,
             "released control lacks an original asset kind",
+          );
+          const neverEnabled = db.get<Row>(
+            sql`SELECT "agentId", enabled FROM extensions WHERE id = ${meta.neverEnabled.extensionId}`,
+          );
+          const neverEnabledSkill = db.get<Row>(
+            sql`SELECT "ownerAgentId", "isEnabled" FROM skills WHERE id = ${trackedAsset(meta.neverEnabled.assets, "skill")}`,
+          );
+          expect(
+            neverEnabled?.agentId === null &&
+              neverEnabled.enabled === 0 &&
+              neverEnabledSkill?.ownerAgentId === meta.neverEnabled.agentId &&
+              neverEnabledSkill.isEnabled === 0,
+            "never-enabled install lost its released state before startup",
+          );
+          const rollbackSchedule = db.get<Row>(
+            sql`SELECT "scriptArgs", "cronExpression" FROM scheduled_tasks WHERE id = ${trackedAsset(meta.rollback.assets, "schedule")}`,
+          )!;
+          expect(
+            db.get<Row>(
+              sql`SELECT "activeVersion" FROM extensions WHERE id = ${meta.rollback.extensionId}`,
+            )?.activeVersion === 1 &&
+              asRecord(JSON.parse(asString(rollbackSchedule.scriptArgs, "rollback arguments")))
+                .hours === 48 &&
+              rollbackSchedule.cronExpression === meta.rollback.cron,
+            "rollback install lost its released version 2 schedule before startup",
           );
           for (const label of ["eligible", "cleanup-failure", "orphan", "control", "state"]) {
             expect(
@@ -486,7 +522,7 @@ export const upgradeExtensionAssetHashes: Scenario = {
             "cleanup deleted an original skill or changed its visibility",
           );
         }
-        const legacyIds = new Set(Object.values(meta.cases).map((row) => row.agentId));
+        const legacyIds = legacyAgentIds(meta);
         expect(
           stable(
             f.db
@@ -520,6 +556,92 @@ export const upgradeExtensionAssetHashes: Scenario = {
         expect(
           asRecord(restore.json).code === "extension_retired",
           "restore did not identify a retired extension",
+        );
+      });
+      await check("never-enabled install converts through its tracked identity", async () => {
+        const { extensionId, agentId, assets } = meta.neverEnabled;
+        const rows = tracked(f.db, extensionId);
+        expect(
+          rows.length === 4 &&
+            rows.every(
+              (row) =>
+                row.state === "managed" && row.assetId === trackedAsset(assets, String(row.kind)),
+            ),
+          "pristine assets of a never-enabled install lost ownership",
+        );
+        expect(
+          !(await f.log()).includes("extensionName=legacy-never-enabled kind="),
+          "conversion reported a pristine never-enabled asset as a replacement",
+        );
+        const evidence = f.db.get<Row>(
+          sql`SELECT "extensionId", "convertedAt" FROM extension_identity_retirements WHERE id = ${agentId}`,
+        );
+        expect(
+          evidence?.extensionId === extensionId && !!evidence.convertedAt,
+          "tracked identity was not converted for its own installation",
+        );
+        const skillId = trackedAsset(assets, "skill");
+        const scheduleId = trackedAsset(assets, "schedule");
+        expect(
+          f.db.get<Row>(sql`SELECT "ownerAgentId" FROM skills WHERE id = ${skillId}`)
+            ?.ownerAgentId === null &&
+            f.db.get<Row>(
+              sql`SELECT "createdByAgentId" FROM scheduled_tasks WHERE id = ${scheduleId}`,
+            )?.createdByAgentId === null,
+          "package runtime references still name the legacy identity",
+        );
+        expect(
+          !identity(f.db, agentId) && archives(f.db, agentId).length === 1,
+          "converted never-enabled identity was not retired exactly once",
+        );
+        expectStatus(
+          await f.api("POST", `/api/extensions/${extensionId}/enable`),
+          [200],
+          "first enable after upgrade",
+        );
+        expect(
+          f.db.get<Row>(sql`SELECT "isEnabled" FROM skills WHERE id = ${skillId}`)?.isEnabled ===
+            1 &&
+            f.db.get<Row>(sql`SELECT enabled FROM scheduled_tasks WHERE id = ${scheduleId}`)
+              ?.enabled === 1,
+          "first enable left a pristine asset off",
+        );
+      });
+      await check("rolled-back cron edit keeps its verified newer baseline", async () => {
+        const { extensionId, assets, cron } = meta.rollback;
+        const scheduleId = trackedAsset(assets, "schedule");
+        const row = () =>
+          tracked(f.db, extensionId).find(
+            (item) => item.kind === "schedule" && item.assetId === scheduleId,
+          );
+        const schedule = () => {
+          const live = f.db.get<Row>(
+            sql`SELECT "scriptArgs", "cronExpression" FROM scheduled_tasks WHERE id = ${scheduleId}`,
+          )!;
+          return {
+            hours: asRecord(JSON.parse(asString(live.scriptArgs, "schedule arguments"))).hours,
+            cron: live.cronExpression,
+          };
+        };
+        expect(row()?.state === "managed", "rolled-back cron edit lost ownership");
+        expect(
+          !(await f.log()).includes("extensionName=legacy-rollback kind=schedule"),
+          "conversion reported the rolled-back schedule as a replacement",
+        );
+        expect(
+          schedule().hours === 48 && schedule().cron === cron,
+          "conversion rewrote the schedule before review",
+        );
+        expectStatus(
+          await f.api("POST", `/api/extensions/${extensionId}/activate-version`, {
+            body: { version: 1 },
+          }),
+          [200],
+          "reactivate the rolled-back version",
+        );
+        expect(
+          schedule().hours === 24 && schedule().cron === cron && row()?.state === "managed",
+          "reactivation kept version 2 arguments or lost the operator cron",
         );
       });
       await check("blocked identities retain dependencies and stay inert", async () => {
@@ -1454,6 +1576,57 @@ export const upgradeExtensionAssetHashes: Scenario = {
         await sut.stop();
       }
     });
+    await check(
+      "conflicting tracked identities keep a never-enabled install for review",
+      async () => {
+        const { extensionId, agentId, assets } = meta.neverEnabled;
+        const twin = meta.cases.orphan!.agentId;
+        const sut = await ctx.startFixtureSut(
+          source,
+          {
+            ...ctx.llm.env,
+            SEED_SCRIPTS: "false",
+            SEED_SCHEDULES: "false",
+            SEED_WORKFLOWS: "false",
+          },
+          {
+            // A second exact identity for the same name makes the tracked creator ambiguous.
+            offline: () => [
+              sql`UPDATE agents SET name = 'ext:legacy-never-enabled', description = 'System agent for extension legacy-never-enabled' WHERE id = ${twin}`,
+              sql`UPDATE scheduled_tasks SET "createdByAgentId" = ${twin} WHERE id = ${trackedAsset(assets, "schedule")}`,
+            ],
+            beforeStart(db) {
+              expect(!marker(db), "ambiguous identity fixture was already converted");
+            },
+          },
+        );
+        try {
+          expect(
+            (await sut.log()).includes(
+              `extensionId=${extensionId} reason=legacy_identity_requires_review extensionName=legacy-never-enabled`,
+            ),
+            "ambiguous tracked identities did not require review",
+          );
+          expect(
+            !sut.db.get(
+              sql`SELECT id FROM extension_identity_retirements WHERE "extensionId" = ${extensionId}`,
+            ),
+            "ambiguous tracked identities converted an identity",
+          );
+          expect(
+            stable(
+              tracked(sut.db, extensionId).map((row) => [row.id, row.seededHash, row.state]),
+            ) === stable(assets.map((row) => [row.id, row.seededHash, "managed"])) &&
+              sut.db.get<Row>(
+                sql`SELECT "ownerAgentId" FROM skills WHERE id = ${trackedAsset(assets, "skill")}`,
+              )?.ownerAgentId === agentId,
+            "ambiguous tracked identities changed the installation",
+          );
+        } finally {
+          await sut.stop();
+        }
+      },
+    );
     await check("diagnostic names are scrubbed and kept single-line", async () => {
       const disabled = meta.cases["disabled-schedule"]!;
       const unverified = meta.cases.unverified!;

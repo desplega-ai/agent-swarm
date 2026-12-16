@@ -9,345 +9,449 @@
   },
   "synthetic": true,
   "note": "Only synthetic historical fixture data. No local credentials or secret configuration rows. The test key belongs only to this fixture.",
-  "secretsKey": "DVM26U2FYtkRpV3+0nDOukYwXLMBUOnymtmJGbYbMLk=",
-  "installer": "024793a8-2cd2-4767-9a2c-36c5367e795e",
-  "worker": "cbefe807-64d0-4c35-87ce-4cfe270f3379",
+  "secretsKey": "BI/viNEI9rWjoS1jJX9AjQFGzAONjxDZ45+uEhF2wd4=",
+  "installer": "e9587f30-c321-4d85-8540-0522525c1a57",
+  "worker": "9cfe8168-05f6-4d3d-a9b6-fc7232540af9",
   "cases": {
     "digest": {
-      "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
-      "agentId": "b9d36dc6-9bb5-4d99-8f32-67832f103a10",
+      "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
+      "agentId": "57eeeb5f-4dd1-44c7-a775-eb30c3fe470a",
       "expected": "edited-copy-blocker"
     },
     "eligible": {
-      "extensionId": "b475bcaa-b9d2-414c-8737-5c49ec4aefe6",
-      "agentId": "3bf4b0b2-10cf-47b5-8133-484b4ed8213d",
+      "extensionId": "c6f1d18f-972e-41f9-a381-d66cd9df5fba",
+      "agentId": "1e69b8c8-eb63-4efc-9bbf-a088bad75fc5",
       "expected": "retire"
     },
     "cleanup-failure": {
-      "extensionId": "0ada7b65-5b06-4ce4-a94b-c81865e3ff2b",
-      "agentId": "7f899168-804e-4117-89bc-b186e7f55341",
+      "extensionId": "f83003fc-1410-467e-a284-96cf4975ebdd",
+      "agentId": "55189831-94ff-4fc1-aad7-8ac8cba4c1fa",
       "expected": "retire"
     },
     "orphan": {
       "extensionId": null,
-      "agentId": "623903a7-b571-4b6f-b351-8d0ac23af8e4",
+      "agentId": "e5a6c05f-ef8a-4786-bf00-098fa59c3e0c",
       "expected": "retire"
     },
     "ambiguous-orphan": {
       "extensionId": null,
-      "agentId": "9045b212-c203-41a0-9e84-a909b04703d4",
+      "agentId": "df1e52f5-0fbe-46cf-b659-9815db1ad806",
       "expected": "blocked"
     },
     "disabled-schedule": {
-      "extensionId": "8bdcf6b6-78a1-4d8c-bf03-b5c4d1aff0c3",
-      "agentId": "2212cbb2-ab67-4982-9246-326519c2b121",
+      "extensionId": "8177c30d-d76d-48a5-816c-08306132ce75",
+      "agentId": "82b6ac25-b564-4444-ae7e-9624d614cdc4",
       "expected": "blocked"
     },
     "message": {
-      "extensionId": "1ef9455e-521d-4300-859d-a5754ff86fba",
-      "agentId": "8b46b736-d066-48b3-80af-0478d7de68bd",
+      "extensionId": "befcd09e-b14a-4f02-89b0-9d16c20c1c70",
+      "agentId": "94a92dca-c1e9-43da-ba13-cd0200dc7302",
       "expected": "blocked"
     },
     "context": {
-      "extensionId": "735ecb33-cc67-4144-a9ce-7f47d2006d00",
-      "agentId": "20a94b0d-e6e5-4d5b-b6e7-886414d6ea04",
+      "extensionId": "8fd3ac86-3965-413d-9f18-380082aff66b",
+      "agentId": "4d51e08e-045a-4c1f-8848-0a1e5de0546d",
       "expected": "blocked"
     },
     "active-session": {
-      "extensionId": "762dd7f2-1f10-4259-b16d-2db5e8a57031",
-      "agentId": "098a5f63-89f4-4785-8ec0-be50dbe6a794",
+      "extensionId": "13ceccee-9ed8-4089-baa9-76e9d593317c",
+      "agentId": "3c22ef74-82c7-4fab-8f8e-879d94b1b4c5",
       "expected": "blocked"
     },
     "pending-run": {
-      "extensionId": "377124f5-ec86-493d-b620-60419650f33a",
-      "agentId": "490078bb-a285-49f3-89f5-061557e6f96c",
+      "extensionId": "1629753b-40a1-45be-92e9-a27fdf04b4ce",
+      "agentId": "4dce95d3-8020-441f-8e81-8ed587e27f4a",
       "expected": "blocked"
     },
     "mcp": {
-      "extensionId": "e50985ad-d238-4128-bb82-70e5d2e903a0",
-      "agentId": "f4150e89-537b-42d8-a1aa-075d169205eb",
+      "extensionId": "e244127f-e872-45a2-8d2d-746ff403a4d2",
+      "agentId": "0d3ae296-60ce-4f42-840b-21db1f4657c4",
       "expected": "blocked"
     },
     "mcp-binding": {
-      "extensionId": "b8fa82d4-1776-47ae-8a57-c5e5152c961d",
-      "agentId": "806b64ab-f75f-41cd-8e3f-b807005de7ee",
+      "extensionId": "d96a3904-9717-43b6-b5ae-a4801c542811",
+      "agentId": "0bacb5ab-4f2b-44db-b795-048dab427fa4",
       "expected": "blocked"
     },
     "inbox": {
-      "extensionId": "cc301cfc-afd0-4ac9-9ad2-b3559a6ff2b3",
-      "agentId": "da334e36-57cd-435f-88db-15744d0f196e",
+      "extensionId": "e6770f02-a0fd-4110-b910-d3d0f0d8a213",
+      "agentId": "341c56e3-5e93-4fd0-83ad-dd3b26735bd2",
       "expected": "blocked"
     },
     "runtime-binding": {
-      "extensionId": "26673634-0656-4bec-81e5-9df791498956",
-      "agentId": "3a9507b5-77b8-45ca-a925-3600936d663c",
+      "extensionId": "6515083d-8e7e-4464-b576-d9b96986c10b",
+      "agentId": "9ef67854-e14f-4588-b3f4-b4e86c1ed933",
       "expected": "blocked"
     },
     "owned-skill": {
-      "extensionId": "07dfbf64-1100-4d0e-bc55-7b237909799e",
-      "agentId": "f914f0d1-f999-4a2f-bf28-b704a7211036",
+      "extensionId": "525e6258-a3fb-48b0-8849-28bafa28dce8",
+      "agentId": "ac5e0dde-fe71-4921-8b86-94dd6cbd7005",
       "expected": "blocked"
     },
     "open-task": {
-      "extensionId": "cd429cd3-dddf-4ad9-92d1-3c7a445fc9d6",
-      "agentId": "60397fbc-a8bb-4ad2-97b3-46f9ae54655f",
+      "extensionId": "e731dd53-ab80-4e79-b421-df490587b735",
+      "agentId": "b9ee4f8f-1ff4-4586-976b-fc55d586ca0a",
       "expected": "blocked"
     },
     "imported-subscription": {
-      "extensionId": "dd03b876-d167-40d6-93c3-5289717c58b3",
-      "agentId": "a4576c55-5d67-4ea0-ac12-1c51ea8c9ed1",
+      "extensionId": "2a555b29-be16-42f2-8f48-1991bc1dcf4d",
+      "agentId": "98984339-138a-4a28-9aa0-db4dbbd75c14",
       "expected": "blocked"
     },
     "disabled-subscription": {
-      "extensionId": "7d218b23-e875-462a-9781-ca1191ff40fc",
-      "agentId": "322b4008-c50b-4b62-9ac3-1430f506f287",
+      "extensionId": "7821d40e-79d6-498e-9a54-a2cd86af89fd",
+      "agentId": "b6e5f730-fe81-46cf-b9bf-785d92b01f75",
       "expected": "blocked"
     },
     "uncertain-subscription": {
-      "extensionId": "39b51f0c-8d2b-47be-b789-844a9bd153ca",
-      "agentId": "761669f5-e5ee-4624-a006-1f580f1b0d4b",
+      "extensionId": "8c4bdb7e-a4fb-4398-b41d-327a64509d47",
+      "agentId": "2815f9d2-77f2-47b2-94bc-5722b6542c45",
       "expected": "blocked"
     },
     "reseeded-subscription": {
-      "extensionId": "9e0c16c8-8a22-4e37-99f5-427b3e3c8def",
-      "agentId": "a34d37c5-31bc-49c2-984c-ab522197ff94",
+      "extensionId": "de7cdc45-e89a-41dc-b5ee-c1d77a074276",
+      "agentId": "6c683f30-d0ee-41cc-bd76-90bc76788917",
       "expected": "blocked"
     },
     "actor": {
-      "extensionId": "288b7dee-bb4e-44a8-abf6-764c841017a0",
-      "agentId": "e8acc177-a1ef-487c-ade1-983a39cb3a7e",
+      "extensionId": "cedcd805-9bbd-430f-abc4-e288df27fe65",
+      "agentId": "960f9ef1-7f27-485e-992d-8735f9e07ec6",
       "expected": "retire"
     },
     "state": {
-      "extensionId": "c7bae9a2-c972-46f2-8015-0320ea4aa5ab",
-      "agentId": "0e4b67b0-bbd9-460e-b019-0cec9a663ced",
+      "extensionId": "b010ec21-f3b5-4511-af4e-4d6a5658c39c",
+      "agentId": "90c1a1e8-9c0c-401a-aa33-40b0c56fde2e",
       "expected": "retire"
     },
     "control": {
-      "extensionId": "e6d04bb8-8eb3-4754-9d3b-ad53676da85c",
-      "agentId": "29e39c18-4b30-4927-b768-02498c2df361",
+      "extensionId": "7d8299c7-38a9-4087-ab53-5491d47c47fc",
+      "agentId": "fddc3f6b-b6b0-4244-a2c9-e95d1f8b5222",
       "expected": "retire"
     },
     "unverified": {
-      "extensionId": "8ecf7917-ed64-4207-a2b5-380dd77e096f",
-      "agentId": "c0885c2d-5a89-49c4-881c-d02553a8929d",
+      "extensionId": "6db028ba-0eb3-438c-ad72-32165a248922",
+      "agentId": "e0ebbbe2-a632-45d1-9250-50d06cb2f0fe",
       "expected": "blocked"
     }
   },
   "originalDefaultCount": 50,
   "legacyAssets": [
     {
-      "id": "1b85214a-9e61-44ef-8424-f0bc665ccdb3",
-      "extensionId": "e6d04bb8-8eb3-4754-9d3b-ad53676da85c",
+      "id": "0aede7de-0947-462a-8715-f0f996382df1",
+      "extensionId": "6db028ba-0eb3-438c-ad72-32165a248922",
       "kind": "script",
-      "assetId": "89c40eb8-24fc-40a1-ba8c-87156227cc30",
-      "name": "legacy-control-collect",
-      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
-      "enabledBefore": null,
-      "created_by": null,
-      "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.732Z",
-      "updatedAt": "2026-12-15T17:54:44.732Z"
-    },
-    {
-      "id": "208873e4-26cd-4999-84f8-65ccda6a73ce",
-      "extensionId": "8ecf7917-ed64-4207-a2b5-380dd77e096f",
-      "kind": "skill",
-      "assetId": "531ad095-c3b5-4dba-9379-f2ede0c10f54",
-      "name": "legacy-unverified-guide",
-      "seededHash": "485e97350bc99f79f4734fd71b198a3160804241193338c94064eba04c1d70f2",
-      "enabledBefore": null,
-      "created_by": null,
-      "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.934Z",
-      "updatedAt": "2026-12-15T17:54:44.972Z"
-    },
-    {
-      "id": "21cbd242-3c28-4aa6-93eb-e1c0ac2a6b0b",
-      "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
-      "kind": "script",
-      "assetId": "dab99411-c4fd-4185-a723-2c50207db354",
-      "name": "task-digest-collect",
-      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
-      "enabledBefore": null,
-      "created_by": null,
-      "updated_by": null,
-      "createdAt": "2026-12-15T17:54:43.223Z",
-      "updatedAt": "2026-12-15T17:54:43.223Z"
-    },
-    {
-      "id": "37a2f6e6-2b0f-4a62-afcd-2e539125b5ae",
-      "extensionId": "e6d04bb8-8eb3-4754-9d3b-ad53676da85c",
-      "kind": "skill",
-      "assetId": "3fe572ab-089f-4031-92a2-23ba22d55cdd",
-      "name": "legacy-control-guide",
-      "seededHash": "5327d0c2c01efa108be3cac3f031b027f6d7c72d6bb8adec5f82aafeb273890e",
-      "enabledBefore": null,
-      "created_by": null,
-      "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.733Z",
-      "updatedAt": "2026-12-15T17:54:44.771Z"
-    },
-    {
-      "id": "4ad44b14-b046-4d3e-82a0-bf680969b2bc",
-      "extensionId": "8ecf7917-ed64-4207-a2b5-380dd77e096f",
-      "kind": "script",
-      "assetId": "abaffa7a-4854-4fdf-ad7b-82e6b6cf5808",
+      "assetId": "47ad123b-1e28-4ce6-bdf7-48b8a2797cd0",
       "name": "legacy-unverified-collect",
       "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
       "enabledBefore": null,
       "created_by": null,
       "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.934Z",
-      "updatedAt": "2026-12-15T17:54:44.934Z"
+      "createdAt": "2026-12-16T18:00:59.197Z",
+      "updatedAt": "2026-12-16T18:00:59.197Z"
     },
     {
-      "id": "72f90c98-f742-409b-ae76-bd03df071451",
-      "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
+      "id": "0c655283-198e-461a-ac62-d3f72224b920",
+      "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+      "kind": "schedule",
+      "assetId": "cf1d196d-4082-4e7a-b0be-172381e6150c",
+      "name": "legacy-never-enabled-daily",
+      "seededHash": "f44b71a9ab6486584a514364cec75e17cf7ec7040d43e784c1817554aea8095c",
+      "enabledBefore": 1,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.387Z",
+      "updatedAt": "2026-12-16T18:00:59.387Z"
+    },
+    {
+      "id": "18dbb244-6f93-42c9-824b-98aa7ac12846",
+      "extensionId": "7d8299c7-38a9-4087-ab53-5491d47c47fc",
       "kind": "skill",
-      "assetId": "1ab9d90a-0b28-4a78-8604-0d30a84bb8e3",
+      "assetId": "ef9e348d-a455-432d-ac07-5c6373264e8a",
+      "name": "legacy-control-guide",
+      "seededHash": "5327d0c2c01efa108be3cac3f031b027f6d7c72d6bb8adec5f82aafeb273890e",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.018Z",
+      "updatedAt": "2026-12-16T18:00:59.044Z"
+    },
+    {
+      "id": "198c8670-d046-4b7a-b745-8a5948146b4d",
+      "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
+      "kind": "skill",
+      "assetId": "2b1a6fc1-d286-4f47-9c3f-103545172abe",
       "name": "task-digest-guide",
       "seededHash": "5ac5113593d51e8eef91606c17d06163dedd88f49ab16235aa1e9159d70af4ab",
       "enabledBefore": null,
       "created_by": null,
       "updated_by": null,
-      "createdAt": "2026-12-15T17:54:43.224Z",
-      "updatedAt": "2026-12-15T17:54:43.275Z"
+      "createdAt": "2026-12-16T18:00:57.424Z",
+      "updatedAt": "2026-12-16T18:00:57.474Z"
     },
     {
-      "id": "76d93497-a52f-4dd9-bdde-0e49ef068d57",
-      "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
-      "kind": "workflow",
-      "assetId": "9808f5f8-7000-47f8-828d-c2bbbd4b7d4b",
-      "name": "task-digest-report",
-      "seededHash": "383c84cca64c26c70390b30e587e2859bcff41d6b225818491c4bf8d8ffc1f4f",
+      "id": "3473261b-e019-41a4-bdfc-dd4670fe283e",
+      "extensionId": "6db028ba-0eb3-438c-ad72-32165a248922",
+      "kind": "skill",
+      "assetId": "1a70e3e0-9d04-48d3-a46e-6d969297f079",
+      "name": "legacy-unverified-guide",
+      "seededHash": "485e97350bc99f79f4734fd71b198a3160804241193338c94064eba04c1d70f2",
       "enabledBefore": null,
       "created_by": null,
       "updated_by": null,
-      "createdAt": "2026-12-15T17:54:43.223Z",
-      "updatedAt": "2026-12-15T17:54:43.275Z"
+      "createdAt": "2026-12-16T18:00:59.198Z",
+      "updatedAt": "2026-12-16T18:00:59.238Z"
     },
     {
-      "id": "abf8be9a-a82c-4946-b5b6-f065785f0398",
-      "extensionId": "8ecf7917-ed64-4207-a2b5-380dd77e096f",
-      "kind": "schedule",
-      "assetId": "4c55201c-1100-46e4-b1b9-013f853d428c",
-      "name": "legacy-unverified-daily",
-      "seededHash": "fb111885555053714bdfc419487fc56387d9e0b3c1b1910c8d90a68d112dd7cb",
-      "enabledBefore": null,
-      "created_by": null,
-      "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.934Z",
-      "updatedAt": "2026-12-15T17:54:44.972Z"
-    },
-    {
-      "id": "d483c206-dd66-4fda-8f46-b420456856b5",
-      "extensionId": "8ecf7917-ed64-4207-a2b5-380dd77e096f",
+      "id": "3910e63a-9553-4f33-82e8-12e7ab2c499c",
+      "extensionId": "6db028ba-0eb3-438c-ad72-32165a248922",
       "kind": "workflow",
-      "assetId": "519950e3-d1ee-4a18-ad8f-737cf721af77",
+      "assetId": "5eee3745-5f4e-4f62-a048-982dfa4c2444",
       "name": "legacy-unverified-report",
       "seededHash": "untrustworthy-legacy-baseline",
       "enabledBefore": null,
       "created_by": null,
       "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.934Z",
-      "updatedAt": "2026-12-15T17:54:44.973Z"
+      "createdAt": "2026-12-16T18:00:59.198Z",
+      "updatedAt": "2026-12-16T18:00:59.238Z"
     },
     {
-      "id": "d624bf58-fe07-4923-9868-d9222ff2a0dc",
-      "extensionId": "e6d04bb8-8eb3-4754-9d3b-ad53676da85c",
+      "id": "47f94351-a9bd-4950-9d3f-9a6a903a3c0c",
+      "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
+      "kind": "workflow",
+      "assetId": "2eb19dee-0e83-40b8-98ea-dd5c3377761f",
+      "name": "task-digest-report",
+      "seededHash": "383c84cca64c26c70390b30e587e2859bcff41d6b225818491c4bf8d8ffc1f4f",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:57.423Z",
+      "updatedAt": "2026-12-16T18:00:57.474Z"
+    },
+    {
+      "id": "4a40fb32-1a2b-4fdd-aa49-f504f9d5137a",
+      "extensionId": "6db028ba-0eb3-438c-ad72-32165a248922",
       "kind": "schedule",
-      "assetId": "61753367-ad58-4203-a1b0-12d277cdf38c",
+      "assetId": "8568ea17-51be-411f-bede-191564e748f3",
+      "name": "legacy-unverified-daily",
+      "seededHash": "fb111885555053714bdfc419487fc56387d9e0b3c1b1910c8d90a68d112dd7cb",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.198Z",
+      "updatedAt": "2026-12-16T18:00:59.238Z"
+    },
+    {
+      "id": "69809b15-4839-4143-bde9-7a89bdaaef77",
+      "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+      "kind": "skill",
+      "assetId": "744a1c9c-42d4-489f-8f9c-4a482b220f79",
+      "name": "legacy-never-enabled-guide",
+      "seededHash": "a8a087656aee3963627f2dbded94ccf5f5ab5a564cbacb6c8d16d83fe39544c9",
+      "enabledBefore": 1,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.387Z",
+      "updatedAt": "2026-12-16T18:00:59.387Z"
+    },
+    {
+      "id": "6c72da8b-d542-4a89-9c06-444351fdd9f8",
+      "extensionId": "7d8299c7-38a9-4087-ab53-5491d47c47fc",
+      "kind": "schedule",
+      "assetId": "dddd772c-45d1-4392-95d5-5cfd707ccb2c",
       "name": "legacy-control-daily",
       "seededHash": "4f6fe4f3b0bdfd224dd31cf950d2a3e0aa9511ce57423092c5823eb2f2e1d80c",
       "enabledBefore": null,
       "created_by": null,
       "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.732Z",
-      "updatedAt": "2026-12-15T17:54:44.771Z"
+      "createdAt": "2026-12-16T18:00:59.017Z",
+      "updatedAt": "2026-12-16T18:00:59.043Z"
     },
     {
-      "id": "dadac20c-3d81-42bd-9b81-f726e0903db2",
-      "extensionId": "e6d04bb8-8eb3-4754-9d3b-ad53676da85c",
+      "id": "6f08f5b0-d96e-446d-a5d0-801e2f2765a3",
+      "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+      "kind": "skill",
+      "assetId": "b48f0ede-5f40-4ab5-a74c-543bce6f0a33",
+      "name": "legacy-rollback-guide",
+      "seededHash": "578e6780c2bfea4885800d0ca287e90fc3e46ee5fff9ea397d0179cf52d12fc6",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.538Z",
+      "updatedAt": "2026-12-16T18:01:00.044Z"
+    },
+    {
+      "id": "85ca4713-341c-4a99-ab14-1f32f9083fbe",
+      "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
+      "kind": "script",
+      "assetId": "d5fd7c3e-f116-461d-bc28-ce9b06e41761",
+      "name": "task-digest-collect",
+      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:57.422Z",
+      "updatedAt": "2026-12-16T18:00:57.422Z"
+    },
+    {
+      "id": "9a4a1088-a8e8-4628-8297-7aa343a5ac89",
+      "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+      "kind": "script",
+      "assetId": "cb524b8a-1e9e-4deb-89c8-0177c5059d87",
+      "name": "legacy-rollback-collect",
+      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.538Z",
+      "updatedAt": "2026-12-16T18:00:59.538Z"
+    },
+    {
+      "id": "ac94a39c-6fe4-47c8-893a-162115811c5f",
+      "extensionId": "7d8299c7-38a9-4087-ab53-5491d47c47fc",
       "kind": "workflow",
-      "assetId": "a2dd8b13-c3c9-4650-ae83-87269716453d",
+      "assetId": "221fc746-04dc-4b37-a5b5-2c1d4c3ea7f8",
       "name": "legacy-control-report",
       "seededHash": "dbd36c8b95cc2e9fbf800e645ed646026b73d8f94440ee3d474213781884466e",
       "enabledBefore": null,
       "created_by": null,
       "updated_by": null,
-      "createdAt": "2026-12-15T17:54:44.732Z",
-      "updatedAt": "2026-12-15T17:54:44.771Z"
+      "createdAt": "2026-12-16T18:00:59.017Z",
+      "updatedAt": "2026-12-16T18:00:59.044Z"
     },
     {
-      "id": "ffe3613a-3dc7-4c16-aa02-cbcf1e45f569",
-      "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
+      "id": "b0379e9d-5d51-4647-85f7-d3bfdbd01dc8",
+      "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+      "kind": "workflow",
+      "assetId": "91ba41a5-c03c-4800-b729-a9d691b46d47",
+      "name": "legacy-never-enabled-report",
+      "seededHash": "b1201fad05827f20f0a37dcabf564de631e27130df3fb0934805baf245014ad6",
+      "enabledBefore": 1,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.387Z",
+      "updatedAt": "2026-12-16T18:00:59.387Z"
+    },
+    {
+      "id": "c4b5ad24-b4d5-4cdd-bb7e-1d52d73f36d9",
+      "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
       "kind": "schedule",
-      "assetId": "c84e3a1f-343a-40a6-9557-1b65c3ec7c7f",
+      "assetId": "51225d0c-6a97-4ec5-8711-1de29c507824",
       "name": "task-digest-daily",
       "seededHash": "e66c61251abbbfd096f7f77c8ab40262148c37e4f69dea16b7f6e10bd7ca54f3",
       "enabledBefore": null,
       "created_by": null,
       "updated_by": null,
-      "createdAt": "2026-12-15T17:54:43.223Z",
-      "updatedAt": "2026-12-15T17:54:43.274Z"
+      "createdAt": "2026-12-16T18:00:57.423Z",
+      "updatedAt": "2026-12-16T18:00:57.474Z"
+    },
+    {
+      "id": "cc6e53af-7d23-4ef9-af50-c3ca202565e5",
+      "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+      "kind": "workflow",
+      "assetId": "9635484d-0f73-48c5-9a7d-0fee19b8658e",
+      "name": "legacy-rollback-report",
+      "seededHash": "44104c04bcd1f8482181b501260db8041c577ffbd1a9295082ac844f7e3ecc27",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.538Z",
+      "updatedAt": "2026-12-16T18:01:00.044Z"
+    },
+    {
+      "id": "e09161ca-1ed7-4a4f-a93d-b36eee8cedb5",
+      "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+      "kind": "schedule",
+      "assetId": "822ad952-0951-40e9-926b-419720cc5b32",
+      "name": "legacy-rollback-daily",
+      "seededHash": "f9d4e896b214156994417002ddb67422b18b71965292163f4fe08c98aeefedb5",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.538Z",
+      "updatedAt": "2026-12-16T18:01:00.044Z"
+    },
+    {
+      "id": "eaefb990-79ab-4ced-9a86-bebc3bd9b288",
+      "extensionId": "7d8299c7-38a9-4087-ab53-5491d47c47fc",
+      "kind": "script",
+      "assetId": "2bd27c95-85ae-4ce4-8901-a88900c6f9f0",
+      "name": "legacy-control-collect",
+      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.017Z",
+      "updatedAt": "2026-12-16T18:00:59.017Z"
+    },
+    {
+      "id": "f00f3f6f-833d-4d7d-8116-20f93aa38f73",
+      "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+      "kind": "script",
+      "assetId": "87c5fa6a-069e-48f9-8848-4f84bf7c8fcb",
+      "name": "legacy-never-enabled-collect",
+      "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+      "enabledBefore": null,
+      "created_by": null,
+      "updated_by": null,
+      "createdAt": "2026-12-16T18:00:59.386Z",
+      "updatedAt": "2026-12-16T18:00:59.386Z"
     }
   ],
   "digest": {
-    "id": "a303d538-4126-49bf-8763-413746db98f2",
-    "agentId": "b9d36dc6-9bb5-4d99-8f32-67832f103a10",
+    "id": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
+    "agentId": "57eeeb5f-4dd1-44c7-a775-eb30c3fe470a",
     "assets": [
       {
-        "id": "ffe3613a-3dc7-4c16-aa02-cbcf1e45f569",
-        "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
+        "id": "c4b5ad24-b4d5-4cdd-bb7e-1d52d73f36d9",
+        "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
         "kind": "schedule",
-        "assetId": "c84e3a1f-343a-40a6-9557-1b65c3ec7c7f",
+        "assetId": "51225d0c-6a97-4ec5-8711-1de29c507824",
         "name": "task-digest-daily",
         "seededHash": "e66c61251abbbfd096f7f77c8ab40262148c37e4f69dea16b7f6e10bd7ca54f3",
         "enabledBefore": null,
         "created_by": null,
         "updated_by": null,
-        "createdAt": "2026-12-15T17:54:43.223Z",
-        "updatedAt": "2026-12-15T17:54:43.274Z"
+        "createdAt": "2026-12-16T18:00:57.423Z",
+        "updatedAt": "2026-12-16T18:00:57.474Z"
       },
       {
-        "id": "21cbd242-3c28-4aa6-93eb-e1c0ac2a6b0b",
-        "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
+        "id": "85ca4713-341c-4a99-ab14-1f32f9083fbe",
+        "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
         "kind": "script",
-        "assetId": "dab99411-c4fd-4185-a723-2c50207db354",
+        "assetId": "d5fd7c3e-f116-461d-bc28-ce9b06e41761",
         "name": "task-digest-collect",
         "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
         "enabledBefore": null,
         "created_by": null,
         "updated_by": null,
-        "createdAt": "2026-12-15T17:54:43.223Z",
-        "updatedAt": "2026-12-15T17:54:43.223Z"
+        "createdAt": "2026-12-16T18:00:57.422Z",
+        "updatedAt": "2026-12-16T18:00:57.422Z"
       },
       {
-        "id": "72f90c98-f742-409b-ae76-bd03df071451",
-        "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
+        "id": "198c8670-d046-4b7a-b745-8a5948146b4d",
+        "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
         "kind": "skill",
-        "assetId": "1ab9d90a-0b28-4a78-8604-0d30a84bb8e3",
+        "assetId": "2b1a6fc1-d286-4f47-9c3f-103545172abe",
         "name": "task-digest-guide",
         "seededHash": "5ac5113593d51e8eef91606c17d06163dedd88f49ab16235aa1e9159d70af4ab",
         "enabledBefore": null,
         "created_by": null,
         "updated_by": null,
-        "createdAt": "2026-12-15T17:54:43.224Z",
-        "updatedAt": "2026-12-15T17:54:43.275Z"
+        "createdAt": "2026-12-16T18:00:57.424Z",
+        "updatedAt": "2026-12-16T18:00:57.474Z"
       },
       {
-        "id": "76d93497-a52f-4dd9-bdde-0e49ef068d57",
-        "extensionId": "a303d538-4126-49bf-8763-413746db98f2",
+        "id": "47f94351-a9bd-4950-9d3f-9a6a903a3c0c",
+        "extensionId": "2790bab8-e0e9-478d-ad53-871f2f77cc74",
         "kind": "workflow",
-        "assetId": "9808f5f8-7000-47f8-828d-c2bbbd4b7d4b",
+        "assetId": "2eb19dee-0e83-40b8-98ea-dd5c3377761f",
         "name": "task-digest-report",
         "seededHash": "383c84cca64c26c70390b30e587e2859bcff41d6b225818491c4bf8d8ffc1f4f",
         "enabledBefore": null,
         "created_by": null,
         "updated_by": null,
-        "createdAt": "2026-12-15T17:54:43.223Z",
-        "updatedAt": "2026-12-15T17:54:43.275Z"
+        "createdAt": "2026-12-16T18:00:57.423Z",
+        "updatedAt": "2026-12-16T18:00:57.474Z"
       }
     ],
     "manifest": {
@@ -400,18 +504,135 @@
     "draftVersion": 2,
     "activeVersion": 1
   },
-  "controlId": "e6d04bb8-8eb3-4754-9d3b-ad53676da85c",
-  "oldRun": "34acd071-8d95-458b-93c8-77fa49734e74",
-  "pendingRun": "3836c071-1d5a-4014-9aa8-7a62fe68d0aa",
+  "controlId": "7d8299c7-38a9-4087-ab53-5491d47c47fc",
+  "oldRun": "036d323f-5b09-4282-905a-7e559d936575",
+  "pendingRun": "4db1f561-025f-4eb2-b3fc-0519eb558511",
   "pendingEvent": "legacy.fixture.resume",
-  "channelId": "89ead74f-b7e1-4809-b30b-b16ead2a131f",
-  "messageId": "c75ccd26-2368-422a-ad3e-145060cdf0c5",
-  "contextId": "227cb9f1-e79a-4b4a-a674-8826c1f7fd2d",
-  "sessionId": "84c8fb28-4c7c-4512-a6a6-0df6229a0122",
-  "historyId": "d44c0cbc-a636-46c0-8545-f8608b69844c",
-  "auditId": "3cdd614d-2be3-4c0a-a2dd-7289e32e4c15",
-  "inboxId": "da02fb8a-0243-4e96-8d4e-c51dd53be93b",
-  "mcpId": "ce553189-dce2-410f-a5e2-8ff83e1aadd6",
-  "actorTaskId": "35d79aa6-a05f-46d1-8edb-4cb6033dee41",
-  "blockerScheduleId": "3beb8369-a1f5-4015-a0c2-f17ac6d47200"
+  "channelId": "fd2e54c2-909f-4ad7-8a66-01689c97ba24",
+  "messageId": "89bc934e-32ea-4404-8882-d6cb7050babb",
+  "contextId": "027668cb-8ca0-49c4-86a5-367f00f2adfc",
+  "sessionId": "8ae8bea5-0b04-452f-b487-108defe117dd",
+  "historyId": "d0657508-9bbc-430f-b75e-24d6a3144e7f",
+  "auditId": "0ed768b2-38b0-408d-bbb9-16c452b3ffcb",
+  "inboxId": "c5f1baac-67d2-41f8-be2e-940d26c1260c",
+  "mcpId": "ef577274-741b-4f20-b68d-616bff472a38",
+  "actorTaskId": "6fe2836c-217c-4577-bd29-1bdfd076fd3c",
+  "blockerScheduleId": "420cf468-d09e-4812-a798-a1f5538ef92d",
+  "neverEnabled": {
+    "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+    "agentId": "0d8d5f26-7546-48e9-b27f-d38a2e57fa87",
+    "assets": [
+      {
+        "id": "0c655283-198e-461a-ac62-d3f72224b920",
+        "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+        "kind": "schedule",
+        "assetId": "cf1d196d-4082-4e7a-b0be-172381e6150c",
+        "name": "legacy-never-enabled-daily",
+        "seededHash": "f44b71a9ab6486584a514364cec75e17cf7ec7040d43e784c1817554aea8095c",
+        "enabledBefore": 1,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.387Z",
+        "updatedAt": "2026-12-16T18:00:59.387Z"
+      },
+      {
+        "id": "f00f3f6f-833d-4d7d-8116-20f93aa38f73",
+        "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+        "kind": "script",
+        "assetId": "87c5fa6a-069e-48f9-8848-4f84bf7c8fcb",
+        "name": "legacy-never-enabled-collect",
+        "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.386Z",
+        "updatedAt": "2026-12-16T18:00:59.386Z"
+      },
+      {
+        "id": "69809b15-4839-4143-bde9-7a89bdaaef77",
+        "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+        "kind": "skill",
+        "assetId": "744a1c9c-42d4-489f-8f9c-4a482b220f79",
+        "name": "legacy-never-enabled-guide",
+        "seededHash": "a8a087656aee3963627f2dbded94ccf5f5ab5a564cbacb6c8d16d83fe39544c9",
+        "enabledBefore": 1,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.387Z",
+        "updatedAt": "2026-12-16T18:00:59.387Z"
+      },
+      {
+        "id": "b0379e9d-5d51-4647-85f7-d3bfdbd01dc8",
+        "extensionId": "6a05e36e-8818-4ef3-ae07-05b20cea6c66",
+        "kind": "workflow",
+        "assetId": "91ba41a5-c03c-4800-b729-a9d691b46d47",
+        "name": "legacy-never-enabled-report",
+        "seededHash": "b1201fad05827f20f0a37dcabf564de631e27130df3fb0934805baf245014ad6",
+        "enabledBefore": 1,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.387Z",
+        "updatedAt": "2026-12-16T18:00:59.387Z"
+      }
+    ]
+  },
+  "rollback": {
+    "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+    "agentId": "4c6a1333-9db1-4590-9e25-09b34f1384e1",
+    "assets": [
+      {
+        "id": "e09161ca-1ed7-4a4f-a93d-b36eee8cedb5",
+        "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+        "kind": "schedule",
+        "assetId": "822ad952-0951-40e9-926b-419720cc5b32",
+        "name": "legacy-rollback-daily",
+        "seededHash": "f9d4e896b214156994417002ddb67422b18b71965292163f4fe08c98aeefedb5",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.538Z",
+        "updatedAt": "2026-12-16T18:00:59.834Z"
+      },
+      {
+        "id": "9a4a1088-a8e8-4628-8297-7aa343a5ac89",
+        "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+        "kind": "script",
+        "assetId": "cb524b8a-1e9e-4deb-89c8-0177c5059d87",
+        "name": "legacy-rollback-collect",
+        "seededHash": "34d5b70a56cc32de0f00a970a10f95ce92c867cec9908002b1ddea4ff29e3143",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.538Z",
+        "updatedAt": "2026-12-16T18:00:59.538Z"
+      },
+      {
+        "id": "6f08f5b0-d96e-446d-a5d0-801e2f2765a3",
+        "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+        "kind": "skill",
+        "assetId": "b48f0ede-5f40-4ab5-a74c-543bce6f0a33",
+        "name": "legacy-rollback-guide",
+        "seededHash": "578e6780c2bfea4885800d0ca287e90fc3e46ee5fff9ea397d0179cf52d12fc6",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.538Z",
+        "updatedAt": "2026-12-16T18:00:59.834Z"
+      },
+      {
+        "id": "cc6e53af-7d23-4ef9-af50-c3ca202565e5",
+        "extensionId": "f88f0bcb-a589-4ae8-bb0a-1eec532bb73b",
+        "kind": "workflow",
+        "assetId": "9635484d-0f73-48c5-9a7d-0fee19b8658e",
+        "name": "legacy-rollback-report",
+        "seededHash": "44104c04bcd1f8482181b501260db8041c577ffbd1a9295082ac844f7e3ecc27",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-16T18:00:59.538Z",
+        "updatedAt": "2026-12-16T18:00:59.835Z"
+      }
+    ],
+    "cron": "29 7 * * *"
+  }
 }
