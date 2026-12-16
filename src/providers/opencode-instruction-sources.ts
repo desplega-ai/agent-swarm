@@ -54,9 +54,13 @@ export function stripOpencodeProfileMirrors(
     if (source) {
       if (!ignored.has(source)) return true;
       const content = block.trimEnd();
-      return ordinary
-        ? !ordinary.versions.has(mirrorDigest(content))
-        : content !== renderedMirror(source);
+      if (!ordinary) return content !== renderedMirror(source);
+      if (ordinary.versions.has(mirrorDigest(content))) return false;
+      // The hook has only rendered text. An unsampled SDK version and a
+      // repository block with a matching header are indistinguishable here.
+      throw new Error(
+        "OpenCode refused an unverified profile mirror in the request; retry with a fresh task session after checking profile and repository instructions",
+      );
     }
     // Only ordinary transcript notices can describe a mirror by diff instead
     // of full contents. Never apply this exception to repository discovery.

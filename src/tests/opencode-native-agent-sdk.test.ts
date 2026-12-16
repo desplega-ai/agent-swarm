@@ -114,6 +114,11 @@ test("native approval composes with per-task profile instruction snapshots", asy
   expect(result.closeCalls).toBe(1);
 }, 60_000);
 
+test("real SDK aborts an ordinary request when the shared mirror changes after discovery", async () => {
+  const result = await runProbe("prompt", false, "snapshot-ordinary-mirror-race", true);
+  expect(result).toMatchObject({ mirrorRendered: true, rejected: true, models: [], closeCalls: 1 });
+}, 60_000);
+
 test("setup-time snapshot is a negative control: native config overrides it after reload", async () => {
   const result = await runProbe("setup");
   expect(result.requests).toEqual([

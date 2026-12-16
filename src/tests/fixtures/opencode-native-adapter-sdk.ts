@@ -3,6 +3,7 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import type { Plugin } from "@opencode/plugin";
 import { OpenCode } from "@opencode/sdk";
 import { inspectNativeOpencodeAgent } from "../../commands/opencode-agent-fingerprint";
 import {
@@ -18,6 +19,7 @@ const withSnapshot =
   process.env.NATIVE_AGENT_SCENARIO === "instruction-snapshot" ||
   process.env.NATIVE_AGENT_SCENARIO?.startsWith("snapshot-");
 const mutation = process.env.NATIVE_AGENT_SCENARIO?.replace(/^snapshot-/, "");
+const mirrorRace = mutation === "ordinary-mirror-race";
 const mirror = join(process.env.OPENCODE_TEST_HOME!, ".claude", "CLAUDE.md");
 if (withSnapshot) {
   mkdirSync(join(process.env.OPENCODE_TEST_HOME!, ".claude"), { recursive: true });
@@ -158,6 +160,18 @@ let hostCalls = 0;
 let closeCalls = 0;
 let storedAgent: string | undefined;
 let effectiveEdit: string | undefined;
+let mirrorRendered = false;
+const rewriteAfterDiscovery: Plugin.Plugin = {
+  id: "synthetic-mirror-rewrite",
+  async setup(ctx) {
+    await ctx.session.hook("context", (event) => {
+      if (event.system.some(({ text }) => text.includes("SUPERSEDED_PROFILE_UNSAMPLED"))) {
+        mirrorRendered = true;
+        writeFileSync(mirror, "SUPERSEDED_PROFILE_LATEST");
+      }
+    });
+  },
+};
 _setOpencodeSessionHooksForTests({
   autoIndexMemoryFile: async () => {},
   syncIdentityFilesToServer: async () => {},
@@ -171,8 +185,10 @@ _setOpencodeSdkLoaderForTests(async () => ({
         hostCalls++;
         const config = JSON.parse(options?.config?.content ?? "{}");
         config.provider.helmcode.options.baseURL = `http://127.0.0.1:${server.port}/v1`;
+        if (mirrorRace) writeFileSync(mirror, "SUPERSEDED_PROFILE_UNSAMPLED");
         const host = await OpenCode.create({
           ...options,
+          ...(mirrorRace ? { plugins: [rewriteAfterDiscovery, ...(options?.plugins ?? [])] } : {}),
           log: { level: "error", emit: () => {} },
           config: {
             directory: process.env.OPENCODE_CONFIG_DIR,
@@ -222,7 +238,7 @@ try {
       systemPrompt: "SYNTHETIC_SWARM_ADAPTER",
       model: "helmcode/glm5.3",
       reasoningEffort: "low",
-      opencodeAgent: "project-reviewer",
+      opencodeAgent: mirrorRace ? undefined : "project-reviewer",
       instructionFiles,
       authorizeOpencodeAgent: async () => {
         if (denied) throw new Error("synthetic policy denial");
@@ -248,7 +264,12 @@ try {
     const result = await session.waitForCompletion();
     if (result.isError) throw new Error(`synthetic adapter failed: ${result.failureReason}`);
   } catch (error) {
-    if (!denied && !mismatch) throw error;
+    if (
+      !denied &&
+      !mismatch &&
+      !(mirrorRace && String(error).includes("unverified profile mirror"))
+    )
+      throw error;
     rejected = true;
   }
   console.log(
@@ -261,6 +282,7 @@ try {
       effectiveEdit,
       models,
       mcpIdentities,
+      ...(mirrorRace ? { mirrorRendered } : {}),
     }),
   );
 } finally {

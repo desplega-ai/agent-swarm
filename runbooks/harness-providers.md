@@ -67,7 +67,11 @@ directory and repository instructions. Native OpenCode child sessions receive
 the same private read paths, including during compaction, rather than losing
 profile instructions when the shared mirrors are filtered. Changes to the copies
 are not synced; use `update-profile` for persistent edits. The worker removes the
-copies when the session ends or fails to start.
+copies when the session ends or fails to start. If OpenCode renders a mirror
+version that the worker did not observe on disk, ordinary sessions and native
+child sessions stop before sending the request to the model. Check for concurrent
+profile edits or repository text using the mirror's header, then retry with a
+fresh task session.
 At boot, explicitly empty instructions also clear and baseline the shared
 mirrors, archiving old content first. A later switch to a mirror-based harness
 therefore cannot sync stale boot instructions over a newer server edit.
