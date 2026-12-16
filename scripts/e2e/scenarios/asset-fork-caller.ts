@@ -32,13 +32,24 @@ export const assetForkCaller: Scenario = {
         intent: "Verify local script attribution",
         source: "export default async function run() { return 42; }",
       });
+      // The disabled original's binding leaves this schedule on its standalone task.
+      const bound = await api("POST", "/api/schedules", {
+        agentId: lead,
+        body: {
+          name: `bound-${ctx.nonce}`,
+          cronExpression: "0 1 1 1 *",
+          taskTemplate: `bound fallback ${ctx.nonce}`,
+        },
+      });
+      expectStatus(bound, [201], "create a schedule with an implicit workflow binding");
+      const boundId = asString(asRecord(bound.json).id, "bound schedule ID");
       const workflow = await createWorkflow(
         ctx,
         "original",
         {
           nodes: [{ id: "test", type: "swarm-script", config: { scriptName, scope: "global" } }],
         },
-        { enabled: false },
+        { enabled: false, triggers: [{ type: "schedule", scheduleId: boundId }] },
         lead,
       );
       const schedule = await api("POST", "/api/schedules", {
@@ -111,6 +122,15 @@ export const assetForkCaller: Scenario = {
       const scheduleCopy = await fork("schedule", originalId);
       const workflowCopy = await fork("workflow", workflow);
       await fixture.restart();
+      // The enabled copy keeps the binding, but only its own timer or creator may start it.
+      const boundRun = await api("POST", `/api/schedules/${boundId}/run`, { agentId: lead });
+      expectStatus(boundRun, [200], "run the original schedule after its binding was copied");
+      const boundResult = asRecord(boundRun.json);
+      expect(
+        !boundResult.workflowRunIds &&
+          String(asRecord(boundResult.task).task).includes(`bound fallback ${ctx.nonce}`),
+        `copied binding replaced the standalone task: ${boundRun.text.slice(0, 300)}`,
+      );
       const checkUserRuns = (total: number) => {
         const runs = db.query<{ revokedAt: string | null }>(
           sql`SELECT "revokedAt" FROM user_tokens WHERE "userId"=${user} AND "expiresAt" IS NOT NULL AND label='script-run'`,
