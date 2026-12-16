@@ -79,6 +79,21 @@ describe("ManagedNotice Fork", () => {
   });
 });
 
+describe("ManagedNotice fields", () => {
+  test("the notice names the asset key, not a bare key", () => {
+    const html = render(
+      tokenTab,
+      <ManagedNotice
+        managedBy={{ ...managedBy, operatorFields: ["enabled", "key"] }}
+        kind="schedule"
+        id="asset-1"
+        name="daily-digest-run"
+      />,
+    );
+    expect(html).toContain("You can change enabled state and asset key (group path).");
+  });
+});
+
 describe("links to the owning extension", () => {
   test("a role that cannot see Extensions gets the name without a link", () => {
     const html = render(tokenTab, notice("schedule"));
@@ -102,6 +117,16 @@ describe("links to the owning extension", () => {
     expect(badge).toContain('href="/settings/extensions/ext-1"');
     expect(badge).toContain('target="_blank"');
     expect(badge).toContain('rel="noopener noreferrer"');
+    expect(badge).toContain('aria-label="Managed by extension daily-digest (opens in a new tab)"');
+  });
+
+  test("only the linked badge gets a touch tap area", () => {
+    const classesOf = (html: string) => /class="([^"]*)"/.exec(html)?.[1].split(" ") ?? [];
+    const linked = classesOf(render(operatorTab, <ManagedByBadge managedBy={managedBy} />));
+    expect(linked).toContain("hit-area");
+    expect(linked).toContain("pointer-coarse:overflow-visible");
+    const plain = classesOf(render(tokenTab, <ManagedByBadge managedBy={managedBy} />));
+    expect(plain).not.toContain("hit-area");
   });
 
   test("the linked badge keeps the case of the extension name", () => {

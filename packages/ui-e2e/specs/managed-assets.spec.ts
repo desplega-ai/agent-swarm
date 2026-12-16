@@ -170,13 +170,16 @@ test("a long extension name leaves the asset name readable in the list @local", 
   try {
     await api.post(`${path}/enable`, {});
     // Only catalog packages install here, so the list response carries the long name.
+    // Built-in extensions own schedules too: rename only this extension.
     await page.route(
       (url) => url.pathname === "/api/scheduled-tasks",
       async (route) => {
         const response = await route.fetch();
         const body = await response.json();
         for (const schedule of body.scheduledTasks ?? []) {
-          if (schedule.managedBy) schedule.managedBy.extensionName = longName;
+          if (schedule.managedBy?.extensionId === extension.id) {
+            schedule.managedBy.extensionName = longName;
+          }
         }
         await route.fulfill({ response, json: body });
       },
