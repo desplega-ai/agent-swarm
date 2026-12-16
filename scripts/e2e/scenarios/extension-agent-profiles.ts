@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { editDbFixture, loadDbFixture, sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
@@ -467,6 +470,31 @@ export const extensionAgentProfileWorkers: Scenario = {
       },
       { migrate: true },
     );
+    const name = `worker-profile-${ctx.nonce}`;
+    const importDir = await mkdtemp(join(tmpdir(), "e2e-profile-import-"));
+    const importSourceId = `profile-import-${ctx.nonce}`.toLowerCase();
+    const pendingName = `${name}-pending-import`;
+    const pendingSkillsName = `${name}-pending-skills`;
+    const pendingSkillName = `profile-import-guide-${ctx.nonce}`;
+    const pendingInstructions = "# Pending imported instructions\nKeep this imported identity.\n";
+    await Bun.write(
+      join(importDir, "swarm-import.yaml"),
+      `skills:
+  - id: guide
+    dir: skills/guide
+agents:
+  - name: ${pendingName}
+    instructions: agents/pending.md
+    skills: [guide]
+  - name: ${pendingSkillsName}
+    skills: [guide]
+`,
+    );
+    await Bun.write(
+      join(importDir, "skills/guide/SKILL.md"),
+      `---\nname: ${pendingSkillName}\ndescription: Pending import guide\n---\n\n# Guide\n`,
+    );
+    await Bun.write(join(importDir, "agents/pending.md"), pendingInstructions);
     const env = {
       ...ctx.llm.env,
       RUNTIME_POOLS_ENABLED: "true",
@@ -475,6 +503,7 @@ export const extensionAgentProfileWorkers: Scenario = {
       RBAC_DEFAULT_ROLE: "admin",
       EXTENSION_ALLOW_INLINE_INSTALL: "true",
       RUNTIME_SUPERVISOR_INTERVAL_MS: "100",
+      SWARM_IMPORT_SOURCES: JSON.stringify([{ id: importSourceId, type: "dir", path: importDir }]),
     };
     const sut = await ctx.startFixtureSut(fixture, env);
     const local: ScenarioContext = {
@@ -539,7 +568,6 @@ export const extensionAgentProfileWorkers: Scenario = {
       expectStatus(poolResponse, [200], "create disabled profile pool");
       const poolId = asString(asRecord(asRecord(poolResponse.json).pool).id, "pool id");
       const createPath = `/api/runtime-pools/${poolId}/agents`;
-      const name = `worker-profile-${ctx.nonce}`;
       const installed = await api("POST", "/api/extensions/install", {
         body: { template: "worker-profiles" },
       });
@@ -565,6 +593,7 @@ export const extensionAgentProfileWorkers: Scenario = {
         const response = await api("POST", createPath, { body, apiKey });
         expectStatus(response, [status], "reject profile selection");
         expect(inventory(local) === before, "rejected selection left an agent or pool binding");
+        return response;
       };
       const coderSelection = { id: coderId, revision: 1 };
       expectStatus(
@@ -717,6 +746,48 @@ export const extensionAgentProfileWorkers: Scenario = {
       );
       const profileId = installedAssetId(local, extensionId, "agent-profile");
       const selection = { id: profileId, revision: 1 };
+      // A reviewed profile cannot keep pending imported instructions: refuse before registration
+      // consumes the import. Omitted and empty identityMd are both stored as "".
+      const rejectPending = async (agentProfile: Record<string, unknown>) => {
+        const response = await rejected({ name: pendingName, agentProfile }, 409);
+        expect(
+          String(asRecord(response.json).error).startsWith("Pending imported instructions"),
+          "profile creation was not refused for pending imported instructions",
+        );
+        const pendingRow = local.db.get<{ instructions: string | null }>(
+          sql`SELECT instructions FROM import_pending_assignments WHERE "sourceId" = ${importSourceId} AND "agentKey" = ${`name:${pendingName}`}`,
+        );
+        expect(
+          pendingRow?.instructions === pendingInstructions,
+          "rejected profile creation consumed pending imported instructions",
+        );
+        expect(
+          !local.db.get(
+            sql`SELECT "entityId" FROM import_items WHERE "sourceId" = ${importSourceId} AND "itemKey" = ${`name:${pendingName}`}`,
+          ) &&
+            !local.db.get(
+              sql`SELECT key FROM seed_state WHERE kind = ${`import:${importSourceId}:agent`} AND key = ${`name:${pendingName}`}`,
+            ),
+          "rejected profile creation recorded import provenance",
+        );
+      };
+      await rejectPending(selection);
+      await rejectPending({ ...coderSelection, includeSetupScript: true });
+      // A skills-only pending import still applies next to the reviewed profile copy.
+      const withPendingSkill = await makeWorker({
+        name: pendingSkillsName,
+        agentProfile: selection,
+      });
+      expect(
+        withPendingSkill.identityMd === "" &&
+          withPendingSkill.sourceAgentProfileId === profileId &&
+          local.db
+            .query<{ name: string }>(
+              sql`SELECT s.name FROM agent_skills a JOIN skills s ON s.id = a."skillId" WHERE a."agentId" = ${withPendingSkill.id as string}`,
+            )
+            .some((row) => row.name === pendingSkillName),
+        "skills-only pending import changed the profile copy or skipped its skill",
+      );
       const first = await makeWorker({
         name: `${name}-first`,
         role: "reviewer",
@@ -892,11 +963,12 @@ export const extensionAgentProfileWorkers: Scenario = {
         "restart changed worker instructions",
       );
       ctx.log(
-        "profile workers: previews, permissions, defaults, overrides, setup, revisions, isolation, and simulated launch/restart verified",
+        "profile workers: previews, permissions, defaults, overrides, setup, revisions, pending imports, isolation, and simulated launch/restart verified",
       );
     } finally {
       controller?.close();
       await sut.stop();
+      await rm(importDir, { recursive: true, force: true });
     }
   },
 };
