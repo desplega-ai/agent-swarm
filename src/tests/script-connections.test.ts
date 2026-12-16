@@ -710,6 +710,11 @@ describe("script connections", () => {
       markMigrationApplied(database, "424_runs_schedule_id.sql");
       // 430 backfills agent_tasks from scheduled_tasks, which this fixture does not create.
       markMigrationApplied(database, "430_task_deferred_wait.sql");
+      // These migrations need permission_audit, agents, or tables created by the skipped migrations.
+      markMigrationApplied(database, "449_extension_identity.sql");
+      markMigrationApplied(database, "450_extension_agent_profiles.sql");
+      markMigrationApplied(database, "451_extension_asset_state.sql");
+      markMigrationApplied(database, "452_asset_fork_dependencies.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

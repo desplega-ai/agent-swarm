@@ -267,6 +267,7 @@ import {
   createContextVersion,
   getLatestContextVersion,
 } from "./db/context-versions";
+import { withForkDiagnostic, withForkDiagnostics } from "./db/fork-diagnostics";
 import { decodeKvRow, encodeKvValue, type KvRow } from "./db/kv";
 import { clearAgentModelProfileOnOverrideChange } from "./db/model-profiles";
 import { pageFilter } from "./db/page-search";
@@ -385,6 +386,7 @@ export {
   isAgentEligibleForTask,
   isExtensionAgent,
   isPoolAffinityEnforcementEnabled,
+  isRetiredExtensionAgent,
   listAgentsWithCredStatusByProvider,
   MAX_EMPTY_POLLS,
   NOT_EXTENSION_AGENT_SQL,
@@ -4926,35 +4928,6 @@ export async function getScheduledTaskById(id: string): Promise<ScheduledTask | 
 export async function getScheduledTaskByName(name: string): Promise<ScheduledTask | null> {
   const row = await getStorage().repos.schedules.findScheduledTaskByName(name);
   return row ? withForkDiagnostic("schedule", rowToScheduledTask(row)) : null;
-}
-
-/** One metadata read covers a complete list, including its slim projection. */
-async function withForkDiagnostics<T extends { id: string }>(
-  kind: "schedule" | "workflow",
-  assets: T[],
-): Promise<T[]> {
-  if (!assets.length) return assets;
-  const diagnostics = new Map(
-    (
-      await getStorage().repos.assets.listForks(
-        kind,
-        assets.map((asset) => asset.id),
-      )
-    )
-      .filter((row) => row.diagnostic)
-      .map((row) => [row.assetId, row.diagnostic!]),
-  );
-  return assets.map((asset) =>
-    diagnostics.has(asset.id) ? { ...asset, dependencyError: diagnostics.get(asset.id) } : asset,
-  );
-}
-
-async function withForkDiagnostic<T extends { id: string }>(
-  kind: "schedule" | "workflow",
-  asset: T,
-): Promise<T> {
-  const fork = await getStorage().repos.assets.findFork(kind, asset.id);
-  return fork?.diagnostic ? { ...asset, dependencyError: fork.diagnostic } : asset;
 }
 
 export interface CreateScheduledTaskData {

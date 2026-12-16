@@ -17,6 +17,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-header";
+import { useCan } from "@/lib/use-can";
 import { cn, formatSmartTime } from "@/lib/utils";
 import { ExtensionDetailSheet, statusBadgeVariant } from "./extension-detail";
 
@@ -112,6 +113,7 @@ export default function ExtensionsPage() {
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
   const { data: extensions, isLoading, error } = useExtensions();
+  const canInstall = useCan("extension.write");
   const installButton = useRef<HTMLButtonElement>(null);
 
   if (isLoading) return <PageSkeleton />;
@@ -132,15 +134,17 @@ export default function ExtensionsPage() {
         title="Extensions"
         description="Packages add scripts, schedules, workflows, skills, and optional hooks. Each package runs under its installation identity."
         action={
-          <Button
-            ref={installButton}
-            type="button"
-            size="sm"
-            onClick={() => navigate("/settings/extensions/new")}
-          >
-            <Plus className="h-4 w-4" />
-            Install extension
-          </Button>
+          canInstall && (
+            <Button
+              ref={installButton}
+              type="button"
+              size="sm"
+              onClick={() => navigate("/settings/extensions/new")}
+            >
+              <Plus className="h-4 w-4" />
+              Install extension
+            </Button>
+          )
         }
       />
 
@@ -158,10 +162,12 @@ export default function ExtensionsPage() {
           title="No extensions installed"
           description="Install a predefined bundle to change routing, follow-up, heartbeat, or tool-call behaviour without a core change."
           action={
-            <Button type="button" size="sm" onClick={() => navigate("/settings/extensions/new")}>
-              <Plus className="h-4 w-4" />
-              Install extension
-            </Button>
+            canInstall && (
+              <Button type="button" size="sm" onClick={() => navigate("/settings/extensions/new")}>
+                <Plus className="h-4 w-4" />
+                Install extension
+              </Button>
+            )
           }
         />
       ) : (

@@ -1,6 +1,6 @@
 import type { ColDef, ICellRendererParams } from "ag-grid-community";
 import { Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -21,6 +21,7 @@ import type {
   ExtensionManagedAsset,
   ExtensionManifest,
   ExtensionRun,
+  ExtensionScheduleAsset,
   ExtensionStatus,
   ExtensionVersion,
 } from "@/api/types";
@@ -57,9 +58,11 @@ import {
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { useUserLookup } from "@/hooks/use-user-name";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref, MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
-import { formatSmartTime } from "@/lib/utils";
+import { useCanRequest } from "@/lib/use-can";
+import { cn, formatSmartTime } from "@/lib/utils";
 
 /** Status to badge variant. `error` and `auto-disabled` both need attention. */
 export function statusBadgeVariant(
@@ -70,6 +73,12 @@ export function statusBadgeVariant(
   return "outline";
 }
 
+/** "a, b" for a list of operations, "None" for an empty one. Older APIs send no list: null. */
+export function formatOperations(operations: readonly string[] | undefined): string | null {
+  if (!operations) return null;
+  return operations.length > 0 ? operations.join(", ") : "None";
+}
+
 /** Bundle paths Monaco should render as TypeScript; anything else shows as plain text. */
 const TS_FILE = /\.(?:[cm]?[jt]sx?)$/;
 
@@ -78,15 +87,18 @@ function VersionsGrid({
   versions,
   activeVersion,
   busy,
+  showOperations,
   onActivate,
 }: {
   versions: ExtensionVersion[];
   activeVersion: number;
   busy: boolean;
+  /** False on older APIs, which send no operations per version. */
+  showOperations: boolean;
   onActivate: (version: number) => void;
 }) {
-  const columnDefs = useMemo<ColDef<ExtensionVersion>[]>(
-    () => [
+  const columnDefs = useMemo<ColDef<ExtensionVersion>[]>(() => {
+    const columns: ColDef<ExtensionVersion>[] = [
       {
         headerName: "Version",
         field: "version",
@@ -124,38 +136,40 @@ function VersionsGrid({
           <span className="text-xs text-muted-foreground">{p.data?.changeReason || "—"}</span>
         ),
       },
-      {
+    ];
+    if (showOperations) {
+      columns.push({
         headerName: "Supported operations",
-        valueGetter: (p) => p.data?.operations.join(", ") ?? "",
+        valueGetter: (p) => formatOperations(p.data?.operations) ?? "—",
         minWidth: 250,
-      },
-      {
-        headerName: "Action",
-        colId: "action",
-        width: 120,
-        suppressSizeToFit: true,
-        sortable: false,
-        cellClass: "ag-right-aligned-cell",
-        headerClass: "ag-right-aligned-header",
-        cellRenderer: (p: ICellRendererParams<ExtensionVersion>) =>
-          p.data ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy || p.data.version === activeVersion}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (p.data) onActivate(p.data.version);
-              }}
-            >
-              Activate
-            </Button>
-          ) : null,
-      },
-    ],
-    [activeVersion, busy, onActivate],
-  );
+      });
+    }
+    columns.push({
+      headerName: "Action",
+      colId: "action",
+      width: 120,
+      suppressSizeToFit: true,
+      sortable: false,
+      cellClass: "ag-right-aligned-cell",
+      headerClass: "ag-right-aligned-header",
+      cellRenderer: (p: ICellRendererParams<ExtensionVersion>) =>
+        p.data ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy || p.data.version === activeVersion}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (p.data) onActivate(p.data.version);
+            }}
+          >
+            Activate
+          </Button>
+        ) : null,
+    });
+    return columns;
+  }, [activeVersion, busy, showOperations, onActivate]);
 
   return (
     <DataGrid
@@ -336,23 +350,51 @@ function BundleFiles({
   );
 }
 
-/** Scripts, schedules, skills, and workflows the manifest declares. */
+/** What a declared schedule runs: one script, one workflow, or one task prompt. */
+function scheduleTarget(schedule: ExtensionScheduleAsset): ReactNode {
+  if (schedule.script) {
+    return (
+      <>
+        runs script <span className="font-mono">{schedule.script}</span>
+      </>
+    );
+  }
+  if (schedule.workflow) {
+    return (
+      <>
+        runs workflow <span className="font-mono">{schedule.workflow}</span>
+      </>
+    );
+  }
+  if (schedule.task) {
+    return (
+      <>
+        starts a task from <span className="font-mono">{schedule.task}</span>
+      </>
+    );
+  }
+  return "no target";
+}
+
+/** Scripts, schedules, skills, workflows, and agent profiles the manifest declares. */
 function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
   const hasHooks = Boolean(assets.hooks);
   const scripts = assets.scripts ?? [];
   const schedules = assets.schedules ?? [];
   const skills = assets.skills ?? [];
   const workflows = assets.workflows ?? [];
+  const agentProfiles = assets.agentProfiles ?? [];
   if (
     scripts.length === 0 &&
     schedules.length === 0 &&
     skills.length === 0 &&
-    workflows.length === 0
+    workflows.length === 0 &&
+    agentProfiles.length === 0
   ) {
     return (
       <p className="text-sm text-muted-foreground">
         {hasHooks
-          ? "Hooks only. This bundle declares no scripts, schedules, skills, or workflows."
+          ? "Hooks only. This bundle declares no scripts, schedules, skills, workflows, or agent profiles."
           : "This bundle declares no hooks and no assets."}
       </p>
     );
@@ -392,7 +434,7 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
                   <span className="font-mono">{schedule.name}</span>
                   <span className="text-xs text-muted-foreground">
                     {" "}
-                    · runs <span className="font-mono">{schedule.script}</span> · {cadence}
+                    · {scheduleTarget(schedule)} · {cadence}
                     {schedule.cronExpression && (
                       <code className="ml-1 font-mono">({schedule.cronExpression})</code>
                     )}
@@ -414,16 +456,41 @@ function ManifestAssets({ assets }: { assets: ExtensionManifest["assets"] }) {
           </h4>
           <div className="flex flex-wrap gap-1.5">
             {skills.map(({ dir }) => (
-              <Badge key={`skill:${dir}`} variant="outline" size="tag">
+              <Badge
+                key={`skill:${dir}`}
+                variant="outline"
+                size="tag"
+                className="font-mono normal-case"
+              >
                 skill · {dir.split("/").pop()}
               </Badge>
             ))}
             {workflows.map(({ file }) => (
-              <Badge key={`workflow:${file}`} variant="outline" size="tag">
+              <Badge
+                key={`workflow:${file}`}
+                variant="outline"
+                size="tag"
+                className="font-mono normal-case"
+              >
                 workflow · {file}
               </Badge>
             ))}
           </div>
+        </div>
+      )}
+      {agentProfiles.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <h4 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Agent profiles
+          </h4>
+          <ul className="flex flex-col gap-1.5">
+            {agentProfiles.map((profile) => (
+              <li key={profile.name} className="text-sm">
+                <span className="font-mono">{profile.name}</span>
+                <span className="font-mono text-xs text-muted-foreground"> · {profile.dir}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
     </div>
@@ -445,6 +512,40 @@ const ASSET_KIND_ORDER: ExtensionManagedAsset["kind"][] = [
   "skill",
   "agent-profile",
 ];
+
+/**
+ * The name of an asset, linked to its page when the caller's role sees that
+ * page. A hidden page shows the plain name.
+ */
+function AssetName({
+  kind,
+  id,
+  name,
+  className,
+  testId,
+}: {
+  kind: ExtensionManagedAsset["kind"];
+  id: string;
+  name: string;
+  className: string;
+  testId?: string;
+}) {
+  const href = assetHref(kind, id);
+  const canReadProfiles = useCanRequest("agent_profile.read");
+  if (!useCanSeeHref()(href) || (kind === "agent-profile" && !canReadProfiles))
+    return <span className={className}>{name}</span>;
+  return (
+    <Link
+      to={href}
+      data-testid={testId}
+      data-kind={kind}
+      data-asset-id={id}
+      className={cn(className, "underline-offset-2 hover:underline")}
+    >
+      {name}
+    </Link>
+  );
+}
 
 /** The assets the extension manages now, each linked to its own page. */
 function ActiveAssets({ assets }: { assets: ExtensionManagedAsset[] }) {
@@ -472,15 +573,13 @@ function ActiveAssets({ assets }: { assets: ExtensionManagedAsset[] }) {
             <ul aria-labelledby={headingId} className="flex flex-col gap-1.5">
               {ofKind.map((asset) => (
                 <li key={asset.id} className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-                  <Link
-                    to={assetHref(asset.kind, asset.id)}
-                    data-testid="extension-asset-link"
-                    data-kind={asset.kind}
-                    data-asset-id={asset.id}
-                    className="min-w-0 break-all font-mono underline-offset-2 hover:underline"
-                  >
-                    {asset.name}
-                  </Link>
+                  <AssetName
+                    kind={asset.kind}
+                    id={asset.id}
+                    name={asset.name}
+                    className="min-w-0 break-all font-mono"
+                    testId="extension-asset-link"
+                  />
                   {asset.scope ? (
                     <Badge
                       variant="outline"
@@ -602,6 +701,7 @@ export function ExtensionDetail({
   const hasHooks = Boolean(manifest.assets.hooks);
   const activeAssets = ownershipSupported ? bundle.assets : undefined;
   const dependentCopies = ownershipSupported ? (bundle.dependentCopies ?? []) : [];
+  const activeOperations = formatOperations(bundle.activeOperations);
 
   function parseConfig(): Record<string, unknown> | null {
     const text = configText.trim();
@@ -744,9 +844,11 @@ export function ExtensionDetail({
             <InfoRow label="Installer">
               <Installer agentId={extension.createdByAgentId} userId={extension.createdBy} />
             </InfoRow>
-            <InfoRow label="Supported operations">
-              <span className="text-xs">{bundle.activeOperations.join(", ")}</span>
-            </InfoRow>
+            {activeOperations !== null && (
+              <InfoRow label="Supported operations">
+                <span className="text-xs">{activeOperations}</span>
+              </InfoRow>
+            )}
             <InfoRow label="Execution identity">
               <span className="text-xs">
                 {extension.name} v{extension.activeVersion}
@@ -858,6 +960,7 @@ export function ExtensionDetail({
             versions={versions ?? []}
             activeVersion={extension.activeVersion}
             busy={busy}
+            showOperations={(versions ?? []).some((version) => version.operations !== undefined)}
             onActivate={(version) => {
               loadedKey.current = null;
               activate.mutate(version, {
@@ -911,12 +1014,12 @@ export function ExtensionDetail({
                     <Badge variant="outline" size="tag">
                       {copy.kind}
                     </Badge>
-                    <Link
-                      to={assetHref(copy.kind, copy.id)}
-                      className="min-w-0 break-all font-mono underline-offset-2 hover:underline"
-                    >
-                      {copy.name}
-                    </Link>
+                    <AssetName
+                      kind={copy.kind}
+                      id={copy.id}
+                      name={copy.name}
+                      className="min-w-0 break-all font-mono"
+                    />
                   </li>
                 ))}
               </ul>

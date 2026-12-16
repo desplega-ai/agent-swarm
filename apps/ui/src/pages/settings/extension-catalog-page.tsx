@@ -28,10 +28,16 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { useSheetFocus } from "./extension-detail";
+import { useCan } from "@/lib/use-can";
+import { formatOperations, useSheetFocus } from "./extension-detail";
 
 /** Display order for known asset kinds; unknown kinds follow alphabetically. */
-const ASSET_ORDER = ["scripts", "schedules", "skills", "workflows"];
+const ASSET_ORDER = ["scripts", "schedules", "skills", "workflows", "agentProfiles"];
+
+/** Singular and plural labels of catalog asset keys that are not plain English nouns. */
+const ASSET_LABELS: Record<string, [one: string, many: string]> = {
+  agentProfiles: ["agent profile", "agent profiles"],
+};
 
 /** Search param naming the catalog template whose details sheet is open. */
 const TEMPLATE_PARAM = "template";
@@ -53,7 +59,12 @@ export function formatAssetCounts(assets: Record<string, number>, hasHooks = tru
   return kinds
     .map((kind) => {
       const count = assets[kind] ?? 0;
-      const label = count === 1 && kind.endsWith("s") ? kind.slice(0, -1) : kind;
+      const known = ASSET_LABELS[kind];
+      const label = known
+        ? known[count === 1 ? 0 : 1]
+        : count === 1 && kind.endsWith("s")
+          ? kind.slice(0, -1)
+          : kind;
       return `${count} ${label}`;
     })
     .join(" · ");
@@ -103,6 +114,7 @@ function InstallButton({
   busy: boolean;
   onInstall: () => void;
 }) {
+  if (!useCan("extension.write")) return null;
   const installed = item.installed;
   return (
     <Button
@@ -225,9 +237,11 @@ function CatalogDetailSheet({
         </SheetHeader>
         {shown && (
           <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-4">
-            <p className="text-sm text-muted-foreground">
-              Runs as the extension. Supported operations: {shown.operations.join(", ")}.
-            </p>
+            {shown.operations ? (
+              <p className="text-sm text-muted-foreground">
+                Runs as the extension. Supported operations: {formatOperations(shown.operations)}.
+              </p>
+            ) : null}
             <div className="flex flex-wrap items-center justify-end gap-2">
               {shown.installed && (
                 <Button type="button" size="sm" variant="ghost" asChild>

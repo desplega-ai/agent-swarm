@@ -23,6 +23,7 @@ import { ExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
 import { cancelWorkflowRun, retryFailedRun } from "../workflows/resume";
 import { startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
+import { serializeWorkflowRunPrincipal } from "../workflows/run-principal";
 import {
   completeTaskStepAndResolveSuccessors,
   failStepAndRunIfWaiting,
@@ -120,7 +121,12 @@ async function newRun(def: WorkflowDefinition) {
   });
   workflowIds.push(workflow.id);
   const runId = crypto.randomUUID();
-  await createWorkflowRun({ id: runId, workflowId: workflow.id, triggerType: "manual" });
+  await createWorkflowRun({
+    principal: serializeWorkflowRunPrincipal({ ok: true }),
+    id: runId,
+    workflowId: workflow.id,
+    triggerType: "manual",
+  });
   const ctx: Record<string, unknown> = {};
   const walk = (nodeIds: string[]) =>
     walkGraph(

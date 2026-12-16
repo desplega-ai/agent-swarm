@@ -17,6 +17,7 @@ import { getExecutorRegistry } from "../workflows";
 import { isWorkflowRunActive, walkGraph } from "../workflows/engine";
 import { ScriptExecutor } from "../workflows/executors/script";
 import { recoverIncompleteRuns } from "../workflows/recovery";
+import { serializeWorkflowRunPrincipal } from "../workflows/run-principal";
 
 const dbPath = `./test-workflow-live-recovery-${crypto.randomUUID()}.sqlite`;
 const workflowIds: string[] = [];
@@ -46,7 +47,12 @@ test("periodic heartbeat leaves an in-flight long script owned and activates its
   });
   workflowIds.push(workflow.id);
   const runId = crypto.randomUUID();
-  await createWorkflowRun({ id: runId, workflowId: workflow.id, triggerType: "manual" });
+  await createWorkflowRun({
+    principal: serializeWorkflowRunPrincipal({ ok: true }),
+    id: runId,
+    workflowId: workflow.id,
+    triggerType: "manual",
+  });
   const entered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   const calls: string[] = [];
@@ -112,7 +118,12 @@ test("an interrupted run without a live walk still recovers and executes its suc
   });
   workflowIds.push(workflow.id);
   const runId = crypto.randomUUID();
-  await createWorkflowRun({ id: runId, workflowId: workflow.id, triggerType: "manual" });
+  await createWorkflowRun({
+    principal: serializeWorkflowRunPrincipal({ ok: true }),
+    id: runId,
+    workflowId: workflow.id,
+    triggerType: "manual",
+  });
   const calls: string[] = [];
   const executor = spyOn(ScriptExecutor.prototype, "run").mockImplementation(async (input) => {
     calls.push(input.meta.nodeId);
@@ -160,7 +171,12 @@ for (const nextPort of ["true", "false"]) {
       });
       workflowIds.push(workflow.id);
       const runId = crypto.randomUUID();
-      await createWorkflowRun({ id: runId, workflowId: workflow.id, triggerType: "manual" });
+      await createWorkflowRun({
+        principal: serializeWorkflowRunPrincipal({ ok: true }),
+        id: runId,
+        workflowId: workflow.id,
+        triggerType: "manual",
+      });
       // Persist the crash checkpoint without an in-process walk owning the run.
       const completedIds = branchCompleted ? ["check", taken, "joined"] : ["check"];
       const ctx: Record<string, unknown> = {};

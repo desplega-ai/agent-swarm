@@ -3354,7 +3354,10 @@ class ApiClient {
   async deleteSkill(id: string): Promise<{ success: boolean }> {
     const url = `${this.getBaseUrl()}/api/skills/${id}`;
     const res = await fetch(url, { method: "DELETE", headers: this.getHeaders() });
-    if (!res.ok) throw new Error(`Failed to delete skill: ${res.status}`);
+    if (!res.ok) {
+      const error = await res.json().catch(() => ({ error: "Failed to delete skill" }));
+      throw new Error(error.error || `Failed to delete skill: ${res.status}`);
+    }
     return res.json();
   }
 

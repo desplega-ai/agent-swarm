@@ -40,6 +40,7 @@ import { InProcessEventBus } from "../workflows/event-bus";
 import { ScriptExecutor } from "../workflows/executors/script";
 import { recoverIncompleteRuns } from "../workflows/recovery";
 import { resumeWaitState, retryFailedRun, setupWorkflowResumeListener } from "../workflows/resume";
+import { serializeWorkflowRunPrincipal } from "../workflows/run-principal";
 import { type SyntheticSecret, syntheticSecret } from "./synthetic-secret-helpers";
 
 const TEST_DB_PATH = `./test-workflow-replay-${crypto.randomUUID()}.sqlite`;
@@ -116,7 +117,12 @@ async function newWorkflow(): Promise<Workflow> {
 
 async function newRunningRun(workflowId: string): Promise<string> {
   const runId = crypto.randomUUID();
-  await createWorkflowRun({ id: runId, workflowId, triggerType: "manual" });
+  await createWorkflowRun({
+    principal: serializeWorkflowRunPrincipal({ ok: true }),
+    id: runId,
+    workflowId,
+    triggerType: "manual",
+  });
   await updateWorkflowRun(runId, { status: "running" });
   return runId;
 }
@@ -399,7 +405,12 @@ describe("a live resume with an unreadable sealed context fails the run", () => 
       definition: parkedDefinition,
     });
     const runId = crypto.randomUUID();
-    await createWorkflowRun({ id: runId, workflowId: workflow.id, triggerType: "manual" });
+    await createWorkflowRun({
+      principal: serializeWorkflowRunPrincipal({ ok: true }),
+      id: runId,
+      workflowId: workflow.id,
+      triggerType: "manual",
+    });
     await updateWorkflowRun(runId, { status: "waiting", context: { trigger: { n: 7 } } });
     const stepId = crypto.randomUUID();
     await createWorkflowRunStep({ id: stepId, runId, nodeId, nodeType });

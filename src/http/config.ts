@@ -513,8 +513,13 @@ export async function handleConfig(
       resolvedScope.agentId &&
       (!key || key === "TEMPLATE_ID") &&
       (await getAgentHeader(resolvedScope.agentId))?.sourceAgentProfileId;
+    // Older entrypoints understand exportToEnv but ignore suppressTemplate.
+    // Project the effective setting only for this worker. Keep the saved row intact.
+    const workerConfigs = suppressTemplate
+      ? result.map((row) => (row.key === "TEMPLATE_ID" ? { ...row, exportToEnv: false } : row))
+      : result;
     getResolvedConfigRoute.respond(res, 200, {
-      configs: result,
+      configs: workerConfigs,
       ...(suppressTemplate ? { suppressTemplate: true } : {}),
       ...(secretsNote ? { message: `Found ${result.length} config(s).${secretsNote}` } : {}),
     });

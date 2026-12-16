@@ -30,7 +30,7 @@ export const registerAssetForkTool = (server: McpServer) => {
         kind: AssetForkKindSchema.optional(),
         id: z.string().optional(),
         name: z.string().optional(),
-        dependencies: z.array(ForkPackageDependencySchema).optional(),
+        dependencies: z.array(z.looseObject(ForkPackageDependencySchema.shape)).optional(),
         status: z.number().optional(),
       }),
     },

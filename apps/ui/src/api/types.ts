@@ -311,6 +311,10 @@ export interface Agent {
   lastActivityAt?: string;
   /** Runtime pool this agent is bound to. Absent on APIs without runtime pools. */
   runtimePoolId?: string | null;
+  /** Agent profile the worker was created from. Kept after the profile is removed. Older APIs omit it. */
+  sourceAgentProfileId?: string | null;
+  /** Revision of `sourceAgentProfileId` the worker received. Older APIs omit it. */
+  sourceAgentProfileRevision?: number | null;
   /** Offline, but its runtime pool starts a runtime when a task is sent. Absent otherwise. */
   onDemand?: boolean;
   createdAt: string;
@@ -2396,7 +2400,11 @@ export interface ExtensionScheduleAsset {
   name: string;
   description?: string;
   /** Name of a script declared in `assets.scripts`. */
-  script: string;
+  script?: string;
+  /** Name of a workflow declared in this bundle. */
+  workflow?: string;
+  /** Bundle path of the Markdown task prompt. */
+  task?: string;
   cronExpression?: string;
   intervalMs?: number;
   timezone?: string;
@@ -2418,15 +2426,20 @@ export interface ExtensionManifest {
     skills?: Array<{ dir: string }>;
     /** Each workflow ships as a YAML or JSON file. */
     workflows?: Array<{ file: string }>;
+    /** Each agent profile ships as a directory holding profile.json and markdown files. */
+    agentProfiles?: Array<{ name: string; dir: string }>;
   };
   homepage?: string;
   author?: string;
 }
 
-/** Row served by `GET /api/extensions/catalog` — a predefined bundle from `templates/extensions/`. */
+/**
+ * Row served by `GET /api/extensions/catalog` — a predefined bundle from `templates/extensions/`.
+ * Older APIs omit `hasHooks` and `operations`. Their manifests always declare hooks.
+ */
 export interface ExtensionCatalogItem {
-  hasHooks: boolean;
-  operations: string[];
+  hasHooks?: boolean;
+  operations?: string[];
   name: string;
   description: string;
   /** Semver of the catalog manifest. */
@@ -2466,7 +2479,8 @@ export interface Extension {
 
 /** Row served by `GET /api/extensions/{id}/versions`. */
 export interface ExtensionVersion {
-  operations: string[];
+  /** Older APIs omit it. */
+  operations?: string[];
   id: string;
   extensionId: string;
   version: number;
@@ -2502,8 +2516,10 @@ export interface ExtensionRun {
 
 /** `GET /api/extensions/{id}` — the stored record plus its parsed manifest and files. */
 export interface ExtensionBundle {
-  operations: string[];
-  activeOperations: string[];
+  /** Older APIs omit it. */
+  operations?: string[];
+  /** Operations of the active version. Older APIs omit it. */
+  activeOperations?: string[];
   extension: Extension;
   manifest: ExtensionManifest;
   files: Record<string, string>;

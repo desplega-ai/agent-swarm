@@ -103,6 +103,7 @@ export function useUpdateSkill() {
       queryClient.invalidateQueries({ queryKey: ["skills"] });
       queryClient.invalidateQueries({ queryKey: ["skill", variables.id] });
       queryClient.invalidateQueries({ queryKey: ["agent-skills"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension"] });
     },
   });
 }
@@ -114,6 +115,7 @@ export function useDeleteSkill() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["skills"] });
       queryClient.invalidateQueries({ queryKey: ["agent-skills"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension"] });
     },
   });
 }

@@ -3,7 +3,10 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { useAgentProfile, useDeleteAgentProfile } from "@/api/hooks/use-agent-profiles";
 import type { AgentProfile } from "@/api/types";
-import { AgentProfilePreview } from "@/components/shared/agent-profile-preview";
+import {
+  AgentProfilePreview,
+  agentProfilesErrorMessage,
+} from "@/components/shared/agent-profile-preview";
 import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { ManagedNotice } from "@/components/shared/managed-notice";
 import { AlertCallout } from "@/components/ui/alert-callout";
@@ -49,7 +52,15 @@ export function ProfileDetailSheet({
   // A new key on each open gives the dialog a fresh reviewed revision. Closing
   // keeps the key, so the exit animation still plays.
   const [session, setSession] = useState(0);
-  const missing = error && "status" in error && error.status === 404;
+  const missing = !!error && "status" in error && error.status === 404;
+  // Another profile in the URL, a closed sheet, or a gone profile closes both
+  // dialogs, so no dialog acts on a profile the sheet does not show.
+  const [dialogsFor, setDialogsFor] = useState(profileId);
+  if (profileId !== dialogsFor || (missing && (editing || deleting))) {
+    setDialogsFor(profileId);
+    setEditing(false);
+    setDeleting(false);
+  }
 
   return (
     <Sheet open={!!profileId} onOpenChange={(open) => !open && onClose()}>
@@ -73,7 +84,7 @@ export function ProfileDetailSheet({
             </AlertCallout>
           ) : error ? (
             <AlertCallout tone="error" icon={AlertCircle}>
-              {error.message}
+              {agentProfilesErrorMessage(error)}
             </AlertCallout>
           ) : profile ? (
             <ProfileBody
@@ -90,7 +101,7 @@ export function ProfileDetailSheet({
           ) : null}
         </div>
       </SheetContent>
-      {profile ? (
+      {profile && !missing ? (
         <>
           <ProfileEditDialog
             key={`edit:${profile.id}:${session}`}
@@ -193,6 +204,8 @@ function DeleteProfileDialog({
     <AlertDialog
       open={open}
       onOpenChange={(next) => {
+        // A delete in flight keeps the dialog until the server answers.
+        if (remove.isPending) return;
         if (!next) setError(null);
         onOpenChange(next);
       }}
@@ -215,7 +228,7 @@ function DeleteProfileDialog({
           </AlertCallout>
         ) : null}
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             disabled={remove.isPending || stale}

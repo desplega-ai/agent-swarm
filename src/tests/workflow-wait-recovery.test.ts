@@ -22,6 +22,7 @@ import { InProcessEventBus } from "../workflows/event-bus";
 import type { ExecutorDependencies } from "../workflows/executors/base";
 import { createExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
+import { serializeWorkflowRunPrincipal } from "../workflows/run-principal";
 
 const TEST_DB_PATH = "./test-workflow-wait-recovery.sqlite";
 const templateGlobals = globalThis as typeof globalThis & {
@@ -66,7 +67,11 @@ async function makeResolvedWait(
       { id: "done", type: "notify", config: { channel: "swarm", template: "recovered" } },
     ],
   });
-  const run = await createWorkflowRun({ id: crypto.randomUUID(), workflowId: wf.id });
+  const run = await createWorkflowRun({
+    principal: serializeWorkflowRunPrincipal({ ok: true }),
+    id: crypto.randomUUID(),
+    workflowId: wf.id,
+  });
   await updateWorkflowRun(run.id, { status: "waiting" });
   const step = await createWorkflowRunStep({
     id: crypto.randomUUID(),
@@ -198,7 +203,11 @@ describe("WaitExecutor — recovery on startup", () => {
     };
     const wf = await makeWorkflow("wait-recovery-overdue", def);
 
-    const run = await createWorkflowRun({ id: crypto.randomUUID(), workflowId: wf.id });
+    const run = await createWorkflowRun({
+      principal: serializeWorkflowRunPrincipal({ ok: true }),
+      id: crypto.randomUUID(),
+      workflowId: wf.id,
+    });
     await updateWorkflowRun(run.id, { status: "waiting" });
 
     const step = await createWorkflowRunStep({

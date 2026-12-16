@@ -8,7 +8,10 @@ import {
   useAgentProfile,
   useAgentProfiles,
 } from "@/api/hooks/use-agent-profiles";
-import { AgentProfilePreview } from "@/components/shared/agent-profile-preview";
+import {
+  AgentProfilePreview,
+  agentProfilesErrorMessage,
+} from "@/components/shared/agent-profile-preview";
 import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { AlertCallout } from "@/components/ui/alert-callout";
 import { Button } from "@/components/ui/button";
@@ -22,6 +25,7 @@ import {
 import { SettingsRow } from "@/components/ui/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { useCan } from "@/lib/use-can";
 
 export interface ProfilePickerStatus {
@@ -57,6 +61,7 @@ export function PoolAgentProfilePicker({
 }) {
   const queryClient = useQueryClient();
   const canApproveSetup = useCan("agent.setup-script.write");
+  const canSeeHref = useCanSeeHref();
   const { data: profiles, isLoading: listLoading, error: listError } = useAgentProfiles();
   const {
     data: preview,
@@ -65,6 +70,7 @@ export function PoolAgentProfilePicker({
   } = useAgentProfile(profileId || undefined);
   const summary = profiles?.find((profile) => profile.id === profileId);
   const shown = preview && preview.id === profileId ? preview : undefined;
+  const profilesHref = shown ? `/agents?view=profiles&profile=${encodeURIComponent(shown.id)}` : "";
 
   // The list and the preview disagree: reload both once, so the preview shows
   // the newest revision before anyone selects it.
@@ -127,7 +133,7 @@ export function PoolAgentProfilePicker({
 
       {listError ? (
         <AlertCallout tone="error" icon={AlertCircle}>
-          {listError.message}
+          {agentProfilesErrorMessage(listError)}
         </AlertCallout>
       ) : profiles && profiles.length === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -138,7 +144,7 @@ export function PoolAgentProfilePicker({
       {profileId ? (
         previewError ? (
           <AlertCallout tone="error" icon={AlertCircle}>
-            {previewError.message}
+            {agentProfilesErrorMessage(previewError)}
           </AlertCallout>
         ) : !shown || previewLoading ? (
           <Skeleton className="h-40 rounded-md" />
@@ -153,16 +159,14 @@ export function PoolAgentProfilePicker({
               <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 Revision {shown.revision}
               </span>
-              <Button type="button" size="xs" variant="ghost" className="ml-auto" asChild>
-                <Link
-                  to={`/agents?view=profiles&profile=${encodeURIComponent(shown.id)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                  Open in Profiles
-                </Link>
-              </Button>
+              {canSeeHref(profilesHref) ? (
+                <Button type="button" size="xs" variant="ghost" className="ml-auto" asChild>
+                  <Link to={profilesHref} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                    Open in Profiles
+                  </Link>
+                </Button>
+              ) : null}
             </div>
             {stale ? (
               <AlertCallout

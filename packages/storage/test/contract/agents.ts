@@ -207,7 +207,9 @@ export function agentsContract(engine: ContractEngine): void {
         }),
       ).rejects.toThrow("rollback conversion");
       expect(await repo.findLegacyExtensionIdentity("legacy")).toBeNull();
+      expect((await repo.findAgentHeaderById("legacy"))?.retiredExtension).toBe(0);
       await repo.recordLegacyExtensionIdentity(evidence);
+      expect((await repo.findAgentHeaderById("legacy"))?.retiredExtension).toBe(1);
       await repo.captureLegacyDefaultCreationEvidence("legacy", '{"format":1,"links":[]}');
       await repo.captureLegacyDefaultCreationEvidence("legacy", '{"format":1,"links":["changed"]}');
       expect(await repo.findLegacyExtensionIdentity("legacy")).toMatchObject({

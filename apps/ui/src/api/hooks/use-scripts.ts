@@ -52,6 +52,7 @@ export function useUpsertScript() {
     }) => api.upsertScript(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["scripts"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension"] });
     },
   });
 }

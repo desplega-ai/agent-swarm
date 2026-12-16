@@ -47,7 +47,7 @@ import {
 import { toScriptSearchResults } from "../be/scripts/user-code-mode";
 import { getStorage } from "../be/storage";
 import { isScriptRunToken } from "../be/users";
-import { can } from "../rbac";
+import { can, decide } from "../rbac";
 import { isExecutorAllowedByDeployment } from "../scripts-runtime/executors/registry";
 import type { ScriptCaller } from "../scripts-runtime/executors/types";
 import { extractScriptSignature, type ScriptSignature } from "../scripts-runtime/extract-signature";
@@ -796,7 +796,7 @@ export async function handleScripts(
       if (
         !liveAgent ||
         (parsed.body.scope === "global" &&
-          !can({
+          !decide({
             principal: { kind: "agent", agentId: agent.id, isLead: liveAgent.isLead },
             verb: "script.global.write",
             resource: { kind: "owned", scope: "global" },
@@ -1366,7 +1366,7 @@ export async function handleScripts(
       if (
         !liveAgent ||
         (identity.scope === "global" &&
-          !can({
+          !decide({
             principal: { kind: "agent", agentId: agent.id, isLead: liveAgent.isLead },
             verb: "script.global.delete",
             resource: { kind: "owned", scope: "global" },

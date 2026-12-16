@@ -251,29 +251,31 @@ export type AgentHeader = Pick<
 /**
  * Hot-path agent read without the ~32 KB of profile markdown columns.
  */
-export async function getAgentHeader(id: string): Promise<AgentHeader | null> {
+async function readAgentHeader(id: string) {
   // Disjoint keys per projection: a custom agent id can be any string, so a
   // bare id could equal another agent's projection key. Same kind, so the
   // same write epoch invalidates both.
-  return memoizedRead("agent", `header\u0000${id}`, async () => {
-    const row = await agentsRepo().findAgentHeaderById(id);
-    return row
-      ? {
-          id: row.id,
-          sourceAgentProfileId: row.sourceAgentProfileId ?? undefined,
-          name: row.name,
-          isLead: row.isLead === 1,
-          status: row.status,
-          role: row.role ?? undefined,
-          capabilities: row.capabilities ? JSON.parse(row.capabilities) : [],
-          maxTasks: row.maxTasks ?? 1,
-          emptyPollCount: row.emptyPollCount ?? 0,
-          provider: (row.provider as ProviderName | null) ?? undefined,
-          harnessProvider: (row.harness_provider as ProviderName | null) ?? null,
-          lastUpdatedAt: row.lastUpdatedAt,
-        }
-      : null;
-  });
+  return memoizedRead("agent", `header\u0000${id}`, () => agentsRepo().findAgentHeaderById(id));
+}
+
+export async function getAgentHeader(id: string): Promise<AgentHeader | null> {
+  const row = await readAgentHeader(id);
+  return row
+    ? {
+        id: row.id,
+        sourceAgentProfileId: row.sourceAgentProfileId ?? undefined,
+        name: row.name,
+        isLead: row.isLead === 1,
+        status: row.status,
+        role: row.role ?? undefined,
+        capabilities: row.capabilities ? JSON.parse(row.capabilities) : [],
+        maxTasks: row.maxTasks ?? 1,
+        emptyPollCount: row.emptyPollCount ?? 0,
+        provider: (row.provider as ProviderName | null) ?? undefined,
+        harnessProvider: (row.harness_provider as ProviderName | null) ?? null,
+        lastUpdatedAt: row.lastUpdatedAt,
+      }
+    : null;
 }
 
 export async function getAgentById(id: string): Promise<Agent | null> {
@@ -298,7 +300,11 @@ export async function isRetiredExtensionAgent(
   id: string,
   agent?: Pick<Agent, "role"> | null,
 ): Promise<boolean> {
-  if (isExtensionAgent(agent === undefined ? await getAgentHeader(id) : agent)) return true;
+  if (agent === undefined) {
+    const row = await readAgentHeader(id);
+    if (row) return row.role === EXTENSION_AGENT_ROLE || row.retiredExtension === 1;
+  } else if (isExtensionAgent(agent)) return true;
+  // A retired ID stays reserved even after its agent row has gone.
   return memoizedRead("agent", `retired\u0000${id}`, async () =>
     Boolean(await agentsRepo().findLegacyExtensionIdentity(id)),
   );

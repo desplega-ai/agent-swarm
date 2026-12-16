@@ -2,7 +2,14 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import { Readable } from "node:stream";
-import { createAgent, getScriptRun, initDb, listScriptRuns } from "../be/db";
+import {
+  createAgent,
+  createWorkflow,
+  createWorkflowRun,
+  getScriptRun,
+  initDb,
+  listScriptRuns,
+} from "../be/db";
 import { getScriptById, insertScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import { runSavedScriptAsAgent } from "../be/scripts/run-saved";
@@ -303,14 +310,24 @@ describe("scripts DB & runSavedScriptAsAgent executor persistence (#2013)", () =
       } as never,
       eventBus: { emit: () => {} } as never,
     });
+    const workflow = await createWorkflow({
+      name: globalQuickjs.name,
+      definition: { nodes: [] },
+      createdByAgentId: agentId,
+    });
+    const run = await createWorkflowRun({
+      id: crypto.randomUUID(),
+      workflowId: workflow.id,
+      triggeredByAgentId: agentId,
+    });
     const wfResult = await wfExecutor.run({
       config: { scriptName: globalQuickjs.name, scope: "global", fsMode: "none" },
       context: { agentId },
       meta: {
-        runId: crypto.randomUUID(),
+        runId: run.id,
         stepId: crypto.randomUUID(),
         nodeId: "n1",
-        workflowId: crypto.randomUUID(),
+        workflowId: workflow.id,
       },
     });
     expect(wfResult.status).toBe("success");

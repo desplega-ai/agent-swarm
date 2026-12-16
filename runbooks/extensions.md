@@ -758,7 +758,9 @@ If the API returns 409, check the worker name and pool restrictions. For a chang
 The API saves the worker, context history and pool binding in one transaction.
 The worker retains `sourceAgentProfileId` and `sourceAgentProfileRevision` after removal of the source.
 The supervisor omits `TEMPLATE_ID`. The resolved config response sets `suppressTemplate` for copied workers.
+It also sets `exportToEnv=false` on any resolved template row for that worker. The v2.19.4 entrypoint honors this field.
 The entrypoint and runner discard the remote template, even if the deployment defines it without a config row.
+Upgrade worker images before you create workers from profiles. Older images cannot suppress a deployment-only template without a config row.
 The stored value and its export setting remain unchanged.
 This rule includes a later agent-specific template setting. Edit the worker directly to change a copy.
 A malformed profile appears as unavailable. Its preview returns 422. Other profiles remain usable.

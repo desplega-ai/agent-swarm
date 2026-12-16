@@ -253,12 +253,13 @@ describe("query audit rewrites return the old results [postgres]", () => {
     }
   });
 
-  test("findAgentHeaderById is the inline non-markdown columns of findAgentById", async () => {
+  test("findAgentHeaderById returns the non-markdown columns and retirement status", async () => {
     for (const id of ["lead", "w1"]) {
       const full = await storage.repos.agents.findAgentById(id);
       const header = await storage.repos.agents.findAgentHeaderById(id);
       expect(header).toEqual({
         id: full?.id,
+        retiredExtension: 0,
         sourceAgentProfileId: full?.sourceAgentProfileId,
         name: full?.name,
         isLead: full?.isLead,
@@ -273,6 +274,15 @@ describe("query audit rewrites return the old results [postgres]", () => {
       } as typeof header);
     }
     expect(await storage.repos.agents.findAgentHeaderById("missing")).toBeNull();
+    // A changed role cannot reactivate a reserved identity.
+    await db.run(`INSERT INTO extension_identity_retirements
+      (id, "extensionName", "agentSnapshot", "createdAt") VALUES ('w1', 'legacy', '{}', '2026-01-01')`);
+    try {
+      expect((await storage.repos.agents.findAgentHeaderById("w1"))?.retiredExtension).toBe(1);
+      expect((await storage.repos.agents.findAgentHeaderById("lead"))?.retiredExtension).toBe(0);
+    } finally {
+      await db.run("DELETE FROM extension_identity_retirements WHERE id = 'w1'");
+    }
   });
 
   test("findSessionTokenByHash: live, revoked and unknown hashes", async () => {
@@ -399,10 +409,7 @@ describe("channel @mention lookup [postgres]", () => {
     for (const [text, params] of statements) {
       const plan = await db.transaction(async (tx) => {
         await tx.run("SET LOCAL enable_seqscan = off");
-        const rows = await tx.query<{ "QUERY PLAN": string }>(
-          `EXPLAIN ${text}`,
-          params as never[],
-        );
+        const rows = await tx.query<{ "QUERY PLAN": string }>(`EXPLAIN ${text}`, params as never[]);
         return rows.map((row) => row["QUERY PLAN"]).join("\n");
       });
       expect(plan).toContain("idx_channel_messages_mentions_ci");

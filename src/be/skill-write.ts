@@ -39,9 +39,15 @@ export async function withSkillWrite<T>(
 }
 
 export function skillContentUpdates(content: string): SkillUpdates {
-  const parsed = parseSkillContent(content);
-  const { body: _body, ...metadata } = parsed;
-  return { content, ...metadata };
+  try {
+    const { body: _body, ...metadata } = parseSkillContent(content);
+    return { content, ...metadata };
+  } catch (error) {
+    throw new SkillWriteError(
+      error instanceof Error ? error.message : "Invalid skill content",
+      400,
+    );
+  }
 }
 
 /** Refuse a managed sync before contacting the remote source. */

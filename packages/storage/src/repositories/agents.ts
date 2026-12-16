@@ -29,7 +29,7 @@ export type AgentHeaderRow = Pick<
   | "provider"
   | "harness_provider"
   | "lastUpdatedAt"
->;
+> & { retiredExtension: number };
 
 export type AgentRow = {
   id: string;
@@ -523,7 +523,10 @@ export abstract class BaseAgentsRepository implements AgentsRepository {
 
   findAgentHeaderById(id: string): Promise<AgentHeaderRow | null> {
     return this.db.get<AgentHeaderRow>(
-      sql`SELECT id, name, "isLead", status, role, capabilities, "maxTasks", "emptyPollCount", provider, harness_provider, "sourceAgentProfileId", "lastUpdatedAt" FROM agents WHERE id = ${id}`,
+      sql`SELECT id, name, "isLead", status, role, capabilities, "maxTasks", "emptyPollCount", provider, harness_provider, "sourceAgentProfileId", "lastUpdatedAt",
+        CASE WHEN EXISTS (SELECT 1 FROM extension_identity_retirements WHERE id = agents.id)
+          THEN 1 ELSE 0 END AS "retiredExtension"
+        FROM agents WHERE id = ${id}`,
     );
   }
 

@@ -1,11 +1,16 @@
 import type { ColDef, RowClickedEvent } from "ag-grid-community";
+import { AlertCircle } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useAgentProfiles } from "@/api/hooks/use-agent-profiles";
 import type { AgentProfileSummary } from "@/api/types";
-import { AgentProfileAvailability } from "@/components/shared/agent-profile-preview";
+import {
+  AgentProfileAvailability,
+  agentProfilesErrorMessage,
+} from "@/components/shared/agent-profile-preview";
 import { DataGrid } from "@/components/shared/data-grid";
 import { ManagedByBadge } from "@/components/shared/managed-by-badge";
 import { MobileList, MobileListRow } from "@/components/shared/mobile-list";
+import { AlertCallout } from "@/components/ui/alert-callout";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms } from "@/lib/list-search";
@@ -33,7 +38,7 @@ export function ProfilesView({
   profileId: string | null;
   onOpenProfile: (id: string | null) => void;
 }) {
-  const { data: profiles, isLoading } = useAgentProfiles();
+  const { data: profiles, isLoading, error } = useAgentProfiles();
   const isMobile = useIsMobile();
 
   const searched = useMemo(() => {
@@ -101,6 +106,17 @@ export function ProfilesView({
     },
     [onOpenProfile],
   );
+
+  if (error && !profiles) {
+    return (
+      <>
+        <AlertCallout tone="error" icon={AlertCircle}>
+          {agentProfilesErrorMessage(error)}
+        </AlertCallout>
+        <ProfileDetailSheet profileId={profileId} onClose={() => onOpenProfile(null)} />
+      </>
+    );
+  }
 
   return (
     <>

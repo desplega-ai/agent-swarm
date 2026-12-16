@@ -1,5 +1,6 @@
-import type { Page } from "@playwright/test";
+import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
+import { deleteUser } from "../fixtures/delete-user";
 
 type Installation = { extension: { id: string; createdBy?: string } };
 type Profile = { id: string; revision: number; files: { claudeMd: string; setupScript: string } };
@@ -29,6 +30,7 @@ async function fork(page: Page, source: string, copy: string) {
 
 test("a managed schedule saves only timing and its fork keeps the package dependency @local", async ({
   api,
+  page,
   seed,
   asUser,
   clean,
@@ -103,6 +105,21 @@ test("a managed schedule saves only timing and its fork keeps the package depend
     await expect(cron).toHaveValue("15 7 * * *");
     expect(JSON.parse(await args.inputValue())).toEqual({ hours: 24 });
     await dialog.getByRole("button", { name: "Cancel" }).click();
+    const scheduleId = url.slice("/schedules/".length);
+    const { assets } = await api.get<{ assets: { kind: string; id: string }[] }>(path);
+    const workflowId = assets.find((asset) => asset.kind === "workflow")?.id;
+    expect(workflowId).toBeTruthy();
+    // An operator key has no verified human identity, so automation fork stays hidden and 403s.
+    await page.goto(url);
+    await expect(page.getByTestId("managed-notice")).toContainText("task-digest");
+    await expect(page.getByRole("button", { name: "Fork", exact: true })).toHaveCount(0);
+    await page.goto(`/workflows/${workflowId}`);
+    await expect(page.getByTestId("managed-notice")).toContainText("task-digest");
+    await expect(page.getByRole("button", { name: "Fork", exact: true })).toHaveCount(0);
+    await page.goto("/settings/connections");
+    await expect(
+      api.post(`/api/assets/schedule/${scheduleId}/fork`, { name: `op-${Date.now()}` }),
+    ).rejects.toThrow("failed: 403");
     const copy = `digest-local-${Date.now()}`;
     copyId = await fork(tab, name, copy);
     await expect(tab).toHaveURL(new RegExp(`/schedules/${copyId}$`));
@@ -199,6 +216,7 @@ test("a managed agent task shows its full instructions read-only @local", async 
 
 test("the Coder preview requires a new selection after a change and copies instructions once @local", async ({
   api,
+  asUser,
   page,
   seed,
   swarm,
@@ -365,6 +383,15 @@ test("the Coder preview requires a new selection after a change and copies instr
       setupScript: "",
       sourceAgentProfileRevision: 3,
     });
+    await checkViewerWithoutProfileRead(
+      api,
+      asUser,
+      request,
+      swarm,
+      seed!.agents.lead,
+      name,
+      extension.id,
+    );
     await checkOlderApi(page, poolId);
   } finally {
     await page.goto("/settings/connections");
@@ -389,6 +416,100 @@ test("the Coder preview requires a new selection after a change and copies instr
     await api.delete(path);
   }
 });
+
+async function checkViewerWithoutProfileRead(
+  api: {
+    delete<T>(path: string): Promise<T>;
+    post<T>(path: string, body: unknown): Promise<T>;
+    put<T>(path: string, body: unknown): Promise<T>;
+  },
+  asUser: (userId: string) => Promise<{
+    api: { get<T>(path: string): Promise<T> };
+    open(): Promise<Page>;
+  }>,
+  request: APIRequestContext,
+  swarm: { apiUrl: string; apiKey: string },
+  leadId: string,
+  profileName: string,
+  extensionId: string,
+) {
+  const nonce = Date.now();
+  let roleId: string | undefined;
+  let userId: string | undefined;
+  let tab: Page | undefined;
+  const bad: string[] = [];
+  const profileReads: string[] = [];
+  try {
+    const { user } = await api.post<{ user: { id: string } }>("/api/users", {
+      name: `Profile viewer ${nonce}`,
+      email: `e2e-profile-viewer-${nonce}@example.com`,
+      status: "active",
+    });
+    userId = user.id;
+    await api.put(`/api/users/${userId}/roles`, { roles: ["viewer"] });
+    const viewer = await asUser(userId);
+    await expect(viewer.api.get("/api/agent-profiles")).rejects.toThrow("failed: 403");
+    const viewerTab = await viewer.open();
+    tab = viewerTab;
+    viewerTab.on("pageerror", (err) => bad.push(`pageerror:${err.message}`));
+    viewerTab.on("console", (m) => {
+      if (m.type() === "error") bad.push(`console:${m.text()}`);
+    });
+    viewerTab.on("response", (r) => {
+      const { pathname } = new URL(r.url());
+      if (pathname.startsWith("/api") && r.status() >= 400) bad.push(`${r.status()} ${pathname}`);
+    });
+    viewerTab.on("request", (req) => {
+      if (new URL(req.url()).pathname.startsWith("/api/agent-profiles"))
+        profileReads.push(req.url());
+    });
+    const gotoAgents = async (path: string) => {
+      const ready = viewerTab.waitForResponse(
+        (r) => new URL(r.url()).pathname === "/api/whoami" && r.ok(),
+      );
+      await viewerTab.goto(path);
+      await ready;
+      await expect(viewerTab.getByText("e2e-worker-a", { exact: true }).first()).toBeVisible();
+      await expect(viewerTab.getByRole("radio", { name: "Profiles" })).toHaveCount(0);
+    };
+    await gotoAgents("/agents");
+    await gotoAgents("/agents?view=profiles");
+    await expect(viewerTab.getByText(profileName, { exact: true })).toHaveCount(0);
+    const roleName = `e2e-profile-list-${nonce}`;
+    const role = await api.post<{ id: string }>("/api/rbac/roles", {
+      name: roleName,
+      areas: { configuration: "view" },
+      sections: ["extensions"],
+    });
+    roleId = role.id;
+    await api.put(`/api/users/${userId}/roles`, { roles: [roleName] });
+    await expect(viewer.api.get("/api/agent-profiles")).rejects.toThrow("failed: 403");
+    // Legacy roles can list Agents without the profile verb. The current role editor ties them together.
+    await viewerTab.route("**/api/whoami", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.grants.sections.push("agents");
+      await route.fulfill({ response, json: body });
+    });
+    const refreshed = viewerTab.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/api/whoami" && r.ok(),
+    );
+    await viewerTab.goto(`/settings/extensions/${extensionId}`);
+    const { grants } = await (await refreshed).json();
+    expect(grants.sections).toEqual(expect.arrayContaining(["agents", "extensions"]));
+    expect(grants.verbs).not.toContain("agent_profile.read");
+    const assets = viewerTab.getByTestId("extension-active-assets");
+    await expect(assets.getByText(profileName, { exact: true })).toBeVisible();
+    await expect(assets.getByRole("link", { name: profileName, exact: true })).toHaveCount(0);
+    expect(profileReads).toEqual([]);
+    expect(bad).toEqual([]);
+  } finally {
+    await tab?.close();
+    if (userId && roleId) await api.put(`/api/users/${userId}/roles`, { roles: ["viewer"] });
+    if (userId) await deleteUser(request, swarm, leadId, userId);
+    if (roleId) await api.delete(`/api/rbac/roles/${roleId}`);
+  }
+}
 
 async function checkOlderApi(page: Page, poolId: string) {
   // v2.19.5 shipped without ownership, profiles and forks. The local API

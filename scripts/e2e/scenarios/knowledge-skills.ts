@@ -129,6 +129,11 @@ export const knowledgeSkills: Scenario = {
 
       // ── Update ──────────────────────────────────────────────────────────────────────────────
       response = await ctx.api("PUT", `/api/skills/${httpId}`, {
+        body: { content: "no frontmatter" },
+      });
+      expectStatus(response, [400], "reject a skill update without frontmatter");
+      expect(/frontmatter/i.test(JSON.stringify(response.json)), "missing skill validation error");
+      response = await ctx.api("PUT", `/api/skills/${httpId}`, {
         body: { content: skillMarkdown(httpName, "Rewritten description", "Rewritten body.") },
       });
       expectStatus(response, [200], "update skill content");

@@ -20,6 +20,13 @@ export const AGENT_PROFILE_DOCUMENTS: ReadonlyArray<{
   { field: "heartbeatMd", label: "HEARTBEAT.md" },
 ];
 
+/** Why a profile request failed. A refusal is not an empty list. */
+export function agentProfilesErrorMessage(error: Error): string {
+  return "status" in error && error.status === 403
+    ? "Your role cannot view agent profiles."
+    : error.message;
+}
+
 /** Available: new workers can start from this profile. */
 export function AgentProfileAvailability({ available }: { available: boolean }) {
   return (
@@ -91,7 +98,12 @@ export function AgentProfilePreview({
           {agentDefaults.capabilities.length ? (
             <span className="flex flex-wrap gap-1">
               {agentDefaults.capabilities.map((capability) => (
-                <Badge key={capability} variant="outline" size="tag">
+                <Badge
+                  key={capability}
+                  variant="outline"
+                  size="tag"
+                  className="font-mono normal-case"
+                >
                   {capability}
                 </Badge>
               ))}

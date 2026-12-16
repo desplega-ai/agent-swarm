@@ -569,7 +569,19 @@ export async function handleCore(
   }
 
   const claimedAgentId = req.headers["x-agent-id"];
-  if (typeof claimedAgentId === "string" && (await isRetiredExtensionAgent(claimedAgentId))) {
+  const meQuery =
+    req.method === "GET" && (req.url === "/me" || req.url?.startsWith("/me?"))
+      ? parseQueryParams(req.url)
+      : undefined;
+  // Use the same memoized projection for the identity check and the /me response.
+  const fullAgent =
+    meQuery && meQuery.get("fields") !== "header" && myAgentId && myAgentId === claimedAgentId
+      ? await getAgentById(myAgentId)
+      : undefined;
+  if (
+    typeof claimedAgentId === "string" &&
+    (await isRetiredExtensionAgent(claimedAgentId, fullAgent))
+  ) {
     jsonError(res, "Legacy extension identities cannot authenticate", 403);
     return true;
   }
@@ -703,16 +715,15 @@ export async function handleCore(
     return true;
   }
 
-  if (req.method === "GET" && (req.url === "/me" || req.url?.startsWith("/me?"))) {
+  if (meQuery) {
     if (!myAgentId) {
       res.writeHead(400, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ error: "Missing X-Agent-ID header" }));
       return true;
     }
 
-    const queryParams = parseQueryParams(req.url || "");
-    const includeInbox = queryParams.get("include") === "inbox";
-    const fieldsHeader = queryParams.get("fields") === "header";
+    const includeInbox = meQuery.get("include") === "inbox";
+    const fieldsHeader = meQuery.get("fields") === "header";
 
     if (fieldsHeader) {
       const agent = await getAgentHeader(myAgentId);

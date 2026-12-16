@@ -40,6 +40,7 @@ import { SettingsRow } from "@/components/ui/settings-row";
 import { Switch } from "@/components/ui/switch";
 import { HARNESS_LABEL, LOCAL_HARNESSES } from "@/lib/agent-runtime-models";
 import { MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
+import { useCanRequest } from "@/lib/use-can";
 import { cn } from "@/lib/utils";
 import { PoolAgentProfilePicker, type ProfilePickerStatus } from "./pool-agent-profile-picker";
 import { NumberField, optionalInt } from "./runtime-pool-fields";
@@ -68,6 +69,11 @@ export function CreateAgentDialog({
   const create = useCreateRuntimePoolAgent(poolId);
   // Older APIs keep the plain template input and no profile picker.
   const profilesSupported = useFeatureGate(MANAGED_ASSETS_MIN_VERSION).supported;
+  // The server needs `agent_profile.read` to create a worker from a profile.
+  const canReadProfiles = useCanRequest("agent_profile.read");
+  const sourceOptions = canReadProfiles
+    ? SOURCE_OPTIONS
+    : SOURCE_OPTIONS.filter((option) => option.value !== "profile");
   const [source, setSource] = useState<AgentSource>("blank");
   const [profileId, setProfileId] = useState("");
   const [acceptedRevision, setAcceptedRevision] = useState<number | null>(null);
@@ -81,7 +87,11 @@ export function CreateAgentDialog({
   const [error, setError] = useState<string | null>(null);
   const maxTasksValue = optionalInt(maxTasks, 1);
   const maxTasksInvalid = maxTasksValue === undefined || (maxTasksValue ?? 0) > 100;
-  const effectiveSource: AgentSource = profilesSupported ? source : "template";
+  const effectiveSource: AgentSource = !profilesSupported
+    ? "template"
+    : source === "profile" && !canReadProfiles
+      ? "blank"
+      : source;
   const useProfile = effectiveSource === "profile";
   const profileBlocker = useProfile ? pickerStatus.blocker : null;
   // The Template ID choice needs an ID. Older APIs keep the field optional.
@@ -207,8 +217,8 @@ export function CreateAgentDialog({
               <Label id="pool-agent-source-label">Start from</Label>
               <SegmentedControl
                 aria-labelledby="pool-agent-source-label"
-                value={source}
-                options={SOURCE_OPTIONS}
+                value={effectiveSource}
+                options={sourceOptions}
                 onValueChange={(next) => {
                   setSource(next);
                   setError(null);

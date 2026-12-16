@@ -415,8 +415,20 @@ export const extensionProfileCopyRollback: Scenario = {
         expectStatus(resolved, [200], "resolve worker config");
         expect(
           asRecord(resolved.json).suppressTemplate === true &&
-            asRecords(resolved.json, "configs")[0]?.exportToEnv !== false,
-          "the entrypoint can restore the inherited template",
+            asRecords(resolved.json, "configs")[0]?.exportToEnv === false,
+          "the resolved template can reach a profile worker",
+        );
+        // The released entrypoint reads the full list and only checks exportToEnv.
+        const startup = await api("GET", `/api/config/resolved?agentId=${id}&includeSecrets=true`, {
+          agentId: id,
+        });
+        expectStatus(startup, [200], "read the worker launch environment");
+        const inherited = asRecords(startup.json, "configs").find(
+          (row) => row.key === "TEMPLATE_ID",
+        );
+        expect(
+          inherited?.value === "official/coder" && inherited.exportToEnv === false,
+          "the previous entrypoint can export the global template",
         );
         const global = await api("GET", "/api/config/resolved?key=TEMPLATE_ID");
         expectStatus(global, [200], "read the global template");
