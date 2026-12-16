@@ -102,6 +102,7 @@ declare module "swarm-extension" {
     sourceTaskId?: string | undefined;
     dispatchedByTaskId?: string | undefined;
     outputSchema?: Record<string, unknown> | undefined;
+    metadata?: Record<string, unknown> | undefined;
     inheritParentOutputSchema?: boolean | undefined;
     inheritParentRequester?: boolean | undefined;
     inheritParentRoutingAffinity?: boolean | undefined;
@@ -304,6 +305,7 @@ declare module "swarm-extension" {
           onFailed?: string | undefined;
         }
       | undefined;
+    metadata?: Record<string, unknown> | undefined;
     deferredAt?: string | undefined;
     deferredUntil?: string | undefined;
     deferredWait?:

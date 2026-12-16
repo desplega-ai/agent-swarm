@@ -8,11 +8,13 @@
  */
 
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { realpathSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OpenCodeEvent } from "@opencode/sdk";
 import { normalizeSessionLogs, type SessionLogRecord } from "../../apps/ui/src/logs-parser";
+import { applyAdapterTaskMetadata } from "../commands/runner";
 import { getBasePrompt } from "../prompts/base-prompt";
 import * as contextBoundPrompts from "../prompts/context-bound-note";
 import { renderContextBoundNote } from "../prompts/context-bound-note";
@@ -23,6 +25,7 @@ import {
   applyProviderKeySplice,
   OpencodeAdapter,
   type OpencodeSession,
+  resolveOpencodeNativeAgent,
 } from "../providers/opencode-adapter";
 import type { ProviderEvent, ProviderSessionConfig } from "../providers/types";
 import { clearVolatileSecretsForTesting } from "../utils/secret-scrubber";
@@ -81,6 +84,8 @@ type FakeHostOptions = {
   /** Model responses handed to the plugin's `http.response` hook at startup. */
   responses?: Response[];
   syntheticError?: Error;
+  /** Native agents returned by `ctx.agent.get` in plugin hooks. */
+  agents?: Record<string, { id: string; mode: "primary" | "subagent" | "all"; hidden: boolean }>;
 };
 
 /**
@@ -102,6 +107,7 @@ function makeFakeHost(events: OpenCodeEvent[], opts: FakeHostOptions = {}) {
   const host = {
     createOptions: undefined as unknown as Record<string, unknown>,
     created: [] as unknown[],
+    agents: opts.agents,
     prompts: [] as Array<Record<string, unknown>>,
     synthetics: [] as Array<Record<string, unknown>>,
     interrupts: [] as unknown[],
@@ -234,6 +240,13 @@ function installHost(host: FakeHost, onCreate?: (options: Record<string, unknown
               },
               // Registered when the session config carries a per-task env.
               shell: { hook: async () => {} },
+              agent: {
+                get: async ({ agentID }: { agentID: string }) => {
+                  const found = host.agents?.[agentID];
+                  if (!found) throw new Error(`Agent not found: ${agentID}`);
+                  return { data: found };
+                },
+              },
               session: {
                 hook: async (
                   name: string,
@@ -2167,4 +2180,259 @@ describe("spliced key never reaches logs, events, or errors", () => {
     expect(error?.message).not.toContain(SENTINEL);
     for (const line of captured) expect(line).not.toContain(SENTINEL);
   });
+});
+
+describe("task metadata and native OpenCode agent selection", () => {
+  test("resolveOpencodeNativeAgent validates selector format and optional allowlist", () => {
+    expect(resolveOpencodeNativeAgent(undefined)).toBeUndefined();
+    expect(resolveOpencodeNativeAgent({ ticket: "DES-1" })).toBeUndefined();
+    expect(resolveOpencodeNativeAgent({ nativeAgent: "team/reviewer" }, {})).toBe("team/reviewer");
+    expect(
+      resolveOpencodeNativeAgent(
+        { nativeAgent: "team/reviewer" },
+        { OPENCODE_ALLOWED_AGENTS: "planner, team/reviewer" },
+      ),
+    ).toBe("team/reviewer");
+
+    for (const bad of ["", "swarm", " lead", "../escape", "a*b", "a//b", 42]) {
+      expect(() => resolveOpencodeNativeAgent({ nativeAgent: bad }, {})).toThrow(
+        /Invalid native OpenCode agent selector/,
+      );
+    }
+    expect(() =>
+      resolveOpencodeNativeAgent(
+        { nativeAgent: "team/reviewer" },
+        { OPENCODE_ALLOWED_AGENTS: "planner" },
+      ),
+    ).toThrow(/OPENCODE_ALLOWED_AGENTS/);
+  });
+
+  test("applyAdapterTaskMetadata fails safe with an error log on unsupported harnesses", async () => {
+    const errors: string[] = [];
+    const spy = spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args.map(String).join(" "));
+    });
+    try {
+      await applyAdapterTaskMetadata(
+        { name: "claude" },
+        testConfig({ taskMetadata: { nativeAgent: "reviewer" } }),
+        "worker",
+      );
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain('harness "claude" does not support native agent selection');
+    } finally {
+      spy.mockRestore();
+    }
+
+    const opencode = new OpencodeAdapter();
+    expect(() =>
+      applyAdapterTaskMetadata(
+        opencode,
+        testConfig({ model: "no-provider-prefix", taskMetadata: { nativeAgent: "reviewer" } }),
+        "worker",
+      ),
+    ).toThrow(/provider\/model/);
+    await applyAdapterTaskMetadata(
+      opencode,
+      testConfig({ taskMetadata: { nativeAgent: "reviewer" } }),
+      "worker",
+    );
+  });
+
+  test("OpencodeAdapter wires nativeAgent config, session_init providerMeta, and root system prompt", async () => {
+    const { host, emitted, session } = await startSession(
+      [ev("session.execution.succeeded", { sessionID: SESSION_ID })],
+      testConfig({
+        systemPrompt: "SWARM_SYSTEM_CONTEXT",
+        model: "openrouter/google/gemini-3-flash-preview",
+        taskMetadata: { nativeAgent: "team/reviewer" },
+      }),
+      {
+        agents: {
+          "team/reviewer": { id: "team/reviewer", mode: "primary", hidden: false },
+        },
+      },
+    );
+    await session.waitForCompletion();
+
+    const cfg = configOf(host);
+    expect(cfg.agent).toBeUndefined();
+    expect(cfg.permission).toBeUndefined();
+    expect(host.created).toEqual([
+      {
+        location: { directory: "/tmp/opencode-adapter-test" },
+        agent: "team/reviewer",
+        model: { providerID: "openrouter", id: "google/gemini-3-flash-preview" },
+      },
+    ]);
+    const init = emitted.find((e) => e.type === "session_init");
+    expect(init?.type === "session_init" ? init.providerMeta : undefined).toEqual({
+      nativeAgent: "team/reviewer",
+    });
+
+    // Root prompt verification passes for primary non-hidden agent.
+    await host.sessionHooks.prompt?.fn({ sessionID: SESSION_ID });
+
+    // Root context and compaction append Swarm systemPrompt once; child sessions do not.
+    const rootCtx = {
+      sessionID: SESSION_ID,
+      system: [{ type: "text", text: "NATIVE" }],
+      messages: [],
+    };
+    await host.sessionHooks.context?.fn(rootCtx);
+    await host.sessionHooks.context?.fn(rootCtx);
+    expect(rootCtx.system.filter((p) => p.text === "SWARM_SYSTEM_CONTEXT")).toHaveLength(1);
+
+    const childCtx = {
+      sessionID: "ses_child",
+      system: [{ type: "text", text: "CHILD" }],
+      messages: [],
+    };
+    await host.sessionHooks.context?.fn(childCtx);
+    expect(childCtx.system.some((p) => p.text === "SWARM_SYSTEM_CONTEXT")).toBe(false);
+  });
+
+  test("plugin prompt hook rejects missing, subagent, and hidden native agents", async () => {
+    for (const [id, agents] of [
+      ["missing-agent", {}],
+      ["helper", { helper: { id: "helper", mode: "subagent" as const, hidden: false } }],
+      ["secret", { secret: { id: "secret", mode: "primary" as const, hidden: true } }],
+    ] as const) {
+      const { host, session } = await startSession(
+        [ev("session.execution.succeeded", { sessionID: SESSION_ID })],
+        testConfig({ taskMetadata: { nativeAgent: id } }),
+        { agents: { ...agents } },
+      );
+      await session.waitForCompletion();
+      await expect(host.sessionHooks.prompt?.fn({ sessionID: SESSION_ID })).rejects.toThrow(
+        /unavailable for primary execution/,
+      );
+    }
+  });
+
+  test("real embedded @opencode/sdk runs a native agent with Swarm context and rejects missing ones", async () => {
+    const dir = realpathSync(await mkdtemp(join(tmpdir(), "opencode-native-sdk-")));
+    const modelRequests: Array<{ model?: string; text: string }> = [];
+    const server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        const path = new URL(req.url).pathname;
+        if (path.endsWith("/chat/completions")) {
+          const body = (await req.json()) as { model?: string; messages?: unknown };
+          modelRequests.push({ model: body.model, text: JSON.stringify(body.messages ?? []) });
+          const chunk = (delta: Record<string, string>, finish_reason: string | null) =>
+            `data: ${JSON.stringify({
+              id: "chatcmpl-native",
+              object: "chat.completion.chunk",
+              created: 0,
+              model: body.model ?? "mock",
+              choices: [{ index: 0, delta, finish_reason }],
+            })}\n\n`;
+          return new Response(
+            `${chunk({ role: "assistant", content: "native ok" }, null)}${chunk({}, "stop")}data: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        }
+        if (path === "/mcp") {
+          if (req.method !== "POST") return new Response(null, { status: 405 });
+          const rpc = (await req.json()) as {
+            id?: unknown;
+            method?: string;
+            params?: { protocolVersion?: string };
+          };
+          if (rpc.method === "initialize") {
+            return Response.json({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {
+                protocolVersion: rpc.params?.protocolVersion ?? "2025-06-18",
+                capabilities: { tools: {} },
+                serverInfo: { name: "swarm-mock", version: "1.0.0" },
+              },
+            });
+          }
+          if (rpc.method === "tools/list") {
+            return Response.json({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {
+                tools: [
+                  {
+                    name: "store-progress",
+                    description: "Store task progress",
+                    inputSchema: { type: "object", properties: {} },
+                  },
+                ],
+              },
+            });
+          }
+          if (rpc.id === undefined) return new Response(null, { status: 202 });
+          return Response.json({ jsonrpc: "2.0", id: rpc.id, result: {} });
+        }
+        return Response.json({ servers: [], cancelled: false, shouldBlockPolling: false });
+      },
+    });
+    const prevSkipSummary = process.env.SKIP_SESSION_SUMMARY;
+    process.env.SKIP_SESSION_SUMMARY = "true";
+    try {
+      await mkdir(join(dir, ".opencode", "agents"), { recursive: true });
+      await writeFile(
+        join(dir, ".opencode", "agents", "reviewer.md"),
+        [
+          "---",
+          "description: Synthetic read-only reviewer",
+          "mode: primary",
+          "permissions:",
+          "  - action: edit",
+          '    resource: "*"',
+          "    effect: deny",
+          "---",
+          "NATIVE_REVIEWER_SYSTEM_MARKER",
+        ].join("\n"),
+      );
+      const baseUrl = server.url.origin;
+      const adapter = new OpencodeAdapter();
+      const baseCfg = testConfig({
+        cwd: dir,
+        apiUrl: baseUrl,
+        systemPrompt: "SWARM_NATIVE_SYSTEM_MARKER",
+        model: "openrouter/openai/gpt-4o-mini",
+        env: {
+          OPENROUTER_API_KEY: "sk-or-test-key",
+          OPENROUTER_BASE_URL: `${baseUrl}/v1`,
+        },
+      });
+
+      const okSession = await adapter.createSession({
+        ...baseCfg,
+        taskMetadata: { nativeAgent: "reviewer" },
+      });
+      const events: ProviderEvent[] = [];
+      okSession.onEvent((e) => events.push(e));
+      const okResult = await okSession.waitForCompletion();
+      expect(okResult.isError).toBe(false);
+      expect(modelRequests).toHaveLength(1);
+      expect(modelRequests[0]?.text).toContain("NATIVE_REVIEWER_SYSTEM_MARKER");
+      expect(modelRequests[0]?.text).toContain("SWARM_NATIVE_SYSTEM_MARKER");
+      const init = events.find((e) => e.type === "session_init");
+      expect(init?.type === "session_init" ? init.providerMeta : undefined).toEqual({
+        nativeAgent: "reviewer",
+      });
+
+      // Missing native agent fails cleanly before any inference call.
+      const missingSession = await adapter.createSession({
+        ...baseCfg,
+        taskMetadata: { nativeAgent: "does-not-exist" },
+      });
+      const missingResult = await missingSession.waitForCompletion();
+      expect(missingResult.isError).toBe(true);
+      expect(missingResult.failureReason).toContain("unavailable for primary execution");
+      expect(modelRequests).toHaveLength(1);
+    } finally {
+      if (prevSkipSummary === undefined) delete process.env.SKIP_SESSION_SUMMARY;
+      else process.env.SKIP_SESSION_SUMMARY = prevSkipSummary;
+      server.stop(true);
+      await rm(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

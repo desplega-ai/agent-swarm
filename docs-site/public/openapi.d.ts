@@ -17789,6 +17789,10 @@ export interface paths {
                         outputSchema?: {
                             [key: string]: unknown;
                         };
+                        /** @description Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`). */
+                        metadata?: {
+                            [key: string]: unknown;
+                        };
                         contextKey?: string;
                         requestedByUserId?: string;
                         /** @description Concrete model override for this task, interpreted by the assignee's harness/provider. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. */
@@ -17982,6 +17986,10 @@ export interface paths {
                             followUpConfig?: components["schemas"]["FollowUpConfig"] & unknown;
                             /** @description Optional JSON Schema the assignee's final output must satisfy. */
                             outputSchema?: {
+                                [key: string]: unknown;
+                            };
+                            /** @description Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`). */
+                            metadata?: {
                                 [key: string]: unknown;
                             };
                             /** @description Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key. */
@@ -18194,6 +18202,7 @@ export interface paths {
                         providerMeta?: {
                             /** @enum {string} */
                             transport?: "cli" | "sdk";
+                            nativeAgent?: string;
                         };
                         harnessVariant?: string;
                         harnessVariantMeta?: {
@@ -35006,6 +35015,9 @@ export interface components {
                 [key: string]: unknown;
             };
             followUpConfig?: components["schemas"]["FollowUpConfig"];
+            metadata?: {
+                [key: string]: unknown;
+            };
             /** @default false */
             wasPaused: boolean;
             /** Format: date-time */

@@ -1392,6 +1392,7 @@ export async function createResumeFollowUp(args: {
     // Same work, new session: the creator's onCompleted/onFailed must still
     // fire when this resume finishes.
     inheritParentFollowUpConfig: true,
+    ...(parent.metadata ? { metadata: parent.metadata } : {}),
     routingAffinity,
     ...resumeModelSelection(parent, args.fallback),
   });

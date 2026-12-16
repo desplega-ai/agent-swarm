@@ -8,6 +8,7 @@ export type {
   ProviderSession,
   ProviderSessionConfig,
   ProviderTraits,
+  TaskMetadataResolution,
 } from "./types";
 
 import type { ProviderAdapter } from "./types";

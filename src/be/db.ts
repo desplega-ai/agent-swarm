@@ -2488,6 +2488,7 @@ export async function createTaskExtended(
         workflowRunStepId: options?.workflowRunStepId ?? null,
         outputSchema: options?.outputSchema ? JSON.stringify(options.outputSchema) : null,
         followUpConfig: options?.followUpConfig ? JSON.stringify(options.followUpConfig) : null,
+        metadata: options?.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null,
         requestedByUserId: options?.requestedByUserId ?? null,
         requestedByUserIdInherited,
         contextKey: options?.contextKey ?? null,
