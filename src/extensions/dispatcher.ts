@@ -227,6 +227,13 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `memory ${stringField(payload, "operation") ?? "?"} ${scope}: ${target}`;
       break;
     }
+    case "pre.schedule.fire":
+    case "post.schedule.fired": {
+      agentId = stringField(payload, "schedule", "createdByAgentId");
+      const outcome = stringField(payload, "outcome");
+      subject = `schedule ${stringField(payload, "schedule", "name") ?? "?"}: ${stringField(payload, "trigger") ?? "?"}${outcome ? ` ${outcome}` : ""}`;
+      break;
+    }
     case "pre.heartbeat.remediate":
       agentId = stringField(payload, "task", "agentId");
       subject = `task ${stringField(payload, "task", "id") ?? "?"} ${stringField(payload, "classification") ?? ""} -> ${stringField(payload, "proposedAction") ?? ""}`;

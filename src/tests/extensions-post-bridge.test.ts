@@ -1309,8 +1309,11 @@ describe("extension post bridge: new events", () => {
               throw new Error("outer abort");
             }),
           ).rejects.toThrow("outer abort");
-          const busDown = spyOn(workflowEventBus, "emit").mockImplementationOnce(() => {
-            throw new Error("bus down");
+          // Throw only on memory.rated: another emit landing in this window must not eat the mock.
+          const realEmit = workflowEventBus.emit.bind(workflowEventBus);
+          const busDown = spyOn(workflowEventBus, "emit").mockImplementation((name, data) => {
+            if (name === "memory.rated") throw new Error("bus down");
+            realEmit(name, data);
           });
           try {
             expect(await applyRating([{ ...self, source: "llm" }])).toMatchObject({ applied: 1 });
@@ -1337,6 +1340,8 @@ describe("extension post bridge: new events", () => {
             { memoryId: b!.id, signal: 1, weight: 1, source: "llm" },
           ]);
           expect(own).toMatchObject({ status: 200, body: { applied: 1 } });
+          // Dispatches run concurrently: settle these two so lastRated ends on the capped call.
+          await waitForState(recorder.record.agentId!, "ext:memory-event-recorder:rated", 2);
           const many = Array.from({ length: 101 }, () => ({
             memoryId: b!.id,
             signal: 1,
