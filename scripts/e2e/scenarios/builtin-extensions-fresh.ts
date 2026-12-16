@@ -505,8 +505,8 @@ export const builtinExtensionsFresh: Scenario = {
       "Unexpected legacy extension guide",
     );
     guide.content = {
-      bytes: 27488,
-      sha256: "8deae37d68617ed28f7ec0085bdcb67cacb436ef88204e950eb1a8234a84782b",
+      bytes: 28727,
+      sha256: "b03017b4d33b1e9e71cc7ba29f73a5439bb7450fe0015649b802c326f9549bf7",
     };
     const fixture = await emptyFixture(ctx);
     try {
