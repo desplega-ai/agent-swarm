@@ -8016,8 +8016,8 @@ export async function getPendingWaitsByEvent(
 
 /**
  * Atomic state transition: pending → fired|timeout. Returns `{updated: true}`
- * iff the caller won the race (UPDATE matched a pending row). Concurrent
- * callers see `{updated: false}` and should bail without further side effects.
+ * iff the caller won the race. While the run is live, a timer whose step is
+ * still running stays pending for the next poll and returns `{updated: false}`.
  */
 export async function resolveWaitState(
   id: string,

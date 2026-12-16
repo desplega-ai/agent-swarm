@@ -28,6 +28,17 @@ export type ScriptApiOperationDescriptor = {
   responseType: string;
 };
 
+// Generated artifacts include schemas and TypeScript names. The client only
+// needs the request shape to validate arguments and build the HTTP request.
+export type ScriptApiRuntimeParameter = Pick<
+  ScriptApiParameterDescriptor,
+  "name" | "in" | "required"
+>;
+export type ScriptApiRuntimeOperation = Pick<
+  ScriptApiOperationDescriptor,
+  "name" | "method" | "path" | "hasBody"
+> & { parameters: ScriptApiRuntimeParameter[] };
+
 export type ScriptApiCredentialDescriptor = {
   configKey: string;
   headerTemplate?: string;
@@ -39,7 +50,7 @@ export type ScriptOpenApiConnectionDescriptor = {
   kind?: "openapi";
   baseUrl: string;
   credential: ScriptApiCredentialDescriptor | null;
-  operations: ScriptApiOperationDescriptor[];
+  operations: ScriptApiRuntimeOperation[];
 };
 
 export type ScriptGraphqlConnectionDescriptor = {
@@ -71,7 +82,7 @@ export type ScriptMcpConnectionDescriptor = {
   slug: string;
   kind: "mcp";
   connectionId: string;
-  tools: ScriptMcpToolDescriptor[];
+  tools: Pick<ScriptMcpToolDescriptor, "name">[];
 };
 
 export type ScriptApiRegistryClient = Record<

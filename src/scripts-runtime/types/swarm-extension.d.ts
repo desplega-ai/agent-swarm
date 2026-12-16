@@ -853,11 +853,32 @@ declare module "swarm-extension" {
      * `${schedule.id}:manual:<uuid>` for a run-now of a recurring schedule, unique per run.
      */
     fireId: string;
-    outcome: "dispatched" | "failed" | "needs_setup";
+    outcome: "dispatched" | "failed" | "needs_setup" | "blocked";
     taskId?: string;
     workflowRunIds?: string[];
-    /** A fixed message, never the raw error. Set when `outcome` is not `dispatched`. */
+    /** A fixed message, never the raw error. Set when `outcome` is `failed` or `needs_setup`. */
     error?: ScheduleFireError;
+    /** The extension whose `pre.schedule.fire` handler blocked the fire. Set when `outcome` is `blocked`. */
+    blockedBy?: {
+      id: string;
+      name: string;
+    };
+    /** The scrubbed block reason. Set when `outcome` is `blocked`. */
+    reason?: string;
+  }
+  /**
+   * A schedule is about to fire, before its occurrence is claimed or its target dispatched.
+   * Return `block(reason)` to stop it; a block consumes a timer, catch-up or one-time
+   * occurrence without counting an error. Defer-task wake-ups never reach it.
+   */
+  export interface ScheduleFireEvent {
+    schedule: ScheduleRef;
+    trigger: "timer" | "catch-up" | "manual";
+    /** The occurrence about to be claimed. Absent for a manual run of a recurring schedule. */
+    scheduledFor?: string;
+    firedAt: string;
+    /** The `fireId` the matching `post.schedule.fired` carries. */
+    fireId: string;
   }
   /** The raw error stays on the schedule's `lastErrorMessage` and its script or workflow run records. */
   export type ScheduleFireError =
@@ -982,7 +1003,7 @@ declare module "swarm-extension" {
     tags?: string[];
   }
   /** One logical memory write, sent after it commits. Fetch the content by id under your own permissions. */
-  export interface MemoryChangedEvent {
+  export interface MemoryDocumentChangedEvent {
     originExtensionId?: string;
     action: "stored" | "edited" | "moved" | "deleted";
     /** Every chunk the write touched. */
@@ -999,6 +1020,84 @@ declare module "swarm-extension" {
     /** `<id>:stored`, `<id>:v<version>` (edited, moved) or `<id>:deleted`: key on it to deduplicate. */
     changeId: string;
     at: string;
+  }
+  /** One committed batch of the expiry cleanup: the ids it removed, nothing else. */
+  export interface MemoryPurgedEvent {
+    action: "purged";
+    /** Every row the batch removed, at most 500. */
+    memoryIds: string[];
+    automatic: true;
+    /** `purge:<first id>:<count>`: key on it to deduplicate. */
+    changeId: string;
+    at: string;
+  }
+  /** A memory write or an expiry purge. Narrow on `action`: only a purge has no `memory`. */
+  export type MemoryChangedEvent = MemoryDocumentChangedEvent | MemoryPurgedEvent;
+  /** One applied rating, without its reasoning or references source. */
+  export interface MemoryRating {
+    memoryId: string;
+    /** In [-1, 1]: positive is useful, negative misleading. */
+    signal: number;
+    /** In [0, 1]. */
+    weight: number;
+    /** The rater, such as `explicit-self`, `llm` or `implicit-citation`. */
+    source: string;
+  }
+  /** One rating call whose ratings committed. Rejected ratings are not listed. */
+  export interface MemoryRatedEvent {
+    originExtensionId?: string;
+    /** The task the ratings belong to, when the rater named one. */
+    taskId?: string;
+    /** The first 100 applied ratings; `count` is the total. */
+    ratings: MemoryRating[];
+    count: number;
+    /** The agent that sent the ratings, when known. Server raters name none. */
+    actorAgentId?: string;
+    /** A fresh id per call: ratings add up, so a retried call is a second rating. */
+    changeId: string;
+    at: string;
+  }
+  /**
+   * The memory a deliberate write targets. For `store` it holds the requested
+   * fields and no `id`; otherwise it is the stored document. Pre handlers run
+   * in-process as the policy point, so name, key and tags are set for both scopes.
+   */
+  export interface MemoryWriteTarget {
+    /** The document id: its first chunk's, whichever chunk the caller named. Absent on `store`. */
+    id?: string;
+    scope: "agent" | "swarm";
+    source: "manual" | "file_index" | "session_summary" | "task_completion";
+    ownerAgentId: string | null;
+    /** Stored documents only. */
+    chunks?: number;
+    /** Single-chunk stored documents only. */
+    version?: number;
+    contentHash?: string;
+    key?: string;
+    name?: string;
+    tags?: string[];
+  }
+  /**
+   * A deliberate memory write is about to run, before its transaction opens.
+   * Return `block(reason)` to refuse it: nothing is written and no
+   * `post.memory.changed` fires. Automatic writes never reach it.
+   */
+  export interface MemoryWriteEvent {
+    /** `move` is an edit with a new key; it may change the content too. */
+    operation: "store" | "edit" | "move" | "delete";
+    writer: {
+      /** Null for the operator key or a dashboard user. */
+      agentId: string | null;
+      isLead: boolean;
+      origin: "mcp" | "script-sdk" | "extension" | "http";
+    };
+    target: MemoryWriteTarget;
+    /** Store: the new text. Edit or move with a content change: the text after the edit. Secret-scrubbed. */
+    content?: string;
+    /** Move: the destination key. */
+    newKey?: string;
+    /** A fresh id per write attempt. */
+    writeId: string;
   }
   export type VcsProvider = "github" | "gitlab" | "azure-devops" | "bitbucket";
   /**
@@ -1091,10 +1190,20 @@ declare module "swarm-extension" {
       modify: HeartbeatRemediateModify;
       result: PreResult<HeartbeatRemediateModify>;
     };
+    "pre.schedule.fire": {
+      event: ScheduleFireEvent;
+      modify: never;
+      result: PreResult<never>;
+    };
     "pre.credential.select": {
       event: CredentialSelectEvent;
       modify: CredentialSelectModify;
       result: PreResult<CredentialSelectModify>;
+    };
+    "pre.memory.write": {
+      event: MemoryWriteEvent;
+      modify: never;
+      result: PreResult<never>;
     };
     "pre.tool.call": {
       event: ToolCallEvent;
@@ -1203,6 +1312,11 @@ declare module "swarm-extension" {
     };
     "post.memory.changed": {
       event: MemoryChangedEvent;
+      modify: never;
+      result: void;
+    };
+    "post.memory.rated": {
+      event: MemoryRatedEvent;
       modify: never;
       result: void;
     };

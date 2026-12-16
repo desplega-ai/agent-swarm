@@ -12,7 +12,18 @@ export type EgressSecretEntry = ResolvedCredentialBinding;
  * The invoking agent's default agent-fs drive, mounted by `ctx.fs` / `ctx.sh`.
  * Carries no secret: the agent's key rides as a credential-broker placeholder.
  */
-export type ScriptAgentFsDescriptor = { apiUrl: string; orgId: string; driveId: string };
+export type ScriptAgentFsDescriptor = {
+  apiUrl: string;
+  orgId: string;
+  driveId: string;
+  /**
+   * The origin of the deployment environment's `AGENT_FS_API_URL`, present
+   * only when `apiUrl` has that origin. Stored config never sets it, so only
+   * the operator does. The quickjs egress guard lets drive requests reach this
+   * one origin when it is a private address.
+   */
+  operatorOrigin?: string;
+};
 
 /** The invoking agent, or the saved script that made a nested call. */
 export type ScriptCaller =

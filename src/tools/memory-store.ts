@@ -2,13 +2,14 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { getAgentById } from "@/be/db";
 import { indexMemoryContent } from "@/be/memory/index-content";
-import { MemoryKeyError } from "@/be/memory/key-guard";
+import { assertKeyWritable, MemoryKeyError } from "@/be/memory/key-guard";
 import {
   MEMORY_KEY_MAX_LENGTH,
   MEMORY_KEY_PATTERN,
   MEMORY_KEY_PATTERN_MESSAGE,
   resolveStoreKey,
 } from "@/be/memory/key-paths";
+import { gateMemoryWrite, memoryWriteBlockedMessage, toolWriter } from "@/be/memory/write-gate";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { AgentMemoryScopeSchema } from "@/types";
 
@@ -107,7 +108,35 @@ export const registerMemoryStoreTool = (server: McpServer) => {
       try {
         // The key checks (shape, allowed roots, lead-only roots) run inside
         // indexMemoryContent, the same gate POST /api/memory/index passes.
-        const agent = storeKey ? await getAgentById(requestInfo.agentId) : undefined;
+        const agent = await getAgentById(requestInfo.agentId);
+        const writer = {
+          principal: {
+            kind: "agent" as const,
+            agentId: requestInfo.agentId,
+            isLead: agent?.isLead ?? false,
+          },
+          source: "mcp" as const,
+        };
+        // Refuse a key the caller may not write before an extension judges it.
+        if (storeKey) assertKeyWritable(storeKey, "key", writer);
+        const veto = await gateMemoryWrite({
+          operation: "store",
+          writer: toolWriter(requestInfo, writer.principal),
+          target: {
+            scope,
+            source: "manual",
+            ownerAgentId: requestInfo.agentId,
+            ...(storeKey ? { key: storeKey } : {}),
+            name,
+            tags: normalizedTags ?? [],
+          },
+          content,
+        });
+        if (veto) {
+          return toolErr(memoryWriteBlockedMessage("store", veto), {
+            data: { yourAgentId: requestInfo.agentId },
+          });
+        }
         // The caller always owns the row, for both scopes: a swarm memory still
         // records who wrote it (mirrors inject-learning).
         const result = await indexMemoryContent({
@@ -121,14 +150,7 @@ export const registerMemoryStoreTool = (server: McpServer) => {
           intent,
           key: storeKey,
           actorAgentId: requestInfo.agentId,
-          writer: {
-            principal: {
-              kind: "agent",
-              agentId: requestInfo.agentId,
-              isLead: agent?.isLead ?? false,
-            },
-            source: "mcp",
-          },
+          writer,
         });
 
         return toolOk(

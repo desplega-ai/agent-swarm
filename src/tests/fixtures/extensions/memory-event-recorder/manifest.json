@@ -1,0 +1,9 @@
+{
+  "name": "memory-event-recorder",
+  "description": "Counts memory purge and rating post events and keeps the last of each",
+  "version": "1.0.0",
+  "runtime": "api",
+  "assets": {
+    "hooks": "hooks.ts"
+  }
+}

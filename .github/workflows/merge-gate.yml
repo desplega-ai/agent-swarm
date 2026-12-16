@@ -776,18 +776,6 @@ jobs:
     env:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
-    services:
-      postgres:
-        image: pgvector/pgvector:pg18
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     strategy:
       fail-fast: false
       matrix:
@@ -796,6 +784,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
+      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres
+        run: |
+          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -935,18 +929,6 @@ jobs:
     env:
       E2E_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
-    services:
-      postgres:
-        image: pgvector/pgvector:pg18
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     strategy:
       fail-fast: false
       matrix:
@@ -955,6 +937,12 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
+      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres
+        run: |
+          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -1029,31 +1017,6 @@ jobs:
     env:
       STORAGE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     # Postgres 18 with pgvector (storage engine, decision D17): a real server, no PGlite.
-    services:
-      postgres:
-        image: pgvector/pgvector:pg18
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-      # Postgres 16, the oldest version the API supports: the contract suite runs here too,
-      # so SQL that needs 17 or 18 fails in CI (runbooks/postgres.md, "Requirements").
-      postgres16:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5433:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
 
     steps:
       # Full history: check:no-new-triggers diffs against the storage base commit.
@@ -1061,6 +1024,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
+      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres (18 and 16)
+        run: |
+          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg18 5432 ci-pg18
+          bash scripts/start-ci-postgres.sh pgvector/pgvector:pg16 5433 ci-pg16
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -1231,18 +1201,6 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     # Real Postgres for the read-only checks in src/tests/script-connections-sql.test.ts.
     # Without SQL_CONNECTION_TEST_URL those tests skip, so read-only would go unverified.
-    services:
-      postgres:
-        image: postgres:18-alpine
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
 
     steps:
       - name: Checkout repository
@@ -1250,6 +1208,12 @@ jobs:
         with:
           # The merge commit plus its parents: `--changed` diffs against the first parent.
           fetch-depth: 2
+
+      # A step, not a `services:` block: it retries the Docker Hub pull (403 bursts) and
+      # falls back to the Google mirror. See scripts/start-ci-postgres.sh.
+      - name: Start Postgres
+        run: |
+          bash scripts/start-ci-postgres.sh postgres:18-alpine 5432 ci-pg18
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0

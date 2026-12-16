@@ -8,6 +8,7 @@ import type {
   JiraIssueEvent,
   KapsoMessageEvent,
   MemoryChangedEvent,
+  MemoryRatedEvent,
   ScheduleFiredEvent,
   TaskBlockedEvent,
   TaskBudgetRefusedEvent,
@@ -407,10 +408,21 @@ const onJiraIssue = observed("jira.issue", async (data) => {
 });
 
 // The memory store builds the payload; an extension's own ctx.swarm writes do not loop back to it.
+// A purge is the server's own cleanup: it names ids only, and no actor.
 const onMemoryChanged = observed("memory.changed", async (data) => {
   const event = data as MemoryChangedEvent;
-  if (!event?.memory?.id || !event.changeId) return;
+  if (!event?.changeId || !Array.isArray(event.memoryIds) || event.memoryIds.length === 0) return;
+  if (event.action !== "purged" && !event.memory?.id) return;
   await dispatchPost("post.memory.changed", event, {
+    skipExtensionId: event.action === "purged" ? undefined : event.originExtensionId,
+  });
+});
+
+// One event per rating call; an extension's own ratings do not loop back to it.
+const onMemoryRated = observed("memory.rated", async (data) => {
+  const event = data as MemoryRatedEvent;
+  if (!event?.changeId || !Array.isArray(event.ratings) || event.ratings.length === 0) return;
+  await dispatchPost("post.memory.rated", event, {
     skipExtensionId: event.originExtensionId,
   });
 });
@@ -517,6 +529,8 @@ const BRIDGED_EVENTS: ReadonlyArray<readonly [string, (data: unknown) => void]> 
   ["memory.edited", onMemoryChanged],
   ["memory.moved", onMemoryChanged],
   ["memory.deleted", onMemoryChanged],
+  ["memory.purged", onMemoryChanged],
+  ["memory.rated", onMemoryRated],
 ];
 const BRIDGED_EVENT_NAMES: ReadonlySet<string> = new Set(BRIDGED_EVENTS.map(([name]) => name));
 

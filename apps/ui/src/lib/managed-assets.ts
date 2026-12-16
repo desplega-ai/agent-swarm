@@ -4,7 +4,7 @@ import type { AssetForkKind, ManagedBy } from "../api/types";
  * The first API release that reports `managedBy`, serves `/api/agent-profiles`
  * and forks assets. Gate ownership controls with `useFeatureGate` on it.
  */
-export const MANAGED_ASSETS_MIN_VERSION = "2.19.5";
+export const MANAGED_ASSETS_MIN_VERSION = "2.19.6";
 
 /**
  * True when the user can change `field`. An unmanaged asset allows every field.

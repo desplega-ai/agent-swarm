@@ -39,6 +39,10 @@ const OTHER_CLAIM = {
   verifies: CLAIM_2,
 };
 
+// A cold session page reads whoami before the session, so its reply can land
+// past the 5 s expect default on a loaded runner (over 7 s seen in a merge queue).
+const COLD_LOAD = 15_000;
+
 interface SwarmTarget {
   apiUrl: string;
   apiKey: string;
@@ -125,7 +129,7 @@ test.describe("desktop", () => {
     await page.goto(`/sessions/${id}`);
 
     const reply = page.locator('[data-slot="swarm-reply"]');
-    await expect(reply).toContainText("Release fixed");
+    await expect(reply).toContainText("Release fixed", { timeout: COLD_LOAD });
     const check = reply.locator('[data-slot="verified-checks"]').getByLabel(`Verified: ${CLAIM}`);
     const tooltip = page.getByRole("tooltip").filter({ hasText: CLAIM });
 
@@ -176,7 +180,7 @@ test.describe("desktop", () => {
     await page.goto(`/sessions/${id}`);
 
     const reply = page.locator('[data-slot="swarm-reply"]');
-    await expect(reply).toContainText("Release fixed");
+    await expect(reply).toContainText("Release fixed", { timeout: COLD_LOAD });
     // One check per claim, in the text and in the action row.
     const text = reply.locator("[data-outcome-text]");
     await expect(text.getByLabel(`Verified: ${CLAIM}`)).toHaveCount(1);
@@ -234,7 +238,7 @@ test.describe("desktop", () => {
     await page.goto(`/sessions/${id}`);
 
     const reply = page.locator('[data-slot="swarm-reply"]');
-    await expect(reply).toContainText("Release fixed");
+    await expect(reply).toContainText("Release fixed", { timeout: COLD_LOAD });
 
     // Inline checks stay one per claim and show only their own claim on hover.
     const text = reply.locator("[data-outcome-text]");
@@ -367,7 +371,7 @@ test.describe("phone", () => {
     await page.goto(`/sessions/${id}`);
 
     const reply = page.locator('[data-slot="swarm-reply"]');
-    await expect(reply).toContainText("Check 20 passed");
+    await expect(reply).toContainText("Check 20 passed", { timeout: COLD_LOAD });
 
     // Inline checks stay one per claim and tapping one still opens only its own single-claim tooltip.
     const text = reply.locator("[data-outcome-text]");
@@ -473,7 +477,7 @@ test.describe("phone", () => {
     await page.goto(`/sessions/${id}`);
 
     const reply = page.locator('[data-slot="swarm-reply"]');
-    await expect(reply).toContainText("Release fixed");
+    await expect(reply).toContainText("Release fixed", { timeout: COLD_LOAD });
 
     const check = reply
       .locator('[data-slot="verified-checks"]')

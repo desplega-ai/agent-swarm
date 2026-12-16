@@ -188,6 +188,24 @@ export function runContext(event: keyof SwarmEventMap, payload: unknown): RunCon
       subject = `keys ${stringField(payload, "keyType") ?? "?"}${taskId ? `: task ${taskId}` : ""}`;
       break;
     }
+    // An agent-scoped memory is private: its id only, never its key.
+    case "pre.memory.write": {
+      agentId = stringField(payload, "writer", "agentId");
+      const scope = stringField(payload, "target", "scope") ?? "?";
+      const target =
+        stringField(payload, "target", "id") ??
+        (scope === "swarm" ? stringField(payload, "target", "key") : null) ??
+        "new";
+      subject = `memory ${stringField(payload, "operation") ?? "?"} ${scope}: ${target}`;
+      break;
+    }
+    case "pre.schedule.fire":
+    case "post.schedule.fired": {
+      agentId = stringField(payload, "schedule", "createdByAgentId");
+      const outcome = stringField(payload, "outcome");
+      subject = `schedule ${stringField(payload, "schedule", "name") ?? "?"}: ${stringField(payload, "trigger") ?? "?"}${outcome ? ` ${outcome}` : ""}`;
+      break;
+    }
     case "pre.heartbeat.remediate":
       agentId = stringField(payload, "task", "agentId");
       subject = `task ${stringField(payload, "task", "id") ?? "?"} ${stringField(payload, "classification") ?? ""} -> ${stringField(payload, "proposedAction") ?? ""}`;

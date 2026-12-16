@@ -391,13 +391,14 @@ test("the Coder preview requires a new selection after a change and copies instr
 });
 
 async function checkOlderApi(page: Page, poolId: string) {
-  // The local API normally enables all features through dev mode.
+  // v2.19.5 shipped without ownership, profiles and forks. The local API
+  // normally enables all features through dev mode.
   await page.route("**/api/stats", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
   });
   await page.route("**/health", (route) =>
-    route.fulfill({ json: { status: "ok", version: "2.19.4" } }),
+    route.fulfill({ json: { status: "ok", version: "2.19.5" } }),
   );
   const requests: string[] = [];
   page.on("request", (req) => {

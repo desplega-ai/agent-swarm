@@ -41,7 +41,8 @@ import {
 import { seededWorkflowState } from "@/be/seed/workflows-seeder";
 import { getStorage } from "@/be/storage";
 import { SCHEDULER_INTERVAL_MS_BOUNDS } from "@/be/swarm-config-guard";
-import type { ScheduleFiredEvent } from "@/extensions/contract";
+import type { ScheduleFiredEvent, ScheduleFireEvent, ScheduleRef } from "@/extensions/contract";
+import { dispatchPre, hasHandlers } from "@/extensions/dispatcher";
 import { telemetry } from "@/telemetry";
 import { syncAppForAgent } from "@/tools/app-sync";
 import type { AgentTask, ScheduledTask, Workflow } from "@/types";
@@ -62,7 +63,7 @@ import {
 } from "../extensions/identity";
 import { ensure } from "../utils/business-use";
 import { getCurrentRequestUserId } from "../utils/request-auth-context";
-import { scrubObject, scrubSecrets } from "../utils/secret-scrubber";
+import { scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 import {
   dispatchDeferredTaskWait,
   initDeferredTaskWaits,
@@ -391,9 +392,9 @@ async function recordScheduleScriptRun(run: {
       agentId: run.agentId,
       scriptName: run.scriptName,
       source: run.source,
-      args: scrubObject(run.args),
+      args: scrubObjectWithSweep(run.args),
       status: run.status,
-      output: scrubObject(run.output),
+      output: scrubObjectWithSweep(run.output),
       error: run.error === undefined ? undefined : scrubSecrets(run.error),
       startedAt: run.startedAt,
       finishedAt: new Date().toISOString(),
@@ -548,41 +549,66 @@ export async function dispatchScheduleTarget(
   }
 }
 
-type ScheduleFire = Pick<ScheduleFiredEvent, "trigger" | "scheduledFor"> & { firedAt: string };
+type ScheduleFire = Pick<ScheduleFiredEvent, "trigger" | "scheduledFor" | "fireId">;
+
+/** The public view of a stored, unrendered schedule: no template, params or script args. */
+function scheduleRef(row: ScheduledTask): ScheduleRef {
+  return {
+    id: row.id,
+    name: row.name,
+    key: row.key,
+    scheduleType: row.scheduleType,
+    targetType: row.targetType,
+    cronExpression: row.cronExpression,
+    intervalMs: row.intervalMs,
+    timezone: row.timezone,
+    workflowId: row.workflowId,
+    scriptName: row.scriptName,
+    targetAgentId: row.targetAgentId,
+    createdByAgentId: row.createdByAgentId,
+    createdByUserId: row.createdBy,
+    tags: row.tags,
+  };
+}
+
+/**
+ * A claimed occurrence is unique per scheduledFor across processes. An
+ * unclaimed run-now has no occurrence, so each click gets its own id.
+ */
+function scheduleFire(
+  row: ScheduledTask,
+  trigger: ScheduleFire["trigger"],
+  scheduledFor?: string,
+): ScheduleFire {
+  return {
+    trigger,
+    scheduledFor,
+    fireId: scheduledFor ? `${row.id}:${scheduledFor}` : `${row.id}:manual:${crypto.randomUUID()}`,
+  };
+}
+
+/** The installation that manages the schedule. Its own hooks skip the schedule's fire events. */
+async function scheduleOwnerExtensionId(row: ScheduledTask): Promise<string | undefined> {
+  const owners = await getStorage().repos.extensions.findAssetsById("schedule", row.id);
+  return owners.length === 1 ? owners[0]!.extensionId : undefined;
+}
 
 /** Announce one fire on `schedule.fired`. `row` is the stored, unrendered schedule, so no param value reaches the event. */
 async function announceScheduleFire(
   row: ScheduledTask,
-  fire: ScheduleFire,
-  result: Pick<ScheduleFiredEvent, "outcome" | "taskId" | "workflowRunIds" | "error">,
+  fire: ScheduleFire & { firedAt: string },
+  result: Pick<
+    ScheduleFiredEvent,
+    "outcome" | "taskId" | "workflowRunIds" | "error" | "blockedBy" | "reason"
+  >,
 ): Promise<void> {
   // Defer-task wake-ups are excluded: they continue a task, they are not automations.
   if (row.taskType === "deferred") return;
-  const owners = await getStorage().repos.extensions.findAssetsById("schedule", row.id);
+  const originExtensionId = await scheduleOwnerExtensionId(row);
   const event: ScheduleFiredEvent = {
-    ...(owners.length === 1 ? { originExtensionId: owners[0]!.extensionId } : {}),
-    schedule: {
-      id: row.id,
-      name: row.name,
-      key: row.key,
-      scheduleType: row.scheduleType,
-      targetType: row.targetType,
-      cronExpression: row.cronExpression,
-      intervalMs: row.intervalMs,
-      timezone: row.timezone,
-      workflowId: row.workflowId,
-      scriptName: row.scriptName,
-      targetAgentId: row.targetAgentId,
-      createdByAgentId: row.createdByAgentId,
-      createdByUserId: row.createdBy,
-      tags: row.tags,
-    },
+    ...(originExtensionId ? { originExtensionId } : {}),
+    schedule: scheduleRef(row),
     ...fire,
-    // A claimed occurrence is unique per scheduledFor across processes. An
-    // unclaimed run-now has no occurrence, so each click gets its own id.
-    fireId: fire.scheduledFor
-      ? `${row.id}:${fire.scheduledFor}`
-      : `${row.id}:manual:${crypto.randomUUID()}`,
     ...result,
   };
   try {
@@ -593,6 +619,73 @@ async function announceScheduleFire(
       scrubSecrets(error instanceof Error ? error.message : String(error)),
     );
   }
+}
+
+/** `pre.schedule.fire` blocked a fire. Run-now maps it to HTTP 409 and an MCP tool error. */
+export class ScheduleFireBlockedError extends Error {
+  constructor(
+    public readonly scheduleName: string,
+    public readonly extension: { id: string; name: string },
+    public readonly reason: string,
+  ) {
+    super(`Extension "${extension.name}" blocked schedule "${scheduleName}": ${reason}`);
+    this.name = "ScheduleFireBlockedError";
+  }
+}
+
+/** Per-handler budget: the poller is serial, so a slow veto delays every later due schedule. */
+const SCHEDULE_FIRE_HOOK_TIMEOUT_MS = 2_000;
+
+type FireVerdict = {
+  /** The serialized ScheduleRef the hooks judged, or null when no hook was asked. */
+  asked: string | null;
+  veto: { extension: { id: string; name: string }; reason: string } | null;
+};
+const NOT_ASKED: FireVerdict = { asked: null, veto: null };
+
+/**
+ * Ask `pre.schedule.fire` whether this fire may go ahead. Runs before the claim
+ * transaction opens. Fails open: a throw, a timeout or a `modify` lets it fire.
+ * The extension that owns the schedule is not asked about its own fire.
+ */
+async function vetoScheduleFire(row: ScheduledTask, fire: ScheduleFire): Promise<FireVerdict> {
+  // Defer-task wake-ups are excluded: a veto would strand the waiting task.
+  if (row.taskType === "deferred" || !hasHandlers("pre.schedule.fire")) return NOT_ASKED;
+  const asked = scheduleRef(row);
+  const event: ScheduleFireEvent = {
+    schedule: asked,
+    ...fire,
+    firedAt: new Date().toISOString(),
+  };
+  const result = await dispatchPre("pre.schedule.fire", event, {
+    skipExtensionId: await scheduleOwnerExtensionId(row),
+    timeoutMs: SCHEDULE_FIRE_HOOK_TIMEOUT_MS,
+    isolatePayload: true,
+    validateModify: () => ({
+      success: false,
+      error: new Error("pre.schedule.fire accepts continue or block, not modify"),
+    }),
+  });
+  return {
+    asked: JSON.stringify(asked),
+    veto: result.action === "block" ? { extension: result.extension, reason: result.reason } : null,
+  };
+}
+
+/** Record a vetoed fire: one `blocked` event, a log line, no error count. */
+async function announceBlockedFire(
+  row: ScheduledTask,
+  fire: ScheduleFire,
+  veto: { extension: { id: string; name: string }; reason: string },
+): Promise<void> {
+  console.log(
+    `[Scheduler] Extension "${veto.extension.name}" blocked schedule "${row.name}" (${fire.trigger}): ${veto.reason}`,
+  );
+  await announceScheduleFire(
+    row,
+    { ...fire, firedAt: new Date().toISOString() },
+    { outcome: "blocked", blockedBy: veto.extension, reason: veto.reason },
+  );
 }
 
 /**
@@ -615,7 +708,7 @@ async function dispatchAndAnnounce(
   row: ScheduledTask,
   schedule: ScheduledTask,
   extraTags: string[],
-  fire: Omit<ScheduleFire, "firedAt">,
+  fire: ScheduleFire,
 ): Promise<DispatchScheduleResult> {
   const firedAt = new Date().toISOString();
   let result: DispatchScheduleResult;
@@ -687,14 +780,22 @@ async function throwIfWorkflowNeedsSetup(scheduleId: string, runIds: string[]): 
 async function claimScheduleOccurrence(
   snapshot: ScheduledTask,
   extraTags: string[],
-  { signal, manual = false }: { signal?: AbortSignal; manual?: boolean } = {},
+  {
+    signal,
+    manual = false,
+    vetoed = false,
+    asked = null,
+  }: { signal?: AbortSignal; manual?: boolean; vetoed?: boolean; asked?: string | null } = {},
 ) {
   if (signal?.aborted || (!manual && !snapshot.nextRunAt)) return null;
   await checkedScheduleIdentity(snapshot);
   await assertForkAvailable("schedule", snapshot.id, snapshot);
   // Run extension pre-hooks before opening the claim transaction. The snapshot
   // guard below still prevents a moved ceiling from consuming this preparation.
-  const preparedWait = await prepareDeferredTaskWait(snapshot.id, "ceiling", extraTags);
+  // A vetoed fire never reaches a deferred schedule (vetoScheduleFire skips them).
+  const preparedWait = vetoed
+    ? undefined
+    : await prepareDeferredTaskWait(snapshot.id, "ceiling", extraTags);
   if (signal?.aborted) return null;
   return getStorage().transaction(async () => {
     const current = await getScheduledTaskById(snapshot.id);
@@ -702,7 +803,11 @@ async function claimScheduleOccurrence(
       signal?.aborted ||
       !current?.enabled ||
       current.nextRunAt !== snapshot.nextRunAt ||
-      (manual && current.lastUpdatedAt !== snapshot.lastUpdatedAt)
+      (manual && current.lastUpdatedAt !== snapshot.lastUpdatedAt) ||
+      // The hooks judged an older row: drop the verdict, allow or block, and
+      // let the next poll ask about the edited one. Only hook inputs count, so
+      // an unrelated write (or no handler at all) never costs the occurrence.
+      (asked !== null && JSON.stringify(scheduleRef(current)) !== asked)
     ) {
       return null;
     }
@@ -732,8 +837,9 @@ async function claimScheduleOccurrence(
         new Date(Math.max(now.getTime(), new Date(current.nextRunAt).getTime())),
       );
     }
+    // A vetoed occurrence is consumed but did not run, so lastRunAt stays.
     const claimed = (await updateScheduledTask(schedule.id, {
-      lastRunAt: now.toISOString(),
+      ...(vetoed ? {} : { lastRunAt: now.toISOString() }),
       nextRunAt,
       ...(schedule.scheduleType === "one_time" ? { enabled: false } : {}),
     }))!;
@@ -863,17 +969,28 @@ async function executeScheduleOccurrence(
   const wasRecovered = extraTags.includes("recovered");
   const scheduledFor = schedule.nextRunAt;
   try {
-    const occurrence = await claimScheduleOccurrence(schedule, extraTags, { signal });
+    if (!scheduledFor) return;
+    const fire = scheduleFire(schedule, wasRecovered ? "catch-up" : "timer", scheduledFor);
+    const { asked, veto } = signal?.aborted ? NOT_ASKED : await vetoScheduleFire(schedule, fire);
+    if (veto) {
+      // Consume the occurrence like a fire (advance nextRunAt, disable a one-time
+      // schedule) without dispatch or an error count, so the poller does not ask
+      // again. A lost claim drops the verdict; the next poll asks afresh.
+      const vetoed = await claimScheduleOccurrence(schedule, extraTags, {
+        signal,
+        vetoed: true,
+        asked,
+      });
+      if (vetoed) await announceBlockedFire(vetoed.claimed, fire, veto);
+      return;
+    }
+    const occurrence = await claimScheduleOccurrence(schedule, extraTags, { signal, asked });
     if (!occurrence) return;
     ({ schedule, claimed } = occurrence);
     // The claim has committed before external workflow/script dispatch begins.
     // Never re-arm it: a target may have produced effects before reporting failure.
     ({ triggeredWorkflows } =
-      occurrence.dispatched ??
-      (await dispatchAndAnnounce(claimed, schedule, extraTags, {
-        trigger: wasRecovered ? "catch-up" : "timer",
-        scheduledFor,
-      })));
+      occurrence.dispatched ?? (await dispatchAndAnnounce(claimed, schedule, extraTags, fire)));
 
     await updateClaimedSchedule(claimed, {
       consecutiveErrors: 0,
@@ -1108,15 +1225,31 @@ async function dispatchAuthorizedManualSchedule(
     return null;
   }
   const tags = ["manual-run"];
-  if (schedule.scheduleType === "one_time") {
-    const occurrence = await claimScheduleOccurrence(schedule, tags, { manual: true });
+  const oneTime = schedule.scheduleType === "one_time";
+  const fire = scheduleFire(schedule, "manual", oneTime ? schedule.nextRunAt : undefined);
+  const { asked, veto } = await vetoScheduleFire(schedule, fire);
+  if (veto) {
+    // A one-time occurrence is consumed, as a manual run of it always is. A
+    // recurring schedule is left untouched: no lastRunAt, same nextRunAt.
+    if (oneTime) {
+      const vetoed = await claimScheduleOccurrence(schedule, tags, {
+        manual: true,
+        vetoed: true,
+        asked,
+      });
+      if (!vetoed) return null;
+      await announceBlockedFire(vetoed.claimed, fire, veto);
+    } else {
+      await announceBlockedFire(schedule, fire, veto);
+    }
+    throw new ScheduleFireBlockedError(schedule.name, veto.extension, veto.reason);
+  }
+  if (oneTime) {
+    const occurrence = await claimScheduleOccurrence(schedule, tags, { manual: true, asked });
     if (!occurrence) return null;
     if (occurrence.dispatched) return occurrence.dispatched;
     try {
-      const result = await dispatchAndAnnounce(occurrence.claimed, schedule, tags, {
-        trigger: "manual",
-        scheduledFor: schedule.nextRunAt,
-      });
+      const result = await dispatchAndAnnounce(occurrence.claimed, schedule, tags, fire);
       if (schedule.dependencyError)
         await updateClaimedSchedule(occurrence.claimed, {
           lastErrorAt: null,
@@ -1140,7 +1273,7 @@ async function dispatchAuthorizedManualSchedule(
       throw error;
     }
   }
-  const result = await dispatchAndAnnounce(schedule, schedule, tags, { trigger: "manual" });
+  const result = await dispatchAndAnnounce(schedule, schedule, tags, fire);
   const now = new Date().toISOString();
   if (schedule.dependencyError)
     await updateClaimedSchedule(schedule, {

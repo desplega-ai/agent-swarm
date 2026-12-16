@@ -41,7 +41,11 @@ import {
 import { getScript } from "../be/scripts/db";
 import { getStorage } from "../be/storage";
 import { can } from "../rbac";
-import { calculateNextRun, dispatchManualSchedule } from "../scheduler/scheduler";
+import {
+  calculateNextRun,
+  dispatchManualSchedule,
+  ScheduleFireBlockedError,
+} from "../scheduler/scheduler";
 import {
   AgentTaskSchema,
   AssetKeySchema,
@@ -186,6 +190,7 @@ const runScheduleNow = route({
     400: { description: "Schedule is disabled or unavailable" },
     403: { description: "Forbidden schedule execution" },
     404: { description: "Schedule not found" },
+    409: { description: "An extension's pre.schedule.fire hook blocked the run" },
   },
   rbac: { permission: "schedule.run.any" },
 });
@@ -598,6 +603,10 @@ export async function handleSchedules(
       });
     } catch (error) {
       if (error instanceof ManagedAssetError) throw error;
+      if (error instanceof ScheduleFireBlockedError) {
+        jsonError(res, error.message, 409);
+        return true;
+      }
       jsonError(
         res,
         error instanceof Error ? error.message : "Failed to run schedule",

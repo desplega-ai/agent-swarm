@@ -13305,6 +13305,21 @@ export interface paths {
                         "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
+                /** @description A `pre.memory.write` extension handler blocked the delete (`blockedBy` names it), or the memory changed while the handler ran */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            blockedBy?: {
+                                id: string;
+                                name: string;
+                            };
+                        };
+                    };
+                };
             };
         };
         options?: never;
@@ -23269,6 +23284,15 @@ export interface paths {
                 };
                 /** @description Schedule not found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description An extension's pre.schedule.fire hook blocked the run */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
