@@ -1,5 +1,5 @@
 import { sql } from "../db";
-import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
+import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
 import { callToolErr, callToolOk, registerWorker } from "./workflow-helpers";
 
@@ -22,6 +22,7 @@ const extension: SwarmExtension = (api) => {
       return block(\`maintenance window (\${event.trigger})\`);
     }
   });
+  api.on("post.schedule.fired", () => {});
 };
 
 export default extension;
@@ -59,17 +60,23 @@ export const scheduleFireVeto: Scenario = {
     try {
       const ownerId = await registerWorker(ctx, "sched-veto-owner");
       const owner = await ctx.connectMcp(ownerId);
+      const scheduleName = (suffix: string) => `e2e-sched-veto-${suffix}-${ctx.nonce}`;
       async function createSchedule(suffix: string, body: Record<string, unknown>) {
         const created = await ctx.api("POST", "/api/schedules", {
           agentId: ownerId,
           body: {
-            name: `e2e-sched-veto-${suffix}-${ctx.nonce}`,
+            name: scheduleName(suffix),
             taskTemplate: "veto probe",
             ...body,
           },
         });
         expectStatus(created, [201], `create ${suffix} schedule`);
-        const id = asString(asRecord(created.json).id, `${suffix} schedule id`);
+        const record = asRecord(created.json);
+        expect(
+          record.createdByAgentId === ownerId,
+          `${suffix} schedule createdByAgentId is ${String(record.createdByAgentId)}, expected ${ownerId}`,
+        );
+        const id = asString(record.id, `${suffix} schedule id`);
         scheduleIds.push(id);
         return id;
       }
@@ -102,6 +109,13 @@ export const scheduleFireVeto: Scenario = {
         [200],
         "enable schedule veto probe",
       );
+
+      // Arm a tagged one-time schedule due immediately so the scheduler loop fires it on a timer.
+      const timed = await createSchedule("timer", {
+        scheduleType: "one_time",
+        delayMs: 50,
+        tags: [TAG],
+      });
 
       // --- Recurring: HTTP 409, nothing created, the schedule is untouched.
       const recurring = await createSchedule("recurring", { cronExpression: YEARLY, tags: [TAG] });
@@ -148,17 +162,121 @@ export const scheduleFireVeto: Scenario = {
       await callToolOk(owner, "run-schedule-now", { scheduleId: allowed });
       expect(tasksFor(allowed).length === 2, "both allowed runs created a task");
 
-      // --- The run log has the blocks and the allowed runs.
-      const runsResponse = await ctx.api("GET", `/api/extensions/${extensionId}/runs?limit=100`);
-      expectStatus(runsResponse, [200], "read probe runs");
-      const actions = asRecords(runsResponse.json, "runs")
-        .filter((run) => run.event === "pre.schedule.fire")
-        .map((run) => run.action)
+      // --- Timer: the scheduler poll vetoes the tagged one-time schedule without creating a task.
+      expect(
+        await pollUntil(() => !row(timed)?.enabled, 20_000, 100),
+        "timer-triggered vetoed one-time schedule was never consumed",
+      );
+      expect(!row(timed)?.lastRunAt, "a vetoed timer run must not stamp lastRunAt");
+      expect(tasksFor(timed).length === 0, "a vetoed timer run creates no task");
+
+      // --- The run log has every pre/post schedule fire without naming the stored creator.
+      const formatRun = (run: Record<string, unknown>) =>
+        JSON.stringify({
+          event: run.event,
+          action: run.action,
+          agentId: run.agentId,
+          subject: run.subject,
+        });
+      let scenarioRuns: Record<string, unknown>[] = [];
+      const settled = await pollUntil(
+        async () => {
+          const runsResponse = await ctx.api(
+            "GET",
+            `/api/extensions/${extensionId}/runs?limit=100`,
+          );
+          expectStatus(runsResponse, [200], "read probe runs");
+          scenarioRuns = asRecords(runsResponse.json, "runs").filter(
+            (run) =>
+              (run.event === "pre.schedule.fire" || run.event === "post.schedule.fired") &&
+              String(run.subject).includes(ctx.nonce),
+          );
+          return scenarioRuns.length >= 12;
+        },
+        10_000,
+        100,
+      );
+      expect(settled, `expected 12 schedule fire runs, got ${JSON.stringify(scenarioRuns)}`);
+      const actualRuns = scenarioRuns.map(formatRun).sort();
+      const expectedRuns = [
+        {
+          event: "pre.schedule.fire",
+          action: "block",
+          agentId: null,
+          subject: `schedule ${scheduleName("recurring")}: manual`,
+        },
+        {
+          event: "pre.schedule.fire",
+          action: "block",
+          agentId: null,
+          subject: `schedule ${scheduleName("recurring")}: manual`,
+        },
+        {
+          event: "pre.schedule.fire",
+          action: "block",
+          agentId: null,
+          subject: `schedule ${scheduleName("once")}: manual`,
+        },
+        {
+          event: "pre.schedule.fire",
+          action: "block",
+          agentId: null,
+          subject: `schedule ${scheduleName("timer")}: timer`,
+        },
+        {
+          event: "pre.schedule.fire",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("allowed")}: manual`,
+        },
+        {
+          event: "pre.schedule.fire",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("allowed")}: manual`,
+        },
+        {
+          event: "post.schedule.fired",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("recurring")}: manual blocked`,
+        },
+        {
+          event: "post.schedule.fired",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("recurring")}: manual blocked`,
+        },
+        {
+          event: "post.schedule.fired",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("once")}: manual blocked`,
+        },
+        {
+          event: "post.schedule.fired",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("timer")}: timer blocked`,
+        },
+        {
+          event: "post.schedule.fired",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("allowed")}: manual dispatched`,
+        },
+        {
+          event: "post.schedule.fired",
+          action: "continue",
+          agentId: null,
+          subject: `schedule ${scheduleName("allowed")}: manual dispatched`,
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
         .sort();
       expect(
-        JSON.stringify(actions) ===
-          JSON.stringify(["block", "block", "block", "continue", "continue"]),
-        `expected 3 blocks and 2 continues, got ${JSON.stringify(actions)}`,
+        JSON.stringify(actualRuns) === JSON.stringify(expectedRuns),
+        `schedule fire runs: expected ${JSON.stringify(expectedRuns)}, got ${JSON.stringify(actualRuns)}`,
       );
     } finally {
       if (extensionId) {
