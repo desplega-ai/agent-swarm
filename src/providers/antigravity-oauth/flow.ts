@@ -356,6 +356,7 @@ export async function startAgyCliOAuthSession(
 
   const proc = registerProcessGroup(
     Bun.spawn([binary, "acp", "--login"], {
+      cwd: tempHome,
       stdin: "pipe",
       stdout: "pipe",
       stderr: "pipe",
