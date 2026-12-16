@@ -584,6 +584,9 @@ export async function handleSchedules(
     }
 
     try {
+      // Read the owner before dispatch. A failed read after dispatch would report an error
+      // for a run that already started, and a retry would start it again.
+      const ownership = await withAssetOwner("schedule", { id: schedule.id });
       const result = await dispatchManualSchedule(schedule, myAgentId);
       if (!result) {
         jsonError(
@@ -597,7 +600,7 @@ export async function handleSchedules(
       const { workflowRunIds, task } = result;
       const updatedSchedule = await getScheduledTaskById(parsed.params.id);
       runScheduleNow.respond(res, 200, {
-        schedule: updatedSchedule ? await withAssetOwner("schedule", updatedSchedule) : null,
+        schedule: updatedSchedule ? { ...updatedSchedule, ...ownership } : null,
         workflowRunIds,
         task,
       });
