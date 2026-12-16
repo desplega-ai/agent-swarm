@@ -1601,10 +1601,12 @@ export const upgradeExtensionAssetHashes: Scenario = {
       }
     });
     await check(
-      "conflicting tracked identities keep a never-enabled install for review",
+      "conflicting tracked identities keep a never-enabled install for review until repair",
       async () => {
         const { extensionId, agentId, assets } = meta.neverEnabled;
         const twin = meta.cases.orphan!.agentId;
+        const skillId = trackedAsset(assets, "skill");
+        const scheduleId = trackedAsset(assets, "schedule");
         const sut = await ctx.startFixtureSut(
           source,
           {
@@ -1617,13 +1619,53 @@ export const upgradeExtensionAssetHashes: Scenario = {
             // A second exact identity for the same name makes the tracked creator ambiguous.
             offline: () => [
               sql`UPDATE agents SET name = 'ext:legacy-never-enabled', description = 'System agent for extension legacy-never-enabled' WHERE id = ${twin}`,
-              sql`UPDATE scheduled_tasks SET "createdByAgentId" = ${twin} WHERE id = ${trackedAsset(assets, "schedule")}`,
+              sql`UPDATE scheduled_tasks SET "createdByAgentId" = ${twin} WHERE id = ${scheduleId}`,
             ],
             beforeStart(db) {
               expect(!marker(db), "ambiguous identity fixture was already converted");
             },
           },
         );
+        const retirement = (id: string) =>
+          sut.db.get<Row>(
+            sql`SELECT "extensionId", "convertedAt" FROM extension_identity_retirements WHERE id = ${id}`,
+          );
+        // Everything outside this installation and its two candidates.
+        const others = () =>
+          stable({
+            agents: sut.db
+              .query<Row>("SELECT id FROM agents ORDER BY id")
+              .filter((row) => row.id !== agentId && row.id !== twin),
+            evidence: sut.db
+              .query<Row>(
+                'SELECT id, "extensionId", "convertedAt", "defaultLinks" FROM extension_identity_retirements ORDER BY id',
+              )
+              .filter((row) => row.id !== agentId && row.id !== twin),
+            extensions: sut.db.query<Row>(
+              sql`SELECT id, "agentId", "activeVersion", enabled FROM extensions WHERE id <> ${extensionId} ORDER BY id`,
+            ),
+            assets: sut.db.query<Row>(
+              sql`SELECT id, "assetId", "seededHash", state FROM extension_assets WHERE "extensionId" <> ${extensionId} ORDER BY id`,
+            ),
+          });
+        const installation = () =>
+          stable({
+            extension: sut.db.get<Row>(
+              sql`SELECT "agentId", "activeVersion", enabled FROM extensions WHERE id = ${extensionId}`,
+            ),
+            assets: tracked(sut.db, extensionId),
+            skill: sut.db.get<Row>(
+              sql`SELECT "ownerAgentId", "isEnabled" FROM skills WHERE id = ${skillId}`,
+            ),
+            schedule: sut.db.get<Row>(
+              sql`SELECT "createdByAgentId", enabled FROM scheduled_tasks WHERE id = ${scheduleId}`,
+            ),
+            candidates: [agentId, twin].map((id) => [
+              !!identity(sut.db, id),
+              retirement(id),
+              archives(sut.db, id).length,
+            ]),
+          });
         try {
           expect(
             (await sut.log()).includes(
@@ -1641,10 +1683,88 @@ export const upgradeExtensionAssetHashes: Scenario = {
             stable(
               tracked(sut.db, extensionId).map((row) => [row.id, row.seededHash, row.state]),
             ) === stable(assets.map((row) => [row.id, row.seededHash, "managed"])) &&
-              sut.db.get<Row>(
-                sql`SELECT "ownerAgentId" FROM skills WHERE id = ${trackedAsset(assets, "skill")}`,
-              )?.ownerAgentId === agentId,
+              sut.db.get<Row>(sql`SELECT "ownerAgentId" FROM skills WHERE id = ${skillId}`)
+                ?.ownerAgentId === agentId,
             "ambiguous tracked identities changed the installation",
+          );
+          expect(
+            marker(sut.db) === "complete",
+            "a blocked install held back the conversion marker",
+          );
+          expect(
+            [agentId, twin].every((id) => !!identity(sut.db, id) && !retirement(id)),
+            "a tracked candidate of a blocked install became a cleanup orphan",
+          );
+          // Execution and asset changes wait for the conversion, as for a linked legacy install.
+          const blocked = installation();
+          for (const [method, path] of [
+            ["DELETE", `/api/extensions/${extensionId}`],
+            ["POST", `/api/extensions/${extensionId}/enable`],
+          ] as const) {
+            const refused = await sut.api(method, path);
+            expectStatus(refused, [400], `refuse ${method} ${path} before repair`);
+            expect(
+              String(asRecord(refused.json).error).includes("requires ownership conversion"),
+              `${method} ${path} failed for another reason: ${refused.text.slice(0, 300)}`,
+            );
+          }
+          expectStatus(
+            await sut.api("POST", `/api/extensions/${extensionId}/disable`),
+            [200],
+            "disable a blocked install",
+          );
+          expect(installation() === blocked, "a lifecycle request changed the blocked install");
+          const outside = others();
+          // The documented repair: correct the evidence, then restart.
+          await sut.restart({
+            offline: [
+              sql`UPDATE scheduled_tasks SET "createdByAgentId" = ${agentId} WHERE id = ${scheduleId}`,
+            ],
+          });
+          const repaired = await sut.log();
+          expect(
+            !repaired.includes(
+              `extensionId=${extensionId} reason=legacy_identity_requires_review`,
+            ) && !repaired.includes("extensionName=legacy-never-enabled kind="),
+            "the repaired install still required review or lost a pristine asset",
+          );
+          const evidence = retirement(agentId);
+          expect(
+            evidence?.extensionId === extensionId && !!evidence.convertedAt,
+            "the restart after repair did not convert the tracked identity",
+          );
+          const rows = tracked(sut.db, extensionId);
+          expect(
+            rows.length === assets.length &&
+              rows.every(
+                (row) =>
+                  row.state === "managed" && row.assetId === trackedAsset(assets, String(row.kind)),
+              ) &&
+              sut.db.get<Row>(sql`SELECT "ownerAgentId" FROM skills WHERE id = ${skillId}`)
+                ?.ownerAgentId === null &&
+              sut.db.get<Row>(
+                sql`SELECT "createdByAgentId" FROM scheduled_tasks WHERE id = ${scheduleId}`,
+              )?.createdByAgentId === null,
+            "the converted install lost an asset or kept a legacy runtime reference",
+          );
+          // The twin no longer names a tracked asset. It is an ordinary uninstalled orphan.
+          expect(
+            retirement(twin)?.extensionId === null,
+            "the untracked twin did not become an uninstalled orphan",
+          );
+          expect(
+            others() === outside,
+            "the restart after repair changed another identity or install",
+          );
+          const converted = installation();
+          await sut.restart();
+          expect(
+            !(await sut.log()).includes(`extensionId=${extensionId}`),
+            "an ordinary boot after the conversion reported the install again",
+          );
+          expect(
+            installation() === converted && others() === outside,
+            "an ordinary boot after the conversion changed state",
           );
         } finally {
           await sut.stop();

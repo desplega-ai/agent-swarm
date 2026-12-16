@@ -7,7 +7,11 @@ import {
   type TrustedBuiltinEntry,
 } from "@desplega/extensions/install-policy";
 import { getStorage } from "@/be/storage";
-import { formatLogToken, formatSingleLineLogText } from "../be/agent-history";
+import {
+  awaitsLegacyConversion,
+  formatLogToken,
+  formatSingleLineLogText,
+} from "../be/agent-history";
 import {
   type AssetPlan,
   type AssetRef,
@@ -189,7 +193,7 @@ function requireEmptyConfiguration(config: Record<string, unknown>) {
 }
 
 async function prepare(input: LoadableExtension, recordErrors = false) {
-  if (input.record.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  if (await awaitsLegacyConversion(input.record)) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   if (input.manifest.assets.hooks) return loadExtension(input, { recordErrors });
   requireEmptyConfiguration(JSON.parse(input.record.configJson));
 }
@@ -312,7 +316,7 @@ export async function disableExtension(
     if (record.required)
       throw new ExtensionLifecycleError("You cannot disable a required built-in extension", 409);
     // A pending conversion must preserve the original tracking rows for retry.
-    if (!record.agentId)
+    if (!(await awaitsLegacyConversion(record)))
       await setAssetsEnabled(
         id,
         false,
@@ -342,7 +346,7 @@ export async function activateVersion(
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
   if (current.source === "builtin")
     throw new ExtensionLifecycleError("Only a server upgrade can activate a built-in version", 409);
-  if (current.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  if (await awaitsLegacyConversion(current)) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   const input = await loadableExtension({ ...current, activeVersion: version });
   const plan = await planAssets(input.manifest, input.files);
   await recordLifecycleRequest(current, "activate-version", opts.agentId, version);
@@ -388,7 +392,8 @@ export async function installExtensionWithAssets(
 ): Promise<InstallWithAssetsResult> {
   const plan = await planAssets(args.manifest, args.files);
   const existing = await getExtensionByName(args.manifest.name);
-  if (existing?.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+  if (existing && (await awaitsLegacyConversion(existing)))
+    throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   const operations = extensionOperations(args.manifest, args.files);
   const previous = existing?.enabled
     ? await supportedExtensionOperations({
@@ -636,7 +641,7 @@ export async function uninstallExtension(id: string, ownerOnly?: string): Promis
       throw new ExtensionLifecycleError("You cannot uninstall a built-in extension", 409);
     if (record.enabled)
       throw new ExtensionLifecycleError("Disable the extension before uninstalling it", 409);
-    if (record.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
+    if (await awaitsLegacyConversion(record)) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
     const assets = await removeAssets(id);
     await deleteExtension(id, ownerOnly);
     return assets;
