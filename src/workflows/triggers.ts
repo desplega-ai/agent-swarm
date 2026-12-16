@@ -12,6 +12,7 @@ import {
   type WorkflowIdempotencyClaim,
   workflowRequestFingerprint,
 } from "../be/db/workflow-idempotency";
+import { getStorage } from "../be/storage";
 import type { ScheduledTask, TriggerConfig } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { startWorkflowExecution } from "./engine";
@@ -402,7 +403,13 @@ export async function handleScheduleTrigger(
   schedule: ScheduledTask,
   registry: ExecutorRegistry,
 ): Promise<string[]> {
-  const workflows = await getWorkflowsByScheduleId(scheduleId);
+  const bound = await getWorkflowsByScheduleId(scheduleId);
+  // A fork starts only from its own timer or its creator. A copied binding never starts it.
+  const forks = await getStorage().repos.assets.listForks(
+    "workflow",
+    bound.map((workflow) => workflow.id),
+  );
+  const workflows = bound.filter((workflow) => !forks.some((fork) => fork.assetId === workflow.id));
   if (workflows.length === 0) return [];
 
   const runIds: string[] = [];

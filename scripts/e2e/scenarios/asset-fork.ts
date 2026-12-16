@@ -4,7 +4,7 @@ import type { McpConnection } from "../mcp";
 import type { Scenario, ScenarioContext } from "../run";
 import { callTool, expectToolOk, registerLead, registerWorker } from "./core-helpers";
 import { installedAssetId, installInlineBundle } from "./extensions-asset-kinds";
-import { expectRunStatus, outputOf, triggerWorkflow } from "./workflow-helpers";
+import { expectRunStatus, outputOf, triggerWorkflow, waitForStep } from "./workflow-helpers";
 
 const kinds = ["script", "schedule", "workflow", "skill", "agent-profile"] as const;
 type Kind = (typeof kinds)[number];
@@ -980,19 +980,35 @@ async function exercise(ctx: ScenarioContext) {
       await ctx.api("PUT", path(twoTargets), {
         agentId: lead,
         body: {
+          enabled: true,
           definition: {
-            nodes: ["first", "second"].map((id) => ({
-              id,
-              type: "swarm-script",
-              next: id === "first" ? "second" : undefined,
-              config: { scriptName: assets[0]!.name, scope: "global", args: { value: id } },
-            })),
+            nodes: [
+              {
+                id: "hold",
+                type: "wait",
+                config: { mode: "event", eventName: `fork.hold.${ctx.nonce}` },
+                next: "first",
+              },
+              ...["first", "second"].map((id) => ({
+                id,
+                type: "swarm-script",
+                next: id === "first" ? "second" : undefined,
+                config: { scriptName: assets[0]!.name, scope: "global", args: { value: id } },
+              })),
+            ],
           },
         },
       }),
       [200],
       "add two package references to the independent workflow",
     );
+    // These runs wait while their pinned script is removed and the fork is repaired.
+    const held: string[] = [];
+    for (let index = 0; index < 2; index++) {
+      const { runId } = await triggerWorkflow(ctx, twoTargets.id, {}, { agentId: lead });
+      await waitForStep(ctx, runId, "hold", "waiting");
+      held.push(runId);
+    }
     expectStatus(
       await ctx.api("POST", `/api/extensions/${extensionId}/disable`),
       [200],
@@ -1034,6 +1050,30 @@ async function exercise(ctx: ScenarioContext) {
     await expectBlocked(ctx, schedule, lead, assets[0]!.name);
     await expectBlocked(ctx, workflow, lead, assets[0]!.name);
     await expectBlocked(ctx, workflowSchedule, lead, assets[2]!.name);
+    // A missing target stops execution. The creator can still stop the run, and nobody else can.
+    const foreignCancel = await ctx.api("POST", `/api/workflow-runs/${held[0]}/cancel`, {
+      body: {},
+    });
+    expectStatus(foreignCancel, [403], "refuse the operator's cancel of a broken fork run");
+    expect(
+      foreignCancel.text.includes("authenticated creator"),
+      `broken fork cancel skipped the creator check: ${foreignCancel.text.slice(0, 200)}`,
+    );
+    const creatorRetry = await ctx.api("POST", `/api/workflow-runs/${held[0]}/retry`, {
+      agentId: lead,
+      body: {},
+    });
+    expectStatus(creatorRetry, [400], "a retry still needs an executable fork");
+    expect(
+      creatorRetry.text.includes(assets[0]!.name),
+      `retry passed the missing-target check: ${creatorRetry.text.slice(0, 200)}`,
+    );
+    expectStatus(
+      await ctx.api("POST", `/api/workflow-runs/${held[0]}/cancel`, { agentId: lead, body: {} }),
+      [200],
+      "cancel a fork run with a missing target as its creator",
+    );
+    await expectRunStatus(ctx, held[0]!, "cancelled");
     const unrelated = http.get("script")!;
     expectStatus(
       await ctx.api("PATCH", `${path(twoTargets)}/nodes/second`, {
@@ -1050,6 +1090,9 @@ async function exercise(ctx: ScenarioContext) {
         String(partial.dependencyError).includes("nodes.first"),
       "partial repair hid the remaining missing workflow target",
     );
+    // The repair changed the fork revision of the other waiting run.
+    await expectToolOk(connection, "cancel-workflow-run", { runId: held[1] });
+    await expectRunStatus(ctx, held[1]!, "cancelled");
     const direct = await ctx.api("POST", "/api/scripts/run", {
       agentId: lead,
       body: { name: unrelated.name, scope: "global", args: { value: "still works" } },

@@ -400,7 +400,10 @@ export async function resolveWorkflowRunPrincipal(
   return paused("The stored execution identity is invalid");
 }
 
-/** Only a retry can execute more steps as the original user. Forks also restrict cancellation. */
+/**
+ * Only a retry can execute more steps as the original user. Forks also restrict cancellation
+ * to their authenticated creator. Only a retry also needs an executable fork.
+ */
 export async function assertRunControlCaller(
   action: "cancel" | "retry",
   workflowId: string,
@@ -409,10 +412,14 @@ export async function assertRunControlCaller(
 ): Promise<void> {
   const row = await getWorkflowRunPrincipalRow(runId);
   let isFork = !!(await getStorage().repos.assets.findFork("workflow", workflowId));
+  let origin: unknown = { kind: "workflow", id: workflowId };
   if (row?.principal) {
     try {
       const stored = JSON.parse(row.principal);
-      isFork ||= stored?.kind === "fork";
+      if (stored?.kind === "fork") {
+        isFork = true;
+        origin = stored.fork;
+      }
       if (
         action === "retry" &&
         stored?.kind === "builtin" &&
@@ -429,12 +436,27 @@ export async function assertRunControlCaller(
     }
   }
   if (!isFork) return;
+  if (action === "cancel") return assertForkRunCanceller(origin, transportAgentId);
   const principal = await resolveWorkflowRunPrincipal({ id: workflowId }, runId, true);
   if (!principal.ok || !principal.fork)
     throw new ForkDependencyError(
       principal.ok ? "The fork run has no verified caller" : principal.error,
     );
   await assertForkCreator(principal.fork.kind, principal.fork.id, transportAgentId);
+}
+
+/** A changed revision or a missing target stops execution. It must not stop the creator's cancel. */
+async function assertForkRunCanceller(origin: unknown, transportAgentId?: string): Promise<void> {
+  const fork = origin as Partial<ForkRunOrigin> | null | undefined;
+  if (
+    !fork ||
+    (fork.kind !== "schedule" && fork.kind !== "workflow") ||
+    typeof fork.id !== "string" ||
+    !fork.id
+  )
+    throw new ForkDependencyError("The stored fork origin is invalid");
+  if (!(await assertForkCreator(fork.kind, fork.id, transportAgentId)))
+    throw new ForkDependencyError("The fork execution record no longer exists");
 }
 
 function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
