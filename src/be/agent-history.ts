@@ -14,6 +14,9 @@ import {
   deleteAgent,
   getAgentById,
   getAllAgents,
+  getScheduledTaskById,
+  getSkillById,
+  getWorkflow,
   installSystemDefaultSkillsForAgent,
   isExtensionAgent,
 } from "./db";
@@ -272,12 +275,50 @@ function isLegacyIdentity(agent: Agent, name: string): boolean {
 /** Inconsistent ownership needs operator review. Storage failures still abort the transaction. */
 export class LegacyExtensionEvidenceError extends Error {}
 
+async function assetCreators(kind: string, id: string): Promise<Array<string | null | undefined>> {
+  switch (kind) {
+    case "script":
+      return [(await getStorage().repos.scripts.findScriptById(id))?.createdByAgentId];
+    case "schedule":
+      return [(await getScheduledTaskById(id))?.createdByAgentId];
+    case "workflow":
+      return [(await getWorkflow(id))?.createdByAgentId];
+    case "skill": {
+      const skill = await getSkillById(id);
+      return [skill?.ownerAgentId, skill?.createdByAgentId];
+    }
+    default:
+      return [];
+  }
+}
+
+/**
+ * A released install creates its identity, but only enable links it. The released
+ * installer records that identity on each original tracked asset. Accept exactly one.
+ */
+async function trackedLegacyIdentity(extension: { id: string; name: string }) {
+  const creators = new Set<string>();
+  for (const row of await getStorage().repos.extensions.listAssets(extension.id)) {
+    for (const id of await assetCreators(row.kind, row.assetId)) if (id) creators.add(id);
+  }
+  const found: string[] = [];
+  for (const id of creators) {
+    const agent = await getAgentById(id);
+    if (agent && isLegacyIdentity(agent, extension.name)) found.push(id);
+  }
+  if (found.length > 1)
+    throw new LegacyExtensionEvidenceError("Tracked assets name conflicting legacy identities");
+  return found[0] ?? null;
+}
+
 /** Capture the original link before any ownership change in the conversion transaction. */
 export async function captureLegacyExtensionIdentity(extensionId: string): Promise<string | null> {
   const storage = getStorage();
   const extension = await storage.repos.extensions.findById(extensionId);
-  if (!extension?.agentId) return null;
-  const agent = await getAgentById(extension.agentId);
+  if (!extension) return null;
+  const agentId = extension.agentId ?? (await trackedLegacyIdentity(extension));
+  if (!agentId) return null;
+  const agent = await getAgentById(agentId);
   if (
     !agent ||
     !isLegacyIdentity(agent, extension.name) ||
