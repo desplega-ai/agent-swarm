@@ -6,6 +6,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.5] - 2026-12-16
+
+### Added
+- Extensions: a `pre.schedule.fire` handler can block a schedule before it dispatches (#4209).
+- Claude: opt-in dynamic prompt cache TTL per session with `CLAUDE_PROMPT_CACHE_TTL_DYNAMIC`: `5m` when the agent was active in the last 4 minutes, `1h` otherwise (#4123).
+- Integrations: SigNoz, so agents can investigate errors and latency (#4196).
+
+### Changed
+- agent-fs pins bumped 0.18.52 -> 0.18.53.
+- Scripts: smaller connection descriptors and a reused redaction matcher (#4207).
+- Worker image: claude-code, anthropic sdk, copilot, qwen, kiro, antigravity, dsh and amp (#4198); copilot, qwen and amp (#4208); agent-browser 0.45.1 (#4204).
+- Dependencies: minor-and-patch group, 51 updates (#4214).
+- Tests: e2e coverage for `post.schedule.fired` and `post.memory.changed` with a real extension (#4212); UI e2e citation specs wait for a cold first reply (#4216).
+- Docs: TLA+ heartbeat spec synced with #3897 (#4203).
+
+### Fixed
+- Scripts runtime: quickjs `ctx.fs` reaches a private agent-fs origin set by the operator (#4201).
+- Docker: the glab config directory belongs to the worker user again (#4213).
+- Workflows: expired timers defer until their steps enter waiting (#4205), and a parallel join waits for intermediate steps (#4167).
+- Script runs: a late process start no longer overwrites a pause (#4200).
+- Jira: emoji, status and date nodes stay in ADF text (#4194).
+
+## [2.19.4] - 2026-12-15
+
+### Changed
+- agent-fs pins bumped 0.18.50 -> 0.18.51 (#4197), then 0.18.51 -> 0.18.52.
+- Models: the codex `ultra` tier default moves to `gpt-6.3-astra`; untouched seeded profiles follow (#4189).
+- Worker image: amp and qwen-code (#4187).
+- Docs: amp `--model` and `--effort` CLI flags documented (#4177); TLA+ heartbeat and workflows specs synced with main (#4188); `kv-get` oversized-entry paging documented.
+
+### Fixed
+- KV: `kv-get` paging no longer repeats the same page when one entry exceeds the cap; `view.nextOffset` is `null` and `view.oversized` names the narrower path and the resume offset (#4195).
+- opencode: the parent session stays alive while native background descendants finish (#4127), and profile instructions are snapshotted per task, including on paused-task resume (#3897).
+- Scripts: `extractScriptSignature` resolves named default function exports (#4182).
+- Chat SDK: Rocket.Chat answers stay in their request threads (#4032).
+- Azure DevOps: legacy `vs-ssh.visualstudio.com` SSH remotes are parsed (#4193).
+
 ## [2.19.3] - 2026-12-14
 
 ### Changed

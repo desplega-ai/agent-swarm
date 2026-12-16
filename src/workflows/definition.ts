@@ -18,11 +18,16 @@ import {
   isForeachBodyType,
 } from "./foreach-body";
 
-/** Extract all target node IDs from a node's `next` field */
-export function getNextTargets(next: string | string[] | Record<string, string>): string[] {
+/** Resolve a selected port, or all possible targets before a port is chosen. */
+export function getNextTargets(
+  next: string | string[] | Record<string, string>,
+  port?: string,
+): string[] {
   if (typeof next === "string") return [next];
   if (Array.isArray(next)) return next;
-  return Object.values(next);
+  if (port === undefined) return Object.values(next);
+  const target = next[port];
+  return target ? [target] : [];
 }
 
 /**
@@ -108,25 +113,7 @@ export function getSuccessors(
   const node = def.nodes.find((n) => n.id === nodeId);
   if (!node?.next) return [];
 
-  const targetIds: string[] = [];
-  if (typeof node.next === "string") {
-    // Single next — any port matches
-    targetIds.push(node.next);
-  } else if (Array.isArray(node.next)) {
-    // Fan-out — all targets are parallel successors (port is ignored)
-    targetIds.push(...node.next);
-  } else {
-    if (port !== undefined) {
-      // Port-based — look up the specific port
-      const targetId = node.next[port];
-      if (targetId) targetIds.push(targetId);
-    } else {
-      // No port specified — return all targets
-      targetIds.push(...Object.values(node.next));
-    }
-  }
-
-  return targetIds
+  return getNextTargets(node.next, port)
     .map((id) => def.nodes.find((n) => n.id === id))
     .filter((n): n is WorkflowNode => n != null);
 }

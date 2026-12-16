@@ -177,7 +177,8 @@ export default function McpServerDetailPage() {
                 <AlertDialogHeader>
                   <AlertDialogTitle>Delete MCP server "{server.name}"?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    This will permanently delete this MCP server and uninstall it from all agents.
+                    This will permanently delete the server and its linked script connections. All
+                    agents will lose access to the server.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>

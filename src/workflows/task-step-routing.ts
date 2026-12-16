@@ -4,6 +4,7 @@ import {
   getTaskByWorkflowRunStepId,
   getWorkflowRun,
   getWorkflowRunStep,
+  getWorkflowRunStepsByRunId,
   markWorkflowStepTaskSuperseded,
   updateWorkflowRun,
   updateWorkflowRunStep,
@@ -20,6 +21,7 @@ import {
 } from "../types";
 import { checkpointStep, checkpointStepFailure } from "./checkpoint";
 import { getSuccessors } from "./definition";
+import { findDeferredJoins } from "./engine";
 import type { ExecutorRegistry } from "./executors/registry";
 import { resolveStepNode } from "./foreach-body";
 import { type ForeachSettleResult, resolveForeachParent, settleForeachChild } from "./foreach-join";
@@ -177,10 +179,26 @@ export async function checkpointPortStepAndResolveSuccessors(
       claimed: true,
       foreachChild: false,
       joined: true,
-      successors: getSuccessors(def, nodeId, nextPort),
+      successors: await getResumeSuccessors(def, runId, nodeId, nextPort),
       runFailed: false,
     };
   });
+}
+
+/**
+ * Resolve routes inside the claim that checkpoints a resume or retry.
+ * An unmapped port may release a sibling's join. Include it in the claim
+ * so a concurrent finalizer cannot drop it before the walk starts.
+ */
+export async function getResumeSuccessors(
+  def: WorkflowDefinition,
+  runId: string,
+  nodeId: string,
+  nextPort?: string,
+): Promise<WorkflowNode[]> {
+  const successors = getSuccessors(def, nodeId, nextPort);
+  if (successors.length || !def.nodes.find((node) => node.id === nodeId)?.next) return successors;
+  return findDeferredJoins(def, await getWorkflowRunStepsByRunId(runId));
 }
 
 /**

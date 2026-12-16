@@ -1,6 +1,6 @@
 import { isExecutorAllowedByDeployment } from "../../scripts-runtime/executors/registry";
 import type { ScriptRecord } from "../../types";
-import { scrubObject, scrubSecrets } from "../../utils/secret-scrubber";
+import { scrubObjectWithSweep, scrubSecrets } from "../../utils/secret-scrubber";
 import { recordInlineScriptRun } from "../db";
 import { getScript } from "./db";
 import { type ScriptSearchResult, searchScripts } from "./embeddings";
@@ -120,10 +120,10 @@ export async function runScriptForUser(args: {
       requestedByUserId: args.userId,
       createdBy: args.userId,
       source,
-      args: scrubObject(args.args ?? null),
+      args: scrubObjectWithSweep(args.args ?? null),
       scriptName: args.name ?? "(inline source)",
       status: ok ? "completed" : "failed",
-      output: scrubObject(output.result),
+      output: scrubObjectWithSweep(output.result),
       error: ok
         ? undefined
         : scrubSecrets(
@@ -146,7 +146,7 @@ export async function runScriptForUser(args: {
 
   return {
     status: 200,
-    body: scrubObject({
+    body: scrubObjectWithSweep({
       result: output.result,
       truncated: output.truncated,
       durationMs: output.durationMs,

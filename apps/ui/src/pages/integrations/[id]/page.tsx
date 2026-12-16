@@ -14,6 +14,7 @@ import {
   useReloadConfig,
 } from "@/api/hooks/use-integrations-meta";
 import { usePoolKeysSupport } from "@/api/hooks/use-pool-keys-support";
+import { useSigNozConnection } from "@/api/hooks/use-signoz";
 import { useInstallRemoteSkill } from "@/api/hooks/use-skills";
 import type { SwarmConfig } from "@/api/types";
 import { ChannelStatusChip } from "@/components/integrations/channel-status-chip";
@@ -161,8 +162,10 @@ function IntegrationDetailInner({
 }: InnerProps) {
   const logo = <IntegrationLogo def={def} className="size-6" />;
   const chatSdkStatus = useChatSdkStatus({ enabled: def.id === "chat-sdk", poll: false });
+  const signoz = useSigNozConnection(def.id === "signoz");
   const status = deriveIntegrationStatus(def, configs, envPresence, {
     chatSdkEnabled: chatSdkStatus.data?.enabled,
+    signoz: signoz.status,
   });
   // `?adapter=` (from Connect › Channels): one Chat SDK adapter, with its own header.
   const [searchParams] = useSearchParams();

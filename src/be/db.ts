@@ -6579,10 +6579,10 @@ export async function getLatestStepForNode(
 
 /**
  * The node's latest step when it already covers the current predecessor
- * completions: it is running, waiting or completed, and no predecessor has
- * completed a step inserted after it. A loop iteration always has a newer
- * predecessor completion, so it never matches. Ordered by rowid, which
- * follows insert order; startedAt can tie within a millisecond.
+ * completions. Even a failed validation has already run the executor.
+ * A manual retry resets the row to pending, and a new loop iteration
+ * has a newer predecessor completion. Compare insertion order because
+ * startedAt can tie within a millisecond.
  */
 export async function getCurrentStepForNode(
   runId: string,
@@ -6591,7 +6591,9 @@ export async function getCurrentStepForNode(
 ): Promise<WorkflowRunStep | null> {
   const workflows = getStorage().repos.workflows;
   const row = await workflows.lastInsertedStepForNode(runId, nodeId);
-  if (!row || !["running", "waiting", "completed"].includes(row.status)) return null;
+  // A queued retry still owns this step until the poller claims it.
+  if (row?.status === "failed" && row.nextRetryAt != null) return rowToWorkflowRunStep(row);
+  if (!row || !["running", "waiting", "completed", "failed"].includes(row.status)) return null;
   if (predecessorIds.length > 0) {
     if (await workflows.hasCompletedStepInsertedAfter(runId, predecessorIds, row.id)) return null;
   }
@@ -7971,8 +7973,8 @@ export async function getPendingWaitsByEvent(
 
 /**
  * Atomic state transition: pending → fired|timeout. Returns `{updated: true}`
- * iff the caller won the race (UPDATE matched a pending row). Concurrent
- * callers see `{updated: false}` and should bail without further side effects.
+ * iff the caller won the race. While the run is live, a timer whose step is
+ * still running stays pending for the next poll and returns `{updated: false}`.
  */
 export async function resolveWaitState(
   id: string,

@@ -43,9 +43,15 @@ async function namesFor(ids: string[]): Promise<(string | undefined)[]> {
         </QueryClientProvider>,
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+    // Wait for the reads to settle rather than sleeping a fixed time: a by-id
+    // read only starts after the list read resolves, so a slow runner needs
+    // more than one tick. Stop at the first render where every probe has a name.
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && ids.some((_, index) => names[index] === undefined)) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
     return names;
   } finally {
     await act(async () => root.unmount());
