@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -28,22 +27,12 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const CHILD_PATH = [
-  ...(process.platform === "darwin"
-    ? [
-        "/opt/homebrew/opt/coreutils/libexec/gnubin",
-        "/usr/local/opt/coreutils/libexec/gnubin",
-      ].filter((dir) => existsSync(dir))
-    : []),
-  process.env.PATH ?? "/usr/bin:/bin",
-].join(":");
-
 /** Returns the argument lists chown received. */
 async function chownCalls(path: string): Promise<string[]> {
   const result = await runChild(
     ["bash", "-c", `chown() { echo "chown $*"; }\n${block}\nchown_no_follow "$1"`, "bash", path],
     {
-      env: { PATH: CHILD_PATH },
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
       timeoutMs: CHILD_PROCESS_TEST_BUDGET_MS,
     },
   );

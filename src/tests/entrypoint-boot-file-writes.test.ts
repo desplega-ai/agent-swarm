@@ -49,19 +49,9 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const CHILD_PATH = [
-  ...(process.platform === "darwin"
-    ? [
-        "/opt/homebrew/opt/coreutils/libexec/gnubin",
-        "/usr/local/opt/coreutils/libexec/gnubin",
-      ].filter((dir) => existsSync(dir))
-    : []),
-  process.env.PATH ?? "/usr/bin:/bin",
-].join(":");
-
 async function runBlock(script: string, env: Record<string, string>): Promise<string> {
   const result = await runChild(["bash", "-c", script], {
-    env: { PATH: CHILD_PATH, TMPDIR: root, ...env },
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", TMPDIR: root, ...env },
     timeoutMs: CHILD_PROCESS_TEST_BUDGET_MS,
   });
   expectChildOk(result, "entrypoint block");
