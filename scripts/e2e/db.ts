@@ -5,6 +5,8 @@
 // renders `?` placeholders for SQLite and `$n` for Postgres. Identifiers with an
 // uppercase letter are double-quoted in the scenario text (decision D8 of the
 // Postgres brief), which both engines accept.
+// Use the API's SQLite build when reading the WAL left by an interrupted fixture boot.
+import "../test-sqlite";
 import { constants, Database, type SQLQueryBindings } from "bun:sqlite";
 import { resolve } from "node:path";
 import { runSqliteMigrations } from "../../packages/storage-sqlite/src/boot/migrations";

@@ -27,6 +27,10 @@ import { ExecutorRegistry } from "../workflows/executors/registry";
 import { recoverIncompleteRuns } from "../workflows/recovery";
 import { retryFailedRun } from "../workflows/resume";
 import { calculateDelay, startRetryPoller, stopRetryPoller } from "../workflows/retry-poller";
+import {
+  decideWorkflowRunPrincipal,
+  serializeWorkflowRunPrincipal,
+} from "../workflows/run-principal";
 import { interpolate } from "../workflows/template";
 import { waitForRunStatus, waitUntil } from "./workflow-wait";
 
@@ -516,7 +520,12 @@ describe("Workflow Retry v2 (Phase 4)", () => {
 
       // Simulate a run that was interrupted after s1 completed
       const runId = crypto.randomUUID();
-      await createWorkflowRun({ id: runId, workflowId: workflow.id, triggerData: {} });
+      await createWorkflowRun({
+        id: runId,
+        workflowId: workflow.id,
+        triggerData: {},
+        principal: serializeWorkflowRunPrincipal(await decideWorkflowRunPrincipal(workflow, null)),
+      });
 
       // Create a completed step for s1
       const step1Id = crypto.randomUUID();
