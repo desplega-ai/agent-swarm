@@ -284,6 +284,86 @@ async function build(engine: Engine) {
       ),
       expected: "blocked",
     };
+    const renamed = (name: string) => ({
+      manifest: JSON.parse(JSON.stringify(digestManifest).replaceAll("task-digest", name)),
+      files: JSON.parse(JSON.stringify(digestFiles).replaceAll("task-digest", name)) as Record<
+        string,
+        string
+      >,
+    });
+    const trackedAssets = (extensionId: string) =>
+      db.query<Record<string, unknown>>(
+        sql`SELECT * FROM extension_assets WHERE "extensionId" = ${extensionId} ORDER BY kind, name`,
+      );
+    const trackedId = (rows: Record<string, unknown>[], kind: string) =>
+      asString(rows.find((row) => row.kind === kind)?.assetId, kind);
+
+    // The released installer creates the identity and its assets, but only enable links it.
+    const neverEnabledName = "legacy-never-enabled";
+    const neverEnabledId = asString(
+      asRecord(
+        (await api("POST", "/api/extensions/install", renamed(neverEnabledName), installer))
+          .extension,
+      ).id,
+      "never-enabled installation",
+    );
+    const neverEnabledAssets = trackedAssets(neverEnabledId);
+    expect(neverEnabledAssets.length === 4, "never-enabled install lacks an asset kind");
+    const neverEnabledSkill = db.get<Record<string, unknown>>(
+      sql`SELECT "ownerAgentId", "isEnabled" FROM skills WHERE id = ${trackedId(neverEnabledAssets, "skill")}`,
+    );
+    const neverEnabledAgentId = asString(
+      neverEnabledSkill?.ownerAgentId,
+      "never-enabled skill owner",
+    );
+    expect(
+      asRecord((await api("GET", `/api/extensions/${neverEnabledId}`)).extension).agentId == null &&
+        neverEnabledSkill?.isEnabled === 0 &&
+        db.get<{ name: string }>(sql`SELECT name FROM agents WHERE id = ${neverEnabledAgentId}`)
+          ?.name === `ext:${neverEnabledName}`,
+      "released install linked its identity or enabled its skill before the first enable",
+    );
+
+    // Activate version 2, edit its cron, then roll back to version 1. The released
+    // reconciler skips the edited schedule, so its row keeps the version 2 hash.
+    const rollbackName = "legacy-rollback";
+    const rollbackV1 = renamed(rollbackName);
+    const rollbackId = asString(
+      asRecord((await api("POST", "/api/extensions/install", rollbackV1, installer)).extension).id,
+      "rollback installation",
+    );
+    await api("POST", `/api/extensions/${rollbackId}/enable`);
+    const rollbackV2 = structuredClone(rollbackV1);
+    rollbackV2.manifest.version = "2.0.0";
+    rollbackV2.manifest.assets.schedules[0].args = { hours: 48 };
+    rollbackV2.files["hooks.ts"] = rollbackV1.files["hooks.ts"]!.replace(
+      'version: "1.0.0"',
+      'version: "2.0.0"',
+    );
+    const staged = asRecord(
+      (await api("POST", "/api/extensions/install", rollbackV2, installer)).extension,
+    );
+    expect(staged.version === 2 && staged.activeVersion === 1, "rollback version 2 was not staged");
+    await api("POST", `/api/extensions/${rollbackId}/activate-version`, { version: 2 });
+    const rollbackAssets = trackedAssets(rollbackId);
+    const rollbackScheduleId = trackedId(rollbackAssets, "schedule");
+    const rollbackCron = "29 7 * * *";
+    await api("PATCH", `/api/schedules/${rollbackScheduleId}`, { cronExpression: rollbackCron });
+    await api("POST", `/api/extensions/${rollbackId}/activate-version`, { version: 1 });
+    const rolledBack = asRecord((await api("GET", `/api/extensions/${rollbackId}`)).extension);
+    const rollbackSchedule = db.get<Record<string, unknown>>(
+      sql`SELECT "scriptArgs", "cronExpression" FROM scheduled_tasks WHERE id = ${rollbackScheduleId}`,
+    );
+    const rollbackRow = (rows: Record<string, unknown>[]) =>
+      rows.find((row) => row.kind === "schedule")?.seededHash;
+    expect(
+      rolledBack.activeVersion === 1 &&
+        rolledBack.enabled === true &&
+        JSON.parse(asString(rollbackSchedule?.scriptArgs, "rollback arguments")).hours === 48 &&
+        rollbackSchedule?.cronExpression === rollbackCron &&
+        rollbackRow(trackedAssets(rollbackId)) === rollbackRow(rollbackAssets),
+      "released rollback did not keep the edited version 2 schedule and its hash",
+    );
 
     // Check eligibility before adding any historical blockers or edits.
     const originals: Record<string, unknown[]> = {};
@@ -516,6 +596,17 @@ async function build(engine: Engine) {
       mcpId,
       actorTaskId,
       blockerScheduleId: blockerSchedule.id,
+      neverEnabled: {
+        extensionId: neverEnabledId,
+        agentId: neverEnabledAgentId,
+        assets: neverEnabledAssets,
+      },
+      rollback: {
+        extensionId: rollbackId,
+        agentId: asString(rolledBack.agentId, "rollback identity"),
+        assets: rollbackAssets,
+        cron: rollbackCron,
+      },
     };
     db.close();
     const out = join(import.meta.dir, "ext-assets-db");
