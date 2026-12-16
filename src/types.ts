@@ -1333,6 +1333,8 @@ export const CreateTaskOptionsSchema = z.object({
    * `followUpConfig` always wins.
    */
   inheritParentFollowUpConfig: z.boolean().optional(),
+  /** Same continuation rule as `inheritParentFollowUpConfig`: carry parent `metadata` unless explicitly set. */
+  inheritParentMetadata: z.boolean().optional(),
   followUpConfig: FollowUpConfigSchema.optional(),
   requestedByUserId: z.string().optional(),
   contextKey: z.string().optional(),

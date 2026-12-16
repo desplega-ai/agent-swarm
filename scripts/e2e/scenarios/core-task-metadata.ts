@@ -100,6 +100,62 @@ export const coreTaskMetadata: Scenario = {
         asRecord(resumed.metadata).nativeAgent === "reviewer",
         "resume follow-up preserved metadata.nativeAgent",
       );
+
+      // 5. MCP send-task resume inherits parent metadata unless explicitly overridden.
+      const inheritedResume = await expectToolOk(conn, "send-task", {
+        task: `resume inheriting metadata ${ctx.nonce}`,
+        agentId,
+        taskType: "resume",
+        parentTaskId: mcpTaskId,
+        routingReason: "continuity",
+        routingNote: "testing send-task resume metadata inheritance",
+      });
+      const inheritedId = String(asRecord(asRecord(inheritedResume.data).task).id);
+      cleanup.push(inheritedId);
+      const inheritedRead = await readTask(ctx, inheritedId);
+      expect(
+        asRecord(inheritedRead.metadata).nativeAgent === "reviewer",
+        "send-task resume inherited parent metadata.nativeAgent",
+      );
+
+      const overriddenResume = await expectToolOk(conn, "send-task", {
+        task: `resume overriding metadata ${ctx.nonce}`,
+        agentId,
+        taskType: "resume",
+        parentTaskId: mcpTaskId,
+        routingReason: "continuity",
+        routingNote: "testing send-task resume explicit metadata override",
+        metadata: { nativeAgent: "planner" },
+      });
+      const overriddenId = String(asRecord(asRecord(overriddenResume.data).task).id);
+      cleanup.push(overriddenId);
+      const overriddenRead = await readTask(ctx, overriddenId);
+      expect(
+        asRecord(overriddenRead.metadata).nativeAgent === "planner",
+        "send-task resume explicit metadata overrides parent metadata",
+      );
+
+      // 6. MCP create-task-plan forwards item.metadata to persisted tasks.
+      const planRes = await expectToolOk(conn, "create-task-plan", {
+        tasks: [
+          {
+            key: "review-step",
+            task: `planned metadata task ${ctx.nonce}`,
+            agentId,
+            routingReason: "skill",
+            routingNote: "testing create-task-plan metadata forwarding",
+            metadata: { nativeAgent: "reviewer", planStep: 1 },
+          },
+        ],
+      });
+      const createdList = asRecord(planRes.data).tasks as Array<Record<string, unknown>>;
+      expect(Array.isArray(createdList) && createdList.length === 1, "create-task-plan created 1 task");
+      const plannedTaskId = String(createdList[0]?.id);
+      cleanup.push(plannedTaskId);
+      const plannedRead = await readTask(ctx, plannedTaskId);
+      const plannedMeta = asRecord(plannedRead.metadata);
+      expect(plannedMeta.nativeAgent === "reviewer", "create-task-plan persisted metadata.nativeAgent");
+      expect(plannedMeta.planStep === 1, "create-task-plan persisted custom metadata keys");
     } finally {
       await conn.close();
       for (const id of cleanup) await cancelQuietly(ctx, id);

@@ -2170,6 +2170,9 @@ export async function createTaskExtended(
       ) {
         options.followUpConfig = parent.followUpConfig;
       }
+      if (parent.metadata && !options.metadata && options.inheritParentMetadata === true) {
+        options.metadata = parent.metadata;
+      }
       if (parent.routingAffinityInvalid && options.inheritParentRoutingAffinity !== false) {
         // Never let a corrupt parent affinity create an apparently untagged
         // continuation. This is a fail-closed quarantine, including recovery.

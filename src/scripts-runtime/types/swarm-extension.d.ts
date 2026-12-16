@@ -107,6 +107,7 @@ declare module "swarm-extension" {
     inheritParentRequester?: boolean | undefined;
     inheritParentRoutingAffinity?: boolean | undefined;
     inheritParentFollowUpConfig?: boolean | undefined;
+    inheritParentMetadata?: boolean | undefined;
     followUpConfig?:
       | {
           disabled?: boolean | undefined;

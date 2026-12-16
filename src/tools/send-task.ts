@@ -613,6 +613,7 @@ export async function sendTaskHandler(
     // parent's followUpConfig. A `resume` re-delegation (the reroute-decision
     // template) continues the parent's work, so it keeps it.
     inheritParentFollowUpConfig: taskType === "resume",
+    inheritParentMetadata: taskType === "resume",
     outputSchema,
     metadata,
     routingReason: effectiveRoutingReason,
