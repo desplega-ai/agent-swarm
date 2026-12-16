@@ -1200,8 +1200,31 @@ export const builtinReplacedReview: Scenario = {
         "No-Lead boot created a review marker, review task, or approval request",
       );
 
-      // 2. Register Lead first so task #1 is created and verified pending before the simulated Lead polls.
+      // 2. Worker registrations and reconnects never trigger a review check; only Lead registration does.
       const beforeInitialCheck = await reviewCheckLogCount(fixture);
+      const preLeadWorkerResp = await fixture.api("POST", "/api/agents", {
+        body: { name: `review-worker-prelead-${ctx.nonce}`, isLead: false },
+      });
+      expectStatus(preLeadWorkerResp, [201], "Register worker before Lead exists");
+      expect(
+        asRecord(preLeadWorkerResp.json).isLead === false,
+        "Worker registered before Lead unexpectedly became Lead",
+      );
+      const preLeadWorkerReconnect = await fixture.api("POST", "/api/agents", {
+        agentId: meta.worker,
+        body: { name: `review-worker-reconnect-${ctx.nonce}`, isLead: true },
+      });
+      expectStatus(preLeadWorkerReconnect, [200], "Reconnect worker before Lead exists");
+      expect(
+        asRecord(preLeadWorkerReconnect.json).isLead === false,
+        "Worker reconnect before Lead unexpectedly escalated to Lead",
+      );
+      expect(
+        !marker(fixture.db, REVIEW_MARKER) && reviewTasks(fixture.db).length === 0,
+        "Worker registration or reconnect created a review marker or review task",
+      );
+
+      // Register Lead first so task #1 is created and verified pending before the simulated Lead polls.
       const leadName = `review-lead-${ctx.nonce}`;
       const leadRegistered = await fixture.api("POST", "/api/agents", {
         body: { name: leadName, isLead: true },
@@ -1210,6 +1233,10 @@ export const builtinReplacedReview: Scenario = {
       const leadId = asString(asRecord(leadRegistered.json).id, "Registered Lead ID");
 
       await waitForReviewChecks(fixture, beforeInitialCheck + 1, "Initial Lead review check");
+      expect(
+        (await reviewCheckLogCount(fixture)) === beforeInitialCheck + 1,
+        "Worker registration or reconnect before Lead emitted a lead-registered review check",
+      );
       expect(
         reviewTasks(fixture.db).length === 1 && Boolean(marker(fixture.db, REVIEW_MARKER)),
         "Registering the Lead did not create the review task and marker",
@@ -1310,10 +1337,47 @@ export const builtinReplacedReview: Scenario = {
         "Stopped Lead unexpectedly created an approval request",
       );
 
-      // 3. Restart and re-register Lead: server resumes unresolved work in task #2.
-      // Verify task #2 is pending before starting the simulated Lead.
+      // 3. Restart: worker registration and reconnect while Lead exists and retry work is ready
+      // must not trigger a check; Lead reconnect (even without isLead in body) resumes in task #2.
       await fixture.restart();
-      await reregisterLead(fixture, leadId, leadName);
+      const beforeRetryCheck = await reviewCheckLogCount(fixture);
+      const postLeadWorkerResp = await fixture.api("POST", "/api/agents", {
+        body: { name: `review-worker-postlead-${ctx.nonce}`, isLead: false },
+      });
+      expectStatus(postLeadWorkerResp, [201], "Register worker while Lead exists");
+      expect(
+        asRecord(postLeadWorkerResp.json).isLead === false,
+        "Worker registered while Lead exists unexpectedly became Lead",
+      );
+      const postLeadWorkerReconnect = await fixture.api("POST", "/api/agents", {
+        agentId: meta.worker,
+        body: { name: `review-worker-reconnect-2-${ctx.nonce}`, isLead: true },
+      });
+      expectStatus(postLeadWorkerReconnect, [200], "Reconnect worker while Lead exists");
+      expect(
+        asRecord(postLeadWorkerReconnect.json).isLead === false,
+        "Worker reconnect while Lead exists unexpectedly escalated to Lead",
+      );
+      expect(
+        reviewTasks(fixture.db).length === 1,
+        "Worker registration or reconnect created retry review task #2",
+      );
+
+      const leadReconnectNoFlag = await fixture.api("POST", "/api/agents", {
+        agentId: leadId,
+        body: { name: leadName },
+      });
+      expectStatus(leadReconnectNoFlag, [200], "Reconnect Lead without isLead in body");
+      expect(
+        asRecord(leadReconnectNoFlag.json).id === leadId &&
+          asRecord(leadReconnectNoFlag.json).isLead === true,
+        "Lead reconnect without isLead in body did not preserve Lead status",
+      );
+      await waitForReviewChecks(fixture, beforeRetryCheck + 1, "Lead reconnect review check");
+      expect(
+        (await reviewCheckLogCount(fixture)) === beforeRetryCheck + 1,
+        "Worker registration or reconnect while Lead exists emitted a lead-registered review check",
+      );
       const allReviewTasks = reviewTasks(fixture.db);
       expect(
         allReviewTasks.length === 2,
@@ -2820,6 +2884,17 @@ export const builtinReplacedReview: Scenario = {
       );
 
       const beforeReplacementCheck = await reviewCheckLogCount(fixture);
+      const demotedReconnectResp = await fixture.api("POST", "/api/agents", {
+        agentId: leadId,
+        body: { name: leadName, isLead: true },
+      });
+      expectStatus(demotedReconnectResp, [200], "Reconnect demoted former Lead");
+      expect(
+        asRecord(demotedReconnectResp.json).isLead === false &&
+          reviewTasks(fixture.db).find((row) => row.id === staleTaskId)?.status === "pending",
+        "Demoted Lead reconnect escalated to Lead or altered the stale review task",
+      );
+
       const replacementLeadName = `review-lead-replacement-${ctx.nonce}`;
       const replacementLeadResp = await fixture.api("POST", "/api/agents", {
         apiKey: admin.token,
@@ -2840,6 +2915,10 @@ export const builtinReplacedReview: Scenario = {
         fixture,
         beforeReplacementCheck + 1,
         "Stale Lead replacement review check",
+      );
+      expect(
+        (await reviewCheckLogCount(fixture)) === beforeReplacementCheck + 1,
+        "Demoted Lead reconnect emitted a lead-registered review check",
       );
 
       const tasksAfterReplacement = reviewTasks(fixture.db);

@@ -50,7 +50,7 @@ import {
 import * as z from "zod";
 import "../../prompts/extension-templates";
 import { resolveTemplate } from "../../prompts/resolver";
-import { type AgentTask, type ApproverConfig, isTerminalTaskStatus } from "../../types";
+import { type Agent, type AgentTask, type ApproverConfig, isTerminalTaskStatus } from "../../types";
 import { runWithoutRequestAuth } from "../../utils/request-auth-context";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { isActiveUser } from "../access-summary";
@@ -474,6 +474,15 @@ async function ensureReviewOnce(trigger: ReplacedReviewTrigger): Promise<Replace
 /** Never throw: a trigger must not break boot or registration. The check logs its outcome. */
 export function triggerReplacedAssetsReview(trigger: ReplacedReviewTrigger): void {
   ensureReplacedAssetsReview(trigger).catch(() => undefined);
+}
+
+/**
+ * Check for replaced-asset review work after an agent registers, joins, or
+ * reconnects. Worker registrations return at once without starting a check.
+ */
+export function triggerReplacedAssetsReviewForRegisteredAgent(agent: Pick<Agent, "isLead">): void {
+  if (!agent.isLead) return;
+  triggerReplacedAssetsReview("lead-registered");
 }
 
 let bootTimer: ReturnType<typeof setTimeout> | null = null;

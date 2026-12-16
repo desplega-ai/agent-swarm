@@ -36,7 +36,7 @@ import {
   modelProfileRefError,
 } from "../be/db/model-profiles";
 import { createEvent } from "../be/events";
-import { triggerReplacedAssetsReview } from "../be/extensions/replaced-review-task";
+import { triggerReplacedAssetsReviewForRegisteredAgent } from "../be/extensions/replaced-review-task";
 import { setAgentHarnessCliVersion } from "../be/harness-model-support";
 import { checkProfileForAgent, formatProfileCheckFailures } from "../be/model-profile-check";
 import {
@@ -949,7 +949,7 @@ export async function handleAgentRegister(
     // be null here. (Same value as before; this only affects the compile-time
     // type used to check the response schema.)
     // A Lead that registers or reconnects retries the replaced-asset review.
-    if (result.agent!.isLead) triggerReplacedAssetsReview("lead-registered");
+    triggerReplacedAssetsReviewForRegisteredAgent(result.agent!);
 
     const pollRequired = result.agent!.isLead && isLeadChannelMonitoringEnabled();
     registerAgent.respond(res, result.created ? 201 : 200, {
