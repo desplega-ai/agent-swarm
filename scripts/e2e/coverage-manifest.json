@@ -425,6 +425,10 @@
       "description": "A pre.credential.select extension filters and reorders the keys GET /api/keys/available returns; no hook, a throw, a timeout, a block or a key not offered leaves the list unchanged",
       "scenarios": ["credential-select-hook"]
     },
+    "extension-schedule-veto": {
+      "description": "A pre.schedule.fire extension blocks run-now before dispatch: HTTP 409 and an MCP tool error, no task, a recurring schedule keeps its next run and no lastRunAt, a one-time schedule is consumed; an untagged schedule still runs",
+      "scenarios": ["schedule-fire-veto"]
+    },
     "extension-native-tools": {
       "description": "The real hook and codex-hook commands report native tool calls to an extension: sentinel blocked, rewritten, control passes, API down passes, no extension means no round trip",
       "scenarios": ["native-tool-hooks"]
@@ -741,7 +745,13 @@
     },
     "script-sdk-calls": {
       "description": "A script drives ctx.swarm (kv, agent, tasks, memory rating aliases, read-only SQL), ctx.fs/ctx.sh scratch filesystem and ctx.stdlib on both executors, with effects visible through the API. Failed calls throw a typed SwarmToolError, and an unknown ctx.swarm method names the closest exposed ones.",
-      "scenarios": ["script-sdk-calls", "script-memory-rate", "script-tool-errors"]
+      "scenarios": [
+        "script-sdk-calls",
+        "script-memory-rate",
+        "script-tool-errors",
+        "script-fs-private-agent-fs",
+        "script-fs-stored-agent-fs-url"
+      ]
     },
     "script-tool-idempotency": {
       "description": "An Idempotency-Key on the scripts MCP bridge runs a write once and answers repeats from the first result; read-only tools, refusals and unkeyed calls run every time, and keys are scoped to the caller. One-off runs dedupe with an explicit per-call key, or with a run-level idempotencyKey on the script-run tool or API that keys every call, nested script_run included. A durable run re-executed after an API restart repeats none of its ctx.swarm writes.",

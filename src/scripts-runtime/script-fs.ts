@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Bash, IFileSystem } from "just-bash";
 import { placeholderForConfigKey } from "./credential-broker";
 import type { ScriptAgentFsDescriptor } from "./executors/types";
@@ -50,6 +51,16 @@ export type ScriptFs = {
 };
 
 type Session = { fs: IFileSystem; bash: Bash };
+
+// Set while the agent-fs drive adapter sends a request. The quickjs egress
+// guard lets only these requests reach an operator-set private agent-fs
+// origin; a script's own fetch of that origin follows the policy.
+const agentFsDriveCalls = new AsyncLocalStorage<true>();
+
+/** True inside a request the `/afs` drive adapter sends. */
+export function isAgentFsDriveCall(): boolean {
+  return agentFsDriveCalls.getStore() === true;
+}
 
 function notConfigured(path: string): Error {
   return new Error(
@@ -118,7 +129,8 @@ async function openSession(agentFs: ScriptAgentFsDescriptor | undefined): Promis
       orgId: agentFs.orgId,
       driveId: agentFs.driveId,
       // Late-bound: each executor patches (and quickjs scopes per run) the global fetch.
-      fetch: async (input, init) => limitBody(await globalThis.fetch(input, init)),
+      fetch: async (input, init) =>
+        limitBody(await agentFsDriveCalls.run(true, () => globalThis.fetch(input, init))),
       writeMessage: (operation, path) => `swarm script: ${operation} ${path}`,
     });
     fs.mount(AGENT_FS_MOUNT, drive);
