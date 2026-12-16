@@ -139,3 +139,25 @@ test("a value of every column type of the Postgres chain copies and compares equ
     equal: true,
   });
 });
+
+test("every foreign key of copied Postgres chain tables is deferrable", async () => {
+  const db = createPostgresClient(chain.url, { max: 1 });
+  try {
+    const nonDeferrable = await db.query<{ table: string; constraint: string }>(
+      `SELECT c.relname AS "table", con.conname AS "constraint"
+         FROM pg_constraint con
+         JOIN pg_class c ON c.oid = con.conrelid
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = current_schema() AND con.contype = 'f'
+          AND NOT con.condeferrable
+          AND c.relname <> ALL ($1::text[])
+        ORDER BY 1, 2`,
+      [`{${[...NOT_COPIED].join(",")}}`],
+    );
+    // db-copy runs SET CONSTRAINTS ALL DEFERRED and copies tables in name order,
+    // so a non-deferrable FK on a copied table fails whenever child rows precede parent rows.
+    expect(nonDeferrable).toEqual([]);
+  } finally {
+    await db.close();
+  }
+});
