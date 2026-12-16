@@ -22,7 +22,7 @@ import {
   PROTECTED_SOURCES,
   TTL_DEFAULTS,
 } from "../constants";
-import { emitMemoryChanged, memoryChangedEvent } from "../events";
+import { emitMemoryChanged, memoryChangedEvent, memoryPurgedEvent } from "../events";
 import { isLearningKey, isLongtermKey, LONGTERM_ROOT, tierSource } from "../key-paths";
 import { recencyDecay } from "../reranker";
 import { REVIEW_TASK_RULE } from "../review-recall-filter";
@@ -1213,7 +1213,13 @@ export class StorageMemoryStore implements MemoryStore {
         const ids = await repo.filterStillExpired(batch);
         if (ids.length === 0) return 0;
         await this.purgeByIds(ids);
-        return repo.deleteMemoriesByIds(ids);
+        const deleted = await repo.deleteMemoriesByIds(ids);
+        // One event per committed batch, ids only: never one per row.
+        if (deleted > 0) {
+          const event = memoryPurgedEvent(ids);
+          storage.afterCommit(() => emitMemoryChanged(event));
+        }
+        return deleted;
       });
     }
 

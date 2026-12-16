@@ -1542,7 +1542,11 @@ export async function handleMemory(
         const rateContextKey = Array.isArray(rateContextKeyHeader)
           ? rateContextKeyHeader[0]
           : rateContextKeyHeader;
-        const result = await applyRating(ratingEvents, { taskId, contextKey: rateContextKey });
+        const result = await applyRating(ratingEvents, {
+          taskId,
+          contextKey: rateContextKey,
+          actorAgentId: myAgentId,
+        });
         applied += result.applied;
         for (const r of result.rejected) {
           rejected.push({ memoryId: r.event.memoryId, reason: r.reason });
