@@ -300,6 +300,9 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
   const foreignExtensionId = crypto.randomUUID();
   const ownerExtensionId = crypto.randomUUID();
   const childWorkflowId = crypto.randomUUID();
+  const startedChildWorkflowId = crypto.randomUUID();
+  const crashRunId = crypto.randomUUID();
+  const crashStepId = crypto.randomUUID();
   const cases = [
     null,
     "invalid JSON",
@@ -402,6 +405,48 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
         `${ownerName}-child`,
         JSON.stringify({ nodes: [{ id: "child", type: "agent-task", config: { template: "x" } }] }),
       ]);
+      // A crash stopped this step after it started its child and before the step parked.
+      const childEvent = `${eventName}.child`;
+      const crashWorkflowId = crypto.randomUUID();
+      const startedChildRunId = crypto.randomUUID();
+      const startedChildStepId = crypto.randomUUID();
+      db.run("INSERT INTO workflows (id, name, definition) VALUES (?, ?, ?)", [
+        startedChildWorkflowId,
+        `${ownerName}-started-child`,
+        JSON.stringify({
+          nodes: [{ id: "pause", type: "wait", config: { mode: "event", eventName: childEvent } }],
+        }),
+      ]);
+      db.run("INSERT INTO workflows (id, name, definition) VALUES (?, ?, ?)", [
+        crashWorkflowId,
+        `${ownerName}-crash`,
+        JSON.stringify({
+          onNodeFailure: "fail",
+          nodes: [
+            { id: "unsafe", type: "sub-workflow", config: { workflowId: startedChildWorkflowId } },
+          ],
+        }),
+      ]);
+      db.run(
+        "INSERT INTO workflow_runs (id, workflowId, status, context, principal) VALUES (?, ?, 'running', '{}', NULL)",
+        [crashRunId, crashWorkflowId],
+      );
+      db.run(
+        "INSERT INTO workflow_run_steps (id, runId, nodeId, nodeType, status) VALUES (?, ?, 'unsafe', 'sub-workflow', 'running')",
+        [crashStepId, crashRunId],
+      );
+      db.run(
+        "INSERT INTO workflow_runs (id, workflowId, status, context, parentStepId, parentStepAttempt) VALUES (?, ?, 'waiting', '{}', ?, 0)",
+        [startedChildRunId, startedChildWorkflowId, crashStepId],
+      );
+      db.run(
+        "INSERT INTO workflow_run_steps (id, runId, nodeId, nodeType, status) VALUES (?, ?, 'pause', 'wait', 'waiting')",
+        [startedChildStepId, startedChildRunId],
+      );
+      db.run(
+        "INSERT INTO wait_states (id, workflowRunId, workflowRunStepId, mode, eventName, eventScope) VALUES (?, ?, ?, 'event', ?, 'run')",
+        [crypto.randomUUID(), startedChildRunId, startedChildStepId, childEvent],
+      );
       const deletedWorker = JSON.stringify({ ok: true, agentId: deletedWorkerId });
       return [...cases, null, deletedWorker, deletedWorker].map((principal, index) => {
         const workflowId = crypto.randomUUID();
@@ -520,6 +565,29 @@ async function checkHistoricalPrincipals(ctx: ScenarioContext): Promise<void> {
     expect(
       !fixture.db.get(sql`SELECT 1 FROM workflow_runs WHERE "workflowId" = ${childWorkflowId}`),
       "caller review started the child workflow",
+    );
+    // Boot recovery pauses the crashed step for caller review after its child started.
+    // The deletion of that child must still settle the step.
+    await waitForStep(fctx, crashRunId, "unsafe", "waiting");
+    const crashed = await getRunDetail(fctx, crashRunId);
+    expect(
+      crashed.run.status === "waiting" && String(crashed.run.error).includes("caller review"),
+      `recovery did not pause the started sub-workflow step: ${crashed.run.status} ${String(crashed.run.error)}`,
+    );
+    expect(
+      fixture.db.get(sql`SELECT 1 FROM workflow_runs WHERE "parentStepId" = ${crashStepId}`),
+      "the paused step lost its started child run",
+    );
+    expectStatus(
+      await fixture.api("DELETE", `/api/workflows/${startedChildWorkflowId}`),
+      [204],
+      "delete the started child workflow",
+    );
+    expectStatus(await fixture.api("POST", "/api/heartbeat/sweep"), [200], "rerun recovery");
+    const settled = await expectRunStatus(fctx, crashRunId, "failed");
+    expect(
+      settled.run.error === `Child workflow run of step ${crashStepId} was deleted`,
+      `the deleted child did not settle the paused step: ${String(settled.run.error)}`,
     );
   } finally {
     await fixture.stop();

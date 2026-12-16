@@ -1,5 +1,5 @@
 import { getWorkflowRun, updateWorkflowRun, updateWorkflowRunStep } from "../be/db";
-import { getRunLineageBlock } from "../be/db/workflow-runs";
+import { getChildWorkflowRunId, getRunLineageBlock } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import type { RetryPolicy, WorkflowRunStep } from "../types";
 
@@ -205,10 +205,13 @@ export async function checkpointStepPrincipalPause(
 ): Promise<void> {
   await getStorage().transaction(async () => {
     if (!(await holdsFence(runId, stepId, fence))) return;
+    // Recovery can pause an attempt after it started its child.
+    // The end or deletion of that child still settles the step.
+    const childStarted = (await getChildWorkflowRunId(stepId, fence.retryCount)) !== null;
     await updateWorkflowRunStep(stepId, {
       status: "waiting",
       error,
-      diagnostics: JSON.stringify({ principalReviewRequired: true }),
+      ...(childStarted ? {} : { diagnostics: JSON.stringify({ principalReviewRequired: true }) }),
     });
     await updateWorkflowRun(runId, { status: "waiting", error });
   });
