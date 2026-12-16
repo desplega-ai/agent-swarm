@@ -188,7 +188,7 @@ export async function listAgentHistory(agentId?: string): Promise<AgentHistoryEv
 
 const EXTENSION_MIGRATION_ACTOR = "system:extension-migration";
 
-function formatLogToken(value: string): string {
+export function formatLogToken(value: string): string {
   const scrubbed = scrubSecrets(value);
   if (/^[A-Za-z0-9._:/@-]+$/.test(scrubbed)) return scrubbed;
   return JSON.stringify(scrubbed).replace(
@@ -197,7 +197,7 @@ function formatLogToken(value: string): string {
   );
 }
 
-function formatSingleLineLogText(value: string): string {
+export function formatSingleLineLogText(value: string): string {
   return scrubSecrets(value)
     .replaceAll("\r", "\\r")
     .replaceAll("\n", "\\n")

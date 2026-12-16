@@ -59,7 +59,9 @@ export function ProfilesView({
           if (!profile) return null;
           return (
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-mono font-semibold">{profile.name}</span>
+              <span className="max-w-full shrink-0 truncate font-mono font-semibold">
+                {profile.name}
+              </span>
               <ManagedByBadge managedBy={profile.managedBy} />
             </span>
           );

@@ -63,6 +63,10 @@ test("a managed schedule saves only timing and its fork keeps the package depend
       "href",
       `/settings/extensions/${extension.id}`,
     );
+    // The rendered text keeps the case of the extension name. The tag style is uppercase.
+    await expect(tab.getByTestId("managed-by-badge")).toHaveText("task-digest", {
+      useInnerText: true,
+    });
     const url = new URL(tab.url()).pathname;
     expect(url).toMatch(/^\/schedules\/[^/]+$/);
     const remove = tab.getByRole("button", { name: "Delete", exact: true });
@@ -147,6 +151,58 @@ test("a managed schedule saves only timing and its fork keeps the package depend
       await api.post(`${path}/disable`, {});
       await api.delete(path);
     }
+  }
+  await clean.assertClean();
+});
+
+test("a long extension name leaves the asset name readable in the list @local", async ({
+  api,
+  page,
+  seed,
+  clean,
+}) => {
+  test.skip(!seed, "remote run without seed");
+  const longName = "task-digest-for-the-platform-reliability-and-on-call-rotation-team";
+  const { extension } = await api.post<Installation>("/api/extensions/install", {
+    template: "task-digest",
+  });
+  const path = `/api/extensions/${extension.id}`;
+  try {
+    await api.post(`${path}/enable`, {});
+    // Only catalog packages install here, so the list response carries the long name.
+    await page.route(
+      (url) => url.pathname === "/api/scheduled-tasks",
+      async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        for (const schedule of body.scheduledTasks ?? []) {
+          if (schedule.managedBy) schedule.managedBy.extensionName = longName;
+        }
+        await route.fulfill({ response, json: body });
+      },
+    );
+    // At this width the name column cannot hold the name and the full chip.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await page.goto("/schedules");
+    const badge = page.getByRole("link", { name: `Managed by extension ${longName}` });
+    await expect(badge).toHaveText(longName, { useInnerText: true });
+    const layout = await badge.evaluate((chip) => {
+      const cell = chip.parentElement as HTMLElement;
+      const name = cell.firstElementChild as HTMLElement;
+      return {
+        cell: cell.getBoundingClientRect().width,
+        name: name.getBoundingClientRect().width,
+        nameText: name.scrollWidth,
+        icon: (chip.querySelector("svg") as SVGElement).getBoundingClientRect().width,
+      };
+    });
+    expect(layout.icon).toBeCloseTo(12, 0);
+    // The chip gives up its width first. The asset name stays in full.
+    expect(layout.name).toBeGreaterThanOrEqual(Math.min(layout.nameText, layout.cell) - 1);
+  } finally {
+    await page.goto("/settings/connections");
+    await api.post(`${path}/disable`, {});
+    await api.delete(path);
   }
   await clean.assertClean();
 });
@@ -245,7 +301,12 @@ test("the Coder preview requires a new selection after a change and copies instr
     expect(await workers()).toEqual(before);
     await followAsset(page, extension.id, name);
     const sheet = page.getByRole("dialog", { name: new RegExp(name) });
-    await expect(sheet.getByTestId("managed-by-badge")).toHaveText("worker-profiles");
+    await expect(sheet.getByTestId("managed-by-badge")).toHaveText("worker-profiles", {
+      useInnerText: true,
+    });
+    await expect(sheet.getByText("CLAUDE.md", { exact: true })).toHaveText("CLAUDE.md", {
+      useInnerText: true,
+    });
     await expect(sheet.getByRole("heading", { name: "Setup script" })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Edit profile" })).toHaveCount(0);
     const sourcePath = `/api/agent-profiles/${new URL(page.url()).searchParams.get("profile")}`;

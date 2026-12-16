@@ -149,7 +149,7 @@ export default function SchedulesPage() {
         minWidth: 200,
         cellRenderer: (params: ICellRendererParams<ScheduledTaskSummary>) => (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-semibold">{params.value}</span>
+            <span className="max-w-full shrink-0 truncate font-semibold">{params.value}</span>
             {showOwnership && <ManagedByBadge managedBy={params.data?.managedBy} />}
           </span>
         ),

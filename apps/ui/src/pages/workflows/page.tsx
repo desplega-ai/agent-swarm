@@ -164,7 +164,7 @@ export default function WorkflowsPage() {
         minWidth: 200,
         cellRenderer: (params: ICellRendererParams<WorkflowSummary>) => (
           <span className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-semibold" title={params.value}>
+            <span className="max-w-full shrink-0 truncate font-semibold" title={params.value}>
               {params.value}
             </span>
             {showOwnership && <ManagedByBadge managedBy={params.data?.managedBy} />}

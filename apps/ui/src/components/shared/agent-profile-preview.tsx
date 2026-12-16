@@ -122,7 +122,8 @@ export function AgentProfilePreview({
           <CollapsibleSection
             key={field}
             title={label}
-            titleClassName="font-mono"
+            // A file name is an identifier: keep its case.
+            titleClassName="font-mono normal-case"
             badge={
               <span className="font-mono text-xs tabular-nums text-muted-foreground">
                 {files[field] ? `${lineCount(files[field])} lines` : "Empty"}

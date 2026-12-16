@@ -7,6 +7,7 @@ import {
   type TrustedBuiltinEntry,
 } from "@desplega/extensions/install-policy";
 import { getStorage } from "@/be/storage";
+import { formatLogToken, formatSingleLineLogText } from "../be/agent-history";
 import {
   type AssetPlan,
   type AssetRef,
@@ -678,8 +679,8 @@ async function syncEnabledExtensions(extensions: Extension[]): Promise<void> {
       await enableExtension(extension.id);
     } catch (error) {
       console.error(
-        `[extensions] Reload failed for ${extension.name}:`,
-        scrubSecrets(error instanceof Error ? error.message : String(error)),
+        `[extensions] Reload failed for ${formatLogToken(extension.name)}:`,
+        formatSingleLineLogText(error instanceof Error ? error.message : String(error)),
       );
     }
   }
@@ -736,8 +737,8 @@ export async function loadEnabledExtensions(): Promise<void> {
       await enableExtension(extension.id);
     } catch (error) {
       console.error(
-        `[extensions] Load failed for ${extension.name}:`,
-        scrubSecrets(error instanceof Error ? error.message : String(error)),
+        `[extensions] Load failed for ${formatLogToken(extension.name)}:`,
+        formatSingleLineLogText(error instanceof Error ? error.message : String(error)),
       );
     }
   }
