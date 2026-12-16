@@ -406,28 +406,31 @@ class ApprovalRespondError extends Error {
  * only branch invoking it.
  */
 async function throwTriggerSchemaErrorIfMatch(res: Response, genericLabel: string): Promise<never> {
+  let serverError: string | undefined;
   try {
     const body = (await res.json()) as unknown;
-    if (
-      body !== null &&
-      typeof body === "object" &&
-      (body as { error?: unknown }).error === "TriggerSchemaError"
-    ) {
-      const message =
-        typeof (body as { message?: unknown }).message === "string"
-          ? (body as { message: string }).message
-          : "Trigger schema validation failed";
-      const rawDetails = (body as { details?: unknown }).details;
-      const details = Array.isArray(rawDetails)
-        ? rawDetails.filter((d): d is string => typeof d === "string")
-        : [];
-      throw new TriggerSchemaApiError(message, details);
+    if (body !== null && typeof body === "object") {
+      const error = (body as { error?: unknown }).error;
+      if (error === "TriggerSchemaError") {
+        const message =
+          typeof (body as { message?: unknown }).message === "string"
+            ? (body as { message: string }).message
+            : "Trigger schema validation failed";
+        const rawDetails = (body as { details?: unknown }).details;
+        const details = Array.isArray(rawDetails)
+          ? rawDetails.filter((d): d is string => typeof d === "string")
+          : [];
+        throw new TriggerSchemaApiError(message, details);
+      }
+      if (typeof error === "string" && error) {
+        serverError = error;
+      }
     }
   } catch (e) {
     if (e instanceof TriggerSchemaApiError) throw e;
     // fall through to the generic throw below
   }
-  throw new Error(`${genericLabel}: ${res.status}`);
+  throw new Error(serverError || `${genericLabel}: ${res.status}`);
 }
 
 /**

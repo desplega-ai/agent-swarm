@@ -591,7 +591,7 @@ test.describe("built-in extensions @local", () => {
     const core = (await getBuiltins(api))("swarm-core");
     const plain = await getReplaced(api, "script", "fetch-readable");
     expect(plain.differingFields).toEqual([]);
-    const asLead = async (method: "POST" | "DELETE", path: string, body?: unknown) => {
+    const asLead = async (method: "POST" | "PUT" | "DELETE", path: string, body?: unknown) => {
       const res = await fetch(`${swarm.apiUrl}${path}`, {
         method,
         headers: {
@@ -601,17 +601,20 @@ test.describe("built-in extensions @local", () => {
         },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-      expect(res.ok, `${method} ${path} as the Lead failed: ${res.status}`).toBe(true);
       const text = await res.text();
+      expect(res.ok, `${method} ${path} as the Lead failed: ${res.status} ${text}`).toBe(true);
       return (text ? JSON.parse(text) : {}) as { id: string };
     };
     const workflows = await api.get<Owned[]>("/api/workflows");
     const { schedules } = await api.get<{ schedules: Owned[] }>("/api/schedules");
-    const managedWorkflow = workflows.find((w) => w.managedBy);
+    const managedWorkflow =
+      workflows.find((w) => w.managedBy && w.name === "dreaming") ??
+      workflows.find((w) => w.managedBy);
     const managedSchedule = schedules.find((s) => s.managedBy);
     expect(managedWorkflow && managedSchedule, "No managed workflow or schedule").toBeTruthy();
     const nonce = Date.now();
     const forks: { kind: "workflow" | "schedule"; id: string }[] = [];
+    const expectedRefusals: unknown[] = [];
     const admin = await asUser(seed!.user.id);
     const tab = await admin.open();
     const pageErrors: string[] = [];
@@ -639,15 +642,36 @@ test.describe("built-in extensions @local", () => {
       await btn(dialog, "Cancel").click();
       await expect(dialog).toBeHidden();
 
-      // Only the creator of a schedule or workflow fork can enable it, so the switch must say why.
+      // Only the creator of a schedule or workflow fork can enable or trigger it,
+      // so both list switches, detail switches, and workflow Trigger must say why.
       for (const [kind, source, name] of [
         ["workflow", managedWorkflow!, "Enable workflow"],
         ["schedule", managedSchedule!, "Enable schedule"],
       ] as const) {
+        const forkName = `${source.name}-lead-${nonce}`;
         const fork = await asLead("POST", `/api/assets/${kind}/${source.id}/fork`, {
-          name: `${source.name}-lead-${nonce}`,
+          name: forkName,
         });
         forks.push({ kind, id: fork.id });
+        const toggleRefusal = expect.stringMatching(
+          new RegExp(`^403 (PUT|PATCH) /api/${kind}s/${fork.id}$`),
+        );
+
+        await tab.goto(`/${kind}s?search=${encodeURIComponent(forkName)}`);
+        const listToggle = tab.getByRole("row").filter({ hasText: forkName }).getByRole("switch");
+        await expect(listToggle).toBeVisible();
+        await expect(listToggle).not.toBeChecked();
+        const listRefused = tab.waitForResponse(
+          (r) =>
+            new URL(r.url()).pathname === `/api/${kind}s/${fork.id}` &&
+            r.request().method() !== "GET",
+        );
+        await listToggle.click();
+        expect((await listRefused).status()).toBe(403);
+        await expect(tab.getByText(/Only the authenticated creator can change/)).toBeVisible();
+        await expect(listToggle).not.toBeChecked();
+        expectedRefusals.push(toggleRefusal);
+
         await tab.goto(`/${kind}s/${fork.id}`);
         const toggle = tab.getByRole("switch", { name }).filter({ visible: true });
         await expect(toggle).not.toBeChecked();
@@ -662,12 +686,38 @@ test.describe("built-in extensions @local", () => {
         await expect(toggle).not.toBeChecked();
         // The admin cannot change this copy, so the page offers the admin's own fork.
         await expect(btn(tab, "Fork")).toBeVisible();
+        expectedRefusals.push(toggleRefusal);
+
+        if (kind === "workflow") {
+          await asLead("PUT", `/api/workflows/${fork.id}`, { enabled: true });
+          for (const viewport of [
+            { width: 1440, height: 900 },
+            { width: 390, height: 844 },
+          ] as const) {
+            await tab.setViewportSize(viewport);
+            await tab.goto(`/workflows/${fork.id}`);
+            const trigger = tab.getByTestId("top-bar-trigger-button");
+            await expect(trigger).toBeEnabled();
+            const triggerRefused = tab.waitForResponse(
+              (r) =>
+                new URL(r.url()).pathname === `/api/workflows/${fork.id}/trigger` &&
+                r.request().method() === "POST",
+            );
+            await trigger.click();
+            expect((await triggerRefused).status()).toBe(403);
+            await expect(
+              tab.getByText(
+                "Only the authenticated creator can change or manually execute this fork. Create your own fork to use another caller.",
+              ),
+            ).toBeVisible();
+            expectedRefusals.push(`403 POST /api/workflows/${fork.id}/trigger`);
+          }
+          await tab.setViewportSize({ width: 1440, height: 900 });
+          const runs = await api.get<{ page: { total: number } }>(`/api/workflows/${fork.id}/runs`);
+          expect(runs.page.total).toBe(0);
+        }
       }
-      expect(refusals).toEqual(
-        forks.map(({ kind, id }) =>
-          expect.stringMatching(new RegExp(`^403 (PUT|PATCH) /api/${kind}s/${id}$`)),
-        ),
-      );
+      expect(refusals).toEqual(expectedRefusals);
       expect(pageErrors).toEqual([]);
     } finally {
       await tab.close();
@@ -755,10 +805,11 @@ test.describe("built-in extensions @local", () => {
         }
 
         // The admin forks the copy from its page and becomes the creator of the fork.
+        const adminForkName = `${name}-admin-${nonce}`;
         await tab.goto(`/${kind}s/${copyId}`);
         await btn(tab, "Fork").click();
         const forkDialog = tab.getByRole("dialog", { name: `Fork ${kind}` });
-        await forkDialog.getByLabel("Name", { exact: true }).fill(`${name}-admin-${nonce}`);
+        await forkDialog.getByLabel("Name", { exact: true }).fill(adminForkName);
         const created = tab.waitForResponse(
           (r) => r.url().endsWith("/fork") && r.request().method() === "POST",
         );
@@ -792,14 +843,32 @@ test.describe("built-in extensions @local", () => {
           await expect(toast).toContainText("a repository URL");
           await expect(tab.getByText(/needs_setup/)).toHaveCount(0);
           await expect(toggle).not.toBeChecked();
+
+          // The list switch on /workflows reports the same setup refusal instead of dropping it.
+          await tab.goto(`/workflows?search=${encodeURIComponent(adminForkName)}`);
+          const listToggle = tab
+            .getByRole("row")
+            .filter({ hasText: adminForkName })
+            .getByRole("switch");
+          await expect(listToggle).toBeVisible();
+          const listSaved = tab.waitForResponse(
+            (r) =>
+              new URL(r.url()).pathname === `/api/workflows/${forkId}` &&
+              r.request().method() !== "GET",
+          );
+          await listToggle.click();
+          expect((await listSaved).status()).toBe(400);
+          const listToast = tab.getByText(/^This workflow needs setup first\. Set /);
+          await expect(listToast).toContainText("a repository URL");
+          await expect(tab.getByText(/needs_setup/)).toHaveCount(0);
+          await expect(listToggle).not.toBeChecked();
         }
       }
       const copyRun = `403 POST /api/schedules/${copies[0]!.id}/run`;
-      expect(refusals).toEqual([
-        copyRun,
-        copyRun,
-        expect.stringMatching(new RegExp(`^400 (PUT|PATCH) /api/workflows/${forks[1]!.id}$`)),
-      ]);
+      const wfSetup = expect.stringMatching(
+        new RegExp(`^400 (PUT|PATCH) /api/workflows/${forks[1]!.id}$`),
+      );
+      expect(refusals).toEqual([copyRun, copyRun, wfSetup, wfSetup]);
       expect(pageErrors).toEqual([]);
     } finally {
       await tab.close();

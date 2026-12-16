@@ -2,6 +2,7 @@ import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-commu
 import { Star, Workflow as WorkflowIcon } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { ALL_WORKFLOW_RUNS_PER_WORKFLOW } from "@/api/client";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
@@ -39,7 +40,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readBooleanParam, readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
-import { isAutomationSetupError } from "@/lib/automation-setup";
+import { automationErrorText, isAutomationSetupError } from "@/lib/automation-setup";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
 import { cn, formatElapsed, formatSmartTime } from "@/lib/utils";
@@ -126,7 +127,13 @@ export default function WorkflowsPage() {
 
   const handleToggleEnabled = useCallback(
     (workflow: WorkflowSummary, enabled: boolean) => {
-      updateWorkflow.mutate({ id: workflow.id, data: { enabled } });
+      updateWorkflow.mutate(
+        { id: workflow.id, data: { enabled } },
+        // The switch stays put on a refusal, so say why (for example a fork caller lock).
+        {
+          onError: (error) => toast.error(automationErrorText(error.message, "workflow")),
+        },
+      );
     },
     [updateWorkflow],
   );

@@ -1700,7 +1700,15 @@ function TopBarTriggerButton({
     <Button
       variant="outline"
       size="sm"
-      onClick={() => triggerWorkflow.mutate({ id: workflowId })}
+      onClick={() =>
+        triggerWorkflow.mutate(
+          { id: workflowId },
+          // A refused trigger starts nothing, so say why (for example a fork caller lock).
+          {
+            onError: (error) => toast.error(automationErrorText(error.message, "workflow")),
+          },
+        )
+      }
       disabled={!enabled || triggerWorkflow.isPending}
       data-testid="top-bar-trigger-button"
     >
@@ -2071,7 +2079,9 @@ function TriggerSchemaSection({
               err.details.length > 0 ? err.details : [err.validationMessage],
             );
           } else {
-            setTestGenericError(err instanceof Error ? err.message : String(err));
+            setTestGenericError(
+              err instanceof Error ? automationErrorText(err.message, "workflow") : String(err),
+            );
           }
         },
       },

@@ -2,6 +2,7 @@ import type { ColDef, ICellRendererParams, RowClickedEvent } from "ag-grid-commu
 import { Clock, Plus, Search, Star } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { useAgents } from "@/api/hooks/use-agents";
 import { useFavoriteToggle } from "@/api/hooks/use-favorites";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
@@ -39,6 +40,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
+import { automationErrorText } from "@/lib/automation-setup";
 import { isRowNavigationSuppressed } from "@/lib/grid-row-click";
 import { matchesSearchTerms, searchText } from "@/lib/list-search";
 import { modelTierLabel } from "@/lib/model-tiers";
@@ -108,7 +110,13 @@ export default function SchedulesPage() {
 
   const handleToggleEnabled = useCallback(
     (schedule: ScheduledTaskSummary, enabled: boolean) => {
-      updateSchedule.mutate({ id: schedule.id, data: { enabled } });
+      updateSchedule.mutate(
+        { id: schedule.id, data: { enabled } },
+        // The switch stays put on a refusal, so say why (for example a fork caller lock).
+        {
+          onError: (error) => toast.error(automationErrorText(error.message, "schedule")),
+        },
+      );
     },
     [updateSchedule],
   );

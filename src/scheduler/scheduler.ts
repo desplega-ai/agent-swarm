@@ -130,10 +130,12 @@ const appSyncRunArgsSchema = z.object({
 /** Wall-clock budget for one scheduled script fire, sandboxed or in-process. */
 const SCHEDULE_SCRIPT_TIMEOUT_MS = 60_000;
 
+const CALLER_REVIEW_PREFIX = "Execution paused for caller review: ";
+
 /** The schedule has no verified caller. Each throw comes before a target dispatch. */
 export class ScheduleCallerReviewError extends Error {
   constructor(reason: string) {
-    super(`Execution paused for caller review: ${reason}`);
+    super(reason.startsWith(CALLER_REVIEW_PREFIX) ? reason : `${CALLER_REVIEW_PREFIX}${reason}`);
     this.name = "ScheduleCallerReviewError";
   }
 }

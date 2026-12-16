@@ -299,6 +299,8 @@ async function timerChecks(ctx: ScenarioContext, fixture: FixtureSut, id: string
     );
     return due;
   };
+  const repeatedCallerReviewPrefix =
+    /Execution paused for caller review:\s*Execution paused for caller review:/i;
   const paused = async (reason: RegExp, target = path) => {
     const before = await timing(target);
     const count = runs().length;
@@ -309,7 +311,12 @@ async function timerChecks(ctx: ScenarioContext, fixture: FixtureSut, id: string
       200,
     );
     const after = await timing(target);
-    expect(found, `missing timer refusal ${reason} (got ${after.lastErrorMessage})`);
+    const diag = String(after.lastErrorMessage ?? "");
+    expect(found, `missing timer refusal ${reason} (got ${diag})`);
+    expect(
+      !repeatedCallerReviewPrefix.test(diag),
+      `timer refusal repeated the caller review prefix: ${diag}`,
+    );
     expect(
       after.enabled === true &&
         after.nextRunAt === due &&
@@ -428,11 +435,32 @@ async function timerChecks(ctx: ScenarioContext, fixture: FixtureSut, id: string
   });
   expectStatus(disarm, [200], "move pending occurrence out of the test window");
   await edit({});
+  // A workflow principal refusal already carries the caller review prefix; the scheduler
+  // must preserve that single prefix instead of repeating it.
+  const retired = crypto.randomUUID();
+  const retiredAt = new Date().toISOString();
+  await fixture.restart({
+    offline: [
+      sql`INSERT INTO extension_identity_retirements (id, "extensionId", "extensionName", "agentSnapshot", "createdAt")
+        VALUES (${retired}, ${id}, 'swarm-dreaming', '{}', ${retiredAt})`,
+      sql`UPDATE workflows SET "createdByAgentId"=${retired} WHERE id=${workflow}`,
+    ],
+  });
+  await paused(/legacy extension runs require ownership conversion/i);
+  expectStatus(
+    await api("PATCH", path, {
+      body: { nextRunAt: new Date(Date.now() + 86400000).toISOString() },
+    }),
+    [200],
+    "move pending occurrence out of the test window after retired-creator check",
+  );
   // The replacement has the original name but no longer has the tracked ID.
   const stale = crypto.randomUUID();
   const replacement = installedAssetId(ctx, coreId, "script", "wait-for-task");
   await fixture.restart({
     offline: [
+      sql`UPDATE workflows SET "createdByAgentId"=NULL WHERE id=${workflow}`,
+      sql`DELETE FROM extension_identity_retirements WHERE id=${retired}`,
       sql`UPDATE scripts SET description='Operator edit' WHERE id=${replacement}`,
       sql`UPDATE extension_assets SET "assetId"=${stale} WHERE "extensionId"=${id} AND kind='workflow' AND "assetId"=${workflow}`,
     ],
@@ -468,11 +496,16 @@ async function timerChecks(ctx: ScenarioContext, fixture: FixtureSut, id: string
   );
   const before = runs().length;
   const refused = await api("POST", `${path}/run`, { agentId: lead });
+  const refusalError = String(asRecord(refused.json).error ?? "");
+  const staleDiag = String((await timing(path)).lastErrorMessage ?? "");
   expect(
-    refused.status >= 400 &&
-      /identity|target|workflow|caller/i.test(refused.text) &&
+    refused.status === 403 &&
+      /^Execution paused for caller review: /i.test(refusalError) &&
+      !repeatedCallerReviewPrefix.test(refusalError) &&
+      !repeatedCallerReviewPrefix.test(staleDiag) &&
+      /identity|target|workflow|caller/i.test(refusalError) &&
       runs().length === before,
-    "a stale workflow ID retained package execution",
+    `a stale workflow ID retained package execution or repeated the caller review prefix (status ${refused.status}): ${refusalError} / diag=${staleDiag}`,
   );
   expect(
     db.query("SELECT id FROM agents").length === 2,
