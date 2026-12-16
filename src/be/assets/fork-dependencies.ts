@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { workflowExecutionNodes } from "@desplega/extensions/workflow-nodes";
 import type { ForkAutomationKind, ForkAutomationRow, ForkDependencyRow } from "@desplega/storage";
 import { assetForkPrincipal } from "../../http/request-principal";
 import { decide } from "../../rbac";
 import type { ForkPackageDependency, ScheduledTask, ScriptRecord, Workflow } from "../../types";
 import { getCurrentRequestAuth } from "../../utils/request-auth-context";
 import { scrubSecrets } from "../../utils/secret-scrubber";
-import { workflowExecutionNodes } from "../../workflows/extension-nodes";
 import { isActiveUser } from "../access-summary";
 import { renderAutomationTokens } from "../automation-preflight";
 import {

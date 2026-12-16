@@ -854,6 +854,8 @@ export interface SessionsRepository {
   ): Promise<void>;
   /** The token's `scriptRun` flag (0/1), or null without the token. */
   findSessionTokenScriptRun(tokenId: string): Promise<number | null>;
+  /** Recheck a worker, runtime or task session for an action that scripts cannot perform. */
+  isLiveNonScriptSession(tokenId: string, agentId: string, now: string): Promise<boolean>;
   /** The token's runtime binding, or null without the token. */
   findSessionTokenRuntime(tokenId: string): Promise<{ runtimeId: string | null } | null>;
   /** Ids of tokens minted by any of the parent tokens. Unordered. */
@@ -1249,13 +1251,11 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
 
   async insertPricingRows(rows: readonly PricingRowDb[]): Promise<void> {
     for (let start = 0; start < rows.length; start += PRICING_BATCH_ROWS) {
-      const values = rows
-        .slice(start, start + PRICING_BATCH_ROWS)
-        .map(
-          (row) =>
-            sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
+      const values = rows.slice(start, start + PRICING_BATCH_ROWS).map(
+        (row) =>
+          sql`(${row.provider}, ${row.model}, ${row.token_class}, ${row.effective_from},
               ${row.price_per_million_usd}, ${row.createdAt}, ${row.lastUpdatedAt})`,
-        );
+      );
       await this.db.run(sql`
         INSERT INTO pricing (${PRICING_COLUMNS}) VALUES ${sqlJoin(values, sql`, `)}`);
     }
@@ -1527,6 +1527,14 @@ export abstract class BaseSessionsRepository implements SessionsRepository {
       SELECT "expiresAt" FROM session_tokens WHERE id = ${tokenId} AND "agentId" = ${agentId} AND ${binding}
       AND "revokedAt" IS NULL AND "expiresAt" > ${now}`);
     return row?.expiresAt ?? null;
+  }
+
+  async isLiveNonScriptSession(tokenId: string, agentId: string, now: string): Promise<boolean> {
+    const row = await this.db.get<{ id: string }>(sql`
+      SELECT id FROM session_tokens
+      WHERE id = ${tokenId} AND "agentId" = ${agentId} AND "controllerId" IS NULL
+        AND "scriptRun" = ${false} AND "revokedAt" IS NULL AND "expiresAt" > ${now}`);
+    return !!row;
   }
 
   async insertSessionToken(t: NewSessionToken): Promise<void> {

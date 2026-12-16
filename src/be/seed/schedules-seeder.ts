@@ -1,4 +1,4 @@
-import { CronExpressionParser } from "cron-parser";
+import { resolveSeededEnabled } from "@desplega/extensions/seed-policy";
 import dailyBlockerDigestConfig from "../../../templates/schedules/daily-blocker-digest/config.json" with {
   type: "text",
 };
@@ -65,22 +65,8 @@ import weeklyHarnessUpgradeCheckConfig from "../../../templates/schedules/weekly
 import weeklyHarnessUpgradeCheckContent from "../../../templates/schedules/weekly-harness-upgrade-check/content.md" with {
   type: "text",
 };
-import type { AutomationIntegrationId, ScheduledTask } from "../../types";
-import {
-  computeContentHash,
-  createScheduledTask,
-  getScheduledTaskByName,
-  getWorkflow,
-  listWorkflows,
-  updateScheduledTask,
-} from "../db";
-import { getScript } from "../scripts/db";
-import { renderDialectSections } from "../seed-skills/render";
-import { getStorage } from "../storage";
-import { resolveSeededEnabled } from "./automation-toggle";
-import { isSeedScriptsEnabled, isSeedWorkflowsEnabled } from "./seed-toggle";
-import { getSeedState } from "./state-db";
-import type { Seeder, SeedItem } from "./types";
+import type { AutomationIntegrationId, ExtensionScheduleAsset, ScheduledTask } from "../../types";
+import { computeContentHash, getWorkflow } from "../db";
 import { canonicalJson } from "./workflows-seeder";
 
 type ScheduleTemplateConfig = {
@@ -90,7 +76,7 @@ type ScheduleTemplateConfig = {
   placeholders?: string[];
   requires?: AutomationIntegrationId[];
   runAllSeedersCandidate?: boolean;
-  /** Explicit, reviewed opt-in into the auto-enable policy — see ./automation-toggle. */
+  /** Explicit, reviewed opt-in into the auto-enable policy. See @desplega/extensions/seed-policy. */
   autoEnableCandidate?: boolean;
   tags?: string[];
 };
@@ -135,7 +121,11 @@ export type SeedSchedule = {
 } & (SeedScheduleTarget | { targetType?: undefined });
 
 export type ScheduleTemplateSource = { config: string; content: string };
-type ScheduleSeedItem = SeedItem & { schedule: SeedSchedule };
+export type SeedScheduleTemplate = {
+  schedule: SeedSchedule;
+  autoEnableCandidate: boolean;
+  templateRecommendsEnabled: boolean;
+};
 
 const asText = (value: unknown): string => value as string;
 
@@ -168,7 +158,7 @@ const BUILT_IN_SCHEDULE_SOURCES: readonly ScheduleTemplateSource[] = [
   },
 ];
 
-function parseScheduleSource(source: ScheduleTemplateSource): SeedSchedule | null {
+function parseScheduleSource(source: ScheduleTemplateSource): SeedScheduleTemplate | null {
   const config = JSON.parse(source.config) as ScheduleTemplateConfig;
   if (!config.runAllSeedersCandidate) return null;
 
@@ -201,16 +191,16 @@ function parseScheduleSource(source: ScheduleTemplateSource): SeedSchedule | nul
 
   const requires = config.requires ?? [];
   const requiredParams = config.placeholders ?? [];
-  return {
+  const schedule: SeedSchedule = {
     name: config.name,
     description: config.description,
     cronExpression: block.cron,
     timezone: block.timezone ?? "UTC",
-    // Boot seeding always inventories the automation. Whether it also arrives
+    // The built-in installer inventories the automation. Whether it also arrives
     // enabled is gated by the operator switch (SEED_AUTOMATIONS_ENABLED), the
     // item being zero-config (no requires/placeholders), the template's own
     // explicit autoEnableCandidate opt-in, and the template not explicitly
-    // recommending it stay off. See ./automation-toggle.
+    // recommending it stay off. See @desplega/extensions/seed-policy.
     enabled: resolveSeededEnabled({
       requires,
       requiredParams,
@@ -224,6 +214,11 @@ function parseScheduleSource(source: ScheduleTemplateSource): SeedSchedule | nul
     requiredParams,
     requires,
     ...target,
+  };
+  return {
+    schedule,
+    autoEnableCandidate: config.autoEnableCandidate === true,
+    templateRecommendsEnabled: block.enabled !== false,
   };
 }
 
@@ -256,13 +251,47 @@ function parseScheduleTarget(name: string, block: ScheduleBlock): SeedScheduleTa
   }
 }
 
+/** Preserve both template gates independently of the current environment. */
+export function loadSeedScheduleTemplates(
+  sources: readonly ScheduleTemplateSource[] = BUILT_IN_SCHEDULE_SOURCES,
+): SeedScheduleTemplate[] {
+  return sources
+    .map(parseScheduleSource)
+    .filter((template): template is SeedScheduleTemplate => template !== null)
+    .sort((left, right) => left.schedule.name.localeCompare(right.schedule.name));
+}
+
+export function scheduleAsset(
+  schedule: SeedSchedule,
+  files: Record<string, string>,
+): ExtensionScheduleAsset {
+  const common = {
+    name: schedule.name,
+    description: schedule.description,
+    cronExpression: schedule.cronExpression,
+    timezone: schedule.timezone,
+    taskType: schedule.taskType,
+    tags: schedule.tags,
+    requires: schedule.requires,
+    placeholders: schedule.requiredParams,
+  };
+  switch (schedule.targetType) {
+    case "script":
+      return { ...common, script: schedule.scriptName, args: schedule.scriptArgs };
+    case "workflow":
+      return { ...common, workflow: schedule.workflow };
+    default: {
+      const task = `schedules/${schedule.name}.md`;
+      files[task] = schedule.taskTemplate;
+      return { ...common, task };
+    }
+  }
+}
+
 export function loadSeedSchedules(
   sources: readonly ScheduleTemplateSource[] = BUILT_IN_SCHEDULE_SOURCES,
 ): SeedSchedule[] {
-  return sources
-    .map(parseScheduleSource)
-    .filter((schedule): schedule is SeedSchedule => schedule !== null)
-    .sort((left, right) => left.name.localeCompare(right.name));
+  return loadSeedScheduleTemplates(sources).map(({ schedule }) => schedule);
 }
 
 /**
@@ -270,7 +299,7 @@ export function loadSeedSchedules(
  * its cron and its timezone. An operator change to them is not a user edit, so
  * the row still takes later template updates, and an update keeps their values.
  */
-function scheduleSeedHash(schedule: SeedSchedule): string {
+export function scheduleSeedHash(schedule: SeedSchedule): string {
   const { enabled: _enabled, cronExpression: _cron, timezone: _timezone, ...seeded } = schedule;
   return computeContentHash(canonicalJson(seeded));
 }
@@ -281,7 +310,7 @@ function scheduleSeedHash(schedule: SeedSchedule): string {
  * differs from what the seeder wrote only in its operator fields: on/off either
  * way, and the live or the template cron and timezone.
  */
-function legacyScheduleSeedHashes(live: SeedSchedule, template: SeedSchedule): string[] {
+export function legacyScheduleSeedHashes(live: SeedSchedule, template: SeedSchedule): string[] {
   const hashes: string[] = [];
   for (const enabled of [true, false]) {
     for (const cronExpression of new Set([live.cronExpression, template.cronExpression])) {
@@ -315,7 +344,7 @@ async function scheduleTargetFromRow(
   }
 }
 
-async function scheduleFromRow(schedule: ScheduledTask): Promise<SeedSchedule> {
+export async function scheduleFromRow(schedule: ScheduledTask): Promise<SeedSchedule> {
   return {
     name: schedule.name,
     description: schedule.description ?? "",
@@ -331,167 +360,3 @@ async function scheduleFromRow(schedule: ScheduledTask): Promise<SeedSchedule> {
     ...(await scheduleTargetFromRow(schedule)),
   };
 }
-
-/** Resolve a seeded target to row fields, failing the item when its target is missing. */
-async function resolveTargetFields(schedule: SeedSchedule) {
-  switch (schedule.targetType) {
-    case "workflow": {
-      const name = schedule.workflow;
-      const workflow = (await listWorkflows()).find((candidate) => candidate.name === name);
-      if (!workflow) throw new Error(`Workflow "${name}" not found`);
-      return {
-        targetType: "workflow" as const,
-        workflowId: workflow.id,
-        scriptName: null,
-        scriptArgs: null,
-        taskTemplate: null,
-      };
-    }
-    case "script": {
-      if (!(await getScript({ name: schedule.scriptName, scope: "global" }))) {
-        throw new Error(`Global script "${schedule.scriptName}" not found`);
-      }
-      return {
-        targetType: "script" as const,
-        workflowId: null,
-        scriptName: schedule.scriptName,
-        scriptArgs: schedule.scriptArgs,
-        taskTemplate: null,
-      };
-    }
-    default:
-      return {
-        targetType: "agent-task" as const,
-        workflowId: null,
-        scriptName: null,
-        scriptArgs: null,
-        taskTemplate: schedule.taskTemplate,
-      };
-  }
-}
-
-function nextRunAt(schedule: SeedSchedule): string | null {
-  try {
-    // Disabled templates can await a required timezone parameter. Validate the
-    // cron in UTC until setup supplies it, retaining the placeholder in the row.
-    const timezonePending =
-      !schedule.enabled &&
-      schedule.requiredParams.some((param) => schedule.timezone.includes(`{{${param}}}`));
-    const interval = CronExpressionParser.parse(schedule.cronExpression, {
-      currentDate: new Date(),
-      tz: timezonePending ? "UTC" : schedule.timezone,
-    });
-    return schedule.enabled ? interval.next().toISOString() : null;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "Invalid cron expression";
-    throw new Error(`Invalid cron expression: ${message}`);
-  }
-}
-
-export function createSchedulesSeeder(
-  sources: readonly ScheduleTemplateSource[] = BUILT_IN_SCHEDULE_SOURCES,
-  env: NodeJS.ProcessEnv = process.env,
-): Seeder<ScheduleSeedItem> {
-  const schedules = loadSeedSchedules(sources);
-  const scriptsEnabled = isSeedScriptsEnabled(env);
-  const workflowsEnabled = isSeedWorkflowsEnabled(env);
-  return {
-    kind: "schedule",
-
-    async items(): Promise<ScheduleSeedItem[]> {
-      // A prompt keeps only the `<!-- dialect:... -->` sections of the active
-      // db-query dialect, as seeded skills do. The hash covers the rendered text.
-      const dialect = getStorage().capabilities.dbQueryDialect;
-      const items: ScheduleSeedItem[] = [];
-      for (const template of schedules) {
-        const schedule = template.taskTemplate
-          ? { ...template, taskTemplate: renderDialectSections(template.taskTemplate, dialect) }
-          : template;
-        // An opted-out catalog may be supplied externally. Defer only missing
-        // targets, checking again on the next seed pass; keep unrelated schedules.
-        if (
-          schedule.targetType === "script" &&
-          !scriptsEnabled &&
-          !(await getScript({ name: schedule.scriptName, scope: "global" }))
-        )
-          continue;
-        if (
-          schedule.targetType === "workflow" &&
-          !workflowsEnabled &&
-          !(await listWorkflows()).some((workflow) => workflow.name === schedule.workflow)
-        )
-          continue;
-        items.push({ key: schedule.name, contentHash: scheduleSeedHash(schedule), schedule });
-      }
-      return items;
-    },
-
-    async upstreamHash(item): Promise<string | null> {
-      const existing = await getScheduledTaskByName(item.key);
-      if (!existing) return null;
-      const live = await scheduleFromRow(existing);
-      const liveHash = scheduleSeedHash(live);
-      if (liveHash === item.contentHash) return liveHash;
-      // The runner calls a row pristine when this equals the recorded hash. A row
-      // seeded by an earlier release records a whole-schedule hash, so report the
-      // recorded hash itself while the row differs from that seed only in its
-      // operator fields. Without this, every legacy row reads as user-edited.
-      const state = await getSeedState("schedule", item.key);
-      if (state && legacyScheduleSeedHashes(live, item.schedule).includes(state.seededHash)) {
-        return state.seededHash;
-      }
-      return liveHash;
-    },
-
-    async apply(item): Promise<void> {
-      const existing = await getScheduledTaskByName(item.schedule.name);
-      // A new row takes on/off, cron and timezone from the template. An update keeps
-      // the stored values: they belong to the operator (see scheduleSeedHash).
-      const schedule: SeedSchedule = existing
-        ? {
-            ...item.schedule,
-            enabled: existing.enabled,
-            cronExpression: existing.cronExpression ?? item.schedule.cronExpression,
-            timezone: existing.timezone,
-          }
-        : item.schedule;
-      const resolvedNextRunAt = nextRunAt(schedule);
-      const data = {
-        description: schedule.description,
-        cronExpression: schedule.cronExpression,
-        timezone: schedule.timezone,
-        enabled: schedule.enabled,
-        ...(await resolveTargetFields(schedule)),
-        taskType: schedule.taskType,
-        tags: schedule.tags,
-        params: schedule.params,
-        requiredParams: schedule.requiredParams,
-        requires: schedule.requires,
-      };
-      if (existing) {
-        // Nulls clear the previous target's fields when a template changes target.
-        // Seed writes carry no agent and no person on purpose: the audit columns
-        // stay NULL (an update resets them) so a seeded row is never attributed
-        // to whoever booted the API.
-        await updateScheduledTask(existing.id, {
-          ...data,
-          nextRunAt: resolvedNextRunAt,
-          updatedBy: null,
-          updatedByAgentId: null,
-        });
-      } else {
-        await createScheduledTask({
-          name: schedule.name,
-          ...data,
-          workflowId: data.workflowId ?? undefined,
-          scriptName: data.scriptName ?? undefined,
-          scriptArgs: data.scriptArgs ?? undefined,
-          taskTemplate: data.taskTemplate ?? undefined,
-          nextRunAt: resolvedNextRunAt ?? undefined,
-        });
-      }
-    },
-  };
-}
-
-export const schedulesSeeder = createSchedulesSeeder();

@@ -44,7 +44,6 @@ export interface SeedItem {
 
 export type SeederRunOptions = {
   quiet?: boolean;
-  scriptEmbeddingMode?: "sync" | "skip";
 };
 
 export interface Seeder<TItem extends SeedItem = SeedItem> {

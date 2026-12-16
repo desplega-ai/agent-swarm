@@ -976,6 +976,14 @@ declare module "swarm-sdk" {
           },
     ): Promise<unknown>;
     extension_list(args?: { enabledOnly?: boolean }): Promise<unknown>;
+    extension_replacedAssets(args?: Record<string, never>): Promise<unknown>;
+    extension_restoreAsset(args: {
+      extensionId: string;
+      kind: "script" | "skill" | "workflow" | "schedule";
+      assetId: string;
+      reviewRevision: string;
+      approvalRequestId?: string;
+    }): Promise<unknown>;
     extension_delete(args: { id: string }): Promise<unknown>;
     extension_enable(args: { id: string }): Promise<unknown>;
     extension_disable(args: { id: string }): Promise<unknown>;

@@ -106,15 +106,3 @@ export async function runSeeder(seeder: Seeder, opts?: SeederRunOptions): Promis
 
   return result;
 }
-
-/** Apply a list of seeders in order. */
-export async function runSeeders(
-  seeders: Seeder[],
-  opts?: SeederRunOptions,
-): Promise<SeederResult[]> {
-  const results: SeederResult[] = [];
-  for (const seeder of seeders) {
-    results.push(await runSeeder(seeder, opts));
-  }
-  return results;
-}

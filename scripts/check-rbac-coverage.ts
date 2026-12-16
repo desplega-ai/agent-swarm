@@ -43,6 +43,7 @@ const REPO_ROOT = join(import.meta.dir, "..");
 const GATE_HELPER_SPECIFIERS = [
   "be/agent-profiles", // Profile mutations check agent_profile.write in their transaction.
   "be/assets/fork", // Asset copies check source access and destination permissions in their transaction.
+  "be/extensions/restore-authorization", // Restores check extension.write and the admin decision inside the transaction.
   "tools/write-gate", // denyUnless checks restricted writes.
   "worker-write-restriction", // canWriteSchedule checks edits and deletes, including deferrals.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.
@@ -104,6 +105,8 @@ const UNGATED_TOOL_FILES: Record<string, string> = {
     "proxies to /api/extensions which enforces extension.write / GET is ungated",
   "src/tools/extension-list.ts":
     "proxies to /api/extensions which enforces extension.write / GET is ungated",
+  "src/tools/extension-replaced-assets.ts":
+    "read-only metadata for authenticated callers, like GET /api/extensions/replaced-assets",
   "src/tools/model-profiles/check-model-profile.ts":
     "read-only, like the ungated GET /api/agents/{id}/profile-check",
   "src/tools/model-profiles/list-model-profiles.ts":

@@ -1,0 +1,1 @@
+ALTER TABLE extensions ADD COLUMN source TEXT NOT NULL DEFAULT 'legacy';

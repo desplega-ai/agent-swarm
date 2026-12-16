@@ -1,12 +1,14 @@
+import { workflowExecutionNodes } from "@desplega/extensions/workflow-nodes";
 import { normalizeAssetKey } from "../../assets/key";
 import {
+  assertBuiltinScript,
   assertExtensionScript,
+  builtinAssetIdentity,
   ExtensionIdentityError,
   extensionAssetIdentity,
 } from "../../extensions/identity";
 import type { ScheduledTask, Workflow } from "../../types";
 import { scrubSecrets } from "../../utils/secret-scrubber";
-import { workflowExecutionNodes } from "../../workflows/extension-nodes";
 import {
   assertForkAvailable,
   assertForkCreator,
@@ -112,7 +114,7 @@ export async function checkScheduleUserWrite(
   if (((owner && !current.enabled) || fork) && changes.enabled === true) {
     const schedule = { ...current, ...definedChanges(effective), ...normalized } as ScheduledTask;
     await requireSetup({ ...schedule, kind: "schedule" });
-    await assertScheduleAvailable(schedule);
+    await assertScheduleAvailable(schedule, transportAgentId);
   }
   return effective;
 }
@@ -146,7 +148,7 @@ export async function checkWorkflowUserWrite(
       ...(caller ? { updatedByAgentId: caller.agentId ?? null } : {}),
     } as Workflow;
     await requireSetup({ ...workflow, kind: "workflow" });
-    await assertWorkflowAvailable(workflow);
+    await assertWorkflowAvailable(workflow, transportAgentId);
   }
   return caller;
 }
@@ -165,7 +167,10 @@ function staticReference(value: unknown): value is string {
 }
 
 /** Call inside the mutation transaction. Runtime dispatch also rechecks its pinned identity. */
-export async function assertScheduleAvailable(schedule: ScheduledTask): Promise<void> {
+export async function assertScheduleAvailable(
+  schedule: ScheduledTask,
+  callerAgentId?: string,
+): Promise<void> {
   await requireFork("schedule", schedule);
   const identity = await automationIdentity("schedule", schedule.id);
   const rendered = renderAutomationTokens(schedule, schedule.params ?? {});
@@ -178,7 +183,7 @@ export async function assertScheduleAvailable(schedule: ScheduledTask): Promise<
     const workflow = await getWorkflow(rendered.workflowId);
     if (!workflow) throw new AutomationWriteError(`Workflow not found: ${rendered.workflowId}`);
     if (!workflow.enabled) throw new AutomationWriteError(`Workflow is disabled: ${workflow.name}`);
-    await assertWorkflowAvailable(workflow);
+    await assertWorkflowAvailable(workflow, schedule.createdByAgentId ?? callerAgentId);
   }
 }
 
@@ -193,6 +198,7 @@ export async function assertWorkflowAvailable(
   visited.add(workflow.id);
   const fork = await requireFork("workflow", workflow);
   const identity = await automationIdentity("workflow", workflow.id);
+  const builtin = identity ? await builtinAssetIdentity("workflow", workflow.id) : null;
   if (managedOnly && !identity && !fork) return;
   const rendered = renderAutomationTokens(workflow, workflow.params ?? {});
   for (const node of rendered.definition.nodes.flatMap(workflowExecutionNodes)) {
@@ -201,13 +207,21 @@ export async function assertWorkflowAvailable(
       const scope = node.config.scope;
       const agentId = fork ? fork.agentId : (workflow.createdByAgentId ?? callerAgentId);
       const agentScript =
-        scope !== "global" && agentId && !identity
+        scope !== "global" && agentId && (!identity || builtin)
           ? await getScript({ name, scope: "agent", scopeId: agentId })
           : null;
       const script =
         agentScript ?? (scope === "agent" ? null : await getScript({ name, scope: "global" }));
       if (!script) throw new AutomationWriteError(`Script not found: ${name}`);
-      if (identity) await assertExtensionScript(identity, script);
+      if (builtin) {
+        try {
+          await assertBuiltinScript(builtin, workflow, script, agentId ?? undefined);
+        } catch (error) {
+          if (error instanceof ExtensionIdentityError)
+            throw new AutomationWriteError(error.message);
+          throw error;
+        }
+      } else if (identity) await assertExtensionScript(identity, script);
     }
     if (node.type === "sub-workflow" && staticReference(node.config.workflowId)) {
       const child = await getWorkflow(node.config.workflowId);

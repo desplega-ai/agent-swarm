@@ -1,5 +1,6 @@
+import { sql } from "../db";
 import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
-import type { Scenario } from "../run";
+import type { FixtureSut, Scenario } from "../run";
 import { ensureLead, registerAgent } from "./knowledge-helpers";
 import { startStub, upsertScript } from "./script-helpers";
 
@@ -59,13 +60,21 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
   order: 558.95,
   async run(ctx) {
     const bridge = startStub(() => new Response("no bridge here", { status: 404 }));
-    let restarted = false;
-    let original: string | undefined;
-    const lead = await ensureLead(ctx);
+    let fixture: FixtureSut | undefined;
     const schedules: string[] = [];
     try {
-      await ctx.restartSut({ env: { SCRIPT_API_BASE_URL: bridge.origin } });
-      restarted = true;
+      fixture = await ctx.startFixtureSut("empty", {
+        ...ctx.llm.env,
+        SCRIPT_API_BASE_URL: bridge.origin,
+      });
+      ctx = {
+        ...ctx,
+        api: fixture.api,
+        db: fixture.db,
+        baseUrl: fixture.baseUrl,
+        connectMcp: fixture.connectMcp,
+      };
+      const lead = await ensureLead(ctx);
       const owner = await registerAgent(ctx, "app-sync-schedule-owner");
 
       const globals = await ctx.api("GET", "/api/scripts?scope=global&includeScratch=true");
@@ -74,7 +83,10 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
       const seededId = asString(seeded?.id, "seeded app-sync-run id");
       const detail = await ctx.api("GET", `/api/scripts/${seededId}`);
       expectStatus(detail, [200], "read the seeded app-sync-run");
-      original = asString(asRecord(asRecord(detail.json).script).source, "app-sync-run source");
+      const original = asString(
+        asRecord(asRecord(detail.json).script).source,
+        "app-sync-run source",
+      );
 
       const source = await upsertScript(ctx, owner, {
         name: `e2e-app-sync-schedule-${ctx.nonce}`,
@@ -192,12 +204,41 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
         `a timed-out sync must record a new failed run with the timeout error: ${JSON.stringify(timedOutRun)}`,
       );
 
-      // Edited copy: the sandbox runs it and forwards to the (stubbed) bridge.
-      await upsertScript(ctx, lead, {
-        name: "app-sync-run",
-        scope: "global",
-        source: `${original}\n// operator edit\n`,
+      const editedSource = `${original}\n// operator edit\n`;
+      const refused = await ctx.api("POST", "/api/scripts/upsert", {
+        agentId: lead,
+        body: { name: "app-sync-run", scope: "global", source: editedSource },
       });
+      expectStatus(refused, [403], "refuse a managed app-sync-run edit");
+      expect(
+        asRecord(refused.json).code === "managed_by_extension",
+        "the managed edit must fail because the extension owns the script",
+      );
+      const unchanged = await ctx.api("GET", `/api/scripts/${seededId}`);
+      expectStatus(unchanged, [200], "read app-sync-run after the refused edit");
+      expect(
+        asRecord(asRecord(unchanged.json).script).source === original,
+        "the refused edit must preserve the original source",
+      );
+
+      // Reproduce an operator edit from before the managed write lock, while the fixture is stopped.
+      const editedHash = new Bun.CryptoHasher("sha256").update(editedSource).digest("hex");
+      await fixture.restart({
+        offline: [
+          sql`UPDATE scripts SET source = ${editedSource}, "contentHash" = ${editedHash} WHERE id = ${seededId}`,
+        ],
+      });
+      const historical = await ctx.api("GET", `/api/scripts/${seededId}`);
+      expectStatus(historical, [200], "read the historical app-sync-run edit");
+      const historicalScript = asRecord(asRecord(historical.json).script);
+      expect(
+        historicalScript.name === "app-sync-run" &&
+          historicalScript.source === editedSource &&
+          historicalScript.contentHash === editedHash,
+        "the historical copy must retain its exact name, edited bytes, and source hash",
+      );
+
+      // Edited copy: the sandbox runs it and forwards to the (stubbed) bridge.
       const edited = await schedule("edited", { appId });
       expectStatus(await runNow(edited), [500], "run the edited app-sync-run schedule");
       expect(
@@ -205,12 +246,19 @@ export const knowledgeAppsSyncScheduleInProcess: Scenario = {
         "an edited app-sync-run must run in the sandbox and call the bridge",
       );
     } finally {
-      for (const id of schedules) await ctx.api("DELETE", `/api/schedules/${id}`);
-      if (original !== undefined) {
-        await upsertScript(ctx, lead, { name: "app-sync-run", scope: "global", source: original });
+      try {
+        if (fixture) {
+          try {
+            await Promise.allSettled(
+              schedules.map((id) => ctx.api("DELETE", `/api/schedules/${id}`)),
+            );
+          } finally {
+            await fixture.stop();
+          }
+        }
+      } finally {
+        bridge.stop();
       }
-      if (restarted) await ctx.restartSut();
-      bridge.stop();
     }
   },
 };

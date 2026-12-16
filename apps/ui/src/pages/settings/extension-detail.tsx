@@ -18,6 +18,7 @@ import {
 } from "@/api/hooks/use-extensions";
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import type {
+  Extension,
   ExtensionManagedAsset,
   ExtensionManifest,
   ExtensionRun,
@@ -61,8 +62,9 @@ import { useUserLookup } from "@/hooks/use-user-name";
 import { useCanSeeHref } from "@/lib/command-palette/routes-context";
 import { assetHref, MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { describeCron, formatInterval } from "@/lib/schedule-format";
-import { useCanRequest } from "@/lib/use-can";
+import { useCan, useCanRequest } from "@/lib/use-can";
 import { cn, formatSmartTime } from "@/lib/utils";
+import { ExtensionReplacements } from "./extension-replacements";
 
 /** Status to badge variant. `error` and `auto-disabled` both need attention. */
 export function statusBadgeVariant(
@@ -71,6 +73,28 @@ export function statusBadgeVariant(
   if (status === "enabled") return "default";
   if (status === "error" || status === "auto-disabled") return "destructive";
   return "outline";
+}
+
+/**
+ * "Built-in" for a package that ships with the server, plus "Required" when
+ * the swarm needs it. Older APIs send neither flag and show no badge.
+ */
+export function BuiltinBadges({ extension }: { extension: Extension }) {
+  if (extension.source !== "builtin" && extension.required !== true) return null;
+  return (
+    <>
+      {extension.source === "builtin" && (
+        <Badge variant="outline" size="tag" data-testid="extension-builtin-badge">
+          Built-in
+        </Badge>
+      )}
+      {extension.required === true && (
+        <Badge variant="outline" size="tag" data-testid="extension-required-badge">
+          Required
+        </Badge>
+      )}
+    </>
+  );
 }
 
 /** "a, b" for a list of operations, "None" for an empty one. Older APIs send no list: null. */
@@ -88,6 +112,7 @@ function VersionsGrid({
   activeVersion,
   busy,
   showOperations,
+  canActivate,
   onActivate,
 }: {
   versions: ExtensionVersion[];
@@ -95,6 +120,8 @@ function VersionsGrid({
   busy: boolean;
   /** False on older APIs, which send no operations per version. */
   showOperations: boolean;
+  /** False for a built-in: only a server upgrade activates its versions. */
+  canActivate: boolean;
   onActivate: (version: number) => void;
 }) {
   const columnDefs = useMemo<ColDef<ExtensionVersion>[]>(() => {
@@ -144,6 +171,7 @@ function VersionsGrid({
         minWidth: 250,
       });
     }
+    if (!canActivate) return columns;
     columns.push({
       headerName: "Action",
       colId: "action",
@@ -169,7 +197,7 @@ function VersionsGrid({
         ) : null,
     });
     return columns;
-  }, [activeVersion, busy, showOperations, onActivate]);
+  }, [activeVersion, busy, showOperations, canActivate, onActivate]);
 
   return (
     <DataGrid
@@ -639,6 +667,8 @@ export function ExtensionDetail({
   active: boolean;
   onDeleted: () => void;
 }) {
+  const canWrite = useCan("extension.write");
+  const canActivate = useCan("extension.activate");
   const patch = usePatchExtension(extensionId);
   const enable = useEnableExtension(extensionId);
   const disable = useDisableExtension(extensionId);
@@ -706,6 +736,10 @@ export function ExtensionDetail({
 
   const { extension, manifest, files } = bundle;
   const hasHooks = Boolean(manifest.assets.hooks);
+  // The server refuses to uninstall a built-in or to activate one of its
+  // versions, and keeps a required built-in enabled.
+  const builtin = extension.source === "builtin";
+  const required = extension.required === true;
   const activeAssets = ownershipSupported ? bundle.assets : undefined;
   const dependentCopies = ownershipSupported ? (bundle.dependentCopies ?? []) : [];
   const activeOperations = formatOperations(bundle.activeOperations);
@@ -768,18 +802,20 @@ export function ExtensionDetail({
   // Delete/Enable move into the sheet header (no row of their own)
   const actions = (
     <div className="flex flex-wrap items-center justify-end gap-2">
-      <Button
-        type="button"
-        size="sm"
-        variant="destructive-outline"
-        disabled={busy}
-        aria-label="Delete extension"
-        onClick={() => setConfirmDelete(true)}
-      >
-        <Trash2 className="h-4 w-4" />
-        <span className="hidden sm:inline">Delete</span>
-      </Button>
-      {extension.enabled ? (
+      {!builtin && canWrite && (
+        <Button
+          type="button"
+          size="sm"
+          variant="destructive-outline"
+          disabled={busy}
+          aria-label="Delete extension"
+          onClick={() => setConfirmDelete(true)}
+        >
+          <Trash2 className="h-4 w-4" />
+          <span className="hidden sm:inline">Delete</span>
+        </Button>
+      )}
+      {!canActivate || (required && extension.enabled) ? null : extension.enabled ? (
         <Button
           type="button"
           size="sm"
@@ -811,7 +847,7 @@ export function ExtensionDetail({
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <div id={`extension-content-${extensionId}`} tabIndex={-1} className="flex flex-col gap-6">
       {actionsSlot ? createPortal(actions, actionsSlot) : actions}
 
       {saveError && (
@@ -827,6 +863,8 @@ export function ExtensionDetail({
           </AlertDescription>
         </Alert>
       )}
+
+      {builtin && <ExtensionReplacements extensionId={extensionId} active={live} />}
 
       {/* Tighter Bundle card on a phone (less chrome above the source) */}
       <Card className="max-sm:gap-4 max-sm:py-4">
@@ -887,13 +925,20 @@ export function ExtensionDetail({
             </InfoRow>
           )}
           <BundleFiles files={files} hooksPath={manifest.assets.hooks} typeDefs={typeDefs} />
-          <p className="text-xs text-muted-foreground">
-            Read-only. Bundles install from the{" "}
-            <Link to="/settings/extensions/new" className="underline underline-offset-2">
-              extension catalog
-            </Link>
-            ; reinstall from there to pick up a newer version.
-          </p>
+          {builtin ? (
+            <p className="text-xs text-muted-foreground">
+              Read-only. This extension ships with the server, and a server upgrade updates it.
+              {required ? " The swarm needs it, so it stays enabled." : null}
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Read-only. Bundles install from the{" "}
+              <Link to="/settings/extensions/new" className="underline underline-offset-2">
+                extension catalog
+              </Link>
+              ; reinstall from there to pick up a newer version.
+            </p>
+          )}
         </CardContent>
       </Card>
 
@@ -919,6 +964,7 @@ export function ExtensionDetail({
             <Label htmlFor="ext-priority">Priority</Label>
             <Input
               id="ext-priority"
+              readOnly={!canWrite}
               type="number"
               value={priority}
               onChange={(e) => setPriority(e.target.value)}
@@ -931,6 +977,7 @@ export function ExtensionDetail({
             </div>
             <Textarea
               id="ext-config"
+              readOnly={!canWrite}
               value={configText}
               rows={6}
               className="font-mono text-xs"
@@ -941,20 +988,22 @@ export function ExtensionDetail({
               }}
             />
             <p id="ext-config-note" className="text-xs text-muted-foreground">
-              Saving replaces the whole object.
+              {canWrite ? "Saving replaces the whole object." : "These settings are read-only."}
             </p>
           </div>
-          <div className="flex justify-end">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={busy}
-              onClick={handleSaveSettings}
-            >
-              Save settings
-            </Button>
-          </div>
+          {canWrite && (
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={handleSaveSettings}
+              >
+                Save settings
+              </Button>
+            </div>
+          )}
         </CardContent>
       </Card>
 
@@ -968,6 +1017,7 @@ export function ExtensionDetail({
             activeVersion={extension.activeVersion}
             busy={busy}
             showOperations={(versions ?? []).some((version) => version.operations !== undefined)}
+            canActivate={!builtin && canActivate}
             onActivate={(version) => {
               loadedKey.current = null;
               activate.mutate(version, {
@@ -1130,6 +1180,7 @@ export function ExtensionDetailSheet({
                 {extension.status}
               </Badge>
             )}
+            {extension && <BuiltinBadges extension={extension} />}
           </SheetTitle>
           {/* Actions share the description row, so the name keeps the full title line */}
           <div className="flex min-w-0 items-center gap-2">

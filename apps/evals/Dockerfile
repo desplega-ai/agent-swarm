@@ -25,6 +25,7 @@ COPY package.json bun.lock bunfig.toml ./
 COPY apps/ui/package.json ./apps/ui/
 COPY apps/templates-ui/package.json ./apps/templates-ui/
 COPY apps/evals/package.json ./apps/evals/
+COPY packages/extensions/package.json ./packages/extensions/
 COPY packages/model-catalog/package.json ./packages/model-catalog/
 COPY packages/model-routing/package.json ./packages/model-routing/
 COPY packages/storage/package.json ./packages/storage/
@@ -51,7 +52,7 @@ COPY apps/evals /app/apps/evals
 COPY src/e2b /app/src/e2b
 COPY src/utils /app/src/utils
 COPY src/providers/codex-oauth /app/src/providers/codex-oauth
-COPY src/extensions/bundle-path.ts /app/src/extensions/bundle-path.ts
+COPY packages/extensions ./packages/extensions
 COPY src/be/modelsdev-cache.json /app/src/be/modelsdev-cache.json
 
 ENV NODE_ENV=production

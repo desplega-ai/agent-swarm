@@ -439,9 +439,9 @@ export function sessionsContract(engine: ContractEngine): void {
         row(`batch${i}`, "input", 100, i),
       );
       await repo.insertPricingRows(many);
-      expect(
-        (await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length,
-      ).toBe(many.length);
+      expect((await repo.listPricingRows()).filter((r) => r.model.startsWith("batch")).length).toBe(
+        many.length,
+      );
       await expect(repo.insertPricingRows([row("batch0", "input", 100, 1)])).rejects.toThrow();
     });
 
@@ -738,7 +738,11 @@ export function sessionsContract(engine: ContractEngine): void {
         sql`UPDATE agent_tasks SET output = 'out', progress = 'prog' WHERE id = 'p1'`,
       );
       const page = { snoozeFirst: false, limit: 10, offset: 0 };
-      const [full] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), page);
+      const [full] = await repo.listSessionPage<Record<string, unknown>>(
+        RULES,
+        summary(null),
+        page,
+      );
       const [slim] = await repo.listSessionPage<Record<string, unknown>>(RULES, summary(null), {
         ...page,
         slim: true,
@@ -1476,6 +1480,13 @@ export function sessionsContract(engine: ContractEngine): void {
       expect(await repo.findSessionTokenScriptRun("script")).toBe(1);
       expect(await repo.findSessionTokenScriptRun("agent")).toBe(0);
       expect(await repo.findSessionTokenScriptRun("missing")).toBeNull();
+      for (const id of ["agent", "rt", "child", "rtchild"]) {
+        expect(await repo.isLiveNonScriptSession(id, "a1", NOW)).toBe(true);
+      }
+      for (const id of ["script", "old", "missing"]) {
+        expect(await repo.isLiveNonScriptSession(id, "a1", NOW)).toBe(false);
+      }
+      expect(await repo.isLiveNonScriptSession("agent", "a2", NOW)).toBe(false);
       expect(await repo.findLiveParentTokenExpiry("agent", "a1", null, NOW)).toBe(base.expiresAt);
       expect(await repo.findLiveParentTokenExpiry("script", "a1", null, NOW)).toBeNull();
       expect(await repo.findLiveParentTokenExpiry("rt", "a1", "run1", NOW)).toBe(base.expiresAt);
@@ -1528,6 +1539,9 @@ export function sessionsContract(engine: ContractEngine): void {
       await repo.revokeSessionTokens(["child"], "2026-11-21T12:00:01.000Z");
       await repo.revokeSessionTokens(["child", "agent"], "2026-11-21T12:00:02.000Z");
       await repo.revokeRuntimeSessionTokens("run1", "2026-11-21T12:00:03.000Z");
+      for (const id of ["agent", "rt", "child", "rtchild"]) {
+        expect(await repo.isLiveNonScriptSession(id, "a1", NOW)).toBe(false);
+      }
       expect(
         await storage.executor.query(
           sql`SELECT id, "revokedAt" FROM session_tokens WHERE "revokedAt" IS NOT NULL ORDER BY id`,

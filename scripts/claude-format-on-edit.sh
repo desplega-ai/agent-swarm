@@ -5,7 +5,7 @@
 #
 # Scope matches scripts/check.sh: directories outside it are not Biome-formatted
 # today, and reformatting a whole file there would be drive-by churn.
-BIOME_SCOPE='^(src/|apps/evals/|apps/ui/|packages/ui-e2e/|packages/model-routing/)'
+BIOME_SCOPE='^(src/|apps/evals/|apps/ui/|packages/ui-e2e/|packages/extensions/|packages/model-routing/)'
 
 {
   root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 0

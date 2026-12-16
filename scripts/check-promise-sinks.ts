@@ -6,32 +6,9 @@
 // Runs in the merge gate next to check-db-boundary.sh.
 import * as path from "node:path";
 import ts from "typescript";
+import { promiseAnalysis, repoRoot } from "./promise-analysis";
 
-const repoRoot = path.resolve(import.meta.dir, "..");
-const configPath = path.join(repoRoot, process.argv[2] ?? "tsconfig.json");
-const parsed = ts.getParsedCommandLineOfConfigFile(
-  configPath,
-  {},
-  {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: (d) => {
-      throw new Error(ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-    },
-  },
-);
-if (!parsed) throw new Error("failed to parse tsconfig");
-
-const program = ts.createProgram(parsed.fileNames, parsed.options);
-const checker = program.getTypeChecker();
-
-function isThenable(type: ts.Type): boolean {
-  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false;
-  const then = type.getProperty("then");
-  if (!then) return false;
-  const decl = then.valueDeclaration ?? then.declarations?.[0];
-  if (!decl) return false;
-  return checker.getTypeOfSymbolAtLocation(then, decl).getCallSignatures().length > 0;
-}
+const { program, checker, isThenable } = promiseAnalysis(process.argv[2]);
 
 const report: string[] = [];
 
@@ -53,7 +30,8 @@ function check(expr: ts.Expression, why: string) {
 
 for (const sf of program.getSourceFiles()) {
   const rel = path.relative(repoRoot, sf.fileName);
-  if (sf.isDeclarationFile || !rel.startsWith("src/")) continue;
+  const inScope = rel.startsWith("src/") || rel.startsWith("packages/extensions/src/");
+  if (sf.isDeclarationFile || !inScope) continue;
 
   const visit = (node: ts.Node): void => {
     if (ts.isIfStatement(node)) check(node.expression, "if");

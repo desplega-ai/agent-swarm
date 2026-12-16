@@ -508,8 +508,9 @@ export function SessionTree({
    * on load the composer has it. The group name field keeps its own focus.
    */
   const onTreePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    cursor.onPointerDown();
     if (!(event.target as Element).closest("input")) focusTree();
+    // Focus can enable keyboard scrolling. Keep the pressed row under the pointer.
+    cursor.onPointerDown();
   };
   const onRowClick = useStableHandler((key: string, event: MouseEvent) => {
     const row = rowsByKey.get(key);

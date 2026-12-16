@@ -1,5 +1,3 @@
-import type { WorkflowDefinition, WorkflowNode } from "../types";
-
 /** Managed workflows use these engine operations without additional SDK grants. */
 export const EXTENSION_WORKFLOW_NODE_TYPES = [
   "agent-task",
@@ -12,7 +10,21 @@ export const EXTENSION_WORKFLOW_NODE_TYPES = [
   "wait",
 ] as const;
 
-type ExecutionNode = Pick<WorkflowNode, "id" | "type" | "config" | "validation">;
+// Embedded templates also use these native executors. External bundles and
+// runs under an extension principal retain the narrower set above.
+const BUILTIN_WORKFLOW_NODE_TYPES = [
+  ...EXTENSION_WORKFLOW_NODE_TYPES,
+  "script",
+  "raw-llm",
+  "notify",
+];
+
+type ExecutionNode = {
+  id: string;
+  type: string;
+  config: Record<string, unknown>;
+  validation?: { executor: string; config: Record<string, unknown> };
+};
 
 /** Use one traversal for runtime policy and package dependency checks. */
 export function workflowExecutionNodes(node: ExecutionNode): ExecutionNode[] {
@@ -43,14 +55,16 @@ export function workflowExecutionNodes(node: ExecutionNode): ExecutionNode[] {
 }
 
 export function extensionWorkflowNodeProblems(node: ExecutionNode): string[] {
-  return workflowExecutionNodes(node).flatMap(executorProblems);
+  return workflowExecutionNodes(node).flatMap((step) =>
+    executorProblems(step, EXTENSION_WORKFLOW_NODE_TYPES),
+  );
 }
 
-function executorProblems(node: ExecutionNode): string[] {
+function executorProblems(node: ExecutionNode, supported: readonly string[]): string[] {
   const problems: string[] = [];
-  if (!(EXTENSION_WORKFLOW_NODE_TYPES as readonly string[]).includes(node.type)) {
+  if (!supported.includes(node.type)) {
     problems.push(
-      `Node "${node.id}" uses unsupported extension workflow type "${node.type}". Supported types: ${EXTENSION_WORKFLOW_NODE_TYPES.join(", ")}.`,
+      `Node "${node.id}" uses unsupported extension workflow type "${node.type}". Supported types: ${supported.join(", ")}.`,
     );
   }
   if (node.type === "validate" && node.config.prompt && !node.config.schema) {
@@ -61,6 +75,12 @@ function executorProblems(node: ExecutionNode): string[] {
   return problems;
 }
 
-export function extensionWorkflowDefinitionProblems(definition: WorkflowDefinition): string[] {
-  return definition.nodes.flatMap(extensionWorkflowNodeProblems);
+export function extensionWorkflowDefinitionProblems(
+  definition: { nodes: readonly ExecutionNode[] },
+  builtin = false,
+): string[] {
+  const supported = builtin ? BUILTIN_WORKFLOW_NODE_TYPES : EXTENSION_WORKFLOW_NODE_TYPES;
+  return definition.nodes
+    .flatMap(workflowExecutionNodes)
+    .flatMap((step) => executorProblems(step, supported));
 }

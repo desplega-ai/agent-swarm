@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import { notifyAutomationPreflightFailure } from "@/automation-preflight-alert";
@@ -50,19 +51,31 @@ import { getExecutorRegistry as getWorkflowExecutorRegistry } from "@/workflows"
 import { startWorkflowExecution } from "@/workflows/engine";
 import { workflowEventBus } from "@/workflows/event-bus";
 import type { ExecutorRegistry } from "@/workflows/executors/registry";
+import {
+  decideWorkflowRunPrincipal,
+  needsExecutionCaller,
+  replacesPackageAsset,
+} from "@/workflows/run-principal";
 import { handleScheduleTrigger } from "@/workflows/triggers";
 import { computeContentHash } from "../be/db";
 import { isRetiredExtensionAgent } from "../be/db/agents";
 import { withLoopPath } from "../be/event-loop-lag";
+import { AutomationWriteError } from "../be/extensions/automation-write";
 import appSyncRunSrc from "../be/seed-scripts/catalog/app-sync-run.ts" with { type: "text" };
 import {
+  assertBuiltinCaller,
+  assertBuiltinScheduleDefaults,
+  assertBuiltinUser,
+  assertBuiltinWorkflow,
   assertExtensionScript,
+  builtinAssetIdentity,
+  builtinManualUser,
   type ExtensionIdentity,
   ExtensionIdentityError,
   extensionAssetIdentity,
 } from "../extensions/identity";
 import { ensure } from "../utils/business-use";
-import { getCurrentRequestUserId } from "../utils/request-auth-context";
+import { getCurrentRequestAuth, getCurrentRequestUserId } from "../utils/request-auth-context";
 import { scrubObjectWithSweep, scrubSecrets } from "../utils/secret-scrubber";
 import {
   dispatchDeferredTaskWait,
@@ -83,6 +96,7 @@ let isProcessing = false;
 let lastDeferredReapAt = 0;
 const DEFERRED_REAP_INTERVAL_MS = 60 * 60 * 1000;
 let executorRegistry: ExecutorRegistry | null = null;
+const manualScheduleCaller = new AsyncLocalStorage<{ agentId?: string; userId?: string }>();
 
 /**
  * Resolve the executor registry for schedule dispatch. Prefers the registry
@@ -179,12 +193,32 @@ async function checkedScheduleIdentity(schedule: ScheduledTask): Promise<Extensi
       (await isRetiredExtensionAgent(schedule.createdByAgentId))
     )
       throw new ScheduleCallerReviewError("the schedule creator is a retired extension identity");
+    if (!identity && schedule.targetType === "script") await assertReplacedScheduleCaller(schedule);
     return identity;
   } catch (error) {
     if (error instanceof ScheduleCallerReviewError)
       await recordScheduleCallerReview(schedule, error);
     throw error;
   }
+}
+
+/**
+ * A replacement keeps the caller rules of an independent schedule. It never acquires
+ * the Lead, the script sentinel or a caller-less script run.
+ */
+async function assertReplacedScheduleCaller(
+  schedule: ScheduledTask,
+  workflow?: Workflow,
+): Promise<void> {
+  if (schedule.createdByAgentId || workflow?.createdByAgentId) return;
+  if (!(await replacesPackageAsset("schedule", schedule.id))) return;
+  if (await getStorage().repos.assets.findFork("schedule", schedule.id)) return;
+  if (workflow) {
+    const seeded = await seededWorkflowState(workflow);
+    // An edited seeded workflow keeps its own dispatch error. Neither case grants a caller.
+    if (seeded === "edited" || (seeded === "unseeded" && !needsExecutionCaller(workflow))) return;
+  } else if (schedule.targetType !== "script") return;
+  throw new ScheduleCallerReviewError("the replaced package schedule has no verified caller");
 }
 
 /** Execute the script with the schedule's verified caller. */
@@ -213,11 +247,12 @@ export async function executeScheduleScript(
     throw new Error("The schedule installation changed before script dispatch");
   }
   if (extension) await assertExtensionScript(extension, script);
-  const agentId = extension
-    ? ""
-    : fork
-      ? (fork.agentId ?? "")
-      : (schedule.createdByAgentId ?? "schedule");
+  const builtin = extension ? await builtinAssetIdentity("schedule", schedule.id) : null;
+  const builtinCaller = builtin ? await builtinScheduleScriptCaller(schedule, builtin) : undefined;
+  const userId = builtinCaller?.userId ?? fork?.userId;
+  const agentId =
+    builtinCaller?.agentId ??
+    (extension ? "" : fork ? (fork.agentId ?? "") : (schedule.createdByAgentId ?? "schedule"));
   const args = schedule.scriptArgs ?? {};
   const record = {
     // Fixed before the run so rows the script creates can point at it.
@@ -232,7 +267,8 @@ export async function executeScheduleScript(
     args,
     startedAt: new Date().toISOString(),
     scheduleId: schedule.id,
-    ...(fork?.userId ? { createdBy: fork.userId } : {}),
+    ...(builtin ? { builtin } : {}),
+    ...(userId ? { createdBy: userId } : {}),
   };
 
   // An unedited `app-sync-run` only forwards to the app-sync tool, so call that
@@ -292,7 +328,7 @@ export async function executeScheduleScript(
   let output: Awaited<ReturnType<typeof runScriptWithRunCredential>>;
   try {
     if (snapshot) await assertScheduleSnapshot(snapshot);
-    if (extension) {
+    if (extension && !builtin) {
       output = await runScriptAsExtensionWithRunCredential(
         {
           source: script.source,
@@ -305,7 +341,7 @@ export async function executeScheduleScript(
         { sourceScriptRunId: record.id },
         "schedule",
       );
-    } else if (fork?.userId) {
+    } else if (userId) {
       output = await runScriptAsUserWithRunCredential(
         {
           source: script.source,
@@ -314,8 +350,16 @@ export async function executeScheduleScript(
           executor: script.executor,
           timeoutMs: SCHEDULE_SCRIPT_TIMEOUT_MS,
         },
-        fork.userId,
-        { validate: () => assertForkScript(fork.origin, script) },
+        userId,
+        {
+          validate: async () => {
+            if (fork) return assertForkScript(fork.origin, script);
+            if (!builtin) throw new ExtensionIdentityError("Missing built-in identity");
+            await assertBuiltinUser(userId);
+            if (snapshot) await assertScheduleSnapshot(snapshot);
+            await assertExtensionScript(builtin, script);
+          },
+        },
       );
     } else {
       const credentials = await buildScriptCredentialBindingsWithFailures({ agentId });
@@ -336,8 +380,20 @@ export async function executeScheduleScript(
         { sourceScriptRunId: record.id },
         "schedule",
         {
-          requireAgent: !!fork || !!schedule.createdByAgentId,
-          ...(fork ? { validate: () => assertForkScript(fork.origin, script) } : {}),
+          requireAgent: !!builtin || !!fork || !!schedule.createdByAgentId,
+          ...(builtin
+            ? {
+                validate: async () => {
+                  await assertBuiltinCaller(builtinCaller?.agentId);
+                  if (snapshot) await assertScheduleSnapshot(snapshot);
+                  if (!schedule.createdByAgentId && !manualScheduleCaller.getStore())
+                    await assertBuiltinScheduleDefaults(builtin, schedule.id);
+                  await assertExtensionScript(builtin, script);
+                },
+              }
+            : fork
+              ? { validate: () => assertForkScript(fork.origin, script) }
+              : {}),
         },
       );
     }
@@ -382,6 +438,7 @@ async function recordScheduleScriptRun(run: {
   startedAt: string;
   scheduleId: string;
   createdBy?: string;
+  builtin?: ExtensionIdentity;
   status: "completed" | "failed";
   output?: unknown;
   error?: string;
@@ -401,6 +458,8 @@ async function recordScheduleScriptRun(run: {
       scheduleId: run.scheduleId,
       createdBy: run.createdBy,
     });
+    if (run.builtin)
+      await getStorage().repos.extensions.recordOrigin("script-run", run.id, run.builtin);
   } catch (err) {
     console.warn(
       `[scheduler] could not record script run for '${run.scriptName}': ${scrubSecrets(
@@ -446,6 +505,7 @@ export async function dispatchScheduleTarget(
 ): Promise<DispatchScheduleResult> {
   const snapshot = schedule;
   const extension = await checkedScheduleIdentity(schedule);
+  const builtin = extension ? await builtinAssetIdentity("schedule", schedule.id) : null;
   // A removed installation no longer has an owner. Check that the schedule still exists too.
   await assertScheduleSnapshot(snapshot);
   const fork = await assertForkAvailable("schedule", schedule.id, snapshot);
@@ -490,12 +550,18 @@ export async function dispatchScheduleTarget(
       const start = async () =>
         startWorkflowExecution(workflow, triggerData, registry, {
           triggerType: "schedule",
-          triggeredByAgentId: extension
-            ? undefined
-            : fork
-              ? fork.agentId
-              : await scheduledWorkflowPrincipal(schedule, workflow),
-          extension: extension ?? undefined,
+          triggeredByAgentId:
+            extension && !builtin
+              ? undefined
+              : fork
+                ? fork.agentId
+                : await scheduledWorkflowPrincipal(snapshot, workflow),
+          extension: builtin ? undefined : (extension ?? undefined),
+          builtin: builtin ?? undefined,
+          builtinUserId:
+            builtin && !schedule.createdByAgentId
+              ? manualScheduleCaller.getStore()?.userId
+              : undefined,
           fork: fork?.origin,
           requestedByUserId: extension
             ? (getCurrentRequestUserId() ?? schedule.createdBy)
@@ -520,7 +586,9 @@ export async function dispatchScheduleTarget(
       let triggeredWorkflows = false;
       let workflowRunIds: string[] | undefined;
       const registry = resolveExecutorRegistry();
-      if (registry && !extension && !fork) {
+      // An adopted built-in timer keeps its implicit bindings. Each bound workflow
+      // decides its own caller. An ordinary extension or a fork never starts them.
+      if (registry && !fork && (!extension || builtin)) {
         const runIds = await handleScheduleTrigger(schedule.id, schedule, registry);
         if (runIds.length > 0) {
           await throwIfWorkflowNeedsSetup(schedule.id, runIds);
@@ -748,6 +816,33 @@ async function scheduledWorkflowPrincipal(
 ): Promise<string | undefined> {
   if (schedule.createdByAgentId) return schedule.createdByAgentId;
   if (workflow.createdByAgentId) return undefined;
+  try {
+    const builtin = await builtinAssetIdentity("schedule", schedule.id);
+    const workflowBuiltin = await builtinAssetIdentity("workflow", workflow.id);
+    if (workflowBuiltin) {
+      const manual = manualScheduleCaller.getStore();
+      if (manual?.userId && builtin) return undefined;
+      if (manual?.agentId) return await assertBuiltinCaller(manual.agentId);
+      if (manual)
+        throw new AutomationWriteError(
+          "Run this built-in as a registered agent or a signed-in user",
+          403,
+        );
+      if (!builtin)
+        throw new ExtensionIdentityError(
+          "A creator-less timer requires its verified built-in schedule",
+        );
+      await assertBuiltinScheduleDefaults(builtin, schedule.id);
+      await assertBuiltinWorkflow(workflowBuiltin, workflow, true);
+      const lead = await getLeadAgent();
+      if (!lead) throw new ExtensionIdentityError("The swarm has no Lead for this built-in timer");
+      return await assertBuiltinCaller(lead.id);
+    }
+  } catch (error) {
+    if (error instanceof ExtensionIdentityError) throw new ScheduleCallerReviewError(error.message);
+    throw error;
+  }
+  await assertReplacedScheduleCaller(schedule, workflow);
   const seeded = await seededWorkflowState(workflow);
   if (seeded === "unseeded") return undefined;
   if (seeded === "edited") {
@@ -762,6 +857,70 @@ async function scheduledWorkflowPrincipal(
     );
   }
   return lead.id;
+}
+
+async function builtinScheduleScriptCaller(schedule: ScheduledTask, identity: ExtensionIdentity) {
+  try {
+    const manual = manualScheduleCaller.getStore();
+    if (!schedule.createdByAgentId && !manual)
+      await assertBuiltinScheduleDefaults(identity, schedule.id);
+    if (!schedule.createdByAgentId && manual?.userId)
+      return { userId: await assertBuiltinUser(manual.userId) };
+    const caller =
+      schedule.createdByAgentId ?? (manual ? manual.agentId : (await getLeadAgent())?.id);
+    if (!caller && manual)
+      throw new AutomationWriteError(
+        "Run this built-in as a registered agent or a signed-in user",
+        403,
+      );
+    if (!caller && !manual)
+      throw new ExtensionIdentityError("The swarm has no Lead for this built-in timer");
+    return { agentId: await assertBuiltinCaller(caller) };
+  } catch (error) {
+    if (error instanceof ExtensionIdentityError) throw new ScheduleCallerReviewError(error.message);
+    throw error;
+  }
+}
+
+/** Refuse an unverified caller before an occurrence can change timers or enabled state. */
+async function assertScheduleRuntimeCaller(schedule: ScheduledTask): Promise<void> {
+  try {
+    const builtin = await builtinAssetIdentity("schedule", schedule.id);
+    const rendered = renderScheduledTaskParams(schedule);
+    if (rendered.targetType === "script" && builtin) {
+      await builtinScheduleScriptCaller(schedule, builtin);
+      const script = rendered.scriptName
+        ? await getScript({ name: rendered.scriptName, scope: "global" })
+        : null;
+      if (!script) throw new ExtensionIdentityError("The built-in script target is missing");
+      await assertExtensionScript(builtin, script);
+    } else if (rendered.targetType === "script") {
+      // Adoption can replace the schedule after the identity check that precedes the claim.
+      await assertReplacedScheduleCaller(schedule);
+    } else if (rendered.targetType === "workflow" && rendered.workflowId) {
+      const workflow = await getWorkflow(rendered.workflowId);
+      if (workflow && (builtin || (await builtinAssetIdentity("workflow", workflow.id)))) {
+        const caller = await scheduledWorkflowPrincipal(schedule, workflow);
+        const principal = await decideWorkflowRunPrincipal(
+          workflow,
+          caller,
+          undefined,
+          undefined,
+          builtin ?? undefined,
+          {
+            userId:
+              builtin && !schedule.createdByAgentId
+                ? manualScheduleCaller.getStore()?.userId
+                : undefined,
+          },
+        );
+        if (!principal.ok) throw new ScheduleCallerReviewError(principal.error);
+      } else if (workflow) await assertReplacedScheduleCaller(schedule, workflow);
+    }
+  } catch (error) {
+    if (error instanceof ExtensionIdentityError) throw new ScheduleCallerReviewError(error.message);
+    throw error;
+  }
 }
 
 async function throwIfWorkflowNeedsSetup(scheduleId: string, runIds: string[]): Promise<void> {
@@ -790,6 +949,7 @@ async function claimScheduleOccurrence(
   if (signal?.aborted || (!manual && !snapshot.nextRunAt)) return null;
   await checkedScheduleIdentity(snapshot);
   await assertForkAvailable("schedule", snapshot.id, snapshot);
+  await assertScheduleRuntimeCaller(snapshot);
   // Run extension pre-hooks before opening the claim transaction. The snapshot
   // guard below still prevents a moved ceiling from consuming this preparation.
   // A vetoed fire never reaches a deferred schedule (vetoScheduleFire skips them).
@@ -812,6 +972,7 @@ async function claimScheduleOccurrence(
       return null;
     }
     await assertForkAvailable("schedule", current.id, current);
+    await assertScheduleRuntimeCaller(current);
     const schedule = renderScheduledTaskParams(current);
 
     // Event-driven waits already atomically create their child and consume the
@@ -1009,7 +1170,10 @@ async function executeScheduleOccurrence(
     if (signal?.aborted && !claimed) return;
     // An operator edit invalidates the occurrence. Do not penalize the new settings.
     if (err instanceof ScheduleChangedError) return;
-    if (err instanceof ScheduleCallerReviewError) return;
+    if (err instanceof ScheduleCallerReviewError) {
+      await recordScheduleCallerReview(claimed ?? schedule, err);
+      return;
+    }
     if (err instanceof ForkDependencyError) {
       await recordScheduleCallerReview(claimed ?? schedule, err);
       return;
@@ -1210,7 +1374,14 @@ export async function dispatchManualSchedule(
 ): Promise<DispatchScheduleResult | null> {
   await assertForkCreator("schedule", schedule.id, transportAgentId);
   const fork = await getStorage().repos.assets.findFork("schedule", schedule.id);
-  const dispatch = () => dispatchAuthorizedManualSchedule(schedule);
+  const auth = getCurrentRequestAuth();
+  const manual = auth?.page
+    ? { agentId: auth.page.executionAgentId }
+    : auth?.kind === "user"
+      ? { userId: await builtinManualUser() }
+      : { agentId: transportAgentId };
+  const dispatch = () =>
+    manualScheduleCaller.run(manual, () => dispatchAuthorizedManualSchedule(schedule));
   return fork
     ? runWithForkDispatch({ kind: "schedule", id: schedule.id, revision: fork.revision }, dispatch)
     : dispatch();

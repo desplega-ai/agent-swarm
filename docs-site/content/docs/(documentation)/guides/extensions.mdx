@@ -11,6 +11,72 @@ A bundle needs at least one asset. It can contain hooks, scripts, schedules, wor
 
 Extension identities are internal execution principals. They do not appear in normal agent listings, status counts, or Slack rosters, and cannot receive task or schedule assignments.
 
+## Built-in extensions
+
+The API reconciles selected built-in assets on every boot. It uses six packages:
+
+| Package | Content |
+|---|---|
+| `swarm-core` | Assets that default prompts and code require. This package is required. |
+| `swarm-dev-workflow` | Development methods, browser checks, and review skills. |
+| `swarm-dreaming` | Memory maintenance scripts, the dreaming workflow, and its daily schedule. |
+| `swarm-reports` | Reports, operational audits, reflection, and version checks. |
+| `swarm-github` | GitHub scripts, workflows, schedules, and skills. |
+| `swarm-integrations` | Integration scripts, workflows, schedules, and skills. |
+
+These packages contain assets without hooks. Their records expose `source: "builtin"` and the `required` flag.
+Their names remain reserved. They do not appear in the install catalog.
+Only the internal installer creates or updates their bundles and active versions.
+You cannot install them through the catalog or inline routes, uninstall them, or manually activate their versions.
+You cannot disable `swarm-core`. You can disable the other built-in packages, and later boots preserve that choice.
+Built-in skills use swarm scope. Each agent receives them without a separate `skill-install`.
+The optional `worker-profiles` package and existing workers remain outside this built-in catalog.
+
+### Flags and provisioning
+
+All five existing flags default to `true`:
+
+- `SEED_SCRIPTS_ENABLED` selects scripts for creation, adoption, and updates.
+- `SEED_SKILLS_ENABLED` selects skills for creation, adoption, updates, and verified retirement.
+- `SEED_WORKFLOWS_ENABLED` selects workflows for creation, adoption, and updates.
+- `SEED_SCHEDULES_ENABLED` selects schedules for creation, adoption, and updates.
+- `SEED_AUTOMATIONS_ENABLED` permits initial enablement for new eligible workflows and schedules.
+
+A false kind flag skips that kind without updating, deleting, retiring, or disabling its existing rows.
+Suppression does not remove package locks. Suppressed kinds remain pending for adoption until selected.
+Missing targets from suppressed script or workflow kinds defer dependent schedules. The installer retries on later boots.
+New automations require template opt-in, no required integration or parameter, and no recommendation to remain disabled.
+The automation flag never changes existing enablement. Package disablement and dependency checks still apply.
+Restart the API after changing a flag. Saved global configuration takes precedence over deployment values.
+See [Per-kind seed suppression](/docs/ui/configuration#seed-suppression) for configuration details.
+
+Storage provisioning remains independent and runs once per boot or CLI invocation, even when all four kinds are disabled.
+`bun run seed:scripts` retains its name and runs selected built-ins plus provisioning through the same path as boot.
+The CLI reports failures and exits unsuccessfully when installation or provisioning fails.
+
+### Adoption and recovery
+
+Adoption requires verified legacy content, package metadata, scope, and ownership for the exact live row.
+The installer preserves asset IDs and operator settings. Only global scripts and ownerless swarm skills qualify in their intended scope.
+Another managed owner or an ambiguous identity blocks adoption.
+The installer adopts the old `procmem-mine` prototype only if its source matches the known digest and its metadata matches the v2.17.3 release.
+It preserves other copies. Older copies can omit `ok` and leave Dreaming without a measurement. Review the copy before restoring the package script.
+
+Verified matches become managed. Changed content, metadata edits, uncertain history, and unrelated same-name rows remain preserved replacements.
+A replacement retains its content and enabled state. It receives no automatic package writes, even if its content later matches.
+Read `managedBy`, `replaces`, and dependency errors before editing.
+If the caller is uncertain, execution remains paused. Create a disabled copy as the intended caller and review dependencies before enabling it.
+Use [Fork an asset](#fork-an-asset) when you need independent content. The copy receives no package authority or automatic updates.
+
+Each package commits its snapshot, ownership, assets, and progress together. A failed transaction preserves that package's prior state.
+The installer continues with healthy packages and retries pending work on later boots.
+Boot counts identify created, updated, unchanged, replaced, retired, deferred, and failed assets by package and kind.
+The `builtin-extensions-adopted-v1` marker completes only after all kinds finish. Filtered kinds remain pending.
+Do not delete ownership or progress records to force adoption. Correct the reported problem before retrying.
+Legacy seed records remain available for comparison. Follow [Rollback to the previous image](#rollback-to-the-previous-image) for database recovery.
+
+The catalog and inline lifecycle below applies to optional packages unless it states otherwise.
+
 ## Lead activation and trust
 
 Extensions are trusted in-process code with no host isolation. A lead that can
@@ -58,7 +124,7 @@ Workers may stage versions of their own bundles and PATCH or DELETE their own
 disabled extensions. They cannot overwrite another owner's bundle. Leads,
 operators, and dashboard users retain access to all bundles.
 
-New installs are disabled: validation typechecks the bundle without importing it,
+New optional installs are disabled: validation typechecks the bundle without importing it,
 so the hooks stay inert. Bundled scripts are callable from install. Bundled
 schedules, workflows, and skills stay off until you enable the extension; see
 [Bundled assets](#bundled-assets). Enabling and version activation require a lead, operator, or dashboard
@@ -396,12 +462,13 @@ The package relationship identifies each managed asset. Creator and editor field
 
 - Scripts are global. They have no enabled state: they are callable from install, whether or not the extension is enabled.
 - Schedules execute scripts as the active installation.
-- Workflows are created disabled. A disabled workflow ignores its triggers and refuses manual triggers.
-- Skills are created disabled with global scope.
+- Optional package workflows start disabled. A disabled workflow ignores its triggers and refuses manual triggers.
+- Optional package skills start disabled with global scope.
 
 ### Install extension skills on agents
 
-An extension skill is global, not swarm-wide.
+An optional package skill has global scope.
+Built-in skills use swarm scope and do not need this step.
 A swarm-scope skill reaches every agent.
 A global skill reaches an agent only when it is installed on that agent and enabled.
 The extension never installs its skills on agents.
@@ -409,6 +476,8 @@ To use one, enable the extension, then install the skill on each agent with the 
 `skill-install` refuses a disabled skill, so enable the extension first.
 
 ### Asset lifecycle
+
+This table describes optional packages. Built-ins follow the selection and preservation rules above.
 
 | Action | Scripts | Schedules, workflows, and skills |
 | --- | --- | --- |
@@ -466,6 +535,31 @@ Logs exclude source content, parameters and input values.
 Verified legacy identities retire only after conversion commits. Blocked cleanup retries on later boots.
 The server preserves historical attribution and other workers’ subscriptions.
 If an old state key conflicts with an existing key, both values remain available for review.
+
+### Review local changes after an upgrade
+
+If the server cannot verify that a local asset still matches its original version, it preserves your copy.
+The Lead sends admins one request with a separate question for each asset. The request names the changed fields and omits their values.
+
+Choose **Keep my copy** to keep editing the asset independently.
+Choose **Restore the extension version** to let the Lead restore that exact revision.
+The server first saves your changes in an independent recovery copy. Recovery skills, workflows and schedules start disabled.
+The original asset keeps its ID, operator settings and enabled state. Future package updates apply to it again.
+If the extension is disabled, the server pauses the asset and remembers its enabled state until you enable the extension.
+You can call the recovery script by its new name. Scripts have no enable switch.
+
+An admin or operator can also restore directly.
+Use `GET /api/extensions/replaced-assets` to find the installation ID, asset kind, asset ID and `reviewRevision`.
+Send that revision to `POST /api/extensions/{id}/assets/{kind}/{assetId}/restore`. Save the returned `recoveryCopyId`.
+If you receive HTTP 409, review the current copy and extension version again.
+A previous approval cannot overwrite later edits.
+
+If a follow-up task ends early, the server checks for unfinished restores at the next boot or Lead registration.
+The Lead can resume each unchanged revision with its original approval. The server skips completed restores and decisions to keep a copy.
+If a Lead completes a review without progress, the server stops automatic retries for its approved restores.
+The same limit applies after three interruptions without progress.
+The original approval remains valid for the unchanged revision. The Lead can retry manually after you correct the cause.
+Unanswered revisions remain eligible for review.
 
 ### Manage an asset in the dashboard
 
@@ -721,8 +815,22 @@ Operators cannot restore a retired extension identity as a worker. Cleanup retri
 An edited schedule or workflow can pause if the API cannot verify its caller. Review its content and dependencies.
 Create a disabled copy as the intended caller. Verify permissions before enabling the copy. A content edit alone grants no execution rights.
 
-Freeze writes and take a verified backup before upgrading. Keep dispatch isolated during recovery.
-Restore the pre-upgrade database before restarting the v2.19.4 scheduler. That scheduler can interpret a missing creator as the operator.
+See [Rollback to the previous image](#rollback-to-the-previous-image) before restoring an older deployment.
+
+### Rollback to the previous image
+
+An image-only rollback is unsafe on a converted database. Old dispatch can interpret a missing creator as the operator.
+Disabling an extension does not protect independent copies. Retained seed hashes do not restore the old identities or execution policy.
+
+1. Freeze writes and stop dispatch before taking the pre-upgrade backup.
+2. Verify restoration on a separate database. Keep writes frozen until you accept the upgrade or complete recovery.
+3. Stop the candidate and all workers before rollback.
+4. Restore the verified pre-upgrade database and matching configuration. Use the previous image.
+5. Start that image with dispatch isolated. Check installation links, caller identities, worker settings, schedules, dependencies, and recent history.
+6. Enable old dispatch only after the restored state passes those checks.
+
+If writes resumed, preserve the current database and reconcile intervening changes before restoration.
+See [PostgreSQL backups](https://github.com/desplega-ai/agent-swarm/blob/main/runbooks/postgres.md#backups) for backup requirements, including the encryption key.
 
 ### Schedule targets and setup
 

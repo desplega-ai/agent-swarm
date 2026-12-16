@@ -6,6 +6,7 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import { BUILTIN_GROUPS } from "@desplega/extensions/builtin-groups";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import dreamingConfig from "../../templates/workflows/dreaming/config.json" with { type: "text" };
 import dreamingContent from "../../templates/workflows/dreaming/content.md" with { type: "text" };
@@ -24,18 +25,18 @@ import {
   listWorkflows,
   updateWorkflow,
 } from "../be/db";
-import { upsertScriptByName } from "../be/scripts/db";
+import { composeBuiltinCatalog } from "../be/extensions/builtin-catalog";
+import { deleteScript, getScript, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
 import * as runCredential from "../be/scripts/run-credential";
-import { getSeedState, runSeeder } from "../be/seed";
-import { createSchedulesSeeder } from "../be/seed/schedules-seeder";
-import { recordSeedState } from "../be/seed/state-db";
+import { getSeedState, recordSeedState } from "../be/seed/state-db";
 import {
   canonicalJson,
-  createWorkflowsSeeder,
   loadSeedWorkflows,
   seededWorkflowState,
+  workflowSeedHash,
 } from "../be/seed/workflows-seeder";
+import { installBuiltinExtension } from "../extensions/lifecycle";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { handleWorkflows } from "../http/workflows";
 import { dispatchScheduleTarget } from "../scheduler/scheduler";
@@ -63,6 +64,7 @@ const TEST_DB_PATH = "./test-workflow-script-principal.sqlite";
 type ScriptCall = { agentId: string; args: Record<string, unknown> };
 let calls: ScriptCall[] = [];
 const QUIET_GATHER = { ok: true, agents: [], dryRun: true };
+const STUB_SCRIPT_SOURCE = "export default async () => ({ ok: true });";
 let scriptResult: Record<string, unknown> = QUIET_GATHER;
 let runnerSpy: ReturnType<typeof spyOn>;
 let leadId: string;
@@ -93,7 +95,11 @@ beforeAll(async () => {
   leadId = (await createAgent({ name: "principal-lead", isLead: true, status: "idle" })).id;
   workerId = (await createAgent({ name: "principal-worker", isLead: false, status: "idle" })).id;
 
-  await runSeeder(createWorkflowsSeeder(), { quiet: true });
+  // These guards exercise direct upgrades from legacy, creator-less workflows.
+  const [legacy] = loadSeedWorkflows([dreamingSource()]);
+  const created = await createWorkflow(legacy!);
+  await updateWorkflow(created.id, { enabled: legacy!.enabled });
+  await recordSeedState("workflow", legacy!.name, workflowSeedHash(legacy!));
   // The runner is stubbed, so the entry node only needs its global row to resolve.
   setScriptEmbeddingProviderForTests({
     name: "test/noop-principal-embedding",
@@ -115,7 +121,7 @@ beforeAll(async () => {
     await upsertScriptByName({
       name,
       scope: "global",
-      source: "export default async () => ({ ok: true });",
+      source: STUB_SCRIPT_SOURCE,
       description: "principal test stub",
       intent: "workflow-script-principal test fixture",
       signatureJson: "{}",
@@ -432,43 +438,6 @@ describe("swarm-script principal for a creator-less workflow", () => {
     expect(calls).toEqual([]);
   });
 
-  test("a template update on input-tuned dreaming with legacy seed state keeps the lead", async () => {
-    // The live shape: seeded under a whole-workflow hash, then the lead set
-    // `input` through update-workflow, then a release changed the template.
-    const state = await getSeedState("workflow", "dreaming");
-    const [seed] = loadSeedWorkflows([dreamingSource()]);
-    await recordSeedState("workflow", "dreaming", computeContentHash(canonicalJson(seed)));
-    const tunedInput = { ...dreaming.input, leadAgentId: leadId, slackChannel: "C123" };
-    await snapshotAndUpdateWorkflow(
-      dreaming.id,
-      { input: tunedInput },
-      { changedByAgentId: leadId },
-    );
-    const schedule = await createScheduledTask({
-      name: `principal-template-update-${crypto.randomUUID().slice(0, 8)}`,
-      cronExpression: "0 0 1 1 *",
-      targetType: "workflow",
-      workflowId: dreaming.id,
-    });
-    try {
-      const result = await runSeeder(createWorkflowsSeeder([dreamingSource("TEMPLATE UPDATE")]), {
-        quiet: true,
-      });
-      expect(result).toMatchObject({ updated: 1, skippedUserModified: 0, failed: [] });
-      const live = (await listWorkflows()).find((w) => w.name === "dreaming")!;
-      expect(live.input).toEqual(tunedInput);
-      expect(JSON.stringify(live.definition)).toContain("TEMPLATE UPDATE");
-      expect(await seededWorkflowState(live)).toBe("pristine");
-
-      await dispatchScheduleTarget(schedule);
-      expect(gatherPrincipals()).toEqual([leadId]);
-      expect(calls[0]?.args.leadAgentId).toBe(leadId);
-    } finally {
-      await restoreDreaming();
-      await recordSeedState("workflow", "dreaming", state!.seededHash);
-    }
-  });
-
   test("a long successful night does not make the next nightly fire skip", async () => {
     const schedule = await createScheduledTask({
       name: `principal-long-${crypto.randomUUID().slice(0, 8)}`,
@@ -506,28 +475,6 @@ describe("swarm-script principal for a creator-less workflow", () => {
     });
     await dispatchScheduleTarget(schedule);
     expect(gatherPrincipals()).toEqual(["workflow"]);
-  });
-
-  test("end to end: the seeded dreaming-daily schedule fires dreaming as the lead, once a day", async () => {
-    const seeded = await runSeeder(createSchedulesSeeder(), { quiet: true });
-    expect(seeded.failed).toEqual([]);
-    const schedule = await getScheduledTaskByName("dreaming-daily");
-    expect(schedule).toMatchObject({ targetType: "workflow", workflowId: dreaming.id });
-    expect(schedule?.taskTemplate).toBeUndefined();
-    expect(schedule?.createdByAgentId).toBeUndefined();
-
-    const first = await dispatchScheduleTarget(schedule!);
-    expect(first.task).toBeUndefined();
-    expect(first.workflowRunIds).toHaveLength(1);
-    expect(gatherPrincipals()).toEqual([leadId]);
-    const run = await getWorkflowRun(first.workflowRunIds![0]!);
-    expect(run?.triggerData).toMatchObject({ scheduleName: "dreaming-daily" });
-
-    // The cooldown replaces the old task prompt's 20-hour double-run guard.
-    const second = await dispatchScheduleTarget(schedule!);
-    const skipped = await getWorkflowRun(second.workflowRunIds![0]!);
-    expect(skipped).toMatchObject({ status: "skipped", error: "cooldown" });
-    expect(gatherPrincipals()).toEqual([leadId]);
   });
 
   test("control: a workflow with a creator still runs as its creator", async () => {
@@ -599,4 +546,86 @@ describe("swarm-script principal for a creator-less workflow", () => {
     expect(assigned.get("synthesize")).toBe(leadId);
     expect(assigned.get("apply-lead")).toBe(leadId);
   });
+  // These installer cases typecheck the real package. Permit cold typechecks on a busy machine.
+  test("a template update on input-tuned dreaming with legacy seed state keeps the lead", async () => {
+    // The live shape: seeded under a whole-workflow hash, then the lead set
+    // `input` through update-workflow, then a release changed the template.
+    const state = await getSeedState("workflow", "dreaming");
+    const [seed] = loadSeedWorkflows([dreamingSource()]);
+    await recordSeedState("workflow", "dreaming", computeContentHash(canonicalJson(seed)));
+    const tunedInput = { ...dreaming.input, leadAgentId: leadId, slackChannel: "C123" };
+    await snapshotAndUpdateWorkflow(
+      dreaming.id,
+      { input: tunedInput },
+      { changedByAgentId: leadId },
+    );
+    const [entry] = await composeBuiltinCatalog(
+      BUILTIN_GROUPS.filter((group) => group.name === "swarm-dreaming"),
+    );
+    // Replace runner stand-ins with the real package before adoption checks identity.
+    for (const script of entry!.manifest.assets.scripts ?? []) {
+      const identity = { name: script.name, scope: "global" as const };
+      if ((await getScript(identity))?.source === STUB_SCRIPT_SOURCE) await deleteScript(identity);
+    }
+    const [updatedWorkflow] = loadSeedWorkflows([dreamingSource("TEMPLATE UPDATE")]);
+    const file = entry!.manifest.assets.workflows![0]!.file;
+    const original = entry!.files[file]!;
+    const payload = JSON.parse(original) as Record<string, unknown>;
+    entry!.files[file] = JSON.stringify({ ...payload, definition: updatedWorkflow!.definition });
+    try {
+      const result = await installBuiltinExtension(entry!, {
+        selectedKinds: ["script", "workflow", "schedule"],
+      });
+      expect(result.counts.workflow).toMatchObject({ updated: 1, replaced: 0, failed: 0 });
+      const schedule = await getScheduledTaskByName("dreaming-daily");
+      expect(schedule).toMatchObject({ targetType: "workflow", workflowId: dreaming.id });
+      const live = (await listWorkflows()).find((w) => w.name === "dreaming")!;
+      expect(live.input).toEqual(tunedInput);
+      expect(JSON.stringify(live.definition)).toContain("TEMPLATE UPDATE");
+      expect(await seededWorkflowState(live)).toBe("pristine");
+      expect((await getSeedState("workflow", "dreaming"))?.seededHash).toBe(
+        computeContentHash(canonicalJson(seed)),
+      );
+
+      await dispatchScheduleTarget(schedule!);
+      expect(gatherPrincipals()).toEqual([leadId]);
+      expect(calls[0]?.args.leadAgentId).toBe(leadId);
+    } finally {
+      entry!.files[file] = original;
+      await installBuiltinExtension(entry!, { selectedKinds: ["script", "workflow", "schedule"] });
+      await restoreDreaming();
+      await recordSeedState("workflow", "dreaming", state!.seededHash);
+    }
+  }, 30_000);
+
+  test("end to end: the seeded dreaming-daily schedule fires dreaming as the lead, once a day", async () => {
+    const [entry] = await composeBuiltinCatalog(
+      BUILTIN_GROUPS.filter((group) => group.name === "swarm-dreaming"),
+    );
+    for (const script of entry!.manifest.assets.scripts ?? []) {
+      const identity = { name: script.name, scope: "global" as const };
+      if ((await getScript(identity))?.source === STUB_SCRIPT_SOURCE) await deleteScript(identity);
+    }
+    const seeded = await installBuiltinExtension(entry!, {
+      selectedKinds: ["script", "workflow", "schedule"],
+    });
+    expect(seeded.counts.schedule).toMatchObject({ deferred: 0, failed: 0 });
+    const schedule = await getScheduledTaskByName("dreaming-daily");
+    expect(schedule).toMatchObject({ targetType: "workflow", workflowId: dreaming.id });
+    expect(schedule?.taskTemplate).toBeUndefined();
+    expect(schedule?.createdByAgentId).toBeUndefined();
+
+    const first = await dispatchScheduleTarget(schedule!);
+    expect(first.task).toBeUndefined();
+    expect(first.workflowRunIds).toHaveLength(1);
+    expect(gatherPrincipals()).toEqual([leadId]);
+    const run = await getWorkflowRun(first.workflowRunIds![0]!);
+    expect(run?.triggerData).toMatchObject({ scheduleName: "dreaming-daily" });
+
+    // The cooldown replaces the old task prompt's 20-hour double-run guard.
+    const second = await dispatchScheduleTarget(schedule!);
+    const skipped = await getWorkflowRun(second.workflowRunIds![0]!);
+    expect(skipped).toMatchObject({ status: "skipped", error: "cooldown" });
+    expect(gatherPrincipals()).toEqual([leadId]);
+  }, 30_000);
 });

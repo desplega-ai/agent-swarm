@@ -1180,7 +1180,20 @@ async function findOnContinuationChain<T>(
 export type CreateResumeFollowUpResult =
   | { kind: "created"; task: AgentTask }
   | { kind: "workflow-skip"; stepId: string }
-  | { kind: "skipped"; reason: "parent_not_found" | "lead_not_found" };
+  | { kind: "skipped"; reason: "parent_not_found" | "lead_not_found" | "replaced_review" };
+
+/**
+ * True for replaced-asset review work: a system review task and its system
+ * follow-ups. Generic recovery (resume follow-ups, reboot retries) skips it
+ * and leaves it terminal: the review check starts the work again at the next
+ * boot or Lead registration, inside its retry bound. A task with another
+ * source never loads the review module.
+ */
+export async function isExcludedFromGenericRecovery(task: AgentTask): Promise<boolean> {
+  if (task.source !== "system") return false;
+  const { isReplacedReviewWork } = await import("../be/extensions/replaced-review-task");
+  return isReplacedReviewWork(task);
+}
 
 /**
  * Create a "resume" follow-up task for a parent that is being superseded
@@ -1230,6 +1243,11 @@ export async function createResumeFollowUp(args: {
   // Workflow carve-out — let the engine's retry policy handle recovery.
   if (parent.workflowRunStepId) {
     return { kind: "workflow-skip", stepId: parent.workflowRunStepId };
+  }
+
+  // Replaced-asset review work: every caller already made the parent terminal.
+  if (await isExcludedFromGenericRecovery(parent)) {
+    return { kind: "skipped", reason: "replaced_review" };
   }
 
   // Routing decision — same DB process so the read-then-create window is small.

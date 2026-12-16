@@ -1,6 +1,6 @@
 /**
  * Post-listen backfill: embed scripts that are missing embeddings (e.g. after
- * boot seeding with scriptEmbeddingMode: "skip") AND re-embed scripts whose
+ * built-in extension installation) AND re-embed scripts whose
  * stored embedding has the wrong dimension (e.g. 1536d legacy rows vs current
  * 512d). Runs once per boot, async/non-blocking, idempotent, no-op when clean.
  *

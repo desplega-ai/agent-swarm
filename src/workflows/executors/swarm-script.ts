@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { assertForkScript } from "../../be/assets/fork-dependencies";
+import { getRunWorkflow } from "../../be/db/workflow-run-definitions";
 import {
   getScriptApiConnectionDescriptors,
   getScriptMcpConnectionDescriptors,
@@ -16,7 +17,11 @@ import {
   runScriptAsUserWithRunCredential,
   runScriptWithRunCredential,
 } from "../../be/scripts/run-credential";
-import { assertExtensionScript } from "../../extensions/identity";
+import {
+  assertBuiltinScript,
+  assertBuiltinUser,
+  assertExtensionScript,
+} from "../../extensions/identity";
 import {
   DEFAULT_SCRIPT_RESOURCES,
   MAX_SCRIPT_WALL_CLOCK_MS,
@@ -139,6 +144,21 @@ export class SwarmScriptExecutor extends BaseExecutor<
       : null;
 
     if (principal.extension) await assertExtensionScript(principal.extension, resolved.script);
+    const validateBuiltin = principal.builtin
+      ? async () => {
+          const workflow = await getRunWorkflow({ id: meta.runId, workflowId: meta.workflowId });
+          if (!workflow) throw new Error("The built-in workflow is missing");
+          if (principal.userId) await assertBuiltinUser(principal.userId);
+          await assertBuiltinScript(
+            principal.builtin!,
+            workflow,
+            resolved.script,
+            principal.agentId,
+            resolved.source,
+          );
+        }
+      : undefined;
+    await validateBuiltin?.();
     const fork = principal.fork;
     const validateFork = fork
       ? () =>
@@ -148,7 +168,10 @@ export class SwarmScriptExecutor extends BaseExecutor<
             scope: config.scope,
           })
       : undefined;
-    const forkCredentials = { requireAgent: !!agentId || !!fork, validate: validateFork };
+    const forkCredentials = {
+      requireAgent: !!agentId || !!fork || !!principal.builtin,
+      validate: validateBuiltin ?? validateFork,
+    };
     const extensionInput = {
       source: resolved.source,
       args: config.args,
@@ -165,7 +188,7 @@ export class SwarmScriptExecutor extends BaseExecutor<
         { sourceStepId: meta.stepId },
         "workflow_node",
       );
-    } else if (principal.fork && principal.userId) {
+    } else if ((principal.builtin || principal.fork) && principal.userId) {
       output = await runScriptAsUserWithRunCredential(
         extensionInput,
         principal.userId,

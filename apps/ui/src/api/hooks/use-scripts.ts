@@ -53,6 +53,7 @@ export function useUpsertScript() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["scripts"] });
       void queryClient.invalidateQueries({ queryKey: ["extension"] });
+      void queryClient.invalidateQueries({ queryKey: ["extension-replaced-assets"] });
     },
   });
 }

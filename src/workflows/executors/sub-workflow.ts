@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getChildWorkflowRunId, getWorkflowRunLineage } from "../../be/db/workflow-runs";
+import { assertBuiltinWorkflow, builtinAssetIdentity } from "../../extensions/identity";
 import type { ExecutorMeta, WorkflowRun } from "../../types";
 import { ParentStepNotCurrentError, startWorkflowExecution } from "../engine";
 import { resolveWorkflowRunPrincipal } from "../run-principal";
@@ -126,6 +127,18 @@ export class SubWorkflowExecutor extends BaseExecutor<
     const principal = await resolveWorkflowRunPrincipal({ id: meta.workflowId }, meta.runId);
     if (!principal.ok) return { status: "failed", error: `sub-workflow: ${principal.error}` };
     const triggeredByAgentId = principal.agentId;
+    if (principal.builtin) {
+      const child = await builtinAssetIdentity("workflow", workflow.id);
+      if (
+        child?.extensionId !== principal.builtin.extensionId ||
+        child.version !== principal.builtin.version
+      )
+        return {
+          status: "failed",
+          error: "A built-in child must belong to the same active installation",
+        };
+      await assertBuiltinWorkflow(child, workflow);
+    }
 
     // Returns once the child run exists; the child walks on its own. A child
     // that already ended (cooldown, readiness, input failure) settles here,
@@ -135,6 +148,8 @@ export class SubWorkflowExecutor extends BaseExecutor<
       childRunId = await startWorkflowExecution(workflow, config.inputs ?? {}, this.registry, {
         triggeredByAgentId,
         extension: principal.extension,
+        builtin: principal.builtin,
+        builtinUserId: principal.builtin ? principal.userId : undefined,
         fork: principal.fork,
         requestedByUserId: meta.requestedByUserId,
         parentStepId: meta.stepId,

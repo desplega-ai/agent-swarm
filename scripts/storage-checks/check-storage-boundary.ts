@@ -112,7 +112,7 @@ const update = process.argv.includes("--update");
 // to hide a new site: --update only shrinks the list.
 const init = process.argv.includes("--init");
 const pending: Pending = JSON.parse(readFileSync(PENDING_PATH, "utf8"));
-const files = listCodeFiles(["src"]);
+const files = listCodeFiles(["src", "packages/extensions/src"]);
 const failures: string[] = [];
 const next: Pending = {};
 let pendingSites = 0;

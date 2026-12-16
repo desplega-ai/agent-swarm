@@ -2098,19 +2098,19 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
       },
       {
         key: "SEED_AUTOMATIONS_ENABLED",
-        label: "Auto-enable zero-config seeded automations",
+        label: "Auto-enable new built-in automations",
         description:
-          "Let seeded workflows and schedules that need no integration or param arrive already enabled at boot, instead of disabled-but-inventoried. A template that recommends staying off, or needs an integration or param this install doesn't have, is unaffected.",
+          "Enable new built-in workflows and schedules only when their template declares eligibility, requires no integration or parameter, and permits enablement. Existing enablement stays unchanged.",
         kind: "boolean",
         defaultValue: "true",
         restartRequired: true,
-        docsUrl: `${DOCS}ui/configuration`,
+        docsUrl: `${DOCS}ui/configuration#seeded-automation-auto-enable`,
       },
       {
         key: "SEED_SCRIPTS_ENABLED",
-        label: "Seed built-in scripts",
+        label: "Install built-in scripts",
         description:
-          "Create the bundled script catalog at boot and via the seed CLI. Turn off for installs whose scripts are managed entirely by an external pipeline. Existing seeded scripts are never retired by this switch.",
+          "Select built-in scripts for creation, adoption, and updates at boot and through seed:scripts. When disabled, skip scripts without changing existing rows. Storage provisioning still runs.",
         kind: "boolean",
         defaultValue: "true",
         restartRequired: true,
@@ -2118,9 +2118,9 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
       },
       {
         key: "SEED_SKILLS_ENABLED",
-        label: "Seed built-in skills",
+        label: "Install built-in skills",
         description:
-          "Create the bundled skill catalog at boot and via the seed CLI. Turn off for installs whose skills are managed entirely by an external pipeline. Existing seeded skills are never retired by this switch.",
+          "Select built-in skills for creation, adoption, updates, and verified retirement at boot and through seed:scripts. When disabled, skip skills without changing existing rows. Storage provisioning still runs.",
         kind: "boolean",
         defaultValue: "true",
         restartRequired: true,
@@ -2128,9 +2128,9 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
       },
       {
         key: "SEED_WORKFLOWS_ENABLED",
-        label: "Seed built-in workflows",
+        label: "Install built-in workflows",
         description:
-          "Create the bundled workflow catalog at boot and via the seed CLI. Turn off for installs whose workflows are managed entirely by an external pipeline. Existing seeded workflows are never retired by this switch.",
+          "Select built-in workflows for creation, adoption, and updates at boot and through seed:scripts. When disabled, skip workflows without changing existing rows. Storage provisioning still runs.",
         kind: "boolean",
         defaultValue: "true",
         restartRequired: true,
@@ -2138,9 +2138,9 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
       },
       {
         key: "SEED_SCHEDULES_ENABLED",
-        label: "Seed built-in schedules",
+        label: "Install built-in schedules",
         description:
-          "Create the bundled schedule catalog at boot and via the seed CLI. Turn off for installs whose schedules are managed entirely by an external pipeline. Existing seeded schedules are never retired by this switch.",
+          "Select built-in schedules for creation, adoption, and updates at boot and through seed:scripts. When disabled, skip schedules without changing existing rows. Storage provisioning still runs.",
         kind: "boolean",
         defaultValue: "true",
         restartRequired: true,

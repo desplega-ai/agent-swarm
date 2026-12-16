@@ -95,6 +95,8 @@ export const SDK_TOOL_NAME_MAP = {
   extension_catalog: "extension-catalog",
   extension_install: "extension-install",
   extension_list: "extension-list",
+  extension_replacedAssets: "extension-replaced-assets",
+  extension_restoreAsset: "extension-restore-asset",
   agent_profile_update: "agent-profile-update",
   agent_profile_delete: "agent-profile-delete",
   asset_fork: "asset-fork",

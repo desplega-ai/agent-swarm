@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../fixtures";
 
 interface Profile {
@@ -9,8 +9,9 @@ interface Profile {
 }
 
 /** Pick the first catalog model that matches `search` (a family name such as "opus"). */
-async function pickModel(page: Page, search: string) {
-  await page.getByRole("dialog").getByRole("combobox", { name: "Model", exact: false }).click();
+async function pickModel(dialog: Locator, search: string) {
+  const page = dialog.page();
+  await dialog.getByRole("combobox", { name: "Model", exact: false }).click();
   await page.getByPlaceholder("Search or enter a model ID...").fill(search);
   // Skip the creatable "Use <search>" entry: pick a real catalog row.
   await page.getByRole("option").filter({ hasText: search, hasNotText: /^Use / }).first().click();
@@ -29,9 +30,12 @@ test("model profiles: create, edit and delete a profile", async ({ page, api, cl
   try {
     await page.goto("/settings/models");
     await page.getByRole("button", { name: "New profile", exact: true }).click();
-    const dialog = page.getByRole("dialog");
+    // The model picker also has the dialog role during its closing animation.
+    const dialog = page.getByRole("dialog", {
+      name: new RegExp(`^(New model profile|Edit ${name})$`),
+    });
     await dialog.getByRole("textbox", { name: "Name", exact: false }).fill(name);
-    await pickModel(page, "opus");
+    await pickModel(dialog, "opus");
     await dialog.getByRole("combobox", { name: "Reasoning effort", exact: true }).click();
     await page.getByRole("option", { name: "High", exact: true }).click();
     await dialog.getByRole("button", { name: "Create profile", exact: true }).click();
@@ -44,7 +48,7 @@ test("model profiles: create, edit and delete a profile", async ({ page, api, cl
     });
 
     await profileRow(page, name).getByText(name, { exact: true }).click();
-    await pickModel(page, "sonnet");
+    await pickModel(dialog, "sonnet");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(dialog).not.toBeVisible();
     await expect

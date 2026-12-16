@@ -5,9 +5,11 @@ import { type RequestInfo, type SwarmToolResult, swarmToolOutputSchema, toolErr 
 export const EXTENSION_TRANSPORT_ERROR =
   "extension_* tools require HTTP MCP transport because agent identity is unavailable over stdio. Use MCP_BASE_URL=http://... or invoke the HTTP API directly.";
 
-const extensionListItemSchema = z.looseObject({
+const extensionSummaryFields = {
   id: z.string().optional(),
   name: z.string().optional(),
+  source: z.string().optional(),
+  required: z.boolean().optional(),
   version: z.number().optional(),
   activeVersion: z.number().optional(),
   createdByAgentId: z.string().nullable().optional(),
@@ -15,18 +17,11 @@ const extensionListItemSchema = z.looseObject({
   status: z.string().optional(),
   priority: z.number().optional(),
   consecutiveFailures: z.number().optional(),
-});
+};
+const extensionListItemSchema = z.looseObject(extensionSummaryFields);
 
 export const extensionToolOutputSchema = swarmToolOutputSchema({
-  id: z.string().optional(),
-  name: z.string().optional(),
-  version: z.number().optional(),
-  activeVersion: z.number().optional(),
-  createdByAgentId: z.string().nullable().optional(),
-  enabled: z.boolean().optional(),
-  status: z.string().optional(),
-  priority: z.number().optional(),
-  consecutiveFailures: z.number().optional(),
+  ...extensionSummaryFields,
   contentDeduped: z.boolean().optional(),
   deleted: z.boolean().optional(),
   extensions: z.array(extensionListItemSchema).optional(),
@@ -43,6 +38,8 @@ export function coerceExtensionSummary(entry: unknown) {
     createdByAgentId:
       typeof extension.createdByAgentId === "string" ? extension.createdByAgentId : null,
     name: typeof extension.name === "string" ? extension.name : undefined,
+    source: typeof extension.source === "string" ? extension.source : undefined,
+    required: typeof extension.required === "boolean" ? extension.required : undefined,
     version: typeof extension.version === "number" ? extension.version : undefined,
     activeVersion:
       typeof extension.activeVersion === "number" ? extension.activeVersion : undefined,

@@ -11,6 +11,7 @@ import {
   withFavoriteFlags,
 } from "../be/db";
 import { getDbRetentionStats } from "../be/db-retention";
+import { getBuiltinExtensionsBootStatus } from "../be/extensions/builtin-install";
 import { withManagedBy } from "../be/extensions/ownership";
 import { isSteeringEnabled } from "../be/steering";
 import type { AgentLog } from "../types";
@@ -51,6 +52,11 @@ const TaskCountsSchema = z.object({
 const DashboardStatsSchema = z.object({
   agents: AgentCountsSchema,
   tasks: TaskCountsSchema,
+  builtinExtensions: z.object({
+    enabled: z.boolean(),
+    degraded: z.boolean(),
+    requiredFailures: z.array(z.string()),
+  }),
   steeringEnabled: z.boolean(),
   multiRuntimeEnabled: z.boolean(),
   devMode: z.boolean(),
@@ -257,6 +263,7 @@ export async function handleStats(
       },
       // Authenticated home for the steering feature flag — deliberately NOT on
       // the unauthenticated /health endpoint (config must not leak).
+      builtinExtensions: getBuiltinExtensionsBootStatus(),
       steeringEnabled: isSteeringEnabled(),
       devMode: isEnvFlagEnabled("SWARM_DEV_MODE", false),
       // Same authenticated home, for the same reason. Read through the helper

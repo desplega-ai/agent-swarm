@@ -1,3 +1,4 @@
+import { extensionWorkflowNodeProblems } from "@desplega/extensions/workflow-nodes";
 import {
   detachTaskFromWorkflowRunStep,
   getLatestStepForNode,
@@ -31,7 +32,6 @@ import type { AsyncExecutorResult } from "./executors/base";
 import { ForeachConfigSchema } from "./executors/foreach";
 import type { ExecutorRegistry } from "./executors/registry";
 import { systemOneUnresolvedError } from "./executors/system-one-decision";
-import { extensionWorkflowNodeProblems } from "./extension-nodes";
 import {
   effectiveFailurePolicy,
   foreachConcurrencyCap,

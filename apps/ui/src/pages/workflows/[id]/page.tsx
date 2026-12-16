@@ -108,7 +108,11 @@ import { defineGithubThemes, MONACO_GITHUB_THEME } from "@/lib/monaco-themes";
 import { formatElapsed, formatSmartTime } from "@/lib/utils";
 import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
 import { ManagedNotice } from "../../../components/shared/managed-notice";
-import { canEditField, MANAGED_ASSETS_MIN_VERSION } from "../../../lib/managed-assets";
+import {
+  BUILTIN_EXTENSIONS_MIN_VERSION,
+  canEditField,
+  MANAGED_ASSETS_MIN_VERSION,
+} from "../../../lib/managed-assets";
 import { PhoneDefinition, PhoneGraphDialog, PhoneNodeSheet } from "./phone-definition";
 import { PhoneRunsList } from "./phone-runs";
 import { ScrollTabsList } from "./scroll-tabs-list";
@@ -188,6 +192,7 @@ export default function WorkflowDetailPage() {
   const triggerWorkflow = useTriggerWorkflow();
   const favoriteToggle = useFavoriteToggle("workflow");
   const managedGate = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
+  const builtinsGate = useFeatureGate(BUILTIN_EXTENSIONS_MIN_VERSION);
   const activeTab = readStringParam(searchParams, "tab", "definition");
   const selectedNodeId = readStringParam(searchParams, "node") || null;
   const focusedParam = readStringParam(searchParams, "param") || undefined;
@@ -326,6 +331,7 @@ export default function WorkflowDetailPage() {
   // lock follows the data. The gate holds back the badge, notice and Fork.
   const managedBy = workflow.managedBy ?? null;
   const ownership = managedGate.supported ? managedBy : null;
+  const replaces = builtinsGate.supported && !managedBy ? (workflow.replaces ?? null) : null;
 
   const tabTriggers = (
     <>
@@ -510,10 +516,11 @@ export default function WorkflowDetailPage() {
             </div>
           </div>
         )}
-        {(ownership || workflow.dependencyError) && (
+        {(ownership || replaces || workflow.dependencyError) && (
           <div className="mt-3 space-y-2">
             <ManagedNotice
               managedBy={ownership}
+              replaces={replaces}
               kind="workflow"
               id={workflow.id}
               name={workflow.name}

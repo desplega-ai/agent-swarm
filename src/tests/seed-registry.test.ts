@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { resolve } from "node:path";
+import { selectedBuiltinKinds } from "@desplega/extensions/install-policy";
 import {
   closeDb,
   createWorkflow,
@@ -12,11 +13,10 @@ import {
   listWorkflows,
   upsertSwarmConfig,
 } from "../be/db";
+import { runBuiltinExtensionsAtBoot } from "../be/extensions/builtin-install";
 import { getScript, upsertScriptByName } from "../be/scripts/db";
-import { buildSeeders, runSeeder, SEEDERS } from "../be/seed";
-import { schedulesSeeder } from "../be/seed/schedules-seeder";
-import { workflowsSeeder } from "../be/seed/workflows-seeder";
-import { scriptsSeeder } from "../be/seed-scripts";
+import { loadSeedSchedules } from "../be/seed/schedules-seeder";
+import { loadSeedWorkflows } from "../be/seed/workflows-seeder";
 import { CHILD_PROCESS_TEST_BUDGET_MS, expectChildOk, runChild } from "./test-proc";
 
 const TEST_DB_PATH = "./test-seed-registry.sqlite";
@@ -74,11 +74,11 @@ afterEach(async () => {
   }
 });
 
-describe("seeder registry", () => {
+describe("built-in installation", () => {
   test("the bundled catalogs include every workflow and schedule template", async () => {
-    for (const [kind, seeder] of [
-      ["workflows", workflowsSeeder],
-      ["schedules", schedulesSeeder],
+    for (const [kind, templates] of [
+      ["workflows", loadSeedWorkflows()],
+      ["schedules", loadSeedSchedules()],
     ] as const) {
       const catalogNames: string[] = [];
       const catalogDir = `${import.meta.dir}/../../templates/${kind}`;
@@ -86,7 +86,7 @@ describe("seeder registry", () => {
         const config = await Bun.file(`${catalogDir}/${path}`).json();
         catalogNames.push(config.name);
       }
-      expect((await seeder.items()).map((item) => item.key).sort()).toEqual(catalogNames.sort());
+      expect(templates.map((item) => item.name).sort()).toEqual(catalogNames.sort());
     }
   });
 
@@ -94,62 +94,38 @@ describe("seeder registry", () => {
     expect(await listWorkflows()).toHaveLength(0);
     expect(await getScheduledTasks()).toHaveLength(0);
 
-    // Boot order: scripts seed before schedules, so a script-target schedule
-    // (daily-swarm-update-check) resolves its catalog script on a fresh install.
-    const order = SEEDERS.map((seeder) => seeder.kind);
-    expect(order.indexOf("script")).toBeLessThan(order.indexOf("schedule"));
     expect(await getScript({ name: "swarm-update-check", scope: "global" })).toBeNull();
-    const scriptResult = await runSeeder(scriptsSeeder, {
-      quiet: true,
-      scriptEmbeddingMode: "skip",
-    });
-    const workflowResult = await runSeeder(workflowsSeeder, { quiet: true });
-    const scheduleResult = await runSeeder(schedulesSeeder, { quiet: true });
-
-    expect(scriptResult.failed).toEqual([]);
-    expect(workflowResult).toMatchObject({ created: 11, failed: [] });
-    expect(scheduleResult).toMatchObject({ created: 11, failed: [] });
+    expect(await runBuiltinExtensionsAtBoot()).toBe(true);
     expect(await getScheduledTaskByName("daily-swarm-update-check")).toMatchObject({
       targetType: "script",
       scriptName: "swarm-update-check",
     });
-    expect((await listWorkflows()).map((workflow) => workflow.name).sort()).toEqual(
-      workflowsSeeder.items().map((item) => item.key),
+    const workflows = await listWorkflows();
+    const schedules = await getScheduledTasks();
+    expect(workflows.map((item) => item.name).sort()).toEqual(
+      loadSeedWorkflows()
+        .map((item) => item.name)
+        .sort(),
     );
-    expect((await getScheduledTasks()).map((schedule) => schedule.name).sort()).toEqual(
-      (await schedulesSeeder.items()).map((item) => item.key),
+    expect(schedules.map((item) => item.name).sort()).toEqual(
+      loadSeedSchedules()
+        .map((item) => item.name)
+        .sort(),
     );
-
-    expect(await runSeeder(workflowsSeeder, { quiet: true })).toMatchObject({
-      created: 0,
-      updated: 0,
-      skippedUnchanged: 11,
-      failed: [],
-    });
-    expect(await runSeeder(schedulesSeeder, { quiet: true })).toMatchObject({
-      created: 0,
-      updated: 0,
-      skippedUnchanged: 11,
-      failed: [],
-    });
-    expect(await listWorkflows()).toHaveLength(11);
-    expect(await getScheduledTasks()).toHaveLength(11);
+    expect(await runBuiltinExtensionsAtBoot()).toBe(true);
+    expect(await listWorkflows()).toEqual(workflows);
+    expect(await getScheduledTasks()).toEqual(schedules);
   }, 60_000);
 
   test.each([
     ["SEED_SCRIPTS_ENABLED", "script"],
     ["SEED_SCHEDULES_ENABLED", "schedule"],
-  ] as const)("%s=false drops only the %s seeder, keeping agent-fs-provision", (envKey, kind) => {
-    process.env[envKey] = "false";
-    const kinds = buildSeeders().map((seeder) => seeder.kind);
+    ["SEED_WORKFLOWS_ENABLED", "workflow"],
+    ["SEED_SKILLS_ENABLED", "skill"],
+  ] as const)("%s=false excludes only %s", (key, kind) => {
+    const kinds = selectedBuiltinKinds({ env: { [key]: "false" } });
     expect(kinds).not.toContain(kind);
-    expect(kinds).toContain("agent-fs-provision");
-    expect(kinds).toHaveLength(SEEDERS.length - 1);
-  });
-
-  test("all four flags off leaves only agent-fs-provision", () => {
-    for (const key of SEED_TOGGLE_KEYS) process.env[key] = "false";
-    expect(buildSeeders().map((seeder) => seeder.kind)).toEqual(["agent-fs-provision"]);
+    expect(kinds).toHaveLength(3);
   });
 
   test.each([undefined, "true"])(
@@ -180,7 +156,7 @@ describe("seeder registry", () => {
       expectChildOk(result, "seed CLI with dashboard opt-outs");
       const persisted = new Database(TEST_DB_PATH, { readonly: true });
       try {
-        for (const table of ["scripts", "skills", "workflows", "scheduled_tasks"]) {
+        for (const table of ["extensions", "scripts", "skills", "workflows", "scheduled_tasks"]) {
           expect(persisted.query(`SELECT COUNT(*) AS count FROM ${table}`).get()).toEqual({
             count: 0,
           });
@@ -199,26 +175,20 @@ describe("seeder registry", () => {
     const scriptsOff = disabledKeys.includes("SEED_SCRIPTS_ENABLED");
     const workflowsOff = disabledKeys.includes("SEED_WORKFLOWS_ENABLED");
     for (const key of disabledKeys) process.env[key] = "false";
-    if (!scriptsOff) await seedUpdateCheckTarget();
-    if (!workflowsOff) await createWorkflow({ name: "dreaming", definition: { nodes: [] } });
-
-    const seeder = buildSeeders().find((candidate) => candidate.kind === "schedule")!;
-    expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      created: 11 - disabledKeys.length,
-      failed: [],
-    });
+    expect(await runBuiltinExtensionsAtBoot()).toBe(true);
+    expect(await getScheduledTasks()).toHaveLength(11 - disabledKeys.length);
     expect(await getScheduledTaskByName("daily-status-report")).not.toBeNull();
     if (scriptsOff) expect(await getScheduledTaskByName("daily-swarm-update-check")).toBeNull();
     if (workflowsOff) expect(await getScheduledTaskByName("dreaming-daily")).toBeNull();
 
-    // Targets may be supplied externally later. Reuse the same seeder to prove
-    // availability is checked at execution, not when the registry is built.
+    // The next boot can resolve an external target even with its own kind disabled.
     if (scriptsOff) await seedUpdateCheckTarget();
     if (workflowsOff) await createWorkflow({ name: "dreaming", definition: { nodes: [] } });
-    expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      created: disabledKeys.length,
-      failed: [],
-    });
+    expect(await runBuiltinExtensionsAtBoot()).toBe(true);
     expect(await getScheduledTasks()).toHaveLength(11);
-  });
+    // Name resolution permits the link. A caller-owned target cannot inherit a timer.
+    const name = scriptsOff ? "daily-swarm-update-check" : "dreaming-daily";
+    expect(await getScheduledTaskByName(name)).toMatchObject({ enabled: false });
+    expect((await getScheduledTaskByName(name))?.nextRunAt).toBeFalsy();
+  }, 60000);
 });

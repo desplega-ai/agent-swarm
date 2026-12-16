@@ -451,14 +451,15 @@ export const extensionProfileCopyRollback: Scenario = {
       });
       expectStatus(owner, [200], "install a disabled package");
       const ownerId = asString(asRecord(asRecord(owner.json).extension).id, "disabled package");
-      const conflictingLinks = ["duplicate-one", "duplicate-two"].map(
-        (name) =>
-          sql`INSERT INTO extension_assets (id, "extensionId", kind, "assetId", name, "seededHash")
-            VALUES (${crypto.randomUUID()}, ${ownerId}, 'skill', ${skillId}, ${name}, 'invalid')`,
+      expect(
+        db.query(sql`SELECT id FROM extension_assets WHERE kind = 'skill' AND "assetId" = ${skillId}
+          AND state = 'managed'`).length === 1,
+        "the default skill must have its original built-in owner",
       );
       await fixture.restart({
         offline: [
-          ...conflictingLinks,
+          sql`INSERT INTO extension_assets (id, "extensionId", kind, "assetId", name, "seededHash")
+            VALUES (${crypto.randomUUID()}, ${ownerId}, 'skill', ${skillId}, 'duplicate', 'invalid')`,
           sql`INSERT INTO agent_profiles (id, name, description, payload, revision, "createdAt", "updatedAt")
               SELECT ${invalid}, 'invalid-profile', description, '{}', revision, "createdAt", "updatedAt"
               FROM agent_profiles WHERE id = ${agentProfile.id}`,

@@ -22,7 +22,12 @@ import { startDbRetention, stopDbRetention } from "../be/db-retention";
 import { seedDbRetentionDefaults } from "../be/db-retention-defaults";
 import { startupEnvValue } from "../be/deployment-env";
 import { startEventLoopLagProbe, stopEventLoopLagProbe, withLoopPath } from "../be/event-loop-lag";
+import { runBuiltinExtensionsAtBoot } from "../be/extensions/builtin-install";
 import { ManagedAssetError } from "../be/extensions/managed-lock";
+import {
+  scheduleReplacedAssetsReviewAtBoot,
+  stopReplacedAssetsReviewTimer,
+} from "../be/extensions/replaced-review-task";
 import { startHumanFreeDrain, stopHumanFreeDrain } from "../be/human-free-drain";
 import { initMcpEventsDispatcher } from "../be/mcp-events/dispatcher";
 import { startMcpOverflowSweep, stopMcpOverflowSweep } from "../be/mcp-overflow-sweep";
@@ -593,6 +598,7 @@ async function shutdown() {
 
   // Stop heartbeat triage
   stopHeartbeat();
+  stopReplacedAssetsReviewTimer();
   stopPoolRouting();
   await stopRuntimeSupervisor();
 
@@ -853,17 +859,14 @@ try {
   throw err;
 }
 
-// Seed the built-in entity catalog (scripts today; more kinds later) so
-// `script-search` & co. return useful hits from a fresh DB. Idempotent and
-// version-aware: a pristine entity updates when its source changes, a
-// user-modified one is preserved. Script embeddings are deferred to a
-// post-listen backfill so boot doesn't block on embedding provider calls.
-// See src/be/seed for the framework.
+// Install before imports. Post-listen maintenance handles script embeddings.
 try {
-  const { runAllSeeders } = await import("../be/seed");
-  await runAllSeeders({ scriptEmbeddingMode: "skip" });
+  await runBuiltinExtensionsAtBoot();
 } catch (err) {
-  console.error("[startup] Failed to seed built-in entities:", err);
+  console.error(
+    "[startup] Cannot install built-in extensions.",
+    scrubSecrets(err instanceof Error ? (err.stack ?? err.message) : String(err)),
+  );
 }
 
 // Opt-in file import (SWARM_IMPORT_SOURCES[_FILE]); a no-op when unset. See src/be/import.
@@ -1051,6 +1054,10 @@ httpServer
       const { parseHeartbeatIntervalMs, startHeartbeat } = await import("../heartbeat");
       startHeartbeat(parseHeartbeatIntervalMs(process.env.HEARTBEAT_INTERVAL_MS));
     }
+
+    // Lead review of replaced built-in assets, with the boot triage delay.
+    // Independent of HEARTBEAT_DISABLE. A Lead registration also triggers it.
+    scheduleReplacedAssetsReviewAtBoot();
 
     startPoolRouting();
     startRuntimeSupervisor();

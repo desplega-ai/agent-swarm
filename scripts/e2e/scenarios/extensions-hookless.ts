@@ -25,6 +25,7 @@ import {
   pollUntil,
 } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
+import { callTool } from "./platformb-helpers";
 import { withIndependentProfile } from "./profile-fixture";
 import { registerLead, registerWorker } from "./slack-helpers";
 import { expectRunStatus, triggerWorkflow, waitForRun } from "./workflow-helpers";
@@ -81,7 +82,9 @@ async function install(
     body: { manifest, files },
   });
   expectStatus(response, [200], `install ${manifest.name}`);
-  return asRecord(asRecord(response.json).extension);
+  const extension = asRecord(asRecord(response.json).extension);
+  expect(extension.source === "inline", "inline installation has the wrong source");
+  return extension;
 }
 
 async function action(ctx: ScenarioContext, id: string, operation: string, body?: unknown) {
@@ -123,6 +126,9 @@ function expectManagedBy(
   extensionId?: string,
   extensionName?: string,
 ) {
+  if (kind !== "agent-profile")
+    expect(row.replaces === null, `${kind} must expose null replacement`);
+  else expect(row.replaces == null, "agent profiles cannot replace seeded assets");
   if (!extensionId) {
     expect(row.managedBy === null, `${kind} must expose null ownership`);
     return;
@@ -142,6 +148,294 @@ function expectManagedBy(
         ),
     `${kind} operator fields differ`,
   );
+}
+
+async function checkExternalInputs(
+  ctx: ScenarioContext,
+  leadId: string,
+  manifest: ExtensionManifest,
+  files: Record<string, string>,
+) {
+  const state = () =>
+    JSON.stringify([
+      ctx.db.query(sql`SELECT * FROM extensions ORDER BY id`),
+      ctx.db.query(sql`SELECT * FROM extension_versions ORDER BY id`),
+      ctx.db.query(sql`SELECT * FROM extension_assets ORDER BY id`),
+      ctx.db.query(sql`SELECT * FROM extension_files ORDER BY "extensionId", path`),
+      ctx.db.query(
+        sql`SELECT * FROM extension_permissions ORDER BY "extensionId", version, operation`,
+      ),
+    ]);
+  const installed = ctx.db.get<{ id: string }>(
+    sql`SELECT id FROM extensions WHERE name = ${manifest.name}`,
+  )!;
+  const connection = await ctx.connectMcp(leadId);
+  try {
+    const allowed = await callTool(connection, "extension-install", { manifest, files });
+    expect(
+      !allowed.isError && allowed.data.success === true,
+      "the Lead cannot install an ordinary manifest through MCP",
+    );
+    const before = state();
+    const reject = async (body: Record<string, unknown>, label: string) => {
+      expectStatus(await ctx.api("POST", "/api/extensions/install", { body }), [400], label);
+      const tool = await callTool(connection, "extension-install", body);
+      expect(tool.isError, `${label}: MCP accepted the input`);
+      expect(state() === before, `${label}: refusal changed the installation`);
+    };
+    for (const source of ["legacy", "inline", "catalog", "builtin"]) {
+      await reject({ manifest, files, source }, `reject inline source override ${source}`);
+      await reject(
+        { template: "worker-profiles", source },
+        `reject catalog source override ${source}`,
+      );
+      await reject(
+        { manifest: { ...manifest, source }, files },
+        `reject manifest source override ${source}`,
+      );
+      expectStatus(
+        await ctx.api("PATCH", `/api/extensions/${installed.id}`, { body: { source } }),
+        [400],
+        `reject source metadata override ${source}`,
+      );
+      expect(state() === before, "source metadata override changed the installation");
+    }
+    for (const [field, value] of Object.entries({
+      systemDefault: true,
+      userInvocable: true,
+      autoEnableCandidate: true,
+      adoptHashes: ["0".repeat(64)],
+      retired: [{ kind: "script", name: `${manifest.name}-run` }],
+    })) {
+      await reject(
+        { manifest: { ...manifest, [field]: value }, files },
+        `reject trusted manifest field ${field}`,
+      );
+    }
+    for (const [kind, field, value] of [
+      ["scripts", "adoptHashes", ["0".repeat(64)]],
+      ["schedules", "autoEnableCandidate", true],
+      ["skills", "systemDefault", true],
+      ["skills", "userInvocable", true],
+    ] as const) {
+      await reject(
+        {
+          manifest: {
+            ...manifest,
+            assets: {
+              ...manifest.assets,
+              [kind]: [{ ...manifest.assets[kind]![0], [field]: value }],
+            },
+          },
+          files,
+        },
+        `reject trusted ${kind} field ${field}`,
+      );
+    }
+    const unprefixed = `unprefixed-${ctx.nonce}`;
+    for (const kind of ["scripts", "schedules", "agentProfiles"] as const) {
+      await reject(
+        {
+          manifest: {
+            ...manifest,
+            assets: {
+              ...manifest.assets,
+              [kind]: [{ ...manifest.assets[kind]![0], name: unprefixed }],
+              ...(kind === "scripts" ? { schedules: [] } : {}),
+            },
+          },
+          files,
+        },
+        `reject unprefixed ordinary ${kind}`,
+      );
+    }
+    const workflowPath = manifest.assets.workflows![0]!.file;
+    await reject(
+      {
+        manifest,
+        files: {
+          ...files,
+          [workflowPath]: JSON.stringify({ ...JSON.parse(files[workflowPath]!), name: unprefixed }),
+        },
+      },
+      "reject an unprefixed ordinary workflow",
+    );
+    const skillPath = `${manifest.assets.skills![0]!.dir}/SKILL.md`;
+    await reject(
+      { manifest, files: { ...files, [skillPath]: skill(unprefixed) } },
+      "reject an unprefixed ordinary skill",
+    );
+  } finally {
+    await connection.close();
+  }
+}
+
+async function checkReservedSources(ctx: ScenarioContext) {
+  // Prepare an installation from before the name reservation. Enable the
+  // content kinds only after the two ordinary parent records exist.
+  const kinds = (value: string) => ({
+    SEED_SCRIPTS_ENABLED: value,
+    SEED_SKILLS_ENABLED: value,
+    SEED_WORKFLOWS_ENABLED: value,
+    SEED_SCHEDULES_ENABLED: value,
+  });
+  const fixture = await ctx.startFixtureSut("empty", {
+    ...ctx.llm.env,
+    ...kinds("false"),
+    EXTENSION_ALLOW_INLINE_INSTALL: "true",
+  });
+  let connection: Awaited<ReturnType<ScenarioContext["connectMcp"]>> | undefined;
+  try {
+    const files = { "hooks.ts": "export default () => {};" };
+    const manifest = (name: string) => ({
+      name,
+      description: "Reserved source conflict fixture",
+      version: "1.0.0",
+      runtime: "api",
+      assets: { hooks: "hooks.ts" },
+    });
+    const conflicts: Array<{ id: string; name: string; source: string }> = [];
+    for (const [name, source] of [
+      ["swarm-core", "inline"],
+      ["swarm-reports", "legacy"],
+    ] as const) {
+      const response = await fixture.api("POST", "/api/extensions/install", {
+        body: { manifest: manifest(`conflict-${source}-${ctx.nonce}`), files },
+      });
+      expectStatus(response, [200], "prepare an ordinary installation before reserving its name");
+      conflicts.push({
+        id: asString(asRecord(asRecord(response.json).extension).id, "conflict ID"),
+        name,
+        source,
+      });
+    }
+    const jsonColumn = (value: unknown) =>
+      fixture.db.engine === "postgres"
+        ? sql`${JSON.stringify(value)}::text::jsonb`
+        : sql`${JSON.stringify(value)}`;
+    await fixture.restart({
+      offline: conflicts.flatMap((row) => {
+        const historical = manifest(row.name);
+        // Recreate the historical ordinary snapshot with its original digest format.
+        const digest = new Bun.CryptoHasher("sha256")
+          .update(JSON.stringify({ manifest: historical, files }))
+          .digest("hex");
+        return [
+          sql`UPDATE extensions SET name = ${row.name}, source = ${row.source}, "manifestJson" = ${jsonColumn(historical)}, "contentHash" = ${digest} WHERE id = ${row.id}`,
+          sql`UPDATE extension_versions SET "manifestJson" = ${jsonColumn(historical)}, "contentHash" = ${digest} WHERE "extensionId" = ${row.id}`,
+          sql`UPDATE extension_permissions SET "contentHash" = ${digest} WHERE "extensionId" = ${row.id}`,
+        ];
+      }),
+    });
+    const catalog = await fixture.api("POST", "/api/extensions/install", {
+      body: { template: "worker-profiles" },
+    });
+    expectStatus(catalog, [200], "install a catalog package beside historical conflicts");
+    const catalogRow = asRecord(asRecord(catalog.json).extension);
+    expect(catalogRow.source === "catalog", "the catalog package has the wrong source");
+    const sources = [
+      ...conflicts,
+      {
+        id: asString(catalogRow.id, "catalog ID"),
+        name: "worker-profiles",
+        source: "catalog",
+      },
+    ];
+    const leadId = await registerLead({ ...ctx, api: fixture.api }, `reserved-source-${ctx.nonce}`);
+    connection = await fixture.connectMcp(leadId);
+    const state = () =>
+      JSON.stringify([
+        fixture.db.query(sql`SELECT * FROM extensions ORDER BY id`),
+        fixture.db.query(sql`SELECT * FROM extension_versions ORDER BY id`),
+        fixture.db.query(sql`SELECT * FROM extension_files ORDER BY "extensionId", path`),
+        fixture.db.query(
+          sql`SELECT * FROM extension_permissions ORDER BY "extensionId", version, operation`,
+        ),
+      ]);
+    const before = state();
+    for (const name of [
+      "swarm-core",
+      "swarm-dev-workflow",
+      "swarm-dreaming",
+      "swarm-reports",
+      "swarm-github",
+      "swarm-integrations",
+    ]) {
+      for (const body of [{ manifest: manifest(name), files }, { template: name }]) {
+        expectStatus(
+          await fixture.api("POST", "/api/extensions/install", { body }),
+          [409],
+          `refuse reserved installation ${name}`,
+        );
+        const tool = await callTool(connection, "extension-install", body);
+        expect(
+          tool.isError && tool.text.includes("reserved"),
+          `MCP did not refuse reserved installation ${name}`,
+        );
+        expect(state() === before, "reserved installation changed existing content or provenance");
+      }
+    }
+    expectStatus(
+      await fixture.api("POST", "/api/extensions/install", {
+        body: { template: `unknown-${ctx.nonce}` },
+      }),
+      [404],
+      "unknown ordinary catalog names remain missing",
+    );
+    for (const row of sources) {
+      const read = await fixture.api("GET", `/api/extensions/${row.id}`);
+      expectStatus(read, [200], "read the preserved reserved conflict");
+      const extension = asRecord(asRecord(read.json).extension);
+      expect(
+        extension.name === row.name && extension.source === row.source,
+        "reserved conflict changed identity or source",
+      );
+      expectStatus(
+        await fixture.api("PATCH", `/api/extensions/${row.id}`, { body: { priority: 17 } }),
+        [200],
+        "edit ordinary conflict metadata",
+      );
+    }
+    await connection.close();
+    connection = undefined;
+    await fixture.restart({ env: kinds("true") });
+    const stats = await fixture.api("GET", "/api/stats");
+    expectStatus(stats, [200], "read readiness after a reserved name conflict");
+    const status = asRecord(asRecord(stats.json).builtinExtensions);
+    expect(
+      status.enabled === true &&
+        status.degraded === true &&
+        JSON.stringify(status.requiredFailures) === '["swarm-core"]',
+      "a conflicting required installation did not degrade readiness",
+    );
+    expect(
+      fixture.db.get(
+        sql`SELECT id FROM extensions WHERE name = 'swarm-dev-workflow' AND source = 'builtin'`,
+      ),
+      "the name conflict blocked an independent group",
+    );
+    for (const conflict of conflicts) {
+      expect(
+        !fixture.db.get(sql`SELECT id FROM extension_assets WHERE "extensionId" = ${conflict.id}`),
+        "a reserved name granted ownership to an ordinary installation",
+      );
+    }
+    const listed = await fixture.api("GET", "/api/extensions");
+    expectStatus(listed, [200], "list sources after restart");
+    for (const conflict of sources) {
+      const row = asRecords(listed.json, "extensions").find((row) => row.id === conflict.id);
+      expect(
+        row?.source === conflict.source &&
+          row.priority === 17 &&
+          row.required === false &&
+          row.activeVersion === 1,
+        "metadata edit or restart changed ordinary provenance",
+      );
+    }
+  } finally {
+    await connection?.close();
+    await fixture.stop();
+  }
 }
 
 async function checkAssetOwnership(
@@ -387,6 +681,8 @@ export const extensionsHookless: Scenario = {
       const installed = await install(ctx, base, files, leadId);
       const id = asString(installed.id, "installation id");
       ids.add(id);
+      await checkExternalInputs(ctx, leadId, base, files);
+      await checkReservedSources(ctx);
       expect(
         installed.agentId === null && installed.createdByAgentId === leadId,
         "installer and runtime identity are distinct",
@@ -405,6 +701,10 @@ export const extensionsHookless: Scenario = {
       await action(ctx, id, "enable");
       const ownership = await ctx.api("GET", `/api/extensions/${id}`);
       expectStatus(ownership, [200], "read active managed asset links");
+      expect(
+        asRecord(asRecord(ownership.json).extension).source === "inline",
+        "enabling changed inline provenance",
+      );
       const links = asRecords(ownership.json, "assets");
       expect(
         links.length === 5 && new Set(links.map((link) => link.kind)).size === 5,
@@ -749,6 +1049,12 @@ export const extensionsHookless: Scenario = {
         "stored identity is unsafe for an old reader",
       );
       await ctx.restartSut();
+      const restarted = await ctx.api("GET", "/api/extensions");
+      expectStatus(restarted, [200], "list inline sources after restart");
+      expect(
+        asRecords(restarted.json, "extensions").find((row) => row.id === id)?.source === "inline",
+        "restart changed inline provenance",
+      );
       await expectRunStatus(ctx, firstRun.runId, "completed");
       const childRun = ctx.db.get<{ principal: string }>(
         sql`SELECT c.principal FROM workflow_runs c JOIN workflow_run_steps s ON c."parentStepId" = s.id WHERE s."runId" = ${firstRun.runId}`,
@@ -894,10 +1200,26 @@ export const extensionsHookless: Scenario = {
         body: { template: "task-digest" },
       });
       expectStatus(sourceInstall, [200], "install catalog source for the fixture");
+      expect(
+        asRecord(asRecord(sourceInstall.json).extension).source === "catalog",
+        "catalog installation has the wrong source",
+      );
       const sourceId = asString(asRecord(asRecord(sourceInstall.json).extension).id, "source id");
       ids.add(sourceId);
       const sourceBundle = await ctx.api("GET", `/api/extensions/${sourceId}`);
       expectStatus(sourceBundle, [200], "read actual installed catalog content");
+      expect(
+        asRecord(asRecord(sourceBundle.json).extension).source === "catalog",
+        "catalog detail lost its source",
+      );
+      const catalogEdit = await ctx.api("PATCH", `/api/extensions/${sourceId}`, {
+        body: { priority: 13 },
+      });
+      expectStatus(catalogEdit, [200], "edit catalog installation metadata");
+      expect(
+        asRecord(asRecord(catalogEdit.json).extension).source === "catalog",
+        "metadata edit changed catalog provenance",
+      );
       const digest = asRecord(sourceBundle.json) as unknown as {
         manifest: ExtensionManifest;
         files: Record<string, string>;

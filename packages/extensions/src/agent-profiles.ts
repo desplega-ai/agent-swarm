@@ -1,7 +1,6 @@
 import { z } from "zod";
-import type { TemplateConfig } from "../../templates/schema";
-import { type AgentProfilePayload, AgentProfilePayloadSchema } from "../types";
 import { isSafeBundlePath } from "./bundle-path";
+import { type AgentProfilePayload, AgentProfilePayloadSchema } from "./schemas";
 
 export const PROFILE_FILE_KEYS = [
   "claudeMd",
@@ -14,7 +13,6 @@ export const PROFILE_FILE_KEYS = [
 
 // The template registry permits omitted file keys, including Coder's heartbeatMd.
 const filePath = z.string().min(1).refine(isSafeBundlePath).nullable().optional();
-type ProfileConfig = Omit<TemplateConfig, "files"> & { files: Partial<TemplateConfig["files"]> };
 const TemplateConfigSchema = z
   .object({
     name: z.string().min(1),
@@ -45,10 +43,13 @@ const TemplateConfigSchema = z
       })
       .strict(),
   })
-  .strict() satisfies z.ZodType<ProfileConfig>;
+  .strict();
 
-export function profileSourceFiles(rawConfig: string): string[] {
-  const { files } = TemplateConfigSchema.parse(JSON.parse(rawConfig));
+export function parseProfileConfig(rawConfig: string) {
+  return TemplateConfigSchema.parse(JSON.parse(rawConfig));
+}
+
+export function profileSourceFiles(files: z.infer<typeof TemplateConfigSchema>["files"]): string[] {
   return PROFILE_FILE_KEYS.flatMap((key) => (files[key] ? [files[key]] : []));
 }
 
@@ -59,7 +60,7 @@ export function parseAgentProfile(
 ): { payload: AgentProfilePayload; paths: string[] } {
   const configPath = `${dir}/config.json`;
   if (files[configPath] === undefined) throw new Error(`Profile config is missing: ${configPath}`);
-  const config = TemplateConfigSchema.parse(JSON.parse(files[configPath]));
+  const config = parseProfileConfig(files[configPath]);
   const paths = [configPath];
   const contents = {} as AgentProfilePayload["files"];
   for (const key of PROFILE_FILE_KEYS) {

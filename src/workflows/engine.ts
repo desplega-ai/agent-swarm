@@ -1,3 +1,4 @@
+import { extensionWorkflowNodeProblems } from "@desplega/extensions/workflow-nodes";
 import { notifyAutomationPreflightFailure } from "../automation-preflight-alert";
 import { ForkDependencyError } from "../be/assets/fork-dependencies";
 import {
@@ -58,7 +59,6 @@ import {
   systemOneRetryViolations,
   systemOneUnresolvedError,
 } from "./executors/system-one-decision";
-import { extensionWorkflowNodeProblems } from "./extension-nodes";
 import { parkAndDriveForeach } from "./foreach-driver";
 import {
   FOREACH_TERMINAL_STEP_STATUSES,
@@ -99,6 +99,9 @@ function maxIterations(): number {
 export interface WorkflowExecutionOptions {
   fork?: import("../be/assets/fork-dependencies").ForkRunOrigin;
   extension?: ExtensionIdentity;
+  builtin?: ExtensionIdentity;
+  /** A checked parent or a manually dispatched schedule can pass its verified user. */
+  builtinUserId?: string;
   requestedByUserId?: string;
   /**
    * The agent that started the run, as the server authenticated it: the caller
@@ -412,8 +415,15 @@ async function createRunWithInitialState(
       options.triggeredByAgentId,
       options.extension,
       options.fork,
+      options.builtin,
+      {
+        manual:
+          !options.parentStepId &&
+          (options.triggerType === "api" || options.triggerType === "manual"),
+        userId: options.builtinUserId,
+      },
     );
-    if (principal.ok && (principal.extension || principal.fork)) {
+    if (principal.ok && (principal.extension || principal.builtin || principal.fork)) {
       const live = await getWorkflow(pinSource.id);
       if (
         !live?.enabled ||
@@ -438,6 +448,8 @@ async function createRunWithInitialState(
       principal: serializeWorkflowRunPrincipal(principal),
       scheduleId: options.scheduleId,
     });
+    if (principal.ok && principal.builtin)
+      await getStorage().repos.extensions.recordOrigin("workflow-run", runId, principal.builtin);
     await updateWorkflowRun(
       runId,
       state.status

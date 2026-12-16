@@ -1,10 +1,60 @@
 # Swarm Extensions
 
-An extension is a trusted TypeScript hook bundle that runs inside the swarm API server. Use one when a rule must apply to the whole swarm: block or rewrite new tasks, route Slack channels, suppress follow-ups, change stalled-task remediation, guard tool calls, or react after a task or tool call finishes.
+An extension packages assets and optional trusted TypeScript hooks. Hooks run inside the swarm API server.
+Use hooks for rules that apply across the swarm, such as task checks, message routing, tool guards, or reactions to events.
 
 Do not use an extension for work that one task, one script, or one schedule can do.
 
+## Built-in packages
+
+The API reconciles selected built-in assets on every boot. It uses six packages:
+`swarm-core`, `swarm-dev-workflow`, `swarm-dreaming`, `swarm-reports`, `swarm-github`, and `swarm-integrations`.
+These packages contain assets without hooks. They use reserved names and do not appear in the install catalog.
+Only the internal installer creates or updates them. Do not send them through `extension-install` or activate a version manually.
+You cannot uninstall a built-in package. You cannot disable the required `swarm-core` package.
+Other built-in packages allow disablement. A later boot preserves that choice.
+Built-in skills use swarm scope. They do not need a separate `skill-install` for each agent.
+The optional `worker-profiles` package and existing workers remain outside this built-in catalog.
+
+All five flags below default to `true`. Saved global configuration takes precedence over deployment values.
+Restart the API after changing a flag.
+
+| Flag | Effect |
+|---|---|
+| `SEED_SCRIPTS_ENABLED` | Select built-in scripts for creation, adoption, and updates. |
+| `SEED_SKILLS_ENABLED` | Select built-in skills for creation, adoption, updates, and verified retirement. |
+| `SEED_WORKFLOWS_ENABLED` | Select built-in workflows for creation, adoption, and updates. |
+| `SEED_SCHEDULES_ENABLED` | Select built-in schedules for creation, adoption, and updates. |
+| `SEED_AUTOMATIONS_ENABLED` | Allow new eligible workflows and schedules to start enabled. The template must declare eligibility and require no integration or parameter. |
+
+A false kind flag skips that kind. It does not disable or delete existing rows.
+The automation flag does not change existing enablement. Templates that recommend disablement remain disabled.
+Missing targets from suppressed script or workflow kinds defer dependent schedules. The installer retries pending work on later boots.
+Storage provisioning runs independently, even when all four kinds are disabled.
+`bun run seed:scripts` retains its name and runs the same selected built-ins and provisioning as boot.
+The CLI reports failures and exits unsuccessfully when installation or provisioning fails.
+
+### Existing seeded assets
+
+Adoption requires verified legacy content, package metadata, scope, and ownership for the exact live row.
+Operator settings retain their values and asset IDs remain stable.
+Edited content, uncertain history, and unrelated name collisions remain preserved replacements. They receive no automatic package writes.
+For the old `procmem-mine` prototype, the installer hashes the actual source and checks metadata against the verified release.
+A stored digest alone cannot authorize adoption.
+Read `managedBy` and `replaces` before editing. A replacement keeps its content and enabled state.
+If its caller is uncertain, execution remains paused. Create a disabled copy as the intended caller and review dependencies before enabling it.
+Use `asset-fork` when you need independent content. The copy receives no package authority or automatic updates.
+
+Freeze writes and stop dispatch before taking the pre-upgrade backup. Verify restoration on a separate database.
+For rollback, keep writes frozen and stop the candidate and workers.
+Restore the verified pre-upgrade database and matching configuration. Start the previous image with dispatch isolated.
+Verify caller identities, schedules, and dependencies before enabling old dispatch.
+An image-only rollback is unsafe on a converted database. Old dispatch can interpret a missing creator as the operator.
+If writes resumed, preserve the current database and reconcile intervening changes before restoration.
+
 ## Build and use it on this swarm first
+
+The catalog and inline instructions below apply to optional packages.
 
 For a new or custom extension, write an inline bundle (manifest plus every referenced file), install it on the swarm you are on, enable it, and use it. No PR or deploy is needed. Extensions are custom swarm behavior first; promoting one for other deployments comes later.
 

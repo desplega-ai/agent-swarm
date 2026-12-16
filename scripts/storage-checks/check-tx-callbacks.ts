@@ -44,7 +44,12 @@ function calleeName(call: ts.CallExpression, source: ts.SourceFile): string {
   return call.expression.getText(source).replace(/\s+/g, "").replace(/\?\./g, ".");
 }
 
-const files = listCodeFiles(["src", "packages/storage/src", "packages/storage-sqlite/src"]);
+const files = listCodeFiles([
+  "src",
+  "packages/extensions/src",
+  "packages/storage/src",
+  "packages/storage-sqlite/src",
+]);
 const failures: string[] = [];
 const excuses: string[] = [];
 let callbacks = 0;

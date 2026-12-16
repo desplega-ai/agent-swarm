@@ -69,6 +69,8 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   - [extension-catalog](#extension-catalog)
   - [extension-install](#extension-install)
   - [extension-list](#extension-list)
+  - [extension-replaced-assets](#extension-replaced-assets)
+  - [extension-restore-asset](#extension-restore-asset)
   - [runtime-pool-list](#runtime-pool-list)
   - [runtime-pool-upsert](#runtime-pool-upsert)
   - [runtime-pool-delete](#runtime-pool-delete)
@@ -904,6 +906,28 @@ Activate a stored extension version, reloading it if enabled. Requires a lead, o
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `enabledOnly` | `boolean` | No | - | Return only enabled extensions. |
+
+### extension-replaced-assets
+
+**List replaced extension assets**
+
+List preserved local copies, changed field names and review revisions. The result excludes field values.
+
+*No parameters*
+
+### extension-restore-asset
+
+**Restore an extension asset**
+
+Save a recovery copy and restore one reviewed asset. A Lead must supply the approval request ID for the exact revision. Only an admin or operator can restore directly.
+
+| Parameter | Type | Required | Default | Description |
+|-----------|------|----------|---------|-------------|
+| `extensionId` | `string` | Yes | - | Installation ID from extension-replaced-assets. |
+| `kind` | `script \| skill \| workflow \| schedule` | Yes | - | Reviewed asset kind. |
+| `assetId` | `string` | Yes | - | Original asset ID. |
+| `reviewRevision` | `string` | Yes | - | Revision from extension-replaced-assets. |
+| `approvalRequestId` | `string` | No | - | For a Lead, the system review request ID with the admin decision. |
 
 ### runtime-pool-list
 
@@ -1756,7 +1780,7 @@ Send a state and typed questions (noul, choice, score) to a SystemOne decision h
 
 **Request human input**
 
-Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). No Slack message is sent; share the URL yourself.
+Create an approval request and return at once with the request id and URL. The answer arrives later as a hitl-follow-up task. Supports multiple question types: approval (yes/no), text, single-select, multi-select, boolean, and config. Returns the request ID and URL for the human to respond. config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). No Slack message is sent; share the URL yourself. From a replaced-asset review task (type extension-replaced-review), add one single-select question per asset: id = its reviewRevision, option values keep and restore. The server then writes the text and sends the request to admins.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
@@ -1764,6 +1788,7 @@ Create an approval request and return at once with the request id and URL. The a
 | `questions` | `array` | Yes | - | Questions to ask the human |
 | `timeoutSeconds` | `number` | No | - | Seconds until the request expires. After that the request becomes 'timeout' and you get a hitl-follow-up task. A request with no timeout is cancelled after APPROVAL_REQUEST_AUTO_CANCELLATION_DAYS days (default 7). |
 | `detached` | `boolean` | No | - | Do not attach the request to your current task, so no hitl-follow-up task is created. For scripts that read the request's status themselves. |
+| `approvers` | `unknown` | No | - | Who may answer: users (user IDs or emails), roles (RBAC role names; users also need approval.respond) and policy ("any", "all" or { min: N }). Default: { policy: "any" }, any person. A config question needs policy "any". |
 
 ### cancel-approval-request
 

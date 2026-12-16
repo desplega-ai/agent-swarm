@@ -19,6 +19,10 @@ function sourcePath(rawPath: string): string {
   return relative(process.cwd(), absolutePath).split("\\").join("/");
 }
 
+function isCoveredSource(source: string): boolean {
+  return source.startsWith("src/") || source.startsWith("packages/extensions/src/");
+}
+
 function parseLcov(contents: string): LcovRecord[] {
   const records: LcovRecord[] = [];
   let record: LcovRecord | undefined;
@@ -41,13 +45,14 @@ function parseLcov(contents: string): LcovRecord[] {
     } else if (record && line.startsWith("FNH:")) {
       record.functionsHit = Number(line.slice(4));
     } else if (record && line === "end_of_record") {
-      if (record.source.startsWith("src/") && record.linesFound > 0) records.push(record);
+      if (isCoveredSource(record.source) && record.linesFound > 0) records.push(record);
       record = undefined;
     }
   }
 
   if (record) throw new Error("LCOV ended before end_of_record");
-  if (records.length === 0) throw new Error("LCOV contains no covered root src/ files");
+  if (records.length === 0)
+    throw new Error("LCOV contains no covered root src/ or packages/extensions/src/ files");
 
   const seen = new Set<string>();
   for (const item of records) {

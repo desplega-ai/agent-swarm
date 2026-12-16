@@ -34,7 +34,7 @@ ALLOWLIST=(
 
 PATTERN='(\bgetDb\s*\(|\.prepare\s*\(|from\s+["'\'']bun:sqlite)'
 
-MATCHES=$(grep -rn --include='*.ts' --include='*.tsx' -E "$PATTERN" src/ 2>/dev/null | grep -v '^src/tests/' || true)
+MATCHES=$(grep -rn --include='*.ts' --include='*.tsx' -E "$PATTERN" src/ packages/extensions/src/ 2>/dev/null | grep -v '^src/tests/' || true)
 
 # Comment lines and type-only imports do not grant runtime DB access.
 MATCHES=$(echo "$MATCHES" | grep -vE '^[^:]+:[0-9]+:\s*(//|\*)' || true)

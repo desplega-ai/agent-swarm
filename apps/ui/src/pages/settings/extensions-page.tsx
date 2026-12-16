@@ -19,7 +19,7 @@ import {
 import { PageHeader } from "@/components/ui/page-header";
 import { useCan } from "@/lib/use-can";
 import { cn, formatSmartTime } from "@/lib/utils";
-import { ExtensionDetailSheet, statusBadgeVariant } from "./extension-detail";
+import { BuiltinBadges, ExtensionDetailSheet, statusBadgeVariant } from "./extension-detail";
 
 /** An extension needs attention when it is failing or the server disabled it. */
 function hasErrorState(extension: Extension): boolean {
@@ -57,14 +57,13 @@ function ExtensionCard({ extension, onDetails }: { extension: Extension; onDetai
           <Badge variant={statusBadgeVariant(extension.status)} size="tag">
             {extension.status}
           </Badge>
-          <span>
+          <BuiltinBadges extension={extension} />
+          <span className="basis-full">
             v{extension.activeVersion}
             {extension.version !== extension.activeVersion && ` (latest v${extension.version})`}
+            {" · "}
+            {extension.runtime} · priority {extension.priority}
           </span>
-          <span>·</span>
-          <span>{extension.runtime}</span>
-          <span>·</span>
-          <span>priority {extension.priority}</span>
         </div>
         {failing && (
           <div className="flex flex-col gap-1 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive">
@@ -132,7 +131,7 @@ export default function ExtensionsPage() {
     <div className="flex flex-col flex-1 min-h-0 gap-6">
       <PageHeader
         title="Extensions"
-        description="Packages add scripts, schedules, workflows, skills, and optional hooks. Each package runs under its installation identity."
+        description="Packages add scripts, schedules, workflows, skills, and optional hooks. Built-in packages ship with the server. Each package runs under its installation identity."
         action={
           canInstall && (
             <Button

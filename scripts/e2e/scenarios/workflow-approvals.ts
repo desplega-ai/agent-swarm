@@ -745,18 +745,22 @@ export const workflowApprovals: Scenario = {
           asRecord(askedRow.approvers).policy === "any",
         `the request attaches to the worker's task: ${JSON.stringify(askedRow)}`,
       );
+      const listedApprovers = { users: [userId], policy: "all" };
       const detached = await callToolOk(connection, "request-human-input", {
         title: `Detached ${marker}`,
         questions: [{ id: "ok", type: "boolean", label: "OK?" }],
+        approvers: listedApprovers,
         detached: true,
       });
       const detachedId = asString(detached.structured.requestId, "detached request id");
+      const detachedRow = asRecord(
+        asRecord((await ctx.api("GET", `/api/approval-requests/${detachedId}`)).json)
+          .approvalRequest,
+      );
+      expect(detachedRow.sourceTaskId === null, "a detached request has no source task");
       expect(
-        asRecord(
-          asRecord((await ctx.api("GET", `/api/approval-requests/${detachedId}`)).json)
-            .approvalRequest,
-        ).sourceTaskId === null,
-        "a detached request has no source task",
+        Bun.deepEquals(detachedRow.approvers, listedApprovers),
+        "the MCP request preserves the listed users and requires all of them to answer",
       );
       // The tool documents `required` as "default: true": an empty answer is refused.
       const laxTool = await callToolOk(connection, "request-human-input", {

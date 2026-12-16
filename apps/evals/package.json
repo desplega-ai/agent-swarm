@@ -13,6 +13,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@desplega/extensions": "workspace:*",
     "@desplega/model-catalog": "workspace:*",
     "@libsql/client": "^0.18.0",
     "@openrouter/ai-sdk-provider": "^2.10.0",

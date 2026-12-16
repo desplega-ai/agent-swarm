@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
-import { startSut, stopSut } from "../../../scripts/e2e/sut.ts";
+import { inventoryEnv } from "../../../scripts/e2e/fixtures/builtin-inventory";
+import { startFixtureSut, startSut, stopSut } from "../../../scripts/e2e/sut.ts";
 import { seed } from "./seed";
 
 function parseExtraEnv(args: string[]): Record<string, string> {
@@ -24,16 +25,24 @@ function parseExtraEnv(args: string[]): Record<string, string> {
 
 async function main(): Promise<void> {
   const keep = Boolean(process.env.E2E_KEEP);
-  const extraEnv = parseExtraEnv(Bun.argv.slice(2));
+  const args = Bun.argv.slice(2);
+  const seededUpgrade = args.includes("--seeded-upgrade");
+  const extraEnv = parseExtraEnv(args.filter((arg) => arg !== "--seeded-upgrade"));
   // SWARM_DEV_MODE bypasses the dashboard's version gates (`useFeatureGate`), so the
   // suite drives surfaces that need a newer API than package.json, such as sessions v2.
   // Remove it when package.json reaches SESSIONS_V2_MIN_VERSION
   // (apps/ui/src/lib/sessions-v2.ts) and no other spec needs a newer API.
-  const sut = await startSut(
-    keep,
-    {},
-    { HEARTBEAT_DISABLE: "true", SWARM_DEV_MODE: "true", ...extraEnv },
-  );
+  const env = { HEARTBEAT_DISABLE: "true", SWARM_DEV_MODE: "true", ...extraEnv };
+  const sut = seededUpgrade
+    ? (
+        await startFixtureSut(
+          keep,
+          "seeded-db",
+          { ...inventoryEnv, RBAC_ENABLED: "true", ...env },
+          "sqlite",
+        )
+      ).sut
+    : await startSut(keep, {}, env);
   const manifestPath = `${sut.dbPath}.seed.json`;
   try {
     const db = new Database(sut.dbPath);
@@ -41,7 +50,7 @@ async function main(): Promise<void> {
     db.exec("PRAGMA busy_timeout = 5000");
     let manifest: Awaited<ReturnType<typeof seed>>;
     try {
-      manifest = await seed({ apiUrl: sut.baseUrl, apiKey: sut.apiKey, db });
+      manifest = await seed({ apiUrl: sut.baseUrl, apiKey: sut.apiKey, db, seededUpgrade });
     } finally {
       db.close();
     }

@@ -628,6 +628,8 @@ export const assetFork: Scenario = {
   async run(parent) {
     const fixture = await parent.startFixtureSut("base-db", {
       ...parent.llm.env,
+      // Retain legacy defaults so this fixture covers the separate system-default lock.
+      SEED_SKILLS_ENABLED: "false",
       RUNTIME_POOLS_ENABLED: "true",
       RBAC_ENABLED: "true",
       RBAC_DEFAULT_ROLE: "admin",

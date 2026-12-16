@@ -6,7 +6,8 @@
  * Prints one test path per line (./-prefixed, ready for `bun test`) on stdout and
  * the reasons on stderr. Selection, per changed file:
  *   - a test file selects itself
- *   - otherwise walk its importers outward (relative and `@/` imports), one level
+ *   - otherwise walk its importers outward (relative, `@/`, and
+ *     `@desplega/extensions` imports), one level
  *     at a time, and take the tests found at each level while the file's total
  *     stays within PRE_PUSH_TESTS_BUDGET (default 40). The level that would pass
  *     the budget contributes its tests named after the file (`<stem>*.test.ts`,
@@ -57,7 +58,12 @@ await Promise.all(
     }
     for (const { path } of imports) {
       const spec = path.startsWith("@/") ? join(root, "src", path.slice(2)) : path;
-      if (!spec.startsWith(".") && !spec.startsWith("/")) continue;
+      if (
+        !spec.startsWith(".") &&
+        !spec.startsWith("/") &&
+        !spec.startsWith("@desplega/extensions/")
+      )
+        continue;
       let resolved: string;
       try {
         resolved = relative(root, Bun.resolveSync(spec, join(root, dirname(file))));

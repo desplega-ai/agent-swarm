@@ -8,34 +8,9 @@
 // `.then(...)/.catch(...)/.finally(...)` chains (pre-existing idiom).
 import * as path from "node:path";
 import ts from "typescript";
+import { promiseAnalysis, repoRoot } from "./promise-analysis";
 
-const repoRoot = path.resolve(import.meta.dir, "..");
-const configPath = path.join(repoRoot, "tsconfig.json");
-const parsed = ts.getParsedCommandLineOfConfigFile(
-  configPath,
-  {},
-  {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: (d) => {
-      throw new Error(ts.flattenDiagnosticMessageText(d.messageText, "\n"));
-    },
-  },
-);
-if (!parsed) throw new Error("failed to parse tsconfig");
-
-const program = ts.createProgram(parsed.fileNames, parsed.options);
-const checker = program.getTypeChecker();
-
-function isThenable(type: ts.Type): boolean {
-  if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return false;
-  const then = type.getProperty("then");
-  if (!then) return false;
-  const thenType = checker.getTypeOfSymbolAtLocation(
-    then,
-    then.valueDeclaration ?? then.declarations?.[0]!,
-  );
-  return thenType.getCallSignatures().length > 0;
-}
+const { program, checker, isThenable } = promiseAnalysis();
 
 const SKIP_TAIL = new Set(["then", "catch", "finally"]);
 
@@ -44,7 +19,11 @@ const violations: Violation[] = [];
 
 for (const sf of program.getSourceFiles()) {
   const rel = path.relative(repoRoot, sf.fileName);
-  if (sf.isDeclarationFile || !rel.startsWith("src/") || rel.startsWith("src/tests/")) continue;
+  const inScope =
+    (rel.startsWith("src/") && !rel.startsWith("src/tests/")) ||
+    (rel.startsWith("packages/extensions/src/") &&
+      !rel.startsWith("packages/extensions/src/tests/"));
+  if (sf.isDeclarationFile || !inScope) continue;
 
   const visit = (node: ts.Node): void => {
     if (ts.isExpressionStatement(node) && ts.isCallExpression(node.expression)) {
@@ -80,7 +59,9 @@ for (const sf of program.getSourceFiles()) {
 }
 
 const dbOnes = violations.filter((v) => v.dbLayer);
-console.log(`floating promise statements (non-test src/): ${violations.length}`);
+console.log(
+  `floating promise statements (non-test src/ and packages/extensions/src/): ${violations.length}`,
+);
 console.log(`  of which callee declared in src/be|src/http (db layer): ${dbOnes.length}`);
 for (const v of violations.slice(0, 40)) {
   console.log(`${v.dbLayer ? "DB " : "   "}${v.file}:${v.line}  ${v.text}`);

@@ -1,12 +1,57 @@
 import { sql } from "../db";
-import { type ApiResponse, asRecord, asString, expect, expectStatus } from "../http";
-import type { Scenario } from "../run";
+import { type ApiResponse, asRecord, asRecords, asString, expect, expectStatus } from "../http";
+import type { Scenario, ScenarioContext } from "../run";
 import { registerLead, retireAgent } from "./core-helpers";
 import {
   allowInlineBundles,
   installedAssetId,
   installInlineBundle,
 } from "./extensions-asset-kinds";
+
+const collections = {
+  script: "scripts",
+  schedule: "schedules",
+  workflow: "workflows",
+  skill: "skills",
+};
+
+async function checkReplacement(
+  ctx: ScenarioContext,
+  kind: keyof typeof collections,
+  id: string,
+  owner: { extensionId: string; extensionName: string } | null,
+) {
+  const check = (row: Record<string, unknown>) => {
+    expect(row.id === id, `${kind} read resolved a different ID`);
+    if (owner) {
+      const replaces = asRecord(row.replaces);
+      expect(
+        row.managedBy === null &&
+          replaces.extensionId === owner.extensionId &&
+          replaces.extensionName === owner.extensionName &&
+          Object.keys(replaces).length === 2,
+        `${kind} replacement does not identify its original installation`,
+      );
+    } else expect(row.replaces === null, `${kind} inherited another ID's replacement`);
+  };
+  const collection = collections[kind];
+  for (const fields of ["slim", "full"]) {
+    for (const path of [collection, ...(kind === "schedule" ? ["scheduled-tasks"] : [])]) {
+      const response = await ctx.api("GET", `/api/${path}?fields=${fields}`);
+      expectStatus(response, [200], `list ${kind} replacements ${fields}`);
+      const rows =
+        kind === "workflow"
+          ? (response.json as unknown[]).map(asRecord)
+          : asRecords(response.json, path === "scheduled-tasks" ? "scheduledTasks" : collection);
+      const row = rows.find((row) => row.id === id);
+      expect(row, `${kind} replacement is absent from the ${fields} list`);
+      check(row);
+    }
+  }
+  const response = await ctx.api("GET", `/api/${collection}/${id}`);
+  expectStatus(response, [200], `read ${kind} replacement detail`);
+  check(kind === "script" ? asRecord(asRecord(response.json).script) : asRecord(response.json));
+}
 
 export const extensionsOperatorFields: Scenario = {
   name: "extensions-operator-fields",
@@ -20,7 +65,10 @@ export const extensionsOperatorFields: Scenario = {
     let extensionId: string | undefined;
     let replacementWorkflowId: string | undefined;
     let keptScriptId: string | undefined;
+    let keptScriptName = `${name}-kept`;
     let detachedScheduleId: string | undefined;
+    let replacedSkillId: string | undefined;
+    const unrelated: Array<{ kind: keyof typeof collections; id: string; deletePath: string }> = [];
     const script = (revision: number) =>
       `export default async function run() { return { revision: ${revision} }; }\n`;
     const manifest = {
@@ -136,6 +184,7 @@ export const extensionsOperatorFields: Scenario = {
         "extension id",
       );
       const id = extensionId;
+      const owner = { extensionId: id, extensionName: name };
       const scheduleId = installedAssetId(ctx, id, "schedule", `${name}-daily`);
       const workflowId = installedAssetId(ctx, id, "workflow", `${name}-flow`);
       const copyId = installedAssetId(ctx, id, "workflow", `${name}-copy`);
@@ -342,6 +391,7 @@ export const extensionsOperatorFields: Scenario = {
         )?.state === "replaced",
         "script edit has no replacement reservation",
       );
+      await checkReplacement(ctx, "script", keptScriptId, owner);
       for (const [kind, assetId] of [
         ["schedule", scheduleId],
         ["workflow", workflowId],
@@ -393,9 +443,15 @@ export const extensionsOperatorFields: Scenario = {
         "refused rename changed the managed workflow",
       );
       await fixture.restart({
-        offline: [sql`UPDATE workflows SET name = ${`${name}-my-copy`} WHERE id = ${copyId}`],
+        offline: [
+          sql`UPDATE workflows SET name = ${`${name}-my-copy`} WHERE id = ${copyId}`,
+          sql`UPDATE skills SET content = ${files(99)["guide/SKILL.md"]} WHERE id = ${skillId}`,
+        ],
       });
       await installInlineBundle(ctx, { ...manifest, version: "5.0.0" }, files(3));
+      replacedSkillId = skillId;
+      await checkReplacement(ctx, "workflow", copyId, owner);
+      await checkReplacement(ctx, "skill", skillId, owner);
       expect(
         !ctx.db.get(sql`SELECT id FROM workflows WHERE name = ${`${name}-copy`}`),
         "upgrade recreated a renamed copy",
@@ -411,7 +467,9 @@ export const extensionsOperatorFields: Scenario = {
       });
       expectStatus(recreated, [201], "create unrelated same-name workflow");
       const recreatedId = asString(asRecord(recreated.json).id, "unrelated workflow id");
+      expect(recreatedId !== copyId, "same-name workflow reused the replacement ID");
       replacementWorkflowId = recreatedId;
+      await checkReplacement(ctx, "workflow", recreatedId, null);
       await installInlineBundle(ctx, { ...manifest, version: "6.0.0" }, files(4));
       expect(
         ctx.db.get<{ assetId: string; state: string }>(
@@ -443,7 +501,83 @@ export const extensionsOperatorFields: Scenario = {
       });
       detachedScheduleId = nestedId;
       await installInlineBundle(ctx, { ...manifest, version: "6.1.0" }, files(4));
+      await checkReplacement(ctx, "schedule", nestedId, owner);
       await expectCallerReview(nestedId, "before dropping the package asset");
+      // Reuse each remaining reserved name with a different live ID.
+      expectStatus(
+        await ctx.api("PATCH", `/api/schedules/${nestedId}`, {
+          body: { name: `${name}-local-script` },
+        }),
+        [200],
+        "rename the independent schedule replacement",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/skills/${skillId}`, {
+          body: {
+            content: files(99)["guide/SKILL.md"].replace(
+              `name: ${name}-guide`,
+              `name: ${name}-local-guide`,
+            ),
+          },
+        }),
+        [200],
+        "rename the independent skill replacement",
+      );
+      // The script API selects by name and does not expose a rename operation.
+      await fixture.restart({
+        offline: [
+          sql`UPDATE scripts SET name = ${`${name}-local-kept`} WHERE id = ${keptScriptId}`,
+        ],
+      });
+      keptScriptName = `${name}-local-kept`;
+      const newScript = await ctx.api("POST", "/api/scripts/upsert", {
+        agentId: lead,
+        body: { name: `${name}-kept`, scope: "global", source: script(77) },
+      });
+      expectStatus(newScript, [200], "reuse the script name with an independent ID");
+      const scripts = await ctx.api("GET", "/api/scripts?scope=global");
+      expectStatus(scripts, [200], "find the independent same-name script");
+      unrelated.push({
+        kind: "script",
+        id: asString(
+          asRecords(scripts.json, "scripts").find((row) => row.name === `${name}-kept`)?.id,
+          "same-name script ID",
+        ),
+        deletePath: `/api/scripts/${name}-kept?scope=global`,
+      });
+      const newSchedule = await ctx.api("POST", "/api/schedules", {
+        agentId: lead,
+        body: {
+          name: `${name}-script`,
+          targetType: "script",
+          scriptName: `${name}-run`,
+          intervalMs: 86_400_000,
+          enabled: false,
+        },
+      });
+      expectStatus(newSchedule, [201], "reuse the schedule name with an independent ID");
+      const newScheduleId = asString(asRecord(newSchedule.json).id, "same-name schedule ID");
+      unrelated.push({
+        kind: "schedule",
+        id: newScheduleId,
+        deletePath: `/api/schedules/${newScheduleId}`,
+      });
+      const newSkill = await ctx.api("POST", "/api/skills", {
+        body: { content: files(77)["guide/SKILL.md"], scope: "global" },
+      });
+      expectStatus(newSkill, [201], "reuse the skill name with an independent ID");
+      const newSkillId = asString(asRecord(asRecord(newSkill.json).skill).id, "same-name skill ID");
+      unrelated.push({ kind: "skill", id: newSkillId, deletePath: `/api/skills/${newSkillId}` });
+      for (const [kind, originalId] of [
+        ["script", keptScriptId],
+        ["schedule", nestedId],
+        ["skill", skillId],
+      ] as const) {
+        const copy = unrelated.find((row) => row.kind === kind)!;
+        expect(copy.id !== originalId, `${kind} name reuse retained the replacement ID`);
+        await checkReplacement(ctx, kind, originalId, owner);
+        await checkReplacement(ctx, kind, copy.id, null);
+      }
       await installInlineBundle(
         ctx,
         {
@@ -469,6 +603,8 @@ export const extensionsOperatorFields: Scenario = {
         "dropped replacement preserves its exact ID",
       );
       await expectCallerReview(nestedId, "after dropping the package asset");
+      await checkReplacement(ctx, "schedule", nestedId, null);
+      for (const row of unrelated) await checkReplacement(ctx, row.kind, row.id, null);
       for (const action of ["disable", "enable", "disable"])
         expectStatus(
           await ctx.api("POST", `/api/extensions/${id}/${action}`),
@@ -485,6 +621,10 @@ export const extensionsOperatorFields: Scenario = {
       );
       expectStatus(await ctx.api("DELETE", `/api/extensions/${id}`), [200], "uninstall package");
       extensionId = undefined;
+      await checkReplacement(ctx, "script", keptScriptId, null);
+      await checkReplacement(ctx, "skill", skillId, null);
+      await checkReplacement(ctx, "workflow", recreatedId, null);
+      for (const row of unrelated) await checkReplacement(ctx, row.kind, row.id, null);
       await expectCallerReview(nestedId, "after uninstall");
       expect(
         ctx.db.get<{ source: string }>(sql`SELECT source FROM scripts WHERE id = ${keptScriptId}`)
@@ -509,8 +649,11 @@ export const extensionsOperatorFields: Scenario = {
         if (replacementWorkflowId)
           await ctx.api("DELETE", `/api/workflows/${replacementWorkflowId}`);
         if (keptScriptId)
-          await ctx.api("DELETE", `/api/scripts/${name}-kept?scope=global`, { agentId: lead });
+          await ctx.api("DELETE", `/api/scripts/${keptScriptName}?scope=global`, { agentId: lead });
         if (detachedScheduleId) await ctx.api("DELETE", `/api/schedules/${detachedScheduleId}`);
+        if (replacedSkillId) await ctx.api("DELETE", `/api/skills/${replacedSkillId}`);
+        for (const row of unrelated.reverse())
+          await ctx.api("DELETE", row.deletePath, { agentId: lead });
         await retireAgent(ctx, lead);
         await ctx.api("DELETE", `/api/config/${flag}`);
       } finally {

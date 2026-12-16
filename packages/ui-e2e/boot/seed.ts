@@ -5,6 +5,7 @@ interface SeedOptions {
   apiUrl: string;
   apiKey: string;
   db?: Database;
+  seededUpgrade?: boolean;
 }
 
 interface Agent {
@@ -366,6 +367,9 @@ async function ensureSessionChain(
 
 export async function seed(options: SeedOptions): Promise<SeedManifest> {
   const user = await ensureUser(options);
+  if (options.seededUpgrade) {
+    await request(options, "PUT", `/api/users/${user.id}/roles`, { body: { roles: ["admin"] } });
+  }
   const workerA = await ensureAgent(options, "e2e-worker-a", { isLead: false, maxTasks: 2 });
   const workerB = await ensureAgent(options, "e2e-worker-b", { isLead: false, maxTasks: 2 });
 

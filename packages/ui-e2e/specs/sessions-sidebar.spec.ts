@@ -420,10 +420,26 @@ test.describe("sessions sidebar", () => {
       );
     }
 
+    // Keep Slack below the fold even on a fresh worker. A pointer press must
+    // not scroll back to Inbox while focus moves from the composer to the tree.
+    for (let i = 0; i < 6; i++) {
+      const title = `e2e-scroll-${run}-${i}`;
+      await session(api, swarm, { userId, agentId, title, key: `shared/${title}/` }, true);
+    }
+    const viewport = page.viewportSize()!;
+    await page.setViewportSize({ ...viewport, height: 360 });
     await showSlack(page);
     await page.goto("/sessions");
     const tree = page.getByRole("tree", { name: "Sessions" });
-    await expand(container(tree, /^Slack, /, 1), "Slack");
+    const slack = container(tree, /^Slack, /, 1);
+    await expect(slack).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "What's the goal?" })).toBeFocused();
+    await slack.scrollIntoViewIfNeeded();
+    await expect.poll(() => tree.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expand(slack, "Slack");
+    await expect(tree).toBeFocused();
+    await expect(tree).not.toHaveAttribute("data-kb", "true");
+    await page.setViewportSize(viewport);
     const groups = tree.getByRole("treeitem", { level: 2 });
     // The DM is the newest: first of the 10 shown, then "Show N more".
     const more = tree.getByRole("treeitem", { name: /^Show \d+ more$/ }).first();

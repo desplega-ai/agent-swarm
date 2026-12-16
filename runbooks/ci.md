@@ -39,7 +39,7 @@ CI detects what changed and runs the matching jobs:
 | **OpenAPI Spec Freshness** | `bun run docs:openapi` (must produce zero diff in `openapi.json` AND `docs-site/content/docs/api-reference/`) | Edited an HTTP route or bumped `package.json` `version` without regenerating |
 | **Raw matchRoute check** | `! grep -rn 'matchRoute(' src/http/ --include='*.ts' \| grep -v 'route-def.ts' \| grep -v 'utils.ts'` | Used `matchRoute` directly instead of the `route()` factory |
 | **Docker Build (Dockerfile + Dockerfile.worker slim target + apps/evals/Dockerfile)** | `docker build -f Dockerfile . && docker build -f Dockerfile.worker --target worker-slim . && docker build -f apps/evals/Dockerfile .` | Broken multi-stage build, missing file in the worker context, evals image drifting from the root workspace lockfile. NOTE: the PR gate builds only the worker's `worker-slim` target (fast); `worker-full` is only built on merge by `docker-and-deploy.yml` — if you touched full-only stages (`worker-full-base` / `worker-full`), build the full target locally before merging. The api + worker-slim legs also report uncompressed image sizes to the **ci-metrics** swarm script (sticky "Docker image sizes" PR comment diffing vs main; baseline refreshed by `docker-and-deploy.yml`'s `report-metrics` job; contract doc: `agent-fs cat docs/ci-metrics.md`; secret: `SWARM_CI_METRICS_TOKEN`). Reporting is `continue-on-error` — it can never block the gate On a pull request these builds run only when the diff touches what assembles an image (Dockerfiles, entrypoints, manifests, the lockfile, the copied directories). A diff of `src/` or `scripts/e2e/` alone builds no image there: the merge queue builds on the full list before the change lands. |
-| **Dashboard Image** | `docker build -f Dockerfile.ui -t test-ui-image:latest . && bash scripts/smoke-ui-image.sh test-ui-image:latest` | Broken dashboard build, or nginx serving the wrong status, MIME type or headers, or logging a connection key. Runs when `Dockerfile.ui`, `apps/ui/`, `packages/model-catalog/`, `src/` or the workspace manifests change. On a pull request, only these `src/` directories count: `src/utils/`, `src/themes/`, `src/telemetry-contract/`, `src/commands/onboard/` (the ones the dashboard imports). The merge queue uses all of `src/`. |
+| **Dashboard Image** | `docker build -f Dockerfile.ui -t test-ui-image:latest . && bash scripts/smoke-ui-image.sh test-ui-image:latest` | Broken dashboard build, or nginx serving the wrong status, MIME type or headers, or logging a connection key. Runs when `Dockerfile.ui`, `apps/ui/`, `packages/model-catalog/`, `packages/extensions/`, `src/` or the workspace manifests change. On a pull request, only these `src/` directories count: `src/utils/`, `src/themes/`, `src/telemetry-contract/`, `src/commands/onboard/` (the ones the dashboard imports). The merge queue uses all of `src/`. |
 
 ### When `apps/ui/` or `packages/ui-e2e/` changed (or root `bun.lock` / `package.json` / `bunfig.toml`)
 
@@ -79,11 +79,11 @@ ui's dependency tree resolves from the **root** lockfile since the workspace mig
 
 | Drift generator | Runs when the change touches | Same filter as CI? |
 |---|---|---|
-| `build:script-types` + `build:extension-types` | `src/tools/`, `src/be/scripts/`, `src/scripts-runtime/`, `src/extensions/`, `src/types.ts`, the two bundlers | Narrower: CI runs it for all of `src/`. The generators take about a minute, so CI keeps catching the rare transitive reorder |
-| `docs:openapi` | `src/http/`, `src/types.ts`, the generator, `openapi.json`, `docs-site/content/docs/api-reference/`, `package.json` | Yes |
+| `build:script-types` + `build:extension-types` | `src/tools/`, `src/be/scripts/`, `src/scripts-runtime/`, `src/extensions/`, `packages/extensions/`, `src/types.ts`, the two bundlers | Narrower: CI runs it for all of `src/`. The generators take about a minute, so CI keeps catching the rare transitive reorder |
+| `docs:openapi` | `src/http/`, `packages/extensions/`, `src/types.ts`, the generator, `openapi.json`, `docs-site/content/docs/api-reference/`, `package.json` | Yes |
 | `build:pi-skills` | `plugin/commands/`, `plugin/pi-skills/`, `plugin/build-pi-skills.ts` | Yes |
 | `build:skill-md` + `build:seed-skill-files` | `templates/skills/`, `src/be/seed-skills/`, the two generators | Subset of the Seeded Skills Check inputs |
-| `build:extension-catalog` + `build:extension-schema` | `templates/extensions/`, `src/extensions/`, `src/types.ts`, the two generators | Yes |
+| `build:extension-catalog` + `build:extension-schema` | `templates/extensions/`, `src/extensions/`, `packages/extensions/`, `src/types.ts`, the two generators | Yes |
 
 E2E scoping (`bun scripts/e2e/scope.ts <changed files>` prints the decision and its reasons):
 

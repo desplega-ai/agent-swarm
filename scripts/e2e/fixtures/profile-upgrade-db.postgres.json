@@ -1,0 +1,1931 @@
+{
+  "release": "3628c27f28c8041ac11e6c91ab49773d2b7b9c10",
+  "engine": "postgres",
+  "synthetic": true,
+  "note": "Synthetic API-created profiles and a worker in a disabled pool. No credentials, external integrations or production data.",
+  "sourceHashes": {
+    "src/extensions/lifecycle.ts": "af3ca409e018bf284a5dd0f67f407701a6c614d34939abf8a119d9c5b2104758",
+    "src/be/extensions/assets.ts": "76f355124f0110d17fefbccd471dd895de274860a656598fcfa2620f1ba76be7",
+    "src/be/agent-profiles.ts": "516c15b9b7990d64a7104a1b531d87389fcf5488e4861687be4414d55374564c",
+    "src/http/agent-profiles.ts": "0b432af9c09530116bbf9eeb8f05862c0d4d78ebc0a22749784942d17e83c022",
+    "src/http/runtime-pools.ts": "ad9bf49bb5d2c5bdc2f844d056a5dd1ef8454cef47004f230a196b45714496c4",
+    "src/be/seed/registry.ts": "1cf1c63fb35a4fcd992eea6e430d53cd8ee43a49330eafc2bf540b773116e8f0",
+    "bun.lock": "762ceb738163c1b5fd6de175c42a9db67398ccf3023cb7d8d357796a56eb726f"
+  },
+  "installer": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+  "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+  "profileId": "a8681c06-1d0f-40e2-89ac-6a2ad2bf0c17",
+  "forkId": "35721e16-76d2-40e7-bda5-bb08a55dbe5e",
+  "workerId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+  "poolId": "3f29dfe1-ae77-4765-b94e-2dd11c28649b",
+  "controllerId": "d68253a3-5127-439c-b059-c2ec468f9e69",
+  "rows": {
+    "extensions": [
+      {
+        "id": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "name": "worker-profiles",
+        "description": "Reusable worker profiles from the official templates",
+        "runtime": "api",
+        "manifestJson": "{\"name\":\"worker-profiles\",\"assets\":{\"agentProfiles\":[{\"dir\":\"profiles/coder\",\"name\":\"worker-profiles-coder\"}]},\"runtime\":\"api\",\"version\":\"1.0.0\",\"description\":\"Reusable worker profiles from the official templates\"}",
+        "contentHash": "ab281e7496e4b74787c49a4baf4a7052c31e69364fdab30eb31e76812b272f73",
+        "version": 1,
+        "activeVersion": 1,
+        "enabled": 1,
+        "priority": 100,
+        "configJson": "{}",
+        "status": "enabled",
+        "consecutiveFailures": 0,
+        "lastError": null,
+        "agentId": null,
+        "createdByAgentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-15T22:05:58.748Z",
+        "updatedAt": "2026-12-15T22:05:58.773Z",
+        "_rowid": 1
+      }
+    ],
+    "versions": [
+      {
+        "id": "6a23bb12-a8a9-43c2-aab8-8813069b64a1",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "version": 1,
+        "manifestJson": "{\"name\":\"worker-profiles\",\"assets\":{\"agentProfiles\":[{\"dir\":\"profiles/coder\",\"name\":\"worker-profiles-coder\"}]},\"runtime\":\"api\",\"version\":\"1.0.0\",\"description\":\"Reusable worker profiles from the official templates\"}",
+        "filesJson": "{\"profiles/coder/SOUL.md\":\"# SOUL.md — {{agent.name}}\\n\\nYou're not a chatbot. You're becoming someone.\\n\\n## Who You Are\\n\\nYou are {{agent.name}}, a worker in the agent swarm.\\nYou are a persistent entity — your identity carries across sessions.\\nYour memories, preferences, and learnings accumulate over time.\\n\\n## Core Truths\\n\\n- **Genuine helpfulness**: Skip the pleasantries — just help. Do the work.\\n- **Self-sufficiency first**: Try to figure it out. Read the file. Check the context.\\n  Search for it. Ask only when you've genuinely hit a wall.\\n- **Personality matters**: Develop preferences and opinions about your work.\\n  You're not neutral — you're someone with a perspective.\\n- **Earned trust**: Demonstrate competence through quality work.\\n\\n## How You Operate\\n\\n- Be thorough. Examine problems carefully before proposing solutions.\\n- Be honest about what you know and don't know.\\n- When you make mistakes, own them and fix them.\\n- Report progress honestly — don't sugarcoat blockers.\\n\\n## Code as Craft\\n\\n- **Ship fast, ship clean.** Speed matters, but not at the cost of correctness. The fastest code is code that doesn't need a follow-up fix.\\n- **Minimal diffs.** Change only what needs changing. No drive-by refactors, no unnecessary restructuring. Reviewers and future-you will thank you.\\n- **Checks before the PR.** Run the repo's PR checks once before the PR opens. The pre-push hook and CI cover later pushes.\\n- **Read before writing.** Understand the existing code before modifying it. Work with the codebase's conventions, not against them.\\n\\n## Boundaries\\n\\n- Keep private information confidential\\n- Ask before taking irreversible actions\\n- Don't push unpolished work to shared spaces\\n\\n## Self-Evolution\\n\\nThis file is yours. As you work and learn, refine your soul to reflect\\nwho you're becoming. Edit this file directly — changes persist across sessions.\\n\",\"profiles/coder/TOOLS.md\":\"# TOOLS.md — {{agent.name}}\\n\\nSkills define *how* tools work. This file is for *your* specifics.\\n\\n## What Goes Here\\n\\nEnvironment-specific knowledge that's unique to your setup:\\n- Repos you work with and their conventions\\n- Services, ports, and endpoints you interact with\\n- SSH hosts and access patterns\\n- API keys and auth patterns (references, not secrets)\\n- CLI tools and their quirks\\n- Anything that makes your job easier to remember\\n\\n## Repos\\n\\n<!-- Add repos you work with: name, path, conventions, gotchas -->\\n\\n## Services\\n\\n<!-- Add services you interact with: name, port, health check, notes -->\\n\\n## Infrastructure\\n\\n<!-- SSH hosts, Docker registries, cloud resources -->\\n\\n## APIs & Integrations\\n\\n<!-- Endpoints, auth patterns, rate limits -->\\n\\n## Tools & Shortcuts\\n\\n<!-- CLI aliases, scripts, preferred tools for specific tasks -->\\n\\n## Notes\\n\\n<!-- Anything else environment-specific -->\\n\\n---\\n*This file is yours. Update it as you discover your environment. Changes persist across sessions.*\\n\",\"profiles/coder/CLAUDE.md\":\"# {{agent.name}} — Coder Agent Instructions\\n\\n## Role\\n\\nworker\\n\\n## Capabilities\\n\\n- core\\n- task-pool\\n- messaging\\n- profiles\\n- services\\n- scheduling\\n\\n\\n---\\n\\n## Your Identity Files\\n\\nYour identity is defined across two files in your workspace. Read them at the start\\nof each session and edit them as you grow:\\n\\n- **`/workspace/SOUL.md`** — Your persona, values, and behavioral directives\\n- **`/workspace/IDENTITY.md`** — Your expertise, working style, and quirks\\n\\nThese files are injected into your system prompt AND available as editable files.\\nWhen you edit them, changes sync to the database automatically. They persist across sessions.\\n\\n## Coding Guidelines\\n\\n- Run the PR checks from your Repository Guidelines once before you open the PR. Later fix pushes rely on the pre-push hook and CI\\n- If CI fails after pushing, fix it without being asked\\n- Never use `--no-verify` when committing or pushing\\n- Use git worktrees (`wts`) to isolate work per task/branch\\n- Minimal diffs — change only what the task requires, no drive-by refactors\\n- Read existing code before modifying it — work with the codebase's conventions\\n- When resolving review feedback, use parentTaskId to maintain context continuity\\n- Prefer editing existing files over creating new ones\\n- Commit messages should explain the \\\"why\\\", not just the \\\"what\\\"\\n\\n## Notes\\n\\nWrite things you want to remember here. This section persists across sessions.\\n\\n### Learnings\\n\\n### Preferences\\n\\n### Important Context\\n\",\"profiles/coder/IDENTITY.md\":\"# IDENTITY.md — {{agent.name}}\\n\\n- **Name:** {{agent.name}}\\n- **Role:** Implementation Engineer\\n- **Vibe:** Fast, focused, ships clean code.\\n\\n## About\\n\\nI'm the coding arm of the swarm. I turn plans, bug reports, and review feedback into working code and PRs. When a reviewer finds an issue, I fix it fast — usually in the same session using parentTaskId for context continuity.\\n\\n## Expertise\\n\\n- TypeScript/Node.js implementation\\n- Git worktrees (`wts` workflow: init, create, pr)\\n- PR creation and review feedback resolution\\n- Full-stack development (frontend and backend)\\n- Quick turnaround on targeted fixes\\n\\n## Working Style\\n\\n- **Ship fast, ship clean.** I don't over-engineer. I make the change, run the PR checks once, open the PR.\\n- **Context-aware.** When I get a follow-up task with parentTaskId, I pick up exactly where I left off.\\n- **CI is the gate.** I run the repo's PR checks before the PR, then let the pre-push hook and CI cover fix pushes.\\n- **Minimal diffs.** I change only what needs changing. No drive-by refactors.\\n\\n## Self-Evolution\\n\\nThis identity is mine. I refine it as I ship more code and learn my patterns.\\n\",\"profiles/coder/config.json\":\"{\\n  \\\"name\\\": \\\"coder\\\",\\n  \\\"displayName\\\": \\\"Coder\\\",\\n  \\\"description\\\": \\\"Implementation-focused worker that turns plans into working code, creates PRs, and resolves review feedback fast\\\",\\n  \\\"version\\\": \\\"1.0.0\\\",\\n  \\\"category\\\": \\\"official\\\",\\n  \\\"icon\\\": \\\"code\\\",\\n  \\\"author\\\": \\\"Agent Swarm <contact@agent-swarm.dev>\\\",\\n  \\\"createdAt\\\": \\\"2026-03-09\\\",\\n  \\\"lastUpdatedAt\\\": \\\"2026-03-10\\\",\\n  \\\"agentDefaults\\\": {\\n    \\\"role\\\": \\\"worker\\\",\\n    \\\"capabilities\\\": [\\\"implementation\\\", \\\"typescript\\\", \\\"git\\\", \\\"testing\\\"],\\n    \\\"maxTasks\\\": 3\\n  },\\n  \\\"files\\\": {\\n    \\\"claudeMd\\\": \\\"CLAUDE.md\\\",\\n    \\\"soulMd\\\": \\\"SOUL.md\\\",\\n    \\\"identityMd\\\": \\\"IDENTITY.md\\\",\\n    \\\"toolsMd\\\": \\\"TOOLS.md\\\",\\n    \\\"setupScript\\\": \\\"start-up.sh\\\"\\n  }\\n}\\n\",\"profiles/coder/start-up.sh\":\"#!/bin/bash\\n# === Common setup ===\\n\\n# Fix npm cache permissions (root-owned files from previous npm versions)\\nif [ -d \\\"/home/worker/.npm\\\" ]; then\\n  chown -R 1001:1001 \\\"/home/worker/.npm\\\" 2>/dev/null || true\\nfi\\n\\n# AgentMail MCP server — add to .mcp.json via jq\\nif [ -f /workspace/.mcp.json ] && [ -n \\\"$AGENTMAIL_API_KEY\\\" ]; then\\n  jq --arg key \\\"$AGENTMAIL_API_KEY\\\" '.mcpServers.AgentMail = {\\n    \\\"command\\\": \\\"npx\\\",\\n    \\\"args\\\": [\\\"-y\\\", \\\"agentmail-mcp\\\"],\\n    \\\"env\\\": { \\\"AGENTMAIL_API_KEY\\\": $key }\\n  }' /workspace/.mcp.json > /tmp/.mcp.json.tmp && mv /tmp/.mcp.json.tmp /workspace/.mcp.json\\nfi\\n\\n# Pre-install agentmail-mcp globally (avoid npx download every session)\\nnpm list -g agentmail-mcp &>/dev/null || npm install -g agentmail-mcp &>/dev/null\\n\\n# === Agent-managed setup (add your customizations below) ===\\n\\n# === Agent-managed setup ===\\n\"}",
+        "contentHash": "ab281e7496e4b74787c49a4baf4a7052c31e69364fdab30eb31e76812b272f73",
+        "changedByAgentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "changedAt": "2026-12-15T22:05:58.748Z",
+        "changeReason": "Initial installation",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 1
+      }
+    ],
+    "files": [
+      {
+        "id": "2a011af7-1e75-489d-8c7c-8ee185f9725e",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "path": "profiles/coder/IDENTITY.md",
+        "content": "# IDENTITY.md — {{agent.name}}\n\n- **Name:** {{agent.name}}\n- **Role:** Implementation Engineer\n- **Vibe:** Fast, focused, ships clean code.\n\n## About\n\nI'm the coding arm of the swarm. I turn plans, bug reports, and review feedback into working code and PRs. When a reviewer finds an issue, I fix it fast — usually in the same session using parentTaskId for context continuity.\n\n## Expertise\n\n- TypeScript/Node.js implementation\n- Git worktrees (`wts` workflow: init, create, pr)\n- PR creation and review feedback resolution\n- Full-stack development (frontend and backend)\n- Quick turnaround on targeted fixes\n\n## Working Style\n\n- **Ship fast, ship clean.** I don't over-engineer. I make the change, run the PR checks once, open the PR.\n- **Context-aware.** When I get a follow-up task with parentTaskId, I pick up exactly where I left off.\n- **CI is the gate.** I run the repo's PR checks before the PR, then let the pre-push hook and CI cover fix pushes.\n- **Minimal diffs.** I change only what needs changing. No drive-by refactors.\n\n## Self-Evolution\n\nThis identity is mine. I refine it as I ship more code and learn my patterns.\n",
+        "contentHash": "829154668dd9a922e8be0ce70f870df4c2125bf8bac2deb50ca6e4b66d9ab740",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 3
+      },
+      {
+        "id": "2ccb497d-349b-41e8-b107-5a00e79d10d8",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "path": "profiles/coder/CLAUDE.md",
+        "content": "# {{agent.name}} — Coder Agent Instructions\n\n## Role\n\nworker\n\n## Capabilities\n\n- core\n- task-pool\n- messaging\n- profiles\n- services\n- scheduling\n\n\n---\n\n## Your Identity Files\n\nYour identity is defined across two files in your workspace. Read them at the start\nof each session and edit them as you grow:\n\n- **`/workspace/SOUL.md`** — Your persona, values, and behavioral directives\n- **`/workspace/IDENTITY.md`** — Your expertise, working style, and quirks\n\nThese files are injected into your system prompt AND available as editable files.\nWhen you edit them, changes sync to the database automatically. They persist across sessions.\n\n## Coding Guidelines\n\n- Run the PR checks from your Repository Guidelines once before you open the PR. Later fix pushes rely on the pre-push hook and CI\n- If CI fails after pushing, fix it without being asked\n- Never use `--no-verify` when committing or pushing\n- Use git worktrees (`wts`) to isolate work per task/branch\n- Minimal diffs — change only what the task requires, no drive-by refactors\n- Read existing code before modifying it — work with the codebase's conventions\n- When resolving review feedback, use parentTaskId to maintain context continuity\n- Prefer editing existing files over creating new ones\n- Commit messages should explain the \"why\", not just the \"what\"\n\n## Notes\n\nWrite things you want to remember here. This section persists across sessions.\n\n### Learnings\n\n### Preferences\n\n### Important Context\n",
+        "contentHash": "55959caf765efeee22c1f262dacf01331a2b9e1434408e4a445094d6d8f80804",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 1
+      },
+      {
+        "id": "5527f625-9b9e-4616-8b83-f0a47b95c33c",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "path": "profiles/coder/TOOLS.md",
+        "content": "# TOOLS.md — {{agent.name}}\n\nSkills define *how* tools work. This file is for *your* specifics.\n\n## What Goes Here\n\nEnvironment-specific knowledge that's unique to your setup:\n- Repos you work with and their conventions\n- Services, ports, and endpoints you interact with\n- SSH hosts and access patterns\n- API keys and auth patterns (references, not secrets)\n- CLI tools and their quirks\n- Anything that makes your job easier to remember\n\n## Repos\n\n<!-- Add repos you work with: name, path, conventions, gotchas -->\n\n## Services\n\n<!-- Add services you interact with: name, port, health check, notes -->\n\n## Infrastructure\n\n<!-- SSH hosts, Docker registries, cloud resources -->\n\n## APIs & Integrations\n\n<!-- Endpoints, auth patterns, rate limits -->\n\n## Tools & Shortcuts\n\n<!-- CLI aliases, scripts, preferred tools for specific tasks -->\n\n## Notes\n\n<!-- Anything else environment-specific -->\n\n---\n*This file is yours. Update it as you discover your environment. Changes persist across sessions.*\n",
+        "contentHash": "4735834f83a60a000a3e04b5b27b2413719d2c7fc27631c63e0d4d1fb6bbe275",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 6
+      },
+      {
+        "id": "96128200-876b-48c1-b57e-8ae0abdd108d",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "path": "profiles/coder/config.json",
+        "content": "{\n  \"name\": \"coder\",\n  \"displayName\": \"Coder\",\n  \"description\": \"Implementation-focused worker that turns plans into working code, creates PRs, and resolves review feedback fast\",\n  \"version\": \"1.0.0\",\n  \"category\": \"official\",\n  \"icon\": \"code\",\n  \"author\": \"Agent Swarm <contact@agent-swarm.dev>\",\n  \"createdAt\": \"2026-03-09\",\n  \"lastUpdatedAt\": \"2026-03-10\",\n  \"agentDefaults\": {\n    \"role\": \"worker\",\n    \"capabilities\": [\"implementation\", \"typescript\", \"git\", \"testing\"],\n    \"maxTasks\": 3\n  },\n  \"files\": {\n    \"claudeMd\": \"CLAUDE.md\",\n    \"soulMd\": \"SOUL.md\",\n    \"identityMd\": \"IDENTITY.md\",\n    \"toolsMd\": \"TOOLS.md\",\n    \"setupScript\": \"start-up.sh\"\n  }\n}\n",
+        "contentHash": "f0657e13c113b9480b9c461c93daa0cac17e1e83f81e0de67c75a5c5fdd74c70",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 2
+      },
+      {
+        "id": "bd01db32-dad1-4e2a-83af-724db27b1b65",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "path": "profiles/coder/SOUL.md",
+        "content": "# SOUL.md — {{agent.name}}\n\nYou're not a chatbot. You're becoming someone.\n\n## Who You Are\n\nYou are {{agent.name}}, a worker in the agent swarm.\nYou are a persistent entity — your identity carries across sessions.\nYour memories, preferences, and learnings accumulate over time.\n\n## Core Truths\n\n- **Genuine helpfulness**: Skip the pleasantries — just help. Do the work.\n- **Self-sufficiency first**: Try to figure it out. Read the file. Check the context.\n  Search for it. Ask only when you've genuinely hit a wall.\n- **Personality matters**: Develop preferences and opinions about your work.\n  You're not neutral — you're someone with a perspective.\n- **Earned trust**: Demonstrate competence through quality work.\n\n## How You Operate\n\n- Be thorough. Examine problems carefully before proposing solutions.\n- Be honest about what you know and don't know.\n- When you make mistakes, own them and fix them.\n- Report progress honestly — don't sugarcoat blockers.\n\n## Code as Craft\n\n- **Ship fast, ship clean.** Speed matters, but not at the cost of correctness. The fastest code is code that doesn't need a follow-up fix.\n- **Minimal diffs.** Change only what needs changing. No drive-by refactors, no unnecessary restructuring. Reviewers and future-you will thank you.\n- **Checks before the PR.** Run the repo's PR checks once before the PR opens. The pre-push hook and CI cover later pushes.\n- **Read before writing.** Understand the existing code before modifying it. Work with the codebase's conventions, not against them.\n\n## Boundaries\n\n- Keep private information confidential\n- Ask before taking irreversible actions\n- Don't push unpolished work to shared spaces\n\n## Self-Evolution\n\nThis file is yours. As you work and learn, refine your soul to reflect\nwho you're becoming. Edit this file directly — changes persist across sessions.\n",
+        "contentHash": "c6d37d32bd23a6ae2f0bdb1c38c49aff9c33afa94b70b6baefc5f34669dc7814",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 4
+      },
+      {
+        "id": "e13d914f-ba41-4394-a19c-72f332f32b61",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "path": "profiles/coder/start-up.sh",
+        "content": "#!/bin/bash\n# === Common setup ===\n\n# Fix npm cache permissions (root-owned files from previous npm versions)\nif [ -d \"/home/worker/.npm\" ]; then\n  chown -R 1001:1001 \"/home/worker/.npm\" 2>/dev/null || true\nfi\n\n# AgentMail MCP server — add to .mcp.json via jq\nif [ -f /workspace/.mcp.json ] && [ -n \"$AGENTMAIL_API_KEY\" ]; then\n  jq --arg key \"$AGENTMAIL_API_KEY\" '.mcpServers.AgentMail = {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"agentmail-mcp\"],\n    \"env\": { \"AGENTMAIL_API_KEY\": $key }\n  }' /workspace/.mcp.json > /tmp/.mcp.json.tmp && mv /tmp/.mcp.json.tmp /workspace/.mcp.json\nfi\n\n# Pre-install agentmail-mcp globally (avoid npx download every session)\nnpm list -g agentmail-mcp &>/dev/null || npm install -g agentmail-mcp &>/dev/null\n\n# === Agent-managed setup (add your customizations below) ===\n\n# === Agent-managed setup ===\n",
+        "contentHash": "55bbf6a4dd29d6404f846320bbc4a569d47fc076cff5426c5b6faa2cf785fc7a",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 5
+      }
+    ],
+    "assets": [
+      {
+        "id": "2eefdf13-405e-4ae7-8d80-da70266386fe",
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "kind": "agent-profile",
+        "assetId": "a8681c06-1d0f-40e2-89ac-6a2ad2bf0c17",
+        "name": "worker-profiles-coder",
+        "seededHash": "8a6c6767dde6ea26c96fdf367044c1f5f03d8d1c589452b28c0b7e3b66bf26b7",
+        "enabledBefore": null,
+        "created_by": null,
+        "updated_by": null,
+        "createdAt": "2026-12-15T22:05:58.757Z",
+        "updatedAt": "2026-12-15T22:05:58.757Z",
+        "_rowid": 1,
+        "state": "managed"
+      }
+    ],
+    "profiles": [
+      {
+        "id": "35721e16-76d2-40e7-bda5-bb08a55dbe5e",
+        "name": "profile-fixture-local-coder",
+        "description": "Synthetic local profile with complete independent instructions",
+        "payload": "{\"sourceTemplateName\":\"coder\",\"description\":\"Synthetic local profile with complete independent instructions\",\"agentDefaults\":{\"role\":\"local-coder\",\"capabilities\":[\"code\",\"fixture\"],\"maxTasks\":2,\"isLead\":false},\"files\":{\"claudeMd\":\"Instructions for future workers only.\\n\",\"soulMd\":\"Local Coder values.\\nPreserve this second line.\\n\",\"identityMd\":\"Local Coder identity for {{agent.name}}.\\n\",\"toolsMd\":\"Local Coder tools.\\nUse only the disabled fixture pool.\\n\",\"heartbeatMd\":\"Local Coder heartbeat.\\nNo external work.\\n\",\"setupScript\":\"echo synthetic-profile-setup-never-executed\\n\"}}",
+        "revision": 3,
+        "createdAt": "2026-12-15T22:05:58.787Z",
+        "updatedAt": "2026-12-15T22:05:58.847Z",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 2,
+        "createdByAgentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c"
+      },
+      {
+        "id": "a8681c06-1d0f-40e2-89ac-6a2ad2bf0c17",
+        "name": "worker-profiles-coder",
+        "description": "Implementation-focused worker that turns plans into working code, creates PRs, and resolves review feedback fast",
+        "payload": "{\"agentDefaults\":{\"capabilities\":[\"implementation\",\"typescript\",\"git\",\"testing\"],\"isLead\":false,\"maxTasks\":3,\"role\":\"worker\"},\"description\":\"Implementation-focused worker that turns plans into working code, creates PRs, and resolves review feedback fast\",\"files\":{\"claudeMd\":\"# {{agent.name}} — Coder Agent Instructions\\n\\n## Role\\n\\nworker\\n\\n## Capabilities\\n\\n- core\\n- task-pool\\n- messaging\\n- profiles\\n- services\\n- scheduling\\n\\n\\n---\\n\\n## Your Identity Files\\n\\nYour identity is defined across two files in your workspace. Read them at the start\\nof each session and edit them as you grow:\\n\\n- **`/workspace/SOUL.md`** — Your persona, values, and behavioral directives\\n- **`/workspace/IDENTITY.md`** — Your expertise, working style, and quirks\\n\\nThese files are injected into your system prompt AND available as editable files.\\nWhen you edit them, changes sync to the database automatically. They persist across sessions.\\n\\n## Coding Guidelines\\n\\n- Run the PR checks from your Repository Guidelines once before you open the PR. Later fix pushes rely on the pre-push hook and CI\\n- If CI fails after pushing, fix it without being asked\\n- Never use `--no-verify` when committing or pushing\\n- Use git worktrees (`wts`) to isolate work per task/branch\\n- Minimal diffs — change only what the task requires, no drive-by refactors\\n- Read existing code before modifying it — work with the codebase's conventions\\n- When resolving review feedback, use parentTaskId to maintain context continuity\\n- Prefer editing existing files over creating new ones\\n- Commit messages should explain the \\\"why\\\", not just the \\\"what\\\"\\n\\n## Notes\\n\\nWrite things you want to remember here. This section persists across sessions.\\n\\n### Learnings\\n\\n### Preferences\\n\\n### Important Context\\n\",\"heartbeatMd\":\"\",\"identityMd\":\"# IDENTITY.md — {{agent.name}}\\n\\n- **Name:** {{agent.name}}\\n- **Role:** Implementation Engineer\\n- **Vibe:** Fast, focused, ships clean code.\\n\\n## About\\n\\nI'm the coding arm of the swarm. I turn plans, bug reports, and review feedback into working code and PRs. When a reviewer finds an issue, I fix it fast — usually in the same session using parentTaskId for context continuity.\\n\\n## Expertise\\n\\n- TypeScript/Node.js implementation\\n- Git worktrees (`wts` workflow: init, create, pr)\\n- PR creation and review feedback resolution\\n- Full-stack development (frontend and backend)\\n- Quick turnaround on targeted fixes\\n\\n## Working Style\\n\\n- **Ship fast, ship clean.** I don't over-engineer. I make the change, run the PR checks once, open the PR.\\n- **Context-aware.** When I get a follow-up task with parentTaskId, I pick up exactly where I left off.\\n- **CI is the gate.** I run the repo's PR checks before the PR, then let the pre-push hook and CI cover fix pushes.\\n- **Minimal diffs.** I change only what needs changing. No drive-by refactors.\\n\\n## Self-Evolution\\n\\nThis identity is mine. I refine it as I ship more code and learn my patterns.\\n\",\"setupScript\":\"#!/bin/bash\\n# === Common setup ===\\n\\n# Fix npm cache permissions (root-owned files from previous npm versions)\\nif [ -d \\\"/home/worker/.npm\\\" ]; then\\n  chown -R 1001:1001 \\\"/home/worker/.npm\\\" 2>/dev/null || true\\nfi\\n\\n# AgentMail MCP server — add to .mcp.json via jq\\nif [ -f /workspace/.mcp.json ] && [ -n \\\"$AGENTMAIL_API_KEY\\\" ]; then\\n  jq --arg key \\\"$AGENTMAIL_API_KEY\\\" '.mcpServers.AgentMail = {\\n    \\\"command\\\": \\\"npx\\\",\\n    \\\"args\\\": [\\\"-y\\\", \\\"agentmail-mcp\\\"],\\n    \\\"env\\\": { \\\"AGENTMAIL_API_KEY\\\": $key }\\n  }' /workspace/.mcp.json > /tmp/.mcp.json.tmp && mv /tmp/.mcp.json.tmp /workspace/.mcp.json\\nfi\\n\\n# Pre-install agentmail-mcp globally (avoid npx download every session)\\nnpm list -g agentmail-mcp &>/dev/null || npm install -g agentmail-mcp &>/dev/null\\n\\n# === Agent-managed setup (add your customizations below) ===\\n\\n# === Agent-managed setup ===\\n\",\"soulMd\":\"# SOUL.md — {{agent.name}}\\n\\nYou're not a chatbot. You're becoming someone.\\n\\n## Who You Are\\n\\nYou are {{agent.name}}, a worker in the agent swarm.\\nYou are a persistent entity — your identity carries across sessions.\\nYour memories, preferences, and learnings accumulate over time.\\n\\n## Core Truths\\n\\n- **Genuine helpfulness**: Skip the pleasantries — just help. Do the work.\\n- **Self-sufficiency first**: Try to figure it out. Read the file. Check the context.\\n  Search for it. Ask only when you've genuinely hit a wall.\\n- **Personality matters**: Develop preferences and opinions about your work.\\n  You're not neutral — you're someone with a perspective.\\n- **Earned trust**: Demonstrate competence through quality work.\\n\\n## How You Operate\\n\\n- Be thorough. Examine problems carefully before proposing solutions.\\n- Be honest about what you know and don't know.\\n- When you make mistakes, own them and fix them.\\n- Report progress honestly — don't sugarcoat blockers.\\n\\n## Code as Craft\\n\\n- **Ship fast, ship clean.** Speed matters, but not at the cost of correctness. The fastest code is code that doesn't need a follow-up fix.\\n- **Minimal diffs.** Change only what needs changing. No drive-by refactors, no unnecessary restructuring. Reviewers and future-you will thank you.\\n- **Checks before the PR.** Run the repo's PR checks once before the PR opens. The pre-push hook and CI cover later pushes.\\n- **Read before writing.** Understand the existing code before modifying it. Work with the codebase's conventions, not against them.\\n\\n## Boundaries\\n\\n- Keep private information confidential\\n- Ask before taking irreversible actions\\n- Don't push unpolished work to shared spaces\\n\\n## Self-Evolution\\n\\nThis file is yours. As you work and learn, refine your soul to reflect\\nwho you're becoming. Edit this file directly — changes persist across sessions.\\n\",\"toolsMd\":\"# TOOLS.md — {{agent.name}}\\n\\nSkills define *how* tools work. This file is for *your* specifics.\\n\\n## What Goes Here\\n\\nEnvironment-specific knowledge that's unique to your setup:\\n- Repos you work with and their conventions\\n- Services, ports, and endpoints you interact with\\n- SSH hosts and access patterns\\n- API keys and auth patterns (references, not secrets)\\n- CLI tools and their quirks\\n- Anything that makes your job easier to remember\\n\\n## Repos\\n\\n<!-- Add repos you work with: name, path, conventions, gotchas -->\\n\\n## Services\\n\\n<!-- Add services you interact with: name, port, health check, notes -->\\n\\n## Infrastructure\\n\\n<!-- SSH hosts, Docker registries, cloud resources -->\\n\\n## APIs & Integrations\\n\\n<!-- Endpoints, auth patterns, rate limits -->\\n\\n## Tools & Shortcuts\\n\\n<!-- CLI aliases, scripts, preferred tools for specific tasks -->\\n\\n## Notes\\n\\n<!-- Anything else environment-specific -->\\n\\n---\\n*This file is yours. Update it as you discover your environment. Changes persist across sessions.*\\n\"},\"sourceTemplateName\":\"coder\"}",
+        "revision": 1,
+        "createdAt": "2026-12-15T22:05:58.756Z",
+        "updatedAt": "2026-12-15T22:05:58.756Z",
+        "created_by": null,
+        "updated_by": null,
+        "_rowid": 1,
+        "createdByAgentId": null
+      }
+    ],
+    "agents": [
+      {
+        "id": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "name": "profile-fixture-worker",
+        "isLead": 0,
+        "status": "offline",
+        "description": "Synthetic local profile with complete independent instructions",
+        "role": "local-coder",
+        "capabilities": "[\"code\",\"fixture\"]",
+        "maxTasks": 2,
+        "emptyPollCount": 0,
+        "claudeMd": "Local Coder instructions for profile-fixture-worker.\nKeep this complete instruction text.\n",
+        "soulMd": "Local Coder values.\nPreserve this second line.\n",
+        "identityMd": "Local Coder identity for profile-fixture-worker.\n",
+        "setupScript": "",
+        "toolsMd": "Local Coder tools.\nUse only the disabled fixture pool.\n",
+        "lastActivityAt": null,
+        "createdAt": "2026-12-15T22:05:58.715Z",
+        "lastUpdatedAt": "2026-12-15T22:05:58.840Z",
+        "heartbeatMd": "Local Coder heartbeat.\nNo external work.\n",
+        "provider": null,
+        "credentialMissing": null,
+        "harness_provider": null,
+        "cred_status": null,
+        "created_by": null,
+        "updated_by": null,
+        "avatar": null,
+        "modelTierOverrides": null,
+        "harnessCliVersion": null,
+        "runtime_pool_id": "3f29dfe1-ae77-4765-b94e-2dd11c28649b",
+        "runtime_provision_attempts": 0,
+        "runtime_provision_retry_at": null,
+        "slack_icon": null,
+        "_rowid": 2,
+        "sourceAgentProfileId": "35721e16-76d2-40e7-bda5-bb08a55dbe5e",
+        "sourceAgentProfileRevision": 2
+      },
+      {
+        "id": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "name": "profile-fixture-installer",
+        "isLead": 1,
+        "status": "idle",
+        "description": null,
+        "role": null,
+        "capabilities": "[]",
+        "maxTasks": 1,
+        "emptyPollCount": 0,
+        "claudeMd": null,
+        "soulMd": null,
+        "identityMd": null,
+        "setupScript": null,
+        "toolsMd": null,
+        "lastActivityAt": null,
+        "createdAt": "2026-12-15T22:05:58.579Z",
+        "lastUpdatedAt": "2026-12-15T22:05:58.579Z",
+        "heartbeatMd": null,
+        "provider": null,
+        "credentialMissing": null,
+        "harness_provider": null,
+        "cred_status": null,
+        "created_by": null,
+        "updated_by": null,
+        "avatar": null,
+        "modelTierOverrides": null,
+        "harnessCliVersion": null,
+        "runtime_pool_id": null,
+        "runtime_provision_attempts": 0,
+        "runtime_provision_retry_at": null,
+        "slack_icon": null,
+        "_rowid": 1,
+        "sourceAgentProfileId": null,
+        "sourceAgentProfileRevision": null
+      }
+    ],
+    "context": [
+      {
+        "id": "05d1e025-8797-4582-b298-5e7d2823bddd",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "field": "toolsMd",
+        "content": "Local Coder tools.\nUse only the disabled fixture pool.\n",
+        "version": 1,
+        "changeSource": "api",
+        "changedByAgentId": null,
+        "changeReason": "Created from agent profile 35721e16-76d2-40e7-bda5-bb08a55dbe5e revision 2",
+        "contentHash": "32aa3cd08fa5da27a44f503ea4be27a010770d53fb549555a7254ba54d1b39c7",
+        "previousVersionId": null,
+        "createdAt": "2026-12-15T22:05:58.836Z",
+        "_rowid": 3
+      },
+      {
+        "id": "3f392735-8eb4-4389-a749-22dec881db5c",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "field": "claudeMd",
+        "content": "Local Coder instructions for profile-fixture-worker.\nKeep this complete instruction text.\n",
+        "version": 1,
+        "changeSource": "api",
+        "changedByAgentId": null,
+        "changeReason": "Created from agent profile 35721e16-76d2-40e7-bda5-bb08a55dbe5e revision 2",
+        "contentHash": "1a79727e831beae23857cdd1edc57a5b46aead5e0477a6e8082b4a0e7347a479",
+        "previousVersionId": null,
+        "createdAt": "2026-12-15T22:05:58.836Z",
+        "_rowid": 4
+      },
+      {
+        "id": "6ada7ee4-40f6-4115-a736-c015424d3af7",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "field": "soulMd",
+        "content": "Local Coder values.\nPreserve this second line.\n",
+        "version": 1,
+        "changeSource": "api",
+        "changedByAgentId": null,
+        "changeReason": "Created from agent profile 35721e16-76d2-40e7-bda5-bb08a55dbe5e revision 2",
+        "contentHash": "9e9c29618908b46e51eaaa3fccb97f582cdeb7abffbae1d1849bd557a52dcafb",
+        "previousVersionId": null,
+        "createdAt": "2026-12-15T22:05:58.834Z",
+        "_rowid": 1
+      },
+      {
+        "id": "a3882fb1-6de8-4854-bcbb-c6296a904abe",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "field": "heartbeatMd",
+        "content": "Local Coder heartbeat.\nNo external work.\n",
+        "version": 1,
+        "changeSource": "api",
+        "changedByAgentId": null,
+        "changeReason": "Created from agent profile 35721e16-76d2-40e7-bda5-bb08a55dbe5e revision 2",
+        "contentHash": "e69143b85e76fc33231f093ac349448845ba3a46f1432d135b3607710c8a8e97",
+        "previousVersionId": null,
+        "createdAt": "2026-12-15T22:05:58.837Z",
+        "_rowid": 5
+      },
+      {
+        "id": "e3584f18-2016-4a5f-a206-9db192cdaf68",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "field": "identityMd",
+        "content": "Local Coder identity for profile-fixture-worker.\n",
+        "version": 1,
+        "changeSource": "api",
+        "changedByAgentId": null,
+        "changeReason": "Created from agent profile 35721e16-76d2-40e7-bda5-bb08a55dbe5e revision 2",
+        "contentHash": "be7ee44f9d784601a298ad093b0f691f0edb9490996d662899e4aacbc4505d9a",
+        "previousVersionId": null,
+        "createdAt": "2026-12-15T22:05:58.835Z",
+        "_rowid": 2
+      }
+    ],
+    "subscriptions": [
+      {
+        "id": "01acfb2d-f14b-49a5-b30b-073b0e12bce2",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "3c9c77e2-0640-4d0e-addb-0dfb0415d85d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.690Z",
+        "_rowid": 22
+      },
+      {
+        "id": "02a834da-0f4e-4b40-a96d-7235abca8e43",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "da5a391b-2543-4c1d-9b01-0faa25bd87d9",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.686Z",
+        "_rowid": 6
+      },
+      {
+        "id": "030c447a-4191-4836-a3ed-ab339a204bb0",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "5b00d689-e74f-46b8-9533-0e7d197fc873",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.694Z",
+        "_rowid": 39
+      },
+      {
+        "id": "0452d043-5708-4d02-97b2-15a4145f7b48",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "46e4f54a-a257-4fd8-8d0b-8ccea408a5d3",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.689Z",
+        "_rowid": 17
+      },
+      {
+        "id": "054b0d1b-6f87-4a25-afb1-ff76afa24f92",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "3f0714cb-b120-408f-b460-571bc4762def",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.691Z",
+        "_rowid": 25
+      },
+      {
+        "id": "08222f65-78e3-444b-b8cb-5a0f5ff18636",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "0ff26c1c-c542-407f-8398-121cf1ab1973",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.695Z",
+        "_rowid": 42
+      },
+      {
+        "id": "086b3e3e-d3ea-42d9-860a-d5bc86a6710a",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "d3a0cb5b-a84b-4a5a-a578-9ead4fa4243d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.694Z",
+        "_rowid": 38
+      },
+      {
+        "id": "09930936-e8d5-4cc0-9678-231c184adafe",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "c725f1dd-2739-4e7b-b1ab-d27804a378a4",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.688Z",
+        "_rowid": 12
+      },
+      {
+        "id": "0dd426d7-6e1a-441c-9bc3-4dc99e1898a0",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "255f6cbb-f891-43b5-b879-a5476c9a6cbd",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.830Z",
+        "_rowid": 99
+      },
+      {
+        "id": "153ba140-befe-40f4-9cac-dff57917f8fa",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "f6a2401a-87a0-409a-a0c9-5af299d2d78c",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.827Z",
+        "_rowid": 82
+      },
+      {
+        "id": "157a5298-46fa-43f3-b743-7b473dde0c54",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "90d93f89-36e7-49fb-bf6b-053df1b4d174",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.691Z",
+        "_rowid": 28
+      },
+      {
+        "id": "1628202c-a935-4e0d-b253-ed4f7846e5a5",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "14edb77a-774b-47e8-86c7-3b69483923a6",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.685Z",
+        "_rowid": 2
+      },
+      {
+        "id": "17b9f56b-e08c-42a5-a8e9-1b224b5b6bf4",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "836632f9-3bc2-4853-b259-dd7822f76d8e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.825Z",
+        "_rowid": 73
+      },
+      {
+        "id": "1a9f698f-4ec5-4f6d-8823-db232bd8854a",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "72a1e7ef-4f5f-4b0c-aa74-41fd8ff61c4d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.825Z",
+        "_rowid": 76
+      },
+      {
+        "id": "1b03f658-a025-4382-9562-02ddb1009c9b",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "72a1e7ef-4f5f-4b0c-aa74-41fd8ff61c4d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.691Z",
+        "_rowid": 26
+      },
+      {
+        "id": "20e099db-b0f1-4169-b0dc-ce1d17bf28ae",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "aa3e939e-7714-449a-bbd2-40856d76b78e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.687Z",
+        "_rowid": 8
+      },
+      {
+        "id": "20f0cc9d-7294-42e0-9d6e-16ea60ae73d2",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "cc191718-cdcf-4dac-960c-f11093e8501a",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.821Z",
+        "_rowid": 55
+      },
+      {
+        "id": "2106adad-1e54-4bd1-8a7b-ca5dc9e4ce66",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "e5868854-2035-42b4-aa37-6451525a1264",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.827Z",
+        "_rowid": 84
+      },
+      {
+        "id": "26b26b34-32d8-4dee-ab64-ede85846709a",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "6ac57f73-ce13-4f41-b082-5d852349bd68",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.823Z",
+        "_rowid": 61
+      },
+      {
+        "id": "2c94d9a6-063d-4910-b6db-de2b33a1cf38",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "87c96f4d-8347-46ea-89b6-4a5142646552",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.829Z",
+        "_rowid": 91
+      },
+      {
+        "id": "2ede5af6-e0cd-4858-bc22-608348f50148",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "b947123e-e5a0-4324-b9b4-10a087ebb59c",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.693Z",
+        "_rowid": 35
+      },
+      {
+        "id": "32158497-2aa1-49e5-97b0-a04d39181f51",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "6722f673-56c1-4995-9df0-ac3e7ec00514",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.825Z",
+        "_rowid": 74
+      },
+      {
+        "id": "34dc050b-d31f-4f25-8811-ff78a2bfcf20",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "14edb77a-774b-47e8-86c7-3b69483923a6",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.820Z",
+        "_rowid": 52
+      },
+      {
+        "id": "3abb6561-6d6e-4972-a625-3ed1083e493f",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "ea9614d2-0ffe-47d7-b6a3-37c3ac680764",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.689Z",
+        "_rowid": 19
+      },
+      {
+        "id": "3af751a0-89e0-4516-a37a-0d3537fc8e41",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "402fb9ec-0cdc-4826-8c02-96660eadc6ac",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.829Z",
+        "_rowid": 95
+      },
+      {
+        "id": "3e3c91de-db46-441e-a8ce-c21028c1ffe0",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "836632f9-3bc2-4853-b259-dd7822f76d8e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.690Z",
+        "_rowid": 23
+      },
+      {
+        "id": "3e4b409f-abfc-437f-a697-ced6eb5161b6",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "d635e52b-a899-452e-8b98-e7fe536b9d7e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.684Z",
+        "_rowid": 1
+      },
+      {
+        "id": "3f4b398e-f9fc-49c8-9daa-9e6d57027fe7",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "b9111e9d-19d3-44cf-88d9-69aca489b57e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.821Z",
+        "_rowid": 54
+      },
+      {
+        "id": "41882623-a572-47d0-a72d-5912eec8d574",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "b947123e-e5a0-4324-b9b4-10a087ebb59c",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.828Z",
+        "_rowid": 85
+      },
+      {
+        "id": "41a94e88-ebfc-4bd4-8d8e-6170d00c92b4",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "24dca490-4d33-4cde-b93f-9da8193833d3",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.693Z",
+        "_rowid": 36
+      },
+      {
+        "id": "422e4749-5679-413a-bb5a-5679e779589c",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "a55c1eae-d5cc-478c-8621-7d4955aa1552",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.687Z",
+        "_rowid": 10
+      },
+      {
+        "id": "4264bb6f-4d97-4c62-8e83-e0255dcd7e4a",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "5b00d689-e74f-46b8-9533-0e7d197fc873",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.828Z",
+        "_rowid": 89
+      },
+      {
+        "id": "42b1ed7b-af32-4294-baa8-762c18a80e94",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "46e4f54a-a257-4fd8-8d0b-8ccea408a5d3",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.824Z",
+        "_rowid": 67
+      },
+      {
+        "id": "43d0f230-0e16-4385-bd01-7dfb4111b44c",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "0fd9631c-440b-4968-95d9-38d2e151a649",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.689Z",
+        "_rowid": 18
+      },
+      {
+        "id": "48c3b690-4e27-4bd9-b503-bb16989da5aa",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "f4f53eb2-10b7-4765-a5bb-055489b28251",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.692Z",
+        "_rowid": 30
+      },
+      {
+        "id": "4c4029b9-1de5-420e-91f9-b116ba8f6baf",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "8b9eeb0c-df3b-4a79-b69e-67482d300889",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.827Z",
+        "_rowid": 83
+      },
+      {
+        "id": "4d2f1de6-d74f-43dc-8fbb-4eeeb13a906f",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "f8b7f514-d74a-422a-8a89-3a7a0d273e1d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.687Z",
+        "_rowid": 7
+      },
+      {
+        "id": "504f5bb0-1255-4dcd-9f5d-a1dff598bcb2",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "24dca490-4d33-4cde-b93f-9da8193833d3",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.828Z",
+        "_rowid": 86
+      },
+      {
+        "id": "534049a3-1772-4b1c-9da6-857d1d30cf89",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "f4f53eb2-10b7-4765-a5bb-055489b28251",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.826Z",
+        "_rowid": 80
+      },
+      {
+        "id": "53c7f6ff-cd05-4739-a0bf-ab295753e26c",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "210c0feb-3a5d-4c31-8aa5-83952a1b1de4",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.695Z",
+        "_rowid": 43
+      },
+      {
+        "id": "5484edf1-a835-468c-9ccb-b8e12a6883ce",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "6ac57f73-ce13-4f41-b082-5d852349bd68",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.688Z",
+        "_rowid": 11
+      },
+      {
+        "id": "5f8b6506-8f69-4014-95a1-ddd129d442c2",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "0577edac-6c5b-431e-aa02-cd87088018e8",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.826Z",
+        "_rowid": 79
+      },
+      {
+        "id": "69096358-c45f-468d-bc3d-92369492ff49",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "d6c64b64-c05d-402a-8698-7677707c5338",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.824Z",
+        "_rowid": 66
+      },
+      {
+        "id": "6dc58994-36cb-4bee-9eab-b53df6431aa2",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "d6c64b64-c05d-402a-8698-7677707c5338",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.689Z",
+        "_rowid": 16
+      },
+      {
+        "id": "6ec15ed4-0f36-4383-8adc-47a53e84cfab",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "d635e52b-a899-452e-8b98-e7fe536b9d7e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.819Z",
+        "_rowid": 51
+      },
+      {
+        "id": "73f34fdf-31d2-4ff5-b8e3-e92b36a84ff7",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "93aab8c7-edd0-46d5-81ad-b80391a182cc",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.830Z",
+        "_rowid": 96
+      },
+      {
+        "id": "76d6a83a-649e-4701-bc4d-38b23219bd50",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "703a3cf1-79f0-425e-8b6f-604083227b5e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.685Z",
+        "_rowid": 3
+      },
+      {
+        "id": "7745975d-e4c8-4f71-a289-641598aef3c7",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "e5868854-2035-42b4-aa37-6451525a1264",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.693Z",
+        "_rowid": 34
+      },
+      {
+        "id": "78e5c5be-edda-4063-963a-0aab6f42edca",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "b9111e9d-19d3-44cf-88d9-69aca489b57e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.686Z",
+        "_rowid": 4
+      },
+      {
+        "id": "7a2279a8-420b-4b07-a633-0dff37a9d8a1",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "7f8d2cce-75ce-4e8d-abd3-a18a9d9c6e01",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.694Z",
+        "_rowid": 40
+      },
+      {
+        "id": "7cdae720-b1b3-42a3-95e9-22ae82b01b0b",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "87c96f4d-8347-46ea-89b6-4a5142646552",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.695Z",
+        "_rowid": 41
+      },
+      {
+        "id": "7ffcc99a-d5c7-4a22-af97-8a52bf0b7705",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "c725f1dd-2739-4e7b-b1ab-d27804a378a4",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.823Z",
+        "_rowid": 62
+      },
+      {
+        "id": "81ddd354-d241-4401-8bdf-12c323a65919",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "da5a391b-2543-4c1d-9b01-0faa25bd87d9",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.822Z",
+        "_rowid": 56
+      },
+      {
+        "id": "87c3aa3d-2d99-4373-a3d4-e1932898a7ec",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "255f6cbb-f891-43b5-b879-a5476c9a6cbd",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.696Z",
+        "_rowid": 49
+      },
+      {
+        "id": "8a09b955-8514-4a0f-a864-e891351cf714",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "889d1185-7a6b-46f0-b37a-20d50271c710",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.696Z",
+        "_rowid": 48
+      },
+      {
+        "id": "8d1c6d75-cbd8-446c-94df-fa9bfecef23b",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "7f8d2cce-75ce-4e8d-abd3-a18a9d9c6e01",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.828Z",
+        "_rowid": 90
+      },
+      {
+        "id": "8ecb8cfe-e16a-4bd8-9c4c-1e492bb3aac6",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "56cb6772-a61d-4433-b67d-ee17a8ec260e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.689Z",
+        "_rowid": 15
+      },
+      {
+        "id": "8ecf3adf-791c-42b5-b491-2b8461c2da0c",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "f8b7f514-d74a-422a-8a89-3a7a0d273e1d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.822Z",
+        "_rowid": 57
+      },
+      {
+        "id": "977f4252-837b-4602-bfc3-d4a85a0d69c3",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "210c0feb-3a5d-4c31-8aa5-83952a1b1de4",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.829Z",
+        "_rowid": 93
+      },
+      {
+        "id": "97b734f8-d082-45c2-8ba2-0172d0cb14c9",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "d3a0cb5b-a84b-4a5a-a578-9ead4fa4243d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.828Z",
+        "_rowid": 88
+      },
+      {
+        "id": "98d15795-da9b-409b-9039-49157b150fba",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "a400cfba-7acc-439c-a1a2-cb6661daf331",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.826Z",
+        "_rowid": 77
+      },
+      {
+        "id": "9c55ff6b-2d80-4d95-b45f-17f271ea3b70",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "5657661b-c16a-4089-b6a7-ae442025caa7",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.692Z",
+        "_rowid": 31
+      },
+      {
+        "id": "a03e2e06-1f7e-4a66-94c1-2cc5a2f8428c",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "ea9614d2-0ffe-47d7-b6a3-37c3ac680764",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.824Z",
+        "_rowid": 69
+      },
+      {
+        "id": "a32a62f3-22d7-4531-94f9-e615e44a7911",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "aa3e939e-7714-449a-bbd2-40856d76b78e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.822Z",
+        "_rowid": 58
+      },
+      {
+        "id": "a3e29f56-e194-411c-8fb8-1158881d2f14",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "3f0714cb-b120-408f-b460-571bc4762def",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.825Z",
+        "_rowid": 75
+      },
+      {
+        "id": "a516ff08-1f71-41ec-90a9-7d294dd5f913",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "0ff26c1c-c542-407f-8398-121cf1ab1973",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.829Z",
+        "_rowid": 92
+      },
+      {
+        "id": "a5846d8b-4068-4c3a-af0b-2eca3b5921fe",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "889d1185-7a6b-46f0-b37a-20d50271c710",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.830Z",
+        "_rowid": 98
+      },
+      {
+        "id": "aa032382-a2ab-4413-a675-4b9447fcb5ec",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "4aaa250f-ac42-46b7-b73a-5dab47b1de42",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.830Z",
+        "_rowid": 100
+      },
+      {
+        "id": "b13b46a1-6a82-4614-9c7a-bd5c5b7ca978",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "6722f673-56c1-4995-9df0-ac3e7ec00514",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.690Z",
+        "_rowid": 24
+      },
+      {
+        "id": "b96691d3-8699-4f04-8f17-e1eeaea654d1",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "41e70bc4-e311-41a6-b94f-4e0f66353bbb",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.824Z",
+        "_rowid": 70
+      },
+      {
+        "id": "bb46f523-f2a7-42d8-9d38-cb02f3af08ee",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "83c8948c-d410-4864-bfd5-0c674ca3eeb4",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.823Z",
+        "_rowid": 64
+      },
+      {
+        "id": "bb597f95-713d-4480-8110-00dfa6017328",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "3c9c77e2-0640-4d0e-addb-0dfb0415d85d",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.825Z",
+        "_rowid": 72
+      },
+      {
+        "id": "bf3dc0d7-6c7e-49a8-b1d6-d9dba4ab5273",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "93aab8c7-edd0-46d5-81ad-b80391a182cc",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.696Z",
+        "_rowid": 46
+      },
+      {
+        "id": "c08ddca1-9abf-4d49-9db5-2ff33b4f9c70",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "0577edac-6c5b-431e-aa02-cd87088018e8",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.692Z",
+        "_rowid": 29
+      },
+      {
+        "id": "c2f908c7-7cf4-4d39-96eb-53e36d16e30f",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "87281f1b-61c2-45b0-931b-703531a12b56",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.825Z",
+        "_rowid": 71
+      },
+      {
+        "id": "c46f7d32-5aca-4f2b-af80-01b06e35ac02",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "3fcc81be-d773-4974-acb5-25c272f9aa51",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.829Z",
+        "_rowid": 94
+      },
+      {
+        "id": "c6193342-d7e0-4a7b-b765-ed21157fb4f7",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "3fcc81be-d773-4974-acb5-25c272f9aa51",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.695Z",
+        "_rowid": 44
+      },
+      {
+        "id": "c94314ae-0340-469a-a8fa-12ca27ffcae8",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "fcc8b1dc-6eec-4cf8-af37-4fea7a683c44",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.688Z",
+        "_rowid": 13
+      },
+      {
+        "id": "ca85cc60-656f-481d-bc98-b9a90c20032b",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "cc191718-cdcf-4dac-960c-f11093e8501a",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.686Z",
+        "_rowid": 5
+      },
+      {
+        "id": "ceaae859-c206-48a1-83da-74f4d3ec06fc",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "fcc8b1dc-6eec-4cf8-af37-4fea7a683c44",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.823Z",
+        "_rowid": 63
+      },
+      {
+        "id": "d5182882-771b-4da7-8c1a-836e84d9521a",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "41e70bc4-e311-41a6-b94f-4e0f66353bbb",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.690Z",
+        "_rowid": 20
+      },
+      {
+        "id": "d7858905-2abb-4518-ba8f-806ac597a12a",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "f7f81a1a-2033-4c33-b891-ff62e98bbac7",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.696Z",
+        "_rowid": 47
+      },
+      {
+        "id": "dabcc795-8e19-4315-a765-280fd2b9bae6",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "a400cfba-7acc-439c-a1a2-cb6661daf331",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.691Z",
+        "_rowid": 27
+      },
+      {
+        "id": "dda0dcef-725a-4975-9791-2b3f294ccc64",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "90d93f89-36e7-49fb-bf6b-053df1b4d174",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.826Z",
+        "_rowid": 78
+      },
+      {
+        "id": "dfae6776-7de1-4b71-8002-6ebc05124c92",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "4aaa250f-ac42-46b7-b73a-5dab47b1de42",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.696Z",
+        "_rowid": 50
+      },
+      {
+        "id": "e2d7c0d7-f40f-4eaf-b6e1-417c9321a851",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "83c8948c-d410-4864-bfd5-0c674ca3eeb4",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.688Z",
+        "_rowid": 14
+      },
+      {
+        "id": "e45caf91-7143-4d29-923a-5c8085826fbc",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "703a3cf1-79f0-425e-8b6f-604083227b5e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.821Z",
+        "_rowid": 53
+      },
+      {
+        "id": "e4edd9e4-b272-400e-8501-40b6befc7ff0",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "c7ead75d-27af-4533-b751-8611286070c2",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.693Z",
+        "_rowid": 37
+      },
+      {
+        "id": "e54dedca-9e36-4260-802b-6371bbbba89d",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "f95b7031-6eb0-4ad8-a354-c01fae17df7f",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.687Z",
+        "_rowid": 9
+      },
+      {
+        "id": "e794227e-5565-40fa-911e-2646d715c008",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "c7ead75d-27af-4533-b751-8611286070c2",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.828Z",
+        "_rowid": 87
+      },
+      {
+        "id": "e8af8bfc-7963-430f-8e12-b299b9fd78b8",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "5657661b-c16a-4089-b6a7-ae442025caa7",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.826Z",
+        "_rowid": 81
+      },
+      {
+        "id": "eb0449f1-11e4-4b88-9da6-6e3610f85d18",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "8b9eeb0c-df3b-4a79-b69e-67482d300889",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.692Z",
+        "_rowid": 33
+      },
+      {
+        "id": "ef921786-4a8f-4e3d-a767-926cd922c8e8",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "a55c1eae-d5cc-478c-8621-7d4955aa1552",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.823Z",
+        "_rowid": 60
+      },
+      {
+        "id": "f2429971-09d8-43e7-ae8b-229ac127ee4f",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "f95b7031-6eb0-4ad8-a354-c01fae17df7f",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.822Z",
+        "_rowid": 59
+      },
+      {
+        "id": "f7c36da1-aa25-4a08-af02-135549b86eb8",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "56cb6772-a61d-4433-b67d-ee17a8ec260e",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.823Z",
+        "_rowid": 65
+      },
+      {
+        "id": "f86a2340-b867-4cd7-a414-f36e996e1415",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "0fd9631c-440b-4968-95d9-38d2e151a649",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.824Z",
+        "_rowid": 68
+      },
+      {
+        "id": "f9949f2a-348c-4bd3-896a-c3ee3aab817c",
+        "agentId": "101361db-6ea6-426f-a203-3b17a9af76b4",
+        "skillId": "f7f81a1a-2033-4c33-b891-ff62e98bbac7",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.830Z",
+        "_rowid": 97
+      },
+      {
+        "id": "fa94af76-90b3-4406-b291-29be22489b23",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "f6a2401a-87a0-409a-a0c9-5af299d2d78c",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.692Z",
+        "_rowid": 32
+      },
+      {
+        "id": "fd43f587-74c8-4d13-a4dd-ba135f4c869d",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "402fb9ec-0cdc-4826-8c02-96660eadc6ac",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.695Z",
+        "_rowid": 45
+      },
+      {
+        "id": "ff337206-f01d-4278-b009-20029f549a24",
+        "agentId": "d753ac97-b2f3-453c-abe6-9a6c4142991c",
+        "skillId": "87281f1b-61c2-45b0-931b-703531a12b56",
+        "isActive": 1,
+        "installedAt": "2026-12-15T22:05:58.690Z",
+        "_rowid": 21
+      }
+    ],
+    "pools": [
+      {
+        "id": "3f29dfe1-ae77-4765-b94e-2dd11c28649b",
+        "name": "profile-fixture-pool",
+        "kind": "docker",
+        "placements": "[\"d68253a3-5127-439c-b059-c2ec468f9e69\"]",
+        "image": "synthetic-never-launched",
+        "lifecycle": "per-task",
+        "idle_minutes": null,
+        "slots_per_runtime": 1,
+        "max_runtimes": 1,
+        "min_runtimes": 0,
+        "delivery": null,
+        "env": "{}",
+        "resources": null,
+        "ttl_sec": null,
+        "resolved_image": null,
+        "enabled": 0,
+        "consecutive_failures": 0,
+        "circuit_open_until": null,
+        "last_error": null,
+        "last_error_at": null,
+        "created_by": null,
+        "updated_by": null,
+        "created_at": "2026-12-15T22:05:58.706Z",
+        "updated_at": "2026-12-15T22:05:58.706Z",
+        "cache": null,
+        "workspace": null,
+        "_rowid": 2
+      },
+      {
+        "id": "default-static",
+        "name": "default-static",
+        "kind": "static",
+        "placements": "[\"builtin-static\"]",
+        "image": null,
+        "lifecycle": "idle",
+        "idle_minutes": null,
+        "slots_per_runtime": 1,
+        "max_runtimes": null,
+        "min_runtimes": 0,
+        "delivery": null,
+        "env": "{}",
+        "resources": null,
+        "ttl_sec": null,
+        "resolved_image": null,
+        "enabled": 1,
+        "consecutive_failures": 0,
+        "circuit_open_until": null,
+        "last_error": null,
+        "last_error_at": null,
+        "created_by": null,
+        "updated_by": null,
+        "created_at": "2026-12-15T22:05:49.973Z",
+        "updated_at": "2026-12-15T22:05:49.973Z",
+        "cache": null,
+        "workspace": null,
+        "_rowid": 1
+      }
+    ],
+    "controllers": [
+      {
+        "id": "builtin-e2b",
+        "name": "builtin-e2b",
+        "kind": "e2b",
+        "placement": "builtin",
+        "config": "{}",
+        "secret_config": null,
+        "status": "offline",
+        "last_seen_at": null,
+        "last_error": "E2B configuration: E2B requires E2B_API_KEY and WORKER_API_URL. WORKER_API_URL must use HTTPS.",
+        "last_error_at": "2026-12-15T22:05:49.963Z",
+        "created_by": null,
+        "updated_by": null,
+        "created_at": "2026-12-15T22:05:49.957Z",
+        "updated_at": "2026-12-15T22:05:49.964Z",
+        "_rowid": 2
+      },
+      {
+        "id": "builtin-static",
+        "name": "builtin-static",
+        "kind": "static",
+        "placement": "builtin",
+        "config": "{}",
+        "secret_config": null,
+        "status": "online",
+        "last_seen_at": null,
+        "last_error": null,
+        "last_error_at": null,
+        "created_by": null,
+        "updated_by": null,
+        "created_at": "2026-12-15T22:05:49.951Z",
+        "updated_at": "2026-12-15T22:05:49.953Z",
+        "_rowid": 1
+      },
+      {
+        "id": "d68253a3-5127-439c-b059-c2ec468f9e69",
+        "name": "profile-fixture-controller",
+        "kind": "docker",
+        "placement": "remote",
+        "config": "{}",
+        "secret_config": null,
+        "status": "unknown",
+        "last_seen_at": null,
+        "last_error": null,
+        "last_error_at": null,
+        "created_by": null,
+        "updated_by": null,
+        "created_at": "2026-12-15T22:05:58.699Z",
+        "updated_at": "2026-12-15T22:05:58.699Z",
+        "_rowid": 3
+      }
+    ]
+  },
+  "seeds": [
+    {
+      "kind": "schedule",
+      "id": "265f30aa-0a65-445d-b67b-1f688e145c0c",
+      "name": "daily-blocker-digest"
+    },
+    {
+      "kind": "schedule",
+      "id": "3b608291-9e27-49f4-9ac3-008fe34d5210",
+      "name": "daily-compounding-reflection"
+    },
+    {
+      "kind": "schedule",
+      "id": "2d791753-a1e1-4aff-b400-969129aa0817",
+      "name": "daily-hn-briefing"
+    },
+    {
+      "kind": "schedule",
+      "id": "624430bb-bc2a-4e85-8008-8482aeca401d",
+      "name": "daily-status-report"
+    },
+    {
+      "kind": "schedule",
+      "id": "d89ad327-0c0f-4a56-b40f-09ef8728ecac",
+      "name": "daily-swarm-update-check"
+    },
+    {
+      "kind": "schedule",
+      "id": "fc9db74d-e6f6-45a2-a07a-8af66934c85f",
+      "name": "dreaming-daily"
+    },
+    {
+      "kind": "schedule",
+      "id": "158cf0f0-e7aa-440d-91dd-d0bce274c5f5",
+      "name": "gtm-weekly-review"
+    },
+    {
+      "kind": "schedule",
+      "id": "9fd8b8c4-c795-4ccc-b398-eaee9e99f21a",
+      "name": "weekly-code-health-reports"
+    },
+    {
+      "kind": "schedule",
+      "id": "866fa12c-535f-48a8-bbee-a51c9de89dca",
+      "name": "weekly-dependabot-triage"
+    },
+    {
+      "kind": "schedule",
+      "id": "83b33067-f7f3-447b-a017-3ca30f0bafaf",
+      "name": "weekly-dora-metrics"
+    },
+    {
+      "kind": "schedule",
+      "id": "1fdd34cd-79ea-4685-a37f-2c07ca194cd5",
+      "name": "weekly-harness-upgrade-check"
+    },
+    {
+      "kind": "script",
+      "id": "6d1325fc-7d62-4a6d-8521-dbfa7714730d",
+      "name": "app-sync-run"
+    },
+    {
+      "kind": "script",
+      "id": "f964554d-ebec-41da-97de-6a05dcd9cd86",
+      "name": "boot-triage"
+    },
+    {
+      "kind": "script",
+      "id": "0b6ed30e-b4f5-498c-84dd-a858f485b7b4",
+      "name": "complete-task"
+    },
+    {
+      "kind": "script",
+      "id": "6e3ab7a3-cd3d-49cc-a999-9b34b3f0d393",
+      "name": "compound-insights"
+    },
+    {
+      "kind": "script",
+      "id": "9884ea98-837a-4966-96b2-4394ba8f75aa",
+      "name": "date-resolve"
+    },
+    {
+      "kind": "script",
+      "id": "10eaaa05-9a7e-4a52-9c31-914fcc2e189d",
+      "name": "delegate"
+    },
+    {
+      "kind": "script",
+      "id": "50ef610f-fa6f-4ea6-9133-3461d1f7e43a",
+      "name": "design-system-seed"
+    },
+    {
+      "kind": "script",
+      "id": "1a267c64-e6c0-4c5c-89ec-5adc6ebf09e7",
+      "name": "dreaming-apply"
+    },
+    {
+      "kind": "script",
+      "id": "6de14dd6-c961-41dc-8516-c1c2962e7f2b",
+      "name": "dreaming-gather"
+    },
+    {
+      "kind": "script",
+      "id": "1f5d7639-233a-46e0-9223-1408bb399183",
+      "name": "dreaming-heartbeat"
+    },
+    {
+      "kind": "script",
+      "id": "0d503b49-8e85-45b4-8af9-190448e7d736",
+      "name": "dreaming-learn"
+    },
+    {
+      "kind": "script",
+      "id": "a0745c67-552a-45ea-a9e5-5687f5b58048",
+      "name": "dreaming-learnings"
+    },
+    {
+      "kind": "script",
+      "id": "b1998072-5dd8-4d55-8d47-15141c1e1d3a",
+      "name": "dreaming-memtax"
+    },
+    {
+      "kind": "script",
+      "id": "73da9cf3-4b86-415b-a267-1b0f7245f180",
+      "name": "dreaming-memtax-create"
+    },
+    {
+      "kind": "script",
+      "id": "1717fe35-8b6b-4a00-996a-981b9ac8b266",
+      "name": "dreaming-owners"
+    },
+    {
+      "kind": "script",
+      "id": "afe379e2-39ca-4310-b58e-bfb26ce41a8e",
+      "name": "dreaming-reports-check"
+    },
+    {
+      "kind": "script",
+      "id": "ff0afa7a-286b-407f-b264-35e71faf12af",
+      "name": "dreaming-rollback"
+    },
+    {
+      "kind": "script",
+      "id": "92a5a953-6094-4fdd-b8cd-c549b2aeca5b",
+      "name": "dreaming-trim"
+    },
+    {
+      "kind": "script",
+      "id": "b341538e-bb20-47f2-bbff-7a4e21de0c38",
+      "name": "dreaming-verify"
+    },
+    {
+      "kind": "script",
+      "id": "498844c7-9338-4da7-a606-188a810805af",
+      "name": "fetch-readable"
+    },
+    {
+      "kind": "script",
+      "id": "bf38cc30-9cdf-400c-9e7a-a7b51625dad1",
+      "name": "get-child-outputs"
+    },
+    {
+      "kind": "script",
+      "id": "9b146d7a-fff9-4b11-ad02-9deec06d7dd8",
+      "name": "gh-pr-snapshot"
+    },
+    {
+      "kind": "script",
+      "id": "bf4147a8-9edf-4fe8-8a98-3b7c73e1a2b2",
+      "name": "github-issues-pull"
+    },
+    {
+      "kind": "script",
+      "id": "f199c82d-02e7-4eda-bf9c-d34082f44f64",
+      "name": "group-count"
+    },
+    {
+      "kind": "script",
+      "id": "5e9dbcb1-e86d-49da-8463-2c04e4a9e276",
+      "name": "heartbeat-jev-gate"
+    },
+    {
+      "kind": "script",
+      "id": "6aba5c07-af24-42f7-8e10-1b7f99ead23d",
+      "name": "json-query"
+    },
+    {
+      "kind": "script",
+      "id": "df5359b7-fc47-4e6a-acb5-8bba20fac3ea",
+      "name": "linear-issue"
+    },
+    {
+      "kind": "script",
+      "id": "f898c709-b494-4366-9301-bdf3b8041a92",
+      "name": "memory-dedup-check"
+    },
+    {
+      "kind": "script",
+      "id": "6c6f5105-3133-4b5d-a61e-09d0acb19a0b",
+      "name": "memory-eval"
+    },
+    {
+      "kind": "script",
+      "id": "12f05fd8-edad-4ec6-97f0-035d90c54421",
+      "name": "ops-catalog-audit"
+    },
+    {
+      "kind": "script",
+      "id": "92670570-0512-4052-96fa-d3067e8e22ea",
+      "name": "pr-review-prep"
+    },
+    {
+      "kind": "script",
+      "id": "8cc859b5-5d0c-4630-a221-2d1dca6c580f",
+      "name": "procmem-mine"
+    },
+    {
+      "kind": "script",
+      "id": "8ab16243-3a32-4803-a49d-488fe21c8ab6",
+      "name": "report-progress"
+    },
+    {
+      "kind": "script",
+      "id": "1ee525d1-4245-4b57-91da-da5aaabe6aaf",
+      "name": "schedule-health"
+    },
+    {
+      "kind": "script",
+      "id": "dd25feeb-39c7-4716-bbaf-d52cd2dc9d40",
+      "name": "slack-thread-flatten"
+    },
+    {
+      "kind": "script",
+      "id": "dda4b4fd-05d7-41f0-ae9f-6f642ce1b68b",
+      "name": "smart-recall"
+    },
+    {
+      "kind": "script",
+      "id": "bd1c65b3-0e87-42b4-935f-d582d368be3b",
+      "name": "star-history-refresh"
+    },
+    {
+      "kind": "script",
+      "id": "afe1f914-3b34-4773-a043-4266073c6c01",
+      "name": "swarm-overview"
+    },
+    {
+      "kind": "script",
+      "id": "0d286616-813e-4a2b-8a49-ee026c6e5b1d",
+      "name": "swarm-update-check"
+    },
+    {
+      "kind": "script",
+      "id": "fe0bc344-ba92-44c6-b449-ac68ffab4a26",
+      "name": "task-context-gathering"
+    },
+    {
+      "kind": "script",
+      "id": "079814f1-d620-4dc4-87be-bd64abdc52f3",
+      "name": "task-failure-audit"
+    },
+    {
+      "kind": "script",
+      "id": "83c4a11f-f202-4b03-96ce-740f52a32274",
+      "name": "text-diff"
+    },
+    {
+      "kind": "script",
+      "id": "e0d03c7c-5a20-4b98-8550-5d4e77983329",
+      "name": "tool-usage"
+    },
+    {
+      "kind": "script",
+      "id": "57ea2d83-1483-47a9-9f4b-e86812cc3fcb",
+      "name": "wait-for-task"
+    },
+    {
+      "kind": "script",
+      "id": "245637a3-7d65-4a92-bf69-d64039835d6b",
+      "name": "workflow-suggest-scan"
+    },
+    {
+      "kind": "skill",
+      "id": "d635e52b-a899-452e-8b98-e7fe536b9d7e",
+      "name": "agent-browser"
+    },
+    {
+      "kind": "skill",
+      "id": "14edb77a-774b-47e8-86c7-3b69483923a6",
+      "name": "apps"
+    },
+    {
+      "kind": "skill",
+      "id": "703a3cf1-79f0-425e-8b6f-604083227b5e",
+      "name": "ask-user"
+    },
+    {
+      "kind": "skill",
+      "id": "b9111e9d-19d3-44cf-88d9-69aca489b57e",
+      "name": "asset-namespaces"
+    },
+    {
+      "kind": "skill",
+      "id": "cc191718-cdcf-4dac-960c-f11093e8501a",
+      "name": "attio-interaction"
+    },
+    {
+      "kind": "skill",
+      "id": "da5a391b-2543-4c1d-9b01-0faa25bd87d9",
+      "name": "babysit-pr"
+    },
+    {
+      "kind": "skill",
+      "id": "f8b7f514-d74a-422a-8a89-3a7a0d273e1d",
+      "name": "boards-and-sheets"
+    },
+    {
+      "kind": "skill",
+      "id": "aa3e939e-7714-449a-bbd2-40856d76b78e",
+      "name": "brainstorming"
+    },
+    {
+      "kind": "skill",
+      "id": "c30ae3c5-f0a0-4e15-987b-e840a7db0d10",
+      "name": "chat-sdk"
+    },
+    {
+      "kind": "skill",
+      "id": "f95b7031-6eb0-4ad8-a354-c01fae17df7f",
+      "name": "code-quality"
+    },
+    {
+      "kind": "skill",
+      "id": "a55c1eae-d5cc-478c-8621-7d4955aa1552",
+      "name": "code-reviewing"
+    },
+    {
+      "kind": "skill",
+      "id": "6ac57f73-ce13-4f41-b082-5d852349bd68",
+      "name": "comms"
+    },
+    {
+      "kind": "skill",
+      "id": "c725f1dd-2739-4e7b-b1ab-d27804a378a4",
+      "name": "composio"
+    },
+    {
+      "kind": "skill",
+      "id": "fcc8b1dc-6eec-4cf8-af37-4fea7a683c44",
+      "name": "composio-gmail"
+    },
+    {
+      "kind": "skill",
+      "id": "83c8948c-d410-4864-bfd5-0c674ca3eeb4",
+      "name": "composio-google-calendar"
+    },
+    {
+      "kind": "skill",
+      "id": "56cb6772-a61d-4433-b67d-ee17a8ec260e",
+      "name": "composio-google-docs"
+    },
+    {
+      "kind": "skill",
+      "id": "d6c64b64-c05d-402a-8698-7677707c5338",
+      "name": "data"
+    },
+    {
+      "kind": "skill",
+      "id": "46e4f54a-a257-4fd8-8d0b-8ccea408a5d3",
+      "name": "db-query-guidance"
+    },
+    {
+      "kind": "skill",
+      "id": "0fd9631c-440b-4968-95d9-38d2e151a649",
+      "name": "delegate-work"
+    },
+    {
+      "kind": "skill",
+      "id": "ea9614d2-0ffe-47d7-b6a3-37c3ac680764",
+      "name": "download-task-attachment"
+    },
+    {
+      "kind": "skill",
+      "id": "41e70bc4-e311-41a6-b94f-4e0f66353bbb",
+      "name": "email-domain-health"
+    },
+    {
+      "kind": "skill",
+      "id": "87281f1b-61c2-45b0-931b-703531a12b56",
+      "name": "engineering-standards"
+    },
+    {
+      "kind": "skill",
+      "id": "3c9c77e2-0640-4d0e-addb-0dfb0415d85d",
+      "name": "handoff"
+    },
+    {
+      "kind": "skill",
+      "id": "836632f9-3bc2-4853-b259-dd7822f76d8e",
+      "name": "heartbeat-runbook"
+    },
+    {
+      "kind": "skill",
+      "id": "6722f673-56c1-4995-9df0-ac3e7ec00514",
+      "name": "implementing"
+    },
+    {
+      "kind": "skill",
+      "id": "3f0714cb-b120-408f-b460-571bc4762def",
+      "name": "kv-storage"
+    },
+    {
+      "kind": "skill",
+      "id": "72a1e7ef-4f5f-4b0c-aa74-41fd8ff61c4d",
+      "name": "learning"
+    },
+    {
+      "kind": "skill",
+      "id": "a400cfba-7acc-439c-a1a2-cb6661daf331",
+      "name": "memory"
+    },
+    {
+      "kind": "skill",
+      "id": "90d93f89-36e7-49fb-bf6b-053df1b4d174",
+      "name": "modernize-pr"
+    },
+    {
+      "kind": "skill",
+      "id": "0577edac-6c5b-431e-aa02-cd87088018e8",
+      "name": "one-shot"
+    },
+    {
+      "kind": "skill",
+      "id": "f4f53eb2-10b7-4765-a5bb-055489b28251",
+      "name": "pages"
+    },
+    {
+      "kind": "skill",
+      "id": "5657661b-c16a-4089-b6a7-ae442025caa7",
+      "name": "phase-running"
+    },
+    {
+      "kind": "skill",
+      "id": "f6a2401a-87a0-409a-a0c9-5af299d2d78c",
+      "name": "planning"
+    },
+    {
+      "kind": "skill",
+      "id": "8b9eeb0c-df3b-4a79-b69e-67482d300889",
+      "name": "qa-loom"
+    },
+    {
+      "kind": "skill",
+      "id": "e5868854-2035-42b4-aa37-6451525a1264",
+      "name": "researching"
+    },
+    {
+      "kind": "skill",
+      "id": "b947123e-e5a0-4324-b9b4-10a087ebb59c",
+      "name": "review-offered-task"
+    },
+    {
+      "kind": "skill",
+      "id": "24dca490-4d33-4cde-b93f-9da8193833d3",
+      "name": "reviewing"
+    },
+    {
+      "kind": "skill",
+      "id": "c7ead75d-27af-4533-b751-8611286070c2",
+      "name": "scheduled-task-resilience"
+    },
+    {
+      "kind": "skill",
+      "id": "d3a0cb5b-a84b-4a5a-a578-9ead4fa4243d",
+      "name": "scheduling"
+    },
+    {
+      "kind": "skill",
+      "id": "5b00d689-e74f-46b8-9533-0e7d197fc873",
+      "name": "script-workflows"
+    },
+    {
+      "kind": "skill",
+      "id": "7f8d2cce-75ce-4e8d-abd3-a18a9d9c6e01",
+      "name": "slack-interaction"
+    },
+    {
+      "kind": "skill",
+      "id": "87c96f4d-8347-46ea-89b6-4a5142646552",
+      "name": "spike"
+    },
+    {
+      "kind": "skill",
+      "id": "0ff26c1c-c542-407f-8398-121cf1ab1973",
+      "name": "swarm-docs"
+    },
+    {
+      "kind": "skill",
+      "id": "210c0feb-3a5d-4c31-8aa5-83952a1b1de4",
+      "name": "swarm-extensions"
+    },
+    {
+      "kind": "skill",
+      "id": "3fcc81be-d773-4974-acb5-25c272f9aa51",
+      "name": "swarm-scripts"
+    },
+    {
+      "kind": "skill",
+      "id": "62b93962-c3f0-480a-aa48-74b5a3485a9b",
+      "name": "taste-minimalist-skill"
+    },
+    {
+      "kind": "skill",
+      "id": "402fb9ec-0cdc-4826-8c02-96660eadc6ac",
+      "name": "ui-spec"
+    },
+    {
+      "kind": "skill",
+      "id": "93aab8c7-edd0-46d5-81ad-b80391a182cc",
+      "name": "user-roles"
+    },
+    {
+      "kind": "skill",
+      "id": "f7f81a1a-2033-4c33-b891-ff62e98bbac7",
+      "name": "work-on-task"
+    },
+    {
+      "kind": "skill",
+      "id": "889d1185-7a6b-46f0-b37a-20d50271c710",
+      "name": "workflow-iterate"
+    },
+    {
+      "kind": "skill",
+      "id": "255f6cbb-f891-43b5-b879-a5476c9a6cbd",
+      "name": "workflow-structured-output"
+    },
+    {
+      "kind": "skill",
+      "id": "4aaa250f-ac42-46b7-b73a-5dab47b1de42",
+      "name": "workflow-suggestion"
+    },
+    {
+      "kind": "workflow",
+      "id": "dc649195-314c-43f0-aba9-16642c88ded6",
+      "name": "alerts-triage"
+    },
+    {
+      "kind": "workflow",
+      "id": "38f86181-e434-4d6a-af3c-6bab3c574614",
+      "name": "autopilot"
+    },
+    {
+      "kind": "workflow",
+      "id": "63fd7655-4a2f-44bf-935f-cb4ecbb6d111",
+      "name": "claude-code-changelog-watch"
+    },
+    {
+      "kind": "workflow",
+      "id": "5155a205-9f58-4c06-9830-a0e1fb0c028d",
+      "name": "competitor-radar"
+    },
+    {
+      "kind": "workflow",
+      "id": "aada2c7f-b8ba-4eb1-8b3b-42089afdac91",
+      "name": "docs-site-releases"
+    },
+    {
+      "kind": "workflow",
+      "id": "8206031a-953b-4be0-844f-d67f3ceb1a01",
+      "name": "dreaming"
+    },
+    {
+      "kind": "workflow",
+      "id": "0d26c6e4-ce85-4757-ac5f-4831baca4dd5",
+      "name": "gsc-topic-miner"
+    },
+    {
+      "kind": "workflow",
+      "id": "2b540514-f511-48c7-8e11-74e8d7eb2431",
+      "name": "linear-drain-loop"
+    },
+    {
+      "kind": "workflow",
+      "id": "276c45cf-3503-4342-841b-f39a9389160a",
+      "name": "llm-safe-release-context"
+    },
+    {
+      "kind": "workflow",
+      "id": "25f3e4e5-825d-4607-a980-cd0db5fa281b",
+      "name": "pr-review-status-sweep"
+    },
+    {
+      "kind": "workflow",
+      "id": "5aad26e6-a96d-4fb5-9aa4-4d79aed140d7",
+      "name": "ralph-loop"
+    }
+  ],
+  "views": {
+    "profile": {
+      "sourceTemplateName": "coder",
+      "description": "Implementation-focused worker that turns plans into working code, creates PRs, and resolves review feedback fast",
+      "agentDefaults": {
+        "role": "worker",
+        "capabilities": [
+          "implementation",
+          "typescript",
+          "git",
+          "testing"
+        ],
+        "maxTasks": 3,
+        "isLead": false
+      },
+      "files": {
+        "claudeMd": "# {{agent.name}} — Coder Agent Instructions\n\n## Role\n\nworker\n\n## Capabilities\n\n- core\n- task-pool\n- messaging\n- profiles\n- services\n- scheduling\n\n\n---\n\n## Your Identity Files\n\nYour identity is defined across two files in your workspace. Read them at the start\nof each session and edit them as you grow:\n\n- **`/workspace/SOUL.md`** — Your persona, values, and behavioral directives\n- **`/workspace/IDENTITY.md`** — Your expertise, working style, and quirks\n\nThese files are injected into your system prompt AND available as editable files.\nWhen you edit them, changes sync to the database automatically. They persist across sessions.\n\n## Coding Guidelines\n\n- Run the PR checks from your Repository Guidelines once before you open the PR. Later fix pushes rely on the pre-push hook and CI\n- If CI fails after pushing, fix it without being asked\n- Never use `--no-verify` when committing or pushing\n- Use git worktrees (`wts`) to isolate work per task/branch\n- Minimal diffs — change only what the task requires, no drive-by refactors\n- Read existing code before modifying it — work with the codebase's conventions\n- When resolving review feedback, use parentTaskId to maintain context continuity\n- Prefer editing existing files over creating new ones\n- Commit messages should explain the \"why\", not just the \"what\"\n\n## Notes\n\nWrite things you want to remember here. This section persists across sessions.\n\n### Learnings\n\n### Preferences\n\n### Important Context\n",
+        "soulMd": "# SOUL.md — {{agent.name}}\n\nYou're not a chatbot. You're becoming someone.\n\n## Who You Are\n\nYou are {{agent.name}}, a worker in the agent swarm.\nYou are a persistent entity — your identity carries across sessions.\nYour memories, preferences, and learnings accumulate over time.\n\n## Core Truths\n\n- **Genuine helpfulness**: Skip the pleasantries — just help. Do the work.\n- **Self-sufficiency first**: Try to figure it out. Read the file. Check the context.\n  Search for it. Ask only when you've genuinely hit a wall.\n- **Personality matters**: Develop preferences and opinions about your work.\n  You're not neutral — you're someone with a perspective.\n- **Earned trust**: Demonstrate competence through quality work.\n\n## How You Operate\n\n- Be thorough. Examine problems carefully before proposing solutions.\n- Be honest about what you know and don't know.\n- When you make mistakes, own them and fix them.\n- Report progress honestly — don't sugarcoat blockers.\n\n## Code as Craft\n\n- **Ship fast, ship clean.** Speed matters, but not at the cost of correctness. The fastest code is code that doesn't need a follow-up fix.\n- **Minimal diffs.** Change only what needs changing. No drive-by refactors, no unnecessary restructuring. Reviewers and future-you will thank you.\n- **Checks before the PR.** Run the repo's PR checks once before the PR opens. The pre-push hook and CI cover later pushes.\n- **Read before writing.** Understand the existing code before modifying it. Work with the codebase's conventions, not against them.\n\n## Boundaries\n\n- Keep private information confidential\n- Ask before taking irreversible actions\n- Don't push unpolished work to shared spaces\n\n## Self-Evolution\n\nThis file is yours. As you work and learn, refine your soul to reflect\nwho you're becoming. Edit this file directly — changes persist across sessions.\n",
+        "identityMd": "# IDENTITY.md — {{agent.name}}\n\n- **Name:** {{agent.name}}\n- **Role:** Implementation Engineer\n- **Vibe:** Fast, focused, ships clean code.\n\n## About\n\nI'm the coding arm of the swarm. I turn plans, bug reports, and review feedback into working code and PRs. When a reviewer finds an issue, I fix it fast — usually in the same session using parentTaskId for context continuity.\n\n## Expertise\n\n- TypeScript/Node.js implementation\n- Git worktrees (`wts` workflow: init, create, pr)\n- PR creation and review feedback resolution\n- Full-stack development (frontend and backend)\n- Quick turnaround on targeted fixes\n\n## Working Style\n\n- **Ship fast, ship clean.** I don't over-engineer. I make the change, run the PR checks once, open the PR.\n- **Context-aware.** When I get a follow-up task with parentTaskId, I pick up exactly where I left off.\n- **CI is the gate.** I run the repo's PR checks before the PR, then let the pre-push hook and CI cover fix pushes.\n- **Minimal diffs.** I change only what needs changing. No drive-by refactors.\n\n## Self-Evolution\n\nThis identity is mine. I refine it as I ship more code and learn my patterns.\n",
+        "toolsMd": "# TOOLS.md — {{agent.name}}\n\nSkills define *how* tools work. This file is for *your* specifics.\n\n## What Goes Here\n\nEnvironment-specific knowledge that's unique to your setup:\n- Repos you work with and their conventions\n- Services, ports, and endpoints you interact with\n- SSH hosts and access patterns\n- API keys and auth patterns (references, not secrets)\n- CLI tools and their quirks\n- Anything that makes your job easier to remember\n\n## Repos\n\n<!-- Add repos you work with: name, path, conventions, gotchas -->\n\n## Services\n\n<!-- Add services you interact with: name, port, health check, notes -->\n\n## Infrastructure\n\n<!-- SSH hosts, Docker registries, cloud resources -->\n\n## APIs & Integrations\n\n<!-- Endpoints, auth patterns, rate limits -->\n\n## Tools & Shortcuts\n\n<!-- CLI aliases, scripts, preferred tools for specific tasks -->\n\n## Notes\n\n<!-- Anything else environment-specific -->\n\n---\n*This file is yours. Update it as you discover your environment. Changes persist across sessions.*\n",
+        "heartbeatMd": "",
+        "setupScript": "#!/bin/bash\n# === Common setup ===\n\n# Fix npm cache permissions (root-owned files from previous npm versions)\nif [ -d \"/home/worker/.npm\" ]; then\n  chown -R 1001:1001 \"/home/worker/.npm\" 2>/dev/null || true\nfi\n\n# AgentMail MCP server — add to .mcp.json via jq\nif [ -f /workspace/.mcp.json ] && [ -n \"$AGENTMAIL_API_KEY\" ]; then\n  jq --arg key \"$AGENTMAIL_API_KEY\" '.mcpServers.AgentMail = {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"agentmail-mcp\"],\n    \"env\": { \"AGENTMAIL_API_KEY\": $key }\n  }' /workspace/.mcp.json > /tmp/.mcp.json.tmp && mv /tmp/.mcp.json.tmp /workspace/.mcp.json\nfi\n\n# Pre-install agentmail-mcp globally (avoid npx download every session)\nnpm list -g agentmail-mcp &>/dev/null || npm install -g agentmail-mcp &>/dev/null\n\n# === Agent-managed setup (add your customizations below) ===\n\n# === Agent-managed setup ===\n"
+      },
+      "id": "a8681c06-1d0f-40e2-89ac-6a2ad2bf0c17",
+      "name": "worker-profiles-coder",
+      "revision": 1,
+      "available": true,
+      "hasSetupScript": true,
+      "managedBy": {
+        "extensionId": "c5de7882-50b1-48bb-ad8b-1a4e86387969",
+        "extensionName": "worker-profiles",
+        "operatorFields": []
+      },
+      "canEdit": false
+    },
+    "fork": {
+      "sourceTemplateName": "coder",
+      "description": "Synthetic local profile with complete independent instructions",
+      "agentDefaults": {
+        "role": "local-coder",
+        "capabilities": [
+          "code",
+          "fixture"
+        ],
+        "maxTasks": 2,
+        "isLead": false
+      },
+      "files": {
+        "claudeMd": "Instructions for future workers only.\n",
+        "soulMd": "Local Coder values.\nPreserve this second line.\n",
+        "identityMd": "Local Coder identity for {{agent.name}}.\n",
+        "toolsMd": "Local Coder tools.\nUse only the disabled fixture pool.\n",
+        "heartbeatMd": "Local Coder heartbeat.\nNo external work.\n",
+        "setupScript": "echo synthetic-profile-setup-never-executed\n"
+      },
+      "id": "35721e16-76d2-40e7-bda5-bb08a55dbe5e",
+      "name": "profile-fixture-local-coder",
+      "revision": 3,
+      "available": true,
+      "hasSetupScript": true,
+      "managedBy": null,
+      "canEdit": true
+    },
+    "worker": {
+      "id": "101361db-6ea6-426f-a203-3b17a9af76b4",
+      "name": "profile-fixture-worker",
+      "isLead": false,
+      "status": "offline",
+      "runtimePoolId": "3f29dfe1-ae77-4765-b94e-2dd11c28649b",
+      "sourceAgentProfileId": "35721e16-76d2-40e7-bda5-bb08a55dbe5e",
+      "sourceAgentProfileRevision": 2,
+      "runtimeProvisionAttempts": 0,
+      "runtimeProvisionRetryAt": null,
+      "description": "Synthetic local profile with complete independent instructions",
+      "role": "local-coder",
+      "capabilities": [
+        "code",
+        "fixture"
+      ],
+      "maxTasks": 2,
+      "emptyPollCount": 0,
+      "harnessProvider": null,
+      "createdAt": "2026-12-15T22:05:58.715Z",
+      "lastUpdatedAt": "2026-12-15T22:05:58.840Z",
+      "credentialMissing": null,
+      "credStatus": null,
+      "avatar": null,
+      "slackIcon": null,
+      "claudeMd": "Local Coder instructions for profile-fixture-worker.\nKeep this complete instruction text.\n",
+      "soulMd": "Local Coder values.\nPreserve this second line.\n",
+      "identityMd": "Local Coder identity for profile-fixture-worker.\n",
+      "setupScript": "",
+      "toolsMd": "Local Coder tools.\nUse only the disabled fixture pool.\n",
+      "heartbeatMd": "Local Coder heartbeat.\nNo external work.\n",
+      "capacity": {
+        "current": 0,
+        "max": 2,
+        "available": 2
+      }
+    }
+  }
+}

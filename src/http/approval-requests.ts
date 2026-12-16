@@ -29,12 +29,16 @@ import {
   recordApprovalVotes,
   resolveApprovalRequest,
 } from "../be/db";
+import {
+  findReviewSourceTask,
+  isReservedReviewQuestionId,
+} from "../be/extensions/replaced-review-task";
 import { approvalRoleWarnings, getUserGrant } from "../be/rbac-roles";
 import { getStorage } from "../be/storage";
 import { DefaultRoleConfigError } from "../be/swarm-config-guard";
 import { findUserById } from "../be/users";
 import { can, isRbacEnabled, type RbacPrincipal } from "../rbac";
-import type { User } from "../types";
+import { ApproverConfigSchema, type User } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { cancelApprovalRequest } from "../workflows/approval-cancel";
@@ -106,13 +110,10 @@ export type ApprovalQuestion = z.infer<typeof QuestionSchema>;
 // (matching the existing `existing.questions as ApprovalQuestion[]` pattern in
 // this file) rather than degrading the documented contract to `z.unknown()`.
 
-const ApproversSchema = z.object({
-  users: z.array(z.string()).optional(),
-  roles: z
-    .array(z.string())
-    .optional()
-    .describe("RBAC role names. Users also need approval.respond."),
-  policy: z.union([z.literal("any"), z.literal("all"), z.object({ min: z.number().int().min(1) })]),
+const ApproversSchema = ApproverConfigSchema.extend({
+  roles: ApproverConfigSchema.shape.roles.describe(
+    "RBAC role names. Users also need approval.respond.",
+  ),
 });
 type ApproversShape = z.infer<typeof ApproversSchema>;
 
@@ -424,15 +425,7 @@ const createRoute = route({
       .describe(
         'A request with a `config` question needs `approvers.policy: "any"`. The answer is written to swarm_config; the request stores only `{ key, scope, scopeId, isSecret, status, updatedAt }` (plus `value` for non-secret keys).',
       ),
-    approvers: z.object({
-      users: z.array(z.string()).optional(),
-      roles: z.array(z.string()).optional(),
-      policy: z.union([
-        z.literal("any"),
-        z.literal("all"),
-        z.object({ min: z.number().int().min(1) }),
-      ]),
-    }),
+    approvers: ApproverConfigSchema,
     workflowRunId: z.string().uuid().optional(),
     workflowRunStepId: z.string().uuid().optional(),
     sourceTaskId: z.string().uuid().optional(),
@@ -985,6 +978,15 @@ export async function handleApprovalRequests(
   if (createRoute.match(req.method, pathSegments)) {
     const parsed = await createRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
+
+    // Only the review tool binds questions to the current task and admin decision.
+    if (
+      parsed.body.questions.some((question) => isReservedReviewQuestionId(question.id)) ||
+      (await findReviewSourceTask(parsed.body.sourceTaskId))
+    ) {
+      jsonError(res, "Use request-human-input from the current extension review task.", 400);
+      return true;
+    }
 
     // Posting to Slack is lead-only everywhere else (slack-post); a caller that
     // may not post must not reach an arbitrary channel through this route.

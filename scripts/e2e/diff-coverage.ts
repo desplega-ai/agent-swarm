@@ -9,7 +9,8 @@
  * 2. `git diff -U0 <base>...HEAD`: the added lines per file.
  * 3. A changed line counts only when lcov lists it as executable. A file no API process
  *    loaded counts its changed code lines in full (a type-only file counts none).
- * 4. Scope: API and CLI files under src/, minus worker code, tests and coverage-exemptions.txt.
+ * 4. Scope: API and CLI files under src/ and packages/extensions/src/, minus worker code,
+ *    tests and coverage-exemptions.txt.
  *    CLI scenarios run the CLI under lcov too (scripts/e2e/cli.ts), so its lines count.
  *
  * A coverage problem never exits non-zero: the comment says what went wrong instead.
@@ -28,6 +29,7 @@ const NOT_API = [
   "src/prompts/",
   "src/claude.ts",
   "src/tests/",
+  "packages/extensions/src/tests/",
 ];
 
 /** The CLI entry and its operator commands: CLI scenarios run them, so they count. */
@@ -124,7 +126,7 @@ function matches(path: string, prefixes: readonly string[]): boolean {
 
 export function inScope(path: string, exemptions: readonly string[]): boolean {
   return (
-    path.startsWith("src/") &&
+    (path.startsWith("src/") || path.startsWith("packages/extensions/src/")) &&
     /\.(ts|tsx|js|mjs)$/.test(path) &&
     !/\.d\.ts$|\.(test|spec)\.tsx?$/.test(path) &&
     (matches(path, CLI) || !matches(path, NOT_API)) &&
@@ -289,7 +291,7 @@ async function compute(options: ReturnType<typeof parseArgs>) {
   for (const path of lcovPaths)
     parseLcov(await Bun.file(`${options.lcovDir}/${path}`).text(), lcov);
   const git =
-    await Bun.$`git diff -U0 -M --no-color --no-ext-diff ${`${options.base}...HEAD`} -- src/`
+    await Bun.$`git diff -U0 -M --no-color --no-ext-diff ${`${options.base}...HEAD`} -- src/ packages/extensions/src/`
       .quiet()
       .nothrow();
   if (git.exitCode !== 0)

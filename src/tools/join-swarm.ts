@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { createAgent, getAllAgents, updateAgentProfile } from "@/be/db";
+import { triggerReplacedAssetsReview } from "@/be/extensions/replaced-review-task";
 import { getStorage } from "@/be/storage";
 import {
   generateDefaultClaudeMd,
@@ -145,6 +146,8 @@ export const registerJoinSwarmTool = (server: McpServer) => {
 
           return updatedAgent ?? agent;
         });
+
+        if (agent.isLead) triggerReplacedAssetsReview("lead-registered");
 
         return toolOk(
           `Successfully joined swarm as ${agent.isLead ? "Lead" : "Worker"} agent "${agent.name}" (ID: ${agent.id}).`,

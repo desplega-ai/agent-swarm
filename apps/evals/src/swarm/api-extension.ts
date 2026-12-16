@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { isSafeBundlePath } from "../../../../src/extensions/bundle-path.ts";
+import { isSafeBundlePath } from "@desplega/extensions/bundle-path";
 import type { ApiExtensionPlan } from "../types.ts";
 
 /** What `POST /api/extensions/install` takes for an inline bundle. */

@@ -2,14 +2,16 @@
  * Retiring a seeded skill whose template was removed.
  *
  * Dropping `templates/skills/<name>/` alone leaves the last seeded row live on
- * every existing install. `retireSeedSkills` deletes it, but only while the
- * seeder still owns it: a recorded `seed_state` hash that the live copy
- * matches and every metadata column still holds what the seeder wrote.
+ * every existing install. The built-in installer deletes a recorded legacy
+ * copy only when its content and metadata still match the historical seed.
  * Unrecorded and user-edited skills stay, including metadata-only edits.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BUILTIN_GROUPS } from "@desplega/extensions/builtin-groups";
 import {
   closeDb,
   computeContentHash,
@@ -23,10 +25,19 @@ import {
   updateSkill,
   upsertSkillFiles,
 } from "../be/db";
-import { getSeedState, recordSeedState, runSeeder } from "../be/seed";
-import { retireSeedSkills, skillsSeeder } from "../be/seed-skills";
+import { composeBuiltinCatalog } from "../be/extensions/builtin-catalog";
+import { getSeedState, recordSeedState } from "../be/seed";
+import { installBuiltinExtension } from "../extensions/lifecycle";
 
-const TEST_DB_PATH = `./test-seed-skills-retire-${process.pid}.sqlite`;
+const TEST_DB_PATH = join(tmpdir(), `seed-skills-retire-${process.pid}.sqlite`);
+
+async function installSkills() {
+  const [entry] = await composeBuiltinCatalog([BUILTIN_GROUPS[0]!]);
+  if (!entry) throw new Error("core catalog entry missing");
+  const result = await installBuiltinExtension(entry, { selectedKinds: ["skill"] });
+  expect(result.counts.skill.failed).toBe(0);
+  return result.counts.skill;
+}
 
 async function removeDbFiles(path: string): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -65,7 +76,7 @@ async function seedLegacySkill(name: string, withFile = false): Promise<string> 
 describe("retiring seeded skills", () => {
   let agentId: string;
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     await removeDbFiles(TEST_DB_PATH);
     initDb(TEST_DB_PATH);
     agentId = (
@@ -73,28 +84,28 @@ describe("retiring seeded skills", () => {
     ).id;
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     closeDb();
     await removeDbFiles(TEST_DB_PATH);
   });
 
-  test("the seeder run deletes a pristine retired skill and its seed state", async () => {
+  test("the installer deletes a pristine retired skill and retains its seed evidence", async () => {
     const id = await seedLegacySkill("artifacts", true);
     await installSkill(agentId, id);
+    const state = await getSeedState("skill", "artifacts");
 
-    const result = await runSeeder(skillsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
+    const result = await installSkills();
     expect(result.retired).toBe(1);
     expect(await getSkillByName("artifacts", "swarm")).toBeNull();
     expect(await getSkillFiles(id)).toEqual([]);
     expect((await getAgentSkills(agentId, false)).map((s) => s.id)).not.toContain(id);
-    expect(await getSeedState("skill", "artifacts")).toBeNull();
+    expect(await getSeedState("skill", "artifacts")).toEqual(state);
 
     // Settled: nothing left to retire on the next boot.
-    expect((await runSeeder(skillsSeeder, { quiet: true })).retired).toBe(0);
+    expect((await installSkills()).retired).toBe(0);
   });
 
-  test("the seeder run keeps a retired skill with metadata-only edits, with its installs and files", async () => {
+  test("the installer keeps a retired skill with metadata-only edits, with its installs and files", async () => {
     const id = await seedLegacySkill("artifacts", true);
     await installSkill(agentId, id);
     await updateSkill(id, {
@@ -103,8 +114,7 @@ describe("retiring seeded skills", () => {
       description: "my edited description",
     });
 
-    const result = await runSeeder(skillsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
+    const result = await installSkills();
     expect(result.retired).toBe(0);
 
     const kept = await getSkillByName("artifacts", "swarm");
@@ -134,35 +144,35 @@ describe("retiring seeded skills", () => {
     ["lastFetchedAt", { lastFetchedAt: "2026-01-01T00:00:00.000Z" }],
   ];
 
-  test.each(METADATA_EDITS)("a retired skill with an edited %s is kept", async (field, edit) => {
-    const name = `zz-retired-meta-${field.toLowerCase()}`;
+  test.each(METADATA_EDITS)("a retired skill with an edited %s is kept", async (_field, edit) => {
+    const name = "artifacts";
     const id = await seedLegacySkill(name);
     await updateSkill(id, edit);
 
-    expect(await retireSeedSkills([name])).toEqual([]);
+    expect((await installSkills()).retired).toBe(0);
     expect(await getSkillByName(name, "swarm")).not.toBeNull();
   });
 
   test("a retired skill edited since it was seeded is kept", async () => {
-    const id = await seedLegacySkill("zz-retired-edited");
-    await updateSkill(id, { content: "---\nname: zz-retired-edited\n---\n\nmine\n" });
+    const id = await seedLegacySkill("artifacts");
+    await updateSkill(id, { content: "---\nname: artifacts\n---\n\nmine\n" });
 
-    expect(await retireSeedSkills(["zz-retired-edited"])).toEqual([]);
-    expect(await getSkillByName("zz-retired-edited", "swarm")).not.toBeNull();
+    expect((await installSkills()).retired).toBe(0);
+    expect(await getSkillByName("artifacts", "swarm")).not.toBeNull();
   });
 
   test("a same-name skill the seeder never recorded is kept", async () => {
     await createSkill({
-      name: "zz-retired-unrecorded",
+      name: "artifacts",
       description: "user authored",
-      content: "---\nname: zz-retired-unrecorded\n---\n\nmine\n",
+      content: "---\nname: artifacts\n---\n\nmine\n",
       type: "personal",
       scope: "swarm",
       ownerAgentId: undefined,
       systemDefault: false,
     });
 
-    expect(await retireSeedSkills(["zz-retired-unrecorded"])).toEqual([]);
-    expect(await getSkillByName("zz-retired-unrecorded", "swarm")).not.toBeNull();
+    expect((await installSkills()).retired).toBe(0);
+    expect(await getSkillByName("artifacts", "swarm")).not.toBeNull();
   });
 });

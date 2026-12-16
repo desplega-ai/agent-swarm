@@ -28,6 +28,7 @@ import "../prompts/session-templates";
 import "../comb/templates";
 import "../commands/templates";
 import "../tools/templates";
+import "../prompts/extension-templates";
 
 type SeedAction = "insert" | "reset" | "none";
 

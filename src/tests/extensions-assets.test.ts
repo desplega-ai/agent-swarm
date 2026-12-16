@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import type { TrustedBuiltinEntry } from "@desplega/extensions/install-policy";
 import {
   closeDb,
   createAgent,
@@ -9,6 +10,7 @@ import {
   getAllAgents,
   getDbClient,
   getScheduledTaskByName,
+  getSkillByName,
   initDb,
   installSkill,
   listWorkflows,
@@ -25,6 +27,7 @@ import {
   activateVersion,
   disableExtension,
   enableExtension,
+  installBuiltinExtension,
   installExtensionWithAssets,
   stopExtensionRuntime,
   uninstallExtension,
@@ -461,7 +464,7 @@ describe("extension assets", () => {
     ]);
   });
 
-  test("workflows and skills are created disabled and follow the extension's enabled state", async () => {
+  test("ordinary assets start disabled and built-ins preserve pending enablement across filtered upgrades", async () => {
     const { extension, assets } = await install(bundle({ workflow: WORKFLOW, skill: SKILL }));
     expect(assets?.created).toEqual([
       { kind: "script", name: "digest-collect" },
@@ -543,6 +546,54 @@ describe("extension assets", () => {
     });
     expect((await listWorkflows()).map((w) => w.name)).not.toContain("digest-report");
     expect(await getDbClient().get("SELECT id FROM skills WHERE name = 'digest-guide'")).toBeNull();
+
+    // The same names can now be installed by a trusted package with different defaults.
+    const { manifest, files: builtinFiles } = bundle({ workflow: WORKFLOW, skill: SKILL });
+    delete manifest.assets.hooks;
+    delete builtinFiles["hooks.ts"];
+    manifest.assets.schedules = [
+      { name: "digest-daily", workflow: "digest-report", intervalMs: 60_000 },
+    ];
+    const entry: TrustedBuiltinEntry = {
+      manifestFile: "manifest.json",
+      manifest: { ...manifest, name: "swarm-reports" },
+      files: builtinFiles,
+      readme: null,
+      builtin: {
+        name: "swarm-reports",
+        required: false,
+        assets: {
+          skill: { "digest-guide": { systemDefault: true } },
+          schedule: { "digest-daily": { autoEnableCandidate: true } },
+        },
+        retired: [],
+      },
+    };
+    const apply = () => installBuiltinExtension(entry, { env: {} });
+    const parent = (await apply()).extension;
+    const guide = await getSkillByName("digest-guide", "swarm");
+    expect(guide).toMatchObject({ isEnabled: true, systemDefault: true });
+    expect(guide?.ownerAgentId).toBeFalsy();
+    const timer = await getScheduledTaskByName("digest-daily");
+    expect(timer?.enabled).toBe(false);
+    await updateWorkflow(timer!.workflowId!, { enabled: true });
+    entry.manifest.version = "1.0.1";
+    expect((await apply()).assets).toBeNull();
+    expect((await getScheduledTaskByName("digest-daily"))?.enabled).toBe(true);
+
+    const previous = process.env.SEED_SKILLS_ENABLED;
+    try {
+      process.env.SEED_SKILLS_ENABLED = "false";
+      await disableExtension(parent.id);
+    } finally {
+      if (previous === undefined) delete process.env.SEED_SKILLS_ENABLED;
+      else process.env.SEED_SKILLS_ENABLED = previous;
+    }
+    expect((await getSkillByName("digest-guide", "swarm"))?.isEnabled).toBe(true);
+    await apply();
+    expect((await getSkillByName("digest-guide", "swarm"))?.isEnabled).toBe(false);
+    await enableExtension(parent.id);
+    expect((await getSkillByName("digest-guide", "swarm"))?.isEnabled).toBe(true);
   });
 
   test.each([

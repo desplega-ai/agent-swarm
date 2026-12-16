@@ -6,7 +6,7 @@ import { isEnvFlagEnabled, parseEnvFlag } from "./env-flag";
 import { isDevOrTestNodeEnv } from "./node-env";
 
 /** Maximum profile-file length in JavaScript characters (not UTF-8 bytes). */
-export const MAX_PROFILE_FILE_LENGTH = 256 * 1024;
+export { MAX_PROFILE_FILE_LENGTH } from "@desplega/extensions/limits";
 
 /**
  * Default dashboard URL used when neither `APP_URL` nor the deprecated

@@ -1,32 +1,50 @@
+import {
+  builtinContentHash,
+  builtinPolicy,
+  effectiveBuiltinBundle,
+  type InstallPolicyOptions,
+  selectedBuiltinKinds,
+  type TrustedBuiltinEntry,
+} from "@desplega/extensions/install-policy";
 import { getStorage } from "@/be/storage";
 import {
   type AssetPlan,
+  type AssetRef,
+  type BuiltinAssetCounts,
+  checkBuiltinAssetState,
+  listAssetRows,
   preflightAssets,
   type ReconcileResult,
   type RemoveResult,
   reconcileAssets,
   removeAssets,
   setAssetsEnabled,
+  summarizeBuiltinInstall,
 } from "../be/extensions/assets";
+import { pendingSeedKinds, recordSeedProgress } from "../be/extensions/builtin-progress";
 import {
   activateExtensionVersionSnapshot,
   bundleContentHash,
   deleteExtension,
   ExtensionOwnershipError,
+  ExtensionSourceConflict,
   getExtensionById,
   getExtensionByName,
   getExtensionVersion,
   type InstallExtensionArgs,
   type InstallExtensionResult,
   insertExtensionRun,
+  installBuiltinSnapshot,
   installExtension,
   listExtensions,
+  parseStoredManifest,
   pruneExtensionRuns,
   setExtensionState,
   updateExtensionMeta,
+  verifiedExtensionSnapshot,
 } from "../be/extensions/db";
+import { validateBundle } from "../be/extensions/validate";
 import type { Extension } from "../types";
-import { ExtensionManifestSchema } from "../types";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { listRegistered, registerLoaded, unregister } from "./dispatcher";
 import {
@@ -57,7 +75,7 @@ const attemptedFingerprints = new Map<string, string>();
 export class ExtensionLifecycleError extends Error {
   constructor(
     message: string,
-    readonly status: 400 | 404 = 400,
+    readonly status: 400 | 404 | 409 = 400,
   ) {
     super(message);
     this.name = "ExtensionLifecycleError";
@@ -76,6 +94,7 @@ export function getExtensionLoopbackBaseUrl(): string {
 function extensionFingerprint(extension: Extension): string {
   return JSON.stringify({
     activeVersion: extension.activeVersion,
+    source: extension.source,
     configJson: extension.configJson,
     enabled: extension.enabled,
     priority: extension.priority,
@@ -100,14 +119,14 @@ async function loadableExtension(record: Extension): Promise<LoadableExtension> 
         404,
       );
     }
-    await assertExecutableExtensionSnapshot(version);
+    await assertExecutableExtensionSnapshot(version, record);
     return {
       record: {
         ...record,
         manifestJson: version.manifestJson,
         contentHash: version.contentHash,
       },
-      manifest: ExtensionManifestSchema.parse(JSON.parse(version.manifestJson)),
+      manifest: parseStoredManifest(record, version.manifestJson),
       files: JSON.parse(version.filesJson) as Record<string, string>,
     };
   } catch (error) {
@@ -152,6 +171,8 @@ async function checkCurrent(name: string, expected: Extension | null): Promise<v
     live?.id !== expected?.id ||
     live?.updatedAt !== expected?.updatedAt ||
     live?.version !== expected?.version ||
+    live?.contentHash !== expected?.contentHash ||
+    live?.status !== expected?.status ||
     live?.agentId !== expected?.agentId ||
     (live && expected && extensionFingerprint(live) !== extensionFingerprint(expected))
   ) {
@@ -209,8 +230,13 @@ async function commitPrepared<T extends { extension: Extension }>(
   return result;
 }
 
-async function markEnabled(id: string, by?: string | null): Promise<Extension> {
-  await setAssetsEnabled(id, true, by);
+async function markEnabled(
+  record: Extension,
+  by?: string | null,
+  options?: InstallPolicyOptions,
+): Promise<Extension> {
+  const { id } = record;
+  await setAssetsEnabled(id, true, by, options);
   const enabled = await setExtensionState(id, {
     enabled: true,
     status: "enabled",
@@ -240,8 +266,10 @@ export async function enableExtension(
     await loadableExtension(record),
     !listRegistered().some((item) => item.record.id === id),
   );
+  // Boot already committed the selected built-in state. Reload must not reset timers.
+  if (record.source === "builtin" && record.enabled && record.status === "enabled") return record;
   const result = await commitPrepared(record, loaded, async () => ({
-    extension: await markEnabled(id, opts.by),
+    extension: await markEnabled(record, opts.by),
   }));
   return result.extension;
 }
@@ -275,11 +303,21 @@ export async function disableExtension(
 ): Promise<Extension> {
   const record = await getExtensionById(id);
   if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
+  if (record.required)
+    throw new ExtensionLifecycleError("You cannot disable a required built-in extension", 409);
   await recordLifecycleRequest(record, "disable", opts.agentId);
   const disabled = await getStorage().transaction(async () => {
     await checkCurrent(record.name, record);
+    if (record.required)
+      throw new ExtensionLifecycleError("You cannot disable a required built-in extension", 409);
     // A pending conversion must preserve the original tracking rows for retry.
-    if (!record.agentId) await setAssetsEnabled(id, false, opts.by);
+    if (!record.agentId)
+      await setAssetsEnabled(
+        id,
+        false,
+        opts.by,
+        record.source === "builtin" ? { policy: builtinPolicy } : undefined,
+      );
     const row = await setExtensionState(id, {
       enabled: false,
       status: "disabled",
@@ -301,6 +339,8 @@ export async function activateVersion(
 ): Promise<Extension> {
   const current = await getExtensionById(id);
   if (!current) throw new ExtensionLifecycleError("Extension not found", 404);
+  if (current.source === "builtin")
+    throw new ExtensionLifecycleError("Only a server upgrade can activate a built-in version", 409);
   if (current.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
   const input = await loadableExtension({ ...current, activeVersion: version });
   const plan = await planAssets(input.manifest, input.files);
@@ -310,7 +350,7 @@ export async function activateVersion(
     const row = await activateExtensionVersionSnapshot(id, version, opts.by);
     if (!row) throw new ExtensionLifecycleError(`Extension version ${version} was not found`, 404);
     await reconcileAssets({ extensionId: id, plan, actor: opts.by, actorAgentId: opts.agentId });
-    return { extension: current.enabled ? await markEnabled(id, opts.by) : row };
+    return { extension: current.enabled ? await markEnabled(row, opts.by) : row };
   });
   return result.extension;
 }
@@ -396,7 +436,7 @@ export async function installExtensionWithAssets(
       plan,
       actor: args.createdBy ?? null,
     });
-    if (activate && extension.enabled) extension = await markEnabled(extension.id, args.createdBy);
+    if (activate && extension.enabled) extension = await markEnabled(extension, args.createdBy);
     return { ...installed, extension, assets };
   };
   if (existing?.enabled && activate) {
@@ -422,14 +462,179 @@ export async function installExtensionWithAssets(
   });
 }
 
+function completedBuiltinKey(id: string) {
+  return `builtin-install-v1:${id}`;
+}
+
+function completedBuiltinValue(extension: Extension, digest: string) {
+  return JSON.stringify([extension.activeVersion, extension.contentHash, digest]);
+}
+
+/** A matching catalog alone cannot prove that the earlier transaction completed. */
+async function hasCompletedBuiltin(extension: Extension, digest: string): Promise<boolean> {
+  if (
+    extension.source !== "builtin" ||
+    extension.agentId ||
+    extension.version !== extension.activeVersion ||
+    extension.status !== (extension.enabled ? "enabled" : "disabled")
+  )
+    return false;
+  const { maintenance, extensions } = getStorage().repos;
+  if (
+    (await maintenance.getState(completedBuiltinKey(extension.id))) !==
+    completedBuiltinValue(extension, digest)
+  )
+    return false;
+  const active = await getExtensionVersion(extension.id, extension.activeVersion);
+  return (
+    !!active &&
+    active.contentHash === extension.contentHash &&
+    verifiedExtensionSnapshot(active, extension) &&
+    (await extensions.versionOperationsStatus(extension.id, active.version, active.contentHash)) ===
+      "matched"
+  );
+}
+
+/** The internal installer has no request-supplied policy, source, actor or activation flag. */
+export async function installBuiltinExtension(
+  entry: TrustedBuiltinEntry,
+  selection: Pick<InstallPolicyOptions, "selectedKinds" | "env"> = {},
+): Promise<
+  InstallWithAssetsResult & {
+    deferred: AssetRef[];
+    counts: BuiltinAssetCounts;
+    replacements: AssetRef[];
+  }
+> {
+  const storage = getStorage();
+  const options: InstallPolicyOptions = {
+    policy: builtinPolicy,
+    builtinEntry: entry,
+    selectedKinds: selection.selectedKinds,
+    env: selection.env,
+    dialect: storage.capabilities.dbQueryDialect,
+  };
+  const selected = selectedBuiltinKinds(options);
+  const bundle = effectiveBuiltinBundle(entry, options);
+  const name = entry.builtin.name;
+  const existing = await getExtensionByName(name);
+  if (existing && (existing.source !== "builtin" || existing.agentId))
+    throw new ExtensionSourceConflict("The reserved name belongs to an existing installation");
+  const digest = builtinContentHash(entry, options);
+  const checkCatalog = () => {
+    if (builtinContentHash(entry, options) !== digest)
+      throw new ExtensionSourceConflict("The built-in catalog changed during validation");
+  };
+  if (
+    existing &&
+    (!entry.builtin.required || existing.enabled) &&
+    (await hasCompletedBuiltin(existing, digest))
+  ) {
+    const inspected = await preflightAssets(bundle.manifest, bundle.files, {
+      ...options,
+      completedBuiltin: true,
+      validateScripts: false,
+    });
+    if (inspected.ok) {
+      const current = await storage.transaction(async () => {
+        await checkCurrent(name, existing);
+        checkCatalog();
+        if (!(await hasCompletedBuiltin(existing, digest))) return null;
+        const pending = await pendingSeedKinds(existing.id);
+        if (selected.some((kind) => pending.includes(kind))) return null;
+        const state = await checkBuiltinAssetState(existing.id, inspected.plan);
+        if (state === "toggle")
+          await setAssetsEnabled(existing.id, existing.enabled, null, inspected.plan.installPolicy);
+        return state === "reconcile"
+          ? null
+          : summarizeBuiltinInstall(existing.id, inspected.plan, null);
+      });
+      if (current)
+        return {
+          extension: existing,
+          isNew: false,
+          contentDeduped: true,
+          assets: null,
+          ...current,
+        };
+    }
+  }
+
+  const validation = await validateBundle(bundle, options);
+  if (!validation.ok) throw new ExtensionAssetsInvalidError(validation.diagnostics);
+  const result = await preflightAssets(validation.manifest, bundle.files, options);
+  if (!result.ok) throw new ExtensionAssetsInvalidError(result.diagnostics);
+  return storage.transaction(async () => {
+    await checkCurrent(name, existing);
+    checkCatalog();
+    const installed = await installBuiltinSnapshot(entry);
+    let { extension } = installed;
+    if (extension.activeVersion !== extension.version || extension.source !== "builtin")
+      throw new ExtensionSourceConflict("The built-in snapshot is not active");
+    const pins = await storage.repos.extensions.versionOperationsStatus(
+      extension.id,
+      extension.activeVersion,
+      extension.contentHash,
+    );
+    if (pins === "mismatched")
+      throw new ExtensionSourceConflict(
+        "The built-in permission pins do not match the active snapshot",
+      );
+    if (pins === "unpinned") {
+      await storage.repos.extensions.recordVersionOperations(
+        extension.id,
+        extension.activeVersion,
+        extension.contentHash,
+        extensionOperations(validation.manifest, bundle.files),
+        null,
+      );
+    }
+    const pending = await pendingSeedKinds(extension.id);
+    const previousReplacements = new Set(
+      (await listAssetRows(extension.id))
+        .filter((row) => row.state === "replaced")
+        .map((row) => `${row.kind}:${row.name}`),
+    );
+    const assets = await reconcileAssets({
+      extensionId: extension.id,
+      plan: result.plan,
+      pendingSeedKinds: pending.filter((kind) => selected.includes(kind)),
+    });
+    if (installed.isNew || extension.enabled || entry.builtin.required)
+      extension = await markEnabled(extension, null, result.plan.installPolicy);
+    else await setAssetsEnabled(extension.id, false, null, result.plan.installPolicy);
+    const deferred = result.plan.deferred ?? [];
+    await recordSeedProgress(
+      extension.id,
+      pending,
+      selected.filter((kind) => !deferred.some((item) => item.kind === kind)),
+    );
+    const key = completedBuiltinKey(extension.id);
+    if (deferred.length) {
+      // A filtered prerequisite may return on the next boot with an identical catalog.
+      await storage.repos.maintenance.setState(key, "pending");
+    } else {
+      await storage.repos.maintenance.setState(key, completedBuiltinValue(extension, digest));
+    }
+    return {
+      ...installed,
+      extension,
+      assets,
+      ...(await summarizeBuiltinInstall(extension.id, result.plan, assets, previousReplacements)),
+    };
+  });
+}
+
 /** Uninstall: remove pristine assets, detach edited ones, and delete the extension. */
 export async function uninstallExtension(id: string, ownerOnly?: string): Promise<RemoveResult> {
   const result = await getStorage().transaction(async () => {
     const record = await getExtensionById(id);
     if (!record) throw new ExtensionLifecycleError("Extension not found", 404);
     await checkCurrent(record.name, record);
+    if (record.source === "builtin")
+      throw new ExtensionLifecycleError("You cannot uninstall a built-in extension", 409);
     if (record.enabled)
-      throw new ExtensionLifecycleError("Disable the extension before uninstalling it");
+      throw new ExtensionLifecycleError("Disable the extension before uninstalling it", 409);
     if (record.agentId) throw new ExtensionLifecycleError(LEGACY_BLOCKED);
     const assets = await removeAssets(id);
     await deleteExtension(id, ownerOnly);

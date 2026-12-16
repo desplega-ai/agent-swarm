@@ -1,3 +1,26 @@
+import type {
+  AgentProfile as AgentProfileContract,
+  AgentProfilePayload,
+  AgentProfileSummary as AgentProfileSummaryContract,
+  AgentProfileUpdateInput as AgentProfileUpdateContract,
+  AssetForkKind as AssetForkKindContract,
+  AssetForkResult as AssetForkResultContract,
+  AutomationIntegrationId as AutomationIntegrationIdContract,
+  ExtensionCatalogItem as ExtensionCatalogItemContract,
+  Extension as ExtensionContract,
+  ExtensionManagedAsset as ExtensionManagedAssetContract,
+  ExtensionManifest as ExtensionManifestContract,
+  ExtensionRun as ExtensionRunContract,
+  ExtensionScheduleAsset as ExtensionScheduleAssetContract,
+  ExtensionScriptAsset as ExtensionScriptAssetContract,
+  ExtensionStatus as ExtensionStatusContract,
+  ExtensionVersion as ExtensionVersionContract,
+  ForkPackageDependency as ForkPackageDependencyContract,
+  ManagedBy as ManagedByContract,
+  ReplacedAsset as ReplacedAssetContract,
+  Replaces as ReplacesContract,
+  RestoreAssetResult as RestoreAssetResultContract,
+} from "@desplega/extensions/schemas";
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "@desplega/model-catalog";
 import type { TaskCitation } from "../../../../src/utils/task-citations";
 import type { TaskUiSpec } from "../../../../src/utils/task-ui-spec";
@@ -1852,44 +1875,24 @@ export interface AgentUsageSummary {
 export type ScheduledTaskTargetType = "agent-task" | "workflow" | "script";
 
 /** The extension that owns an asset. Only `operatorFields` stay editable on the asset. */
-export interface ManagedBy {
-  extensionId: string;
-  extensionName: string;
-  operatorFields: string[];
-}
+export type ManagedBy = ManagedByContract;
+
+/** The extension whose version a user copy replaces. Older APIs omit it. */
+export type Replaces = ReplacesContract;
 
 /** Asset kinds that `POST /api/assets/{kind}/{id}/fork` copies. */
-export type AssetForkKind = "script" | "schedule" | "workflow" | "skill" | "agent-profile";
+export type AssetForkKind = AssetForkKindContract;
 
 /** A package asset that a fork still calls by name. */
-export interface ForkPackageDependency {
-  reference: string;
-  targetKind: "script" | "workflow";
-  targetId: string;
-  targetName: string;
-  scope: "global" | "agent" | "swarm";
-  scopeId: string | null;
-  extensionId: string;
-  extensionName: string;
-}
+export type ForkPackageDependency = ForkPackageDependencyContract;
 
 /** `POST /api/assets/{kind}/{id}/fork` response: the new independent copy. */
-export interface AssetForkResult {
-  kind: AssetForkKind;
-  id: string;
-  name: string;
-  dependencies: ForkPackageDependency[];
-}
-export type AutomationIntegrationId =
-  | "slack"
-  | "github"
-  | "linear"
-  | "jira"
-  | "gsc"
-  | "agentmail"
-  | "agentfs";
+export type AssetForkResult = AssetForkResultContract;
+export type AutomationIntegrationId = AutomationIntegrationIdContract;
 
 export interface ScheduledTask {
+  /** Set when this schedule replaces the version of an extension. Older APIs omit it. */
+  replaces?: Replaces | null;
   /** Set when an extension owns the schedule. Older APIs omit it. */
   managedBy?: ManagedBy | null;
   /** Why a fork is paused: a package dependency it calls is gone or changed. */
@@ -2087,6 +2090,8 @@ export interface CooldownConfig {
 }
 
 export interface Workflow {
+  /** Set when this workflow replaces the version of an extension. Older APIs omit it. */
+  replaces?: Replaces | null;
   /** Set when an extension owns the workflow. Older APIs omit it. */
   managedBy?: ManagedBy | null;
   /** Why a fork is paused: a package dependency it calls is gone or changed. */
@@ -2311,6 +2316,8 @@ export type ScriptFsMode = "none" | "workspace-rw";
 
 /** Lean projection served by `GET /api/scripts` — omits `source` and raw JSON blobs. */
 export interface ScriptListItem {
+  /** Set when this script replaces the version of an extension. Older APIs omit it. */
+  replaces?: Replaces | null;
   /** Set when an extension owns the script. Older APIs omit it. */
   managedBy?: ManagedBy | null;
   id: string;
@@ -2380,139 +2387,44 @@ export interface ScriptsResponse {
 
 // Extensions (`extensions` table — mirrors Extension/ExtensionVersion/ExtensionRun in src/types.ts)
 
-export type ExtensionRuntime = "api" | "worker";
+export type ExtensionRuntime = ExtensionContract["runtime"];
 
-export type ExtensionStatus = "disabled" | "enabled" | "error" | "auto-disabled";
-
-/** A global script a bundle ships — mirrors `ExtensionScriptAssetSchema` in src/types.ts. */
-export interface ExtensionScriptAsset {
-  /** Global script name; starts with `<extension name>-`. */
-  name: string;
-  /** Bundle path of the script source. */
-  file: string;
-  description: string;
-  intent?: string;
-}
-
-/** A schedule a bundle ships — mirrors `ExtensionScheduleAssetSchema` in src/types.ts. */
-export interface ExtensionScheduleAsset {
-  /** Schedule name; starts with `<extension name>-`. */
-  name: string;
-  description?: string;
-  /** Name of a script declared in `assets.scripts`. */
-  script?: string;
-  /** Name of a workflow declared in this bundle. */
-  workflow?: string;
-  /** Bundle path of the Markdown task prompt. */
-  task?: string;
-  cronExpression?: string;
-  intervalMs?: number;
-  timezone?: string;
-  args?: Record<string, unknown>;
-}
-
-/** Bundle manifest — mirrors `ExtensionManifestSchema` in src/types.ts. */
-export interface ExtensionManifest {
-  $schema?: string;
-  name: string;
-  description: string;
-  version: string;
-  runtime: ExtensionRuntime;
-  assets: {
-    hooks?: string;
-    scripts?: ExtensionScriptAsset[];
-    schedules?: ExtensionScheduleAsset[];
-    /** Each skill ships as a directory holding SKILL.md and optional files/. */
-    skills?: Array<{ dir: string }>;
-    /** Each workflow ships as a YAML or JSON file. */
-    workflows?: Array<{ file: string }>;
-    /** Each agent profile ships as a directory holding profile.json and markdown files. */
-    agentProfiles?: Array<{ name: string; dir: string }>;
-  };
-  homepage?: string;
-  author?: string;
-}
+export type ExtensionStatus = ExtensionStatusContract;
 
 /**
- * Row served by `GET /api/extensions/catalog` — a predefined bundle from `templates/extensions/`.
- * Older APIs omit `hasHooks` and `operations`. Their manifests always declare hooks.
+ * A global script a bundle ships. `name` starts with `<extension name>-`.
+ * `file` is the bundle path of the script source.
  */
-export interface ExtensionCatalogItem {
-  hasHooks?: boolean;
-  operations?: string[];
-  name: string;
-  description: string;
-  /** Semver of the catalog manifest. */
-  version: string;
-  /** `manifest.yaml`, `manifest.yml`, or `manifest.json`. */
-  manifestFile: string;
-  /** Declared asset counts by kind (`scripts`, `schedules`, `skills`, `workflows`); hooks are not counted. */
-  assets: Record<string, number>;
-  /** README markdown, when the template ships one. */
-  readme: string | null;
-  installed: { id: string; version: number; enabled: boolean } | null;
-}
+export type ExtensionScriptAsset = ExtensionScriptAssetContract;
 
-export interface Extension {
-  id: string;
-  name: string;
-  description: string;
-  runtime: ExtensionRuntime;
-  manifestJson: string;
-  contentHash: string;
-  version: number;
-  activeVersion: number;
-  enabled: boolean;
-  priority: number;
-  /** Scrubbed server-side on every read path — never round-trip it back into a PATCH. */
-  configJson: string;
-  status: ExtensionStatus;
-  consecutiveFailures: number;
-  lastError: string | null;
-  agentId: string | null;
-  createdByAgentId: string | null;
-  /** The person who installed the extension. Older APIs omit it. */
-  createdBy?: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+export type ExtensionScheduleAsset = ExtensionScheduleAssetContract;
+export type ExtensionManifest = ExtensionManifestContract;
+
+/**
+ * Row served by `GET /api/extensions/catalog`: a predefined bundle from `templates/extensions/`.
+ * `version` is the semver of the catalog manifest. `manifestFile` is `manifest.yaml`,
+ * `manifest.yml`, or `manifest.json`. `assets` counts declared assets by kind
+ * (`scripts`, `schedules`, `skills`, `workflows`), without hooks. `readme` is the
+ * README markdown, when the template ships one. Older APIs omit `hasHooks` and
+ * `operations`. Their manifests always declare hooks.
+ */
+export type ExtensionCatalogItem = Omit<ExtensionCatalogItemContract, "hasHooks" | "operations"> &
+  Partial<Pick<ExtensionCatalogItemContract, "hasHooks" | "operations">>;
+
+/** Older APIs omit the package source and required flag. */
+export type Extension = Omit<ExtensionContract, "source" | "required"> &
+  Partial<Pick<ExtensionContract, "source" | "required">>;
 
 /** Row served by `GET /api/extensions/{id}/versions`. */
-export interface ExtensionVersion {
+export interface ExtensionVersion extends ExtensionVersionContract {
   /** Older APIs omit it. */
   operations?: string[];
-  id: string;
-  extensionId: string;
-  version: number;
-  manifestJson: string;
-  filesJson: string;
-  contentHash: string;
-  changedByAgentId: string | null;
-  changedAt: string;
-  changeReason: string | null;
 }
 
-export type ExtensionRunAction =
-  | "continue"
-  | "modify"
-  | "block"
-  | "error"
-  | "timeout"
-  | "load-error";
+export type ExtensionRunAction = ExtensionRunContract["action"];
 
 /** Row served by `GET /api/extensions/{id}/runs`. */
-export interface ExtensionRun {
-  id: string;
-  extensionId: string;
-  version: number;
-  event: string;
-  action: ExtensionRunAction;
-  durationMs: number | null;
-  message: string | null;
-  agentId: string | null;
-  subject: string | null;
-  createdAt: string;
-}
+export type ExtensionRun = ExtensionRunContract;
 
 /** `GET /api/extensions/{id}` — the stored record plus its parsed manifest and files. */
 export interface ExtensionBundle {
@@ -2530,13 +2442,24 @@ export interface ExtensionBundle {
 }
 
 /** One asset an extension manages. `scope` and `scopeId` are set for scripts. */
-export interface ExtensionManagedAsset {
-  kind: AssetForkKind;
-  id: string;
-  name: string;
-  scope?: ScriptScope;
-  scopeId?: string | null;
+export type ExtensionManagedAsset = ExtensionManagedAssetContract;
+
+/**
+ * Row of `GET /api/extensions/replaced-assets`: a user copy that replaces a
+ * built-in asset. `differingFields` names the changed package fields, never
+ * their values. `reviewRevision` pins one restore decision to this exact state.
+ */
+export type ReplacedAsset = ReplacedAssetContract;
+
+/** `POST /api/extensions/{id}/assets/{kind}/{assetId}/restore` body plus its path parts. */
+export interface RestoreAssetRequest {
+  kind: ReplacedAsset["kind"];
+  assetId: string;
+  reviewRevision: string;
 }
+
+/** The restored asset and the ID of the recovery copy of the previous version. */
+export type RestoreAssetResult = RestoreAssetResultContract;
 
 /** A fork that depends on an extension asset. */
 export interface ExtensionDependentCopy {
@@ -3206,6 +3129,8 @@ export type SkillType = "remote" | "personal";
 export type SkillScope = "global" | "swarm" | "agent";
 
 export interface Skill {
+  /** Set when this skill replaces the version of an extension. Older APIs omit it. */
+  replaces?: Replaces | null;
   /** Set when an extension owns the skill. Older APIs omit it. */
   managedBy?: ManagedBy | null;
   id: string;
@@ -3240,56 +3165,26 @@ export interface Skill {
 }
 
 /** Worker defaults of a reusable agent profile. */
-export interface AgentProfileDefaults {
-  role: string;
-  capabilities: string[];
-  maxTasks: number;
-  isLead: false;
-}
+export type AgentProfileDefaults = AgentProfilePayload["agentDefaults"];
 
 /** Inert files of a reusable agent profile. Installation never runs `setupScript`. */
-export interface AgentProfileFiles {
-  claudeMd: string;
-  soulMd: string;
-  identityMd: string;
-  toolsMd: string;
-  heartbeatMd: string;
-  setupScript: string;
-}
+export type AgentProfileFiles = AgentProfilePayload["files"];
 
-/** Row served by `GET /api/agent-profiles`. */
-export interface AgentProfileSummary {
-  id: string;
-  name: string;
-  description: string;
-  revision: number;
-  /** False while the owning extension is disabled or removed. */
-  available: boolean;
-  managedBy?: ManagedBy | null;
-  hasSetupScript: boolean;
-  canEdit: boolean;
-}
+/**
+ * Row served by `GET /api/agent-profiles`. `available` is false while the owning
+ * extension is disabled or removed.
+ */
+export type AgentProfileSummary = AgentProfileSummaryContract;
 
 /** `GET /api/agent-profiles/{id}`: one exact revision with its defaults and files. */
-export interface AgentProfile extends AgentProfileSummary {
-  sourceTemplateName: string;
-  agentDefaults: AgentProfileDefaults;
-  files: AgentProfileFiles;
-}
+export type AgentProfile = AgentProfileContract;
 
 export interface AgentProfilesResponse {
   profiles: AgentProfileSummary[];
 }
 
 /** `PATCH /api/agent-profiles/{id}` body. `revision` must match the stored revision. */
-export interface AgentProfileUpdateInput {
-  revision: number;
-  name?: string;
-  description?: string;
-  sourceTemplateName?: string;
-  agentDefaults?: Partial<AgentProfileDefaults>;
-  files?: Partial<AgentProfileFiles>;
-}
+export type AgentProfileUpdateInput = AgentProfileUpdateContract;
 
 export interface AgentSkill extends Skill {
   isActive: boolean;

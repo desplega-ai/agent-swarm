@@ -699,6 +699,8 @@ export interface SwarmSdk {
   extension_catalog(args?: Record<string, never>): Promise<unknown>;
   extension_install(args: { template: string; priority?: number; config?: Record<string, unknown> } | { manifest: Record<string, unknown>; files: Record<string, string>; priority?: number; config?: Record<string, unknown> }): Promise<unknown>;
   extension_list(args?: { enabledOnly?: boolean }): Promise<unknown>;
+  extension_replacedAssets(args?: Record<string, never>): Promise<unknown>;
+  extension_restoreAsset(args: { extensionId: string; kind: "script" | "skill" | "workflow" | "schedule"; assetId: string; reviewRevision: string; approvalRequestId?: string }): Promise<unknown>;
   extension_delete(args: { id: string }): Promise<unknown>;
   extension_enable(args: { id: string }): Promise<unknown>;
   extension_disable(args: { id: string }): Promise<unknown>;
@@ -1867,7 +1869,22 @@ export async function typecheckScript(
   const stdlibTypes = appTypes
     ? await scriptStdlibTypesWithGeneratedApis(apiTypes, mcpTypes, appTypes)
     : SCRIPT_STDLIB_TYPES;
-  const result = await typecheckWithAmbient({
+  const result = await checkScriptMain(source, sdkTypes, stdlibTypes);
+  const warnings = scriptAppTypesWarnings(source, appTypesReport.omitted);
+  return result.ok && warnings.length > 0 ? { ok: true, warnings } : result;
+}
+
+/** Embedded scripts must compile on a fresh swarm without local connections or apps. */
+export function typecheckBuiltinScript(source: string): Promise<ScriptTypecheckResult> {
+  const sdkTypes = `${SCRIPT_SDK_TYPES}
+export interface ScriptApiRegistry {}
+export interface ScriptMcpRegistry {}
+`;
+  return checkScriptMain(source, sdkTypes, stdlibTypesFor(sdkTypes));
+}
+
+function checkScriptMain(source: string, sdkTypes: string, stdlibTypes: string) {
+  return typecheckWithAmbient({
     source,
     modules: { "swarm-sdk": sdkTypes, stdlib: stdlibTypes },
     checkFile: `/// <reference path="./runtime-globals.d.ts" />
@@ -1877,6 +1894,4 @@ const _scriptMain: ScriptMain | (abstract new (id: string) => DurableObject<any>
 void _scriptMain;
 `,
   });
-  const warnings = scriptAppTypesWarnings(source, appTypesReport.omitted);
-  return result.ok && warnings.length > 0 ? { ok: true, warnings } : result;
 }

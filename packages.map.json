@@ -20,7 +20,6 @@
       "src/utils/short-id.ts",
       "src/be/date-utils.ts",
       "src/be/swarm-config-guard.ts",
-      "src/be/skill-parser.ts",
       "src/hooks/tool-loop-detection.ts",
       "src/vcs/"
     ],
@@ -107,7 +106,7 @@
       "src/memory/",
       "src/utils/page-session.ts"
     ],
-    "notes": "THE DB owner. Owns all of src/be/ EXCEPT the carve-outs to core-utils (date-utils, swarm-config-guard, skill-parser) and ai-pricing (modelsdev-cache.ts/.json, pricing-normalize). Includes src/be/seed-pricing.ts for Phase 1 (split deferred). src/memory/ (top-level, automatic-task-gate.ts) is NOT placed by §3.2; assigned here as memory-domain server code."
+    "notes": "THE DB owner. Owns all of src/be/ EXCEPT the carve-outs to core-utils (date-utils, swarm-config-guard) and ai-pricing (modelsdev-cache.ts/.json, pricing-normalize). Includes src/be/seed-pricing.ts for Phase 1 (split deferred). src/memory/ (top-level, automatic-task-gate.ts) is NOT placed by §3.2; assigned here as memory-domain server code."
   },
   "@swarm/workflows": {
     "layer": 4,

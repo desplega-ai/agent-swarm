@@ -643,92 +643,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/mcp-bridge": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Generic MCP tool proxy for the scripts SDK bridge */
-        post: {
-            parameters: {
-                query?: never;
-                header?: {
-                    /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
-                    "X-Runtime-Instance-ID"?: string;
-                    /** @description Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. */
-                    "Idempotency-Key"?: string;
-                };
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        tool: string;
-                        /** @default {} */
-                        args?: {
-                            [key: string]: unknown;
-                        };
-                        parentScriptRunId?: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Tool result */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-                /** @description Invalid tool name or args */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Tool not in SDK allowlist */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description Tool not found */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-                /** @description A call with the same Idempotency-Key is still running */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": components["schemas"]["ErrorResponse"];
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/used-by": {
         parameters: {
             query?: never;
@@ -4655,6 +4569,92 @@ export interface paths {
                 };
                 /** @description Too many concurrent bounded db-query executions; retry shortly */
                 429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/mcp-bridge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generic MCP tool proxy for the scripts SDK bridge */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    /** @description Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise. */
+                    "X-Runtime-Instance-ID"?: string;
+                    /** @description Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call. */
+                    "Idempotency-Key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        tool: string;
+                        /** @default {} */
+                        args?: {
+                            [key: string]: unknown;
+                        };
+                        parentScriptRunId?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Tool result */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Invalid tool name or args */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Tool not in SDK allowlist */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description Tool not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
+                /** @description A call with the same Idempotency-Key is still running */
+                409: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -9746,6 +9746,43 @@ export interface paths {
         get: operations["extensions_type_defs"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/replaced-assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List preserved local copies and the names of changed fields */
+        get: operations["extensions_replaced_assets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/extensions/{id}/assets/{kind}/{assetId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preserve a recovery copy and restore the reviewed extension asset
+         * @description Admins and operators can confirm a restore directly. A Lead must supply the approval request ID for this revision.
+         */
+        post: operations["extensions_restore_asset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -22858,6 +22895,7 @@ export interface paths {
                         "application/json": {
                             schedules: {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                replaces?: components["schemas"]["Replaces"];
                                 dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
@@ -22928,6 +22966,7 @@ export interface paths {
                                 taskTemplatePreview: string;
                             }[] | {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                replaces?: components["schemas"]["Replaces"];
                                 dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
@@ -23063,6 +23102,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            replaces?: components["schemas"]["Replaces"];
                             dependencyError?: string;
                             /** Format: uuid */
                             id: string;
@@ -23190,6 +23230,7 @@ export interface paths {
                         "application/json": {
                             schedule: {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                replaces?: components["schemas"]["Replaces"];
                                 dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
@@ -23335,6 +23376,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            replaces?: components["schemas"]["Replaces"];
                             dependencyError?: string;
                             /** Format: uuid */
                             id: string;
@@ -23475,6 +23517,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            replaces?: components["schemas"]["Replaces"];
                             dependencyError?: string;
                             /** Format: uuid */
                             id: string;
@@ -23692,6 +23735,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            replaces?: components["schemas"]["Replaces"];
                             dependencyError?: string;
                             /** Format: uuid */
                             id: string;
@@ -28543,6 +28587,11 @@ export interface paths {
                                 completed: number | null;
                                 failed: number | null;
                             };
+                            builtinExtensions: {
+                                enabled: boolean;
+                                degraded: boolean;
+                                requiredFailures: string[];
+                            };
                             steeringEnabled: boolean;
                             multiRuntimeEnabled: boolean;
                             devMode: boolean;
@@ -28767,6 +28816,7 @@ export interface paths {
                         "application/json": {
                             scheduledTasks: {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                replaces?: components["schemas"]["Replaces"];
                                 dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
@@ -28837,6 +28887,7 @@ export interface paths {
                                 favorite?: boolean;
                             }[] | {
                                 managedBy?: components["schemas"]["ManagedBy"];
+                                replaces?: components["schemas"]["Replaces"];
                                 dependencyError?: string;
                                 /** Format: uuid */
                                 id: string;
@@ -33370,6 +33421,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            replaces?: components["schemas"]["Replaces"];
                             dependencyError?: string;
                             /** Format: uuid */
                             id: string;
@@ -35642,6 +35694,9 @@ export interface components {
             description: string;
             /** @enum {string} */
             runtime: "api" | "worker";
+            /** @enum {string} */
+            source: "legacy" | "builtin" | "catalog" | "inline";
+            required: boolean;
             manifestJson: string;
             contentHash: string;
             version: number;
@@ -35750,6 +35805,90 @@ export interface components {
                 version: number;
                 enabled: boolean;
             } | null;
+        };
+        ReplacedAsset: {
+            extensionId: string;
+            extensionName: string;
+            version: number;
+            /** @enum {string} */
+            kind: "script" | "skill" | "workflow" | "schedule";
+            /** Format: uuid */
+            assetId: string;
+            name: string;
+            differingFields: string[];
+            reviewRevision: string;
+        };
+        RestoreAssetResult: {
+            asset: {
+                /** @enum {string} */
+                kind: "script" | "skill" | "workflow" | "schedule";
+                /** Format: uuid */
+                id: string;
+                name: string;
+                managedBy: components["schemas"]["ManagedBy"];
+            };
+            /** Format: uuid */
+            recoveryCopyId: string;
+        };
+        BuiltinExtensionManifest: {
+            $schema?: string;
+            name: string;
+            description: string;
+            version: string;
+            /** @enum {string} */
+            runtime: "api" | "worker";
+            assets: {
+                hooks?: string;
+                scripts?: {
+                    /** @description Global script name. Must start with `<extension name>-`. */
+                    name: string;
+                    /** @description Bundle path of the script source. */
+                    file: string;
+                    description: string;
+                    /** @description Defaults to `description`. */
+                    intent?: string;
+                }[];
+                schedules?: {
+                    /** @description Schedule name. Must start with `<extension name>-`. */
+                    name: string;
+                    description?: string;
+                    /** @description Name of a script declared in assets.scripts. */
+                    script?: string;
+                    /** @description Name of a workflow declared in this bundle. */
+                    workflow?: string;
+                    /** @description Bundle path of the Markdown task prompt. */
+                    task?: string;
+                    taskType?: string;
+                    tags?: string[];
+                    /** @enum {string} */
+                    modelTier?: "smol" | "regular" | "smart" | "ultra";
+                    requires?: ("slack" | "github" | "linear" | "jira" | "gsc" | "agentmail" | "agentfs")[];
+                    placeholders?: string[];
+                    cronExpression?: string;
+                    intervalMs?: number;
+                    timezone?: string;
+                    args?: {
+                        [key: string]: unknown;
+                    };
+                }[];
+                workflows?: {
+                    /** @description Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`. */
+                    file: string;
+                }[];
+                skills?: {
+                    /** @description Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`. */
+                    dir: string;
+                }[];
+                agentProfiles?: {
+                    name: string;
+                    dir: string;
+                }[];
+            };
+            /** Format: uri */
+            homepage?: string;
+            author?: string;
+            /** @description Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`. */
+            toolSources?: ("mcp" | "native")[];
         };
         ExtensionVersion: {
             id: string;
@@ -36241,6 +36380,10 @@ export interface components {
             fidelity: "exact" | "estimate";
             estTokens: number;
         };
+        Replaces: {
+            extensionId: string;
+            extensionName: string;
+        } | null;
         ScriptRun: {
             objectScriptId?: string;
             objectId?: string;
@@ -36372,6 +36515,7 @@ export interface components {
         };
         Skill: {
             managedBy?: components["schemas"]["ManagedBy"];
+            replaces?: components["schemas"]["Replaces"];
             id: string;
             name: string;
             description: string;
@@ -36656,6 +36800,7 @@ export interface components {
         };
         Workflow: {
             managedBy?: components["schemas"]["ManagedBy"];
+            replaces?: components["schemas"]["Replaces"];
             dependencyError?: string;
             /** Format: uuid */
             id: string;
@@ -37600,6 +37745,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description The extension name is reserved for a built-in package */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     extensions_catalog: {
@@ -37664,6 +37818,96 @@ export interface operations {
             };
         };
     };
+    extensions_replaced_assets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Local copies available for review */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        assets: components["schemas"]["ReplacedAsset"][];
+                    };
+                };
+            };
+        };
+    };
+    extensions_restore_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                kind: "script" | "skill" | "workflow" | "schedule";
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reviewRevision: string;
+                    /** Format: uuid */
+                    approvalRequestId?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Restored asset and independent recovery copy */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreAssetResult"];
+                };
+            };
+            /** @description Invalid restore request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The caller lacks permission or a matching admin approval */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The review is stale or the server cannot preserve the copy. Request a fresh review. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server cannot restore this asset */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     extensions_get: {
         parameters: {
             query?: never;
@@ -37683,7 +37927,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         extension: components["schemas"]["Extension"];
-                        manifest: components["schemas"]["ExtensionManifest"];
+                        manifest: components["schemas"]["ExtensionManifest"] | components["schemas"]["BuiltinExtensionManifest"];
                         operations: string[];
                         activeOperations: string[];
                         files: {
@@ -37771,7 +38015,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Enabled extensions cannot be uninstalled */
+            /** @description Enabled or built-in extensions cannot be uninstalled */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -38004,6 +38248,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description Required built-in extensions must stay enabled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     extensions_activate_version: {
@@ -38054,6 +38307,15 @@ export interface operations {
             };
             /** @description Extension or version not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Only a server upgrade can activate a built-in version */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -40973,6 +41235,7 @@ export interface operations {
                     "application/json": {
                         scripts: {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            replaces?: components["schemas"]["Replaces"];
                             id: string;
                             name: string;
                             /** @enum {string} */
@@ -41059,6 +41322,7 @@ export interface operations {
                     "application/json": {
                         script: {
                             managedBy?: components["schemas"]["ManagedBy"];
+                            replaces?: components["schemas"]["Replaces"];
                             id: string;
                             name: string;
                             /** @enum {string} */

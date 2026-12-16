@@ -29,7 +29,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useIsPhone } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
-import { MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
+import { BUILTIN_EXTENSIONS_MIN_VERSION, MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { formatSmartTime } from "@/lib/utils";
 
 // Server cap on GET /api/script-runs.
@@ -48,7 +48,9 @@ export default function ScriptDetailPage() {
   const { copy } = useCopyToClipboard();
   const { data: script, isLoading } = useScript(id ?? "");
   const { supported: showOwner } = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
+  const { supported: showBuiltins } = useFeatureGate(BUILTIN_EXTENSIONS_MIN_VERSION);
   const managedBy = showOwner ? (script?.managedBy ?? null) : null;
+  const replaces = showBuiltins && !script?.managedBy ? (script?.replaces ?? null) : null;
   const durable = isDurableSignature(script?.signature);
   // Objects exist only on durable scripts; the API tab only on the others.
   const activeTab: Tab =
@@ -185,8 +187,14 @@ export default function ScriptDetailPage() {
         description={script.description || undefined}
       />
 
-      {managedBy ? (
-        <ManagedNotice managedBy={managedBy} kind="script" id={script.id} name={script.name} />
+      {managedBy || replaces ? (
+        <ManagedNotice
+          managedBy={managedBy}
+          replaces={replaces}
+          kind="script"
+          id={script.id}
+          name={script.name}
+        />
       ) : null}
 
       <Tabs

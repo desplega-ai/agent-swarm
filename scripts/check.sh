@@ -5,7 +5,7 @@
 #   2. Biome (read-only, like CI's `bun run lint`) on changed files it lints in CI
 #   3. anti-slop Oxlint rules (`bun run lint:slop`, whole scope, about 5 s)
 #   4. `bun check` (Bun's built-in type checker) on the root project, plus
-#      apps/ui when it changed
+#      packages/extensions and apps/ui when they changed
 #   5. drift: only the generators whose inputs changed (CI's trigger filters);
 #      fails when regenerating changes a checked-in output
 #   6. no new unit tests outside scripts/unit-test-allowlist.txt
@@ -39,7 +39,7 @@ for arg in "$@"; do
 done
 
 # Directories CI runs Biome on: root `bun run lint` plus apps/ui's own lint.
-BIOME_SCOPE='^(src/|apps/evals/|apps/ui/|packages/ui-e2e/|packages/model-routing/|packages/agent-swarm-sdk/)'
+BIOME_SCOPE='^(src/|apps/evals/|apps/ui/|packages/ui-e2e/|packages/extensions/|packages/model-routing/|packages/agent-swarm-sdk/)'
 
 # Wall time per step: each step() closes the one before it; the EXIT trap closes
 # the last one (also on failure) and prints the table.
@@ -139,7 +139,12 @@ bun run lint:slop
 step "bun check (root)"
 bun run tsc:check
 
-if grep -q '^apps/ui/' <<<"$changed"; then
+if grep -q '^packages/extensions/' <<<"$touched"; then
+  step "tsc (packages/extensions)"
+  bun run --cwd packages/extensions tsc
+fi
+
+if grep -qE '^(apps/ui/|packages/extensions/)' <<<"$touched"; then
   step "bun check -b (apps/ui)"
   (cd apps/ui && bun check -b)
 fi
@@ -148,11 +153,11 @@ fi
 # about a minute; a transitive reorder from elsewhere in src/ still fails only in
 # CI. Widen to CI's filter if that starts costing first-push reds.
 drift "script SDK types" \
-  '^(src/tools/|src/be/scripts/|src/scripts-runtime/|src/extensions/|src/types\.ts$|scripts/(bundle-(script|extension)-types\.ts|check-script-types-freshness\.sh)$)' \
+  '^(packages/extensions/|src/tools/|src/be/scripts/|src/scripts-runtime/|src/extensions/|src/types\.ts$|scripts/(bundle-(script|extension)-types\.ts|check-script-types-freshness\.sh)$)' \
   "src/scripts-runtime/types/ src/extensions/contract-types.generated.ts" \
   bash -c 'bun run build:script-types && bun run build:extension-types'
 drift "openapi" \
-  '^(src/http/|src/types\.ts$|scripts/generate-openapi\.ts$|openapi\.json$|docs-site/content/docs/api-reference/|package\.json$)' \
+  '^(packages/extensions/|src/http/|src/types\.ts$|scripts/generate-openapi\.ts$|openapi\.json$|docs-site/content/docs/api-reference/|package\.json$)' \
   "openapi.json docs-site/content/docs/api-reference/ docs-site/public/openapi.d.ts" \
   bun run docs:openapi
 drift "pi-skills" \
@@ -164,9 +169,15 @@ drift "seeded skill files and SKILL.md" \
   "templates/skills/ src/be/seed-skills/bundled-files.generated.json" \
   bash -c 'bun run build:skill-md && bun run build:seed-skill-files'
 drift "extension catalog and manifest schema" \
-  '^(templates/extensions/|src/types\.ts$|src/extensions/|scripts/build-extension-(catalog|manifest-schema)\.ts$)' \
+  '^(packages/extensions/|templates/extensions/|src/types\.ts$|src/extensions/|scripts/build-extension-(catalog|manifest-schema)\.ts$)' \
   "src/extensions/catalog.generated.json templates/extensions/manifest.schema.json" \
   bash -c 'bun run build:extension-catalog && bun run build:extension-schema'
+
+if grep -qE '^(templates/(skills|workflows|schedules)/|src/|packages/|package\.json$|bun\.lock$|bunfig\.toml$|tsconfig\.json$|scripts/check-builtin-extension-groups(\.test)?\.ts$)' <<<"$touched"; then
+  step "built-in extension groups"
+  bun run check:builtin-extension-groups
+  bun test scripts/check-builtin-extension-groups.test.ts
+fi
 
 if grep -q '^scripts/e2e/scenarios/' <<<"$changed"; then
   step "e2e scenario orders (vs origin/main and open PRs)"

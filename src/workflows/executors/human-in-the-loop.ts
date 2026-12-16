@@ -5,7 +5,7 @@ import {
 } from "../../be/approval-config-question";
 import { getUserGrant } from "../../be/rbac-roles";
 import { can, isRbacEnabled } from "../../rbac";
-import type { ExecutorMeta } from "../../types";
+import { ApproverConfigSchema, type ExecutorMeta } from "../../types";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { dispatchApprovalNotifications } from "../approval-notifications";
 import type { ExecutorDependencies, ExecutorInput, ExecutorResult } from "./base";
@@ -75,11 +75,7 @@ const QuestionSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
-export const ApproverConfigSchema = z.object({
-  users: z.array(z.string()).optional(),
-  roles: z.array(z.string()).optional(),
-  policy: z.union([z.literal("any"), z.literal("all"), z.object({ min: z.number().int().min(1) })]),
-});
+export { ApproverConfigSchema };
 
 export const NotificationConfigSchema = z.object({
   channel: z.enum(["slack", "email", "telegram"]),

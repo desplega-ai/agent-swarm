@@ -1,5 +1,3 @@
-import type { ExtensionPrincipal } from "../rbac/types";
-
 export const EXTENSION_STATE_OPERATIONS = ["kv-get", "kv-set", "kv-incr", "kv-delete"] as const;
 
 type CatalogRuntimePolicy = {
@@ -36,7 +34,7 @@ export function catalogExtensionOperations(name: string): string[] {
 }
 
 export function extensionCanAccessState(
-  principal: Pick<ExtensionPrincipal, "extensionId" | "operations">,
+  principal: { extensionId: string; operations: readonly string[] },
   namespace: string,
 ): boolean {
   return (

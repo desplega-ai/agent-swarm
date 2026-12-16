@@ -291,6 +291,8 @@ export const DEFERRED_TOOLS = new Set([
   "extension-catalog",
   "extension-install",
   "extension-list",
+  "extension-replaced-assets",
+  "extension-restore-asset",
   "runtime-pool-list",
   "runtime-pool-upsert",
   "runtime-pool-delete",

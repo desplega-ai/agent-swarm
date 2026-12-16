@@ -1,11 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
-import type { Extension, ExtensionInstallInput, ExtensionPatchInput } from "@/api/types";
-import { api } from "../client";
+import type {
+  Extension,
+  ExtensionInstallInput,
+  ExtensionPatchInput,
+  RestoreAssetRequest,
+} from "@/api/types";
+import { api, ExtensionRestoreError } from "../client";
 import { useInvalidateAssets } from "./use-assets";
 
 /** Run-log tail refresh cadence while the detail page is mounted. */
 const RUNS_REFETCH_MS = 10_000;
+
+/** One list for every extension. The detail sheet filters it by extension. */
+const REPLACED_ASSETS_KEY = ["extension-replaced-assets"] as const;
 
 export function useExtensions() {
   return useQuery({
@@ -86,6 +94,20 @@ export function useExtensionTypeDefs() {
   });
 }
 
+/**
+ * User copies that replace built-in assets. Gate the call on the API version:
+ * older servers do not serve the route.
+ */
+export function useReplacedAssets({ enabled = true }: ExtensionQueryOptions = {}) {
+  return useQuery({
+    queryKey: REPLACED_ASSETS_KEY,
+    queryFn: () => api.fetchReplacedAssets(),
+    // Edits on any of the four asset pages can change the review revision.
+    staleTime: 0,
+    enabled,
+  });
+}
+
 /** Predefined bundles from `templates/extensions/`, each with its installed state. */
 export function useExtensionCatalog() {
   return useQuery({
@@ -105,6 +127,8 @@ function useExtensionInvalidator() {
     invalidateAssets();
     void queryClient.invalidateQueries({ queryKey: ["extensions"] });
     void queryClient.invalidateQueries({ queryKey: ["extension-catalog"] });
+    // A lifecycle write can change the active package, so every review revision can change.
+    void queryClient.invalidateQueries({ queryKey: REPLACED_ASSETS_KEY });
     if (id) {
       void queryClient.invalidateQueries({ queryKey: ["extension", id] });
       void queryClient.invalidateQueries({ queryKey: ["extension-versions", id] });
@@ -170,5 +194,21 @@ export function useActivateExtensionVersion(id: string) {
   return useMutation({
     mutationFn: (version: number) => api.activateExtensionVersion(id, version),
     onSuccess: () => invalidate(id),
+  });
+}
+
+/**
+ * Restore the reviewed extension version of one replaced asset. Success and a
+ * stale review (409) both refresh the replaced list, the extension and the
+ * asset queries, so the page shows the current state and a fresh revision.
+ */
+export function useRestoreExtensionAsset(extensionId: string) {
+  const invalidate = useExtensionInvalidator();
+  return useMutation({
+    mutationFn: (input: RestoreAssetRequest) => api.restoreExtensionAsset(extensionId, input),
+    onSuccess: () => invalidate(extensionId),
+    onError: (error) => {
+      if (error instanceof ExtensionRestoreError && error.status === 409) invalidate(extensionId);
+    },
   });
 }

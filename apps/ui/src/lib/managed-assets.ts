@@ -7,6 +7,13 @@ import type { AssetForkKind, ManagedBy } from "../api/types";
 export const MANAGED_ASSETS_MIN_VERSION = "2.19.6";
 
 /**
+ * The first API release that installs built-in extensions, reports `replaces`
+ * on replaced assets and serves replacement review and restore routes.
+ * Gate built-in extension controls with `useFeatureGate` on it.
+ */
+export const BUILTIN_EXTENSIONS_MIN_VERSION = "2.19.6";
+
+/**
  * True when the user can change `field`. An unmanaged asset allows every field.
  * A managed asset allows only the fields the server lists in `operatorFields`.
  */
@@ -54,6 +61,11 @@ export function operatorFieldLabels(managedBy: ManagedBy): string[] {
 /** Settings page of the extension that owns an asset. */
 export function extensionHref(extensionId: string): string {
   return `/settings/extensions/${encodeURIComponent(extensionId)}`;
+}
+
+/** Settings page of an extension scrolled to a replaced asset entry. */
+export function replacementHref(extensionId: string, assetId: string): string {
+  return `${extensionHref(extensionId)}#replacement-${encodeURIComponent(assetId)}`;
 }
 
 /**

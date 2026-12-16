@@ -1,37 +1,34 @@
 #!/usr/bin/env bun
-/**
- * Seed the built-in entity catalog into the swarm database.
- *
- * The catalog source of truth lives under `src/be/` (scripts in
- * `src/be/seed-scripts/`; future kinds register their own seeder). It is also
- * seeded automatically at API boot — see `src/http/index.ts`. This runner
- * applies the same catalog to a database on demand: useful for a fresh dev DB,
- * after a DB reset, or after editing a catalog entry.
- *
- * Re-seeding is version-aware: a pristine entity updates when its source
- * changes, a user-modified one is preserved. See `src/be/seed`.
- *
- * Usage:
- *   bun run seed:scripts
- *   DATABASE_PATH=./my.sqlite bun run seed:scripts
- */
+/** Apply the same ownership conversion, provisioning and selected catalog as API startup. */
+import { closeDatabase, initDb, isPostgresEngine, startPostgres } from "../src/be/db";
+import { upgradeExtensionAssetHashes } from "../src/be/extensions/asset-hash-upgrade";
+import { runBuiltinExtensionsAtBoot } from "../src/be/extensions/builtin-install";
+import { setDeploymentEnvReader } from "../src/be/memory";
+import { loadSecretRegistry } from "../src/be/secret-registry";
+import { getDeploymentEnvValue, loadGlobalConfigsIntoEnv } from "../src/http/core";
+import { scrubSecrets } from "../src/utils/secret-scrubber";
 
-import { initDb } from "../src/be/db";
-import { loadGlobalConfigsIntoEnv } from "../src/http/core";
-
-const dbPath = process.env.DATABASE_PATH ?? "./agent-swarm-db.sqlite";
-console.log(`[seed] database: ${dbPath}`);
-initDb(dbPath);
-await loadGlobalConfigsIntoEnv(true);
-
-// Catalog modules read startup flags when imported, after stored config wins
-// over the deployment env, just like the API boot path.
-const { runAllSeeders } = await import("../src/be/seed");
-const results = await runAllSeeders();
-const failed = results.reduce((n, r) => n + r.failed.length, 0);
-if (failed > 0) {
-  console.error(`[seed] ${failed} entit(ies) failed to seed — see errors above.`);
-  process.exit(1);
+async function install(): Promise<boolean> {
+  try {
+    if (isPostgresEngine()) await startPostgres();
+    else initDb(process.env.DATABASE_PATH ?? "./agent-swarm-db.sqlite");
+    await loadGlobalConfigsIntoEnv(true);
+    setDeploymentEnvReader(getDeploymentEnvValue);
+    await loadSecretRegistry();
+    await upgradeExtensionAssetHashes();
+    return await runBuiltinExtensionsAtBoot();
+  } finally {
+    await closeDatabase();
+  }
 }
-console.log("[seed] done.");
-process.exit(0);
+
+try {
+  if (await install()) {
+    console.log("[seed] done.");
+    process.exit(0);
+  }
+  console.error("[seed] Installation failed. See the messages above.");
+} catch (error) {
+  console.error("[seed]", scrubSecrets(error instanceof Error ? error.message : String(error)));
+}
+process.exit(1);

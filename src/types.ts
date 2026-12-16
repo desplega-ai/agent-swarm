@@ -2,8 +2,68 @@
 // OpenAPI components (`.openapi("AgentTask")`) so route response schemas that
 // reference them emit `$ref`s and SDK generators produce named types.
 
+import {
+  type AgentProfile,
+  AgentProfileDeleteSchema,
+  type AgentProfilePayload,
+  AgentProfilePayloadSchema,
+  AgentProfileSchema,
+  AgentProfileSummarySchema,
+  type AgentProfileUpdate,
+  AgentProfileUpdateSchema,
+  type AssetForkInput,
+  AssetForkInputSchema,
+  type AssetForkKind,
+  AssetForkKindSchema,
+  type AssetForkResult,
+  AssetForkResultSchema,
+  type AutomationIntegrationId,
+  AutomationIntegrationIdSchema,
+  BuiltinExtensionManifestSchema,
+  checkExtensionInstallSource,
+  type Extension,
+  type ExtensionAgentProfileAsset,
+  ExtensionAgentProfileAssetSchema,
+  type ExtensionAssetState,
+  ExtensionAssetStateSchema,
+  ExtensionCatalogItemSchema,
+  ExtensionDetailSchema,
+  type ExtensionFile,
+  ExtensionFileSchema,
+  type ExtensionInstallBody,
+  ExtensionInstallBodySchema,
+  ExtensionManagedAssetSchema,
+  type ExtensionManifest,
+  ExtensionManifestSchema,
+  type ExtensionRun,
+  ExtensionRunSchema,
+  type ExtensionScheduleAsset,
+  ExtensionScheduleAssetSchema,
+  ExtensionSchema,
+  type ExtensionScriptAsset,
+  ExtensionScriptAssetSchema,
+  type ExtensionSkillAsset,
+  ExtensionSkillAssetSchema,
+  type ExtensionSource,
+  ExtensionSourceSchema,
+  type ExtensionStatus,
+  ExtensionStatusSchema,
+  type ExtensionVersion,
+  ExtensionVersionSchema,
+  type ExtensionWorkflowAsset,
+  ExtensionWorkflowAssetSchema,
+  type ForkPackageDependency,
+  ForkPackageDependencySchema,
+  type ManagedBy,
+  ManagedBySchema,
+  type ModelTier,
+  ModelTierSchema,
+  type Replaces,
+  ReplacesSchema,
+  type ScriptScope,
+  ScriptScopeSchema,
+} from "@desplega/extensions/schemas";
 import { normalizeAssetKey } from "./assets/key";
-import { isSafeBundlePath } from "./extensions/bundle-path";
 import { THEME_IMPORT_FORMATS } from "./themes/import";
 import { MAX_PROFILE_FILE_LENGTH } from "./utils/constants";
 import { z } from "./utils/zod-openapi";
@@ -39,50 +99,13 @@ export const AssetEntityTypeSchema = z.enum([
 ]);
 export type AssetEntityType = z.infer<typeof AssetEntityTypeSchema>;
 
-export const AssetForkKindSchema = z.enum([
-  "script",
-  "schedule",
-  "workflow",
-  "skill",
-  "agent-profile",
-]);
-export type AssetForkKind = z.infer<typeof AssetForkKindSchema>;
-
-export const AssetForkInputSchema = z
-  .object({
-    kind: AssetForkKindSchema,
-    id: z.string().uuid(),
-    name: z
-      .string()
-      .trim()
-      .min(1)
-      .max(200)
-      .regex(/^[^\r\n\0]+$/),
-  })
-  .strict();
-export type AssetForkInput = z.infer<typeof AssetForkInputSchema>;
-
-export const ForkPackageDependencySchema = z.object({
-  reference: z.string(),
-  targetKind: z.enum(["script", "workflow"]),
-  targetId: z.string(),
-  targetName: z.string(),
-  scope: z.enum(["global", "agent", "swarm"]),
-  scopeId: z.string().nullable(),
-  extensionId: z.string(),
-  extensionName: z.string(),
-});
-export type ForkPackageDependency = z.infer<typeof ForkPackageDependencySchema>;
-
-export const AssetForkResultSchema = z
-  .object({
-    kind: AssetForkKindSchema,
-    id: z.string().uuid(),
-    name: z.string(),
-    dependencies: z.array(ForkPackageDependencySchema),
-  })
-  .openapi("AssetForkResult");
-export type AssetForkResult = z.infer<typeof AssetForkResultSchema>;
+export {
+  AssetForkInputSchema,
+  AssetForkKindSchema,
+  AssetForkResultSchema,
+  ForkPackageDependencySchema,
+};
+export type { AssetForkInput, AssetForkKind, AssetForkResult, ForkPackageDependency };
 
 export const AssetProviderRefSchema = z
   .object({
@@ -125,16 +148,14 @@ export const AssetSummarySchema = z
 export type AssetSummary = z.infer<typeof AssetSummarySchema>;
 
 // ─── Model Tiers ─────────────────────────────────────────────────────────────
-// Merged from the former `src/model-tiers.ts` to dissolve the benign
-// `types` ↔ `model-tiers` import cycle (cycle-break #1; prep for the
-// `@swarm/types` monorepo package). `ModelTierSchema` is a runtime VALUE that is
-// referenced later in this file (e.g. the task/schedule schemas), so this
-// section must stay above its first use. `ProviderName` is referenced only as a
-// TYPE below; it is declared further down this same module and type references
-// are hoisted, so the forward reference is safe.
+// `ModelTierSchema` lives in @desplega/extensions/schemas, because extension schedules use it.
+// It is imported at the top of this module, so later schemas can use it.
+// `ProviderName` is referenced only as a TYPE below. It is declared further
+// down this same module and type references are hoisted, so the forward
+// reference is safe.
 
-export const ModelTierSchema = z.enum(["smol", "regular", "smart", "ultra"]);
-export type ModelTier = z.infer<typeof ModelTierSchema>;
+export { ModelTierSchema };
+export type { ModelTier };
 
 export const MODEL_TIERS = ModelTierSchema.options;
 
@@ -1566,6 +1587,13 @@ export const UserMergeJobSchema = z
 
 export type UserMergeJob = z.infer<typeof UserMergeJobSchema>;
 
+export const ApproverConfigSchema = z.object({
+  users: z.array(z.string()).optional(),
+  roles: z.array(z.string()).optional(),
+  policy: z.union([z.literal("any"), z.literal("all"), z.object({ min: z.number().int().min(1) })]),
+});
+export type ApproverConfig = z.infer<typeof ApproverConfigSchema>;
+
 export const RbacRoleSchema = z
   .object({
     id: z.string(),
@@ -2513,32 +2541,29 @@ export type SwarmEvent = z.infer<typeof SwarmEventSchema>;
 // Scheduled Task Types
 // ============================================================================
 
-export const AutomationIntegrationIdSchema = z.enum([
-  "slack",
-  "github",
-  "linear",
-  "jira",
-  "gsc",
-  "agentmail",
-  "agentfs",
-]);
-export type AutomationIntegrationId = z.infer<typeof AutomationIntegrationIdSchema>;
+export { AutomationIntegrationIdSchema };
+export type { AutomationIntegrationId };
 
 export const ScheduledTaskTargetTypeSchema = z.enum(["agent-task", "workflow", "script"]);
 export type ScheduledTaskTargetType = z.infer<typeof ScheduledTaskTargetTypeSchema>;
 
-export const ManagedBySchema = z
-  .object({
-    extensionId: z.string(),
-    extensionName: z.string(),
-    operatorFields: z.array(z.string()),
-  })
-  .openapi("ManagedBy");
-export type ManagedBy = z.infer<typeof ManagedBySchema>;
+export { ManagedBySchema, ReplacesSchema };
+export {
+  type ReplacedAsset,
+  type ReplacedAssetKind,
+  ReplacedAssetKindSchema,
+  ReplacedAssetSchema,
+  type RestoreAssetInput,
+  RestoreAssetInputSchema,
+  type RestoreAssetResult,
+  RestoreAssetResultSchema,
+} from "@desplega/extensions/schemas";
+export type { ManagedBy, Replaces };
 
 export const ScheduledTaskSchema = z
   .object({
     managedBy: ManagedBySchema.nullable().optional(),
+    replaces: ReplacesSchema.nullable().optional(),
     dependencyError: z.string().optional(),
     id: z.uuid(),
     key: AssetKeySchema,
@@ -3665,6 +3690,7 @@ export type WorkflowSnapshot = z.infer<typeof WorkflowSnapshotSchema>;
 export const WorkflowSchema = z
   .object({
     managedBy: ManagedBySchema.nullable().optional(),
+    replaces: ReplacesSchema.nullable().optional(),
     dependencyError: z.string().optional(),
     id: z.string().uuid(),
     key: AssetKeySchema,
@@ -4372,8 +4398,8 @@ export type PromptTemplateHistory = z.infer<typeof PromptTemplateHistorySchema>;
 // Script Types
 // ============================================================================
 
-export const ScriptScopeSchema = z.enum(["global", "agent"]);
-export type ScriptScope = z.infer<typeof ScriptScopeSchema>;
+export { ScriptScopeSchema };
+export type { ScriptScope };
 
 export const ScriptFsModeSchema = z.enum(["none", "workspace-rw"]);
 export type ScriptFsMode = z.infer<typeof ScriptFsModeSchema>;
@@ -4384,6 +4410,7 @@ export type ScriptExecutorName = z.infer<typeof ScriptExecutorNameSchema>;
 export const ScriptRecordSchema = z
   .object({
     managedBy: ManagedBySchema.nullable().optional(),
+    replaces: ReplacesSchema.nullable().optional(),
     id: z.string(),
     name: z.string(),
     scope: ScriptScopeSchema,
@@ -4431,194 +4458,53 @@ export type ScriptVersionRecord = z.infer<typeof ScriptVersionRecordSchema>;
 // Extension Types
 // ============================================================================
 
-const ExtensionNameSchema = z
-  .string()
-  .min(1)
-  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "must be a lowercase slug");
-
-const SemverSchema = z
-  .string()
-  .regex(
-    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/,
-    "must be a semantic version",
-  );
-
-const ExtensionBundlePathSchema = z
-  .string()
-  .min(1)
-  .refine(
-    isSafeBundlePath,
-    "Must be a relative POSIX file path without empty, dot, or parent segments, at most 256 characters",
-  );
-
-export const ExtensionAssetStateSchema = z.enum(["managed", "replaced"]);
-export type ExtensionAssetState = z.infer<typeof ExtensionAssetStateSchema>;
-
-const ExtensionAssetNameSchema = z.string().min(1).max(200);
-
-export const ExtensionScriptAssetSchema = z
-  .object({
-    name: ExtensionAssetNameSchema.describe(
-      "Global script name. Must start with `<extension name>-`.",
-    ),
-    file: ExtensionBundlePathSchema.describe("Bundle path of the script source."),
-    description: z.string().min(1),
-    intent: z.string().min(1).optional().describe("Defaults to `description`."),
-  })
-  .strict();
-export type ExtensionScriptAsset = z.infer<typeof ExtensionScriptAssetSchema>;
-
-export const ExtensionScheduleAssetSchema = z
-  .object({
-    name: ExtensionAssetNameSchema.describe("Schedule name. Must start with `<extension name>-`."),
-    description: z.string().min(1).optional(),
-    script: ExtensionAssetNameSchema.optional().describe(
-      "Name of a script declared in assets.scripts.",
-    ),
-    workflow: ExtensionAssetNameSchema.optional().describe(
-      "Name of a workflow declared in this bundle.",
-    ),
-    task: ExtensionBundlePathSchema.optional().describe("Bundle path of the Markdown task prompt."),
-    taskType: z.string().max(50).optional(),
-    tags: z.array(z.string()).readonly().optional(),
-    modelTier: ModelTierSchema.optional(),
-    requires: z.array(AutomationIntegrationIdSchema).readonly().optional(),
-    placeholders: z.array(z.string().min(1)).readonly().optional(),
-    cronExpression: z.string().min(1).optional(),
-    intervalMs: z.number().int().positive().optional(),
-    timezone: z.string().min(1).optional(),
-    args: z.record(z.string(), z.unknown()).optional(),
-  })
-  .strict()
-  .superRefine((schedule, ctx) => {
-    if (
-      [schedule.script, schedule.workflow, schedule.task].filter((target) => target !== undefined)
-        .length !== 1
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "A schedule needs exactly one target: script, workflow, or task",
-      });
-    }
-    if ((schedule.cronExpression === undefined) === (schedule.intervalMs === undefined)) {
-      ctx.addIssue({
-        code: "custom",
-        message: "A schedule needs exactly one timing mode: cronExpression or intervalMs",
-      });
-    }
-    if (schedule.script === undefined && schedule.args !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["args"],
-        message: "Only script schedules accept args",
-      });
-    }
-    if (schedule.task === undefined) {
-      for (const field of ["taskType", "tags", "modelTier"] as const) {
-        if (schedule[field] !== undefined)
-          ctx.addIssue({
-            code: "custom",
-            path: [field],
-            message: "Only task schedules accept this field",
-          });
-      }
-    }
-  });
-export type ExtensionScheduleAsset = z.infer<typeof ExtensionScheduleAssetSchema>;
-
-export const ExtensionWorkflowAssetSchema = z
-  .object({
-    file: ExtensionBundlePathSchema.describe(
-      "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`.",
-    ),
-  })
-  .strict();
-export type ExtensionWorkflowAsset = z.infer<typeof ExtensionWorkflowAssetSchema>;
-
-export const ExtensionSkillAssetSchema = z
-  .object({
-    dir: ExtensionBundlePathSchema.describe(
-      "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`.",
-    ),
-  })
-  .strict();
-export type ExtensionSkillAsset = z.infer<typeof ExtensionSkillAssetSchema>;
-
-export const ExtensionAgentProfileAssetSchema = z
-  .object({
-    name: ExtensionAssetNameSchema,
-    dir: ExtensionBundlePathSchema,
-  })
-  .strict();
-export type ExtensionAgentProfileAsset = z.infer<typeof ExtensionAgentProfileAssetSchema>;
-
-/** A reusable worker template. Installation never executes its files. */
-export const AgentProfilePayloadSchema = z
-  .object({
-    sourceTemplateName: z.string().min(1),
-    description: z.string(),
-    agentDefaults: z
-      .object({
-        role: z
-          .string()
-          .trim()
-          .min(1)
-          .max(100)
-          .refine(
-            (role) => !["lead", "extension"].includes(role.trim().toLowerCase()),
-            "A profile must declare a worker role",
-          ),
-        capabilities: z.array(z.string()),
-        maxTasks: z.number().int().min(1).max(100),
-        isLead: z.literal(false),
-      })
-      .strict(),
-    files: z
-      .object({
-        claudeMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
-        soulMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
-        identityMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
-        toolsMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
-        heartbeatMd: z.string().max(MAX_PROFILE_FILE_LENGTH),
-        setupScript: z.string().max(MAX_PROFILE_FILE_LENGTH),
-      })
-      .strict(),
-  })
-  .strict();
-export type AgentProfilePayload = z.infer<typeof AgentProfilePayloadSchema>;
-
-export const AgentProfileUpdateSchema = AgentProfilePayloadSchema.partial()
-  .extend({
-    revision: z.number().int().positive(),
-    name: z.string().trim().min(1).max(200).optional(),
-    agentDefaults: AgentProfilePayloadSchema.shape.agentDefaults.partial().optional(),
-    files: AgentProfilePayloadSchema.shape.files.partial().optional(),
-  })
-  .strict();
-export type AgentProfileUpdate = z.infer<typeof AgentProfileUpdateSchema>;
-
-export const AgentProfileDeleteSchema = z
-  .object({ revision: z.number().int().positive() })
-  .strict();
-
-export const AgentProfileSummarySchema = z
-  .object({
-    id: z.string(),
-    name: z.string(),
-    description: z.string(),
-    revision: z.number().int().positive(),
-    available: z.boolean(),
-    managedBy: ManagedBySchema.nullable().optional(),
-    hasSetupScript: z.boolean(),
-    canEdit: z.boolean(),
-  })
-  .openapi("AgentProfileSummary");
-export const AgentProfileSchema = AgentProfileSummarySchema.extend({
-  sourceTemplateName: z.string(),
-  agentDefaults: AgentProfilePayloadSchema.shape.agentDefaults,
-  files: AgentProfilePayloadSchema.shape.files,
-}).openapi("AgentProfile");
-export type AgentProfile = z.infer<typeof AgentProfileSchema>;
+// Manifests, assets, rows, versions, runs, install bodies, and agent profiles
+// live in @desplega/extensions/schemas. This module re-exports them for host code.
+export {
+  AgentProfileDeleteSchema,
+  AgentProfilePayloadSchema,
+  AgentProfileSchema,
+  AgentProfileSummarySchema,
+  AgentProfileUpdateSchema,
+  BuiltinExtensionManifestSchema,
+  checkExtensionInstallSource,
+  ExtensionAgentProfileAssetSchema,
+  ExtensionAssetStateSchema,
+  ExtensionCatalogItemSchema,
+  ExtensionDetailSchema,
+  ExtensionFileSchema,
+  ExtensionInstallBodySchema,
+  ExtensionManagedAssetSchema,
+  ExtensionManifestSchema,
+  ExtensionRunSchema,
+  ExtensionScheduleAssetSchema,
+  ExtensionSchema,
+  ExtensionScriptAssetSchema,
+  ExtensionSkillAssetSchema,
+  ExtensionSourceSchema,
+  ExtensionStatusSchema,
+  ExtensionVersionSchema,
+  ExtensionWorkflowAssetSchema,
+};
+export type {
+  AgentProfile,
+  AgentProfilePayload,
+  AgentProfileUpdate,
+  Extension,
+  ExtensionAgentProfileAsset,
+  ExtensionAssetState,
+  ExtensionFile,
+  ExtensionInstallBody,
+  ExtensionManifest,
+  ExtensionRun,
+  ExtensionScheduleAsset,
+  ExtensionScriptAsset,
+  ExtensionSkillAsset,
+  ExtensionSource,
+  ExtensionStatus,
+  ExtensionVersion,
+  ExtensionWorkflowAsset,
+};
 
 /** The content of a workflow file an extension ships (`assets.workflows[].file`). */
 export const ExtensionWorkflowFileSchema = z
@@ -4637,90 +4523,6 @@ export const ExtensionWorkflowFileSchema = z
   .strict();
 export type ExtensionWorkflowFile = z.infer<typeof ExtensionWorkflowFileSchema>;
 
-export const ExtensionManifestSchema = z
-  .object({
-    $schema: z.string().optional(),
-    name: ExtensionNameSchema,
-    description: z.string(),
-    version: SemverSchema,
-    runtime: z.enum(["api", "worker"]),
-    assets: z
-      .object({
-        hooks: ExtensionBundlePathSchema.optional(),
-        // Readonly so a hooks file's `const manifest = {...} as const` satisfies the type.
-        scripts: z.array(ExtensionScriptAssetSchema).readonly().optional(),
-        schedules: z.array(ExtensionScheduleAssetSchema).readonly().optional(),
-        workflows: z.array(ExtensionWorkflowAssetSchema).readonly().optional(),
-        skills: z.array(ExtensionSkillAssetSchema).readonly().optional(),
-        agentProfiles: z.array(ExtensionAgentProfileAssetSchema).readonly().optional(),
-      })
-      .strict(),
-    homepage: z.string().url().optional(),
-    author: z.string().min(1).optional(),
-    toolSources: z
-      .array(z.enum(["mcp", "native"]))
-      .min(1)
-      .readonly()
-      .optional()
-      .describe(
-        'Which tool calls reach this extension\'s `pre.tool.call` and `post.tool.call` handlers: `"mcp"` for swarm MCP tools, `"native"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `["mcp"]`.',
-      ),
-  })
-  .strict()
-  .superRefine((manifest, ctx) => {
-    if (
-      !manifest.assets.hooks &&
-      !manifest.assets.scripts?.length &&
-      !manifest.assets.schedules?.length &&
-      !manifest.assets.workflows?.length &&
-      !manifest.assets.skills?.length &&
-      !manifest.assets.agentProfiles?.length
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["assets"],
-        message: "An extension needs hooks or at least one asset",
-      });
-    }
-    const prefix = `${manifest.name}-`;
-    const scriptNames = new Set<string>();
-    const seen = new Set<string>();
-    const checkName = (kind: string, name: string, path: (string | number)[]) => {
-      if (!name.startsWith(prefix)) {
-        ctx.addIssue({ code: "custom", path, message: `${kind} name must start with "${prefix}"` });
-      }
-      const key = `${kind}:${name}`;
-      if (seen.has(key)) {
-        ctx.addIssue({ code: "custom", path, message: `duplicate ${kind} name "${name}"` });
-      }
-      seen.add(key);
-    };
-    for (const [index, script] of (manifest.assets.scripts ?? []).entries()) {
-      checkName("script", script.name, ["assets", "scripts", index, "name"]);
-      scriptNames.add(script.name);
-    }
-    for (const [index, profile] of (manifest.assets.agentProfiles ?? []).entries()) {
-      checkName("agent-profile", profile.name, ["assets", "agentProfiles", index, "name"]);
-    }
-    for (const [index, schedule] of (manifest.assets.schedules ?? []).entries()) {
-      checkName("schedule", schedule.name, ["assets", "schedules", index, "name"]);
-      if (schedule.script !== undefined && !scriptNames.has(schedule.script)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["assets", "schedules", index, "script"],
-          message: `schedule script "${schedule.script}" is not declared in assets.scripts`,
-        });
-      }
-      if ((schedule.cronExpression === undefined) === (schedule.intervalMs === undefined)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["assets", "schedules", index],
-          message: "schedule needs exactly one of cronExpression or intervalMs",
-        });
-      }
-    }
-  })
-  .openapi("ExtensionManifest");
 const _manifestShapeGuard: import("./extensions/contract").ExtensionManifest = {} as z.infer<
   typeof ExtensionManifestSchema
 >;
@@ -4728,164 +4530,6 @@ const _manifestSchemaGuard: z.infer<typeof ExtensionManifestSchema> =
   {} as import("./extensions/contract").ExtensionManifest;
 void _manifestShapeGuard;
 void _manifestSchemaGuard;
-export type ExtensionManifest = z.infer<typeof ExtensionManifestSchema>;
-
-export const ExtensionStatusSchema = z.enum(["disabled", "enabled", "error", "auto-disabled"]);
-export type ExtensionStatus = z.infer<typeof ExtensionStatusSchema>;
-
-export const ExtensionSchema = z
-  .object({
-    id: z.string(),
-    name: ExtensionNameSchema,
-    description: z.string(),
-    runtime: z.enum(["api", "worker"]),
-    manifestJson: z.string(),
-    contentHash: z.string(),
-    version: z.number().int().min(1),
-    activeVersion: z.number().int().min(1),
-    enabled: z.boolean(),
-    priority: z.number().int(),
-    configJson: z.string(),
-    status: ExtensionStatusSchema,
-    consecutiveFailures: z.number().int().min(0),
-    lastError: z.string().nullable(),
-    agentId: z.string().nullable(),
-    createdByAgentId: z.string().nullable(),
-    createdBy: z.string().nullable().optional(),
-    createdAt: z.string(),
-    updatedAt: z.string(),
-  })
-  .openapi("Extension");
-export type Extension = z.infer<typeof ExtensionSchema>;
-
-export const ExtensionManagedAssetSchema = z.object({
-  kind: z.enum(["script", "schedule", "workflow", "skill", "agent-profile"]),
-  id: z.string(),
-  name: z.string(),
-  scope: ScriptScopeSchema.optional(),
-  scopeId: z.string().nullable().optional(),
-});
-
-export const ExtensionCatalogItemSchema = z
-  .object({
-    name: z.string(),
-    description: z.string(),
-    version: z.string(),
-    manifestFile: z.string(),
-    hasHooks: z.boolean(),
-    operations: z.array(z.string()),
-    assets: z.record(z.string(), z.number().int()),
-    readme: z.string().nullable(),
-    installed: z
-      .object({ id: z.string(), version: z.number().int(), enabled: z.boolean() })
-      .nullable(),
-  })
-  .openapi("ExtensionCatalogItem");
-
-export const ExtensionDetailSchema = z.object({
-  extension: ExtensionSchema,
-  manifest: ExtensionManifestSchema,
-  operations: z.array(z.string()),
-  activeOperations: z.array(z.string()),
-  files: z.record(z.string(), z.string()),
-  assets: z.array(ExtensionManagedAssetSchema),
-  dependentCopies: z.array(
-    z.object({
-      kind: z.enum(["schedule", "workflow"]),
-      id: z.string(),
-      name: z.string(),
-    }),
-  ),
-});
-
-export const ExtensionFileSchema = z
-  .object({
-    id: z.string(),
-    extensionId: z.string(),
-    path: z.string(),
-    content: z.string(),
-    contentHash: z.string(),
-  })
-  .openapi("ExtensionFile");
-export type ExtensionFile = z.infer<typeof ExtensionFileSchema>;
-
-export const ExtensionVersionSchema = z
-  .object({
-    id: z.string(),
-    extensionId: z.string(),
-    version: z.number().int().min(1),
-    manifestJson: z.string(),
-    filesJson: z.string(),
-    contentHash: z.string(),
-    changedByAgentId: z.string().nullable(),
-    changedAt: z.string(),
-    changeReason: z.string().nullable(),
-  })
-  .openapi("ExtensionVersion");
-export type ExtensionVersion = z.infer<typeof ExtensionVersionSchema>;
-
-export const ExtensionRunSchema = z
-  .object({
-    id: z.string(),
-    extensionId: z.string(),
-    version: z.number().int().min(1),
-    event: z.string(),
-    action: z.enum(["continue", "modify", "block", "error", "timeout", "load-error"]),
-    durationMs: z.number().int().nullable(),
-    message: z.string().nullable(),
-    agentId: z.string().nullable(),
-    subject: z.string().nullable(),
-    createdAt: z.string(),
-  })
-  .openapi("ExtensionRun");
-export type ExtensionRun = z.infer<typeof ExtensionRunSchema>;
-
-/**
- * An extension install names exactly one source: a catalog `template`, or an inline
- * `manifest` with its `files`. Shared by the HTTP body and the `extension-install` tool input.
- */
-export function checkExtensionInstallSource(
-  body: { template?: unknown; manifest?: unknown; files?: unknown },
-  ctx: z.RefinementCtx,
-): void {
-  const inline = body.manifest !== undefined || body.files !== undefined;
-  if (body.template !== undefined && inline) {
-    ctx.addIssue({
-      code: "custom",
-      message: "template is mutually exclusive with manifest and files",
-    });
-  } else if (body.template === undefined && !inline) {
-    ctx.addIssue({ code: "custom", message: "provide either template, or manifest with files" });
-  } else if (inline && body.manifest === undefined) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["manifest"],
-      message: "manifest is required with files",
-    });
-  } else if (inline && body.files === undefined) {
-    ctx.addIssue({ code: "custom", path: ["files"], message: "files is required with manifest" });
-  }
-}
-
-export const ExtensionInstallBodySchema = z
-  .object({
-    template: ExtensionNameSchema.optional().describe(
-      "Name of a predefined extension in the catalog (`GET /api/extensions/catalog`). Mutually exclusive with `manifest` and `files`.",
-    ),
-    manifest: ExtensionManifestSchema.optional().describe(
-      "Inline bundle manifest. Requires `files`. Accepted only when `EXTENSION_ALLOW_INLINE_INSTALL` is on and the caller is a lead, operator, or dashboard user.",
-    ),
-    files: z
-      .record(z.string(), z.string())
-      .optional()
-      .describe("Inline bundle files keyed by relative path. Requires `manifest`."),
-    priority: z.number().int().optional().describe("Handler priority. Lower values run first."),
-    config: z.record(z.string(), z.unknown()).optional().describe("Extension configuration."),
-  })
-  .strict()
-  .superRefine(checkExtensionInstallSource)
-  .openapi("ExtensionInstallBody");
-export type ExtensionInstallBody = z.infer<typeof ExtensionInstallBodySchema>;
 
 /** Lean projection served by `GET /api/scripts` — omits `source` (payload size) and raw JSON blobs. */
 export type ScriptListItem = Omit<
@@ -4940,6 +4584,7 @@ export type SkillScope = z.infer<typeof SkillScopeSchema>;
 export const SkillSchema = z
   .object({
     managedBy: ManagedBySchema.nullable().optional(),
+    replaces: ReplacesSchema.nullable().optional(),
     id: z.string(),
     name: z.string(),
     description: z.string(),

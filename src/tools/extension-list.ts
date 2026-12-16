@@ -25,11 +25,11 @@ function extensionListItems(data: unknown): ExtensionListItem[] {
 
 function renderExtensionsTable(extensions: ExtensionListItem[]): string {
   const header =
-    "| Name | Owner agent | Version | Active | Enabled | Status | Priority | Failures |";
-  const divider = "| --- | --- | ---: | ---: | --- | --- | ---: | ---: |";
+    "| Name | Source | Required | Owner agent | Version | Active | Enabled | Status | Priority | Failures |";
+  const divider = "| --- | --- | --- | --- | ---: | ---: | --- | --- | ---: | ---: |";
   const rows = extensions.map(
     (extension) =>
-      `| ${extension.name ?? "?"} | ${extension.createdByAgentId ?? "operator/user"} | ${extension.version ?? "?"} | ${extension.activeVersion ?? "?"} | ${extension.enabled ?? false} | ${extension.status ?? "unknown"} | ${extension.priority ?? "?"} | ${extension.consecutiveFailures ?? 0} |`,
+      `| ${extension.name ?? "?"} | ${extension.source ?? "unknown"} | ${extension.required ?? false} | ${extension.createdByAgentId ?? (extension.source === "builtin" ? "none" : "operator/user")} | ${extension.version ?? "?"} | ${extension.activeVersion ?? "?"} | ${extension.enabled ?? false} | ${extension.status ?? "unknown"} | ${extension.priority ?? "?"} | ${extension.consecutiveFailures ?? 0} |`,
   );
   return [header, divider, ...rows].join("\n");
 }

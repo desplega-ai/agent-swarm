@@ -8232,11 +8232,6 @@ export interface SkillInsert {
   createdBy?: string | null;
 }
 
-/**
- * DEFERRED (transaction rule): called from `skillsSeeder.apply()`
- * (src/be/seed-skills/index.ts), inside its synchronous
- * `getDb().transaction()` callback — stays on the raw sync handle.
- */
 export async function createSkill(data: SkillInsert): Promise<Skill> {
   const id = crypto.randomUUID();
   const now = new Date().toISOString();

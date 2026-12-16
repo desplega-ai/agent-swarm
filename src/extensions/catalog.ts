@@ -3,17 +3,10 @@
  * embedded at build time as `catalog.generated.json` (regenerate with
  * `bun run build:extension-catalog`). Install accepts only names from here.
  */
-import type { ExtensionManifest } from "../types";
+import type { ExtensionCatalogEntry } from "@desplega/extensions/catalog";
 import generated from "./catalog.generated.json";
 
-export type ExtensionCatalogEntry = {
-  /** The manifest file name in the template directory (`manifest.yaml`, `manifest.yml` or `manifest.json`). */
-  manifestFile: string;
-  manifest: ExtensionManifest;
-  /** Every bundle file the manifest references, keyed by bundle path. */
-  files: Record<string, string>;
-  readme: string | null;
-};
+export type { ExtensionCatalogEntry } from "@desplega/extensions/catalog";
 
 const BUNDLED = generated as Record<string, ExtensionCatalogEntry>;
 let override: Record<string, ExtensionCatalogEntry> | null = null;

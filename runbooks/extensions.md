@@ -7,6 +7,91 @@ Each extension bundle contains a manifest and the files it references.
 A bundle needs at least one asset. It can contain hooks, scripts, schedules, workflows, skills, and agent profiles.
 Extensions install from the predefined catalog in `templates/extensions/`. With `EXTENSION_ALLOW_INLINE_INSTALL` on they can also install from an inline bundle.
 
+## Built-in extensions
+
+The API reconciles selected built-in assets on every boot through `src/be/extensions/builtin-install.ts`.
+It composes the embedded sources into six packages:
+
+| Package | Content |
+|---|---|
+| `swarm-core` | Assets that code and default prompts require. This package is required. |
+| `swarm-dev-workflow` | Development methods, browser checks, and review skills. |
+| `swarm-dreaming` | Memory maintenance scripts, the dreaming workflow, and its daily schedule. |
+| `swarm-reports` | Reports, operational audits, reflection, and version checks. |
+| `swarm-github` | GitHub scripts, workflows, schedules, and skills. |
+| `swarm-integrations` | Integration scripts, workflows, schedules, and skills. |
+
+`packages/extensions/src/builtin-groups.ts` owns the exact assignments. Run `bun run check:builtin-extension-groups --print` to inspect them.
+Built-in packages contain assets without hooks. Their records expose `source: "builtin"` and the `required` flag.
+They use reserved names and remain outside the public install catalog.
+REST, MCP, inline installs, and ordinary catalog installs cannot create or replace them.
+Only the internal installer updates their bundles and active versions.
+You cannot uninstall a built-in package or manually activate one of its versions.
+You cannot disable `swarm-core`. You can disable the other built-in packages, and later boots preserve that choice.
+Built-in skills use swarm scope and do not require a separate installation on each agent.
+The optional `worker-profiles` package, its profiles, and real workers remain outside this built-in catalog.
+
+### Selection and provisioning
+
+The existing five flags retain their names and defaults:
+
+| Flag | Default | Effect |
+|---|---|---|
+| `SEED_SCRIPTS_ENABLED` | `true` | Select scripts for creation, adoption, and updates. |
+| `SEED_SKILLS_ENABLED` | `true` | Select skills for creation, adoption, updates, and verified retirement. |
+| `SEED_WORKFLOWS_ENABLED` | `true` | Select workflows for creation, adoption, and updates. |
+| `SEED_SCHEDULES_ENABLED` | `true` | Select schedules for creation, adoption, and updates. |
+| `SEED_AUTOMATIONS_ENABLED` | `true` | Allow new eligible workflows and schedules to start enabled. |
+
+A false kind flag skips that kind without updating, retiring, deleting, or disabling its existing rows.
+It does not remove package locks. Suppressed kinds remain pending for adoption until selected.
+Missing targets from suppressed script or workflow kinds defer dependent schedules. The installer retries on later boots.
+New automations require template opt-in, no required integration or parameter, and no recommendation to remain disabled.
+The automation flag never changes existing enablement. Package disablement and dependency checks still apply.
+All five flags require an API restart. Saved global configuration takes precedence over deployment values.
+
+Storage provisioning remains independent. `agentFsProvisionSeeder` runs once per boot or CLI invocation, even when all four kinds are disabled.
+The four old content writers no longer run. Imports retain the generic seeder framework.
+`bun run seed:scripts` retains its name and runs selected built-ins plus provisioning through the same path as boot.
+The CLI reports failures and exits unsuccessfully when installation or provisioning fails.
+
+### Adoption and preserved copies
+
+The installer classifies existing seeded assets before automatic writes. It preserves live IDs and operator settings.
+Adoption requires verified legacy content, package metadata, scope, and ownership for the exact live row.
+Legacy digests use their original serialization. The comparison excludes operator settings without changing live values.
+Scripts require metadata evidence in addition to their source digest.
+The installer adopts the old `procmem-mine` prototype only if its source matches the known digest and its metadata matches the v2.17.3 release.
+It preserves other copies. Older copies can omit `ok` and leave Dreaming without a measurement. Review the copy before restoring the package script.
+Only global scripts and ownerless swarm skills qualify in their intended scope.
+Another managed owner or an ambiguous identity blocks adoption.
+
+Verified matches become managed. Changed package content, metadata edits, unverifiable history, and unrelated same-name rows remain preserved replacements.
+A replacement retains its content and enabled state. It receives no automatic package writes, even if its content later matches.
+The reserved package name does not transfer to a renamed or recreated row.
+Managed assets retain their content locks. Read `managedBy.operatorFields` before changing settings.
+
+Each package commits its snapshot, ownership, assets, and progress together. A failed transaction preserves that package's prior state.
+The installer continues with healthy packages and retries pending work on later boots.
+The `builtin-extensions-adopted-v1` marker completes only after all package kinds finish. It never suppresses a previously filtered kind.
+Legacy `seed_state` records remain available for comparison. Their presence does not make an image-only rollback safe.
+
+### Recovery
+
+For manual runs of built-in script and workflow schedules, sign in as a user or specify a registered agent.
+The operator key alone returns 403. It cannot borrow the Lead's identity.
+Only a verified automatic timer can select the Lead for a built-in that has no creator.
+
+Inspect boot counts by package and kind. Logs identify preserved copies without exposing source, parameters, or input values.
+Read `managedBy`, `replaces`, and dependency errors through the existing asset APIs.
+Review a preserved copy before editing it. If its caller is uncertain, execution remains paused.
+Create a disabled copy as the intended caller. Check its permissions and dependencies before enabling it.
+Use `asset-fork` when you need independent content. The copy receives no package authority or automatic updates.
+Do not delete ownership or progress records to force adoption. Correct the reported validation, ownership, or dependency problem before retrying.
+Use the [rollback procedure](#rollback-to-v2194) when database recovery is necessary.
+
+The catalog and inline lifecycle below applies to optional packages unless it states otherwise.
+
 ## Lead activation and trust
 
 Extensions are trusted in-process code with no host isolation. A lead that can
@@ -52,7 +137,7 @@ name owned by another agent (or by an operator) does not transfer ownership.
 `createdByAgentId` stays the original creator; every version records its writer as
 `changedByAgentId`. GET and `extension-list` expose the creator. The nullable `agentId` remains only for legacy conversion. New installations leave it empty.
 
-A new install has `enabled=false` and `status=disabled`. It creates no agent. Validation typechecks source without importing it,
+A new optional install has `enabled=false` and `status=disabled`. It creates no agent. Validation typechecks source without importing it,
 so the hooks stay inert until a lead, operator, or dashboard user enables them.
 Bundled scripts are live from install. Bundled schedules, workflows, and skills stay off until enable; see [Assets](#assets). An agent's subsequent version stays
 inactive until explicitly activated. For enabled extensions, workers cannot PATCH
@@ -96,7 +181,7 @@ Deletion requires disabling the extension first; workers may delete their own di
 ### Manifest format
 
 A template directory holds exactly one `manifest.yaml`, `manifest.yml`, or `manifest.json`.
-`src/extensions/manifest-format.ts` parses YAML with `Bun.YAML.parse`.
+`packages/extensions/src/manifest-format.ts` parses YAML with `Bun.YAML.parse`.
 The directory name must equal the manifest `name`.
 Every file the manifest references must exist.
 The generator embeds the directory's `README.md`.
@@ -154,7 +239,7 @@ The skill bundles `files/example-output.json`.
 | File | Source | Build | CI check |
 |---|---|---|---|
 | `src/extensions/catalog.generated.json` | `templates/extensions/*/` | `bun run build:extension-catalog` | `bun run check:extension-catalog` |
-| `templates/extensions/manifest.schema.json` | `ExtensionManifestSchema` in `src/types.ts` | `bun run build:extension-schema` | `bun run check:extension-schema` |
+| `templates/extensions/manifest.schema.json` | `ExtensionManifestSchema` in `packages/extensions/src/schemas.ts` | `bun run build:extension-schema` | `bun run check:extension-schema` |
 
 The Lint and Type Check job runs both checks.
 Never hand-edit either file.
@@ -164,7 +249,7 @@ Never hand-edit either file.
 `src/be/extensions/assets.ts` owns asset writes.
 Migration `159_extension_assets.sql` adds the `extension_assets` provenance table: one row per asset the extension created.
 `seededHash` covers package content. Operator settings and runtime counters stay outside that hash.
-`src/be/extensions/operator-fields.ts` defines the package fields and operator fields.
+`packages/extensions/src/operator-fields.ts` defines the package fields and operator fields.
 A tracking row has state `managed` or `replaced`.
 Only a managed row with matching content and the original ID can receive automatic writes.
 A replacement reserves the package name and records the original ID.
@@ -188,11 +273,11 @@ They are live and callable from install, and `script-run` does not check extensi
 A managed schedule can target a script, a workflow, or a task.
 The server verifies the active installation before dispatch. A real worker handles each task.
 
-Workflows are created with `enabled: false` (`createWorkflow` takes an optional `enabled`) and retain the real creator.
+Optional package workflows start with `enabled: false` (`createWorkflow` takes an optional `enabled`) and retain the real creator.
 A disabled workflow ignores its triggers, and a manual trigger returns 400 `Workflow is disabled`.
 A `swarm-script` node can call the extension's own scripts, because reconcile writes scripts first in the same transaction.
 
-Skills are created with `scope: "global"`, `type: "personal"`, `ownerAgentId: null`, `systemDefault: false`, and `isEnabled: false` (`SkillInsert` takes an optional `isEnabled`).
+Optional package skills start with `scope: "global"`, `type: "personal"`, `ownerAgentId: null`, `systemDefault: false`, and `isEnabled: false`.
 Bundled files are written with `upsertSkillFiles`.
 The scope is global, not swarm, on purpose.
 A swarm-scope skill resolves for every agent.
@@ -302,9 +387,48 @@ Read `dependencyError` on the schedule or workflow. Select an available replacem
 A different asset with the same name does not repair the reference.
 To recover a preserved automation with an uncertain caller, create a new copy as the intended caller and review its dependencies.
 
+### Review preserved copies
+
+Use `GET /api/extensions/replaced-assets` or `extension-replaced-assets` to list live replacements.
+Each entry identifies the installation, active version, original asset ID, asset kind, name and changed fields.
+The response gives field names only. Keep the opaque `reviewRevision` with that entry.
+
+When a Lead is available, the server assigns a system task of type `extension-replaced-review`.
+If no Lead has registered, the server checks again at registration and on the next boot.
+The Lead uses `request-human-input` to send admins one request with a separate choice for each revision.
+Keep source, prompts, credentials and field values out of the request.
+
+- **Keep my copy** leaves the local asset independent. An unanswered question also leaves the asset unchanged.
+- **Restore the extension version** permits the Lead to restore only the identified revision.
+  The server verifies the admin's answer against the system task, installation, active version and original asset.
+
+For a direct restore, an admin or operator sends `POST /api/extensions/{id}/assets/{kind}/{assetId}/restore`.
+Use the installation ID for `id`. Send `{"reviewRevision":"<revision from the list>"}`.
+For a delegated restore, the Lead must also send the matching `approvalRequestId`.
+The MCP tool `extension-restore-asset` takes these fields plus `extensionId`, `kind` and `assetId`.
+An ordinary task or a free-text approval grants no permission.
+
+If a follow-up task ends early, the server checks for unfinished restores at the next boot or Lead registration.
+The Lead can resume each unchanged revision with its original approval. The server skips completed restores and decisions to keep a copy.
+If a Lead completes a review without progress, the server stops automatic retries for its approved restores.
+The same limit applies after three interruptions without progress.
+The original approval remains valid for the unchanged revision. The Lead can retry manually after you correct the cause.
+Unanswered revisions remain eligible for review.
+
+The server saves the current content in an independent recovery copy before it restores the original ID.
+It can reuse an unchanged recovery copy for that revision. Recovery skills, workflows and schedules start disabled.
+The original asset retains its operator settings and enabled state. The extension manages its content again.
+If the extension is disabled, the server saves the original enabled state and pauses the asset until you enable the extension.
+Scripts have no enable switch. You can call the recovery script by its new name.
+Save the returned `recoveryCopyId`. Repeating a completed restore creates no additional copy.
+
+HTTP 403 means the caller lacks authorization or a matching decision.
+On HTTP 409, fetch the list again and review the current revision. Never transfer an earlier choice to a new revision.
+If recovery fails, the transaction leaves the local asset intact.
+
 ### Upgrade existing installations
 
-Before asset seeders, imports, extension loading or requests, the API converts legacy hashes in one transaction.
+Before built-in installation, imports, extension loading, or requests, the API converts legacy hashes in one transaction.
 The conversion reads the immutable active snapshot, including when a newer inactive draft exists.
 It verifies the legacy digest and compares package fields with identical normalization.
 A previous release could skip a package update after a cron or input edit.
@@ -323,7 +447,7 @@ Version history remains readable with no supported operations for unverifiable v
 PostgreSQL may have reordered keys in an older inline manifest. If the original digest cannot be verified, submit the reviewed bundle again.
 The API stores a new version. Review its operations before activation. Existing independent copies remain intact.
 Historical task and steering origins retain the installation ID. Version zero explicitly means the historical version is unknown.
-Conversion preserves default subscription creation evidence before seeders run.
+Conversion preserves default subscription creation evidence before built-in installation.
 Cleanup retries require identical original links and current trusted seed hashes. Initial uncertainty remains blocked after a seed update.
 The transaction also records legacy identity evidence and writes `extension-asset-hash-v2=complete` in maintenance state.
 A conversion failure aborts startup and preserves the prior database state.
@@ -338,15 +462,88 @@ Writes run in dependency order: scripts, workflows, schedules, skills, and agent
 Removal runs in reverse: agent profiles, skills, schedules, workflows, and scripts.
 `DELETE /api/extensions/{id}` returns `{ deleted: true, assets: { deleted, detached } }`.
 
+### Compare an isolated upgrade
+
+Use a disposable database. Obtain approval before you copy production data.
+Block outbound traffic before either image starts. Stop workers and disable scheduling, heartbeat, script supervision, callbacks and integrations.
+Check the stored configuration for overrides. Verify that no tasks or runs start during the rehearsal.
+
+Run the inventory command in the same network namespace as the isolated API.
+Use a numeric loopback address, unset proxy variables and supply the local key through `SWARM_API_KEY`.
+Use one private digest key for every capture in this rehearsal.
+
+```sh
+umask 077
+scratch=$(mktemp -d)
+export ASSET_INVENTORY_KEY_FILE="$scratch/key"
+openssl rand 32 > "$ASSET_INVENTORY_KEY_FILE"
+inventory() {
+  bun --no-env-file scripts/extensions/asset-inventory.ts "$@"
+}
+inventory --api "$API" --label A --out "$scratch/A.json"
+# Stop the previous image. Start the candidate on the same isolated database.
+inventory --api "$API" --label B --out "$scratch/B.json"
+inventory --before "$scratch/A.json" --after "$scratch/B.json" --report "$scratch/A-B.json"
+```
+
+Exit 1 requires review. Inspect each change against the catalog and the original rows.
+For an expected difference, copy its fields into a JSON array and add a `reason` to that object.
+Pin the ID or scoped identity. A field change needs `field`, `before` and `after`. A duplicate identity needs `side`.
+Additions need the full `after` record. Removals need the full `before` record.
+Never generate approvals from the observed differences alone.
+
+```sh
+inventory --before "$scratch/A.json" --after "$scratch/B.json" \
+  --expect "$scratch/reviewed.json" --report "$scratch/verified.json"
+```
+
+The comparison rejects unexplained differences, unused required rules and truncated lists.
+Exit 2 indicates invalid inputs. Exit 3 indicates a failed capture. Choose new filenames for each run.
+Repeat the capture after restart. Compare it with B without any exceptions.
+Inspect the coverage limits. Check masked settings, migrations, maintenance markers and version history separately.
+
+Both images retain 500 runs per extension. The API cannot prove that a page of 500 contains every run.
+Keep writes frozen. Export the full ID map from the same isolated database before each capture.
+Use a new private file each time. Pass its path to `--extension-run-ids` during capture.
+The command rejects a missing, extra or reassigned run. Without the map, a full page blocks comparison.
+
+```sh
+psql "$ISOLATED_DATABASE_URL" -XAt -v ON_ERROR_STOP=1 \
+  -c 'SELECT coalesce(json_object_agg(id, "extensionId"), json_build_object()::json) FROM extension_runs' \
+  > "$scratch/A-runs.json"
+inventory --api "$API" --extension-run-ids "$scratch/A-runs.json" --label A --out "$scratch/A-verified.json"
+```
+
+The API omits pinned workflow callers and hidden extension identities. Run these reads locally on the frozen copy.
+Compare active run IDs, caller fields and owners before dispatch. Treat unexpected changes or a missing caller as a release blocker.
+Keep the results private. The last two queries require the migrated schema.
+
+```sql
+SELECT id, "workflowId", status, principal FROM workflow_runs
+WHERE status IN ('running', 'waiting') ORDER BY id;
+SELECT id, name, status FROM agents WHERE name LIKE 'ext:%' ORDER BY id;
+SELECT id, "extensionId", "extensionName", "convertedAt" FROM extension_identity_retirements ORDER BY id;
+SELECT agent_id, count(*) FROM agent_history
+WHERE event = 'deleted' AND actor_ref = 'system:extension-migration' GROUP BY agent_id;
+```
+
+Keep reports private. They contain names and paths. Delete the key, captures, reports and scratch database after review.
+
 ### Rollback to v2.19.4
 
-Freeze writes and stop dispatch before taking the pre-upgrade backup. Verify that the backup restores on a separate database.
-Keep writes frozen until you accept the upgrade or complete recovery.
-Never start the previous scheduler against the converted database. It can treat a missing schedule creator as the operator.
-Disabling the extension alone does not protect independent copies.
-Stop the candidate and all workers. Restore the full pre-upgrade database and its matching configuration.
-Start the previous application with dispatch isolated. Check installation links, worker settings, schedules and recent history before resuming work.
-If writes have resumed, preserve the current database and reconcile intervening changes before restoring. An image change alone cannot restore the old identities.
+An image-only rollback is unsafe on a converted database. Retained seed hashes do not restore the old identities or execution policy.
+The previous scheduler can interpret a missing creator as the operator. Disabling an extension does not protect independent copies.
+The previous image also recreates legacy identities and returns HTTP 500 for built-in extension details on a converted database.
+
+1. Freeze writes and stop dispatch before taking the pre-upgrade backup.
+2. Verify restoration on a separate database. Keep writes frozen until you accept the upgrade or complete recovery.
+3. Stop the candidate and all workers before rollback.
+4. Restore the verified pre-upgrade database and its matching configuration. Use the previous image.
+5. Start that image with dispatch isolated. Check installation links, caller identities, worker settings, schedules, dependencies, and recent history.
+6. Enable old dispatch only after the restored state passes those checks.
+
+If writes resumed, preserve the current database and reconcile intervening changes before restoration.
+See [PostgreSQL backups](./postgres.md#backups) for backup requirements, including the encryption key.
 
 ### Inline install
 

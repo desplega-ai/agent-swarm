@@ -347,11 +347,13 @@ async function assertSutReplaysTransactions(logPath: string): Promise<void> {
 function assertSutUsesDatabase(db: ReadOnlyDb, engine: string): void {
   // The runner applies the migration chain before the SUT starts (the db-query
   // reader role needs the tables), or clones a template that holds it, so a migrated
-  // schema proves nothing: the boot seeds the SUT writes do. The template holds no
-  // seed rows (no migration writes seed_state), so a clone proves it the same way.
+  // schema alone proves nothing. Only API startup records ownership conversion,
+  // even when the operator has disabled every built-in kind.
   let seeded: unknown;
   try {
-    seeded = db.get("SELECT 1 AS present FROM seed_state LIMIT 1");
+    seeded = db.get(
+      "SELECT 1 AS present FROM seed_state WHERE kind = 'maintenance' AND key = 'extension-asset-hash-v2'",
+    );
   } catch (error) {
     throw new Error(
       `--engine ${engine}: the per-run database has no seed_state table (${errorMessage(error)}); the API is not using DATABASE_URL`,
@@ -359,7 +361,7 @@ function assertSutUsesDatabase(db: ReadOnlyDb, engine: string): void {
   }
   if (!seeded) {
     throw new Error(
-      `--engine ${engine}: the API wrote no boot seed into the per-run database; it is not using DATABASE_URL`,
+      `--engine ${engine}: the API wrote no conversion marker into the per-run database; it is not using DATABASE_URL`,
     );
   }
 }

@@ -75,6 +75,7 @@ import {
   getPinCandidateAgent,
   getResumeGeneration,
   inheritedModelSelection,
+  isExcludedFromGenericRecovery,
   REBOOT_RETRY_PIN_TAG,
   resolveLeadOnlyRecoveryAssignment,
 } from "../tasks/worker-follow-up";
@@ -757,7 +758,8 @@ async function defaultRemediationDecision(
   task: AgentTask,
   opts: RemediationOptions,
 ): Promise<RemediationDecision> {
-  const skipAutoResume = SKIP_AUTO_RESUME_TYPES.has(task.taskType ?? "");
+  const skipAutoResume =
+    SKIP_AUTO_RESUME_TYPES.has(task.taskType ?? "") || (await isExcludedFromGenericRecovery(task));
   const isWorkflowStep = task.workflowRunStepId != null;
   const alreadyResumed =
     !skipAutoResume && !isWorkflowStep && (await hasNonTerminalResumeChild(task.id));
@@ -1026,8 +1028,11 @@ export async function runRebootSweep(): Promise<void> {
           await restoreAgentIdleAfterRemediation(task.agentId);
         }
 
-        // Don't retry system-generated heartbeat tasks
-        if (SKIP_AUTO_RESUME_TYPES.has(task.taskType ?? "")) {
+        // Don't retry system-generated heartbeat tasks or replaced-asset review work
+        if (
+          SKIP_AUTO_RESUME_TYPES.has(task.taskType ?? "") ||
+          (await isExcludedFromGenericRecovery(task))
+        ) {
           rebootAffectedTasks.push({ original: failed, retryTaskId: null });
           continue;
         }

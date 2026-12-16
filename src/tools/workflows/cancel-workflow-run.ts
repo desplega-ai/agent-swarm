@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getWorkflowRunSummary } from "@/be/db/workflow-runs";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { cancelWorkflowRun } from "@/workflows";
-import { assertForkRunCreator } from "@/workflows/run-principal";
+import { assertRunControlCaller } from "@/workflows/run-principal";
 
 export const registerCancelWorkflowRunTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -22,7 +22,8 @@ export const registerCancelWorkflowRunTool = (server: McpServer) => {
     async ({ runId, reason }, requestInfo) => {
       try {
         const run = await getWorkflowRunSummary(runId);
-        if (run) await assertForkRunCreator(run.workflowId, run.id, requestInfo.agentId);
+        if (run)
+          await assertRunControlCaller("cancel", run.workflowId, run.id, requestInfo.agentId);
         await cancelWorkflowRun(runId, reason);
         return toolOk(`Cancelled workflow run ${runId}.`);
       } catch (err) {

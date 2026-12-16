@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import { ConflictingAssetOwnersError } from "@desplega/storage";
 import { z } from "zod";
 import { resolveHttpAuditActor, resolveHttpAuditUserId } from "../be/audit-user";
@@ -22,7 +23,6 @@ import {
 } from "../be/db";
 import { checkManagedWrite, ManagedAssetError } from "../be/extensions/managed-lock";
 import { withAssetOwner, withManagedBy } from "../be/extensions/ownership";
-import { parseSkillContent } from "../be/skill-parser";
 import {
   buildSkillsBundle,
   computeAgentSkillsSignature,

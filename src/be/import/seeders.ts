@@ -34,6 +34,7 @@ import {
   scriptHash,
   skillHash,
 } from "../extensions/assets";
+import { legacySeedPending } from "../extensions/builtin-progress";
 import { getScript, getScriptById, insertScriptIfAbsent, upsertScriptByName } from "../scripts/db";
 import { getSeedState } from "../seed/state-db";
 import type { Seeder, SeedItem } from "../seed/types";
@@ -106,8 +107,12 @@ async function resolveTarget(
   const named = await findByName(name);
   if (!named) return { id: null };
   if ((await hasPackageOwner(kind, named)) || (await isOwned(kind, named))) return "conflict";
-  // A built-in seeded row: adopting it would leave two seeders fighting over it.
-  if (await getSeedState(kind, name)) return "conflict";
+  // Only an active writer can reserve this name. Old digests remain for rollback.
+  if (
+    (await getSeedState(kind, name)) &&
+    (kind === "agent" || (await legacySeedPending(kind, name)))
+  )
+    return "conflict";
   if (source.onConflict !== "overwrite") return "conflict";
   await recordOwnership(source.id, kind, key, named);
   return { id: named };

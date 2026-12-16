@@ -3,11 +3,11 @@ import { cp, mkdir, readdir, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { closeDb, getDbClient, initDb } from "../be/db";
+import { composeBuiltinCatalog } from "../be/extensions/builtin-catalog";
 import { getScript, listScripts, upsertScriptByName } from "../be/scripts/db";
 import { setScriptEmbeddingProviderForTests } from "../be/scripts/embeddings";
-import { typecheckScript } from "../be/scripts/typecheck";
-import { runSeeder } from "../be/seed";
-import { SEED_SCRIPTS, scriptsSeeder } from "../be/seed-scripts";
+import { typecheckBuiltinScript, typecheckScript } from "../be/scripts/typecheck";
+import { SEED_SCRIPTS } from "../be/seed-scripts";
 import dreamingApply from "../be/seed-scripts/catalog/dreaming-apply";
 import dreamingHeartbeat from "../be/seed-scripts/catalog/dreaming-heartbeat";
 import dreamingMemtaxCreate from "../be/seed-scripts/catalog/dreaming-memtax-create";
@@ -16,10 +16,23 @@ import ghPrSnapshot from "../be/seed-scripts/catalog/gh-pr-snapshot";
 import swarmUpdateCheck from "../be/seed-scripts/catalog/swarm-update-check";
 import taskFailureAudit from "../be/seed-scripts/catalog/task-failure-audit";
 import waitForTask from "../be/seed-scripts/catalog/wait-for-task";
+import { installBuiltinExtension } from "../extensions/lifecycle";
 import { extractScriptSignature } from "../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../scripts-runtime/import-allowlist";
 
-const TEST_DB_PATH = "./test-seed-scripts.sqlite";
+const TEST_DB_PATH = join(tmpdir(), `seed-scripts-${process.pid}.sqlite`);
+
+async function installCatalogScripts() {
+  const counts = { created: 0, updated: 0, unchanged: 0, replaced: 0 };
+  for (const entry of await composeBuiltinCatalog()) {
+    const result = await installBuiltinExtension(entry, { selectedKinds: ["script"] });
+    expect(result.counts.script.failed).toBe(0);
+    for (const key of ["created", "updated", "unchanged", "replaced"] as const) {
+      counts[key] += result.counts.script[key];
+    }
+  }
+  return counts;
+}
 
 // Deterministic offline embedding so the seed never reaches out to OpenAI.
 const fakeEmbeddingProvider = {
@@ -68,12 +81,24 @@ describe("seed-scripts catalog", () => {
     }
   });
 
-  test("every catalog script passes the import allowlist and the script typecheck", async () => {
+  test("catalog scripts pass the import allowlist and compile without local API or MCP connections", async () => {
+    const localOnly = await typecheckBuiltinScript(`
+      import type { ScriptContext } from "swarm-sdk";
+      export default async function run(_args: unknown, ctx: ScriptContext) {
+        return [ctx.api.localApi, ctx.mcp.localMcp];
+      }
+    `);
+    expect(localOnly.ok).toBe(false);
+    if (!localOnly.ok) {
+      expect(localOnly.diagnostics.join("\n")).toContain("localApi");
+      expect(localOnly.diagnostics.join("\n")).toContain("localMcp");
+    }
+
     const failures: string[] = [];
     for (const s of SEED_SCRIPTS) {
       const imports = validateScriptImports(s.source);
       if (!imports.ok) failures.push(`${s.name}: import — ${imports.diagnostic}`);
-      const tc = await typecheckScript(s.source);
+      const tc = await typecheckBuiltinScript(s.source);
       if (!tc.ok) failures.push(`${s.name}: typecheck — ${tc.diagnostics.join(" | ")}`);
     }
     expect(failures).toEqual([]);
@@ -169,12 +194,11 @@ describe("seed-scripts catalog", () => {
     expect(result.groups[0].key).toBe(expectedKey);
   });
 
-  test("scriptsSeeder seeds the whole catalog at global scope", async () => {
-    const result = await runSeeder(scriptsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
-    expect(
-      result.created + result.updated + result.skippedUnchanged + result.skippedUserModified,
-    ).toBe(SEED_SCRIPTS.length);
+  test("the built-in installer writes the whole catalog at global scope", async () => {
+    const result = await installCatalogScripts();
+    expect(result.created + result.updated + result.unchanged + result.replaced).toBe(
+      SEED_SCRIPTS.length,
+    );
 
     const globals = await listScripts({ scope: "global" });
     for (const s of SEED_SCRIPTS) {
@@ -187,16 +211,15 @@ describe("seed-scripts catalog", () => {
     }
   }, 30_000); // typechecks every seed script with tsc; slow under --parallel load
 
-  test("re-seeding is idempotent — pristine, unchanged scripts are skipped", async () => {
-    const result = await runSeeder(scriptsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
+  test("reinstalling is idempotent for pristine, unchanged scripts", async () => {
+    const result = await installCatalogScripts();
     expect(result.created).toBe(0);
     expect(result.updated).toBe(0);
-    expect(result.skippedUnchanged).toBe(SEED_SCRIPTS.length);
-    expect(result.skippedUserModified).toBe(0);
+    expect(result.unchanged).toBe(SEED_SCRIPTS.length);
+    expect(result.replaced).toBe(0);
   });
 
-  test("a user-modified script is preserved, not overwritten, on re-seed", async () => {
+  test("the installer preserves edited scripts and rejects an unverified prototype digest", async () => {
     // Simulate a user editing one seeded script's source upstream.
     const target = SEED_SCRIPTS[0];
     const userSource = `${target.source}\n// edited by a user\n`;
@@ -214,19 +237,17 @@ describe("seed-scripts catalog", () => {
       typeChecked: true,
     });
 
-    const result = await runSeeder(scriptsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
+    const result = await installCatalogScripts();
     expect(result.created).toBe(0);
     expect(result.updated).toBe(0);
-    expect(result.skippedUserModified).toBe(1);
-    expect(result.skippedUnchanged).toBe(SEED_SCRIPTS.length - 1);
+    expect(result.replaced).toBe(1);
+    expect(result.unchanged).toBe(SEED_SCRIPTS.length - 1);
 
     // The user's edit survived — the seed did not clobber it.
     const row = await getScript({ name: target.name, scope: "global" });
     expect(row?.source).toBe(userSource);
 
-    // procmem-mine: a hand-promoted copy with no seed_state row. Any copy other than the
-    // known prototype hash is preserved; the known prototype is replaced by the catalog.
+    // A prototype digest alone cannot prove the source or its historical metadata.
     const procmem = SEED_SCRIPTS.find((s) => s.name === "procmem-mine")!;
     const legacyHash = procmem.adoptHashes?.[0] ?? "";
     expect(legacyHash).toMatch(/^804886dd[0-9a-f]{56}$/);
@@ -246,21 +267,42 @@ describe("seed-scripts catalog", () => {
     });
     const db = getDbClient();
     await db.run(`DELETE FROM seed_state WHERE kind = 'script' AND key = 'procmem-mine'`);
-    const other = await runSeeder(scriptsSeeder, { quiet: true });
+    await db.run(`DELETE FROM extension_assets WHERE kind = 'script' AND name = 'procmem-mine'`);
+    const other = await installCatalogScripts();
     expect(other.updated).toBe(0);
-    expect(other.skippedUserModified).toBe(2);
+    expect(other.replaced).toBe(2);
     expect((await getScript({ name: procmem.name, scope: "global" }))?.source).toBe(procmemSource);
 
     await db.run(
       `UPDATE scripts SET "contentHash" = ? WHERE name = 'procmem-mine' AND scope = 'global'`,
       [legacyHash],
     );
-    const adopted = await runSeeder(scriptsSeeder, { quiet: true });
-    expect(adopted.failed).toEqual([]);
-    expect(adopted.updated).toBe(1);
-    expect(adopted.skippedUserModified).toBe(1);
+    await db.run(`DELETE FROM extension_assets WHERE kind = 'script' AND name = 'procmem-mine'`);
+    const adopted = await installCatalogScripts();
+    expect(adopted.updated).toBe(0);
+    expect(adopted.replaced).toBe(2);
+    expect((await getScript({ name: procmem.name, scope: "global" }))?.source).toBe(procmemSource);
+
+    // Supply real bytes for a known variant. Verify the metadata against the released catalog.
+    const entry = (await composeBuiltinCatalog()).find((e) => e.builtin.name === "swarm-dreaming")!;
+    const variant = new Bun.CryptoHasher("sha256").update(procmemSource).digest("hex");
+    entry.builtin.assets.script![procmem.name] = {
+      ...entry.builtin.assets.script![procmem.name],
+      adoptHashes: [variant],
+    };
+    const reset = async (description: string) => {
+      await db.run(`DELETE FROM extension_assets WHERE kind = 'script' AND name = 'procmem-mine'`);
+      await db.run(`UPDATE scripts SET "contentHash" = ?, description = ? WHERE id = ?`, [
+        variant,
+        description,
+        (await getScript({ name: procmem.name, scope: "global" }))!.id,
+      ]);
+      return installBuiltinExtension(entry, { selectedKinds: ["script"] });
+    };
+    expect((await reset("operator description")).counts.script.replaced).toBe(1);
+    expect((await reset(procmem.description)).counts.script.updated).toBe(1);
     expect((await getScript({ name: procmem.name, scope: "global" }))?.source).toBe(procmem.source);
-  });
+  }, 30_000); // Reconciliation validates scripts after an ownership change.
 });
 
 describe("gh-pr-snapshot grades CI against the base branch's required checks", () => {
@@ -541,17 +583,25 @@ describe("script typecheck resolves zod in compiled-binary mode", () => {
     for (const dir of tmpDirs) await rm(dir, { recursive: true, force: true });
   });
 
-  test("every catalog script typechecks against the staged (declaration-only) zod copy", async () => {
+  test("the built-in installer typechecks every catalog script against staged zod declarations", async () => {
     const base = await makeTmpDir();
     await stageSlimZod(base);
     process.env[ENV_KEY] = base;
 
-    const failures: string[] = [];
-    for (const s of SEED_SCRIPTS) {
-      const tc = await typecheckScript(s.source);
-      if (!tc.ok) failures.push(`${s.name}: ${tc.diagnostics.join(" | ")}`);
+    closeDb();
+    initDb(join(base, "compiled.sqlite"));
+    try {
+      const result = await installCatalogScripts();
+      expect(result.created).toBe(SEED_SCRIPTS.length);
+      for (const script of SEED_SCRIPTS) {
+        const row = await getScript({ name: script.name, scope: "global" });
+        expect(row?.source).toBe(script.source);
+        expect(row?.typeChecked).toBe(true);
+      }
+    } finally {
+      closeDb();
+      initDb(TEST_DB_PATH);
     }
-    expect(failures).toEqual([]);
   }, 60_000); // typechecks every catalog script; ~10 s on a loaded 4-core CI runner under --parallel=4
 
   test("Mini functional schemas typecheck against staged declarations only", async () => {
@@ -574,10 +624,18 @@ describe("script typecheck resolves zod in compiled-binary mode", () => {
     const empty = await makeTmpDir();
     process.env[ENV_KEY] = empty;
 
-    const result = await typecheckScript(SEED_SCRIPTS[0].source);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.diagnostics.join(" ")).toContain("TS2307");
+    closeDb();
+    initDb(join(empty, "compiled-missing.sqlite"));
+    try {
+      const [entry] = await composeBuiltinCatalog();
+      if (!entry) throw new Error("core catalog entry missing");
+      await expect(installBuiltinExtension(entry, { selectedKinds: ["script"] })).rejects.toThrow(
+        "TS2307",
+      );
+      expect(await listScripts({ scope: "global" })).toEqual([]);
+    } finally {
+      closeDb();
+      initDb(TEST_DB_PATH);
     }
   });
 });

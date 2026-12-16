@@ -1,9 +1,14 @@
 import { GitFork, Package } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import type { AssetForkKind, ManagedBy } from "../../api/types";
+import type { AssetForkKind, ManagedBy, Replaces } from "../../api/types";
 import { useCanSeeHref } from "../../lib/command-palette/routes-context";
-import { assetKindNoun, extensionHref, operatorFieldLabels } from "../../lib/managed-assets";
+import {
+  assetKindNoun,
+  extensionHref,
+  operatorFieldLabels,
+  replacementHref,
+} from "../../lib/managed-assets";
 import { useCan, useGrantsState } from "../../lib/use-can";
 import { AlertCallout } from "../ui/alert-callout";
 import { Button } from "../ui/button";
@@ -26,17 +31,21 @@ const COPY_PERMISSION: Record<AssetForkKind, string> = {
 const NEEDS_CALLER: ReadonlySet<AssetForkKind> = new Set(["schedule", "workflow"]);
 
 /**
- * Tells the user that an extension owns this asset, which fields they can
- * still change, and offers Fork for everything else. Renders nothing for an
- * unmanaged asset or an older API.
+ * Tells the user when an extension owns this asset (with editable operator
+ * fields and Fork) or when this copy replaces an extension's version. Renders
+ * nothing for an independent asset or an older API.
  */
 export function ManagedNotice({
   managedBy,
+  replaces,
+  systemDefault,
   kind,
   id,
   name,
 }: {
   managedBy: ManagedBy | null | undefined;
+  replaces?: Replaces | null;
+  systemDefault?: boolean;
   kind: AssetForkKind;
   id: string;
   name: string;
@@ -47,9 +56,36 @@ export function ManagedNotice({
   const bareKey = operatorTab && NEEDS_CALLER.has(kind);
   const canFork = mayCopy && !bareKey;
   const canSeeHref = useCanSeeHref();
-  if (!managedBy) return null;
-  const fields = operatorFieldLabels(managedBy);
   const noun = assetKindNoun(kind);
+  if (!managedBy) {
+    if (!replaces || kind === "agent-profile") return null;
+    return (
+      <div data-testid="replaced-notice">
+        <AlertCallout
+          tone="neutral"
+          icon={Package}
+          role="note"
+          className="[&_a]:underline [&_a]:underline-offset-2"
+          title={
+            <>
+              Replaces {noun} from extension{" "}
+              {canSeeHref(replacementHref(replaces.extensionId, id)) ? (
+                <Link to={replacementHref(replaces.extensionId, id)}>{replaces.extensionName}</Link>
+              ) : (
+                replaces.extensionName
+              )}
+            </>
+          }
+        >
+          The extension does not update your copy.
+          {kind === "skill" &&
+            systemDefault &&
+            " This default skill is read-only. Fork it to edit the content."}
+        </AlertCallout>
+      </div>
+    );
+  }
+  const fields = operatorFieldLabels(managedBy);
   const ownerHref = extensionHref(managedBy.extensionId);
 
   return (

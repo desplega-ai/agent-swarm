@@ -65,7 +65,7 @@ import { workflowModelErrors } from "../workflows/model-validation";
 import { patchWorkflowDefinition } from "../workflows/patch-definition";
 import { workflowSaveWarnings } from "../workflows/readiness";
 import { cancelWorkflowRun, retryFailedRun } from "../workflows/resume";
-import { assertForkRunCreator } from "../workflows/run-principal";
+import { assertRunControlCaller } from "../workflows/run-principal";
 import { handleWebhookTrigger, WebhookError } from "../workflows/triggers";
 import { snapshotAndUpdateWorkflow } from "../workflows/version";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
@@ -786,7 +786,11 @@ export async function handleWorkflows(
     };
     const replayCreate = (body: unknown) => {
       const saved = body as z.input<typeof WorkflowSaveResponseSchema>;
-      createWorkflowRoute.respond(res, 201, { ...saved, managedBy: saved.managedBy ?? null });
+      createWorkflowRoute.respond(res, 201, {
+        ...saved,
+        managedBy: saved.managedBy ?? null,
+        replaces: saved.replaces ?? null,
+      });
     };
     // Before validation: a retry gets the original result even if the same
     // definition would no longer validate.
@@ -860,7 +864,12 @@ export async function handleWorkflows(
         // Before the insert: a concurrent winner's workflow holds the same name.
         await assertWorkflowIdempotencyKeyUnused(claim);
         const workflow = await createWorkflow(data, "api");
-        const body = { ...workflow, managedBy: null, ...(warnings.length > 0 ? { warnings } : {}) };
+        const body = {
+          ...workflow,
+          managedBy: null,
+          replaces: null,
+          ...(warnings.length > 0 ? { warnings } : {}),
+        };
         await recordAcceptedWorkflowOperation(claim, {
           workflowId: workflow.id,
           status: 201,
@@ -1337,7 +1346,7 @@ export async function handleWorkflows(
     if (!parsed) return true;
     try {
       const run = await getWorkflowRunSummary(parsed.params.id);
-      if (run) await assertForkRunCreator(run.workflowId, run.id, myAgentId);
+      if (run) await assertRunControlCaller("cancel", run.workflowId, run.id, myAgentId);
       await cancelWorkflowRun(parsed.params.id, parsed.body?.reason);
     } catch (err) {
       jsonError(res, String(err), err instanceof ForkDependencyError ? err.status : 400);

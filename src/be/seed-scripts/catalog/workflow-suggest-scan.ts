@@ -252,15 +252,29 @@ export default async function workflowSuggestScan(args: any, ctx: any) {
     ({ value }) => value.state === "offered" && value.thread === threadRef,
   );
 
+  // Keep the two classifications identical. A retained seed digest cannot label a reused name.
+  const seededWorkflow = `(
+    EXISTS (
+      SELECT 1 FROM extension_assets ea JOIN extensions e ON e.id = ea."extensionId"
+       WHERE ea.kind = 'workflow' AND ea."assetId" = w.id
+         AND ea.state IN ('managed', 'replaced') AND e.source = 'builtin'
+    ) OR (
+      EXISTS (SELECT 1 FROM seed_state s WHERE s.kind = 'workflow' AND s.key = w.name)
+      AND NOT EXISTS (SELECT 1 FROM seed_state s WHERE s.kind = 'maintenance'
+                        AND s.key = 'builtin-extensions-adopted-v1' AND s."seededHash" = 'complete')
+      AND NOT EXISTS (SELECT 1 FROM asset_forks f WHERE f.kind = 'workflow' AND f."assetId" = w.id)
+      AND NOT EXISTS (SELECT 1 FROM extension_assets ea
+                       WHERE ea.kind = 'workflow' AND (ea.name = w.name OR ea."assetId" = w.id))
+    )
+  )`;
   const weekAgo = new Date(now - 7 * 864e5).toISOString();
   const [usage] = await q(
     `SELECT COUNT(DISTINCT r."workflowId") AS workflows, COUNT(*) AS runs
        FROM workflow_runs r JOIN workflows w ON w.id = r."workflowId"
       WHERE r."startedAt" >= $1
-        AND NOT EXISTS (SELECT 1 FROM seed_state s WHERE s.kind = 'workflow' AND s.key = w.name)`,
+        AND NOT ${seededWorkflow}`,
     [weekAgo],
   );
-  // shortcut: a seeded workflow the operator edited still counts as seeded, compare seed_state."seededHash" when that matters.
   const userWorkflows7d = Number(usage?.workflows ?? 0);
   const userRuns7d = Number(usage?.runs ?? 0);
   const mature = userWorkflows7d >= a.maturityMinWorkflows && userRuns7d >= a.maturityMinRunsPerWeek;
@@ -268,7 +282,7 @@ export default async function workflowSuggestScan(args: any, ctx: any) {
   const tokens = askTokens(current.task);
   const all = await q(
     `SELECT w.id, w.name, w.description, w.enabled, w.triggers, w.requires,
-            (SELECT COUNT(*) FROM seed_state s WHERE s.kind = 'workflow' AND s.key = w.name) AS seeded
+            CASE WHEN ${seededWorkflow} THEN 1 ELSE 0 END AS seeded
        FROM workflows w LIMIT 1000`,
   );
   const ranked = all

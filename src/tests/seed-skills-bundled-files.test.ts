@@ -17,27 +17,50 @@
  *   5. The embedded manifest and the on-disk templates agree.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { BUILTIN_GROUPS } from "@desplega/extensions/builtin-groups";
 import {
   closeDb,
   computeContentHash,
-  deleteSkillFile,
+  createSkill,
+  getDbClient,
   getSkillByName,
   getSkillFiles,
   initDb,
   updateSkill,
   upsertSkillFile,
 } from "../be/db";
-import { recordSeedState, runSeeder } from "../be/seed";
-import { skillsSeeder } from "../be/seed-skills";
+import { composeBuiltinCatalog } from "../be/extensions/builtin-catalog";
+import { recordSeedState } from "../be/seed";
+import { loadSeedSkills, skillSeedHash } from "../be/seed-skills";
+import { installBuiltinExtension } from "../extensions/lifecycle";
 import { type SkillFsEntry, writeSkillsToFilesystem } from "../utils/skill-fs-writer";
 
-const TEST_DB_PATH = `./test-seed-skills-bundled-${process.pid}.sqlite`;
+const TEST_DB_PATH = join(tmpdir(), `seed-skills-bundled-${process.pid}.sqlite`);
 const FAKE_HOME = join(tmpdir(), `seed-skills-bundled-${process.pid}`);
+
+async function installSkills() {
+  const [entry] = await composeBuiltinCatalog([BUILTIN_GROUPS[0]!]);
+  if (!entry) throw new Error("core catalog entry missing");
+  const result = await installBuiltinExtension(entry, { selectedKinds: ["skill"] });
+  expect(result.counts.skill.failed).toBe(0);
+  return result.counts.skill;
+}
+
+async function liveHash(name: string) {
+  const skill = await getSkillByName(name, "swarm");
+  if (!skill) throw new Error(`${name} skill missing`);
+  return skillSeedHash(
+    skill.content,
+    skill.systemDefault,
+    await getSkillFiles(skill.id),
+    skill.userInvocable,
+  );
+}
 
 async function removeDbFiles(path: string): Promise<void> {
   for (const suffix of ["", "-wal", "-shm"]) {
@@ -46,19 +69,19 @@ async function removeDbFiles(path: string): Promise<void> {
 }
 
 describe("seeded skills with bundled files", () => {
-  beforeAll(async () => {
+  beforeEach(async () => {
     await removeDbFiles(TEST_DB_PATH);
     initDb(TEST_DB_PATH);
-    const result = await runSeeder(skillsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
   });
 
-  afterAll(async () => {
+  afterEach(async () => {
     closeDb();
     await removeDbFiles(TEST_DB_PATH);
+    await rm(FAKE_HOME, { recursive: true, force: true });
   });
 
-  test("seeding writes skill_files rows and marks the skill complex", async () => {
+  test("the installer writes skill_files rows and marks the skill complex", async () => {
+    await installSkills();
     const pages = await getSkillByName("pages", "swarm");
     expect(pages).toBeTruthy();
     if (!pages) return;
@@ -75,12 +98,15 @@ describe("seeded skills with bundled files", () => {
   });
 
   test("a bundled-file edit registers as drift and is preserved", async () => {
-    const item = (await skillsSeeder.items()).find((candidate) => candidate.key === "pages");
+    await installSkills();
+    const item = (await loadSeedSkills()).find((candidate) => candidate.name === "pages");
     expect(item).toBeDefined();
     if (!item) return;
 
     // Freshly seeded and untouched: upstream hashes to exactly the source.
-    expect(await skillsSeeder.upstreamHash(item)).toBe(item.contentHash);
+    expect(await liveHash(item.name)).toBe(
+      skillSeedHash(item.content, item.systemDefault, item.files, item.userInvocable),
+    );
 
     const pages = await getSkillByName("pages", "swarm");
     if (!pages) throw new Error("pages skill missing");
@@ -97,25 +123,26 @@ describe("seeded skills with bundled files", () => {
 
     // The edit must move the upstream hash — otherwise the seeder would think
     // the skill is pristine and silently clobber the user's file.
-    expect(await skillsSeeder.upstreamHash(item)).not.toBe(item.contentHash);
+    expect(await liveHash(item.name)).not.toBe(
+      skillSeedHash(item.content, item.systemDefault, item.files, item.userInvocable),
+    );
 
-    const result = await runSeeder(skillsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
-    expect(result.skippedUserModified).toBeGreaterThan(0);
+    const result = await installSkills();
+    expect(result.replaced).toBe(1);
 
     const after = (await getSkillFiles(pages.id)).find((file) => file.path === original.path);
     expect(after?.content).toContain("<!-- edited by a user -->");
-
-    // Restore so later tests see a pristine skill.
-    await upsertSkillFile(pages.id, { path: original.path, content: original.content });
   });
 
   test("a userInvocable flip registers as drift and is preserved", async () => {
-    const item = (await skillsSeeder.items()).find((candidate) => candidate.key === "kv-storage");
+    await installSkills();
+    const item = (await loadSeedSkills()).find((candidate) => candidate.name === "kv-storage");
     expect(item).toBeDefined();
     if (!item) return;
 
-    expect(await skillsSeeder.upstreamHash(item)).toBe(item.contentHash);
+    expect(await liveHash(item.name)).toBe(
+      skillSeedHash(item.content, item.systemDefault, item.files, item.userInvocable),
+    );
 
     const skill = await getSkillByName("kv-storage", "swarm");
     if (!skill) throw new Error("kv-storage skill missing");
@@ -126,27 +153,34 @@ describe("seeded skills with bundled files", () => {
 
     // The flip must move the upstream hash — otherwise the next source update
     // would classify the row as pristine and silently restore userInvocable.
-    expect(await skillsSeeder.upstreamHash(item)).not.toBe(item.contentHash);
+    expect(await liveHash(item.name)).not.toBe(
+      skillSeedHash(item.content, item.systemDefault, item.files, item.userInvocable),
+    );
 
-    // Restore so later tests see a pristine skill.
+    const result = await installSkills();
+    expect(result.replaced).toBe(1);
+    expect((await getSkillByName(skill.name, "swarm"))?.userInvocable).toBe(false);
+
+    // The historical hash returns to its original value after the edit is reversed.
     await updateSkill(skill.id, { userInvocable: true });
-    expect(await skillsSeeder.upstreamHash(item)).toBe(item.contentHash);
+    expect(await liveHash(item.name)).toBe(
+      skillSeedHash(item.content, item.systemDefault, item.files, item.userInvocable),
+    );
   });
 
   test("upgrades a DB seeded by the previous (file-less) release", async () => {
-    // Reproduce the real deployment shape: a skill row that an older release
-    // seeded as a SIMPLE skill, with a seed_state hash written in the old
-    // format (no bundled-file section). The new seeder must still recognise it
-    // as pristine and update it — not misread it as user-modified and skip it
-    // forever, which would mean the merged content never reaches production.
-    const pages = await getSkillByName("pages", "swarm");
-    if (!pages) throw new Error("pages skill missing");
-
+    const source = (await loadSeedSkills()).find((skill) => skill.name === "pages");
+    if (!source) throw new Error("pages catalog source missing");
     const legacyContent = "---\nname: pages\ndescription: old\n---\n\nold body\n";
-    await updateSkill(pages.id, { content: legacyContent, isComplex: false });
-    for (const file of await getSkillFiles(pages.id)) {
-      await deleteSkillFile(pages.id, file.path);
-    }
+    const pages = await createSkill({
+      name: "pages",
+      description: "old",
+      content: legacyContent,
+      type: "personal",
+      scope: "swarm",
+      systemDefault: source.systemDefault,
+      isComplex: false,
+    });
 
     // Old-format hash: base only, no file section. The flag mirrors the seeded
     // config so the test does not pin pages' systemDefault value.
@@ -155,15 +189,9 @@ describe("seeded skills with bundled files", () => {
     );
     await recordSeedState("skill", "pages", legacyHash);
 
-    const item = (await skillsSeeder.items()).find((candidate) => candidate.key === "pages");
-    if (!item) throw new Error("pages seed item missing");
-
-    // Pristine: upstream (file-less) still hashes in the old format.
-    expect(await skillsSeeder.upstreamHash(item)).toBe(legacyHash);
-
-    const result = await runSeeder(skillsSeeder, { quiet: true });
-    expect(result.failed).toEqual([]);
-    expect(result.skippedUserModified).toBe(0);
+    expect(await liveHash("pages")).toBe(legacyHash);
+    const result = await installSkills();
+    expect(result.replaced).toBe(0);
 
     const upgraded = await getSkillByName("pages", "swarm");
     expect(upgraded?.isComplex).toBe(true);
@@ -171,52 +199,32 @@ describe("seeded skills with bundled files", () => {
     expect((await getSkillFiles(upgraded?.id ?? "")).length).toBe(3);
 
     // And it settles: the next run is a clean no-op.
-    const second = await runSeeder(skillsSeeder, { quiet: true });
+    const second = await installSkills();
     expect(second.updated).toBe(0);
-    expect(second.skippedUserModified).toBe(0);
+    expect(second.replaced).toBe(0);
   });
 
   test("a failed bundled-file write leaves no partial skill row", async () => {
-    // Why this matters: if the row landed but file sync then threw, the harness
-    // would catch the error and skip recording seed_state. The next boot would
-    // see an unrecorded row whose hash — computed over files it does not have —
-    // differs from the source, classify it as user-modified, and refuse to
-    // touch it again. A system-default skill would stay broken permanently,
-    // even after the underlying cause was fixed. apply() runs in a transaction
-    // so a failure rolls the row back and the next run retries cleanly.
-    //
-    // The failure is forced with a bundled path the DB layer rejects
-    // (`normalizeSkillFilePath` refuses "SKILL.md" — the body lives on the
-    // skill row). That is deterministic and needs no mocking; the file-count
-    // and size limits are module-level constants read at import time, so
-    // setting SKILL_FILES_MAX_COUNT here would have no effect.
-    const name = "zz-atomic-probe";
-    expect(await getSkillByName(name, "swarm")).toBeNull();
-
-    const poisoned = {
-      key: name,
-      contentHash: "probe",
-      skill: {
-        name,
-        description: "atomicity probe",
-        content: `---\nname: ${name}\ndescription: atomicity probe\n---\n\nbody\n`,
-        systemDefault: false,
-        files: [
-          { path: "examples/fine.ts", content: "// this one is valid" },
-          { path: "SKILL.md", content: "// rejected: reserved path" },
-        ],
-      },
-    };
-
-    await expect(skillsSeeder.apply(poisoned, "create")).rejects.toThrow();
-
-    // The row must not survive the failed file write...
-    expect(await getSkillByName(name, "swarm")).toBeNull();
-    // ...and neither must the file that was written before the bad one.
-    expect((await getSkillFiles(poisoned.key)).length).toBe(0);
+    const db = getDbClient();
+    await db.run(`CREATE TRIGGER bundled_file_failure BEFORE INSERT ON skill_files
+      WHEN NEW.path = 'examples/report-page.html'
+      BEGIN SELECT RAISE(ABORT, 'bundled-file write failed'); END`);
+    try {
+      await expect(installSkills()).rejects.toThrow("bundled-file write failed");
+      expect(await getSkillByName("pages", "swarm")).toBeNull();
+      expect(await db.get("SELECT COUNT(*) AS count FROM skill_files")).toEqual({ count: 0 });
+      expect(await db.get("SELECT COUNT(*) AS count FROM extensions")).toEqual({ count: 0 });
+      expect(await db.get("SELECT COUNT(*) AS count FROM extension_assets")).toEqual({ count: 0 });
+    } finally {
+      await db.run("DROP TRIGGER bundled_file_failure");
+    }
+    expect((await installSkills()).created).toBeGreaterThan(0);
+    const pages = await getSkillByName("pages", "swarm");
+    expect((await getSkillFiles(pages?.id ?? "")).length).toBe(3);
   });
 
   test("bundled files survive repeated filesystem syncs (the reconcile bug)", async () => {
+    await installSkills();
     const pages = await getSkillByName("pages", "swarm");
     expect(pages).toBeTruthy();
     if (!pages) return;

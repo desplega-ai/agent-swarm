@@ -2,12 +2,12 @@
  * Built-in swarm skills catalog.
  *
  * Skill templates live under `templates/skills/<name>/`. Entries with
- * `runAllSeedersCandidate: true` are seeded into the DB at swarm scope and are
- * versioned by the generic seeder harness, so pristine built-ins update while
- * user-modified skills are preserved.
+ * `runAllSeedersCandidate: true` enter the built-in extension catalog.
+ * The extension installer writes them at swarm scope and preserves user edits.
  */
 
 import { join } from "node:path";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import agentBrowserConfig from "../../../templates/skills/agent-browser/config.json" with {
   type: "text",
 };
@@ -257,22 +257,11 @@ import workflowSuggestionContent from "../../../templates/skills/workflow-sugges
   type: "text",
 };
 import type { Skill } from "../../types";
-import {
-  computeContentHash,
-  createSkill,
-  deleteSkill,
-  deleteSkillFile,
-  getSkillByName,
-  getSkillFiles,
-  updateSkill,
-  upsertSkillFiles,
-} from "../db";
-import { deleteSeedState, getSeedState } from "../seed/state-db";
-import type { Seeder, SeedItem } from "../seed/types";
-import { parseSkillContent } from "../skill-parser";
+import { computeContentHash, getSkillByName, getSkillFiles } from "../db";
+import { getSeedState } from "../seed/state-db";
 import { getStorage } from "../storage";
 import bundledFilesManifest from "./bundled-files.generated.json";
-import { buildSkillContent, renderDialectSections, type SkillTemplateConfig } from "./render";
+import { buildSkillContent, type SkillTemplateConfig } from "./render";
 
 /** One bundled file shipped alongside a skill's SKILL.md. */
 export type SeedSkillFile = {
@@ -391,7 +380,7 @@ function canonicalFiles(files: SeedSkillFile[]): string {
  * state (pristine) — while the source, which now carries files, hashes
  * differently and is therefore correctly seen as a changed source.
  */
-function skillSeedHash(
+export function skillSeedHash(
   content: string,
   systemDefault: boolean,
   files: SeedSkillFile[],
@@ -500,29 +489,12 @@ export async function loadSeedSkills(templatesDir?: string): Promise<SeedSkill[]
 }
 
 /**
- * Make the skill's `skill_files` rows exactly match the seeded source set.
- *
- * Deleting removed paths matters: the filesystem writer treats `skill_files` as
- * authoritative and prunes anything else out of a `.swarm-managed` skill dir,
- * so a stale DB row would keep resurrecting a file the source no longer ships.
- */
-async function syncSeededSkillFiles(skillId: string, files: SeedSkillFile[]): Promise<void> {
-  const desired = new Set(files.map((file) => file.path));
-
-  for (const existing of await getSkillFiles(skillId)) {
-    if (!desired.has(existing.path)) await deleteSkillFile(skillId, existing.path);
-  }
-
-  if (files.length > 0) await upsertSkillFiles(skillId, files);
-}
-
-/**
  * Skills this catalog used to seed and no longer ships. Dropping a template
  * alone leaves its last seeded row live on every existing install, so agents
  * keep reading instructions for a removed feature. `artifacts` documented the
  * PM2 + localtunnel serving path, removed together with PM2.
  */
-const RETIRED_SEED_SKILLS: readonly string[] = [
+export const RETIRED_SEED_SKILLS: readonly string[] = [
   "artifacts",
   // Dropped upstream in ai-toolbox v3.3.0 (desplega plugin); wts-expert left with the wts plugin.
   "design-docs",
@@ -541,14 +513,14 @@ const RETIRED_SEED_SKILLS: readonly string[] = [
 
 /**
  * True when every user-editable column outside the seed hash still holds what
- * `skillsSeeder.apply` writes. The seed hash covers only content,
+ * the legacy writer wrote. The seed hash covers only content,
  * systemDefault, userInvocable and bundled files, so an edit to any other
  * column (description, model, allowedTools, source fields, ...) is invisible
  * to it. The seeder writes the description from the same config as the
  * content's frontmatter, so a pristine row's description equals the
  * frontmatter one; every other column keeps its insert default.
  */
-function metadataAsSeeded(skill: Skill, fileCount: number): boolean {
+export function metadataAsSeeded(skill: Skill, fileCount: number, requireEnabled = true): boolean {
   let seededDescription: string;
   try {
     seededDescription = parseSkillContent(skill.content).description;
@@ -560,7 +532,7 @@ function metadataAsSeeded(skill: Skill, fileCount: number): boolean {
     skill.description === seededDescription &&
     skill.type === "personal" &&
     skill.isComplex === fileCount > 0 &&
-    skill.isEnabled &&
+    (!requireEnabled || skill.isEnabled) &&
     !skill.disableModelInvocation &&
     skill.allowedTools === null &&
     skill.model === null &&
@@ -576,147 +548,6 @@ function metadataAsSeeded(skill: Skill, fileCount: number): boolean {
   );
 }
 
-/**
- * Delete each retired skill the seeder still owns: a `seed_state` row exists,
- * the live copy hashes to what was last seeded, and its metadata is as seeded.
- * A skill the seeder never recorded, or one a user edited since (content,
- * files or metadata), is left in place.
- */
-export async function retireSeedSkills(
-  names: readonly string[] = RETIRED_SEED_SKILLS,
-): Promise<string[]> {
-  const retired: string[] = [];
-
-  for (const name of names) {
-    const existing = await getSkillByName(name, "swarm");
-    if (!existing) continue;
-
-    const state = await getSeedState("skill", name);
-    if (!state) continue;
-
-    const liveFiles = (await getSkillFiles(existing.id)).map((file) => ({
-      path: file.path,
-      content: file.content,
-    }));
-    const liveHash = skillSeedHash(
-      existing.content,
-      existing.systemDefault,
-      liveFiles,
-      existing.userInvocable,
-    );
-    if (liveHash !== state.seededHash || !metadataAsSeeded(existing, liveFiles.length)) {
-      console.warn(`[seed:skill] kept retired skill "${name}": edited since it was seeded`);
-      continue;
-    }
-
-    await getStorage().transaction(async () => {
-      await deleteSkill(existing.id);
-      await deleteSeedState("skill", name);
-    });
-    retired.push(name);
-  }
-
-  return retired;
-}
-
-type SkillSeedItem = SeedItem & { skill: SeedSkill };
-
-export const skillsSeeder: Seeder<SkillSeedItem> = {
-  kind: "skill",
-
-  async items(): Promise<SkillSeedItem[]> {
-    const dialect = getStorage().capabilities.dbQueryDialect;
-    const skills = (await loadSeedSkills()).map((skill) => ({
-      ...skill,
-      content: renderDialectSections(skill.content, dialect),
-    }));
-    return skills.map((skill) => ({
-      key: skill.name,
-      contentHash: skillSeedHash(
-        skill.content,
-        skill.systemDefault,
-        skill.files,
-        skill.userInvocable,
-      ),
-      skill,
-    }));
-  },
-
-  async upstreamHash(item): Promise<string | null> {
-    const existing = await getSkillByName(item.key, "swarm");
-    if (!existing) return null;
-    // Hash the live bundled files too, so an edit to one is detected as drift
-    // on the same footing as an edit to SKILL.md.
-    const liveFiles = (await getSkillFiles(existing.id)).map((file) => ({
-      path: file.path,
-      content: file.content,
-    }));
-    return skillSeedHash(
-      existing.content,
-      existing.systemDefault,
-      liveFiles,
-      existing.userInvocable,
-    );
-  },
-
-  /**
-   * Land the skill row and its bundled files as ONE atomic unit.
-   *
-   * A partial apply is unrecoverable, not merely untidy. If the row is written
-   * but file sync then throws (e.g. an operator sets `SKILL_FILES_MAX_COUNT`
-   * below a skill's file count), the harness catches the error and does NOT
-   * record `seed_state`. On the next boot the seeder sees an unrecorded row
-   * whose hash — computed over the files it does not have — differs from the
-   * source, classifies it as user-modified, and refuses to touch it again. The
-   * system-default skill would stay broken forever, even after the limit is
-   * fixed. The transaction makes the failure clean so the next run retries.
-   */
-  async apply(item): Promise<void> {
-    const { skill } = item;
-
-    await getStorage().transaction(async () => {
-      // NOTE: inline lookup (not the fuller `getSkillByName`) — only
-      // `existing.id` is needed here.
-      const existingId = await getStorage().repos.skills.findOwnerlessSkillId(skill.name, "swarm");
-      const existing = existingId === null ? null : { id: existingId };
-
-      // Seed writes carry no agent and no person on purpose: the audit columns
-      // stay NULL (and an update resets them) so a seeded row is never
-      // attributed to whoever booted the API.
-      if (existing) {
-        await updateSkill(existing.id, {
-          name: skill.name,
-          description: skill.description,
-          content: skill.content,
-          scope: "swarm",
-          systemDefault: skill.systemDefault,
-          userInvocable: skill.userInvocable,
-          isComplex: skill.files.length > 0,
-          updatedBy: null,
-          updatedByAgentId: null,
-        });
-        await syncSeededSkillFiles(existing.id, skill.files);
-        return;
-      }
-
-      const created = await createSkill({
-        name: skill.name,
-        description: skill.description,
-        content: skill.content,
-        type: "personal",
-        scope: "swarm",
-        ownerAgentId: undefined,
-        systemDefault: skill.systemDefault,
-        userInvocable: skill.userInvocable,
-        isComplex: skill.files.length > 0,
-      });
-      await syncSeededSkillFiles(created.id, skill.files);
-    });
-  },
-
-  retire: () => retireSeedSkills(),
-};
-
 /** The seed hash covers the original default flag, invocation flag and all files. */
 export async function verifiedLegacyDefaultSubscription(
   skillId: string,
@@ -730,7 +561,7 @@ export async function verifiedLegacyDefaultSubscription(
     row.scope !== "swarm" ||
     row.ownerAgentId ||
     !row.systemDefault ||
-    row.createdAt > agentCreatedAt ||
+    !(Date.parse(row.createdAt) <= Date.parse(agentCreatedAt)) ||
     row.created_by ||
     row.updated_by ||
     row.createdByAgentId ||
@@ -743,11 +574,30 @@ export async function verifiedLegacyDefaultSubscription(
   const state = await getSeedState("skill", skill.name);
   // Before conversion the database can still contain the previous release's bundled text.
   // A later seed alone cannot prove this was a default when the agent joined.
-  if (!state || (!creationPreviouslyVerified && state.seededAt > agentCreatedAt)) return false;
   const files = await getSkillFiles(skillId);
-  return (
-    metadataAsSeeded(skill, files.length) &&
+  if (!metadataAsSeeded(skill, files.length)) return false;
+  if (
+    state &&
+    (creationPreviouslyVerified || Date.parse(state.seededAt) <= Date.parse(agentCreatedAt)) &&
     skillSeedHash(skill.content, skill.systemDefault, files, skill.userInvocable) ===
       state.seededHash
-  );
+  )
+    return true;
+  // An older image can create the identity after a package updated this default.
+  // First capture requires that exact package ownership and content to predate
+  // the agent. Only a proven link can survive a later package update on retry.
+  const { extensions } = getStorage().repos;
+  const owners = await extensions.findAssetsById("skill", skillId);
+  const owner = owners[0];
+  if (owners.length !== 1 || !owner || owner.name !== skill.name) return false;
+  if (
+    !creationPreviouslyVerified &&
+    ![owner.createdAt, owner.updatedAt, row.lastUpdatedAt].every(
+      (time) => Date.parse(time) <= Date.parse(agentCreatedAt),
+    )
+  )
+    return false;
+  if ((await extensions.findById(owner.extensionId))?.source !== "builtin") return false;
+  const { trackedAssetLive } = await import("../extensions/assets");
+  return (await trackedAssetLive(owner))?.hash === owner.seededHash;
 }

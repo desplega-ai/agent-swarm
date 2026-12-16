@@ -528,44 +528,46 @@ the option, the session falls back to the first-message path. See
 
 ## Seeded automation auto-enable
 
-`SEED_AUTOMATIONS_ENABLED` defaults to `true` and controls whether a freshly seeded workflow or
-schedule that needs no integration and no required param/placeholder — and whose own template
-doesn't recommend staying off — arrives already enabled at boot, instead of disabled-but-inventoried.
-An item that needs a credential or a param this install doesn't have is unaffected either way.
+`SEED_AUTOMATIONS_ENABLED` defaults to `true`. It controls initial enablement for new built-in workflows and schedules.
+All four conditions must hold:
 
-This includes `daily-swarm-update-check`, a zero-config schedule that runs the global
-`swarm-update-check` script on a daily cron. The script calls the public GitHub releases API and,
-only when a newer `desplega-ai/agent-swarm` release is available, asks the lead to post to the
-configured admin channel. That is the only outbound network call and notification
-this switch turns on by default. Turn the switch off, or disable that schedule individually from
-its details page, to stop it.
+- The flag is true.
+- The template declares `autoEnableCandidate: true`.
+- The template requires no integration and no parameter or placeholder.
+- The template does not recommend disablement.
 
-The API server reads this value at boot when seeding runs (`restartRequired`): flip it, then restart
-to change what a *future* seed pass creates. It does not retroactively enable or disable automations
-already created on this install.
+Other selected workflows and schedules still enter the catalog disabled.
+For example, `daily-swarm-update-check` can start enabled and call the public GitHub releases API.
+It can request a Lead notification when a newer release exists.
+Disable that schedule individually to stop its existing timer.
+
+Restart the API after changing this flag. The flag does not enable or disable existing automations.
+Built-in package disablement and missing dependencies still prevent dispatch.
 
 ## Per-kind seed suppression [#seed-suppression]
 
-`SEED_SCRIPTS_ENABLED`, `SEED_SKILLS_ENABLED`, `SEED_WORKFLOWS_ENABLED`, and `SEED_SCHEDULES_ENABLED`
-each default to `true` and control whether that kind's bundled catalog is created at all, at boot and
-by the `seed:scripts` CLI. This is a different gate from `SEED_AUTOMATIONS_ENABLED` above: that switch
-only changes whether a freshly seeded workflow or schedule arrives enabled, but the catalog row is
-created either way. These four switches skip creating the row in the first place.
+The API reconciles selected built-in extensions on every boot. The four kind flags select their assets.
+`bun run seed:scripts` keeps its name and runs the same selected built-ins and storage provisioning.
+The CLI reports failures and exits unsuccessfully when installation or provisioning fails.
 
-Turn a switch off for an install whose content of that kind is intentionally managed entirely outside
-the bundled catalog, for example by an external GitOps pipeline pushing through the API. The storage
-provisioning seeder (shared org drive) always runs regardless of these switches — the swarm needs it
-to boot.
+| Key | Default | Effect |
+|---|---|---|
+| `SEED_SCRIPTS_ENABLED` | `true` | Create, adopt, and update selected built-in scripts. |
+| `SEED_SKILLS_ENABLED` | `true` | Create, adopt, update, and retire verified built-in skills. |
+| `SEED_WORKFLOWS_ENABLED` | `true` | Create, adopt, and update selected built-in workflows. |
+| `SEED_SCHEDULES_ENABLED` | `true` | Create, adopt, and update selected built-in schedules. |
+| `SEED_AUTOMATIONS_ENABLED` | `true` | Allow new eligible workflows and schedules to start enabled under the conditions above. |
 
-Setting a switch to `false` only stops *future* seed passes from creating that kind's rows. It never
-retires, disables, or otherwise touches rows a previous seed pass already created; delete those by
-hand if you no longer want them. The API server reads these values at boot (`restartRequired`): flip
-one, then restart to change what the next seed pass includes.
+Set a kind flag to `false` when an external pipeline supplies that content.
+The installer skips that kind without updating, retiring, deleting, or disabling its existing rows.
+Managed assets retain their package locks. Suppression does not authorize an external pipeline to overwrite them.
+Storage provisioning for the shared org drive always runs, including when all four kinds are disabled.
 
-The `seed:scripts` CLI loads saved global configuration before seeding; dashboard values take
-precedence over deployment env values, as at API boot. If scripts or workflows are opted out,
-schedules targeting missing entities of that kind are deferred without errors. Other schedules
-still seed normally. Once an external target exists, its schedule can seed on the next pass.
+All five flags require an API restart. Saved global configuration takes precedence over deployment values for boot and the CLI.
+Suppressed kinds remain pending for adoption. Selecting them later resumes their work.
+Missing targets from suppressed script or workflow kinds defer dependent schedules.
+The installer retries them on later boots and preserves unrelated assets.
+See [Built-in extensions](/docs/guides/extensions#built-in-extensions) for adoption, recovery, and rollback requirements.
 
 ## Chat SDK
 

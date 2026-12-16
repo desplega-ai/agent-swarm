@@ -131,7 +131,10 @@ import type {
   RbacRoleInput,
   RbacRolesResponse,
   ReasoningEffortLevel,
+  ReplacedAsset,
   ResolveUnmappedInput,
+  RestoreAssetRequest,
+  RestoreAssetResult,
   RuntimeController,
   RuntimeControllerInput,
   RuntimeControllerToken,
@@ -469,6 +472,20 @@ export class ExtensionInstallError extends Error {
     super(message);
     this.name = "ExtensionInstallError";
     this.diagnostics = diagnostics;
+  }
+}
+
+/**
+ * A refused restore of a replaced built-in asset. `status` 409 means the asset
+ * or its package changed after the review: nothing was restored, and the
+ * caller needs a fresh review revision.
+ */
+export class ExtensionRestoreError extends Error {
+  readonly status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ExtensionRestoreError";
+    this.status = status;
   }
 }
 
@@ -2486,6 +2503,41 @@ class ApiClient {
       throw new ExtensionInstallError(message, err.diagnostics ?? []);
     }
     return res.json();
+  }
+
+  /** User copies that replace built-in assets, with the names of the changed fields. */
+  async fetchReplacedAssets(): Promise<ReplacedAsset[]> {
+    const url = `${this.getBaseUrl()}/api/extensions/replaced-assets`;
+    const res = await fetch(url, { headers: this.getHeaders() });
+    if (!res.ok) throw new Error(`Failed to fetch replaced assets: ${res.status}`);
+    const data = (await res.json()) as { assets: ReplacedAsset[] };
+    return data.assets;
+  }
+
+  /**
+   * Restore the reviewed extension version of one replaced asset. The server
+   * first keeps the current version as a recovery copy. `reviewRevision` pins
+   * the decision: any later change answers 409.
+   */
+  async restoreExtensionAsset(
+    extensionId: string,
+    { kind, assetId, reviewRevision }: RestoreAssetRequest,
+  ): Promise<RestoreAssetResult> {
+    const url = `${this.getBaseUrl()}/api/extensions/${encodeURIComponent(extensionId)}/assets/${encodeURIComponent(kind)}/${encodeURIComponent(assetId)}/restore`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: this.getHeaders(),
+      body: JSON.stringify({ reviewRevision }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+      const message =
+        typeof body.error === "string" && body.error
+          ? body.error
+          : `Failed to restore the asset (${res.status})`;
+      throw new ExtensionRestoreError(message, res.status);
+    }
+    return (await res.json()) as RestoreAssetResult;
   }
 
   async deleteExtension(id: string): Promise<ExtensionDeleteResult> {

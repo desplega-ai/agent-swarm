@@ -8,12 +8,14 @@ They are **not** interchangeable. Pick deliberately.
 
 | # | Path | Source | Reaches agents by | Use when |
 |---|---|---|---|---|
-| 1 | **Seeded** ⭐ | `templates/skills/<name>/{config.json,content.md,files/}` | Embedded into the API binary at build time → written to the DB at boot → synced to every harness skill tree | Default for anything the swarm owns |
+| 1 | **Seeded** ⭐ | `templates/skills/<name>/{config.json,content.md,files/}` | The API embeds the source, installs it through built-in extensions at boot, and syncs it to each harness | Default for anything the swarm owns |
 | 2 | **Baked** | `plugin/{commands,agents,pi-skills}/` or pinned `npx skills` installs in `Dockerfile.worker` (`plugin/skills/` is retired) | Copied or installed into the worker image | Only for harness-specific commands/agents, Pi-only skills, or third-party skills version-locked to a CLI in the image (currently `agent-fs`) |
 | 3 | **Remote-installed** | a `SKILL.md` at a path the integrations catalog points at | `skill-install-remote` fetches `<templatePath>/SKILL.md` from GitHub raw, on demand | Optional per-integration skills the operator opts into |
 | 4 | **Public operator** | `skills/<name>/SKILL.md` and `references/*.md` | `npx skills add desplega-ai/agent-swarm` installs into the operator's coding agent | Installing, deploying, operating, and using the swarm. Never seeded or baked. |
 
-**For worker skills, prefer path 1.** Seeded skills are live-updatable without an image rebuild, listed by the skills API, editable in the UI, per-agent toggleable, and version-tracked with user-edit preservation. Baked skills have none of that.
+**For worker skills, prefer path 1.** Built-in packages deliver source updates without rebuilding the worker image.
+The skills API lists these skills. Package content stays managed, while enablement remains local.
+Use `asset-fork` for independent content. The installer preserves legacy edits as replacements.
 
 > The `swarm-docs` skill body carries a generated docs index between the `docs-index` markers in its `content.md`. Edited a docs page's frontmatter, or added, moved or removed a page? Run `bun run build:docs-index` and commit the result. CI (`bun run check:docs-index`) rejects drift. [build-docs-index.ts](../scripts/build-docs-index.ts) validates the `agent` frontmatter and owns the accepted fields.
 
@@ -68,13 +70,14 @@ templates/skills/<name>/
    They must be static: the API runs from a `bun build --compile` binary and `templates/` only exists in the Dockerfile's builder stage, so nothing can be read from disk at runtime.
 3. Does the directory already have a `SKILL.md`, or does an integrations-catalog entry point at it? Run `bun run build:skill-md` and commit the generated file. Never hand-edit it.
 4. Added anything under `files/`? Run `bun run build:seed-skill-files` and commit `src/be/seed-skills/bundled-files.generated.json`. Never hand-edit that file.
-5. Run `bun run check:skill-sources` and the skill tests.
+5. Add the skill name to one extension in `packages/extensions/src/builtin-groups.ts`. Keep skills that default prompts require in `swarm-core`.
+6. Run `bun run check:builtin-extension-groups`, `bun run check:skill-sources` and the skill tests.
 
 ### config.json flags
 
 | Flag | Effect |
 |---|---|
-| `runAllSeedersCandidate: true` | Seeds it. Without this the template is inert — an on-demand catalog entry only. |
+| `runAllSeedersCandidate: true` | Includes the skill in the built-in catalog. Without this flag, the template remains available only on demand. |
 | `systemDefault: true` | Installs it for **every** agent. Any `scope='swarm'` skill already reaches all agents with no `agent_skills` row; this additionally marks it as a default. |
 
 ### Bundled-file constraints
@@ -162,10 +165,25 @@ transform before re-pinning. Rebuild the seeded bundle after syncing with
 
 ## How versioning works
 
-The generic [versioning rule](./seed-scripts.md#versioning-rule-pristine-vs-user-modified) governs skill updates.
-Bundled files contribute to the skill hash, so an edited file receives the same protection as an edited body.
+The built-in [versioning rule](./seed-scripts.md#versioning-rule-pristine-vs-user-modified) governs skill updates.
+The API reconciles selected skills on every boot. `bun run seed:scripts` runs the same built-in installer and independent storage provisioning.
+`SEED_SKILLS_ENABLED=false` skips skill creation, adoption, updates, and retirement without changing existing rows.
+Storage provisioning still runs. Saved global configuration takes precedence over deployment values. Restart the API after changing a flag.
+See [all five flags](./seed-scripts.md#how-it-is-applied) for the other kinds and automation enablement.
 
-> **Do not change the hash format lightly.** The bundled-file section is appended **only when a skill has files**, so file-less skills hash byte-identically to the pre-bundled-files scheme. If every skill switched format at once, no `seed_state` row written by an earlier release would match, every already-seeded skill would be classified user-modified, and the seeder would silently stop updating them forever. `src/tests/seed-skills-bundled-files.test.ts` covers this upgrade path — keep it passing.
+Adoption requires the exact ownerless swarm skill, verified legacy content and bundled files, and matching package metadata.
+Operator enablement remains local. Managed content and bundled files reject direct edits.
+An edited body, edited file, uncertain baseline, or metadata edit remains a replacement without automatic writes.
+Same-name personal skills do not become built-in assets. The optional `worker-profiles` package and real workers remain separate.
+Retirement removes only skills with verified ownership, content, and metadata. The installer preserves edited or unverifiable retired skills.
+
+> **Preserve legacy hash formats.** Only skills with files include the bundled-file section in their old seed digest.
+> Adoption still reads those digests from `seed_state`. Keep legacy comparison helpers compatible when changing managed hashes.
+> Verify compiled content and upgrade behavior with the commands below.
+
+Use `asset-fork` for an editable recovery copy. The copy receives no package authority or later package updates.
+For rollback, freeze writes and restore the verified pre-upgrade database with the previous image before enabling old dispatch.
+An image-only rollback is unsafe on converted databases. Follow the [rollback procedure](./extensions.md#rollback-to-v2194).
 
 ## What CI enforces
 
@@ -179,29 +197,35 @@ Use the [commands below](#commands) to regenerate artifacts and run the skill te
 
 ```bash
 bun run check:skill-sources        # source-of-truth invariants
+bun run check:builtin-extension-groups --print  # show each asset and its extension
 bun run build:skill-md             # regenerate catalog-facing SKILL.md files
 bun run check:skill-md             # generated SKILL.md freshness (CI)
 bun run build:seed-skill-files     # regenerate the bundled-file manifest
 bun run check:seed-skill-files     # manifest freshness (CI)
+bun run e2e --only builtin-extensions-fresh,upgrade-builtin-extensions
+bun run e2e --engine postgres --only builtin-extensions-fresh,upgrade-builtin-extensions
 bun run test:root -- src/tests/seed-skills-bundled-files.test.ts \
                      src/tests/system-default-skills.test.ts \
                      src/tests/skill-fs-writer.test.ts \
                      src/tests/skill-sync.test.ts
 ```
 
-Verify end to end against a fresh DB (`rm agent-swarm-db.sqlite && bun run start:http`) and confirm the skill lands in every harness tree, not just `~/.claude/skills/`.
+Use a disposable local database for a worker check. Verify the skill reaches every harness tree, including `~/.claude/skills/`.
+Keep the operator's database intact.
 
 ## Key files
 
 | File | Role |
 |---|---|
-| `src/be/seed-skills/index.ts` | Catalog + seeder. `BUILT_IN_SKILL_SOURCES` is the wiring list |
+| `src/be/seed-skills/index.ts` | Embedded catalog and legacy comparison helpers. `BUILT_IN_SKILL_SOURCES` is the wiring list |
+| `src/be/extensions/builtin-install.ts` | Built-in installation at boot and through the CLI |
+| `packages/extensions/src/builtin-groups.ts` | One extension assignment for each seeded asset |
 | `src/be/seed-skills/bundled-files.generated.json` | Generated — never hand-edit |
 | `scripts/build-seed-skill-files.ts` | Manifest generator + `--check` |
 | `scripts/build-skill-md.ts` | Generated `SKILL.md` renderer + `--check` |
 | `scripts/sync-ai-toolbox-skills.ts` | SHA-pinned ai-toolbox vendor sync + network-free `--check` |
 | `scripts/check-skill-sources.ts` | Invariant enforcement |
-| `src/be/seed/runner.ts` | Generic pristine-vs-user-modified harness |
+| `src/be/seed/runner.ts` | Generic harness for imports and independent provisioning |
 | `src/utils/skill-fs-writer.ts` | Writes to all five harness trees; owns `.swarm-managed` reconcile |
 | `src/utils/skills-refresh.ts` | Worker-side live refresh (mid-session, no restart) |
 | `docker-entrypoint.sh` | Legacy boot sync for simple skills into three trees; the runner owns authoritative five-tree refresh |

@@ -4,15 +4,19 @@ import { type SqlQuery, sql, sqlJoin, sqlList } from "../sql";
 
 /**
  * Domain: extensions (`extensions`, `extension_files`, `extension_versions`,
- * `extension_runs`). Rows come back in the SQLite value shape on every engine
- * (flags 0/1, JSON as text, timestamps as the text the column stores).
+ * `extension_runs`, `extension_recovery_copies`, `extension_asset_restores`).
+ * Rows come back in the SQLite value shape on every engine (flags 0/1, JSON as
+ * text, timestamps as the text the column stores).
  */
+
+export type ExtensionSource = "legacy" | "builtin" | "catalog" | "inline";
 
 export type ExtensionRow = {
   id: string;
   name: string;
   description: string;
   runtime: "api" | "worker";
+  source: ExtensionSource;
   manifestJson: string;
   contentHash: string;
   version: number;
@@ -63,6 +67,7 @@ export type NewExtension = {
   name: string;
   description: string;
   runtime: string;
+  source?: ExtensionSource;
   manifestJson: string;
   contentHash: string;
   priority: number;
@@ -160,8 +165,12 @@ export type NewExtensionRun = {
 
 export type ExtensionOriginRow = { extensionId: string; version: number };
 export class ConflictingAssetOwnersError extends Error {
-  constructor() {
-    super("The asset has conflicting managed owners");
+  constructor(state: ExtensionAssetRow["state"] = "managed") {
+    super(
+      state === "managed"
+        ? "The asset has conflicting managed owners"
+        : "The asset has conflicting replacement links",
+    );
   }
 }
 
@@ -170,6 +179,11 @@ export type ExtensionAssetOwner = {
   extensionId: string;
   extensionName: string;
 };
+export type ExtensionAssetRelationships = {
+  assetId: string;
+  managedBy: ExtensionAssetOwner | null;
+  replaces: ExtensionAssetOwner | null;
+};
 export type ExtensionManagedAsset = {
   kind: ExtensionAssetRow["kind"];
   id: string;
@@ -177,6 +191,32 @@ export type ExtensionManagedAsset = {
   scope: "global" | "agent" | null;
   scopeId: string | null;
 };
+export type ExtensionRestoreAssetKind = "script" | "workflow" | "skill" | "schedule";
+export type ExtensionRestoreActorKind = "user" | "agent" | "operator";
+
+export type ExtensionRecoveryCopyRow = {
+  reviewRevision: string;
+  kind: ExtensionRestoreAssetKind;
+  assetId: string;
+  copyId: string;
+  copyHash: string;
+  createdAt: string;
+};
+
+export type ExtensionAssetRestoreRow = {
+  reviewRevision: string;
+  extensionId: string;
+  kind: ExtensionRestoreAssetKind;
+  assetId: string;
+  version: number;
+  recoveryCopyId: string;
+  actorKind: ExtensionRestoreActorKind;
+  actorId: string;
+  approverId: string | null;
+  approvalRequestId: string | null;
+  createdAt: string;
+};
+
 type DependentCopy = { kind: "schedule" | "workflow"; id: string; name: string };
 
 export interface ExtensionsRepository {
@@ -266,6 +306,11 @@ export interface ExtensionsRepository {
   findAssetsById(kind: string, assetId: string): Promise<ExtensionAssetRow[]>;
   findAssetOwner(kind: string, assetId: string): Promise<ExtensionAssetOwner | null>;
   listAssetOwners(kind: string, assetIds: readonly string[]): Promise<ExtensionAssetOwner[]>;
+  /** Exact IDs only. Managed ownership takes precedence over replacement reservations. */
+  listAssetRelationships(
+    kind: string,
+    assetIds: readonly string[],
+  ): Promise<ExtensionAssetRelationships[]>;
   /** Live managed assets, ordered by kind and tracked name. Reject conflicting owners. */
   listManagedAssets(extensionId: string): Promise<ExtensionManagedAsset[]>;
   listDependentCopies(extensionId: string): Promise<DependentCopy[]>;
@@ -278,6 +323,15 @@ export interface ExtensionsRepository {
     now: string,
   ): Promise<void>;
   deleteAsset(id: string): Promise<void>;
+
+  /** Recovery fork proofs for one reviewed revision, ordered by createdAt ascending, then copyId ascending. */
+  listRecoveryCopies(reviewRevision: string): Promise<ExtensionRecoveryCopyRow[]>;
+  /** Record one immutable recovery fork proof. Rejects duplicate (reviewRevision, copyId). */
+  insertRecoveryCopy(row: ExtensionRecoveryCopyRow): Promise<void>;
+  /** Find the committed restore decision for a reviewed revision, or null. */
+  findAssetRestore(reviewRevision: string): Promise<ExtensionAssetRestoreRow | null>;
+  /** Record one immutable restore decision. Rejects duplicate reviewRevision. */
+  insertAssetRestore(row: ExtensionAssetRestoreRow): Promise<void>;
 
   insertRun(run: NewExtensionRun): Promise<ExtensionRunRow | null>;
   /** Keeps the newest `keep` runs of the extension. */
@@ -400,12 +454,12 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   insert(e: NewExtension): Promise<ExtensionRow | null> {
     return this.db.get<ExtensionRow>(sql`
       INSERT INTO extensions (
-        id, name, description, runtime, "manifestJson", "contentHash", version,
+        id, name, description, runtime, source, "manifestJson", "contentHash", version,
         "activeVersion", enabled, priority, "configJson", status,
         "consecutiveFailures", "lastError", "agentId", "createdByAgentId",
         created_by, updated_by, "createdAt", "updatedAt"
       ) VALUES (
-        ${e.id}, ${e.name}, ${e.description}, ${e.runtime}, ${jsonText(e.manifestJson)}, ${e.contentHash}, 1,
+        ${e.id}, ${e.name}, ${e.description}, ${e.runtime}, ${e.source ?? "legacy"}, ${jsonText(e.manifestJson)}, ${e.contentHash}, 1,
         1, ${false}, ${e.priority}, ${e.configJson}, 'disabled',
         0, NULL, NULL, ${e.createdByAgentId},
         ${e.actor}, ${e.actor}, ${e.now}, ${e.now}
@@ -600,20 +654,49 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   }
 
   async listAssetOwners(kind: string, assetIds: readonly string[]): Promise<ExtensionAssetOwner[]> {
+    return (await this.listAssetRelationships(kind, assetIds)).flatMap((row) =>
+      row.managedBy ? [row.managedBy] : [],
+    );
+  }
+
+  async listAssetRelationships(
+    kind: string,
+    assetIds: readonly string[],
+  ): Promise<ExtensionAssetRelationships[]> {
     const ids = [...new Set(assetIds)];
-    const owners = new Map<string, ExtensionAssetOwner>();
+    const relationships = new Map<string, ExtensionAssetRelationships>();
+    const seededKind = ["script", "schedule", "workflow", "skill"].includes(kind);
     for (let start = 0; start < ids.length; start += 500) {
-      const rows = await this.db.query<ExtensionAssetOwner>(sql`
-        SELECT a."assetId", e.id AS "extensionId", e.name AS "extensionName"
+      const rows = await this.db.query<
+        ExtensionAssetOwner & { state: ExtensionAssetRow["state"] }
+      >(sql`
+        SELECT a."assetId", e.id AS "extensionId", e.name AS "extensionName", a.state
         FROM extension_assets a JOIN extensions e ON e.id = a."extensionId"
-        WHERE a.kind = ${kind} AND a.state = 'managed'
+        WHERE a.kind = ${kind} AND (a.state = 'managed' OR (${seededKind} AND a.state = 'replaced'))
           AND a."assetId" IN (${sqlList(ids.slice(start, start + 500))})`);
       for (const row of rows) {
-        if (owners.has(row.assetId)) throw new ConflictingAssetOwnersError();
-        owners.set(row.assetId, row);
+        const relationship = relationships.get(row.assetId) ?? {
+          assetId: row.assetId,
+          managedBy: null,
+          replaces: null,
+        };
+        const field = row.state === "managed" ? "managedBy" : "replaces";
+        // Historical names of the same copy can refer to one installation.
+        if (field === "replaces" && relationship.replaces?.extensionId === row.extensionId)
+          continue;
+        if (relationship[field]) throw new ConflictingAssetOwnersError(row.state);
+        relationship[field] = {
+          assetId: row.assetId,
+          extensionId: row.extensionId,
+          extensionName: row.extensionName,
+        };
+        relationships.set(row.assetId, relationship);
       }
     }
-    return [...owners.values()];
+    return [...relationships.values()].map((row) => ({
+      ...row,
+      replaces: row.managedBy ? null : row.replaces,
+    }));
   }
 
   async listManagedAssets(extensionId: string): Promise<ExtensionManagedAsset[]> {
@@ -696,6 +779,49 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
 
   async deleteAsset(id: string): Promise<void> {
     await this.db.run(sql`DELETE FROM extension_assets WHERE id = ${id}`);
+  }
+
+  listRecoveryCopies(reviewRevision: string): Promise<ExtensionRecoveryCopyRow[]> {
+    return this.db.query<ExtensionRecoveryCopyRow>(sql`
+      SELECT "reviewRevision", kind, "assetId", "copyId", "copyHash", "createdAt"
+      FROM extension_recovery_copies
+      WHERE "reviewRevision" = ${reviewRevision}
+      ORDER BY "createdAt" ASC, "copyId" ASC`);
+  }
+
+  async insertRecoveryCopy(r: ExtensionRecoveryCopyRow): Promise<void> {
+    await this.db.run(sql`
+      INSERT INTO extension_recovery_copies (
+        "reviewRevision", kind, "assetId", "copyId", "copyHash", "createdAt",
+        created_by, updated_by
+      ) VALUES (
+        ${r.reviewRevision}, ${r.kind}, ${r.assetId}, ${r.copyId}, ${r.copyHash}, ${r.createdAt},
+        NULL, NULL
+      )`);
+  }
+
+  findAssetRestore(reviewRevision: string): Promise<ExtensionAssetRestoreRow | null> {
+    return this.db.get<ExtensionAssetRestoreRow>(sql`
+      SELECT "reviewRevision", "extensionId", kind, "assetId", version, "recoveryCopyId",
+        "actorKind", "actorId", "approverId", "approvalRequestId", "createdAt"
+      FROM extension_asset_restores
+      WHERE "reviewRevision" = ${reviewRevision}`);
+  }
+
+  async insertAssetRestore(r: ExtensionAssetRestoreRow): Promise<void> {
+    // Only record a verified human user identifier in audit columns, never an agent ID or bare operator marker.
+    const candidate = r.actorKind === "user" ? r.actorId : r.approverId;
+    const auditUser = candidate && candidate !== "operator" ? candidate : null;
+    await this.db.run(sql`
+      INSERT INTO extension_asset_restores (
+        "reviewRevision", "extensionId", kind, "assetId", version, "recoveryCopyId",
+        "actorKind", "actorId", "approverId", "approvalRequestId", "createdAt",
+        created_by, updated_by
+      ) VALUES (
+        ${r.reviewRevision}, ${r.extensionId}, ${r.kind}, ${r.assetId}, ${r.version}, ${r.recoveryCopyId},
+        ${r.actorKind}, ${r.actorId}, ${r.approverId}, ${r.approvalRequestId}, ${r.createdAt},
+        ${auditUser}, ${auditUser}
+      )`);
   }
 
   insertRun(r: NewExtensionRun): Promise<ExtensionRunRow | null> {

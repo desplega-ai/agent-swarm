@@ -1,15 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
-import { closeDb, computeContentHash, initDb, listWorkflows, updateWorkflow } from "../be/db";
-import { getSeedState, runSeeder } from "../be/seed";
-import { recordSeedState } from "../be/seed/state-db";
+import type { TrustedBuiltinEntry } from "@desplega/extensions/install-policy";
+import {
+  closeDb,
+  computeContentHash,
+  createWorkflow,
+  initDb,
+  listWorkflows,
+  updateWorkflow,
+} from "../be/db";
+import { getSeedState, recordSeedState } from "../be/seed/state-db";
 import {
   canonicalJson,
-  createWorkflowsSeeder,
   loadSeedWorkflows,
+  loadSeedWorkflowTemplates,
   seededWorkflowState,
   type WorkflowTemplateSource,
 } from "../be/seed/workflows-seeder";
+import { installBuiltinExtension } from "../extensions/lifecycle";
 import { snapshotAndUpdateWorkflow } from "../workflows/version";
 
 const TEST_DB_PATH = "./test-seed-workflows.sqlite";
@@ -31,7 +39,7 @@ function workflowSource(
 ) {
   return {
     config: JSON.stringify({
-      name: "test-seeded-workflow",
+      name: "autopilot",
       description,
       placeholders: ["REPO_URL"],
       requires: ["github"],
@@ -42,6 +50,58 @@ function workflowSource(
       input,
     })}\n\`\`\``,
   } satisfies WorkflowTemplateSource;
+}
+
+function workflowEntry(sources: readonly WorkflowTemplateSource[]): TrustedBuiltinEntry {
+  const templates = loadSeedWorkflowTemplates(sources);
+  return {
+    manifestFile: "manifest.json",
+    manifest: {
+      name: "swarm-github",
+      description: "Workflow fixture",
+      version: "1.0.0",
+      runtime: "api",
+      assets: { workflows: templates.map(({ workflow }) => ({ file: `${workflow.name}.json` })) },
+    },
+    files: Object.fromEntries(
+      templates.map(({ workflow }) => [
+        `${workflow.name}.json`,
+        JSON.stringify({
+          name: workflow.name,
+          description: workflow.description,
+          definition: workflow.definition,
+          triggers: workflow.triggers,
+          cooldown: workflow.cooldown,
+          input: workflow.input,
+          triggerSchema: workflow.triggerSchema,
+          requires: workflow.requires,
+          placeholders: workflow.requiredParams,
+        }),
+      ]),
+    ),
+    readme: null,
+    builtin: {
+      name: "swarm-github",
+      required: false,
+      retired: [],
+      assets: {
+        workflow: Object.fromEntries(
+          templates.map(({ workflow, ...gates }) => [workflow.name, gates]),
+        ),
+      },
+    },
+  };
+}
+
+async function installWorkflows(entry: TrustedBuiltinEntry) {
+  return (await installBuiltinExtension(entry, { selectedKinds: ["workflow"] })).counts.workflow;
+}
+
+async function createLegacyWorkflow(source: WorkflowTemplateSource): Promise<void> {
+  const [workflow] = loadSeedWorkflows([source]);
+  const created = await createWorkflow(workflow!);
+  await updateWorkflow(created.id, { enabled: workflow!.enabled });
+  await recordLegacySeedState(source);
 }
 
 /**
@@ -63,10 +123,11 @@ const NODE_EDIT = {
 async function tuneSettings(id: string): Promise<void> {
   await snapshotAndUpdateWorkflow(id, {
     input: { channel: "C123" },
-    enabled: true,
     description: "Tuned by the operator.",
     cooldown: { hours: 22, from: "start" },
   });
+  // Existing rows can retain an enabled choice while setup remains incomplete.
+  await updateWorkflow(id, { enabled: true });
 }
 
 const TUNED = {
@@ -76,7 +137,7 @@ const TUNED = {
   cooldown: { hours: 22, from: "start" },
 };
 
-/** A zero-config candidate: no requires, no placeholders — eligible for auto-enable. */
+/** A zero-config candidate: no requires or placeholders. It is eligible for auto-enable. */
 function zeroConfigWorkflowSource(opts?: {
   name?: string;
   templateEnabled?: boolean;
@@ -100,7 +161,7 @@ function zeroConfigWorkflowSource(opts?: {
   } satisfies WorkflowTemplateSource;
 }
 
-async function getWorkflow(name = "test-seeded-workflow") {
+async function getWorkflow(name = "autopilot") {
   return (await listWorkflows()).find((workflow) => workflow.name === name) ?? null;
 }
 
@@ -122,86 +183,81 @@ afterEach(async () => {
   }
 });
 
-describe("workflows seeder", () => {
-  test("switch on: a zero-config candidate auto-enables via createWorkflowsSeeder/apply", async () => {
+describe("built-in workflow installation", () => {
+  test("switch on: a zero-config candidate auto-enables through the installer", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createWorkflowsSeeder([zeroConfigWorkflowSource()]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = workflowEntry([zeroConfigWorkflowSource()]);
+    await installWorkflows(entry);
     expect(await getWorkflow("test-zero-config-workflow")).toMatchObject({ enabled: true });
   });
 
   test("switch on: an item with unmet requires stays disabled", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createWorkflowsSeeder([workflowSource()]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = workflowEntry([workflowSource()]);
+    await installWorkflows(entry);
     expect(await getWorkflow()).toMatchObject({ enabled: false });
   });
 
   test("switch off: a zero-config candidate stays disabled", async () => {
     process.env.SEED_AUTOMATIONS_ENABLED = "false";
-    const seeder = createWorkflowsSeeder([zeroConfigWorkflowSource()]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = workflowEntry([zeroConfigWorkflowSource()]);
+    await installWorkflows(entry);
     expect(await getWorkflow("test-zero-config-workflow")).toMatchObject({ enabled: false });
   });
 
   test("switch on: a zero-config candidate whose template recommends staying off stays disabled", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createWorkflowsSeeder([zeroConfigWorkflowSource({ templateEnabled: false })]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = workflowEntry([zeroConfigWorkflowSource({ templateEnabled: false })]);
+    await installWorkflows(entry);
     expect(await getWorkflow("test-zero-config-workflow")).toMatchObject({ enabled: false });
   });
 
   test("switch on: a zero-config candidate without an explicit autoEnableCandidate opt-in stays disabled", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createWorkflowsSeeder([
-      zeroConfigWorkflowSource({ autoEnableCandidate: false }),
-    ]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = workflowEntry([zeroConfigWorkflowSource({ autoEnableCandidate: false })]);
+    await installWorkflows(entry);
     expect(await getWorkflow("test-zero-config-workflow")).toMatchObject({ enabled: false });
   });
 
-  test("seeds a workflow and re-runs as a no-op", async () => {
-    const seeder = createWorkflowsSeeder([workflowSource()]);
-    const first = await runSeeder(seeder, { quiet: true });
-    expect(first).toMatchObject({ created: 1, failed: [] });
+  test("installs a workflow and repeats without changes", async () => {
+    const entry = workflowEntry([workflowSource()]);
+    const first = await installWorkflows(entry);
+    expect(first).toMatchObject({ created: 1, failed: 0 });
     expect(await getWorkflow()).toMatchObject({
-      name: "test-seeded-workflow",
+      name: "autopilot",
       enabled: false,
       params: {},
       requiredParams: ["REPO_URL"],
       requires: ["github"],
     });
 
-    const second = await runSeeder(seeder, { quiet: true });
-    expect(second).toMatchObject({ skippedUnchanged: 1, updated: 0, failed: [] });
+    const second = await installWorkflows(entry);
+    expect(second).toMatchObject({ unchanged: 1, updated: 0, failed: 0 });
   });
 
   test("an input-only edit still gets the template update and keeps the live input", async () => {
-    await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
+    await installWorkflows(workflowEntry([workflowSource()]));
     const seeded = await getWorkflow();
     await snapshotAndUpdateWorkflow(seeded!.id, { input: { channel: "C123" } });
 
-    const update = createWorkflowsSeeder([workflowSource("Source update.")]);
-    const result = await runSeeder(update, { quiet: true });
-    expect(result).toMatchObject({ updated: 1, skippedUserModified: 0, failed: [] });
+    const update = workflowEntry([workflowSource("Source update.")]);
+    const result = await installWorkflows(update);
+    expect(result).toMatchObject({ updated: 1, replaced: 0, failed: 0 });
     const live = await getWorkflow();
     expect(live?.definition.nodes[0]?.config.template).toBe("Source update.");
     expect(live?.input).toEqual({ channel: "C123" });
-    expect((await getSeedState("workflow", live!.name))?.seededHash).toBe(
-      update.items()[0]!.contentHash,
-    );
+    expect(await getSeedState("workflow", live!.name)).toBeNull();
     expect(await seededWorkflowState(live!)).toBe("pristine");
   });
 
   test("a template update keeps every operator setting", async () => {
-    await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
+    await installWorkflows(workflowEntry([workflowSource()]));
     await tuneSettings((await getWorkflow())!.id);
 
-    const result = await runSeeder(
-      createWorkflowsSeeder([workflowSource("Source update.", "New template description.")]),
-      { quiet: true },
+    const result = await installWorkflows(
+      workflowEntry([workflowSource("Source update.", "New template description.")]),
     );
-    expect(result).toMatchObject({ updated: 1, failed: [] });
+    expect(result).toMatchObject({ updated: 1, failed: 0 });
     const live = await getWorkflow();
     expect(live).toMatchObject(TUNED);
     expect(live?.definition.nodes[0]?.config.template).toBe("Source update.");
@@ -209,100 +265,91 @@ describe("workflows seeder", () => {
   });
 
   test("a template update adds new input keys without touching live values", async () => {
-    await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
+    await installWorkflows(workflowEntry([workflowSource()]));
     await snapshotAndUpdateWorkflow((await getWorkflow())!.id, { input: { channel: "C123" } });
 
-    await runSeeder(
-      createWorkflowsSeeder([
+    await installWorkflows(
+      workflowEntry([
         workflowSource("Source update.", undefined, { channel: "", newKey: "default" }),
       ]),
-      { quiet: true },
     );
     expect((await getWorkflow())?.input).toEqual({ channel: "C123", newKey: "default" });
   });
 
   test("preserves a node edit made together with operator settings", async () => {
-    await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
+    await installWorkflows(workflowEntry([workflowSource()]));
     const seeded = await getWorkflow();
     await tuneSettings(seeded!.id);
-    await snapshotAndUpdateWorkflow(seeded!.id, { definition: NODE_EDIT });
+    await expect(snapshotAndUpdateWorkflow(seeded!.id, { definition: NODE_EDIT })).rejects.toThrow(
+      "manages this asset",
+    );
+    // Direct database drift must preserve the live row during reconciliation.
+    await updateWorkflow(seeded!.id, { definition: NODE_EDIT });
 
-    const result = await runSeeder(createWorkflowsSeeder([workflowSource("Source update.")]), {
-      quiet: true,
-    });
-    expect(result).toMatchObject({ updated: 0, skippedUserModified: 1, failed: [] });
+    const result = await installWorkflows(workflowEntry([workflowSource("Source update.")]));
+    expect(result).toMatchObject({ updated: 0, replaced: 1, failed: 0 });
     const live = await getWorkflow();
     expect(live?.definition.nodes[0]?.id).toBe("ui-edit");
     expect(await seededWorkflowState(live!)).toBe("edited");
   });
 
   describe("legacy whole-workflow seed state", () => {
-    test("an input-only edit with a seeded snapshot gets the update and the state migrates", async () => {
-      await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
-      await recordLegacySeedState(workflowSource());
+    test("an input-only edit with a seeded snapshot gets the update and retains legacy evidence", async () => {
+      await createLegacyWorkflow(workflowSource());
       await tuneSettings((await getWorkflow())!.id);
       // Before the update the workflow still reads pristine (the scheduler's view).
       expect(await seededWorkflowState((await getWorkflow())!)).toBe("pristine");
 
-      const update = createWorkflowsSeeder([workflowSource("Source update.")]);
-      const result = await runSeeder(update, { quiet: true });
-      expect(result).toMatchObject({ updated: 1, skippedUserModified: 0, failed: [] });
+      const update = workflowEntry([workflowSource("Source update.")]);
+      const result = await installWorkflows(update);
+      expect(result).toMatchObject({ updated: 1, replaced: 0, failed: 0 });
       const live = await getWorkflow();
       expect(live).toMatchObject(TUNED);
       expect(live?.definition.nodes[0]?.config.template).toBe("Source update.");
       expect((await getSeedState("workflow", live!.name))?.seededHash).toBe(
-        update.items()[0]!.contentHash,
+        computeContentHash(canonicalJson(loadSeedWorkflows([workflowSource()])[0])),
       );
       expect(await seededWorkflowState(live!)).toBe("pristine");
     });
 
     test("a node edit is preserved", async () => {
-      await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
-      await recordLegacySeedState(workflowSource());
+      await createLegacyWorkflow(workflowSource());
       const seeded = await getWorkflow();
       await snapshotAndUpdateWorkflow(seeded!.id, {
         input: { channel: "C123" },
         definition: NODE_EDIT,
       });
 
-      const result = await runSeeder(createWorkflowsSeeder([workflowSource("Source update.")]), {
-        quiet: true,
-      });
-      expect(result).toMatchObject({ updated: 0, skippedUserModified: 1, failed: [] });
+      const result = await installWorkflows(workflowEntry([workflowSource("Source update.")]));
+      expect(result).toMatchObject({ updated: 0, replaced: 1, failed: 0 });
       expect((await getWorkflow())?.definition.nodes[0]?.id).toBe("ui-edit");
     });
 
     test("a settings edit with no seeded snapshot is preserved", async () => {
-      await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
-      await recordLegacySeedState(workflowSource());
+      await createLegacyWorkflow(workflowSource());
       await updateWorkflow((await getWorkflow())!.id, { input: { channel: "C123" } });
 
-      const result = await runSeeder(createWorkflowsSeeder([workflowSource("Source update.")]), {
-        quiet: true,
-      });
-      expect(result).toMatchObject({ updated: 0, skippedUserModified: 1, failed: [] });
+      const result = await installWorkflows(workflowEntry([workflowSource("Source update.")]));
+      expect(result).toMatchObject({ updated: 0, replaced: 1, failed: 0 });
       expect(await seededWorkflowState((await getWorkflow())!)).toBe("edited");
     });
 
-    test("a workflow already matching the template re-baselines to the new hash", async () => {
-      const seeder = createWorkflowsSeeder([workflowSource()]);
-      await runSeeder(seeder, { quiet: true });
-      await recordLegacySeedState(workflowSource());
+    test("a workflow already matching the template adopts without rewriting legacy evidence", async () => {
+      const entry = workflowEntry([workflowSource()]);
+      await createLegacyWorkflow(workflowSource());
 
-      const result = await runSeeder(seeder, { quiet: true });
-      expect(result).toMatchObject({ skippedUnchanged: 1, updated: 0, failed: [] });
-      expect((await getSeedState("workflow", "test-seeded-workflow"))?.seededHash).toBe(
-        seeder.items()[0]!.contentHash,
+      const result = await installWorkflows(entry);
+      expect(result).toMatchObject({ unchanged: 1, updated: 0, failed: 0 });
+      expect((await getSeedState("workflow", "autopilot"))?.seededHash).toBe(
+        computeContentHash(canonicalJson(loadSeedWorkflows([workflowSource()])[0])),
       );
     });
   });
 
   test("updates a pristine workflow when its template changes", async () => {
-    await runSeeder(createWorkflowsSeeder([workflowSource()]), { quiet: true });
-    const result = await runSeeder(createWorkflowsSeeder([workflowSource("Source update.")]), {
-      quiet: true,
-    });
-    expect(result).toMatchObject({ updated: 1, failed: [] });
+    await installWorkflows(workflowEntry([workflowSource()]));
+    const result = await installWorkflows(workflowEntry([workflowSource("Source update.")]));
+    expect(result).toMatchObject({ updated: 1, failed: 0 });
     expect((await getWorkflow())?.definition.nodes[0]?.config.template).toBe("Source update.");
   });
 });

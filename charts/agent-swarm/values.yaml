@@ -122,32 +122,26 @@ config:
   # -- Free-form additional env vars layered on top of the chart defaults.
   # Useful for less-common knobs (TEMPLATE_REGISTRY_URL, SCHEDULER_INTERVAL_MS, etc.).
   extraEnv: {}
-  # -- Let a freshly-seeded workflow/schedule template arrive ENABLED instead
-  # of merely inventoried. This is not a blanket switch: an individual
-  # template still only auto-enables when it needs no integration and no
-  # required param/placeholder (so it can't fail on a stranger's cluster for
-  # lack of a credential), and when the template itself doesn't recommend
-  # staying off. Everything else still seeds disabled, same as before this
-  # flag existed. Default true so a fresh install has its zero-config
-  # automations (e.g. the daily status report, the update-check schedule)
-  # running out of the box, not just present. Set false to restore the old
-  # "inventory everything, enable nothing automatically" behavior.
+  # -- Allow new built-in workflows and schedules to start enabled.
+  # The template must declare eligibility, require no integration or parameter,
+  # and permit enablement. False still creates selected assets disabled.
+  # This flag does not change existing enablement. Restart the API to apply.
   seedAutomationsEnabled: true
-  # -- Create the bundled script catalog at boot and via the seed CLI. Set
-  # false for installs whose scripts are managed entirely by an external
-  # pipeline. Does not retire scripts already seeded.
+  # -- Select built-in scripts for creation, adoption, and updates at boot
+  # and through seed:scripts. False skips scripts without changing existing
+  # rows. Storage provisioning still runs. Restart the API to apply.
   seedScriptsEnabled: true
-  # -- Create the bundled skill catalog at boot and via the seed CLI. Set
-  # false for installs whose skills are managed entirely by an external
-  # pipeline. Does not retire skills already seeded.
+  # -- Select built-in skills for creation, adoption, updates, and verified
+  # retirement at boot and through seed:scripts. False skips skills without
+  # changing existing rows. Storage provisioning still runs. Restart to apply.
   seedSkillsEnabled: true
-  # -- Create the bundled workflow catalog at boot and via the seed CLI. Set
-  # false for installs whose workflows are managed entirely by an external
-  # pipeline. Does not retire workflows already seeded.
+  # -- Select built-in workflows for creation, adoption, and updates at boot
+  # and through seed:scripts. False skips workflows without changing existing
+  # rows. Storage provisioning still runs. Restart the API to apply.
   seedWorkflowsEnabled: true
-  # -- Create the bundled schedule catalog at boot and via the seed CLI. Set
-  # false for installs whose schedules are managed entirely by an external
-  # pipeline. Does not retire schedules already seeded.
+  # -- Select built-in schedules for creation, adoption, and updates at boot
+  # and through seed:scripts. False skips schedules without changing existing
+  # rows. Storage provisioning still runs. Restart the API to apply.
   seedSchedulesEnabled: true
 
 # API — single-replica StatefulSet running the SQLite-backed control plane.

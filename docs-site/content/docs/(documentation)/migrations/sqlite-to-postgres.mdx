@@ -138,7 +138,7 @@ A string parameter in a `jsonb` position must be JSON text. To pass a list, send
 
 ### Do not edit seeded items
 
-The built-in scripts, schedules and extensions carry SQL for both engines, and the seeder updates them at each start. An edit marks the item as yours, and the seeder then leaves it alone. If you edited one long ago, compare it with the current seed: your copy can still hold SQLite-only SQL.
+The built-in installer selects SQL for the active database at startup. It preserves local copies. Compare older copies with the current package before migration. They can still contain SQLite-only SQL.
 
 ## Step 3: prepare PostgreSQL
 

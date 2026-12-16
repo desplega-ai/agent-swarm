@@ -186,10 +186,17 @@ export const upgradeSeededScheduleOperatorFields: Scenario = {
       const edited = await liveSchedule(fixture.api, EDITED);
       expect(
         edited.taskTemplate === `Operator prompt ${ctx.nonce}`,
-        `${EDITED}: the seeder overwrote a prompt a user wrote: ${String(edited.taskTemplate).slice(0, 120)}`,
+        `${EDITED}: the installer overwrote a prompt a user wrote: ${String(edited.taskTemplate).slice(0, 120)}`,
       );
 
+      expect(edited.replaces && !edited.managedBy, "The edited prompt must stay independent");
       const current = await liveSchedule(fixture.api, CURRENT);
+      for (const schedule of [toggled, control, current]) {
+        expect(
+          schedule.managedBy && !schedule.replaces,
+          "The configured schedule lost its package",
+        );
+      }
       expect(
         current.taskTemplate === expected.get(CURRENT)?.taskTemplate,
         `${CURRENT}: a toggle after a current-format seed kept the older prompt`,

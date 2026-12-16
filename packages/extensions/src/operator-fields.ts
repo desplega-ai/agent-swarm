@@ -1,18 +1,4 @@
-import type { AgentProfilePayload } from "../../types";
-import type {
-  ExtensionAssetKind,
-  ScheduleSpec,
-  ScriptSpec,
-  SkillSpec,
-  WorkflowSpec,
-} from "./assets";
-
-type PackageDefinition =
-  | ScriptSpec
-  | ScheduleSpec
-  | WorkflowSpec
-  | SkillSpec
-  | { payload: AgentProfilePayload; description: string | null };
+import type { ExtensionAssetKind } from "./specs";
 
 export const SCRIPT_OPERATOR_FIELDS = ["key"] as const;
 export const SCHEDULE_OPERATOR_FIELDS = [
@@ -52,7 +38,7 @@ export const OPERATOR_FIELDS = {
   "agent-profile": AGENT_PROFILE_OPERATOR_FIELDS,
 } as const;
 
-const PACKAGE_FIELDS = {
+export const PACKAGE_FIELDS = {
   script: ["source", "description", "intent", "signatureJson", "argsJsonSchema", "fsMode"],
   schedule: [
     "name",
@@ -97,10 +83,11 @@ export function isOperatorField(kind: ExtensionAssetKind, field: string): boolea
 }
 
 /** Select package content. Runtime counters and operator settings cannot enter this projection. */
-export function packageContent(
-  kind: ExtensionAssetKind,
-  value: PackageDefinition,
+export function packageContent<K extends ExtensionAssetKind>(
+  kind: K,
+  value: Record<(typeof PACKAGE_FIELDS)[K][number], unknown>,
 ): Record<string, unknown> {
-  const record = Object.fromEntries(Object.entries(value));
-  return Object.fromEntries(PACKAGE_FIELDS[kind].map((field) => [field, record[field]]));
+  return Object.fromEntries(
+    PACKAGE_FIELDS[kind].map((field) => [field, Reflect.get(value, field)]),
+  );
 }

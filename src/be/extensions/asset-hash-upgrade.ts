@@ -12,6 +12,7 @@ import {
 import { getStorage } from "../storage";
 import {
   assetExists,
+  checkedAssetPolicy,
   hashOf,
   legacyPlanHash,
   listAssetRows,
@@ -29,8 +30,11 @@ class ChangedUpgradeInputs extends Error {}
 
 function fingerprint(rows: ExtensionRow[]): string {
   return hashOf(
-    rows.map(({ id, activeVersion, agentId, updatedAt }) => ({
+    rows.map(({ id, name, source, contentHash, activeVersion, agentId, updatedAt }) => ({
       id,
+      name,
+      source,
+      contentHash,
       activeVersion,
       agentId,
       updatedAt,
@@ -58,9 +62,22 @@ function matchesAsset(row: ExtensionAssetRow, item: { kind: string; name: string
 async function prepare(extension: ExtensionRow) {
   const repo = getStorage().repos.extensions;
   const snapshot = await repo.getVersion(extension.id, extension.activeVersion);
-  const active = await inspectSnapshot(snapshot);
+  // An old image can attach an agent to a new built-in. Built-ins have always
+  // stored current asset hashes. Never parse them as legacy hook bundles.
+  const builtin = extension.source === "builtin";
+  const verifiedBuiltin =
+    builtin &&
+    !!snapshot &&
+    snapshot.contentHash === extension.contentHash &&
+    verifiedExtensionSnapshot(snapshot, extension);
+  const active = builtin ? null : await inspectSnapshot(snapshot);
   const rows = await listAssetRows(extension.id);
   const baselines = new Map<string, string>();
+  if (verifiedBuiltin) {
+    for (const row of rows) {
+      if (row.state === "managed") baselines.set(row.id, row.seededHash);
+    }
+  }
   const history: ExtensionVersion[] = [];
   // A cron or input edit could have blocked an earlier upgrade. Only the active
   // manifest can declare a name. Older versions can prove its last written hash.
@@ -85,7 +102,7 @@ async function prepare(extension: ExtensionRow) {
       if (baselines.size === unresolved.length) break;
     }
   }
-  return { snapshot, active, baselines, history, trackingHash: hashOf(rows) };
+  return { snapshot, active, verifiedBuiltin, baselines, history, trackingHash: hashOf(rows) };
 }
 
 /** Ownership, provenance, execution links and the completion marker commit together. */
@@ -145,6 +162,7 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
             diagnostics.push(`extensionId=${extension.id} reason=legacy_identity_requires_review`);
             continue;
           }
+          const policy = await checkedAssetPolicy(extension.id);
           for (const row of rows) {
             if (row.state === "replaced") continue;
             const item = expected.active?.items.find((item) => matchesAsset(row, item));
@@ -155,11 +173,11 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
                 (completed && row.seededHash === item.hash))
                 ? item.hash
                 : expected.baselines.get(row.id);
-            const live = await trackedAssetLive(row);
+            const live = await trackedAssetLive(row, policy);
             if (
               !live &&
               !(await assetExists(row.kind, row.assetId)) &&
-              !(await namedAssetLive(row.kind, row.name))
+              !(await namedAssetLive(row.kind, row.name, policy))
             ) {
               await storage.repos.extensions.deleteAsset(row.id);
               counts.removed++;
@@ -168,13 +186,15 @@ export async function upgradeExtensionAssetHashes(): Promise<void> {
               live?.hash === baseline &&
               !(await storage.repos.assets.isImportedEntity(row.kind, row.assetId))
             ) {
-              await storage.repos.extensions.upsertAsset({
-                ...row,
-                seededHash: baseline,
-                state: "managed",
-                actor: ACTOR,
-                now: new Date().toISOString(),
-              });
+              if (!expected.verifiedBuiltin) {
+                await storage.repos.extensions.upsertAsset({
+                  ...row,
+                  seededHash: baseline,
+                  state: "managed",
+                  actor: ACTOR,
+                  now: new Date().toISOString(),
+                });
+              }
               counts.managed++;
             } else {
               await markAssetReplaced(row, ACTOR);

@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ExtensionsRepository, NewExtension, Storage } from "../../src";
+import type {
+  ExtensionAssetRestoreRow,
+  ExtensionRecoveryCopyRow,
+  ExtensionsRepository,
+  NewExtension,
+  Storage,
+} from "../../src";
 import { sql } from "../../src";
 import type { ContractEngine } from "./env";
 
@@ -41,6 +47,7 @@ export function extensionsContract(engine: ContractEngine): void {
       expect(row).toMatchObject({
         id: "e1",
         name: "alpha",
+        source: "legacy",
         version: 1,
         activeVersion: 1,
         enabled: 0,
@@ -57,6 +64,58 @@ export function extensionsContract(engine: ContractEngine): void {
       expect(await repo.findByName("alpha")).toEqual(row);
       expect(await repo.findById("e1")).toEqual(row);
       expect(await repo.findById("missing")).toBeNull();
+      await storage.executor.run(sql`INSERT INTO extensions
+        (id, name, "manifestJson", "contentHash") VALUES ('old-writer', 'older-extension', '{}', 'old')`);
+      expect((await repo.findById("old-writer"))?.source).toBe("legacy");
+    });
+
+    test("source round trips and survives every metadata and content update", async () => {
+      for (const source of ["legacy", "builtin", "catalog", "inline"] as const) {
+        const row = await repo.insert(newExtension({ id: source, source }));
+        expect(row?.source).toBe(source);
+        expect((await repo.findByName(row!.name))?.source).toBe(source);
+        const audit = { actor: "editor", now: T0 };
+        expect(
+          (
+            await repo.updateMetadata(source, {
+              ...audit,
+              priority: 2,
+              configJson: '{"x":1}',
+              activeVersion: 1,
+            })
+          )?.source,
+        ).toBe(source);
+        expect((await repo.updateColumns(source, { description: "changed" }, audit))?.source).toBe(
+          source,
+        );
+        const content = {
+          ...audit,
+          description: "new content",
+          runtime: "api",
+          manifestJson: "{}",
+          contentHash: "h2",
+          activeVersion: 2,
+        };
+        expect(
+          (
+            await repo.updateContent(source, {
+              ...content,
+              version: 2,
+              priority: 3,
+              configJson: "{}",
+            })
+          )?.source,
+        ).toBe(source);
+        expect(
+          (await repo.activateSnapshot(source, { ...content, activeVersion: 1 }))?.source,
+        ).toBe(source);
+      }
+      expect((await repo.list()).map((row) => row.source).sort()).toEqual([
+        "builtin",
+        "catalog",
+        "inline",
+        "legacy",
+      ]);
     });
 
     test("list orders by priority, then name in byte order", async () => {
@@ -203,28 +262,42 @@ export function extensionsContract(engine: ContractEngine): void {
         expect(await repo.findAssetOwner(kind, `asset-${kind}`)).toEqual(owner);
         expect(await repo.listAssetOwners(kind, [`asset-${kind}`, "missing"])).toEqual([owner]);
         expect(await repo.findAssetOwner(kind, "missing")).toBeNull();
+        expect(await repo.listAssetRelationships(kind, [`asset-${kind}`, "missing"])).toEqual([
+          { assetId: `asset-${kind}`, managedBy: owner, replaces: null },
+        ]);
+        await repo.upsertAsset({
+          id: `replacement-${kind}`,
+          extensionId: "e1",
+          kind,
+          assetId: `asset-${kind}`,
+          name: kind,
+          seededHash: "hash",
+          state: "replaced",
+          enabledBefore: null,
+          actor: null,
+          now: T0,
+        });
+        expect(await repo.findAssetOwner(kind, `asset-${kind}`)).toBeNull();
+        expect(
+          await repo.listAssetRelationships(kind, [`asset-${kind}`, "same-name-new-id"]),
+        ).toEqual(
+          kind === "agent-profile"
+            ? []
+            : [{ assetId: `asset-${kind}`, managedBy: null, replaces: owner }],
+        );
       }
       expect(await repo.findAssetOwner("skill", "asset-script")).toBeNull();
-      await repo.upsertAsset({
-        id: "replacement",
-        extensionId: "e1",
-        kind: "script",
-        assetId: "asset-script",
-        name: "script",
-        seededHash: "hash",
-        state: "replaced",
-        enabledBefore: null,
-        actor: null,
-        now: T0,
-      });
       expect(await repo.findAssetOwner("script", "asset-script")).toBeNull();
       expect(await repo.listAssetOwners("script", ["asset-script"])).toEqual([]);
+      expect(await repo.listAssetRelationships("agent", ["asset-script"])).toEqual([]);
       await repo.delete("e1");
       expect(await repo.findAssetOwner("skill", "asset-skill")).toBeNull();
+      expect(await repo.listAssetRelationships("script", ["asset-script"])).toEqual([]);
     });
 
     test("asset owner batches accept empty, repeated and long ID lists", async () => {
       expect(await repo.listAssetOwners("script", [])).toEqual([]);
+      expect(await repo.listAssetRelationships("script", [])).toEqual([]);
       await repo.insert(newExtension({ id: "e1", name: "owner" }));
       const ids = Array.from({ length: 1_005 }, (_, index) => `asset-${index}`);
       for (const index of [0, 499, 500, 999, 1_004]) {
@@ -244,6 +317,29 @@ export function extensionsContract(engine: ContractEngine): void {
       expect(owners.map((owner) => owner.assetId).sort()).toEqual(
         [0, 499, 500, 999, 1_004].map((index) => ids[index]!).sort(),
       );
+      await storage.executor.run(
+        sql`UPDATE extension_assets SET state = 'replaced' WHERE id = 'link-500'`,
+      );
+      // A renamed copy can occupy two historical names in one package.
+      await repo.upsertAsset({
+        id: "renamed-copy",
+        extensionId: "e1",
+        kind: "script",
+        assetId: ids[500]!,
+        name: "later-name",
+        seededHash: "hash",
+        state: "replaced",
+        enabledBefore: null,
+        actor: null,
+        now: T0,
+      });
+      const relationships = await repo.listAssetRelationships("script", [...ids, ...ids]);
+      expect(relationships).toHaveLength(5);
+      expect(relationships.find((row) => row.assetId === ids[500])).toEqual({
+        assetId: ids[500]!,
+        managedBy: null,
+        replaces: { assetId: ids[500]!, extensionId: "e1", extensionName: "owner" },
+      });
     });
 
     test("asset owner reads reject ambiguous legacy relationships", async () => {
@@ -264,6 +360,23 @@ export function extensionsContract(engine: ContractEngine): void {
         "conflicting managed owners",
       );
       await expect(repo.listManagedAssets("e1")).rejects.toThrow("conflicting managed owners");
+      await expect(repo.listAssetRelationships("script", ["shared"])).rejects.toThrow(
+        "conflicting managed owners",
+      );
+      await storage.executor.run(sql`UPDATE extension_assets SET state = 'replaced'`);
+      await expect(repo.listAssetRelationships("script", ["shared"])).rejects.toThrow(
+        "conflicting replacement links",
+      );
+      await storage.executor.run(
+        sql`UPDATE extension_assets SET state = 'managed' WHERE "extensionId" = 'e2'`,
+      );
+      expect(await repo.listAssetRelationships("script", ["shared"])).toEqual([
+        {
+          assetId: "shared",
+          managedBy: { assetId: "shared", extensionId: "e2", extensionName: "ext-e2" },
+          replaces: null,
+        },
+      ]);
     });
 
     test("the removal preview follows live package targets and copy IDs only", async () => {
@@ -528,6 +641,240 @@ export function extensionsContract(engine: ContractEngine): void {
       });
       expect((await kv.findEntry(row.namespace, "conflict"))?.value).toBe("original");
       expect((await kv.findEntry("extension:new", "conflict"))?.value).toBe("destination");
+    });
+
+    test("recovery copies allow multiple immutable proofs per revision and survive missing entities", async () => {
+      const T1 = "2026-11-21T11:00:00.000Z";
+      expect(await repo.listRecoveryCopies("missing")).toEqual([]);
+      const copyC: ExtensionRecoveryCopyRow = {
+        reviewRevision: "rev-1",
+        kind: "workflow",
+        assetId: "wf-1",
+        copyId: "copy-c",
+        copyHash: "hash-c",
+        createdAt: T1,
+      };
+      const copyB: ExtensionRecoveryCopyRow = {
+        reviewRevision: "rev-1",
+        kind: "workflow",
+        assetId: "wf-1",
+        copyId: "copy-b",
+        copyHash: "hash-b",
+        createdAt: T0,
+      };
+      const copyA: ExtensionRecoveryCopyRow = {
+        reviewRevision: "rev-1",
+        kind: "workflow",
+        assetId: "wf-1",
+        copyId: "copy-a",
+        copyHash: "hash-a",
+        createdAt: T0,
+      };
+      await repo.insertRecoveryCopy(copyC);
+      await repo.insertRecoveryCopy(copyB);
+      await repo.insertRecoveryCopy(copyA);
+      expect(await repo.listRecoveryCopies("rev-1")).toEqual([copyA, copyB, copyC]);
+      await expect(
+        repo.insertRecoveryCopy({ ...copyA, copyHash: "tampered-hash", createdAt: T1 }),
+      ).rejects.toThrow(/UNIQUE|unique/);
+      expect(await repo.listRecoveryCopies("rev-1")).toEqual([copyA, copyB, copyC]);
+      // The same copyId can be recorded under a different review revision.
+      for (const [index, kind] of (["script", "skill", "schedule"] as const).entries()) {
+        const other: ExtensionRecoveryCopyRow = {
+          reviewRevision: `rev-other-${index}`,
+          kind,
+          assetId: `asset-${kind}`,
+          copyId: "copy-a",
+          copyHash: `hash-${kind}`,
+          createdAt: T0,
+        };
+        await repo.insertRecoveryCopy(other);
+        expect(await repo.listRecoveryCopies(other.reviewRevision)).toEqual([other]);
+      }
+      expect(await repo.listRecoveryCopies("rev-1")).toEqual([copyA, copyB, copyC]);
+      const audit = await storage.executor.get<{
+        created_by: string | null;
+        updated_by: string | null;
+      }>(
+        sql`SELECT created_by, updated_by FROM extension_recovery_copies
+          WHERE "reviewRevision" = 'rev-1' AND "copyId" = 'copy-a'`,
+      );
+      expect(audit).toEqual({ created_by: null, updated_by: null });
+      await expect(
+        storage.transaction(async () => {
+          await repo.insertRecoveryCopy({
+            reviewRevision: "rev-rollback",
+            kind: "script",
+            assetId: "sc-1",
+            copyId: "copy-rb",
+            copyHash: "hash-rb",
+            createdAt: T0,
+          });
+          throw new Error("rollback recovery copy");
+        }),
+      ).rejects.toThrow("rollback recovery copy");
+      expect(await repo.listRecoveryCopies("rev-rollback")).toEqual([]);
+    });
+
+    test("asset restores enforce one immutable decision per revision with safe audit mapping", async () => {
+      const T1 = "2026-11-21T11:00:00.000Z";
+      expect(await repo.findAssetRestore("missing")).toBeNull();
+      await repo.insert(newExtension({ id: "ext-1" }));
+
+      const cases: {
+        row: ExtensionAssetRestoreRow;
+        expectedAudit: string | null;
+      }[] = [
+        {
+          row: {
+            reviewRevision: "rev-user",
+            extensionId: "ext-1",
+            kind: "workflow",
+            assetId: "wf-1",
+            version: 2,
+            recoveryCopyId: "copy-wf",
+            actorKind: "user",
+            actorId: "admin-1",
+            approverId: null,
+            approvalRequestId: null,
+            createdAt: T0,
+          },
+          expectedAudit: "admin-1",
+        },
+        {
+          row: {
+            reviewRevision: "rev-agent-approved",
+            extensionId: "ext-1",
+            kind: "script",
+            assetId: "sc-1",
+            version: 3,
+            recoveryCopyId: "copy-sc",
+            actorKind: "agent",
+            actorId: "lead-1",
+            approverId: "admin-2",
+            approvalRequestId: "apr-1",
+            createdAt: T0,
+          },
+          expectedAudit: "admin-2",
+        },
+        {
+          row: {
+            reviewRevision: "rev-agent-operator-approved",
+            extensionId: "ext-1",
+            kind: "script",
+            assetId: "sc-2",
+            version: 3,
+            recoveryCopyId: "copy-sc-2",
+            actorKind: "agent",
+            actorId: "lead-1",
+            approverId: "operator",
+            approvalRequestId: "apr-op",
+            createdAt: T0,
+          },
+          expectedAudit: null,
+        },
+        {
+          row: {
+            reviewRevision: "rev-operator",
+            extensionId: "ext-1",
+            kind: "schedule",
+            assetId: "sch-1",
+            version: 1,
+            recoveryCopyId: "copy-sch",
+            actorKind: "operator",
+            actorId: "operator",
+            approverId: null,
+            approvalRequestId: null,
+            createdAt: T0,
+          },
+          expectedAudit: null,
+        },
+        {
+          row: {
+            reviewRevision: "rev-agent-unapproved",
+            extensionId: "ext-1",
+            kind: "skill",
+            assetId: "sk-1",
+            version: 4,
+            recoveryCopyId: "copy-sk",
+            actorKind: "agent",
+            actorId: "agent-x",
+            approverId: null,
+            approvalRequestId: null,
+            createdAt: T0,
+          },
+          expectedAudit: null,
+        },
+      ];
+
+      for (const { row, expectedAudit } of cases) {
+        await repo.insertAssetRestore(row);
+        expect(await repo.findAssetRestore(row.reviewRevision)).toEqual(row);
+        const audit = await storage.executor.get<{
+          created_by: string | null;
+          updated_by: string | null;
+        }>(
+          sql`SELECT created_by, updated_by FROM extension_asset_restores
+            WHERE "reviewRevision" = ${row.reviewRevision}`,
+        );
+        expect(audit).toEqual({ created_by: expectedAudit, updated_by: expectedAudit });
+      }
+
+      // Unique decision per reviewRevision: second write rejects and preserves original decision.
+      const original = cases[0]!.row;
+      await expect(
+        repo.insertAssetRestore({
+          ...original,
+          recoveryCopyId: "copy-second",
+          actorKind: "operator",
+          actorId: "operator",
+          createdAt: T1,
+        }),
+      ).rejects.toThrow(/UNIQUE|unique/);
+      expect(await repo.findAssetRestore(original.reviewRevision)).toEqual(original);
+
+      // No mutable foreign keys: uninstalling the extension preserves restore audit history.
+      await repo.delete("ext-1");
+      expect(await repo.findAssetRestore(original.reviewRevision)).toEqual(original);
+
+      // Atomic rollback and commit across recovery copy proof and restore audit.
+      const txCopy: ExtensionRecoveryCopyRow = {
+        reviewRevision: "rev-tx",
+        kind: "workflow",
+        assetId: "wf-tx",
+        copyId: "copy-tx",
+        copyHash: "hash-tx",
+        createdAt: T1,
+      };
+      const txRestore: ExtensionAssetRestoreRow = {
+        reviewRevision: "rev-tx",
+        extensionId: "ext-deleted",
+        kind: "workflow",
+        assetId: "wf-tx",
+        version: 5,
+        recoveryCopyId: "copy-tx",
+        actorKind: "agent",
+        actorId: "lead-1",
+        approverId: "admin-3",
+        approvalRequestId: "apr-tx",
+        createdAt: T1,
+      };
+      await expect(
+        storage.transaction(async () => {
+          await repo.insertRecoveryCopy(txCopy);
+          await repo.insertAssetRestore(txRestore);
+          throw new Error("rollback restore");
+        }),
+      ).rejects.toThrow("rollback restore");
+      expect(await repo.listRecoveryCopies("rev-tx")).toEqual([]);
+      expect(await repo.findAssetRestore("rev-tx")).toBeNull();
+
+      await storage.transaction(async () => {
+        await repo.insertRecoveryCopy(txCopy);
+        await repo.insertAssetRestore(txRestore);
+      });
+      expect(await repo.listRecoveryCopies("rev-tx")).toEqual([txCopy]);
+      expect(await repo.findAssetRestore("rev-tx")).toEqual(txRestore);
     });
   });
 }

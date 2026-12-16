@@ -1,13 +1,9 @@
 /**
- * Built-in global scripts catalog — the one concrete {@link Seeder} wired into
- * the generic seeder framework (see `src/be/seed`).
+ * Built-in global scripts catalog for the extension installer.
  *
  * Each entry's runtime source is a real `.ts` file under `./catalog/`, imported
- * here as text so it ships embedded in the compiled binary. {@link scriptsSeeder}
- * mirrors the `/api/scripts/upsert` pipeline (import allowlist -> typecheck ->
- * signature + argsSchema extraction -> upsert at `global` scope). The framework
- * harness makes re-seeding version-aware: a pristine script updates when its
- * catalog source changes, a user-modified one is preserved.
+ * here as text so it ships embedded in the compiled binary. The built-in
+ * installer validates and writes these sources at global scope.
  *
  * To add a script: drop a `<name>.ts` file in `./catalog/`, text-import it below,
  * and add a manifest entry to {@link SEED_SCRIPTS}. The `description` + `intent`
@@ -15,13 +11,6 @@
  * actually search for.
  */
 
-import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
-import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
-import { computeContentHash } from "../db";
-import { getScript, upsertScriptByName } from "../scripts/db";
-import { extractArgsJsonSchema } from "../scripts/extract-schema";
-import { typecheckScript } from "../scripts/typecheck";
-import type { Seeder, SeederRunOptions, SeedItem } from "../seed/types";
 import appSyncRunSrc from "./catalog/app-sync-run.ts" with { type: "text" };
 import bootTriageSrc from "./catalog/boot-triage.inline.ts" with { type: "text" };
 // @ts-expect-error Bun text imports synthesize a default string for this helper.
@@ -79,6 +68,8 @@ export type SeedScript = {
   source: string;
   /** Exact source hashes of hand-promoted earlier copies this entry may replace. */
   adoptHashes?: readonly string[];
+  /** A released source digest whose independent metadata proof must also match. */
+  adoptionMetadataSource?: string;
 };
 
 // Text imports resolve to a string at runtime; TypeScript types them as the
@@ -439,6 +430,8 @@ export const SEED_SCRIPTS: SeedScript[] = [
     source: asText(procmemMineSrc),
     // The prototype promoted by hand before this seed existed: it throws on a failed read
     // and returns `top` without `ok`, so the dreaming synthesis read it as "no measurement".
+    // Accept only the metadata and schema of the released v2.17.3 miner.
+    adoptionMetadataSource: "e79a958194dff1e891a006b3e9225a971fffd44aeae90ddb7e0d5709e76e190d",
     adoptHashes: ["804886dd92fd88b60ef9f9e82e1fc3ebabb366dbd239146d69f78511787e6437"],
   },
   {
@@ -450,65 +443,3 @@ export const SEED_SCRIPTS: SeedScript[] = [
     source: asText(workflowSuggestScanSrc),
   },
 ];
-
-/** A catalog entry resolved into a generic {@link SeedItem}. */
-type ScriptSeedItem = SeedItem & { script: SeedScript };
-
-/**
- * The one concrete {@link Seeder} wired up today: lands the built-in scripts
- * catalog at `global` scope.
- *
- * `key` is the script name. `contentHash` is the same SHA-256 of the source
- * that the `scripts` table stores in its `contentHash` column, so a pristine
- * upstream row hashes identically to its catalog source — letting the harness
- * detect "pristine vs user-modified" without any script-specific logic.
- */
-export const scriptsSeeder: Seeder<ScriptSeedItem> = {
-  kind: "script",
-
-  items(): ScriptSeedItem[] {
-    return SEED_SCRIPTS.map((script) => ({
-      key: script.name,
-      contentHash: computeContentHash(script.source),
-      adoptHashes: script.adoptHashes,
-      script,
-    }));
-  },
-
-  async upstreamHash(item): Promise<string | null> {
-    const existing = await getScript({ name: item.key, scope: "global" });
-    return existing ? existing.contentHash : null;
-  },
-
-  async apply(item, _action, opts?: SeederRunOptions): Promise<void> {
-    const { script } = item;
-
-    const imports = validateScriptImports(script.source);
-    if (!imports.ok) throw new Error(`import check: ${imports.diagnostic}`);
-
-    const typecheck = await typecheckScript(script.source);
-    if (!typecheck.ok) throw new Error(`typecheck: ${typecheck.diagnostics.join(" | ")}`);
-
-    // upsertScriptByName handles both create and update (and bumps the
-    // script_versions history), so a single path serves either action.
-    // Seed writes carry no agent and no person on purpose: the audit columns
-    // stay NULL so a seeded row is never attributed to whoever booted the API.
-    const argsJsonSchema = await extractArgsJsonSchema(script.source);
-    await upsertScriptByName({
-      name: script.name,
-      scope: "global",
-      scopeId: null,
-      source: script.source,
-      description: script.description,
-      intent: script.intent,
-      signatureJson: JSON.stringify(extractScriptSignature(script.source)),
-      argsJsonSchema,
-      fsMode: "none",
-      agentId: null,
-      isScratch: false,
-      typeChecked: true,
-      changeReason: "Seeded from the built-in scripts catalog (src/be/seed-scripts)",
-      embeddingMode: opts?.scriptEmbeddingMode ?? "sync",
-    });
-  },
-};

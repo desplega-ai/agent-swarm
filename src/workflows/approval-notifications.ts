@@ -5,8 +5,10 @@ import {
   claimApprovalCancellationNotification,
   completeApprovalCancellationNotificationClaim,
   createTaskExtended,
+  getAgentHeader,
   getAllUsers,
   getApprovalRequestById,
+  getLeadAgent,
   getTaskById,
   getUserById,
   releaseApprovalCancellationNotificationClaim,
@@ -616,10 +618,20 @@ export async function createApprovalFollowUpTask(
           reason: request.resolutionReason ?? "",
         });
 
+  // A Lead can change while the admin considers a system review. The child
+  // inherits the parent's Lead requirement. Never send it to the former Lead.
+  let agentId = sourceTask.agentId;
+  if (sourceTask.source === "system" && sourceTask.routingAffinity?.leadOnly) {
+    if (!agentId || !(await getAgentHeader(agentId))?.isLead) {
+      const lead = await getLeadAgent();
+      if (!lead) return false;
+      agentId = lead.id;
+    }
+  }
   await createTaskExtended(taskText, {
-    agentId: sourceTask.agentId,
-    routingReason: sourceTask.agentId ? "continuity" : undefined,
-    routingSource: sourceTask.agentId ? "engine_default" : undefined,
+    agentId,
+    routingReason: agentId ? "continuity" : undefined,
+    routingSource: agentId ? "engine_default" : undefined,
     parentTaskId: request.sourceTaskId,
     source: "system",
     taskType: "hitl-follow-up",

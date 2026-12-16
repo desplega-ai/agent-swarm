@@ -9,13 +9,9 @@ import {
   waitForStep,
 } from "./workflow-helpers";
 
-// The procmem-mine prototype was promoted to global scope by hand before the seed catalog
-// shipped it, so its row has no seed_state. It returns `top` with no `ok` key, and the
-// dreaming synthesis prompt then read "ok = ," as no measurement. The seeder replaces that
-// exact prototype hash (and only it) with the catalog source, so after an upgrade the
-// synthesis prompt gets an explicit ok.
+// A legacy prototype digest alone cannot prove the live bytes or their metadata.
 const PROTOTYPE_HASH = "804886dd92fd88b60ef9f9e82e1fc3ebabb366dbd239146d69f78511787e6437";
-// The prototype's success shape. Only the row's contentHash identifies it to the seeder.
+// This stand-in returns the prototype shape but deliberately has different bytes.
 const PROTOTYPE_SOURCE = "export default async function () {\n  return { top: [] };\n}\n";
 
 async function liveHash(db: ScenarioContext["db"]): Promise<string | undefined> {
@@ -24,11 +20,7 @@ async function liveHash(db: ScenarioContext["db"]): Promise<string | undefined> 
   )?.contentHash;
 }
 
-/**
- * Flow `script-procmem-mine`, upgrade leg: a base database holding the hand-promoted
- * prototype boots on this release, and the dreaming procmem -> synthesize wiring renders
- * an explicit ok from the script that is live afterwards.
- */
+// Verify both conservative preservation and in-place adoption of the unchanged released seed.
 export const upgradeProcmemMine: Scenario = {
   name: "upgrade-procmem-mine",
   order: 9_158,
@@ -76,8 +68,44 @@ export const upgradeProcmemMine: Scenario = {
       db.run("DELETE FROM seed_state WHERE kind = 'script' AND key = 'procmem-mine'");
     });
 
-    const fixture = await ctx.startFixtureSut(edited.fixture);
+    const prototype = await ctx.startFixtureSut(edited.fixture);
     try {
+      const row = prototype.db.get<{
+        source: string;
+        state: string;
+      }>(sql`SELECT s.source, a.state FROM scripts s
+        JOIN extension_assets a ON a."assetId"=s.id AND a.kind='script'
+        WHERE s.name='procmem-mine' AND s.scope='global'`);
+      expect(
+        row?.state === "replaced" &&
+          row.source === PROTOTYPE_SOURCE &&
+          (await liveHash(prototype.db)) === PROTOTYPE_HASH,
+        "An unverified prototype was overwritten",
+      );
+    } finally {
+      await prototype.stop();
+    }
+
+    let originalId: string | undefined;
+    const fixture = await ctx.startFixtureSut(
+      "seeded-db",
+      {},
+      {
+        beforeStart(db) {
+          originalId = db.get<{ id: string }>(sql`SELECT s.id FROM scripts s JOIN seed_state b
+          ON b.key=s.name AND b.kind='script' AND b."seededHash"=s."contentHash"
+          WHERE s.name='procmem-mine' AND s.scope='global'`)?.id;
+          expect(originalId, "No released procmem-mine baseline");
+        },
+      },
+    );
+    try {
+      expect(
+        originalId &&
+          fixture.db.get(sql`SELECT 1 FROM extension_assets WHERE kind='script' AND name='procmem-mine'
+        AND "assetId"=${originalId} AND state='managed'`),
+        "The released script lost its identity",
+      );
       const fctx: ScenarioContext = { ...ctx, api: fixture.api, db: fixture.db };
       const workerId = await registerWorker(fctx, "procmem-upgrade");
       const workflowId = await createWorkflow(
@@ -118,7 +146,7 @@ export const upgradeProcmemMine: Scenario = {
       );
       expect(
         (await liveHash(fixture.db)) === catalogHash,
-        `the prototype was replaced by the catalog source, live hash ${String(await liveHash(fixture.db))}`,
+        `the verified seed must match the catalog, live hash ${String(await liveHash(fixture.db))}`,
       );
     } finally {
       await fixture.stop();

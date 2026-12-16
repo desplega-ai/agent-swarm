@@ -3,7 +3,6 @@
  * contract and the versioning rule the harness enforces.
  */
 
-export { buildSeeders, runAllSeeders, SEEDERS } from "./registry";
-export { runSeeder, runSeeders } from "./runner";
+export { runSeeder } from "./runner";
 export { getSeedState, recordSeedState } from "./state-db";
 export type { SeedAction, Seeder, SeederResult, SeederRunOptions, SeedItem } from "./types";

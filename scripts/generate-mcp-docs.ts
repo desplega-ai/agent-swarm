@@ -8,30 +8,18 @@
  * Run with: bun run docs:mcp
  */
 
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { openAICompatibleProviderIds } from "@desplega/model-catalog";
 import { Glob } from "bun";
 import ts from "typescript";
 
 const TOOLS_DIR = path.join(import.meta.dir, "../src/tools");
-const TYPES_FILE = path.join(import.meta.dir, "../src/types.ts");
+// Read declarations directly so the tool docs list each enum value.
+const sharedSchemas = ["../src/types.ts", "../packages/extensions/src/schemas.ts"].map((file) =>
+  readFileSync(path.join(import.meta.dir, file), "utf8"),
+);
 
-// Shared zod enum constants (e.g. `export const SteerModeSchema = z.enum([...])`)
-// imported by tool files from src/types.ts — resolved so their fields render
-// the finite alternatives instead of `unknown`.
-let typesContentCache: string | null = null;
-function typesContent(): string {
-  if (typesContentCache === null) {
-    try {
-      typesContentCache = require("node:fs").readFileSync(TYPES_FILE, "utf8");
-    } catch {
-      typesContentCache = "";
-    }
-  }
-  return typesContentCache;
-}
-
-/** Resolve `const <Name> = z.enum([...])` from the tool file or src/types.ts. */
 function resolveEnumConstant(
   identifier: string,
   fullContent: string,
@@ -39,7 +27,7 @@ function resolveEnumConstant(
   const declRe = new RegExp(
     `const\\s+${identifier}\\s*=\\s*z\\s*\\.\\s*enum\\(\\[([\\s\\S]*?)\\]\\)([^;\\n]*)`,
   );
-  for (const source of [fullContent, typesContent()]) {
+  for (const source of [fullContent, ...sharedSchemas]) {
     const match = source.match(declRe);
     if (match?.[1]) {
       const values = match[1]
@@ -90,7 +78,9 @@ interface FieldInfo {
  */
 function parseDefaultCapabilities(serverContent: string): Set<string> {
   const defaults = new Set<string>();
-  const arrMatch = serverContent.match(/const DEFAULT_CAPABILITIES[^=]*=\s*\[([\s\S]*?)\]\s*\.join/);
+  const arrMatch = serverContent.match(
+    /const DEFAULT_CAPABILITIES[^=]*=\s*\[([\s\S]*?)\]\s*\.join/,
+  );
   if (!arrMatch) return defaults;
   for (const rawLine of arrMatch[1]!.split("\n")) {
     const line = rawLine.trim();
@@ -154,13 +144,12 @@ async function discoverCategories(fileToolsMap: Map<string, string[]>): Promise<
   const categories: ToolCategory[] = [];
 
   const ifRe = /if\s*\(hasCapability\(["']([\w-]+)["']\)\)\s*\{/g;
-  let match: RegExpExecArray | null;
-  while ((match = ifRe.exec(serverContent)) !== null) {
+  for (const match of serverContent.matchAll(ifRe)) {
     const capName = match[1]!;
 
     // Brace-match the block body (register calls may sit under nested comments
     // but never nested braces today; counting keeps this robust anyway).
-    let i = ifRe.lastIndex;
+    let i = match.index + match[0].length;
     const bodyStart = i;
     let depth = 1;
     while (i < serverContent.length && depth > 0) {
@@ -448,8 +437,7 @@ async function parseToolFile(toolFileName: string): Promise<ToolInfo[]> {
 
     let description = "";
     const descKeyRegex = /description\s*:\s*(?=["'`])/g;
-    let descKeyMatch: RegExpExecArray | null;
-    while ((descKeyMatch = descKeyRegex.exec(snippet)) !== null) {
+    for (const descKeyMatch of snippet.matchAll(descKeyRegex)) {
       const startIdx = descKeyMatch.index + descKeyMatch[0].length;
       const parsed = parseStringLiteralChain(snippet, startIdx, resolveInterpolation);
       if (!parsed) continue;
@@ -663,9 +651,7 @@ function parseField(
     // shared enum constants so the docs keep the finite alternatives (and a
     // default declared on the constant itself, e.g. OnUnsupportedSchema).
     const identifierMatch = typeChain.match(/^([A-Za-z_$][\w$]*)/);
-    const resolved = identifierMatch
-      ? resolveEnumConstant(identifierMatch[1]!, fullContent)
-      : null;
+    const resolved = identifierMatch ? resolveEnumConstant(identifierMatch[1]!, fullContent) : null;
     if (resolved) {
       type = resolved.values.join(" \\| ");
       if (resolved.defaultValue) constantDefault = resolved.defaultValue;
@@ -904,10 +890,7 @@ SDK allowlist instead), and HTTP REST routes are generally not gated.
   const uncategorized = [...toolInfoMap.keys()].filter((name) => !categorizedTools.has(name));
 
   if (uncategorized.length > 0) {
-    markdown = markdown.replace(
-      "\n---\n\n",
-      `- [Other Tools](#other-tools)\n\n---\n\n`,
-    );
+    markdown = markdown.replace("\n---\n\n", `- [Other Tools](#other-tools)\n\n---\n\n`);
     markdown += `## Other Tools\n\n`;
     markdown += `*Tools not assigned to a capability group*\n\n`;
     for (const toolName of uncategorized) {

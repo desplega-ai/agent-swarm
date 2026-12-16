@@ -1,3 +1,4 @@
+/** True for a relative POSIX bundle path without empty, dot, or parent segments. */
 export function isSafeBundlePath(path: string): boolean {
   return (
     path.length > 0 &&

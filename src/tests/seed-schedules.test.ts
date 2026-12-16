@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { unlink } from "node:fs/promises";
+import type { TrustedBuiltinEntry } from "@desplega/extensions/install-policy";
 import {
   closeDb,
   createWorkflow,
@@ -9,14 +10,14 @@ import {
   updateScheduledTask,
 } from "../be/db";
 import { upsertScriptByName } from "../be/scripts/db";
-import { runSeeder } from "../be/seed";
 import {
-  createSchedulesSeeder,
   loadSeedSchedules,
+  loadSeedScheduleTemplates,
   type ScheduleTemplateSource,
+  scheduleAsset,
 } from "../be/seed/schedules-seeder";
-import { createWorkflowsSeeder } from "../be/seed/workflows-seeder";
 import { SEED_SCRIPTS } from "../be/seed-scripts";
+import { installBuiltinExtension } from "../extensions/lifecycle";
 
 const TEST_DB_PATH = "./test-seed-schedules.sqlite";
 
@@ -49,7 +50,7 @@ function scheduleSource(cron = "0 9 * * *", description = "Seeded schedule.") {
   } satisfies ScheduleTemplateSource;
 }
 
-/** A zero-config candidate: no requires, no placeholders — eligible for auto-enable. */
+/** A zero-config candidate: no requires or placeholders. It is eligible for auto-enable. */
 function zeroConfigScheduleSource(opts?: {
   name?: string;
   templateEnabled?: boolean;
@@ -97,6 +98,69 @@ function targetScheduleSource(target: Record<string, unknown>, prompt?: string) 
   } satisfies ScheduleTemplateSource;
 }
 
+function scheduleEntry(sources?: readonly ScheduleTemplateSource[]): TrustedBuiltinEntry {
+  const templates = loadSeedScheduleTemplates(sources);
+  const files: Record<string, string> = {};
+  const workflows = new Set<string>();
+  const scripts = new Set<string>();
+  const schedules = templates.map(({ schedule }) => {
+    if (schedule.targetType === "workflow") workflows.add(schedule.workflow);
+    if (
+      schedule.targetType === "script" &&
+      SEED_SCRIPTS.some((s) => s.name === schedule.scriptName)
+    )
+      scripts.add(schedule.scriptName);
+    return scheduleAsset(schedule, files);
+  });
+  for (const name of workflows) {
+    files[`${name}.json`] = JSON.stringify({
+      name,
+      definition: { nodes: [{ id: "work", type: "agent-task", config: { template: "Fixture." } }] },
+    });
+  }
+  for (const name of scripts) files[`${name}.ts`] = "export default async () => ({});";
+  return {
+    manifestFile: "manifest.json",
+    manifest: {
+      name: "swarm-reports",
+      description: "Schedule fixture",
+      version: "1.0.0",
+      runtime: "api",
+      assets: {
+        schedules,
+        ...(workflows.size
+          ? { workflows: [...workflows].map((name) => ({ file: `${name}.json` })) }
+          : {}),
+        ...(scripts.size
+          ? {
+              scripts: [...scripts].map((name) => ({
+                name,
+                file: `${name}.ts`,
+                description: "Fixture",
+              })),
+            }
+          : {}),
+      },
+    },
+    files,
+    readme: null,
+    builtin: {
+      name: "swarm-reports",
+      required: false,
+      retired: [],
+      assets: {
+        schedule: Object.fromEntries(
+          templates.map(({ schedule, ...gates }) => [schedule.name, gates]),
+        ),
+      },
+    },
+  };
+}
+
+async function installSchedules(entry: TrustedBuiltinEntry) {
+  return (await installBuiltinExtension(entry, { selectedKinds: ["schedule"] })).counts.schedule;
+}
+
 /** Stand-in for the catalog script daily-swarm-update-check targets; boot seeds the real one first. */
 async function seedUpdateCheckScript() {
   await upsertScriptByName({
@@ -136,32 +200,32 @@ afterEach(async () => {
   }
 });
 
-describe("schedules seeder", () => {
+describe("built-in schedule installation", () => {
   test("SEED_AUTOMATIONS_ENABLED=false still seeds all schedules disabled", async () => {
     process.env.SEED_AUTOMATIONS_ENABLED = "false";
     // dreaming-daily targets the seeded dreaming workflow, daily-swarm-update-check a catalog script.
-    await runSeeder(createWorkflowsSeeder(), { quiet: true });
+    await makeWorkflow("dreaming");
     await seedUpdateCheckScript();
-    const result = await runSeeder(createSchedulesSeeder(), { quiet: true });
-    expect(result).toMatchObject({ created: 11, failed: [] });
+    const result = await installSchedules(scheduleEntry());
+    expect(result).toMatchObject({ created: 11, failed: 0 });
     const schedules = await getScheduledTasks();
     expect(schedules).toHaveLength(11);
     expect(schedules.every((schedule) => schedule.enabled === false)).toBe(true);
   });
 
-  test("switch on: a zero-config candidate auto-enables via createSchedulesSeeder/apply", async () => {
+  test("switch on: a zero-config candidate auto-enables via the installer", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createSchedulesSeeder([zeroConfigScheduleSource()]);
-    await runSeeder(seeder, { quiet: true });
-    expect(await getScheduledTaskByName("test-zero-config-schedule")).toMatchObject({
-      enabled: true,
-    });
+    const entry = scheduleEntry([zeroConfigScheduleSource()]);
+    await installSchedules(entry);
+    const schedule = await getScheduledTaskByName("test-zero-config-schedule");
+    expect(schedule).toMatchObject({ enabled: true });
+    expect(schedule?.nextRunAt).toBeDefined();
   });
 
   test("switch on: an item with unmet requires stays disabled", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createSchedulesSeeder([scheduleSource()]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = scheduleEntry([scheduleSource()]);
+    await installSchedules(entry);
     expect(await getScheduledTaskByName("test-seeded-schedule")).toMatchObject({
       enabled: false,
     });
@@ -169,8 +233,8 @@ describe("schedules seeder", () => {
 
   test("switch off: a zero-config candidate stays disabled", async () => {
     process.env.SEED_AUTOMATIONS_ENABLED = "false";
-    const seeder = createSchedulesSeeder([zeroConfigScheduleSource()]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = scheduleEntry([zeroConfigScheduleSource()]);
+    await installSchedules(entry);
     expect(await getScheduledTaskByName("test-zero-config-schedule")).toMatchObject({
       enabled: false,
     });
@@ -178,8 +242,8 @@ describe("schedules seeder", () => {
 
   test("switch on: a zero-config candidate whose template recommends staying off stays disabled", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createSchedulesSeeder([zeroConfigScheduleSource({ templateEnabled: false })]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = scheduleEntry([zeroConfigScheduleSource({ templateEnabled: false })]);
+    await installSchedules(entry);
     expect(await getScheduledTaskByName("test-zero-config-schedule")).toMatchObject({
       enabled: false,
     });
@@ -187,19 +251,17 @@ describe("schedules seeder", () => {
 
   test("switch on: a zero-config candidate without an explicit autoEnableCandidate opt-in stays disabled", async () => {
     delete process.env.SEED_AUTOMATIONS_ENABLED;
-    const seeder = createSchedulesSeeder([
-      zeroConfigScheduleSource({ autoEnableCandidate: false }),
-    ]);
-    await runSeeder(seeder, { quiet: true });
+    const entry = scheduleEntry([zeroConfigScheduleSource({ autoEnableCandidate: false })]);
+    await installSchedules(entry);
     expect(await getScheduledTaskByName("test-zero-config-schedule")).toMatchObject({
       enabled: false,
     });
   });
 
   test("seeds a schedule with setup metadata and re-runs as a no-op", async () => {
-    const seeder = createSchedulesSeeder([scheduleSource()]);
-    const first = await runSeeder(seeder, { quiet: true });
-    expect(first).toMatchObject({ created: 1, failed: [] });
+    const entry = scheduleEntry([scheduleSource()]);
+    const first = await installSchedules(entry);
+    expect(first).toMatchObject({ created: 1, failed: 0 });
     expect(await getScheduledTaskByName("test-seeded-schedule")).toMatchObject({
       targetType: "agent-task",
       cronExpression: "0 9 * * *",
@@ -211,69 +273,73 @@ describe("schedules seeder", () => {
       tags: ["fixture"],
     });
 
-    const second = await runSeeder(seeder, { quiet: true });
-    expect(second).toMatchObject({ skippedUnchanged: 1, updated: 0, failed: [] });
+    const second = await installSchedules(entry);
+    expect(second).toMatchObject({ unchanged: 1, updated: 0, failed: 0 });
   });
 
   test("updates a schedule the operator switched on and keeps its on/off and cron", async () => {
-    await runSeeder(createSchedulesSeeder([scheduleSource()]), { quiet: true });
+    await installSchedules(scheduleEntry([scheduleSource()]));
     const seeded = await getScheduledTaskByName("test-seeded-schedule");
-    await updateScheduledTask(seeded!.id, { enabled: true, cronExpression: "45 6 * * *" });
+    const nextRunAt = "2040-01-02T03:04:05.000Z";
+    await updateScheduledTask(seeded!.id, {
+      enabled: true,
+      cronExpression: "45 6 * * *",
+      timezone: "Europe/Madrid",
+      nextRunAt,
+    });
 
-    const result = await runSeeder(
-      createSchedulesSeeder([scheduleSource("30 9 * * *", "Fixed description.")]),
-      { quiet: true },
+    const result = await installSchedules(
+      scheduleEntry([scheduleSource("30 9 * * *", "Fixed description.")]),
     );
-    expect(result).toMatchObject({ updated: 1, skippedUserModified: 0, failed: [] });
+    expect(result).toMatchObject({ updated: 1, replaced: 0, failed: 0 });
     const row = await getScheduledTaskByName("test-seeded-schedule");
     expect(row).toMatchObject({
       description: "Fixed description.",
       enabled: true,
       cronExpression: "45 6 * * *",
+      timezone: "Europe/Madrid",
+      nextRunAt,
     });
-    expect(row?.nextRunAt).toBeDefined();
   });
 
   test("seeds a workflow target by name and re-runs as a no-op", async () => {
     const workflow = await makeWorkflow("test-target-workflow");
-    const seeder = createSchedulesSeeder([
+    const entry = scheduleEntry([
       targetScheduleSource({ targetType: "workflow", workflow: "test-target-workflow" }),
     ]);
-    expect(await runSeeder(seeder, { quiet: true })).toMatchObject({ created: 1, failed: [] });
+    expect(await installSchedules(entry)).toMatchObject({ created: 1, failed: 0 });
     const row = await getScheduledTaskByName("test-target-schedule");
     expect(row).toMatchObject({ targetType: "workflow", workflowId: workflow.id });
     expect(row?.taskTemplate).toBeUndefined();
-    expect(await runSeeder(seeder, { quiet: true })).toMatchObject({
-      skippedUnchanged: 1,
+    expect(await installSchedules(entry)).toMatchObject({
+      unchanged: 1,
       updated: 0,
     });
   });
 
   test("seeds a script target and fails on a missing script", async () => {
-    const seeder = createSchedulesSeeder([
+    const entry = scheduleEntry([
       targetScheduleSource({ targetType: "script", scriptName: "no-such-script", scriptArgs: {} }),
     ]);
-    const result = await runSeeder(seeder, { quiet: true });
-    expect(result.created).toBe(0);
-    expect(result.failed[0]?.error).toContain('Global script "no-such-script" not found');
+    await expect(installSchedules(entry)).rejects.toThrow('script "no-such-script" is unavailable');
+    expect(await getScheduledTaskByName("test-target-schedule")).toBeNull();
   });
 
   test("daily-swarm-update-check runs the catalog's swarm-update-check script, no agent task", async () => {
-    // The scripts catalog ships the target, so boot's script seeder creates it first.
+    // The built-in catalog declares the schedule target.
     expect(SEED_SCRIPTS.map((script) => script.name)).toContain("swarm-update-check");
     const updateCheck = loadSeedSchedules().filter(
       (schedule) => schedule.name === "daily-swarm-update-check",
     );
     expect(updateCheck).toHaveLength(1);
 
-    // Control: without the script the item fails instead of seeding an agent task.
-    const seeder = createSchedulesSeeder();
-    const before = await runSeeder(seeder, { quiet: true });
-    expect(before.failed.map((failure) => failure.key)).toContain("daily-swarm-update-check");
+    // Control: a filtered script defers its schedule without creating an agent task.
+    const entry = scheduleEntry();
+    const before = await installBuiltinExtension(entry, { selectedKinds: ["schedule"] });
+    expect(before.deferred).toContainEqual({ kind: "schedule", name: "daily-swarm-update-check" });
     expect(await getScheduledTaskByName("daily-swarm-update-check")).toBeNull();
 
-    await seedUpdateCheckScript();
-    await runSeeder(seeder, { quiet: true });
+    await installBuiltinExtension(entry, { selectedKinds: ["script", "schedule"] });
     const row = await getScheduledTaskByName("daily-swarm-update-check");
     expect(row).toMatchObject({
       targetType: "script",
@@ -285,34 +351,35 @@ describe("schedules seeder", () => {
   });
 
   test("fails a workflow target whose workflow does not exist, without creating a row", async () => {
-    const result = await runSeeder(
-      createSchedulesSeeder([
-        targetScheduleSource({ targetType: "workflow", workflow: "missing" }),
-      ]),
-      { quiet: true },
+    const entry = scheduleEntry([
+      targetScheduleSource({ targetType: "workflow", workflow: "missing" }),
+    ]);
+    delete entry.manifest.assets.workflows;
+    delete entry.files["missing.json"];
+    await expect(installSchedules(entry)).rejects.toThrow('workflow "missing" is not declared');
+    expect(await getScheduledTaskByName("test-target-schedule")).toBeNull();
+
+    const deferred = await installSchedules(
+      scheduleEntry([targetScheduleSource({ targetType: "workflow", workflow: "missing" })]),
     );
-    expect(result.created).toBe(0);
-    expect(result.failed[0]?.error).toContain('Workflow "missing" not found');
+    expect(deferred).toMatchObject({ created: 0, deferred: 1, failed: 0 });
     expect(await getScheduledTaskByName("test-target-schedule")).toBeNull();
   });
 
   test("migrates a pristine agent-task schedule to a workflow target and clears its prompt", async () => {
     const workflow = await makeWorkflow("test-target-workflow");
-    await runSeeder(createSchedulesSeeder([targetScheduleSource({}, "Trigger the workflow.")]), {
-      quiet: true,
-    });
+    await installSchedules(scheduleEntry([targetScheduleSource({}, "Trigger the workflow.")]));
     expect(await getScheduledTaskByName("test-target-schedule")).toMatchObject({
       targetType: "agent-task",
       taskTemplate: "Trigger the workflow.",
     });
 
-    const result = await runSeeder(
-      createSchedulesSeeder([
+    const result = await installSchedules(
+      scheduleEntry([
         targetScheduleSource({ targetType: "workflow", workflow: "test-target-workflow" }),
       ]),
-      { quiet: true },
     );
-    expect(result).toMatchObject({ updated: 1, failed: [] });
+    expect(result).toMatchObject({ updated: 1, failed: 0 });
     const row = await getScheduledTaskByName("test-target-schedule");
     expect(row).toMatchObject({ targetType: "workflow", workflowId: workflow.id });
     expect(row?.taskTemplate).toBeUndefined();
@@ -320,19 +387,16 @@ describe("schedules seeder", () => {
 
   test("preserves an operator-edited agent-task schedule when its template moves to a workflow", async () => {
     await makeWorkflow("test-target-workflow");
-    await runSeeder(createSchedulesSeeder([targetScheduleSource({}, "Trigger the workflow.")]), {
-      quiet: true,
-    });
+    await installSchedules(scheduleEntry([targetScheduleSource({}, "Trigger the workflow.")]));
     const seeded = await getScheduledTaskByName("test-target-schedule");
     await updateScheduledTask(seeded!.id, { taskTemplate: "My own prompt." });
 
-    const result = await runSeeder(
-      createSchedulesSeeder([
+    const result = await installSchedules(
+      scheduleEntry([
         targetScheduleSource({ targetType: "workflow", workflow: "test-target-workflow" }),
       ]),
-      { quiet: true },
     );
-    expect(result.skippedUserModified).toBe(1);
+    expect(result.replaced).toBe(1);
     expect(await getScheduledTaskByName("test-target-schedule")).toMatchObject({
       targetType: "agent-task",
       taskTemplate: "My own prompt.",
@@ -340,11 +404,9 @@ describe("schedules seeder", () => {
   });
 
   test("reports an invalid cron without creating a row", async () => {
-    const result = await runSeeder(createSchedulesSeeder([scheduleSource("not a cron")]), {
-      quiet: true,
-    });
-    expect(result.created).toBe(0);
-    expect(result.failed[0]).toMatchObject({ key: "test-seeded-schedule" });
+    await expect(installSchedules(scheduleEntry([scheduleSource("not a cron")]))).rejects.toThrow(
+      /schedule test-seeded-schedule: Invalid characters/,
+    );
     expect(await getScheduledTaskByName("test-seeded-schedule")).toBeNull();
   });
 });

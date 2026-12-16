@@ -5,8 +5,16 @@ import {
   normalizeApprovalQuestions,
 } from "@/be/approval-config-question";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { createApprovalRequest, getAgentCurrentTask } from "@/be/db";
+import { type ApprovalRequest, createApprovalRequest, getAgentCurrentTask } from "@/be/db";
+import {
+  createReviewApprovalRequest,
+  findReviewSourceTask,
+  isReservedReviewQuestionId,
+  REVIEW_APPROVERS,
+} from "@/be/extensions/replaced-review-task";
+import { approvalRoleWarnings } from "@/be/rbac-roles";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
+import { ApproverConfigSchema } from "@/types";
 import { getAppUrl } from "@/utils/constants";
 import { workflowEventBus } from "@/workflows/event-bus";
 
@@ -64,7 +72,8 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         "multi-select, boolean, and config. Returns the request ID and URL for the human to respond. " +
         "config asks a person to set one swarm config key on the dashboard; secrets are stored encrypted and you receive only {key, scope, isSecret, status, updatedAt}, never the value. " +
         "The dashboard renders each label and description as markdown: put long content in description, fence code with a language, and link an image or video to show it inline (the URL path ends in .png, .jpg, .gif, .webp, .mp4, .webm or .mov; for a URL without one, such as an agent-fs share /raw link, make the label the file name: ![demo.mp4](url)). " +
-        "No Slack message is sent; share the URL yourself.",
+        "No Slack message is sent; share the URL yourself. " +
+        "From a replaced-asset review task (type extension-replaced-review), add one single-select question per asset: id = its reviewRevision, option values keep and restore. The server then writes the text and sends the request to admins.",
       inputSchema: z.object({
         title: z.string().min(1).describe("Title of the approval request"),
         questions: z.array(QuestionSchema).min(1).describe("Questions to ask the human"),
@@ -82,6 +91,9 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
           .describe(
             "Do not attach the request to your current task, so no hitl-follow-up task is created. For scripts that read the request's status themselves.",
           ),
+        approvers: ApproverConfigSchema.optional().describe(
+          'Who may answer: users (user IDs or emails), roles (RBAC role names; users also need approval.respond) and policy ("any", "all" or { min: N }). Default: { policy: "any" }, any person. A config question needs policy "any".',
+        ),
       }),
       outputSchema: swarmToolOutputSchema({
         yourAgentId: z.string().optional(),
@@ -89,7 +101,10 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         url: z.string().optional(),
       }),
     },
-    async ({ title, questions, timeoutSeconds, detached }, requestInfo) => {
+    async (
+      { title, questions, timeoutSeconds, detached, approvers: approversInput },
+      requestInfo,
+    ) => {
       if (!requestInfo.agentId) {
         return toolErr(
           'Agent ID not found. The MCP client should define the "X-Agent-ID" header.',
@@ -110,25 +125,62 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
         }
       }
 
-      const approvers = { policy: "any" as const };
-      const normalized = await normalizeApprovalQuestions(questions, {
-        approvers,
-        callerAgentId: requestInfo.agentId,
-      });
-      if (!normalized.ok) {
-        return toolErr(normalized.error, { data: { yourAgentId: requestInfo.agentId } });
-      }
+      // A replaced-asset review is detected from the server's own task link,
+      // never from the caller's text. A detached request has no task, so a
+      // review task header refuses it.
+      const reviewTaskId = await findReviewSourceTask(
+        detached ? requestInfo.sourceTaskId : sourceTaskId,
+      );
+      let request: ApprovalRequest;
+      let warnings: string[] = [];
+      if (reviewTaskId) {
+        if (detached) {
+          return toolErr("A replaced-asset review request cannot be detached.", {
+            data: { yourAgentId: requestInfo.agentId },
+          });
+        }
+        const review = await createReviewApprovalRequest({
+          agentId: requestInfo.agentId,
+          reviewTaskId,
+          questions,
+          approvers: approversInput,
+          timeoutSeconds,
+          createdBy: (await resolveTaskAuditUserId(reviewTaskId, requestInfo.agentId)) ?? undefined,
+        });
+        if (!review.ok) {
+          return toolErr(review.error, { data: { yourAgentId: requestInfo.agentId } });
+        }
+        request = review.request;
+      } else {
+        // A review revision ID belongs to the review task. Elsewhere it could
+        // pass for a review decision.
+        const reserved = questions.find((question) => isReservedReviewQuestionId(question.id));
+        if (reserved) {
+          return toolErr(
+            `Question ID ${reserved.id} is a reserved replaced-asset review revision. Only the current replaced-asset review task can ask about it. Use another question ID, or ask from the review task.`,
+            { data: { yourAgentId: requestInfo.agentId } },
+          );
+        }
+        const approvers = approversInput ?? { policy: "any" as const };
+        const normalized = await normalizeApprovalQuestions(questions, {
+          approvers,
+          callerAgentId: requestInfo.agentId,
+        });
+        if (!normalized.ok) {
+          return toolErr(normalized.error, { data: { yourAgentId: requestInfo.agentId } });
+        }
 
-      const id = crypto.randomUUID();
-      const request = await createApprovalRequest({
-        id,
-        title,
-        questions: normalized.questions,
-        approvers,
-        sourceTaskId: sourceTaskId ?? undefined,
-        timeoutSeconds,
-        createdBy: (await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined,
-      });
+        warnings = await approvalRoleWarnings(approvers);
+        request = await createApprovalRequest({
+          id: crypto.randomUUID(),
+          title,
+          questions: normalized.questions,
+          approvers,
+          sourceTaskId: sourceTaskId ?? undefined,
+          timeoutSeconds,
+          createdBy: (await resolveTaskAuditUserId(sourceTaskId, requestInfo.agentId)) ?? undefined,
+        });
+      }
 
       // Channels that can ask the question where the task came from (Linear's
       // AgentSession elicitation) pick this up.
@@ -144,9 +196,17 @@ export const registerRequestHumanInputTool = (server: McpServer) => {
       const appUrl = getAppUrl();
       const url = `${appUrl}/approval-requests/${request.id}`;
 
-      return toolOk(`Created approval request "${id}". Human can respond at: ${url}`, {
-        data: { yourAgentId: requestInfo.agentId, requestId: request.id, url },
-      });
+      const audience = reviewTaskId
+        ? ` Approvers: role ${REVIEW_APPROVERS.roles[0]}. The server wrote the question text.`
+        : warnings.length > 0
+          ? ` Warning: no one may be able to answer. Approver roles: ${warnings.join("; ")}.`
+          : "";
+      return toolOk(
+        `Created approval request "${request.id}". Human can respond at: ${url}${audience}`,
+        {
+          data: { yourAgentId: requestInfo.agentId, requestId: request.id, url },
+        },
+      );
     },
   );
 };

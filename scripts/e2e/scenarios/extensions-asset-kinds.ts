@@ -129,6 +129,7 @@ export const extensionsAssetKinds: Scenario = {
         { schedules: [{ ...manifest.assets.schedules[0], modelTier: "smart" }] },
         { schedules: [{ ...manifest.assets.schedules[1], args: {} }] },
         { schedules: [{ ...manifest.assets.schedules[1], taskType: "stray" }] },
+        { schedules: [{ ...manifest.assets.schedules[0], tags: ["stray"] }] },
         { schedules: [{ ...manifest.assets.schedules[2], task: "missing.md" }] },
         { schedules: [{ ...manifest.assets.schedules[1], workflow: `${name}-missing` }] },
         { schedules: [{ ...manifest.assets.schedules[0], cronExpression: "0 1 * * *" }] },
@@ -147,6 +148,32 @@ export const extensionsAssetKinds: Scenario = {
         expect(
           !ctx.db.get(sql`SELECT id FROM scripts WHERE name = ${`${name}-run`}`),
           "failed install left a script",
+        );
+      }
+      // These executors belong to embedded templates. An ordinary install must
+      // refuse a valid definition before it creates any workflow or parent.
+      for (const node of [
+        { type: "notify", config: { channel: "swarm", template: "Fixture" } },
+        { type: "script", config: { runtime: "bash", script: "true" } },
+        { type: "raw-llm", config: { prompt: "Fixture" } },
+      ]) {
+        const definition = { nodes: [{ id: "fixture", ...node }] };
+        const response = await ctx.api("POST", "/api/extensions/install", {
+          body: {
+            manifest,
+            files: { ...files, "flow.json": JSON.stringify({ name: `${name}-flow`, definition }) },
+          },
+        });
+        expectStatus(response, [400], `reject embedded executor ${node.type} in an inline bundle`);
+        expect(
+          String(asRecord(response.json).diagnostics).includes(
+            `unsupported extension workflow type "${node.type}"`,
+          ),
+          `expected executor policy refusal for ${node.type}`,
+        );
+        expect(
+          !ctx.db.get(sql`SELECT id FROM extensions WHERE name = ${name}`),
+          "refused executor left an installation",
         );
       }
       extensionId = asString((await installInlineBundle(ctx, manifest, files)).id, "extension id");

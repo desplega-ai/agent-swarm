@@ -83,7 +83,9 @@ module.exports = {
         "Worker-side code must not import be/db or bun:sqlite — the API server is the sole DB owner; workers talk HTTP. Same invariant as scripts/check-db-boundary.sh.",
       severity: "error",
       from: { path: WORKER_SIDE },
-      to: { path: "^src/be/db|^bun:sqlite$" },
+      to: {
+        path: "^src/be/db|^bun:sqlite$|^packages/extensions/src/(store|builtin-progress|ownership)\\.ts$",
+      },
     },
     {
       name: "no-worker-reaches-db",
@@ -100,6 +102,24 @@ module.exports = {
       severity: "error",
       from: { path: "^packages/model-routing/" },
       to: { path: "^src/|^bun:sqlite$|^(node:)?fs(/promises)?$" },
+    },
+    {
+      name: "extension-contracts-stay-portable",
+      severity: "error",
+      from: { path: "^packages/extensions/src/(schemas|zod-openapi|limits|bundle-path)\\.ts$" },
+      to: {
+        path: "^node:|^bun(:|$)|^packages/storage/|^packages/extensions/src/(?!(schemas|zod-openapi|limits|bundle-path)\\.ts$)",
+      },
+    },
+    {
+      name: "extensions-domain-is-independent",
+      comment:
+        "The extensions package owns shared contracts and policy. Applications provide storage, content loaders, and runtime adapters.",
+      severity: "error",
+      from: { path: "^packages/extensions/src/" },
+      to: {
+        path: "^(src|apps|scripts)/|^packages/(?!(extensions|storage)/)|^bun:sqlite$|^(node:)?fs(/promises)?$",
+      },
     },
     {
       name: "no-sdk-imports-server",

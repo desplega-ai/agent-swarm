@@ -7,6 +7,10 @@ Complete reference for all environment variables used by Agent Swarm.
 
 ## Server Variables
 
+The API reconciles selected built-ins on every boot. `bun run seed:scripts` runs the same built-ins and independent storage provisioning.
+Saved global values override deployment values for all five `SEED_*` flags below.
+Storage provisioning still runs when every content kind is disabled. See [Per-kind seed suppression](/docs/ui/configuration#seed-suppression).
+
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | `3013` | Port for MCP HTTP server |
@@ -81,8 +85,11 @@ Complete reference for all environment variables used by Agent Swarm.
 | `WORKFLOW_MAX_ITERATIONS` | `100` | Max times a single workflow node may execute within one run before the engine aborts with an infinite-loop circuit-breaker error. |
 | `WORKFLOW_MAX_STEPS_PER_RUN` | `500` | Max total steps (across all nodes) allowed in a single workflow run before the engine's circuit breaker aborts it. |
 | `WORKFLOW_INPUT_ENV_ALLOWLIST` | unset (no restriction) | Comma-separated env var names that a workflow `${NAME}` reference may read. Unset allows any name; an explicitly empty value allows none. Read on every call, so a config reload applies at once. Agents cannot change it through the configuration APIs. See [Workflow env allowlist](/docs/ui/configuration#workflow-env-allowlist). |
-| `SEED_AUTOMATIONS_ENABLED` | `true` | Whether a freshly seeded zero-config workflow or schedule arrives enabled instead of disabled-but-inventoried. Read at boot. See [UI configuration](/docs/ui/configuration). |
-| `SEED_SCRIPTS_ENABLED` / `SEED_SKILLS_ENABLED` / `SEED_WORKFLOWS_ENABLED` / `SEED_SCHEDULES_ENABLED` | `true` | Set one to `false` to skip creating that kind's bundled catalog at all, at boot and by the seed CLI. Storage provisioning always runs. See [Per-kind seed suppression](/docs/ui/configuration#seed-suppression). |
+| `SEED_AUTOMATIONS_ENABLED` | `true` | Allow new built-in workflows and schedules to start enabled. The template must declare eligibility, require no integration or parameter, and permit enablement. Existing enablement stays unchanged. Restart required. See [Automation auto-enable](/docs/ui/configuration#seeded-automation-auto-enable). |
+| `SEED_SCRIPTS_ENABLED` | `true` | Select built-in scripts for creation, adoption, and updates at boot and through `seed:scripts`. False skips scripts without changing existing rows. Restart required. |
+| `SEED_SKILLS_ENABLED` | `true` | Select built-in skills for creation, adoption, updates, and verified retirement at boot and through `seed:scripts`. False skips skills without changing existing rows. Restart required. |
+| `SEED_WORKFLOWS_ENABLED` | `true` | Select built-in workflows for creation, adoption, and updates at boot and through `seed:scripts`. False skips workflows without changing existing rows. Restart required. |
+| `SEED_SCHEDULES_ENABLED` | `true` | Select built-in schedules for creation, adoption, and updates at boot and through `seed:scripts`. False skips schedules without changing existing rows. Restart required. |
 | `SWARM_IMPORT_SOURCES` | — | JSON array of file-import sources (a mounted `dir` or a pinned `npm` version) read at boot. Unset means no import. See [File import](/docs/guides/file-import). |
 | `SWARM_IMPORT_SOURCES_FILE` | — | Path to a JSON or YAML file holding the `SWARM_IMPORT_SOURCES` array. |
 | `OPENAI_API_KEY` | — | Fallback key for memory embeddings (used when `EMBEDDING_API_KEY` is unset). |

@@ -1,16 +1,22 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { isBuiltinExtensionName } from "@desplega/extensions/install-policy";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
 import { ExtensionAssetConflictError } from "../be/extensions/assets";
 import {
   ExtensionOwnershipError,
+  ExtensionSourceConflict,
   getExtensionById,
   getExtensionByName,
   getExtensionFiles,
   listExtensionRuns,
   listExtensions,
   listExtensionVersions,
+  parseStoredManifest,
 } from "../be/extensions/db";
+import { listReplacedAssets, restoreReplacedAsset } from "../be/extensions/replaced-assets";
+import { restoreFailure } from "../be/extensions/replacement-error";
+import { restoreCaller } from "../be/extensions/restore-authorization";
 import { validateBundle } from "../be/extensions/validate";
 import { getStorage } from "../be/storage";
 import { getCatalogEntry, getExtensionCatalog } from "../extensions/catalog";
@@ -45,8 +51,12 @@ import {
   ExtensionRunSchema,
   ExtensionSchema,
   ExtensionVersionSchema,
+  ReplacedAssetSchema,
+  RestoreAssetInputSchema,
+  RestoreAssetResultSchema,
 } from "../types";
 import { isEnvFlagEnabled } from "../utils/env-flag";
+import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { agentFirstPrincipal, refuseRestrictedWrite } from "./request-principal";
 import { route } from "./route-def";
@@ -118,6 +128,7 @@ const installRoute = route({
     },
     403: { description: "Permission denied, including inline bundles from workers" },
     404: { description: "Template not found in the catalog" },
+    409: { description: "The extension name is reserved for a built-in package" },
   },
   rbac: { permission: "extension.write" },
 });
@@ -165,6 +176,53 @@ const typeDefsRoute = route({
       unstructured: "Plain TypeScript declaration text",
     },
   },
+});
+
+const replacedAssetsRoute = route({
+  method: "get",
+  path: "/api/extensions/replaced-assets",
+  pattern: ["api", "extensions", "replaced-assets"],
+  operationId: "extensions_replaced_assets",
+  summary: "List preserved local copies and the names of changed fields",
+  tags: ["Extensions"],
+  responses: {
+    200: {
+      description: "Local copies available for review",
+      schema: z.object({ assets: z.array(ReplacedAssetSchema) }),
+    },
+  },
+});
+
+const restoreAssetRoute = route({
+  method: "post",
+  path: "/api/extensions/{id}/assets/{kind}/{assetId}/restore",
+  pattern: ["api", "extensions", null, "assets", null, null, "restore"],
+  operationId: "extensions_restore_asset",
+  summary: "Preserve a recovery copy and restore the reviewed extension asset",
+  description:
+    "Admins and operators can confirm a restore directly. A Lead must supply the approval request ID for this revision.",
+  tags: ["Extensions"],
+  params: z.object({
+    id: RestoreAssetInputSchema.shape.extensionId,
+    kind: RestoreAssetInputSchema.shape.kind,
+    assetId: RestoreAssetInputSchema.shape.assetId,
+  }),
+  body: RestoreAssetInputSchema.pick({ reviewRevision: true, approvalRequestId: true }),
+  bodyRequired: true,
+  responses: {
+    200: {
+      description: "Restored asset and independent recovery copy",
+      schema: RestoreAssetResultSchema,
+    },
+    400: { description: "Invalid restore request" },
+    403: { description: "The caller lacks permission or a matching admin approval" },
+    409: {
+      description:
+        "The review is stale or the server cannot preserve the copy. Request a fresh review.",
+    },
+    422: { description: "The server cannot restore this asset" },
+  },
+  rbac: { permission: "extension.write" },
 });
 
 const getRoute = route({
@@ -270,7 +328,7 @@ const deleteRoute = route({
     },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
-    409: { description: "Enabled extensions cannot be uninstalled" },
+    409: { description: "Enabled or built-in extensions cannot be uninstalled" },
   },
   rbac: { permission: "extension.write" },
 });
@@ -308,6 +366,7 @@ const disableRoute = route({
     200: { description: "Disabled extension", schema: z.object({ extension: ExtensionSchema }) },
     403: { description: "Permission denied" },
     404: { description: "Extension not found" },
+    409: { description: "Required built-in extensions must stay enabled" },
   },
   rbac: { permission: "extension.activate" },
 });
@@ -326,6 +385,7 @@ const activateVersionRoute = route({
     200: { description: "Activated extension", schema: z.object({ extension: ExtensionSchema }) },
     400: { description: "Extension load or config validation failed" },
     403: { description: "Permission denied" },
+    409: { description: "Only a server upgrade can activate a built-in version" },
     404: { description: "Extension or version not found" },
   },
   rbac: { permission: "extension.activate" },
@@ -458,6 +518,10 @@ export async function handleExtensions(
     if (await refuseRestrictedWrite(req, res, agentId, "workflow.write.any")) return true;
     const { template: templateName, manifest: inlineManifest, files: inlineFiles } = parsed.body;
     let source: { manifest: ExtensionManifest; files: Record<string, string> };
+    if (templateName && isBuiltinExtensionName(templateName)) {
+      jsonError(res, "This extension name is reserved for a built-in package", 409);
+      return true;
+    }
     if (inlineManifest !== undefined && inlineFiles !== undefined) {
       // The flag was checked while parsing; the caller's role is checked here.
       if (!(await requirePermission(req, res, agentId, "extension.install.inline"))) return true;
@@ -485,6 +549,10 @@ export async function handleExtensions(
       createdByAgentId: existing?.createdByAgentId,
     });
     if (!principal) return true;
+    if (isBuiltinExtensionName(source.manifest.name)) {
+      jsonError(res, "This extension name is reserved for a built-in package", 409);
+      return true;
+    }
     const validation = await validateBundle(source);
     if (!validation.ok) {
       json(res, { error: "extension_validation_failed", diagnostics: validation.diagnostics }, 400);
@@ -499,6 +567,7 @@ export async function handleExtensions(
     let result: InstallWithAssetsResult;
     try {
       result = await installExtensionWithAssets({
+        source: templateName ? "catalog" : "inline",
         manifest: validation.manifest,
         files: source.files,
         priority: parsed.body.priority,
@@ -521,6 +590,10 @@ export async function handleExtensions(
       }
       if (error instanceof ExtensionLifecycleError || error instanceof ExtensionConfigError) {
         respondLifecycleError(res, error);
+        return true;
+      }
+      if (error instanceof ExtensionSourceConflict) {
+        jsonError(res, error.message, 409);
         return true;
       }
       if (!(error instanceof ExtensionOwnershipError)) throw error;
@@ -611,6 +684,28 @@ export async function handleExtensions(
     return true;
   }
 
+  if (replacedAssetsRoute.match(req.method, pathSegments)) {
+    replacedAssetsRoute.respond(res, 200, { assets: await listReplacedAssets() });
+    return true;
+  }
+
+  if (restoreAssetRoute.match(req.method, pathSegments)) {
+    const parsed = await restoreAssetRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const { id, kind, assetId } = parsed.params;
+    try {
+      const restored = await restoreReplacedAsset(
+        { extensionId: id, kind, assetId, ...parsed.body },
+        restoreCaller(getRequestAuth(req), agentId, "http"),
+      );
+      restoreAssetRoute.respond(res, 200, restored);
+    } catch (error) {
+      const failure = restoreFailure(error);
+      jsonError(res, failure.message, failure.status);
+    }
+    return true;
+  }
+
   if (getRoute.match(req.method, pathSegments)) {
     const parsed = await getRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
@@ -621,7 +716,7 @@ export async function handleExtensions(
     }
     getRoute.respond(res, 200, {
       extension: redactExtension(extension),
-      manifest: ExtensionManifestSchema.parse(JSON.parse(extension.manifestJson)),
+      manifest: parseStoredManifest(extension, extension.manifestJson),
       operations: await supportedExtensionOperations({
         extensionId: extension.id,
         version: extension.version,
@@ -701,14 +796,9 @@ export async function handleExtensions(
       createdByAgentId: stored.createdByAgentId,
     });
     if (!principal) return true;
-    const extension = stored;
-    if (extension.enabled) {
-      jsonError(res, "Disable the extension before uninstalling it", 409);
-      return true;
-    }
     let assets: Awaited<ReturnType<typeof uninstallExtension>>;
     try {
-      assets = await uninstallExtension(extension.id, ownerOnlyAgentId(principal));
+      assets = await uninstallExtension(stored.id, ownerOnlyAgentId(principal));
     } catch (error) {
       respondLifecycleError(res, error);
       return true;

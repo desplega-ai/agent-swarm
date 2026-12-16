@@ -1,3 +1,5 @@
+import { legacyCanonicalJson as canonicalJson } from "@desplega/extensions/canonical";
+import { resolveSeededEnabled } from "@desplega/extensions/seed-policy";
 import alertsTriageConfig from "../../../templates/workflows/alerts-triage/config.json" with {
   type: "text",
 };
@@ -64,6 +66,7 @@ import ralphLoopConfig from "../../../templates/workflows/ralph-loop/config.json
 import ralphLoopContent from "../../../templates/workflows/ralph-loop/content.md" with {
   type: "text",
 };
+import { assertBuiltinWorkflow, builtinAssetIdentity } from "../../extensions/identity";
 import type {
   AutomationIntegrationId,
   CooldownConfig,
@@ -73,17 +76,10 @@ import type {
   WorkflowDefinition,
   WorkflowSnapshot,
 } from "../../types";
-import { validateDefinition } from "../../workflows/definition";
-import {
-  computeContentHash,
-  createWorkflow,
-  getWorkflowVersions,
-  listWorkflows,
-  updateWorkflow,
-} from "../db";
-import { resolveSeededEnabled } from "./automation-toggle";
+import { computeContentHash, getWorkflowVersions } from "../db";
+import { legacySeedPending } from "../extensions/builtin-progress";
+import { getStorage } from "../storage";
 import { getSeedState } from "./state-db";
-import type { Seeder, SeedItem } from "./types";
 
 type AutomationTemplateConfig = {
   name: string;
@@ -91,7 +87,7 @@ type AutomationTemplateConfig = {
   placeholders?: string[];
   requires?: AutomationIntegrationId[];
   runAllSeedersCandidate?: boolean;
-  /** Explicit, reviewed opt-in into the auto-enable policy — see ./automation-toggle. */
+  /** Explicit, reviewed opt-in into the auto-enable policy. See @desplega/extensions/seed-policy. */
   autoEnableCandidate?: boolean;
 };
 
@@ -120,7 +116,11 @@ export type SeedWorkflow = {
 };
 
 export type WorkflowTemplateSource = { config: string; content: string };
-type WorkflowSeedItem = SeedItem & { workflow: SeedWorkflow };
+export type SeedWorkflowTemplate = {
+  workflow: SeedWorkflow;
+  autoEnableCandidate: boolean;
+  templateRecommendsEnabled: boolean;
+};
 
 const asText = (value: unknown): string => value as string;
 
@@ -141,23 +141,9 @@ const BUILT_IN_WORKFLOW_SOURCES: readonly WorkflowTemplateSource[] = [
   { config: asText(ralphLoopConfig), content: asText(ralphLoopContent) },
 ];
 
-function sortJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortJson);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value as Record<string, unknown>)
-      .filter(([, nested]) => nested !== undefined)
-      .sort(([left], [right]) => left.localeCompare(right))
-      .map(([key, nested]) => [key, sortJson(nested)]),
-  );
-}
+export { canonicalJson };
 
-/** Deterministic JSON representation used by workflow and schedule seed hashes. */
-export function canonicalJson(value: unknown): string {
-  return JSON.stringify(sortJson(value));
-}
-
-function parseWorkflowSource(source: WorkflowTemplateSource): SeedWorkflow | null {
+function parseWorkflowSource(source: WorkflowTemplateSource): SeedWorkflowTemplate | null {
   const config = JSON.parse(source.config) as AutomationTemplateConfig;
   if (!config.runAllSeedersCandidate) return null;
 
@@ -167,14 +153,14 @@ function parseWorkflowSource(source: WorkflowTemplateSource): SeedWorkflow | nul
 
   const requires = config.requires ?? [];
   const requiredParams = config.placeholders ?? [];
-  return {
+  const workflow: SeedWorkflow = {
     name: config.name,
     description: config.description,
-    // Boot seeding always inventories the automation. Whether it also arrives
+    // The built-in installer inventories the automation. Whether it also arrives
     // enabled is gated by the operator switch (SEED_AUTOMATIONS_ENABLED), the
     // item being zero-config (no requires/placeholders), the template's own
     // explicit autoEnableCandidate opt-in, and the template not explicitly
-    // recommending it stay off. See ./automation-toggle.
+    // recommending it stay off. See @desplega/extensions/seed-policy.
     enabled: resolveSeededEnabled({
       requires,
       requiredParams,
@@ -193,22 +179,30 @@ function parseWorkflowSource(source: WorkflowTemplateSource): SeedWorkflow | nul
     requiredParams,
     requires,
   };
+  return {
+    workflow,
+    autoEnableCandidate: config.autoEnableCandidate === true,
+    templateRecommendsEnabled: payload.enabled !== false,
+  };
+}
+
+/** Preserve both template gates independently of the current environment. */
+export function loadSeedWorkflowTemplates(
+  sources: readonly WorkflowTemplateSource[] = BUILT_IN_WORKFLOW_SOURCES,
+): SeedWorkflowTemplate[] {
+  return sources
+    .map(parseWorkflowSource)
+    .filter((template): template is SeedWorkflowTemplate => template !== null)
+    .sort((left, right) => left.workflow.name.localeCompare(right.workflow.name));
 }
 
 export function loadSeedWorkflows(
   sources: readonly WorkflowTemplateSource[] = BUILT_IN_WORKFLOW_SOURCES,
 ): SeedWorkflow[] {
-  return sources
-    .map(parseWorkflowSource)
-    .filter((workflow): workflow is SeedWorkflow => workflow !== null)
-    .sort((left, right) => left.name.localeCompare(right.name));
+  return loadSeedWorkflowTemplates(sources).map(({ workflow }) => workflow);
 }
 
-async function findWorkflowByName(name: string): Promise<Workflow | null> {
-  return (await listWorkflows()).find((workflow) => workflow.name === name) ?? null;
-}
-
-function workflowFromRow(workflow: Workflow): SeedWorkflow {
+export function workflowFromRow(workflow: Workflow): SeedWorkflow {
   return {
     name: workflow.name,
     description: workflow.description ?? "",
@@ -224,7 +218,7 @@ function workflowFromRow(workflow: Workflow): SeedWorkflow {
   };
 }
 
-function workflowFromSnapshot(snapshot: WorkflowSnapshot): SeedWorkflow {
+export function workflowFromSnapshot(snapshot: WorkflowSnapshot): SeedWorkflow {
   return {
     name: snapshot.name,
     description: snapshot.description ?? "",
@@ -262,16 +256,15 @@ function executableSurface(workflow: SeedWorkflow): string {
  * (an `input` value, on/off, cooldown, description, event triggers) neither
  * reads as a user edit nor blocks a later template update.
  */
-function workflowSeedHash(workflow: SeedWorkflow): string {
+export function workflowSeedHash(workflow: SeedWorkflow): string {
   return computeContentHash(executableSurface(workflow));
 }
 
 /**
  * The hash older releases recorded in `seed_state`: the whole workflow,
- * operator settings included. Only used to recognise those rows; the next
- * update or in-sync check rewrites them with {@link workflowSeedHash}.
+ * operator settings included. The built-in installer retains this legacy evidence.
  */
-function legacyWorkflowSeedHash(workflow: SeedWorkflow): string {
+export function legacyWorkflowSeedHash(workflow: SeedWorkflow): string {
   return computeContentHash(canonicalJson(workflow));
 }
 
@@ -303,87 +296,31 @@ async function executesSeededSurface(workflow: Workflow, seededHash: string): Pr
 export async function seededWorkflowState(
   workflow: Workflow,
 ): Promise<"pristine" | "edited" | "unseeded"> {
+  const storage = getStorage();
+  const owners = await storage.repos.extensions.findAssetsById("workflow", workflow.id);
+  if (owners.length) {
+    try {
+      const identity = await builtinAssetIdentity("workflow", workflow.id);
+      if (!identity) return "unseeded";
+      await assertBuiltinWorkflow(identity, workflow, true);
+      return "pristine";
+    } catch {
+      return "edited";
+    }
+  }
+  const relationships = await storage.repos.extensions.listAssetRelationships("workflow", [
+    workflow.id,
+  ]);
+  if (
+    relationships.some((row) => row.replaces) ||
+    (await storage.repos.assets.findFork("workflow", workflow.id))
+  )
+    return "edited";
+  // Legacy digests remain valid only while built-in adoption is pending.
+  if (!(await legacySeedPending("workflow", workflow.name))) {
+    return (await getSeedState("workflow", workflow.name)) ? "edited" : "unseeded";
+  }
   const state = await getSeedState("workflow", workflow.name);
   if (!state) return "unseeded";
   return (await executesSeededSurface(workflow, state.seededHash)) ? "pristine" : "edited";
 }
-
-export function createWorkflowsSeeder(
-  sources: readonly WorkflowTemplateSource[] = BUILT_IN_WORKFLOW_SOURCES,
-): Seeder<WorkflowSeedItem> {
-  const workflows = loadSeedWorkflows(sources);
-  return {
-    kind: "workflow",
-
-    items(): WorkflowSeedItem[] {
-      return workflows.map((workflow) => ({
-        key: workflow.name,
-        contentHash: workflowSeedHash(workflow),
-        workflow,
-      }));
-    },
-
-    async upstreamHash(item): Promise<string | null> {
-      const existing = await findWorkflowByName(item.key);
-      if (!existing) return null;
-      const liveHash = workflowSeedHash(workflowFromRow(existing));
-      if (liveHash === item.contentHash) return liveHash;
-      // The runner calls a workflow pristine when this equals the recorded
-      // hash. A legacy row records a whole-workflow hash, so report the
-      // recorded hash itself while the workflow still executes that seed.
-      const state = await getSeedState("workflow", item.key);
-      if (state && (await executesSeededSurface(existing, state.seededHash))) {
-        return state.seededHash;
-      }
-      return liveHash;
-    },
-
-    async apply(item): Promise<void> {
-      const { workflow } = item;
-      const validation = validateDefinition(workflow.definition);
-      if (!validation.valid) {
-        throw new Error(`Invalid workflow definition: ${validation.errors.join("; ")}`);
-      }
-
-      const executable = {
-        definition: workflow.definition,
-        triggerSchema: workflow.triggerSchema,
-        params: workflow.params,
-        requiredParams: workflow.requiredParams,
-        requires: workflow.requires,
-      };
-      const existing = await findWorkflowByName(workflow.name);
-      if (!existing) {
-        const created = await createWorkflow({
-          name: workflow.name,
-          ...executable,
-          description: workflow.description,
-          triggers: workflow.triggers,
-          cooldown: workflow.cooldown,
-          input: workflow.input,
-        });
-        if (!workflow.enabled) await updateWorkflow(created.id, { enabled: false });
-        return;
-      }
-
-      // The seed hash leaves operator settings out, so an update must not
-      // overwrite them: the live description, on/off, cooldown and event
-      // triggers stay as they are, and so do live input values. Input keys the
-      // template added are filled from the template, so new nodes that read
-      // them still resolve.
-      const input =
-        workflow.input || existing.input ? { ...workflow.input, ...existing.input } : undefined;
-      // Seed writes carry no agent and no person on purpose: the audit columns
-      // stay NULL (an update resets them) so a seeded row is never attributed
-      // to whoever booted the API.
-      await updateWorkflow(existing.id, {
-        ...executable,
-        input,
-        updatedBy: null,
-        updatedByAgentId: null,
-      });
-    },
-  };
-}
-
-export const workflowsSeeder = createWorkflowsSeeder();

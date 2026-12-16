@@ -1,5 +1,5 @@
+import { extensionCanAccessState } from "@desplega/extensions/runtime-policy";
 import { getAgentById } from "@/be/db";
-import { extensionCanAccessState } from "@/extensions/runtime-policy";
 import { mcpOverflowAuthError } from "@/kv-overflow";
 import {
   requiresLeadToWrite,

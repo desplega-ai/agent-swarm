@@ -1,0 +1,45 @@
+{
+  "name": "@desplega/extensions",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./agent-profiles": "./src/agent-profiles.ts",
+    "./builtin-composer": "./src/builtin-composer.ts",
+    "./builtin-groups": "./src/builtin-groups.ts",
+    "./builtin-progress": "./src/builtin-progress.ts",
+    "./bundle-path": "./src/bundle-path.ts",
+    "./canonical": "./src/canonical.ts",
+    "./catalog": "./src/catalog.ts",
+    "./hashes": "./src/hashes.ts",
+    "./install-policy": "./src/install-policy.ts",
+    "./legacy-scripts": "./src/legacy-scripts.ts",
+    "./limits": "./src/limits.ts",
+    "./managed-lock": "./src/managed-lock.ts",
+    "./manifest-format": "./src/manifest-format.ts",
+    "./operator-fields": "./src/operator-fields.ts",
+    "./ownership": "./src/ownership.ts",
+    "./replacement-policy": "./src/replacement-policy.ts",
+    "./runtime-policy": "./src/runtime-policy.ts",
+    "./schemas": "./src/schemas.ts",
+    "./seed-policy": "./src/seed-policy.ts",
+    "./skill-parser": "./src/skill-parser.ts",
+    "./specs": "./src/specs.ts",
+    "./store": "./src/store.ts",
+    "./validate": "./src/validate.ts",
+    "./workflow-nodes": "./src/workflow-nodes.ts"
+  },
+  "scripts": {
+    "tsc": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test tests"
+  },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^8.5.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@desplega/storage": "workspace:*",
+    "@types/bun": "^1.4.5",
+    "typescript": "^5.9.3"
+  }
+}

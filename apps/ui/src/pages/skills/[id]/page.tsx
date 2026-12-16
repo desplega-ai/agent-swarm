@@ -49,7 +49,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useMediaQuery } from "@/hooks/use-media-query";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { readStringParam, useUrlSearchState } from "@/hooks/use-url-search-state";
-import { MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
+import { BUILTIN_EXTENSIONS_MIN_VERSION, MANAGED_ASSETS_MIN_VERSION } from "@/lib/managed-assets";
 import { useCan } from "@/lib/use-can";
 import { formatRelativeTime } from "@/lib/utils";
 import { ClampedDescription, ConfirmDialog, OverflowMenu } from "../components/phone-detail";
@@ -134,6 +134,7 @@ export default function SkillDetailPage() {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [forking, setForking] = useState(false);
   const { supported: showOwnership } = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
+  const { supported: showBuiltins } = useFeatureGate(BUILTIN_EXTENSIONS_MIN_VERSION);
   const canCopySharedSkill = useCan("skill.create.swarm");
   // "" = the SKILL.md itself; any other value is a bundled-file path.
   const [selectedFilePath, setSelectedFilePath] = useState("");
@@ -167,6 +168,7 @@ export default function SkillDetailPage() {
 
   // Lock content as soon as the skill arrives, even while the API version is unknown.
   const managedBy = showOwnership ? (skill.managedBy ?? null) : null;
+  const replaces = showBuiltins && !skill.managedBy ? (skill.replaces ?? null) : null;
   const contentLocked = skill.systemDefault || !!skill.managedBy;
   // A system default skill with no owner offers its own Fork. ManagedNotice holds it otherwise.
   const offerSystemFork =
@@ -367,26 +369,33 @@ export default function SkillDetailPage() {
     </DetailPageRail>
   );
 
-  // The system-managed note. Desktop keeps it as an alert under the header; a
-  // phone gets a bare one-liner in the Content tab (the System Default chip
-  // already says it, this adds what to do about it).
-  const systemNote = managedBy ? (
-    <ManagedNotice managedBy={managedBy} kind="skill" id={skill.id} name={skill.name} />
-  ) : skill.systemDefault ? (
-    isMobile ? (
-      <p className="flex shrink-0 items-start gap-1.5 text-xs text-muted-foreground">
-        <ShieldCheck className="mt-px size-3.5 shrink-0 text-status-info-strong" />
-        System-managed, re-seeded on each start. Fork it under a new name to edit.
-      </p>
-    ) : (
-      <Alert className="shrink-0 border-status-info/30 bg-status-info/5">
-        <AlertDescription>
-          This skill is system-managed and re-seeded on each start. Fork it under a new name to
-          customize its content.
-        </AlertDescription>
-      </Alert>
-    )
-  ) : null;
+  // The system-managed or replacement note. Desktop keeps it under the header;
+  // a phone gets it in the Content tab.
+  const systemNote =
+    managedBy || replaces ? (
+      <ManagedNotice
+        managedBy={managedBy}
+        replaces={replaces}
+        systemDefault={skill.systemDefault}
+        kind="skill"
+        id={skill.id}
+        name={skill.name}
+      />
+    ) : skill.systemDefault ? (
+      isMobile ? (
+        <p className="flex shrink-0 items-start gap-1.5 text-xs text-muted-foreground">
+          <ShieldCheck className="mt-px size-3.5 shrink-0 text-status-info-strong" />
+          System-managed, re-seeded on each start. Fork it under a new name to edit.
+        </p>
+      ) : (
+        <Alert className="shrink-0 border-status-info/30 bg-status-info/5">
+          <AlertDescription>
+            This skill is system-managed and re-seeded on each start. Fork it under a new name to
+            customize its content.
+          </AlertDescription>
+        </Alert>
+      )
+    ) : null;
 
   // The reader's buttons. Desktop shows them in the toolbar over the card; a
   // phone puts them at the right end of the sticky tab row, so they stay under

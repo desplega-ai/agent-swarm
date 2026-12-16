@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { minimalEnv, repoRoot } from "./sut";
+import { minimalEnv, repoRoot, sqlitePreload } from "./sut";
 
 /**
  * The CLI as a black box: `bun run src/cli.tsx <command> <args>` in a child process with its
@@ -88,7 +88,7 @@ async function coverageCommand(args: readonly string[], cwd: string) {
   );
   const exitFile = `/tmp/e2e-${name}.exit`;
   return {
-    command: [`--config=${configPath}`, "test", "./scripts/e2e/coverage-cli.ts"],
+    command: [`--config=${configPath}`, "test", ...sqlitePreload, "./scripts/e2e/coverage-cli.ts"],
     cwd: repoRoot,
     env: { E2E_CLI_ARGV: JSON.stringify(args), E2E_CLI_CWD: cwd, E2E_CLI_EXIT_FILE: exitFile },
     exitFile,
@@ -118,7 +118,9 @@ export async function runCli(args: string[], options: CliOptions = {}): Promise<
     [
       "bun",
       "--no-orphans",
-      ...(wrapped ? wrapped.command : ["run", `${repoRoot}/src/cli.tsx`, ...args]),
+      ...(wrapped
+        ? wrapped.command
+        : ["run", ...sqlitePreload, `${repoRoot}/src/cli.tsx`, ...args]),
     ],
     {
       cwd: wrapped?.cwd ?? cwd,

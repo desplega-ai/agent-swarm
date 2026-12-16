@@ -2546,6 +2546,18 @@
               "worker"
             ]
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "legacy",
+              "builtin",
+              "catalog",
+              "inline"
+            ]
+          },
+          "required": {
+            "type": "boolean"
+          },
           "manifestJson": {
             "type": "string"
           },
@@ -2618,6 +2630,8 @@
           "name",
           "description",
           "runtime",
+          "source",
+          "required",
           "manifestJson",
           "contentHash",
           "version",
@@ -2993,6 +3007,352 @@
           "readme",
           "installed"
         ]
+      },
+      "ReplacedAsset": {
+        "type": "object",
+        "properties": {
+          "extensionId": {
+            "type": "string"
+          },
+          "extensionName": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "script",
+              "skill",
+              "workflow",
+              "schedule"
+            ]
+          },
+          "assetId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "differingFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reviewRevision": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "required": [
+          "extensionId",
+          "extensionName",
+          "version",
+          "kind",
+          "assetId",
+          "name",
+          "differingFields",
+          "reviewRevision"
+        ]
+      },
+      "RestoreAssetResult": {
+        "type": "object",
+        "properties": {
+          "asset": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "script",
+                  "skill",
+                  "workflow",
+                  "schedule"
+                ]
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "managedBy": {
+                "$ref": "#/components/schemas/ManagedBy"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "name",
+              "managedBy"
+            ]
+          },
+          "recoveryCopyId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "asset",
+          "recoveryCopyId"
+        ]
+      },
+      "BuiltinExtensionManifest": {
+        "type": "object",
+        "properties": {
+          "$schema": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "description": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+          },
+          "runtime": {
+            "type": "string",
+            "enum": [
+              "api",
+              "worker"
+            ]
+          },
+          "assets": {
+            "type": "object",
+            "properties": {
+              "hooks": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scripts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Global script name. Must start with `<extension name>-`."
+                    },
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of the script source."
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "intent": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Defaults to `description`."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "file",
+                    "description"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "schedules": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Schedule name. Must start with `<extension name>-`."
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "script": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Name of a script declared in assets.scripts."
+                    },
+                    "workflow": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200,
+                      "description": "Name of a workflow declared in this bundle."
+                    },
+                    "task": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of the Markdown task prompt."
+                    },
+                    "taskType": {
+                      "type": "string",
+                      "maxLength": 50
+                    },
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "modelTier": {
+                      "type": "string",
+                      "enum": [
+                        "smol",
+                        "regular",
+                        "smart",
+                        "ultra"
+                      ]
+                    },
+                    "requires": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "slack",
+                          "github",
+                          "linear",
+                          "jira",
+                          "gsc",
+                          "agentmail",
+                          "agentfs"
+                        ]
+                      }
+                    },
+                    "placeholders": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "cronExpression": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "intervalMs": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "timezone": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "args": {
+                      "type": "object",
+                      "additionalProperties": {}
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "workflows": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle path of a YAML or JSON workflow file. Its `name` must start with `<extension name>-`."
+                    }
+                  },
+                  "required": [
+                    "file"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "skills": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "dir": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Bundle directory holding SKILL.md and optional files/**. The SKILL.md frontmatter `name` must start with `<extension name>-`."
+                    }
+                  },
+                  "required": [
+                    "dir"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "agentProfiles": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "dir": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "dir"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "homepage": {
+            "type": "string",
+            "format": "uri"
+          },
+          "author": {
+            "type": "string",
+            "minLength": 1
+          },
+          "toolSources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mcp",
+                "native"
+              ]
+            },
+            "minItems": 1,
+            "description": "Which tool calls reach this extension's `pre.tool.call` and `post.tool.call` handlers: `\"mcp\"` for swarm MCP tools, `\"native\"` for harness built-ins (bash, read, write, edit) reported through `POST /api/tool-hooks`. Default `[\"mcp\"]`."
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "version",
+          "runtime",
+          "assets"
+        ],
+        "additionalProperties": false
       },
       "ExtensionVersion": {
         "type": "object",
@@ -5035,6 +5395,24 @@
           "estTokens"
         ]
       },
+      "Replaces": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "extensionId": {
+            "type": "string"
+          },
+          "extensionName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "extensionId",
+          "extensionName"
+        ]
+      },
       "ScriptRun": {
         "type": "object",
         "properties": {
@@ -5504,6 +5882,9 @@
         "properties": {
           "managedBy": {
             "$ref": "#/components/schemas/ManagedBy"
+          },
+          "replaces": {
+            "$ref": "#/components/schemas/Replaces"
           },
           "id": {
             "type": "string"
@@ -6549,6 +6930,9 @@
         "properties": {
           "managedBy": {
             "$ref": "#/components/schemas/ManagedBy"
+          },
+          "replaces": {
+            "$ref": "#/components/schemas/Replaces"
           },
           "dependencyError": {
             "type": "string"
@@ -9230,118 +9614,6 @@
           },
           "403": {
             "description": "Operator or user credentials required",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/mcp-bridge": {
-      "post": {
-        "summary": "Generic MCP tool proxy for the scripts SDK bridge",
-        "tags": [
-          "Scripts"
-        ],
-        "security": [
-          {
-            "bearerAuth": []
-          }
-        ],
-        "x-rbac": {
-          "ungated": true
-        },
-        "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise."
-            },
-            "required": false,
-            "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise.",
-            "name": "X-Runtime-Instance-ID",
-            "in": "header"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "pattern": "^[\\x21-\\x7E]{1,255}$",
-              "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call."
-            },
-            "required": false,
-            "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call.",
-            "name": "Idempotency-Key",
-            "in": "header"
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object",
-                "properties": {
-                  "tool": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 200
-                  },
-                  "args": {
-                    "type": "object",
-                    "additionalProperties": {},
-                    "default": {}
-                  },
-                  "parentScriptRunId": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "tool"
-                ]
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Tool result"
-          },
-          "400": {
-            "description": "Invalid tool name or args",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Tool not in SDK allowlist",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Tool not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "A call with the same Idempotency-Key is still running",
             "content": {
               "application/json": {
                 "schema": {
@@ -18067,6 +18339,118 @@
           },
           "429": {
             "description": "Too many concurrent bounded db-query executions; retry shortly",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp-bridge": {
+      "post": {
+        "summary": "Generic MCP tool proxy for the scripts SDK bridge",
+        "tags": [
+          "Scripts"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "ungated": true
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise."
+            },
+            "required": false,
+            "description": "Identifies the concrete runtime instance (worker process) making the call, as generated at its boot. Required to acquire work through bridged tools when multi-runtime mode (MULTI_RUNTIME_ENABLED) is on; ignored otherwise.",
+            "name": "X-Runtime-Instance-ID",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\x21-\\x7E]{1,255}$",
+              "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call."
+            },
+            "required": false,
+            "description": "Optional key, 1-255 visible ASCII characters, scoped to the caller and the tool. The first successful call of a tool that is not read-only runs it and records its result; a later call with the same key and tool returns that result (with `Idempotent-Replayed: true`) and runs nothing, whatever its args. A call that fails or that the tool refuses records nothing. A second call while the first still runs waits for it, then gets a 409. Read-only tools ignore the key. Records expire after 7 days. Durable script runs send one on every ctx.swarm call.",
+            "name": "Idempotency-Key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "tool": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "args": {
+                    "type": "object",
+                    "additionalProperties": {},
+                    "default": {}
+                  },
+                  "parentScriptRunId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "tool"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tool result"
+          },
+          "400": {
+            "description": "Invalid tool name or args",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Tool not in SDK allowlist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Tool not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A call with the same Idempotency-Key is still running",
             "content": {
               "application/json": {
                 "schema": {
@@ -28612,6 +28996,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "The extension name is reserved for a built-in package",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -28709,6 +29103,172 @@
         }
       }
     },
+    "/api/extensions/replaced-assets": {
+      "get": {
+        "operationId": "extensions_replaced_assets",
+        "summary": "List preserved local copies and the names of changed fields",
+        "tags": [
+          "Extensions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Local copies available for review",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "assets": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ReplacedAsset"
+                      }
+                    }
+                  },
+                  "required": [
+                    "assets"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/extensions/{id}/assets/{kind}/{assetId}/restore": {
+      "post": {
+        "operationId": "extensions_restore_asset",
+        "summary": "Preserve a recovery copy and restore the reviewed extension asset",
+        "description": "Admins and operators can confirm a restore directly. A Lead must supply the approval request ID for this revision.",
+        "tags": [
+          "Extensions"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-rbac": {
+          "permission": "extension.write"
+        },
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "script",
+                "skill",
+                "workflow",
+                "schedule"
+              ]
+            },
+            "required": true,
+            "name": "kind",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "assetId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reviewRevision": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "approvalRequestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "reviewRevision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Restored asset and independent recovery copy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoreAssetResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid restore request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller lacks permission or a matching admin approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The review is stale or the server cannot preserve the copy. Request a fresh review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The server cannot restore this asset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/extensions/{id}": {
       "get": {
         "operationId": "extensions_get",
@@ -28744,7 +29304,14 @@
                       "$ref": "#/components/schemas/Extension"
                     },
                     "manifest": {
-                      "$ref": "#/components/schemas/ExtensionManifest"
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/ExtensionManifest"
+                        },
+                        {
+                          "$ref": "#/components/schemas/BuiltinExtensionManifest"
+                        }
+                      ]
                     },
                     "operations": {
                       "type": "array",
@@ -29086,7 +29653,7 @@
             }
           },
           "409": {
-            "description": "Enabled extensions cannot be uninstalled",
+            "description": "Enabled or built-in extensions cannot be uninstalled",
             "content": {
               "application/json": {
                 "schema": {
@@ -29386,6 +29953,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Required built-in extensions must stay enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -29477,6 +30054,16 @@
           },
           "404": {
             "description": "Extension or version not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Only a server upgrade can activate a built-in version",
             "content": {
               "application/json": {
                 "schema": {
@@ -54035,6 +54622,9 @@
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
                     },
+                    "replaces": {
+                      "$ref": "#/components/schemas/Replaces"
+                    },
                     "dependencyError": {
                       "type": "string"
                     },
@@ -54418,6 +55008,9 @@
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
                               },
+                              "replaces": {
+                                "$ref": "#/components/schemas/Replaces"
+                              },
                               "dependencyError": {
                                 "type": "string"
                               },
@@ -54621,6 +55214,9 @@
                             "properties": {
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
+                              },
+                              "replaces": {
+                                "$ref": "#/components/schemas/Replaces"
                               },
                               "dependencyError": {
                                 "type": "string"
@@ -54874,6 +55470,9 @@
                       "properties": {
                         "managedBy": {
                           "$ref": "#/components/schemas/ManagedBy"
+                        },
+                        "replaces": {
+                          "$ref": "#/components/schemas/Replaces"
                         },
                         "dependencyError": {
                           "type": "string"
@@ -55159,6 +55758,9 @@
                   "properties": {
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
+                    },
+                    "replaces": {
+                      "$ref": "#/components/schemas/Replaces"
                     },
                     "dependencyError": {
                       "type": "string"
@@ -55562,6 +56164,9 @@
                   "properties": {
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
+                    },
+                    "replaces": {
+                      "$ref": "#/components/schemas/Replaces"
                     },
                     "dependencyError": {
                       "type": "string"
@@ -55996,6 +56601,9 @@
                   "properties": {
                     "managedBy": {
                       "$ref": "#/components/schemas/ManagedBy"
+                    },
+                    "replaces": {
+                      "$ref": "#/components/schemas/Replaces"
                     },
                     "dependencyError": {
                       "type": "string"
@@ -71656,6 +72264,9 @@
                           "managedBy": {
                             "$ref": "#/components/schemas/ManagedBy"
                           },
+                          "replaces": {
+                            "$ref": "#/components/schemas/Replaces"
+                          },
                           "id": {
                             "type": "string"
                           },
@@ -71865,6 +72476,9 @@
                       "properties": {
                         "managedBy": {
                           "$ref": "#/components/schemas/ManagedBy"
+                        },
+                        "replaces": {
+                          "$ref": "#/components/schemas/Replaces"
                         },
                         "id": {
                           "type": "string"
@@ -73378,6 +73992,28 @@
                         "failed"
                       ]
                     },
+                    "builtinExtensions": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "degraded": {
+                          "type": "boolean"
+                        },
+                        "requiredFailures": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "degraded",
+                        "requiredFailures"
+                      ]
+                    },
                     "steeringEnabled": {
                       "type": "boolean"
                     },
@@ -73391,6 +74027,7 @@
                   "required": [
                     "agents",
                     "tasks",
+                    "builtinExtensions",
                     "steeringEnabled",
                     "multiRuntimeEnabled",
                     "devMode"
@@ -74046,6 +74683,9 @@
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
                               },
+                              "replaces": {
+                                "$ref": "#/components/schemas/Replaces"
+                              },
                               "dependencyError": {
                                 "type": "string"
                               },
@@ -74247,6 +74887,9 @@
                             "properties": {
                               "managedBy": {
                                 "$ref": "#/components/schemas/ManagedBy"
+                              },
+                              "replaces": {
+                                "$ref": "#/components/schemas/Replaces"
                               },
                               "dependencyError": {
                                 "type": "string"
@@ -82713,6 +83356,9 @@
                         "properties": {
                           "managedBy": {
                             "$ref": "#/components/schemas/ManagedBy"
+                          },
+                          "replaces": {
+                            "$ref": "#/components/schemas/Replaces"
                           },
                           "dependencyError": {
                             "type": "string"

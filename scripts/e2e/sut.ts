@@ -111,11 +111,13 @@ function drain(stream: ReadableStream<Uint8Array>, writer: Bun.FileSink) {
   })();
 }
 
+// Every process that opens the same SQLite WAL must use the same library on macOS.
+export const sqlitePreload =
+  process.platform === "darwin" ? [`--preload=${repoRoot}/scripts/test-sqlite.ts`] : [];
+
 /** One lcov directory and bunfig per API process, so a restart never overwrites a boot's lcov. */
 async function coverageCommand(sut: Sut) {
-  const sqlite =
-    process.platform === "darwin" ? [`--preload=${repoRoot}/scripts/test-sqlite.ts`] : [];
-  if (!sut.coverageDir) return ["run", ...sqlite, "src/http.ts"];
+  if (!sut.coverageDir) return ["run", ...sqlitePreload, "src/http.ts"];
   const name = `${basename(sut.logPaths[0]!, ".log")}-${sut.logPaths.length}`;
   const configPath = `/tmp/${name}.toml`;
   sut.tempPaths.push(configPath);
@@ -131,7 +133,7 @@ async function coverageCommand(sut: Sut) {
       "",
     ].join("\n"),
   );
-  return [`--config=${configPath}`, "test", ...sqlite, "./scripts/e2e/coverage-sut.ts"];
+  return [`--config=${configPath}`, "test", ...sqlitePreload, "./scripts/e2e/coverage-sut.ts"];
 }
 
 function spawnSutProcess(logPath: string, env: Record<string, string>, command: string[]) {
@@ -414,7 +416,13 @@ export async function startFixtureSut(
   engine: Engine,
   options: FixtureBootOptions = {},
 ): Promise<{ sut: Sut; fixture: DbFixture }> {
-  let fixture = typeof source === "string" ? await loadDbFixture(source) : source;
+  // An empty fixture runs the target engine's own migrations on its first boot.
+  let fixture: DbFixture =
+    source === "empty"
+      ? { name: source, file: new Uint8Array(), meta: {} }
+      : typeof source === "string"
+        ? await loadDbFixture(source)
+        : source;
   const inspect = async (prepared: Sut) => {
     if (options.offline) await seedOfflineDb(sutDbTarget(prepared), options.offline(fixture.meta));
     const db = openReadOnlyDb(sutDbTarget(prepared));
@@ -424,6 +432,22 @@ export async function startFixtureSut(
       db.close();
     }
   };
+  if (source === "empty") {
+    const sut = await startSut(
+      keep,
+      { SLACK_DISABLE: "true" },
+      extraEnv,
+      undefined,
+      engine,
+      async (prepared) => {
+        if (engine === "sqlite") await Bun.write(prepared.dbPath, fixture.file);
+        await inspect(prepared);
+      },
+      "empty",
+      { allowFailure: options.allowBootFailure },
+    );
+    return { sut, fixture };
+  }
   const restore = async (prepared: Sut) => {
     await restoreSqliteFixture(prepared.dbPath, fixture);
     const keyFile = prepared.env.SECRETS_ENCRYPTION_KEY_FILE;
@@ -514,8 +538,10 @@ export async function runDataCopyCli(
   const child = Bun.spawn(
     [
       "bun",
+      "--no-env-file",
       "--no-orphans",
       "run",
+      ...sqlitePreload,
       `${repoRoot}/src/cli.tsx`,
       "db-copy",
       "--from",

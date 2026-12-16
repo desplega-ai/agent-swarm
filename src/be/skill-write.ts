@@ -1,3 +1,4 @@
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import type { Skill } from "../types";
 import {
   getSkillById,
@@ -7,7 +8,6 @@ import {
   updateSkill,
 } from "./db";
 import { changedAssetFields, checkManagedWrite } from "./extensions/managed-lock";
-import { parseSkillContent } from "./skill-parser";
 import { getStorage } from "./storage";
 
 export const SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE =

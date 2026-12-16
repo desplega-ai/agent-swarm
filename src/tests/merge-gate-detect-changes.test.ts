@@ -156,6 +156,29 @@ describe("merge-gate detect-changes flags", () => {
   );
 
   test(
+    "an extension contract change runs the API, dashboard and generated contract checks",
+    async () => {
+      const path = "packages/extensions/src/schemas.ts";
+      const flags = await flagsFor([path], async (repo) => {
+        await Bun.write(join(repo, path), "edited\n");
+      });
+      for (const key of [
+        "lint",
+        "test",
+        "ui",
+        "ui_e2e",
+        "e2e",
+        "openapi",
+        "script_types",
+        "seed_skills",
+      ]) {
+        expect(flags[key]).toBe("true");
+      }
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
     "renaming a server file out of src/ still runs E2E",
     async () => {
       const flags = await flagsFor(["src/critical.ts"], mv("src/critical.ts", "docs/critical.ts"));

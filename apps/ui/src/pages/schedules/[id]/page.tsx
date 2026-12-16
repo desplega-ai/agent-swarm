@@ -122,7 +122,11 @@ import { cn, formatElapsed, formatRelativeTime, formatSmartTime, formatUTCTime }
 import { formatCount } from "@/pages/usage/usage-format";
 import { ManagedByBadge } from "../../../components/shared/managed-by-badge";
 import { ManagedNotice } from "../../../components/shared/managed-notice";
-import { canEditField, MANAGED_ASSETS_MIN_VERSION } from "../../../lib/managed-assets";
+import {
+  BUILTIN_EXTENSIONS_MIN_VERSION,
+  canEditField,
+  MANAGED_ASSETS_MIN_VERSION,
+} from "../../../lib/managed-assets";
 import { ClampedDescription } from "../../skills/components/phone-detail";
 import { PhoneDetailHeader } from "../../templates/components/phone-detail-header";
 import {
@@ -995,6 +999,7 @@ export default function ScheduleDetailPage() {
   const runNow = useRunScheduleNow();
   const favoriteToggle = useFavoriteToggle("schedule");
   const managedGate = useFeatureGate(MANAGED_ASSETS_MIN_VERSION);
+  const builtinsGate = useFeatureGate(BUILTIN_EXTENSIONS_MIN_VERSION);
 
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -1182,6 +1187,7 @@ export default function ScheduleDetailPage() {
   // lock follows the data. The gate holds back the badge, notice and Fork.
   const managedBy = schedule.managedBy ?? null;
   const ownership = managedGate.supported ? managedBy : null;
+  const replaces = builtinsGate.supported && !managedBy ? (schedule.replaces ?? null) : null;
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto space-y-4">
@@ -1314,7 +1320,13 @@ export default function ScheduleDetailPage() {
         </div>
       )}
 
-      <ManagedNotice managedBy={ownership} kind="schedule" id={schedule.id} name={schedule.name} />
+      <ManagedNotice
+        managedBy={ownership}
+        replaces={replaces}
+        kind="schedule"
+        id={schedule.id}
+        name={schedule.name}
+      />
       {schedule.dependencyError && (
         <AlertCallout
           tone="warning"

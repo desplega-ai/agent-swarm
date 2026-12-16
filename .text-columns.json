@@ -1318,6 +1318,9 @@
     "runtime": {
       "exempt": "enum or fixed-format value"
     },
+    "source": {
+      "exempt": "enum: legacy, builtin, catalog or inline"
+    },
     "manifestJson": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
@@ -4781,6 +4784,70 @@
     },
     "updated_by": {
       "exempt": "identifier"
+    }
+  },
+  "extension_recovery_copies": {
+    "reviewRevision": {
+      "exempt": "opaque revision hash"
+    },
+    "kind": {
+      "exempt": "enum or fixed-format value"
+    },
+    "assetId": {
+      "exempt": "identifier"
+    },
+    "copyId": {
+      "exempt": "identifier"
+    },
+    "copyHash": {
+      "exempt": "hash"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "actor identifier"
+    },
+    "updated_by": {
+      "exempt": "actor identifier"
+    }
+  },
+  "extension_asset_restores": {
+    "reviewRevision": {
+      "exempt": "opaque revision hash"
+    },
+    "extensionId": {
+      "exempt": "installation identifier"
+    },
+    "kind": {
+      "exempt": "enum or fixed-format value"
+    },
+    "assetId": {
+      "exempt": "identifier"
+    },
+    "recoveryCopyId": {
+      "exempt": "identifier"
+    },
+    "actorKind": {
+      "exempt": "enum or fixed-format value"
+    },
+    "actorId": {
+      "exempt": "actor identifier"
+    },
+    "approverId": {
+      "exempt": "actor identifier"
+    },
+    "approvalRequestId": {
+      "exempt": "identifier"
+    },
+    "createdAt": {
+      "exempt": "timestamp"
+    },
+    "created_by": {
+      "exempt": "actor identifier"
+    },
+    "updated_by": {
+      "exempt": "actor identifier"
     }
   }
 }

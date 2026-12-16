@@ -54,6 +54,8 @@ interface TestFixtures {
 
 interface WorkerFixtures {
   swarm: SwarmHandle;
+  /** Use a distinct suite name for each worker that changes the released database. */
+  seededUpgrade: string;
 }
 
 async function unrouteContext(context: BrowserContext): Promise<void> {
@@ -180,8 +182,9 @@ function apiClient(apiUrl: string, apiKey: string): ApiFixture {
 }
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
+  seededUpgrade: ["", { scope: "worker", option: true }],
   swarm: [
-    async ({ browserName }, use, workerInfo) => {
+    async ({ browserName, seededUpgrade }, use, workerInfo) => {
       if (browserName !== "chromium") throw new Error(`Unsupported browser: ${browserName}`);
       const target = readTarget(process.env);
       if (target.mode === "remote") {
@@ -201,6 +204,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         "bun",
         [
           "boot/sut.ts",
+          ...(seededUpgrade ? ["--seeded-upgrade"] : []),
           "--sut-env",
           `APP_URL=${requireUiUrl()}`,
           "--sut-env",

@@ -1,74 +1,55 @@
 # Seeding the built-in catalog
 
-The swarm ships **built-in entities** so its catalogs are useful from a fresh
-database instead of starting empty. Today that means the `scripts` catalog (the
-`script-search` / `script-run` / `swarm-script` workflow-node surface); the
-mechanism is generic so future kinds (workflows, schedules, skills, …) plug in
-the same way.
+The API installs built-in scripts, skills, workflows, and schedules through the extension installer on every boot.
+The embedded catalog groups them into six built-in extensions.
+See [Built-in extensions](./extensions.md#built-in-extensions) for package names, adoption, recovery, and rollback.
 
-## The generic seeder framework — `src/be/seed/`
+## Built-in installation
 
-```
-src/be/seed/
-  types.ts      # Seeder interface + SeedItem + SeederResult
-  runner.ts     # runSeeder / runSeeders — the harness
-  state-db.ts   # seed_state accessors (getSeedState / recordSeedState)
-  registry.ts   # SEEDERS list + runAllSeeders()
-  index.ts      # barrel
-```
+`src/be/extensions/builtin-catalog.ts` composes bundles from the existing embedded sources and `builtin-groups.ts`.
+`src/be/extensions/builtin-install.ts` installs them in dependency order.
+It reconciles package content while preserving operator settings and independent replacements.
+It reports created, updated, unchanged, replaced, retired, deferred, and failed counts by package and kind.
+Repeated boots recheck live state and retry incomplete work.
 
-A **`Seeder`** declares one entity *kind*. It exposes three things:
-
-- `items()` — the version-controlled source-of-truth records, each a `SeedItem`
-  with a stable `key` and a deterministic `contentHash`.
-- `upstreamHash(item)` — the content hash of the *live upstream* entity, or
-  `null` if it does not exist. Must use the same hashing scheme as
-  `SeedItem.contentHash`.
-- `apply(item, action)` — create or update the upstream entity.
-
-Register the seeder in `registry.ts` and the harness picks it up — adding a new
-kind never touches `runner.ts`.
+The four content seeders no longer write scripts, skills, workflows, or schedules.
+Their source modules retain embedded content, parsers, enablement gates, and read-only legacy comparison helpers.
+The generic framework in `src/be/seed/` remains available for imports and independent storage provisioning.
+Do not register a content writer there to bypass extension adoption or ownership.
 
 ### Versioning rule (pristine vs user-modified)
 
-Re-seeding is **not** a blind overwrite. The harness records, per `(kind, key)`,
-the hash it last seeded (`seed_state` table, migration `069`). On each run, per
-item:
+The installer tracks package fields in `extension_assets`. Operator settings remain outside that comparison.
 
-| upstream state                          | source state | action       |
-|------------------------------------------|--------------|--------------|
-| absent                                   | —            | **create**   |
-| byte-identical to current source         | —            | no-op; seed state re-baselined to the source hash |
-| pristine (matches last-seeded hash)       | changed      | **update**   |
-| pristine                                  | unchanged    | no-op        |
-| user-modified (≠ last-seeded hash)        | any          | **preserve** |
+| Live state | Action |
+|---|---|
+| No row and no replacement reservation | Create the selected asset under the built-in policy. |
+| Verified legacy content, metadata, scope, and ownership | Adopt the original ID and preserve operator settings. |
+| Managed row matches its recorded package content | Apply changed package fields and preserve operator settings. |
+| Edited package content, uncertain history, or an unrelated same-name row | Preserve a replacement without automatic writes. |
+| Existing replacement | Preserve it even if its content later matches the package. |
 
-Rows are checked top to bottom. The source-identical check runs before the
-pristine check: a live copy byte-identical to the current source holds nothing
-user-authored, so it is in sync whatever `seed_state` says. This lets an entity
-that was edited and later reset to source pick up the next source change,
-instead of staying classed user-modified forever.
+Legacy `seed_state` digests remain comparison evidence for pending adoption. They do not prove metadata or scope by themselves.
+Scripts require verified description, intent, signature, schema, and filesystem settings as well as source.
+The installer adopts the old `procmem-mine` prototype only if its source matches the known digest and its metadata matches the v2.17.3 release.
+It preserves other copies. Older copies can omit `ok` and leave Dreaming without a measurement. Review the copy before restoring the package script.
+Only global scripts and ownerless swarm skills qualify in their intended scope.
+Conflicting ownership blocks adoption.
 
-"Pristine" = the live copy still hashes identically to what the framework last
-wrote. A user edit makes the upstream hash diverge, so it is never clobbered —
-even if the source definition also changed. With no recorded state (a
-pre-existing entity, or the first run after this framework landed), an entity
-that differs from the source is conservatively preserved.
+Schedule timing, parameters, worker selection, and model selection remain local.
+Workflow input, parameters, enablement, cooldown, triggers, description, directory, repository, and key remain local.
+New workflow input defaults fill missing keys. Existing values take precedence.
+Skill enablement and script keys remain local.
+Read `managedBy.operatorFields` for the exact writable fields.
 
-Workflows hash only their executable surface (definition, params, required
-params, requires, trigger schema), not the operator settings: input values,
-on/off, cooldown, description and event triggers. Changing a setting keeps a
-workflow pristine, and an update keeps the live settings (new template input
-keys are added). Older releases recorded a whole-workflow hash; such a row
-counts as pristine while the live row, or the version snapshot taken before its
-first edit, matches it on the executable surface, and the next update or in-sync
-check rewrites it in the new format.
+The installer preserves legacy seed records. Those records alone do not make an image-only rollback safe.
+Follow the [database restoration procedure](./extensions.md#rollback-to-v2194) before enabling old dispatch.
 
-## The scripts seeder — `src/be/seed-scripts/`
+## Embedded scripts: `src/be/seed-scripts/`
 
 ```
 src/be/seed-scripts/
-  index.ts            # SEED_SCRIPTS manifest + scriptsSeeder (the concrete Seeder)
+  index.ts            # SEED_SCRIPTS manifest and legacy comparison data
   catalog/<name>.ts   # one real TypeScript file per script (the runtime source)
 ```
 
@@ -76,21 +57,35 @@ Each `catalog/<name>.ts` is a normal swarm script — `export default async func
 plus an `export const argsSchema` (Zod) for validation/introspection. `index.ts`
 text-imports each file so the source ships embedded in the compiled API binary.
 
-`scriptsSeeder` uses the script name as `key` and the same SHA-256 of the source
-the `scripts` table stores in `contentHash` — so a pristine upstream row hashes
-identically to its catalog source, and the harness needs no script-specific
-logic. `apply` mirrors the `/api/scripts/upsert` pipeline (import allowlist →
-typecheck → signature + argsSchema extraction → upsert at `global` scope).
+The built-in installer checks imports, types, signatures, and argument schemas before committing asset writes.
+Legacy script digests cover source only. Managed extension hashes also cover package metadata.
 
 ## How it is applied
 
-`runAllSeeders()` runs every registered seeder. It runs in two places:
+The API runs the built-in installer on every boot, without a test-only switch.
+`bun run seed:scripts` retains its name and runs selected built-ins plus storage provisioning through the same path.
+It honors `DATABASE_PATH`, reports failures, and exits unsuccessfully when installation or provisioning fails.
+Use the command against the intended database with its matching configuration.
+The CLI stops before installation if it cannot load the secret registry for log redaction.
+The API logs a warning and continues in that case. Only the API initializes the role catalog.
 
-- **API boot** — wired into `src/http/index.ts` next to `seedPricingFromModelsDev()`.
-  Every boot ensures the catalog is present; steady-state boots do no extra work.
-- **On demand** — `bun run seed:scripts` (`scripts/seed-scripts.ts`). Useful for a
-  fresh dev DB, after a DB reset, or after editing a catalog entry. Honors
-  `DATABASE_PATH`.
+| Flag | Default | Effect |
+|---|---|---|
+| `SEED_SCRIPTS_ENABLED` | `true` | Select scripts for creation, adoption, and updates. |
+| `SEED_SKILLS_ENABLED` | `true` | Select skills for creation, adoption, updates, and verified retirement. |
+| `SEED_WORKFLOWS_ENABLED` | `true` | Select workflows for creation, adoption, and updates. |
+| `SEED_SCHEDULES_ENABLED` | `true` | Select schedules for creation, adoption, and updates. |
+| `SEED_AUTOMATIONS_ENABLED` | `true` | Allow new eligible workflows and schedules to start enabled. |
+
+A false kind flag skips that kind without changing existing rows. It does not remove package locks.
+Suppressed kinds remain pending for adoption. Later selection resumes their work.
+Missing targets from suppressed script or workflow kinds defer dependent schedules. The installer retries on later boots.
+The automation flag requires template opt-in, no required integration or parameter, and no recommendation to remain disabled.
+It never changes existing enablement.
+Saved global configuration takes precedence over deployment values. Restart the API after changing any of the five flags.
+
+`agentFsProvisionSeeder` remains independent and runs once per boot or CLI invocation.
+It provisions configured shared storage even when all four content kinds are disabled.
 
 ## Adding a script
 
@@ -100,16 +95,23 @@ typecheck → signature + argsSchema extraction → upsert at `global` scope).
 2. Text-import it in `src/be/seed-scripts/index.ts` and add a `SEED_SCRIPTS`
    manifest entry. Write a keyword-rich `description` + `intent` — they power
    `script-search` ranking.
-3. `bun run test:root -- src/tests/seed-scripts.test.ts` typechecks every catalog script and
-   verifies seeding + versioning. `bun run test:root -- src/tests/seed.test.ts` covers the
-   generic harness.
+3. Assign the script to one extension in `packages/extensions/src/builtin-groups.ts`. Run `bun run check:builtin-extension-groups`.
+4. Run `bun run test:root -- src/tests/seed-scripts.test.ts` for catalog type checks, including compiled mode.
+5. Run `bun run e2e --only builtin-extensions-fresh,upgrade-builtin-extensions` for creation, adoption, and updates.
+6. Repeat those scenarios with `bun run e2e --engine postgres --only builtin-extensions-fresh,upgrade-builtin-extensions`.
 
-## Adding a new seedable kind
+## Grouping seeded assets
 
-1. Implement a `Seeder` for the kind (its own directory under `src/be/`).
-2. Add it to `SEEDERS` in `src/be/seed/registry.ts`.
+Add each new seeded script, skill, workflow or schedule to one group in `packages/extensions/src/builtin-groups.ts`.
+Keep each schedule with its target. A workflow can use scripts from its own group or from `swarm-core`.
+Keep names that code and default prompts require in `swarm-core`.
+Declare external prerequisites with their exact scope. A workflow that lacks a prerequisite must stay disabled.
+Run `bun run check:builtin-extension-groups --print` to validate the catalog and inspect the assignments.
 
-No harness or boot-path changes are needed.
+## Adding a new built-in asset kind
+
+Extend the extension manifest, validation, preflight, ownership adapter, install policy, and composer together.
+Add upgrade coverage for both database engines. Do not add a separate boot writer.
 
 The `catalog/` directory is excluded from Biome (`biome.json`) — the authoritative
 gate for script source is the script-runtime typecheck, not the host repo's lint
@@ -155,3 +157,14 @@ The hourly schedule `star-history-refresh-hourly` (id
 `d454d1a5-4df9-49bd-8a89-e58d6a657dc3`: script schedules execute as
 `createdByAgentId`, and pages upsert by `(agentId, slug)`. A different creator
 mints new page ids and silently breaks the README embed.
+
+## Verify a catalog change
+
+Keep `scripts/e2e/fixtures/builtin-inventory.v1.json` as the original capture from both databases.
+For each intended change, verify the original digest in `scripts/e2e/scenarios/builtin-extensions-fresh.ts`.
+Record the expected byte length and SHA-256 digest of the new embedded content there.
+For skills, use the rendered Markdown with frontmatter and the active SQL dialect.
+Compare both database results before accepting a new digest.
+Run `bun run e2e --only builtin-extensions-fresh` and repeat with `--engine postgres`.
+
+The CLI leaves embeddings for the next API startup. Only the API runs the embedding maintenance job.

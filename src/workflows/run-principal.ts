@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { workflowExecutionNodes } from "@desplega/extensions/workflow-nodes";
+import { ConflictingAssetOwnersError } from "@desplega/storage";
 import {
   assertForkAvailable,
   assertForkChild,
@@ -15,6 +17,11 @@ import { getRunWorkflow } from "../be/db/workflow-run-definitions";
 import { getWorkflowRunPrincipalRow } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import {
+  assertBuiltinCaller,
+  assertBuiltinUser,
+  assertBuiltinWorkflow,
+  builtinAssetIdentity,
+  builtinManualUser,
   type ExtensionIdentity,
   extensionAssetIdentity,
   resolveExtensionIdentity,
@@ -28,6 +35,7 @@ export type WorkflowRunPrincipal =
       agentId?: string;
       userId?: string;
       extension?: ExtensionIdentity;
+      builtin?: ExtensionIdentity;
       fork?: ForkRunOrigin;
     }
   | { ok: false; error: string; blocked?: true; pause?: true };
@@ -60,7 +68,7 @@ export async function assertWorkflowForkAdmission(
 ): Promise<void> {
   const own = await getStorage().repos.assets.findFork("workflow", workflow.id);
   if (!own && !options.fork) return;
-  if (options.extension)
+  if (options.extension || options.builtin)
     throw new ForkDependencyError(
       "An extension cannot execute a fork with the creator's authority",
       403,
@@ -110,18 +118,30 @@ export async function decideWorkflowRunPrincipal(
   triggeredByAgentId: string | null | undefined,
   inheritedExtension?: ExtensionIdentity,
   inheritedFork?: ForkRunOrigin,
+  inheritedBuiltin?: ExtensionIdentity,
+  builtinCaller: { manual?: boolean; userId?: string } = {},
 ): Promise<WorkflowRunPrincipal> {
   const fork = workflow ? await getStorage().repos.assets.findFork("workflow", workflow.id) : null;
   const origin =
     inheritedFork ??
     (fork ? { kind: "workflow" as const, id: fork.assetId, revision: fork.revision } : undefined);
-  if (origin && inheritedExtension)
+  if (origin && (inheritedExtension || inheritedBuiltin))
     return paused("An extension cannot execute a fork with the fork creator's authority");
   if (origin) return resolveForkPrincipal(workflow, origin);
-  if (inheritedExtension && !workflow) return paused("The child workflow is missing");
+  if ((inheritedExtension || inheritedBuiltin) && !workflow)
+    return paused("The child workflow is missing");
   if (workflow) {
     try {
       const extension = await extensionAssetIdentity("workflow", workflow.id);
+      if (inheritedBuiltin) {
+        const builtin = await builtinAssetIdentity("workflow", workflow.id);
+        if (
+          inheritedExtension ||
+          builtin?.extensionId !== inheritedBuiltin.extensionId ||
+          builtin.version !== inheritedBuiltin.version
+        )
+          return paused("The built-in workflow no longer belongs to the pinned installation");
+      }
       if (
         inheritedExtension &&
         (!extension ||
@@ -133,7 +153,21 @@ export async function decideWorkflowRunPrincipal(
           error: "A child workflow must belong to the same active installation",
           blocked: true,
         };
-      if (extension) return { ok: true, extension };
+      if (extension) {
+        const builtin = await builtinAssetIdentity("workflow", workflow.id);
+        // An ordinary extension keeps its own restricted principal, including on resume.
+        if (!builtin || inheritedExtension) return { ok: true, extension };
+        await assertBuiltinWorkflow(builtin, workflow);
+        if (!workflow.createdByAgentId) {
+          const userId = builtinCaller.manual ? await builtinManualUser() : builtinCaller.userId;
+          if (userId) return { ok: true, builtin, userId: await assertBuiltinUser(userId) };
+          if (!triggeredByAgentId && !needsExecutionCaller(workflow)) return { ok: true, builtin };
+        }
+        if (triggeredByAgentId) await assertBuiltinCaller(triggeredByAgentId);
+        const caller = await decideAgentPrincipal(workflow, triggeredByAgentId);
+        if (!caller.ok) return { ...caller, blocked: true };
+        return { ...caller, agentId: await assertBuiltinCaller(caller.agentId), builtin };
+      }
     } catch (error) {
       return {
         ok: false,
@@ -150,6 +184,43 @@ export async function decideWorkflowRunPrincipal(
     ))
   )
     return paused("The package workflow has no verified caller");
+  // A replacement keeps verified callers. It never receives the caller-less script sentinel.
+  if (
+    workflow &&
+    !workflow.createdByAgentId &&
+    !triggeredByAgentId &&
+    needsExecutionCaller(workflow) &&
+    (await replacesPackageAsset("workflow", workflow.id))
+  )
+    return paused("The replaced package workflow has no verified caller");
+  return decideAgentPrincipal(workflow, triggeredByAgentId);
+}
+
+/** True for a replaced copy that no installation manages. Conflicting links fail closed. */
+export async function replacesPackageAsset(
+  kind: "schedule" | "workflow",
+  assetId: string,
+): Promise<boolean> {
+  try {
+    const [links] = await getStorage().repos.extensions.listAssetRelationships(kind, [assetId]);
+    return !!links?.replaces && !links.managedBy;
+  } catch (error) {
+    if (error instanceof ConflictingAssetOwnersError) return true;
+    throw error;
+  }
+}
+
+// Event-only graphs can create tasks without acquiring an agent or a user credential.
+export function needsExecutionCaller(workflow: Pick<Workflow, "definition">) {
+  return workflow.definition.nodes
+    .flatMap(workflowExecutionNodes)
+    .some((node) => node.type === "swarm-script" || node.type === "sub-workflow");
+}
+
+async function decideAgentPrincipal(
+  workflow: Workflow | null,
+  triggeredByAgentId: string | null | undefined,
+): Promise<WorkflowRunPrincipal> {
   const creator = workflow?.createdByAgentId;
   for (const id of [creator, triggeredByAgentId]) {
     if (id && (await isRetiredExtensionAgent(id)))
@@ -235,6 +306,31 @@ export async function resolveWorkflowRunPrincipal(
   }
   if (workflow && (await getStorage().repos.assets.findFork("workflow", workflow.id)))
     return paused("This fork has no pinned fork identity");
+  if (raw.kind === "builtin") {
+    if (
+      !workflow ||
+      !onlyKeys(raw, ["kind", "extensionId", "version", "agentId", "userId"]) ||
+      typeof raw.extensionId !== "string" ||
+      !Number.isSafeInteger(raw.version) ||
+      (raw.version as number) < 1 ||
+      (raw.agentId !== undefined && typeof raw.agentId !== "string") ||
+      (raw.userId !== undefined && (typeof raw.userId !== "string" || raw.agentId !== undefined))
+    )
+      return paused("The stored built-in identity is invalid");
+    const identity = { extensionId: raw.extensionId, version: raw.version as number };
+    try {
+      const pinned = await getRunWorkflow({ id: runId, workflowId: workflow.id });
+      if (!pinned) return paused("The built-in workflow is missing");
+      await assertBuiltinWorkflow(identity, pinned);
+      if (typeof raw.userId === "string")
+        return { ok: true, userId: await assertBuiltinUser(raw.userId), builtin: identity };
+      if (raw.agentId === undefined && !needsExecutionCaller(pinned))
+        return { ok: true, builtin: identity };
+      return { ok: true, agentId: await assertBuiltinCaller(raw.agentId), builtin: identity };
+    } catch (error) {
+      return paused(error instanceof Error ? error.message : String(error));
+    }
+  }
   if (raw.kind === "extension") {
     if (
       !onlyKeys(raw, ["kind", "extensionId", "version"]) ||
@@ -293,14 +389,20 @@ export async function resolveWorkflowRunPrincipal(
         }
         return { ok: false, error: "The workflow's pinned worker has been deleted" };
       }
+    } else if (workflow && (await replacesPackageAsset("workflow", workflow.id))) {
+      // A run pinned before the replacement keeps only its verified caller.
+      const pinned = await getRunWorkflow({ id: runId, workflowId: workflow.id });
+      if (!pinned || needsExecutionCaller(pinned))
+        return paused("The replaced package workflow has no verified caller");
     }
     return raw as WorkflowRunPrincipal;
   }
   return paused("The stored execution identity is invalid");
 }
 
-/** Explicit run retries must have the same verified caller as their original fork. */
-export async function assertForkRunCreator(
+/** Only a retry can execute more steps as the original user. Forks also restrict cancellation. */
+export async function assertRunControlCaller(
+  action: "cancel" | "retry",
   workflowId: string,
   runId: string,
   transportAgentId?: string,
@@ -309,8 +411,20 @@ export async function assertForkRunCreator(
   let isFork = !!(await getStorage().repos.assets.findFork("workflow", workflowId));
   if (row?.principal) {
     try {
-      isFork ||= JSON.parse(row.principal)?.kind === "fork";
-    } catch {
+      const stored = JSON.parse(row.principal);
+      isFork ||= stored?.kind === "fork";
+      if (
+        action === "retry" &&
+        stored?.kind === "builtin" &&
+        stored.userId &&
+        stored.userId !== (await builtinManualUser())
+      )
+        throw new ForkDependencyError(
+          "Only the user who started this built-in run can retry it.",
+          403,
+        );
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
       /* The principal reader handles malformed identities. */
     }
   }
@@ -332,14 +446,21 @@ export function serializeWorkflowRunPrincipal(principal: WorkflowRunPrincipal): 
   return JSON.stringify(
     principal.ok && principal.extension
       ? { kind: "extension", ...principal.extension }
-      : principal.ok && principal.fork
+      : principal.ok && principal.builtin
         ? {
-            kind: "fork",
-            fork: principal.fork,
+            kind: "builtin",
+            ...principal.builtin,
             agentId: principal.agentId,
             userId: principal.userId,
           }
-        : principal,
+        : principal.ok && principal.fork
+          ? {
+              kind: "fork",
+              fork: principal.fork,
+              agentId: principal.agentId,
+              userId: principal.userId,
+            }
+          : principal,
   );
 }
 

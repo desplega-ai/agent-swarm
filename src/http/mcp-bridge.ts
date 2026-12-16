@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { extensionCanAccessState } from "@desplega/extensions/runtime-policy";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   type AnySchema,
@@ -15,7 +16,6 @@ import {
 } from "../be/scripts/tool-call-idempotency";
 import type { ExtensionIdentity } from "../extensions/identity";
 import { resolveExtensionIdentity } from "../extensions/identity";
-import { extensionCanAccessState } from "../extensions/runtime-policy";
 import { can } from "../rbac";
 import { isMcpToolAllowedForScripts } from "../scripts-runtime/sdk-allowlist";
 import { getTasksInputSchema } from "../tools/get-tasks";

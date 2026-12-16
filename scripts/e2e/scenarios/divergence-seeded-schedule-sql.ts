@@ -2,7 +2,7 @@ import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 
 // Seeded schedule prompts tell an agent to run SQL through db-query, which runs the
-// dialect of the active engine. The seeder keeps only the `<!-- dialect:<name> -->`
+// dialect of the active engine. The installer keeps only the `<!-- dialect:<name> -->`
 // sections of that dialect, as it does for seeded skills. This scenario reads each
 // seeded prompt back, checks that only the active dialect's text is left, and runs
 // every ```sql block of the prompt through db-query on the engine of this run.
@@ -17,10 +17,14 @@ async function activeDialect(ctx: ScenarioContext): Promise<"sqlite" | "postgres
 }
 
 async function seededTemplate(ctx: ScenarioContext, name: string): Promise<string> {
-  const response = await ctx.api("GET", `/api/schedules?${new URLSearchParams({ name, fields: "full" })}`);
+  const response = await ctx.api(
+    "GET",
+    `/api/schedules?${new URLSearchParams({ name, fields: "full" })}`,
+  );
   expectStatus(response, [200], `list schedule ${name}`);
   const row = asRecords(response.json, "schedules").find((s) => s.name === name);
   expect(row !== undefined, `seeded schedule ${name} is missing`);
+  expect(asRecord(row.managedBy).extensionName, `${name}: no built-in schedule owner`);
   return asString(row?.taskTemplate, `${name} taskTemplate`);
 }
 

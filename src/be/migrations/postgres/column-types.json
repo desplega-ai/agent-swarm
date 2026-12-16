@@ -3102,6 +3102,12 @@
         "class": "bigint",
         "evidence": "The repository increments the fork target revision."
       }
+    },
+    "extension_asset_restores": {
+      "version": {
+        "class": "bigint",
+        "evidence": "Migration 454 records the restored extension snapshot version."
+      }
     }
   }
 }

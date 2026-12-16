@@ -52,6 +52,9 @@ jobs:
 
       # tsc 5, like the merge gate, so the nightly `tsc:check` timing baseline
       # stays comparable with PR runs.
+      - name: Check extension package types
+        run: bun run --cwd packages/extensions tsc
+
       - name: Run TypeScript type check
         id: tsc
         run: |

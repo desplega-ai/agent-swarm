@@ -5,16 +5,21 @@
  */
 
 import { join } from "node:path";
-import { parseSkillContent } from "../be/skill-parser";
-import { parseAgentProfile, profileSourceFiles } from "./agent-profiles";
-import type { ExtensionCatalogEntry } from "./catalog";
+import {
+  parseAgentProfile,
+  parseProfileConfig,
+  profileSourceFiles,
+} from "@desplega/extensions/agent-profiles";
 import {
   MANIFEST_FILENAMES,
   parseManifestText,
-  parseWorkflowText,
   referencedBundlePaths,
   skillDirs,
-} from "./manifest-format";
+} from "@desplega/extensions/manifest-format";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
+import type { TemplateConfig } from "../../templates/schema";
+import type { ExtensionCatalogEntry } from "./catalog";
+import { parseWorkflowText } from "./manifest-format";
 
 // Only the catalog build can select an official template. Inline bundles supply their own files.
 const officialProfileSources = new Map([["worker-profiles/profiles/coder", "coder"]]);
@@ -101,7 +106,10 @@ export async function buildExtensionCatalog(
         const source = join(templatesDir, "..", "official", template);
         const config = await Bun.file(join(source, "config.json")).text();
         files[`${profile.dir}/config.json`] = config;
-        for (const path of profileSourceFiles(config)) {
+        const profileConfig: Omit<TemplateConfig, "files"> & {
+          files: Partial<TemplateConfig["files"]>;
+        } = parseProfileConfig(config);
+        for (const path of profileSourceFiles(profileConfig.files)) {
           files[`${profile.dir}/${path}`] = await Bun.file(join(source, path)).text();
         }
       } else {
