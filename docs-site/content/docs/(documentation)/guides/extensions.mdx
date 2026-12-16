@@ -833,9 +833,14 @@ See [Rollback to the previous image](#rollback-to-the-previous-image) before res
 An image-only rollback is unsafe on a converted database. Old dispatch can interpret a missing creator as the operator.
 Disabling an extension does not protect independent copies. Retained seed hashes do not restore the old identities or execution policy.
 
-1. Freeze writes and stop dispatch before taking the pre-upgrade backup.
+1. Stop all workers, the scheduler, dispatch, inbound webhooks, and integrations. Then freeze writes and take the pre-upgrade backup.
 2. Verify restoration on a separate database. Keep writes frozen until you accept the upgrade or complete recovery.
-3. Stop the candidate and all workers before rollback.
+   A failed built-in installation does not stop startup. Accept the upgrade only after these three checks pass:
+   - `GET /api/stats` reports `builtinExtensions.degraded: false`. Only a failure or deferral in `swarm-core`, or a failed marker write, sets it.
+   - `SELECT "seededHash" FROM seed_state WHERE kind = 'maintenance' AND key = 'builtin-extensions-adopted-v1'` returns `complete`. A false kind flag keeps it pending.
+   - The boot log has no `[builtin:<package>] FAILED` line and no `[builtin:<package>:<kind>]` count with `failed` above 0.
+     A failed optional package does not set `degraded`. To find one, search the boot log with `grep -E '\[builtin:[^]]+\] (FAILED|.*failed=[1-9])'`. Expect no output.
+3. Before rollback, freeze writes, stop dispatch, and stop the candidate and all workers.
 4. Restore the verified pre-upgrade database and matching configuration. Use the previous image.
 5. Start that image with dispatch isolated. Check installation links, caller identities, worker settings, schedules, dependencies, and recent history.
 6. Enable old dispatch only after the restored state passes those checks.
