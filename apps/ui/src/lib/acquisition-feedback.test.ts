@@ -21,3 +21,25 @@ test("an Other answer carries its text on a second message line", () => {
     message: "[acquisition] source=other surface=setup\nA friend's Discord",
   });
 });
+
+test("an AI assistant answer names the assistant and carries the prompt on a second line", () => {
+  const input = acquisitionFeedback({
+    ...base,
+    source: "ai_assistant",
+    assistant: "chatgpt",
+    surface: "home_card",
+  });
+  expect(input.message).toBe(
+    "[acquisition] source=ai_assistant assistant=chatgpt surface=home_card\nA friend's Discord",
+  );
+});
+
+test("other sources drop the text and the assistant", () => {
+  const input = acquisitionFeedback({
+    ...base,
+    source: "github",
+    assistant: "chatgpt",
+    surface: "setup",
+  });
+  expect(input.message).toBe("[acquisition] source=github surface=setup");
+});

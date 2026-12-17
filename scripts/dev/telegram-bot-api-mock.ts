@@ -37,6 +37,13 @@ export interface TelegramBotApiMock {
   failSetWebhook: (on: boolean) => void;
   /** Answer the next `count` `setMessageReaction` calls with HTTP 400 `REACTION_INVALID`. */
   failReactions: (count: number) => void;
+  /** Answer the next `count` `sendMessageDraft` calls with HTTP 400. */
+  failDrafts: (count: number) => void;
+  /**
+   * Hold the next `sendMessageDraft` call until the returned function runs.
+   * `fail: true` answers it with HTTP 400, otherwise it succeeds.
+   */
+  holdNextDraft: () => (fail: boolean) => void;
   /** While on, every method answers HTTP 401 `Unauthorized`, as for a wrong bot token. */
   rejectToken: (on: boolean) => void;
   stop: () => void;
@@ -162,6 +169,8 @@ export function startTelegramBotApiMock(port = 0): TelegramBotApiMock {
   let failingUploads = 0;
   let failingSetWebhook = false;
   let failingReactions = 0;
+  let failingDrafts = 0;
+  let heldDraft: Promise<boolean> | undefined;
   let rejectingToken = false;
   const server = Bun.serve({
     port,
@@ -204,6 +213,18 @@ export function startTelegramBotApiMock(port = 0): TelegramBotApiMock {
           { status: 400 },
         );
       }
+      if (heldDraft && method === "sendMessageDraft") {
+        const gate = heldDraft;
+        heldDraft = undefined;
+        failingDrafts += (await gate) ? 1 : 0;
+      }
+      if (failingDrafts > 0 && method === "sendMessageDraft") {
+        failingDrafts -= 1;
+        return Response.json(
+          { ok: false, error_code: 400, description: "Bad Request: TEXTDRAFT_PEER_INVALID" },
+          { status: 400 },
+        );
+      }
       if (failingUploads > 0 && UPLOAD_METHODS.test(method)) {
         failingUploads -= 1;
         return Response.json(
@@ -235,6 +256,16 @@ export function startTelegramBotApiMock(port = 0): TelegramBotApiMock {
     },
     failReactions: (count) => {
       failingReactions = count;
+    },
+    failDrafts: (count) => {
+      failingDrafts = count;
+    },
+    holdNextDraft: () => {
+      let release: (fail: boolean) => void = () => {};
+      heldDraft = new Promise<boolean>((resolve) => {
+        release = resolve;
+      });
+      return release;
     },
     failSetWebhook: (on) => {
       failingSetWebhook = on;
