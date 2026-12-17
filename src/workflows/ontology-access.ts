@@ -166,40 +166,64 @@ function ontologyRunEvent(triggerData: unknown): Record<string, unknown> | null 
     : null;
 }
 
+/** A child run whose root run is gone: no record to judge it by. */
+const ORPHAN = Symbol("orphan");
+
 /** The event payload that gates `run`: its own, or its root run's when it is a sub-workflow child. */
 async function ontologyRunGate(run: {
   id?: string;
   parentStepId?: string;
   triggerData?: unknown;
-}): Promise<Record<string, unknown> | null> {
+}): Promise<Record<string, unknown> | typeof ORPHAN | null> {
   // A child run's triggerData is its parent's `inputs`, which can carry the
   // root event's record (`{{trigger.after}}`), so the root's event gates it.
   if (!run.id || !run.parentStepId) return ontologyRunEvent(run.triggerData);
   const rootId = await getWorkflowRunRootId(run.id);
   const root = rootId ? await getWorkflowRunSummary(rootId) : null;
-  return ontologyRunEvent(root?.triggerData);
+  // A deleted parent workflow takes the root event with it: fail closed.
+  return root ? ontologyRunEvent(root.triggerData) : ORPHAN;
+}
+
+/** Null when `principal` may read a run gated by `event`, else the reason. */
+function gateReadError(
+  principal: RbacPrincipal,
+  event: Record<string, unknown> | typeof ORPHAN,
+): string | null {
+  if (event !== ORPHAN) return recordReadError(principal, typeof event.appId !== "string", event);
+  const admin =
+    principal.kind === "operator" ||
+    (principal.kind === "agent" && principal.isLead) ||
+    (principal.kind === "user" && !!principal.grant?.grantsAll);
+  return admin ? null : "the run's root run is gone, so its record cannot be checked";
 }
 
 /**
  * Run reads: a row or task event run snapshots the record in `triggerData`
  * (and its context and steps), and its sub-workflow children can receive it as
  * inputs, so a reader of the run or any descendant needs the same access to
- * that record as the workflow's creator. Null when allowed or not an event run.
+ * that record as the workflow's creator. A child whose root run is gone is
+ * admin-only. Null when allowed or not an event run.
  */
 export async function ontologyRunReadError(
   principal: RbacPrincipal,
   run: { id?: string; parentStepId?: string; triggerData?: unknown },
 ): Promise<string | null> {
   const event = await ontologyRunGate(run);
-  return event ? recordReadError(principal, typeof event.appId !== "string", event) : null;
+  return event ? gateReadError(principal, event) : null;
 }
 
-/** A run list row whose record `principal` may not read keeps only the root event's envelope. */
+/**
+ * A run list row whose record `principal` may not read keeps only the root
+ * event's envelope (none for an orphan child) and drops `error`, which can
+ * carry a failed step's output.
+ */
 export async function redactOntologyRun<
-  T extends { id?: string; parentStepId?: string; triggerData?: unknown },
+  T extends { id?: string; parentStepId?: string; triggerData?: unknown; error?: string },
 >(principal: RbacPrincipal, run: T): Promise<T> {
   const event = await ontologyRunGate(run);
-  if (!event || !recordReadError(principal, typeof event.appId !== "string", event)) return run;
+  if (!event || !gateReadError(principal, event)) return run;
+  const { error: _error, ...rest } = run;
+  if (event === ORPHAN) return { ...rest, triggerData: {} } as T;
   const { appId, model, rowId, op, changed, delivery_id } = event;
-  return { ...run, triggerData: { appId, model, rowId, op, changed, delivery_id } };
+  return { ...rest, triggerData: { appId, model, rowId, op, changed, delivery_id } } as T;
 }

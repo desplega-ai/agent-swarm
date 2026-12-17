@@ -16,8 +16,10 @@ import {
   createWorkflow,
   createWorkflowRun,
   createWorkflowRunStep,
+  deleteWorkflow,
   initDb,
   listWorkflowRuns,
+  updateWorkflowRun,
 } from "../be/db";
 import { getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
@@ -336,5 +338,56 @@ describe("app row events", () => {
     });
     expect(await ontologyRunReadError({ kind: "operator" }, child)).toBeNull();
     expect(await redactOntologyRun({ kind: "operator" }, child)).toBe(child);
+  });
+
+  test("a failed or orphaned child of an event run stays hidden from outsiders", async () => {
+    const name = () => `row-events-orphan-${crypto.randomUUID().slice(0, 8)}`;
+    const definition = { nodes: [{ id: "n", type: "notify", config: {} }] };
+    const parentWf = await createWorkflow({ name: name(), definition });
+    const childWf = await createWorkflow({ name: name(), definition });
+    const rootId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: rootId,
+      workflowId: parentWf.id,
+      triggerType: "event",
+      triggerData: {
+        ...{ appId, model: "issue", rowId: "r1", op: "updated", changed: ["title"] },
+        ...{ after: { title: "secret" }, origin: { kind: "system", chain: [] }, delivery_id: "d4" },
+      },
+    });
+    const stepId = crypto.randomUUID();
+    await createWorkflowRunStep({
+      id: stepId,
+      runId: rootId,
+      nodeId: "sub",
+      nodeType: "sub-workflow",
+    });
+    const childId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: childId,
+      workflowId: childWf.id,
+      triggerData: { title: "secret" },
+      parentStepId: stepId,
+    });
+    // checkpointStepFailure copies a failed script's stderr into run.error.
+    await updateWorkflowRun(childId, { status: "failed", error: "stderr: secret" });
+    const outsider = {
+      kind: "user" as const,
+      userId: "u-other",
+      grant: { grantsAll: false, verbs: new Set<never>() },
+    };
+    const failed = (await getWorkflowRunSummary(childId))!;
+    expect(failed.error).toBe("stderr: secret");
+    expect(await redactOntologyRun(outsider, failed)).not.toHaveProperty("error");
+    expect((await redactOntologyRun({ kind: "operator" }, failed)).error).toBe("stderr: secret");
+
+    expect(await deleteWorkflow(parentWf.id)).toBe(true);
+    const orphan = (await getWorkflowRunSummary(childId))!;
+    expect(await ontologyRunReadError(outsider, orphan)).not.toBeNull();
+    const redacted = await redactOntologyRun(outsider, orphan);
+    expect(redacted.triggerData).toEqual({});
+    expect(redacted).not.toHaveProperty("error");
+    expect(await ontologyRunReadError({ kind: "operator" }, orphan)).toBeNull();
+    expect(await redactOntologyRun({ kind: "operator" }, orphan)).toBe(orphan);
   });
 });

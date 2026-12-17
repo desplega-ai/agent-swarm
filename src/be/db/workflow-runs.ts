@@ -466,13 +466,14 @@ export async function getWorkflowRunLineage(runId: string, maxDepth: number): Pr
 }
 
 /**
- * The topmost run reachable up a run's parent links (the run itself when it
- * has no parent), or null when the run is missing. A broken or over-deep chain
- * yields the highest run found.
+ * The parentless run at the top of a run's parent links (the run itself when
+ * it has no parent), or null when the run is missing or its ancestry is
+ * incomplete: a parent step or run was deleted, or the chain is over-deep.
  */
 export async function getWorkflowRunRootId(runId: string): Promise<string | null> {
   const rows = await workflowsRepo().listRunLineage(runId, WORKFLOW_RUN_TREE_MAX_DEPTH);
-  return rows.at(-1)?.id ?? null;
+  const top = rows.at(-1);
+  return top && top.parentStepId == null ? top.id : null;
 }
 
 /** Waiting `sub-workflow` steps whose current attempt's child run is terminal or deleted. */
