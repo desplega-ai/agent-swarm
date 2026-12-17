@@ -120,6 +120,7 @@ export const looseAgentTaskOutputSchema = z.looseObject({
   contextKey: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
   followUpConfig: looseFollowUpConfigSchema.optional(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
   wasPaused: z.boolean().optional(),
   compactionCount: z.number().optional(),
   peakContextPercent: z.number().optional(),

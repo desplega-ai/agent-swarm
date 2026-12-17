@@ -16,11 +16,13 @@ import {
   type AppValidationIssue,
   collectScriptReferences,
   parseAppDefinition,
+  SWARM_TASK_REF,
   scriptCompatWarnings,
 } from "./definition";
 import {
   type AppRow,
   AppRowValidationError,
+  existingRefTargets,
   listAllAppRowsForMigrationUnlocked,
   prepareImportedRows,
   purgeAppRows,
@@ -397,6 +399,27 @@ export async function importAppBundle(
         rowIssues.push(...error.issues);
       }
     }
+    // The app is new, so a ref target can only be a row of this bundle.
+    const importedIds = new Map(
+      preparedRows.map(({ model, rows }) => [model, new Set(rows.map((row) => row.id))]),
+    );
+    const taskRefs = new Set<string>();
+    for (const { model, rows } of preparedRows) {
+      const columns = Object.entries(parsed.definition.models[model]!.columns);
+      rows.forEach((row, index) => {
+        for (const [name, column] of columns) {
+          const value = row[name];
+          if (column.kind !== "ref" || typeof value !== "string") continue;
+          if (column.to === SWARM_TASK_REF) taskRefs.add(value);
+          else if (!importedIds.get(column.to!)?.has(value)) {
+            rowIssues.push({
+              path: `rows.${model}.${index}.${name}`,
+              message: `no "${column.to}" row with id "${value}" in the bundle`,
+            });
+          }
+        }
+      });
+    }
     if (rowIssues.length > 0) {
       await cleanupScripts();
       return {
@@ -405,6 +428,12 @@ export async function importAppBundle(
         error: "invalid bundle rows",
         issues: rowIssues.slice(0, 50),
       };
+    }
+    // A bundle from another swarm names its tasks; the values stay as they are.
+    const missingTasks =
+      taskRefs.size - (await existingRefTargets("", SWARM_TASK_REF, taskRefs)).size;
+    if (missingTasks > 0) {
+      warnings.push(`${missingTasks} swarm:task ref value(s) name tasks that do not exist here`);
     }
     if (droppedKeys > 0) {
       warnings.push(

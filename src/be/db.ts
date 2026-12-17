@@ -48,8 +48,6 @@ import type {
   SwarmConfigRow,
   SwarmRepoColumnUpdate,
   SwarmRepoRow,
-  TaskAttachmentRow,
-  TaskSteeringMessageRow,
   TaskTemplateRow,
 } from "@desplega/storage";
 import { type AttributionWindow, SKILL_SLIM_COLUMNS } from "@desplega/storage";
@@ -308,7 +306,15 @@ import {
   rowToAgentTask,
   rowToAgentTaskSummary,
 } from "./db/tasks/read";
-import { parseSteeringAttachments } from "./db/tasks/steering-attachments";
+import {
+  getSteeringMessagesForTasks,
+  getTaskAttachmentsForTasks,
+  rowToSteeringMessage,
+  rowToTaskAttachment,
+} from "./db/tasks/steering-attachments";
+
+export { getSteeringMessagesForTasks, getTaskAttachmentsForTasks };
+
 import { configureTaskWriteDependencies, failTask } from "./db/tasks/write";
 import { parseUserAvatar } from "./db/users/avatar";
 import { tombstoneWorkflowIdempotencyKeys } from "./db/workflow-idempotency";
@@ -1050,45 +1056,6 @@ export async function updateTaskVcs(
 // MUST stay in sync with the SQL CHECK constraint (migration 072) and the
 // `TaskAttachmentKindSchema` zod enum.
 
-function rowToTaskAttachment(row: TaskAttachmentRow): TaskAttachment {
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    agentId: row.agent_id,
-    name: row.name,
-    kind: row.kind as TaskAttachment["kind"],
-    url: row.url ?? undefined,
-    path: row.path ?? undefined,
-    pageId: row.page_id ?? undefined,
-    providerId: row.provider_id ?? undefined,
-    providerKey: row.provider_key ?? undefined,
-    capabilities: parseAttachmentCapabilities(row.capabilities),
-    orgId: row.agent_fs_org_id ?? undefined,
-    driveId: row.agent_fs_drive_id ?? undefined,
-    mimeType: row.mime_type ?? undefined,
-    sizeBytes: row.size_bytes ?? undefined,
-    sha256: row.sha256 ?? undefined,
-    intent: row.intent ?? undefined,
-    description: row.description ?? undefined,
-    isPrimary: !!row.is_primary,
-    createdAt: row.created_at,
-    createdBy: row.created_by ?? undefined,
-    updatedBy: row.updated_by ?? undefined,
-  };
-}
-
-function parseAttachmentCapabilities(value: string | null): Record<string, unknown> | undefined {
-  if (!value) return undefined;
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 export interface InsertTaskAttachmentInput {
   taskId: string;
   agentId: string | null;
@@ -1528,34 +1495,6 @@ export async function getTaskAttachments(taskId: string): Promise<TaskAttachment
 // ============================================================================
 // Task Steering Messages
 // ============================================================================
-
-function rowToSteeringMessage(row: TaskSteeringMessageRow): SteeringMessage {
-  const senderId =
-    row.created_by_kind === "user" ? row.created_by_user_id : row.created_by_agent_id;
-  const senderLabel =
-    row.created_by_kind === "system"
-      ? "system"
-      : `${row.sender_name?.trim() || senderId || "Unknown"} (${row.created_by_kind})`;
-  return {
-    id: row.id,
-    taskId: row.task_id,
-    body: row.body,
-    mode: row.mode as SteerMode,
-    status: row.status as SteeringStatus,
-    deliveredMode: (row.delivered_mode as SteerMode | null) ?? undefined,
-    source: row.source as SteeringSource,
-    senderLabel,
-    createdByKind: row.created_by_kind as SteeringMessage["createdByKind"],
-    createdByUserId: row.created_by_user_id ?? undefined,
-    createdByAgentId: row.created_by_agent_id ?? undefined,
-    promotedTaskId: row.promoted_task_id ?? undefined,
-    createdAt: row.created_at,
-    deliveredAt: row.delivered_at ?? undefined,
-    handledAt: row.handled_at ?? undefined,
-    handledNote: row.handled_note ?? undefined,
-    attachments: parseSteeringAttachments(row.attachments),
-  };
-}
 
 export interface CreateSteeringMessageArgs {
   taskId: string;
@@ -2170,6 +2109,9 @@ export async function createTaskExtended(
       ) {
         options.followUpConfig = parent.followUpConfig;
       }
+      if (parent.metadata && !options.metadata && options.inheritParentMetadata === true) {
+        options.metadata = parent.metadata;
+      }
       if (parent.routingAffinityInvalid && options.inheritParentRoutingAffinity !== false) {
         // Never let a corrupt parent affinity create an apparently untagged
         // continuation. This is a fail-closed quarantine, including recovery.
@@ -2488,6 +2430,7 @@ export async function createTaskExtended(
         workflowRunStepId: options?.workflowRunStepId ?? null,
         outputSchema: options?.outputSchema ? JSON.stringify(options.outputSchema) : null,
         followUpConfig: options?.followUpConfig ? JSON.stringify(options.followUpConfig) : null,
+        metadata: options?.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null,
         requestedByUserId: options?.requestedByUserId ?? null,
         requestedByUserIdInherited,
         contextKey: options?.contextKey ?? null,
@@ -9899,8 +9842,14 @@ export async function listTaskTemplates(opts?: {
  * a plain JOIN, SQLite scanned all of agent_tasks to skip the sort. Each task carries its
  * `totalCostUsd`, so the session header can total the whole chain, not only the root.
  */
-export async function getRootTaskChain(rootTaskId: string): Promise<AgentTask[]> {
-  const rows = await getStorage().repos.sessions.listChainWithCosts(rootTaskId);
+export async function getRootTaskChain(
+  rootTaskId: string,
+  opts?: { isRoot?: boolean },
+): Promise<AgentTask[]> {
+  const sessions = getStorage().repos.sessions;
+  const rows = opts?.isRoot
+    ? await sessions.listRootChainWithCosts(rootTaskId)
+    : await sessions.listChainWithCosts(rootTaskId);
   return rows.map(rowToAgentTask);
 }
 

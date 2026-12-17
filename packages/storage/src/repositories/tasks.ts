@@ -158,6 +158,7 @@ export type TaskRow = {
   workflowRunStepId: string | null;
   outputSchema: string | null;
   followUpConfig: string | null;
+  metadata?: string | null;
   contextKey: string | null;
   createdAt: string;
   lastUpdatedAt: string;
@@ -737,6 +738,7 @@ export type NewTaskRow = {
   workflowRunStepId: string | null;
   outputSchema: string | null;
   followUpConfig: string | null;
+  metadata?: string | null;
   requestedByUserId: string | null;
   requestedByUserIdInherited: boolean;
   contextKey: string | null;
@@ -813,6 +815,11 @@ export type ConcurrentTaskRow = {
   createdAt: string;
   progress?: string | null;
 };
+
+type TaskLinkRow = Pick<
+  TaskRow,
+  "id" | "requestedByUserId" | "agentId" | "status" | "title" | "task" | "lastUpdatedAt"
+>;
 
 export interface TasksRepository {
   // ---- agent_tasks: drafts and Slack folds ----
@@ -1409,11 +1416,15 @@ export interface TasksRepository {
   replaceTaskAttachment(id: string, row: TaskAttachmentWrite): Promise<TaskAttachmentRow | null>;
   /** By `created_at` then insertion order. */
   listTaskAttachments(taskId: string): Promise<TaskAttachmentRow[]>;
+  /** Attachments for many tasks at once, by `created_at` then insertion order. */
+  listTaskAttachmentsForTasks(taskIds: readonly string[]): Promise<TaskAttachmentRow[]>;
 
   // ---- task_steering_messages ----
   insertSteeringMessage(row: NewSteeringMessage): Promise<TaskSteeringMessageRow | null>;
   /** One task's messages (optionally one status), by `created_at` then insertion order. */
   listSteeringMessages(taskId: string, status?: string): Promise<TaskSteeringMessageRow[]>;
+  /** Steering messages for many tasks at once, by `created_at` then insertion order. */
+  listSteeringMessagesForTasks(taskIds: readonly string[]): Promise<TaskSteeringMessageRow[]>;
   findSteeringMessage(id: string): Promise<TaskSteeringMessageRow | null>;
   /** Pending messages of the agent's tasks, by `created_at` then insertion order. */
   listPendingSteeringForAgent(
@@ -1666,6 +1677,7 @@ export interface TasksRepository {
    */
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
+  listTaskLinkRows(ids: readonly string[]): Promise<TaskLinkRow[]>;
   findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
   findReadableTaskIds(
     taskIds: readonly string[],
@@ -3339,6 +3351,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ORDER BY created_at ASC, ${this.insertionOrder()} ASC`);
   }
 
+  listTaskAttachmentsForTasks(taskIds: readonly string[]): Promise<TaskAttachmentRow[]> {
+    if (taskIds.length === 0) return Promise.resolve([]);
+    return this.db.query<TaskAttachmentRow>(sql`
+      SELECT * FROM task_attachments WHERE task_id IN (${sqlList(taskIds)})
+      ORDER BY created_at ASC, ${this.insertionOrder()} ASC`);
+  }
+
   // ---- task_steering_messages ----
 
   /** Resolves sender names in the API, so workers need no database access. */
@@ -3363,6 +3382,14 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return this.db.query<TaskSteeringMessageRow>(sql`
       ${this.steeringSelect}
       WHERE m.task_id = ${taskId}${byStatus}
+      ORDER BY m.created_at ASC, ${this.insertionOrder("m")} ASC`);
+  }
+
+  listSteeringMessagesForTasks(taskIds: readonly string[]): Promise<TaskSteeringMessageRow[]> {
+    if (taskIds.length === 0) return Promise.resolve([]);
+    return this.db.query<TaskSteeringMessageRow>(sql`
+      ${this.steeringSelect}
+      WHERE m.task_id IN (${sqlList(taskIds)})
       ORDER BY m.created_at ASC, ${this.insertionOrder("m")} ASC`);
   }
 
@@ -3485,7 +3512,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         "agentmailInboxId", "agentmailMessageId", "agentmailThreadId",
         "mentionMessageId", "mentionChannelId", dir, "parentTaskId", "dispatchedByTaskId", model,
         "modelTier", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
-        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", "requestedByUserId",
+        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", metadata, "requestedByUserId",
         "requestedByUserIdInherited", "contextKey", "routingAffinity", "swarmVersion", "createdAt",
         "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId"
       ) VALUES (
@@ -3501,6 +3528,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.effort}, ${r.profile},
         ${r.modelGroup}, ${jsonText(r.fallbackHops)}, ${r.scheduleId},
         ${r.workflowRunId}, ${r.workflowRunStepId}, ${jsonText(r.outputSchema)}, ${jsonText(r.followUpConfig)},
+        ${jsonText(r.metadata ?? null)},
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},
         ${r.routingAffinity}, ${r.swarmVersion}, ${r.createdAt}, ${r.lastUpdatedAt},
         ${r.created_by}, ${r.updated_by}, ${r.isHumanFree}, ${r.sourceStepId}, ${r.sourceScriptRunId}
@@ -4071,6 +4099,18 @@ export abstract class BaseTasksRepository implements TasksRepository {
       sql`SELECT status FROM agent_tasks WHERE id = ${taskId}`,
     );
     return row?.status ?? null;
+  }
+
+  async listTaskLinkRows(ids: readonly string[]): Promise<TaskLinkRow[]> {
+    const rows: TaskLinkRow[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      rows.push(
+        ...(await this.db.query<TaskLinkRow>(sql`
+        SELECT id, "requestedByUserId", "agentId", status, title, substr(task, 1, 200) AS task, "lastUpdatedAt"
+        FROM agent_tasks WHERE id IN (${sqlList(ids.slice(i, i + 500))})`)),
+      );
+    }
+    return rows;
   }
 
   /** Batch-load statuses for a set of task IDs in constant chunked queries. */

@@ -621,7 +621,11 @@ export interface AgentTask {
   credentialKeyType?: string;
   swarmVersion?: string;
   provider?: ProviderName;
-  providerMeta?: DevinProviderMeta | ClaudeProviderMeta | Record<string, never>;
+  providerMeta?:
+    | DevinProviderMeta
+    | ClaudeProviderMeta
+    | OpencodeProviderMeta
+    | Record<string, never>;
   harnessVariant?: string;
   harnessVariantMeta?: { version?: string; failureArtifact?: string };
   peakContextPercent?: number;
@@ -635,8 +639,12 @@ export interface AgentTask {
   contextKey?: string;
   /** Pointer-based artifacts attached to the task, when included by the API response. */
   attachments?: TaskAttachment[];
+  /** Steering messages attached to the task, when batched on `GET /api/sessions/:rootTaskId`. */
+  steeringMessages?: SteeringMessage[];
   citations?: TaskCitation[];
   uiSpec?: TaskUiSpec | null;
+  /** Caller-supplied JSON object, set at task creation. Absent when the caller sent none. */
+  metadata?: Record<string, unknown>;
   /**
    * Steering (≥1.122.1), derived server-side: true when the assigned agent is
    * the Lead. Only present on task *read* responses (`GET /api/tasks/:id`,
@@ -680,6 +688,10 @@ export type DevinProviderMeta = {
 /** Persisted by the worker at session init (`providerMeta.transport`). */
 export type ClaudeProviderMeta = {
   transport?: ClaudeTransport;
+};
+/** Persisted by the worker at session init: the native agent OpenCode ran, when the task named one. */
+export type OpencodeProviderMeta = {
+  nativeAgent?: string;
 };
 
 // ============================================================================
@@ -1464,6 +1476,8 @@ export interface SessionDetailResponse {
   readState?: SessionReadState;
   /** Newest chain activity: the read cursor that "mark read" writes. With `readState`. */
   lastActivityAt?: string;
+  /** Active shares for owners, batched on `GET /api/sessions/:rootTaskId`. */
+  shares?: SessionShares;
 }
 
 /** What the caller may do in a session: `owner` and `write` can post, `read` can only view. */
@@ -4424,7 +4438,7 @@ export interface SwarmMetrics {
 // ─── Swarm apps (spike) ─────────────────────────────────────────────────────
 // Mirrors the frozen `AppDefinition` contract served by `/api/apps/*`.
 
-export type AppColumnKind = "string" | "number" | "boolean" | "date" | "enum" | "json";
+export type AppColumnKind = "string" | "number" | "boolean" | "date" | "enum" | "json" | "ref";
 
 export type JsonDef = Record<string, unknown> | unknown[];
 
@@ -4434,6 +4448,9 @@ export interface AppColumnDef {
   enum?: string[];
   index?: boolean;
   default?: string | number | boolean | JsonDef;
+  /** `ref` only: a model of the same app, or `swarm:task`. The value is a row (or task) id. */
+  to?: string;
+  onDelete?: "restrict" | "nullify";
 }
 
 export interface AppModelDef {

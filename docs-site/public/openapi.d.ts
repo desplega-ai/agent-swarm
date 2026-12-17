@@ -3766,6 +3766,10 @@ export interface paths {
                 query?: {
                     sort?: string;
                     limit?: number;
+                    /** @description Comma-separated ref columns; each row gets `$expand.<column>`. */
+                    expand?: string;
+                    /** @description Comma-separated `<model>.<via>[:<limit>]`; each row gets `$backlinks["<model>.<via>"]` as `{rows, hasMore}`. */
+                    backlinks?: string;
                 };
                 header?: never;
                 path: {
@@ -4073,6 +4077,15 @@ export interface paths {
                             /** @enum {boolean} */
                             ok: true;
                         };
+                    };
+                };
+                /** @description A ref with onDelete restrict still points at the row */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Permission denied */
@@ -17789,6 +17802,10 @@ export interface paths {
                         outputSchema?: {
                             [key: string]: unknown;
                         };
+                        /** @description Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`). */
+                        metadata?: {
+                            [key: string]: unknown;
+                        };
                         contextKey?: string;
                         requestedByUserId?: string;
                         /** @description Concrete model override for this task, interpreted by the assignee's harness/provider. The model must run on the assignee's harness (an Anthropic model on a Claude agent, an OpenAI model on a Codex agent); a mismatch is rejected. */
@@ -17982,6 +17999,10 @@ export interface paths {
                             followUpConfig?: components["schemas"]["FollowUpConfig"] & unknown;
                             /** @description Optional JSON Schema the assignee's final output must satisfy. */
                             outputSchema?: {
+                                [key: string]: unknown;
+                            };
+                            /** @description Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`). */
+                            metadata?: {
                                 [key: string]: unknown;
                             };
                             /** @description Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key. */
@@ -18194,6 +18215,7 @@ export interface paths {
                         providerMeta?: {
                             /** @enum {string} */
                             transport?: "cli" | "sdk";
+                            nativeAgent?: string;
                         };
                         harnessVariant?: string;
                         harnessVariantMeta?: {
@@ -26180,6 +26202,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             };
                             chain: (components["schemas"]["AgentTask"] & {
                                 citations: {
@@ -26223,6 +26247,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             })[];
                             /** @enum {string} */
                             access: "owner" | "write" | "read";
@@ -26238,6 +26264,7 @@ export interface paths {
                             /** @enum {string} */
                             readState?: "unread" | "read" | "later" | "done";
                             lastActivityAt?: string;
+                            shares?: components["schemas"]["SessionShares"];
                         };
                     };
                 };
@@ -35006,6 +35033,9 @@ export interface components {
                 [key: string]: unknown;
             };
             followUpConfig?: components["schemas"]["FollowUpConfig"];
+            metadata?: {
+                [key: string]: unknown;
+            };
             /** @default false */
             wasPaused: boolean;
             /** Format: date-time */

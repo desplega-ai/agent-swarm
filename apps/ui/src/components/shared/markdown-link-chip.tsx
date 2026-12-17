@@ -196,6 +196,12 @@ function useLinkLook(link: SwarmLink | null): { name?: string; status?: ChipStat
   return data ?? {};
 }
 
+// Module-level caches so every `Streamdown` mounted across a conversation shares
+// one referentially identical `origins` + `rehypePlugins` tuple, letting
+// Streamdown's WeakMap processor cache hit across all turns in a session.
+const originsCache = new Map<string, SwarmLinkOrigins>();
+const pluginsCache = new WeakMap<SwarmLinkOrigins, RehypePlugins>();
+
 /** The origins this dashboard knows: its own, the swarm's configured dashboard, and agent-fs. */
 export function useSwarmLinkOrigins(): SwarmLinkOrigins {
   const status = useOptionalStatusContext()?.data;
@@ -204,16 +210,17 @@ export function useSwarmLinkOrigins(): SwarmLinkOrigins {
   const agentFs = useOptionalAgentFs();
   const agentFsLive = agentFs?.liveUrl ?? null;
   const agentFsApi = agentFs?.endpoint ?? null;
-  return useMemo(
-    () => ({
-      dashboard: window.location.origin,
-      configuredDashboard,
-      agentFsLive,
-      agentFsApi,
-      github,
-    }),
-    [configuredDashboard, agentFsLive, agentFsApi, github],
-  );
+  const dashboard = window.location.origin;
+  return useMemo(() => {
+    const key = JSON.stringify([dashboard, configuredDashboard, agentFsLive, agentFsApi, github]);
+    let cached = originsCache.get(key);
+    if (!cached) {
+      if (originsCache.size >= 16) originsCache.clear();
+      cached = { dashboard, configuredDashboard, agentFsLive, agentFsApi, github };
+      originsCache.set(key, cached);
+    }
+    return cached;
+  }, [dashboard, configuredDashboard, agentFsLive, agentFsApi, github]);
 }
 
 interface HastNode {
@@ -247,13 +254,17 @@ type RehypePlugins = NonNullable<StreamdownProps["rehypePlugins"]>;
  */
 export function useSwarmLinkPlugins(): RehypePlugins {
   const origins = useSwarmLinkOrigins();
-  return useMemo(
-    () => [
-      ...Object.values(defaultRehypePlugins),
-      [rehypeSwarmLinks, origins] as unknown as RehypePlugins[number],
-    ],
-    [origins],
-  );
+  return useMemo(() => {
+    let cached = pluginsCache.get(origins);
+    if (!cached) {
+      cached = [
+        ...Object.values(defaultRehypePlugins),
+        [rehypeSwarmLinks, origins] as unknown as RehypePlugins[number],
+      ];
+      pluginsCache.set(origins, cached);
+    }
+    return cached;
+  }, [origins]);
 }
 
 function textOf(node: HastNode | undefined): string {

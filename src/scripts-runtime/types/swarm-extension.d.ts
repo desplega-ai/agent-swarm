@@ -102,10 +102,12 @@ declare module "swarm-extension" {
     sourceTaskId?: string | undefined;
     dispatchedByTaskId?: string | undefined;
     outputSchema?: Record<string, unknown> | undefined;
+    metadata?: Record<string, unknown> | undefined;
     inheritParentOutputSchema?: boolean | undefined;
     inheritParentRequester?: boolean | undefined;
     inheritParentRoutingAffinity?: boolean | undefined;
     inheritParentFollowUpConfig?: boolean | undefined;
+    inheritParentMetadata?: boolean | undefined;
     followUpConfig?:
       | {
           disabled?: boolean | undefined;
@@ -304,6 +306,7 @@ declare module "swarm-extension" {
           onFailed?: string | undefined;
         }
       | undefined;
+    metadata?: Record<string, unknown> | undefined;
     deferredAt?: string | undefined;
     deferredUntil?: string | undefined;
     deferredWait?:
@@ -590,6 +593,7 @@ declare module "swarm-extension" {
       | "effort"
       | "outputSchema"
       | "followUpConfig"
+      | "metadata"
       | "bypassTrackerContextDedup"
     >
   > & {
@@ -626,7 +630,7 @@ declare module "swarm-extension" {
     message: string;
   }
   export type TaskFollowUpModify = Partial<
-    Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig">
+    Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig" | "metadata">
   > & {
     description?: string;
   };

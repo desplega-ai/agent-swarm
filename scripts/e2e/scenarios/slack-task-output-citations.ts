@@ -26,7 +26,7 @@ export const slackTaskOutputCitations: Scenario = {
   groups: ["visuals-v2"],
   async run(ctx) {
     await enableSlackRenderV2Only(ctx);
-    // Verifications are off by default: these cases run with them on.
+    // The SUT runs with verifications off: these cases turn them on.
     await ctx.restartSut({ env: { CITATION_VERIFIES_ENABLED: "true" } });
     try {
       await verificationsOn(ctx);

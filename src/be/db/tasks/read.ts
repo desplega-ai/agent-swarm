@@ -75,6 +75,17 @@ const enumColumnsMatch: [
 ] = [true, true, true, true];
 void enumColumnsMatch;
 
+function parseTaskMetadata(raw: string): Record<string, unknown> | undefined {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function toTask(row: TaskRow): AgentTask {
   return rowToAgentTask(row);
 }
@@ -349,6 +360,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
       ? normalizeOutputSchema(JSON.parse(row.outputSchema))
       : undefined,
     followUpConfig,
+    metadata: row.metadata ? parseTaskMetadata(row.metadata) : undefined,
     contextKey: row.contextKey ?? undefined,
     compactionCount: row.compactionCount ?? undefined,
     peakContextPercent: row.peakContextPercent ?? undefined,

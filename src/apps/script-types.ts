@@ -82,7 +82,9 @@ function commentSafe(value: string): string {
 
 function tsTypeForColumn(column: Pick<ColumnDef, "kind" | "enum">): string {
   if (column.kind === "json") return "unknown";
-  if (column.kind !== "enum") return column.kind === "date" ? "string" : column.kind;
+  if (column.kind !== "enum") {
+    return column.kind === "date" || column.kind === "ref" ? "string" : column.kind;
+  }
   return column.enum?.map((value) => JSON.stringify(value)).join(" | ") || "string";
 }
 
@@ -101,6 +103,9 @@ function renderModel(
     .map(([columnName, column]) => {
       const optional = column.required === true ? "" : "?";
       const declaration = `    ${columnName}${optional}: ${tsTypeForColumn(column)};`;
+      if (column.kind === "ref") {
+        return `    /** ref to ${commentSafe(column.to ?? "")} (row id) */\n${declaration}`;
+      }
       return column.kind === "date" ? `    /** date */\n${declaration}` : declaration;
     });
   return {

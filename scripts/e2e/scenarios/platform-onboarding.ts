@@ -220,22 +220,22 @@ export const platformOnboarding: Scenario = {
         stepsOf(sourceAnswered).source?.method === "other",
         "a new answer replaces the method of the done step",
       );
-      // The "Other" text: at most 120 characters.
+      // The "Other" or "What did you ask?" text: at most 200 characters (the UI caps "Where?" at 120).
       expectStatus(
         await ctx.api("PUT", "/api/config", {
           body: {
             scope: "global",
             key: "SWARM_ORG_ACQUISITION_DETAIL",
-            value: "x".repeat(121),
+            value: "x".repeat(201),
             isSecret: false,
           },
         }),
         [400],
-        "an acquisition detail over 120 characters",
+        "an acquisition detail over 200 characters",
       );
       const detailRow = await putConfig(ctx, {
         key: "SWARM_ORG_ACQUISITION_DETAIL",
-        value: "x".repeat(120),
+        value: "x".repeat(200),
       });
       cleanup.add("delete SWARM_ORG_ACQUISITION_DETAIL", () =>
         deleteConfig(ctx, String(detailRow.id)),

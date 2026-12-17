@@ -845,6 +845,8 @@ export function buildClaudeSessionEnvironment(
   return {
     env: {
       ENABLE_PROMPT_CACHING_1H: "1",
+      // Sub-agent calls run in short bursts, so the cheaper 5m write pays off; env or swarm_config wins.
+      CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: "5m",
       ...sourceEnv,
       ...claudeOpenRouterAttributionEnv(sourceEnv),
       ...buildClaudeCodeRuntimeEnv(sourceEnv),
