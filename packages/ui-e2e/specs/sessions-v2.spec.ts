@@ -528,6 +528,41 @@ test.describe("desktop", () => {
     await expect(page).toHaveURL(/\/sessions$/);
     await clean.assertClean();
   });
+
+  test("closing the split pane's last tab from its menu focuses the main pane's tab", async ({
+    page,
+    api,
+    seed,
+    clean,
+  }) => {
+    const run = randomUUID().slice(0, 8);
+    const [main, side] = await Promise.all(
+      ["main", "side"].map((name) =>
+        api.post<{ id: string }>("/api/tasks", {
+          task: `e2e split focus ${run} ${name}`,
+          source: "ui",
+          requestedByUserId: seed!.user.id,
+          tags: ["e2e"],
+        }),
+      ),
+    );
+    const mainTab = page
+      .getByRole("tablist", { name: "Tabs" })
+      .getByRole("tab", { name: new RegExp(`split focus ${run} main`) });
+    const splitTabs = page.getByRole("tablist", { name: "Split pane tabs" });
+
+    for (const item of ["Close", "Close all"]) {
+      await page.goto(`/sessions/${main!.id}?tabs=${main!.id}&split=${side!.id}`);
+      await splitTabs.getByRole("tab").click({ button: "right" });
+      await page.getByRole("menuitem", { name: item, exact: true }).click();
+      await expect(splitTabs).toHaveCount(0);
+      await expect(mainTab).toBeFocused();
+      // The menu restores its focus in a timeout after it closes: the focus must survive it.
+      await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+      await expect(mainTab).toBeFocused();
+    }
+    await clean.assertClean();
+  });
 });
 
 test.describe("phone", () => {

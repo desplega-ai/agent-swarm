@@ -203,17 +203,19 @@ export function SplitPanes({
   // After a move to the other pane, the focus goes to the moved tab there
   // (the tab it left is gone), quietly: no tooltip. Its pane becomes active
   // by that focus. With the two panes joined into one, that is the main pane.
-  const focusAfterMove = useRef<PaneIndex | null>(null);
+  // A closed split hands its focus to the main pane the same way: only once the
+  // split is gone, since its open tab menu traps the focus until then.
+  const focusAfter = useRef<PaneIndex | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: it reads the DOM; a new tab list or focus re-runs it
   useLayoutEffect(() => {
-    const pane = focusAfterMove.current;
+    const pane = focusAfter.current;
     if (pane === null) return;
-    focusAfterMove.current = null;
+    focusAfter.current = null;
     const root = (pane === 1 ? sideRef.current : null) ?? mainRef.current;
     focusQuietly(root?.querySelector<HTMLElement>("[role=tab][aria-selected=true]"));
   }, [tabs, focused, split, splitFocused]);
   const move = (tab: string, from: PaneIndex, to: PaneIndex, before?: string | null) => {
-    if (onMoveTab(tab, to, before) && from !== to) focusAfterMove.current = to;
+    if (onMoveTab(tab, to, before) && from !== to) focusAfter.current = to;
   };
 
   const onDragStart = (event: DragStartEvent) =>
@@ -373,19 +375,13 @@ export function SplitPanes({
               move={moveToMain}
               onFocusTab={(tab) => onFocusTab(tab, 1)}
               onCloseTab={(tab) => {
-                // The split pane goes with its last tab: its focus moves to the main pane's tab, with no tooltip.
-                if (split.length === 1) {
-                  focusQuietly(
-                    mainRef.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]"),
-                  );
-                }
+                // The split pane goes with its last tab.
+                if (split.length === 1) focusAfter.current = 0;
                 onCloseTab(tab);
               }}
               onCloseOtherTabs={onCloseOtherTabs}
               onCloseAllTabs={() => {
-                focusQuietly(
-                  mainRef.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]"),
-                );
+                focusAfter.current = 0;
                 onCloseAllTabs(1);
               }}
               onNewSession={() => onNewSession(1)}
