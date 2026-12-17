@@ -755,18 +755,14 @@ export async function handleSchedules(
 
     // Validate merged timing state — catches cases where one side is null in the DB
     // and the patch nulls the other, which the schema-level check cannot see.
-    if (existing.scheduleType !== "one_time") {
-      const timing = mergeScheduleTiming(
-        {
-          cronExpression: existing.cronExpression ?? null,
-          intervalMs: existing.intervalMs ?? null,
-        },
-        { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-      );
-      if (validateRecurringTiming(timing)) {
-        jsonError(res, "At least one of intervalMs or cronExpression must be set", 400);
-        return true;
-      }
+    const previousTiming = {
+      cronExpression: existing.cronExpression ?? null,
+      intervalMs: existing.intervalMs ?? null,
+    };
+    const timing = mergeScheduleTiming(previousTiming, parsed.body);
+    if (existing.scheduleType !== "one_time" && validateRecurringTiming(timing)) {
+      jsonError(res, "At least one of intervalMs or cronExpression must be set", 400);
+      return true;
     }
 
     if (parsed.body.cronExpression) {
@@ -857,18 +853,12 @@ export async function handleSchedules(
         // paused snapshot could otherwise clear a concurrent resume's next run.
         body.nextRunAt = parsed.body.enabled === false ? null : undefined;
       } else if (
-        parsed.body.cronExpression !== undefined ||
-        parsed.body.intervalMs !== undefined ||
+        // The dashboard restates both fields even when only the description changed.
+        timing.mergedCron !== previousTiming.cronExpression ||
+        timing.mergedInterval !== previousTiming.intervalMs ||
         cronTimezoneChanged ||
         (parsed.body.enabled === true && !existing.enabled)
       ) {
-        const timing = mergeScheduleTiming(
-          {
-            cronExpression: existing.cronExpression ?? null,
-            intervalMs: existing.intervalMs ?? null,
-          },
-          { cronExpression: parsed.body.cronExpression, intervalMs: parsed.body.intervalMs },
-        );
         if (timing.mergedCron || timing.mergedInterval) {
           try {
             body.nextRunAt = calculateNextRun({
