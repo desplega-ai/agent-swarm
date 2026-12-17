@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getWorkflowRunOriginChain } from "../../be/db/workflow-runs";
 import {
   getScriptApiConnectionDescriptors,
   getScriptMcpConnectionDescriptors,
@@ -158,8 +159,9 @@ export class SwarmScriptExecutor extends BaseExecutor<
         // on to perform the script's side effects.
         signal: meta.signal,
       },
-      // Rows the script creates through its token point back at this step.
-      { sourceStepId: meta.stepId },
+      // Rows the script creates through its token point back at this step, and
+      // the row and task events its writes emit carry the run's origin chain.
+      await runScriptProvenance(meta.stepId, meta.runId),
       "workflow_node",
     );
     if (output.exitCode === 0 && !output.error && !output.runtimeError) {
@@ -271,4 +273,12 @@ async function resolveScriptSource(
     contentHash: version.contentHash,
     version: version.version,
   };
+}
+
+/** A run started by a row or task event hands its origin chain to the script's token. */
+async function runScriptProvenance(stepId: string, runId: string) {
+  const originChain = await getWorkflowRunOriginChain(runId);
+  return originChain.length > 0
+    ? { sourceStepId: stepId, objectChain: originChain }
+    : { sourceStepId: stepId };
 }

@@ -58,6 +58,7 @@ import { TriggerSchemaError } from "../workflows/engine";
 import { serverRefInputDeniedMessage, serverRefInputKeys } from "../workflows/input";
 import { validateJsonSchema } from "../workflows/json-schema-validator";
 import { workflowModelErrors } from "../workflows/model-validation";
+import { ontologyTriggerSaveErrors } from "../workflows/ontology-access";
 import { patchWorkflowDefinition } from "../workflows/patch-definition";
 import { workflowSaveWarnings } from "../workflows/readiness";
 import { cancelWorkflowRun, retryFailedRun } from "../workflows/resume";
@@ -772,6 +773,16 @@ export async function handleWorkflows(
       return true;
     }
 
+    const creator = {
+      createdByAgentId: myAgentId ?? undefined,
+      createdBy: (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined,
+    };
+    const triggerErrors = await ontologyTriggerSaveErrors(creator, parsed.body.triggers);
+    if (triggerErrors.length > 0) {
+      jsonError(res, `Invalid triggers: ${triggerErrors.join("; ")}`, 400);
+      return true;
+    }
+
     const refKeys = serverRefInputKeys(parsed.body.input, parsed.body.params);
     if (refKeys.length > 0 && (await requestSecretReadScope(req)) !== "all") {
       jsonError(res, serverRefInputDeniedMessage(refKeys), 403);
@@ -807,8 +818,7 @@ export async function handleWorkflows(
       dir: parsed.body.dir,
       vcsRepo: parsed.body.vcsRepo,
       enabled: parsed.body.enabled,
-      createdByAgentId: myAgentId ?? undefined,
-      createdBy: (await resolveHttpAuditUserId(req, myAgentId)) ?? undefined,
+      ...creator,
     };
     if (!claim) {
       const workflow = await createWorkflow(data, "api");
@@ -1008,6 +1018,13 @@ export async function handleWorkflows(
         jsonError(res, `Invalid definition: ${modelErrors.join("; ")}`, 400);
         return true;
       }
+    }
+
+    // Row and task event triggers: judged against the stored creator, whom the runs act as.
+    const triggerErrors = await ontologyTriggerSaveErrors(existing, body.triggers);
+    if (triggerErrors.length > 0) {
+      jsonError(res, `Invalid triggers: ${triggerErrors.join("; ")}`, 400);
+      return true;
     }
 
     // New ref input or params, or a new definition over stored ref input,

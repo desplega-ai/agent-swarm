@@ -23,6 +23,7 @@ import {
 } from "./definition";
 import { upgradeAppDefinition } from "./format-upgrades";
 import { publishAppRowsChanged } from "./realtime-events";
+import { queueRowEvent } from "./row-events";
 
 export type AppRow = {
   id: string;
@@ -325,6 +326,7 @@ async function createRowUnlocked(
 ): Promise<AppRow> {
   const row = newRow(prepared, options);
   await upsertKvMany(rowEntries(appsNamespace(appId), model, definition, row));
+  queueRowEvent(appId, model, definition, null, row, options.actor);
   return row;
 }
 
@@ -387,6 +389,8 @@ export function createAppRows(
       await upsertKvMany(
         created.flatMap((row) => rowEntries(namespace, model, currentDefinition, row)),
       );
+      for (const row of created)
+        queueRowEvent(appId, model, currentDefinition, null, row, options.actor);
       return created;
     });
   });
@@ -756,6 +760,7 @@ async function patchPreparedRowsUnlocked(
   );
   const current = new Map<string, AppRow | null>();
   const storedIndexKeys = new Map<string, Set<string>>();
+  const events: Array<[AppRow, AppRow, string | undefined]> = [];
   const results = patches.map((patch) => {
     let existing: AppRow | null | undefined = current.get(patch.rowId);
     if (!current.has(patch.rowId)) {
@@ -765,6 +770,7 @@ async function patchPreparedRowsUnlocked(
     }
     const updated = existing ? patchedRow(existing, patch.prepared, patch.options) : null;
     current.set(patch.rowId, updated);
+    if (existing && updated) events.push([existing, updated, patch.options.actor]);
     return updated;
   });
   const staleIndexKeys: string[] = [];
@@ -781,6 +787,8 @@ async function patchPreparedRowsUnlocked(
   }
   await deleteKvMany(namespace, staleIndexKeys);
   await upsertKvMany(writes);
+  for (const [before, after, actor] of events)
+    queueRowEvent(appId, model, definition, before, after, actor);
   return results;
 }
 
@@ -901,15 +909,16 @@ export function deleteAppRows(
         ids.map((rowId) => rowKey(model, rowId)),
       );
       const keys: string[] = [];
-      let deleted = 0;
+      const deleted: AppRow[] = [];
       for (const rowId of ids) {
         const row = asAppRow(stored.get(rowKey(model, rowId))?.value);
         if (!row || (matches && !matches(row))) continue;
         keys.push(...indexKeys(model, currentDefinition, row), rowKey(model, rowId));
-        deleted++;
+        deleted.push(row);
       }
       await deleteKvMany(namespace, keys);
-      return deleted;
+      for (const row of deleted) queueRowEvent(appId, model, currentDefinition, row, null);
+      return deleted.length;
     });
   });
 }

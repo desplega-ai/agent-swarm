@@ -159,6 +159,8 @@ export type TaskRow = {
   outputSchema: string | null;
   followUpConfig: string | null;
   metadata?: string | null;
+  /** JSON array of the workflows and actions this task descends from (migration 445). */
+  originChain?: string | null;
   contextKey: string | null;
   createdAt: string;
   lastUpdatedAt: string;
@@ -739,6 +741,7 @@ export type NewTaskRow = {
   outputSchema: string | null;
   followUpConfig: string | null;
   metadata?: string | null;
+  originChain?: string | null;
   requestedByUserId: string | null;
   requestedByUserIdInherited: boolean;
   contextKey: string | null;
@@ -1063,6 +1066,8 @@ export interface TasksRepository {
   /** Sets the title only while it is NULL. */
   setTaskTitleIfUnset(taskId: string, title: string): Promise<TaskRow | null>;
   /** The stored tags JSON; null for an unknown task. */
+  /** The task's `originChain` JSON text (migration 445), or null. */
+  findTaskOriginChain(taskId: string): Promise<string | null>;
   findTaskTags(taskId: string): Promise<{ tags: string | null } | null>;
   /** Sets the tags JSON; `touch` also sets `lastUpdatedAt` to now. */
   setTaskTags(taskId: string, tagsJson: string, touch: boolean): Promise<TaskRow | null>;
@@ -1075,7 +1080,13 @@ export interface TasksRepository {
    */
   reopenFailedTask(
     id: string,
-    args: { status: "pending" | "unassigned"; agentId: string | null; now: string },
+    args: {
+      status: "pending" | "unassigned";
+      agentId: string | null;
+      now: string;
+      /** Replaces the row's `originChain`: the reopening action's chain, or null for a person. */
+      originChain: string | null;
+    },
   ): Promise<TaskRow | null>;
   /** Sets `output` and `lastUpdatedAt` = now. */
   setTaskOutput(id: string, output: string): Promise<TaskRow | null>;
@@ -1768,8 +1779,47 @@ export type AttributionReachRow = {
 /** The citation kinds whose target row can be checked. */
 export type TaskCitationTargetKind = "task" | "memory" | "page" | "script-run";
 
+/**
+ * Told of every `agent_tasks.status` change a repository write makes, inside
+ * the writing transaction, with the row as written. The app snapshots its
+ * `swarm:task.updated` event here (`src/be/db/tasks/transition-events.ts`).
+ */
+export type TaskTransitionListener = (beforeStatus: string | null, row: TaskRow) => void;
+
+let taskTransitionListener: TaskTransitionListener | null = null;
+
+/** Installs (or with null, removes) the process-wide task transition listener. */
+export function setTaskTransitionListener(listener: TaskTransitionListener | null): void {
+  taskTransitionListener = listener;
+}
+
 export abstract class BaseTasksRepository implements TasksRepository {
   constructor(protected readonly db: SqlExecutor) {}
+
+  /**
+   * Every method whose SQL sets `status` calls this with the rows it wrote
+   * (`src/tests/task-status-writes-guard.test.ts` enforces it). `before` is
+   * the status its WHERE pinned, or the one `statusBefore` read.
+   */
+  protected onTaskTransition(
+    before: string | null,
+    rows: TaskRow | readonly TaskRow[] | null,
+  ): void {
+    const listener = taskTransitionListener;
+    if (!listener || !rows) return;
+    for (const row of Array.isArray(rows) ? rows : [rows as TaskRow]) {
+      if (row.status !== before) listener(before, row);
+    }
+  }
+
+  /** The status a write whose WHERE does not pin one starts from. No read without a listener. */
+  protected async statusBefore(id: string): Promise<string | null> {
+    if (!taskTransitionListener) return null;
+    const row = await this.db.get<{ status: string }>(
+      sql`SELECT status FROM agent_tasks WHERE id = ${id}`,
+    );
+    return row?.status ?? null;
+  }
 
   // ---- agent_tasks: drafts and Slack folds ----
 
@@ -1801,7 +1851,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
     slackParticipants: string | null;
     now: string;
   }): Promise<number> {
-    const rows = await this.db.query<{ id: string }>(
+    const rows = await this.db.query<TaskRow>(
       this.writeTaskText(sql`
       UPDATE agent_tasks
          SET task = ${args.nextTask},
@@ -1809,8 +1859,9 @@ export abstract class BaseTasksRepository implements TasksRepository {
              "slackParticipants" = COALESCE(${jsonText(args.slackParticipants)}, "slackParticipants"),
              "lastUpdatedAt" = ${args.now}
          WHERE id = ${args.taskId} AND status = 'pending' AND task = ${args.expectedTask}
-         RETURNING id, task, title`),
+         RETURNING *`),
     );
+    this.onTaskTransition("pending", rows);
     return rows.length;
   }
 
@@ -2400,7 +2451,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ORDER BY priority DESC, "createdAt" ASC`);
   }
 
-  assignUnassignedTask(args: {
+  async assignUnassignedTask(args: {
     taskId: string;
     agentId: string;
     now: string;
@@ -2418,18 +2469,23 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ? sql` AND EXISTS (SELECT 1 FROM runtime_pools WHERE id = ${pool.id} AND updated_at = ${pool.updatedAt}
         AND enabled = ${true} AND (circuit_open_until IS NULL OR circuit_open_until <= ${pool.at}))`
       : EMPTY;
-    return this.db.get<TaskRow>(sql`
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET "agentId" = ${args.agentId}, status = 'pending', "lastUpdatedAt" = ${args.now},
         pool_wake_at = ${args.poolWakeAt}
       WHERE id = ${args.taskId} AND status = 'unassigned'
         AND ${this.dependenciesSatisfiedCondition("agent_tasks")}${snapshotGuard}${poolGuard} RETURNING *`);
+    this.onTaskTransition("unassigned", row);
+    return row;
   }
 
-  startTask(taskId: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async startTask(taskId: string): Promise<TaskRow | null> {
+    const before = await this.statusBefore(taskId);
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
       SET status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${nowIso}
       WHERE id = ${taskId} AND status NOT IN ${TERMINAL} RETURNING *`);
+    this.onTaskTransition(before, row);
+    return row;
   }
 
   setTaskSessionColumns(
@@ -2470,6 +2526,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
     );
   }
 
+  async findTaskOriginChain(taskId: string): Promise<string | null> {
+    const row = await this.db.get<{ originChain: string | null }>(
+      sql`SELECT "originChain" FROM agent_tasks WHERE id = ${taskId}`,
+    );
+    return row?.originChain ?? null;
+  }
+
   findTaskTags(taskId: string): Promise<{ tags: string | null } | null> {
     return this.db.get<{ tags: string | null }>(
       sql`SELECT tags FROM agent_tasks WHERE id = ${taskId}`,
@@ -2483,27 +2546,36 @@ export abstract class BaseTasksRepository implements TasksRepository {
     );
   }
 
-  finishTask(id: string, f: TaskFinish): Promise<TaskRow | null> {
+  async finishTask(id: string, f: TaskFinish): Promise<TaskRow | null> {
     const reason =
       f.failureReason === undefined ? EMPTY : sql`, "failureReason" = ${f.failureReason}`;
     const cas =
       f.expectedLastUpdatedAt === undefined
         ? EMPTY
         : sql` AND "lastUpdatedAt" = ${f.expectedLastUpdatedAt}`;
-    return this.db.get<TaskRow>(sql`
+    const before = await this.statusBefore(id);
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET status = ${f.status}, "statusKind" = ${f.statusKind}${reason},
         "finishedAt" = ${f.finishedAt}, "lastUpdatedAt" = ${nowIso}
       WHERE id = ${id} AND status NOT IN ${TERMINAL}${cas} RETURNING *`);
+    this.onTaskTransition(before, row);
+    return row;
   }
 
-  reopenFailedTask(
+  async reopenFailedTask(
     id: string,
-    args: { status: "pending" | "unassigned"; agentId: string | null; now: string },
+    args: {
+      status: "pending" | "unassigned";
+      agentId: string | null;
+      now: string;
+      originChain: string | null;
+    },
   ): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
       SET status = ${args.status},
           "agentId" = ${args.agentId},
+          "originChain" = ${args.originChain},
           "finishedAt" = NULL,
           "failureReason" = NULL,
           "statusKind" = NULL,
@@ -2526,6 +2598,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         AND "workflowRunId" IS NULL
         AND "workflowRunStepId" IS NULL
       RETURNING *`);
+    this.onTaskTransition("failed", row);
+    return row;
   }
 
   setTaskOutput(id: string, output: string): Promise<TaskRow | null> {
@@ -2557,14 +2631,16 @@ export abstract class BaseTasksRepository implements TasksRepository {
       RETURNING *`);
   }
 
-  markWorkflowStepTaskSuperseded(id: string, reason: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async markWorkflowStepTaskSuperseded(id: string, reason: string): Promise<TaskRow | null> {
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
         SET status = 'superseded',
             "statusKind" = 'workflow_retry',
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'failed' AND "failureReason" = ${reason}
         RETURNING *`);
+    this.onTaskTransition("failed", row);
+    return row;
   }
 
   /** Rewrites the `dependsOn` JSON array (SQLite `json_each`, `json_group_array`). */
@@ -2574,24 +2650,28 @@ export abstract class BaseTasksRepository implements TasksRepository {
     statuses: readonly string[],
   ): Promise<{ id: string; agentId: string | null }[]>;
 
-  pauseTask(id: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async pauseTask(id: string): Promise<TaskRow | null> {
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
         SET status = 'paused',
             was_paused = ${true},
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'in_progress'
         RETURNING *`);
+    this.onTaskTransition("in_progress", row);
+    return row;
   }
 
-  resumePausedTask(id: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async resumePausedTask(id: string): Promise<TaskRow | null> {
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
         SET status = 'in_progress',
             was_paused = ${true},
             "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} AND status = 'paused'
         RETURNING *`);
+    this.onTaskTransition("paused", row);
+    return row;
   }
 
   listPausedTasksForAgent(
@@ -2624,8 +2704,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ORDER BY t."createdAt" ASC, ${this.insertionOrder("t")} ASC`);
   }
 
-  resetOrphanedInProgressTasks(agentId: string, cutoff: string): Promise<TaskRow[]> {
-    return this.db.query<TaskRow>(sql`
+  async resetOrphanedInProgressTasks(agentId: string, cutoff: string): Promise<TaskRow[]> {
+    const rows = await this.db.query<TaskRow>(sql`
       UPDATE agent_tasks
         SET status = 'pending',
             "lastUpdatedAt" = ${nowIso}
@@ -2635,6 +2715,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
           WHERE ${this.orphanedInProgress(agentId, cutoff)}
         )
         RETURNING *`);
+    this.onTaskTransition("in_progress", rows);
+    return rows;
   }
 
   private recentlyCancelledWhere(
@@ -2684,12 +2766,15 @@ export abstract class BaseTasksRepository implements TasksRepository {
     return (await this.db.run(sql`DELETE FROM agent_tasks WHERE id = ${id}`)).changes;
   }
 
-  updateTaskProgress(id: string, progress: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async updateTaskProgress(id: string, progress: string): Promise<TaskRow | null> {
+    const before = await this.statusBefore(id);
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET progress = ${progress},
         status = CASE WHEN status IN ${TERMINAL} THEN status ELSE 'in_progress' END,
         "lastUpdatedAt" = ${nowIso}
         WHERE id = ${id} RETURNING *`);
+    this.onTaskTransition(before, row);
+    return row;
   }
 
   // ---- human-free classification ----
@@ -3487,7 +3572,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         "agentmailInboxId", "agentmailMessageId", "agentmailThreadId",
         "mentionMessageId", "mentionChannelId", dir, "parentTaskId", "dispatchedByTaskId", model,
         "modelTier", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
-        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", metadata, "requestedByUserId",
+        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", metadata, "originChain", "requestedByUserId",
         "requestedByUserIdInherited", "contextKey", "routingAffinity", "swarmVersion", "createdAt",
         "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId"
       ) VALUES (
@@ -3503,7 +3588,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.effort}, ${r.profile},
         ${r.modelGroup}, ${jsonText(r.fallbackHops)}, ${r.scheduleId},
         ${r.workflowRunId}, ${r.workflowRunStepId}, ${jsonText(r.outputSchema)}, ${jsonText(r.followUpConfig)},
-        ${jsonText(r.metadata ?? null)},
+        ${jsonText(r.metadata ?? null)}, ${r.originChain ?? null},
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},
         ${r.routingAffinity}, ${r.swarmVersion}, ${r.createdAt}, ${r.lastUpdatedAt},
         ${r.created_by}, ${r.updated_by}, ${r.isHumanFree}, ${r.sourceStepId}, ${r.sourceScriptRunId}
@@ -3520,8 +3605,8 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${jsonText(r.continuity_candidates)}, ${r.created_by}, ${r.updated_by})`);
   }
 
-  claimUnassignedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async claimUnassignedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
       SET "agentId" = ${agentId}, status = 'in_progress', "claimEpoch" = "claimEpoch" + 1, "lastUpdatedAt" = ${now}
       WHERE id = (
@@ -3529,13 +3614,15 @@ export abstract class BaseTasksRepository implements TasksRepository {
         WHERE t.id = ${taskId} AND t.status = 'unassigned'
           AND ${this.dependenciesSatisfiedCondition("t")}${forUpdateSkipLocked}
       ) AND status = 'unassigned' RETURNING *`);
+    this.onTaskTransition("unassigned", row);
+    return row;
   }
 
   lockTask(taskId: string): Promise<TaskRow | null> {
     return this.db.get<TaskRow>(sql`SELECT * FROM agent_tasks WHERE id = ${taskId}${forUpdate}`);
   }
 
-  releaseTaskToPool(
+  async releaseTaskToPool(
     taskId: string,
     now: string,
     wake?: { agentId: string | null; poolWakeAt: string | null },
@@ -3544,37 +3631,52 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ? sql` AND status = 'pending' AND "agentId" = ${wake.agentId} AND pool_wake_at = ${wake.poolWakeAt}
           AND COALESCE(routing_reason, '') != 'human_pinned'`
       : EMPTY;
-    return this.db.get<TaskRow>(sql`
+    const before = await this.statusBefore(taskId);
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
       SET "agentId" = NULL, status = 'unassigned', "lastUpdatedAt" = ${now}, pool_wake_at = NULL
       WHERE id = ${taskId} AND status IN ('pending', 'in_progress')${wakeGuard}
       RETURNING *`);
+    this.onTaskTransition(before, row);
+    return row;
   }
 
-  acceptOfferedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async acceptOfferedTask(taskId: string, agentId: string, now: string): Promise<TaskRow | null> {
+    const before = await this.statusBefore(taskId);
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
       SET "agentId" = ${agentId}, status = 'pending', "acceptedAt" = ${now}, "lastUpdatedAt" = ${now}
       WHERE id = ${taskId} AND status IN ('offered', 'reviewing') RETURNING *`);
+    this.onTaskTransition(before, row);
+    return row;
   }
 
-  rejectOfferedTask(taskId: string, reason: string | null, now: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async rejectOfferedTask(
+    taskId: string,
+    reason: string | null,
+    now: string,
+  ): Promise<TaskRow | null> {
+    const before = await this.statusBefore(taskId);
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
       SET status = 'unassigned', "offeredTo" = NULL, "offeredAt" = NULL,
         "rejectionReason" = ${reason}, "lastUpdatedAt" = ${now}, pool_wake_at = NULL
       WHERE id = ${taskId} AND status IN ('offered', 'reviewing') RETURNING *`);
+    this.onTaskTransition(before, row);
+    return row;
   }
 
-  moveTaskStatus(
+  async moveTaskStatus(
     taskId: string,
     from: TaskStatus,
     to: TaskStatus,
     now: string,
   ): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET status = ${to}, "lastUpdatedAt" = ${now}
       WHERE id = ${taskId} AND status = ${from} RETURNING *`);
+    this.onTaskTransition(from, row);
+    return row;
   }
 
   private readonly draftTarget = sql`CASE
@@ -3583,11 +3685,13 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ELSE 'unassigned'
     END`;
 
-  promoteDraftTask(taskId: string, now: string): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+  async promoteDraftTask(taskId: string, now: string): Promise<TaskRow | null> {
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks SET status = ${this.draftTarget}, "lastUpdatedAt" = ${now}
       WHERE id = ${taskId} AND status = 'draft'
       RETURNING *`);
+    this.onTaskTransition("draft", row);
+    return row;
   }
 
   async refreshDraftTaskLease(taskId: string, now: string): Promise<void> {
@@ -3596,30 +3700,33 @@ export abstract class BaseTasksRepository implements TasksRepository {
   }
 
   async promoteDraftsIdleSince(cutoff: string, now: string): Promise<number> {
-    const result = await this.db.run(sql`
+    const rows = await this.db.query<TaskRow>(sql`
       UPDATE agent_tasks SET status = ${this.draftTarget}, "lastUpdatedAt" = ${now}
-      WHERE status = 'draft' AND "lastUpdatedAt" < ${cutoff}`);
-    return result.changes;
+      WHERE status = 'draft' AND "lastUpdatedAt" < ${cutoff} RETURNING *`);
+    this.onTaskTransition("draft", rows);
+    return rows.length;
   }
 
   async releaseReviewingIdleSince(cutoff: string, now: string): Promise<number> {
-    const result = await this.db.run(sql`
+    const rows = await this.db.query<TaskRow>(sql`
       UPDATE agent_tasks SET status = 'offered', "lastUpdatedAt" = ${now}
-      WHERE status = 'reviewing' AND "lastUpdatedAt" < ${cutoff}`);
-    return result.changes;
+      WHERE status = 'reviewing' AND "lastUpdatedAt" < ${cutoff} RETURNING *`);
+    this.onTaskTransition("reviewing", rows);
+    return rows.length;
   }
 
   async releaseOffersOfOfflineAgents(now: string, reachable: readonly string[]): Promise<number> {
     const keep = reachable.length ? sql` AND "offeredTo" NOT IN (${sqlList(reachable)})` : EMPTY;
-    const result = await this.db.run(sql`
+    const rows = await this.db.query<TaskRow>(sql`
       UPDATE agent_tasks
       SET status = 'unassigned', "offeredTo" = NULL, "offeredAt" = NULL, "lastUpdatedAt" = ${now}
       WHERE status = 'offered'
         AND "offeredTo" IS NOT NULL${keep}
         AND NOT EXISTS (
           SELECT 1 FROM agents WHERE agents.id = agent_tasks."offeredTo" AND agents.status != 'offline'
-        )`);
-    return result.changes;
+        ) RETURNING *`);
+    this.onTaskTransition("offered", rows);
+    return rows.length;
   }
 
   listOfferedTasksForAgent(agentId: string): Promise<TaskRow[]> {
@@ -3718,15 +3825,17 @@ export abstract class BaseTasksRepository implements TasksRepository {
       ORDER BY "createdAt" ASC, ${this.insertionOrder()} ASC`);
   }
 
-  failPendingTask(
+  async failPendingTask(
     taskId: string,
     f: { status: TaskStatus; statusKind: string; failureReason: string; now: string },
   ): Promise<TaskRow | null> {
-    return this.db.get<TaskRow>(sql`
+    const row = await this.db.get<TaskRow>(sql`
       UPDATE agent_tasks
       SET status = ${f.status}, "statusKind" = ${f.statusKind}, "failureReason" = ${f.failureReason},
         "finishedAt" = ${f.now}, "lastUpdatedAt" = ${f.now}
       WHERE id = ${taskId} AND status = 'pending' RETURNING *`);
+    this.onTaskTransition("pending", row);
+    return row;
   }
 
   listStaleUnassignedAffinityTasks(cutoff: string): Promise<TaskRow[]> {

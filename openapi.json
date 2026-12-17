@@ -6517,7 +6517,11 @@
                         "github.check_suite.completed",
                         "jira.issue.assigned",
                         "jira.issue.commented",
-                        "jira.issue.transitioned"
+                        "jira.issue.transitioned",
+                        "app.row.created",
+                        "app.row.updated",
+                        "app.row.deleted",
+                        "swarm:task.updated"
                       ]
                     },
                     "match": {
@@ -6547,6 +6551,38 @@
                           "type": "string",
                           "minLength": 1,
                           "description": "Jira status the issue moved to (payload `status`). Compared case-insensitively."
+                        },
+                        "appId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "App id (payload `appId`). Required on `app.row.*`. Compared exactly."
+                        },
+                        "model": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Model name (payload `model`). Compared exactly."
+                        },
+                        "changed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1,
+                          "description": "Start when any of these columns changed (payload `changed`)."
+                        },
+                        "where": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "string",
+                              "maxLength": 2048
+                            }
+                          ],
+                          "description": "Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{\"after.status\": \"failed\"}`), or a JS predicate source `(payload) => boolean`."
                         }
                       },
                       "additionalProperties": false,
@@ -7449,7 +7485,11 @@
                         "github.check_suite.completed",
                         "jira.issue.assigned",
                         "jira.issue.commented",
-                        "jira.issue.transitioned"
+                        "jira.issue.transitioned",
+                        "app.row.created",
+                        "app.row.updated",
+                        "app.row.deleted",
+                        "swarm:task.updated"
                       ]
                     },
                     "match": {
@@ -7479,6 +7519,38 @@
                           "type": "string",
                           "minLength": 1,
                           "description": "Jira status the issue moved to (payload `status`). Compared case-insensitively."
+                        },
+                        "appId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "App id (payload `appId`). Required on `app.row.*`. Compared exactly."
+                        },
+                        "model": {
+                          "type": "string",
+                          "minLength": 1,
+                          "description": "Model name (payload `model`). Compared exactly."
+                        },
+                        "changed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "minItems": 1,
+                          "description": "Start when any of these columns changed (payload `changed`)."
+                        },
+                        "where": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": {}
+                            },
+                            {
+                              "type": "string",
+                              "maxLength": 2048
+                            }
+                          ],
+                          "description": "Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{\"after.status\": \"failed\"}`), or a JS predicate source `(payload) => boolean`."
                         }
                       },
                       "additionalProperties": false,
@@ -82079,7 +82151,11 @@
                                 "github.check_suite.completed",
                                 "jira.issue.assigned",
                                 "jira.issue.commented",
-                                "jira.issue.transitioned"
+                                "jira.issue.transitioned",
+                                "app.row.created",
+                                "app.row.updated",
+                                "app.row.deleted",
+                                "swarm:task.updated"
                               ]
                             },
                             "match": {
@@ -82109,6 +82185,38 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "description": "Jira status the issue moved to (payload `status`). Compared case-insensitively."
+                                },
+                                "appId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "description": "App id (payload `appId`). Required on `app.row.*`. Compared exactly."
+                                },
+                                "model": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "description": "Model name (payload `model`). Compared exactly."
+                                },
+                                "changed": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "minItems": 1,
+                                  "description": "Start when any of these columns changed (payload `changed`)."
+                                },
+                                "where": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": {}
+                                    },
+                                    {
+                                      "type": "string",
+                                      "maxLength": 2048
+                                    }
+                                  ],
+                                  "description": "Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{\"after.status\": \"failed\"}`), or a JS predicate source `(payload) => boolean`."
                                 }
                               },
                               "additionalProperties": false,
@@ -82674,7 +82782,11 @@
                                 "github.check_suite.completed",
                                 "jira.issue.assigned",
                                 "jira.issue.commented",
-                                "jira.issue.transitioned"
+                                "jira.issue.transitioned",
+                                "app.row.created",
+                                "app.row.updated",
+                                "app.row.deleted",
+                                "swarm:task.updated"
                               ]
                             },
                             "match": {
@@ -82704,6 +82816,38 @@
                                   "type": "string",
                                   "minLength": 1,
                                   "description": "Jira status the issue moved to (payload `status`). Compared case-insensitively."
+                                },
+                                "appId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "description": "App id (payload `appId`). Required on `app.row.*`. Compared exactly."
+                                },
+                                "model": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "description": "Model name (payload `model`). Compared exactly."
+                                },
+                                "changed": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  },
+                                  "minItems": 1,
+                                  "description": "Start when any of these columns changed (payload `changed`)."
+                                },
+                                "where": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": {}
+                                    },
+                                    {
+                                      "type": "string",
+                                      "maxLength": 2048
+                                    }
+                                  ],
+                                  "description": "Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{\"after.status\": \"failed\"}`), or a JS predicate source `(payload) => boolean`."
                                 }
                               },
                               "additionalProperties": false,

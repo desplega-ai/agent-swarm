@@ -190,6 +190,8 @@ export async function createTaskWithSiblingAwareness(
     origin?: TaskCreateOrigin;
     allowCustomModel?: boolean;
     slack?: TaskCreateEvent["slack"];
+    /** Ontology origin chain, server-set (an action's task). */
+    originChain?: string[];
   } = {},
 ): Promise<AgentTask> {
   const { description: d, options: o } = await prepareTaskWithSiblingAwareness(
@@ -197,5 +199,5 @@ export async function createTaskWithSiblingAwareness(
     options,
     args,
   );
-  return await createTaskExtended(d, o);
+  return await createTaskExtended(d, o, { originChain: args.originChain });
 }

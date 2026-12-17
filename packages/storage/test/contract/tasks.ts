@@ -752,6 +752,7 @@ export function tasksContract(engine: ContractEngine): void {
         status: "pending",
         agentId: "worker-1",
         now: T1,
+        originChain: '["workflow:w1"]',
       });
       expect(reopened).toMatchObject({
         id: "failed-task",
@@ -764,6 +765,7 @@ export function tasksContract(engine: ContractEngine): void {
         notifiedAt: null,
         was_paused: 0,
         lastUpdatedAt: T1,
+        originChain: '["workflow:w1"]',
       });
 
       // Non-failed task cannot be reopened
@@ -772,6 +774,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
 
@@ -781,6 +784,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
 
@@ -790,6 +794,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
 
@@ -813,6 +818,7 @@ export function tasksContract(engine: ContractEngine): void {
           status: "unassigned",
           agentId: null,
           now: T1,
+          originChain: null,
         }),
       ).toBeNull();
     });

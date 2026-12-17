@@ -1,0 +1,138 @@
+/**
+ * Who may listen to row and task events. An event run acts as the workflow's
+ * creator (`decideWorkflowRunPrincipal`), so the creator must be able to read
+ * what the event carries: checked when the workflow is saved, and again per
+ * delivery, since access can be revoked after the save.
+ */
+import { getAgentById } from "../be/db/agents";
+import { getUserGrant } from "../be/rbac-roles";
+import { can, isRbacEnabled } from "../rbac";
+import type { RbacPrincipal } from "../rbac/types";
+import { isOntologyEventName, type TriggerConfig, type Workflow } from "../types";
+import { compileStringFilter } from "./wait-filter";
+
+type Creator = Pick<Workflow, "createdByAgentId" | "createdBy">;
+type EventTrigger = Extract<TriggerConfig, { type: "event" }>;
+
+/** The workflow's creator: its agent, else its person, else the operator key. */
+async function creatorPrincipal(workflow: Creator): Promise<RbacPrincipal> {
+  if (workflow.createdByAgentId) {
+    const agent = await getAgentById(workflow.createdByAgentId);
+    return {
+      kind: "agent",
+      agentId: workflow.createdByAgentId,
+      isLead: agent?.isLead ?? false,
+    };
+  }
+  if (workflow.createdBy) {
+    const grant = isRbacEnabled() ? await getUserGrant(workflow.createdBy) : undefined;
+    return { kind: "user", userId: workflow.createdBy, grant };
+  }
+  return { kind: "operator" };
+}
+
+function wherePins(where: unknown, path: string, value: string): boolean {
+  return (
+    !!where &&
+    typeof where === "object" &&
+    !Array.isArray(where) &&
+    (where as Record<string, unknown>)[path] === value
+  );
+}
+
+/**
+ * Save-time check of one trigger. `app.row.*`: the creator holds `app.use` on
+ * `match.appId`. `swarm:task.updated`: the creator passes `task.read.own`,
+ * which every agent and the operator do (agents read any task today); a person
+ * must pin `where["after.requestedByUserId"]` to their own id, since they read
+ * only the tasks they requested. A string `where` must compile.
+ */
+export async function ontologyTriggerSaveError(
+  workflow: Creator,
+  trigger: EventTrigger,
+): Promise<string | null> {
+  if (!isOntologyEventName(trigger.eventName)) return null;
+  const where = trigger.match?.where;
+  if (typeof where === "string") {
+    try {
+      await compileStringFilter(where);
+    } catch (err) {
+      return `${trigger.eventName} match.where: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+  const principal = await creatorPrincipal(workflow);
+  if (trigger.eventName === "swarm:task.updated") {
+    if (principal.kind === "user" && !wherePins(where, "after.requestedByUserId", principal.userId))
+      return `${trigger.eventName}: a person's workflow must set match.where["after.requestedByUserId"] to their own user id`;
+    // With the pin, the tasks it can see are the person's own: they still need the verb in role mode.
+    const decision = can({
+      principal,
+      verb: "task.read.own",
+      resource: {
+        kind: "task",
+        taskId: "",
+        requestedByUserId: principal.kind === "user" ? principal.userId : null,
+      },
+      source: "http",
+    });
+    return decision.allow ? null : `${trigger.eventName}: ${decision.reason}`;
+  }
+  const appId = trigger.match?.appId ?? "";
+  const decision = can({
+    principal,
+    verb: "app.use",
+    resource: { kind: "app", appId },
+    source: "http",
+  });
+  return decision.allow ? null : `${trigger.eventName} on app ${appId}: ${decision.reason}`;
+}
+
+/** Errors of every row or task event trigger in `triggers`, for the save routes. */
+export async function ontologyTriggerSaveErrors(
+  workflow: Creator,
+  triggers: readonly TriggerConfig[] | undefined,
+): Promise<string[]> {
+  const errors: string[] = [];
+  for (const trigger of triggers ?? []) {
+    if (trigger.type !== "event") continue;
+    const error = await ontologyTriggerSaveError(workflow, trigger);
+    if (error) errors.push(error);
+  }
+  return errors;
+}
+
+/**
+ * Dispatch-time check: the creator may still read this row or task. Returns
+ * the reason to skip the workflow, or null.
+ */
+export async function ontologyDeliveryReadError(
+  workflow: Creator,
+  eventName: string,
+  payload: Record<string, unknown>,
+): Promise<string | null> {
+  const principal = await creatorPrincipal(workflow);
+  if (eventName === "swarm:task.updated") {
+    const after = (payload.after ?? payload.before ?? {}) as Record<string, unknown>;
+    const str = (value: unknown) => (typeof value === "string" ? value : null);
+    const decision = can({
+      principal,
+      verb: "task.read.own",
+      resource: {
+        kind: "task",
+        taskId: String(payload.rowId ?? ""),
+        requestedByUserId: str(after.requestedByUserId),
+        creatorAgentId: str(after.creatorAgentId),
+        agentId: str(after.agentId),
+      },
+      source: "http",
+    });
+    return decision.allow ? null : decision.reason;
+  }
+  const decision = can({
+    principal,
+    verb: "app.use",
+    resource: { kind: "app", appId: String(payload.appId ?? "") },
+    source: "http",
+  });
+  return decision.allow ? null : decision.reason;
+}

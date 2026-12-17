@@ -8,6 +8,7 @@ import {
   type WorkflowRunStepStatus,
   type WorkflowRunSummary,
 } from "../../types";
+import { parseOriginChain } from "../../utils/origin-chain";
 import { scrubSecrets } from "../../utils/secret-scrubber";
 import { normalizeDate, normalizeDateRequired } from "../date-utils";
 import { scrubJsonValue } from "../scrub-json";
@@ -103,6 +104,11 @@ export async function getWorkflowRunPrincipalRow(
   runId: string,
 ): Promise<{ principal: string | null; triggeredByAgentId: string | null } | null> {
   return workflowsRepo().getRunPrincipal(runId);
+}
+
+/** The run's ontology origin chain (migration 445); empty outside row and task event chains. */
+export async function getWorkflowRunOriginChain(runId: string): Promise<string[]> {
+  return parseOriginChain(await workflowsRepo().getRunOriginChain(runId));
 }
 
 export async function getWorkflowRunSummary(id: string): Promise<WorkflowRunSummary | null> {

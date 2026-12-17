@@ -3422,8 +3422,28 @@ export const WORKFLOW_EVENT_TRIGGER_NAMES = [
   "jira.issue.assigned",
   "jira.issue.commented",
   "jira.issue.transitioned",
+  "app.row.created",
+  "app.row.updated",
+  "app.row.deleted",
+  "swarm:task.updated",
 ] as const;
 export type WorkflowEventTriggerName = (typeof WORKFLOW_EVENT_TRIGGER_NAMES)[number];
+
+/**
+ * App row and task record events. Dispatched after commit straight to event
+ * triggers, never onto the workflow bus, so no `wait` node can receive them.
+ */
+export const ONTOLOGY_EVENT_NAMES = [
+  "app.row.created",
+  "app.row.updated",
+  "app.row.deleted",
+  "swarm:task.updated",
+] as const satisfies readonly WorkflowEventTriggerName[];
+export type OntologyEventName = (typeof ONTOLOGY_EVENT_NAMES)[number];
+
+export function isOntologyEventName(name: string): name is OntologyEventName {
+  return (ONTOLOGY_EVENT_NAMES as readonly string[]).includes(name);
+}
 
 const matchValue = (what: string) =>
   z.string().trim().min(1).describe(`${what} Compared case-insensitively.`);
@@ -3439,6 +3459,21 @@ export const EventTriggerMatchSchema = z
       "Assignee. On an `assigned` event, the new assignee (GitHub login, Jira display name or accountId); otherwise any current assignee.",
     ),
     status: matchValue("Jira status the issue moved to (payload `status`)."),
+    appId: z
+      .string()
+      .trim()
+      .min(1)
+      .describe("App id (payload `appId`). Required on `app.row.*`. Compared exactly."),
+    model: z.string().trim().min(1).describe("Model name (payload `model`). Compared exactly."),
+    changed: z
+      .array(z.string().min(1))
+      .min(1)
+      .describe("Start when any of these columns changed (payload `changed`)."),
+    where: z
+      .union([z.record(z.string(), z.unknown()), z.string().max(2048)])
+      .describe(
+        'Wait-filter over the whole event payload: an object of dot paths compared by deep equality (`{"after.status": "failed"}`), or a JS predicate source `(payload) => boolean`.',
+      ),
   })
   .partial()
   .strict()
@@ -3452,6 +3487,8 @@ export type EventTriggerMatchField = keyof EventTriggerMatch;
 export function eventTriggerMatchFields(eventName: string): EventTriggerMatchField[] {
   if (eventName.startsWith("github.")) return ["repo", "label", "assignee"];
   if (eventName.startsWith("jira.")) return ["project", "label", "assignee", "status"];
+  if (eventName.startsWith("app.row.")) return ["appId", "model", "changed", "where"];
+  if (eventName === "swarm:task.updated") return ["changed", "where"];
   return [];
 }
 
@@ -3513,6 +3550,18 @@ export const TriggerConfigSchema = z
           });
         }
       }
+    }
+    if (
+      trigger.type === "event" &&
+      trigger.eventName.startsWith("app.row.") &&
+      !trigger.match?.appId
+    ) {
+      // Model names are app-local: without the app the trigger would fire on every app.
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `match.appId is required on ${trigger.eventName}`,
+        path: ["match", "appId"],
+      });
     }
     if (trigger.type === "webhook" && trigger.verification && !trigger.hmacSecret) {
       ctx.addIssue({

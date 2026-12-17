@@ -383,6 +383,9 @@
       "pending": "unassigned: no batch yet scrubs this writer"
     },
     "metadata": "scrubbed",
+    "originChain": {
+      "exempt": "identifier"
+    },
     "credentialKeySuffix": {
       "pending": "unassigned: no batch yet scrubs this writer"
     },
@@ -3979,6 +3982,9 @@
       "exempt": "identifier"
     },
     "workflowId": {
+      "exempt": "identifier"
+    },
+    "originChain": {
       "exempt": "identifier"
     },
     "status": {
