@@ -69,6 +69,7 @@ const TaskFollowUpModifySchema = CreateTaskOptionsSchema.pick({
   agentId: true,
   priority: true,
   followUpConfig: true,
+  metadata: true,
 })
   .partial()
   .extend({ description: z.string().trim().min(1).optional() })
@@ -1023,6 +1024,7 @@ export async function createWorkerTaskFollowUp(args: {
         slackThreadTs: task.slackThreadTs,
         slackUserId: task.slackUserId,
         followUpConfig: changes.followUpConfig,
+        metadata: changes.metadata,
         // The Lead reviews the worker's result here; it is not producing the
         // worker's structured output, so it must not inherit that contract.
         inheritParentOutputSchema: false,
@@ -1392,6 +1394,7 @@ export async function createResumeFollowUp(args: {
     // Same work, new session: the creator's onCompleted/onFailed must still
     // fire when this resume finishes.
     inheritParentFollowUpConfig: true,
+    inheritParentMetadata: true,
     routingAffinity,
     ...resumeModelSelection(parent, args.fallback),
   });
