@@ -40,6 +40,55 @@ export function appUpdateText(running: string, deployed: string | null): string 
   return `Dashboard update: new build of v${deployed}`;
 }
 
+/**
+ * A newer deploy is live. `version` is null when its manifest does not say.
+ * `chunkFailed`: a chunk of this build failed to load, which proves its files
+ * are gone whatever the manifest says next.
+ */
+export interface PendingAppUpdate {
+  version: string | null;
+  chunkFailed: boolean;
+}
+
+/**
+ * The pending update after a `/version.json` read. A different build marks it
+ * pending. The running build again (a rollback, a reverted deploy) clears an
+ * update that only the manifest reported; one a chunk failure proved stays,
+ * without naming the rolled-back version.
+ */
+export function pendingAfterManifest(
+  current: PendingAppUpdate | null,
+  manifest: { buildId: string; version: string | null } | null,
+  running: string,
+): PendingAppUpdate | null {
+  if (!manifest) return current;
+  const chunkFailed = current?.chunkFailed ?? false;
+  if (manifest.buildId !== running) return { version: manifest.version, chunkFailed };
+  return chunkFailed ? { version: null, chunkFailed } : null;
+}
+
+/** The pending update after a chunk of this build failed to load. */
+export function pendingAfterChunkError(current: PendingAppUpdate | null): PendingAppUpdate {
+  return { version: current?.version ?? null, chunkFailed: true };
+}
+
+/**
+ * Whether a route change should full-load the new build. Only with an update
+ * pending, only for a new pathname (filters and tabs rewrite the search params
+ * in place, and a reload there drops what the user typed), and never while a
+ * send is in flight: a reload aborts its uploads and requests, so the page
+ * stays client-side until the next page change after the send settles.
+ */
+export function shouldLoadUpdateOnNavigation(args: {
+  pending: PendingAppUpdate | null;
+  fromPathname: string;
+  toPathname: string;
+  sending: boolean;
+}): boolean {
+  if (!args.pending || args.sending) return false;
+  return args.fromPathname !== args.toPathname;
+}
+
 const CHUNK_ERROR_PATTERNS = [
   // Chromium
   "Failed to fetch dynamically imported module",

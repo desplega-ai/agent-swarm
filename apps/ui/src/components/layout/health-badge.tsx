@@ -62,6 +62,8 @@ export const HEALTH_LABEL: Record<StatusHealth, string> = {
 };
 
 export const APP_UPDATE_LABEL = "Dashboard update available";
+/** Orange (`status-warning`), apart from the yellow of degraded health. */
+export const APP_UPDATE_DOT_CLASS = "bg-status-warning";
 
 /**
  * Dot colour and label for the header. Failing health keeps its colour; a
@@ -70,7 +72,7 @@ export const APP_UPDATE_LABEL = "Dashboard update available";
  */
 export function healthDotState(health: StatusHealth, updatePending: boolean) {
   if (!updatePending) return { dot: HEALTH_DOT_CLASS[health], label: HEALTH_LABEL[health] };
-  if (health === "ok") return { dot: "bg-status-pending", label: APP_UPDATE_LABEL };
+  if (health === "ok") return { dot: APP_UPDATE_DOT_CLASS, label: APP_UPDATE_LABEL };
   return { dot: HEALTH_DOT_CLASS[health], label: `${HEALTH_LABEL[health]}, ${APP_UPDATE_LABEL}` };
 }
 
@@ -151,6 +153,37 @@ export function HealthBadge({
         className="max-h-(--radix-popover-content-available-height) w-[26rem] max-w-[calc(100vw-1rem)] space-y-3 overflow-y-auto"
       >
         <HealthPopoverBody status={status} onNavigate={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * The header dot when `/status` is missing (an older API) while a dashboard
+ * update is pending: orange, and a click opens the update with its Reload.
+ */
+export function AppUpdateBadge({ className }: { className?: string }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`Swarm health: ${APP_UPDATE_LABEL}`}
+          className={cn(
+            "hit-area flex items-center rounded-md text-muted-foreground",
+            "hover:bg-accent transition-colors data-[state=open]:bg-accent",
+            className,
+          )}
+        >
+          <span className={cn("size-2 rounded-full", APP_UPDATE_DOT_CLASS)} />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        aria-label="Dashboard update"
+        className="w-[26rem] max-w-[calc(100vw-1rem)]"
+      >
+        <AppUpdateNotice />
       </PopoverContent>
     </Popover>
   );

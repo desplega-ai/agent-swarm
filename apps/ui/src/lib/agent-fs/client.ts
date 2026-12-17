@@ -7,6 +7,7 @@
 // into the page.
 
 import { scrubSecretText } from "../scrub-secrets";
+import { trackWrite } from "../writes-in-flight";
 import type {
   HealthResponse,
   MeResponse,
@@ -68,13 +69,15 @@ async function send(url: string, opts: RequestOptions = {}): Promise<Response> {
 
   let res: Response;
   try {
-    res = await fetch(url, {
-      method: opts.method ?? "GET",
-      headers,
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-      signal: opts.signal,
-      cache: opts.cache,
-    });
+    res = await trackWrite(opts.method, () =>
+      fetch(url, {
+        method: opts.method ?? "GET",
+        headers,
+        body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+        signal: opts.signal,
+        cache: opts.cache,
+      }),
+    );
   } catch (err) {
     // Let react-query see its own cancellation.
     if (opts.signal?.aborted) throw err;
@@ -206,7 +209,7 @@ export class AgentFsClient {
   ): Promise<WriteResult> {
     const url = this.getRawUrl(orgId, driveId, path.replace(/^\/+/, ""));
     const apiKey = this.#apiKey;
-    return new Promise<WriteResult>((resolve, reject) => {
+    const upload = new Promise<WriteResult>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open("PUT", url);
       xhr.responseType = "text";
@@ -257,6 +260,8 @@ export class AgentFsClient {
       opts.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
       xhr.send(body);
     });
+    // In flight until it answers, like every write (`lib/writes-in-flight.ts`).
+    return trackWrite("PUT", () => upload);
   }
 
   /**

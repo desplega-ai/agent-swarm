@@ -7,7 +7,7 @@ import { SunIcon } from "@/components/icons/sun";
 import { ImprovementHeaderButton } from "@/components/improvements/improvement-header-button";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { SetupPill } from "@/components/onboarding/setup-pill";
-import { pendingAppUpdateText, usePendingAppUpdate } from "@/components/shared/app-update-prompt";
+import { usePendingAppUpdate } from "@/components/shared/app-update-prompt";
 import { useOpenCommandMenu } from "@/components/shared/command-menu";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -22,7 +22,7 @@ import { modKeyLabel } from "@/lib/approval-shortcuts";
 import { isDemoMode } from "@/lib/deployment-config";
 import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "./breadcrumbs";
-import { APP_UPDATE_LABEL, HealthBadge } from "./health-badge";
+import { AppUpdateBadge, HealthBadge } from "./health-badge";
 import { PhoneHeaderMenu } from "./phone-header-menu";
 import { WrappedHeaderButton } from "./wrapped-header-button";
 
@@ -67,6 +67,9 @@ function PhoneHeader() {
         <PhoneDisconnected message={connectionErrorMessage} />
       ) : status && (status.health !== "ok" || updatePending) ? (
         <HealthBadge status={status} className="h-11 min-w-11 justify-center" />
+      ) : !status && updatePending ? (
+        // `/status` 404 (older API): no health badge, so the update gets its own.
+        <AppUpdateBadge className="h-11 min-w-11 justify-center" />
       ) : null}
       <Button
         variant="ghost"
@@ -133,33 +136,30 @@ function DesktopHeader() {
 
   // Aggregate health (components/layout/health-badge.tsx), seated inside the
   // right-hand utility group so there is no loose floating dot next to DEV.
-  // `/status` 404 (older API) falls back to the binary /health probe.
+  // `/status` 404 (older API) falls back to the binary /health probe, and a
+  // pending dashboard update to its own orange dot with the Reload.
   const healthEl = status ? (
     <HealthBadge status={status} compact className="size-7 justify-center px-0" />
+  ) : isHealthy && update ? (
+    <AppUpdateBadge className="size-7 justify-center" />
   ) : (
     <Tooltip>
       <TooltipTrigger asChild>
         <output
           className="flex size-7 cursor-default items-center justify-center rounded-md text-muted-foreground"
-          aria-label={
-            isHealthy
-              ? `Swarm health: ${update ? APP_UPDATE_LABEL : "API online"}`
-              : "Swarm health: Disconnected"
-          }
+          aria-label={isHealthy ? "Swarm health: API online" : "Swarm health: Disconnected"}
         >
           <span
             className={cn(
               "size-2 rounded-full",
-              !isHealthy ? "bg-status-error" : update ? "bg-status-pending" : "bg-status-success",
+              isHealthy ? "bg-status-success" : "bg-status-error",
             )}
           />
         </output>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-xs text-balance">
         {isHealthy
-          ? update
-            ? `${pendingAppUpdateText(update)}. Applies when you open another page.`
-            : "API online"
+          ? "API online"
           : connectionErrorMessage
             ? `Connection failed: ${connectionErrorMessage}${activeConnection ? ` (${activeConnection.apiUrl})` : ""}`
             : "Connecting…"}

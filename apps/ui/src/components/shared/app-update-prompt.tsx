@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { type ComponentType, lazy, useEffect, useSyncExternalStore } from "react";
 import type { createBrowserRouter } from "react-router-dom";
@@ -7,23 +8,33 @@ import {
   appUpdateText,
   BUILD_ID_META_NAME,
   isChunkLoadError,
+  type PendingAppUpdate,
   parseVersionManifest,
+  pendingAfterChunkError,
+  pendingAfterManifest,
+  shouldLoadUpdateOnNavigation,
   VERSION_FILE_PATH,
 } from "@/lib/app-version";
+import { writesInFlight } from "@/lib/writes-in-flight";
 
 const CHECK_INTERVAL_MS = 5 * 60_000;
 /** Focus and visibility events can fire in bursts; one fetch per window is enough. */
 const MIN_CHECK_GAP_MS = 30_000;
 
-/** A newer deploy is live; `version` is null when its manifest does not say. */
-type PendingUpdate = { version: string | null };
-
-let pendingUpdate: PendingUpdate | null = null;
+let pendingUpdate: PendingAppUpdate | null = null;
 let lastCheckAt = 0;
 const listeners = new Set<() => void>();
 
-function setPendingUpdate(next: PendingUpdate) {
-  if (pendingUpdate?.version === next.version) return;
+function setPendingUpdate(next: PendingAppUpdate | null) {
+  if (
+    pendingUpdate === next ||
+    (pendingUpdate &&
+      next &&
+      pendingUpdate.version === next.version &&
+      pendingUpdate.chunkFailed === next.chunkFailed)
+  ) {
+    return;
+  }
   pendingUpdate = next;
   for (const listener of listeners) listener();
 }
@@ -34,12 +45,12 @@ function subscribe(listener: () => void) {
 }
 
 /** The pending dashboard update, or null while this tab runs the deployed build. */
-export function usePendingAppUpdate(): PendingUpdate | null {
+export function usePendingAppUpdate(): PendingAppUpdate | null {
   return useSyncExternalStore(subscribe, () => pendingUpdate);
 }
 
 /** The pending-update line for this tab, e.g. "Dashboard update: v2.19.6 → v2.20.0". */
-export function pendingAppUpdateText(update: PendingUpdate): string {
+export function pendingAppUpdateText(update: PendingAppUpdate): string {
   return appUpdateText(__APP_VERSION__, update.version);
 }
 
@@ -70,7 +81,7 @@ async function checkForNewVersion(running: string) {
   if (now - lastCheckAt < MIN_CHECK_GAP_MS) return;
   lastCheckAt = now;
   const manifest = await fetchDeployedManifest();
-  if (manifest && manifest.buildId !== running) setPendingUpdate({ version: manifest.version });
+  setPendingUpdate(pendingAfterManifest(pendingUpdate, manifest, running));
 }
 
 /**
@@ -79,7 +90,7 @@ async function checkForNewVersion(running: string) {
  * the version check below says which version is live.
  */
 export function reportStaleChunk() {
-  if (!pendingUpdate) setPendingUpdate({ version: null });
+  setPendingUpdate(pendingAfterChunkError(pendingUpdate));
   const running = runningBuildId();
   if (running) void checkForNewVersion(running);
 }
@@ -90,22 +101,27 @@ type AppRouter = Pick<ReturnType<typeof createBrowserRouter>, "subscribe" | "sta
  * Polls `/version.json` on focus, on tab show, and every few minutes, and
  * turns Vite's `vite:preloadError` into a pending update. While an update is
  * pending, the next route change loads the new build with a full page load
- * of the target URL. It never reloads mid-page: the user decides when.
+ * of the target URL. It never reloads mid-page, and never under a send: a
+ * running mutation (a message with its uploads) or any write request keeps
+ * that navigation client-side, and the next page change after it loads.
  */
 export function AppUpdateWatcher({ router }: { router: AppRouter }) {
+  const queryClient = useQueryClient();
   useEffect(() => {
     let { location } = router.state;
     // The router commits the new location, then this full-loads it.
     return router.subscribe((state) => {
       const from = location;
       location = state.location;
-      if (!pendingUpdate) return;
-      // Only a new path is a page change: filters and tabs rewrite the search
-      // params in place, and a reload there would drop what the user typed.
-      if (from.pathname === location.pathname) return;
-      reloadPage();
+      const load = shouldLoadUpdateOnNavigation({
+        pending: pendingUpdate,
+        fromPathname: from.pathname,
+        toPathname: location.pathname,
+        sending: queryClient.isMutating() > 0 || writesInFlight() > 0,
+      });
+      if (load) reloadPage();
     });
-  }, [router]);
+  }, [router, queryClient]);
 
   useEffect(() => {
     const onPreloadError = () => reportStaleChunk();
@@ -138,7 +154,7 @@ export function AppUpdateNotice() {
   const update = usePendingAppUpdate();
   if (!update) return null;
   return (
-    <div className="flex items-center justify-between gap-3 rounded-md border border-status-pending/40 bg-status-pending/10 px-3 py-2">
+    <div className="flex items-center justify-between gap-3 rounded-md border border-status-warning/40 bg-status-warning/10 px-3 py-2">
       <div className="min-w-0">
         <p className="text-sm font-medium">{pendingAppUpdateText(update)}</p>
         <p className="text-xs text-muted-foreground">Applies when you open another page.</p>
