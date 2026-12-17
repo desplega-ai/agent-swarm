@@ -75,7 +75,10 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
   const stored = (key: string) => configs?.find((entry) => entry.key === key)?.value ?? "";
   const storedSource = optionValue(ACQUISITION_SOURCES, stored(SWARM_ORG_ACQUISITION_SOURCE));
   const storedDetail = stored(SWARM_ORG_ACQUISITION_DETAIL);
-  const storedAssistant = optionValue(AI_ASSISTANTS, stored(SWARM_ORG_ACQUISITION_ASSISTANT));
+  const rawAssistant = stored(SWARM_ORG_ACQUISITION_ASSISTANT);
+  // A value this build does not list (a dropped option) reads as "Other".
+  const storedAssistant: AiAssistant | null =
+    optionValue(AI_ASSISTANTS, rawAssistant) ?? (rawAssistant ? "other" : null);
   const { ready, notify } = useSubmitAcquisitionSource("setup");
   const [options] = useState(shuffledAcquisitionSources);
   const [pickDraft, setPickDraft] = useState<AcquisitionSource | null>(null);

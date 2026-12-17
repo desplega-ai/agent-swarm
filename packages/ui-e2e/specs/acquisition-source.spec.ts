@@ -296,7 +296,7 @@ test.describe("how did you hear about us", () => {
     await clean.assertClean();
   });
 
-  test("the setup step stores An AI assistant with its assistant and prompt, and posts them", async ({
+  test("the setup step lists Grok, not Cursor or Copilot, and stores An AI assistant with its assistant and prompt, and posts them", async ({
     page,
     api,
     clean,
@@ -304,7 +304,9 @@ test.describe("how did you hear about us", () => {
     const posts = await stubFeedback(page);
     await page.goto("/setup?step=source");
     await page.getByRole("radio", { name: /^An AI assistant/ }).check({ force: true });
-    await page.getByRole("radio", { name: "ChatGPT", exact: true }).click();
+    await expect(page.getByRole("radio", { name: "Cursor", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: "GitHub Copilot", exact: true })).toHaveCount(0);
+    await page.getByRole("radio", { name: "Grok", exact: true }).click();
     // One note: the AI fields' note replaces the step's generic footer.
     await expect(page.getByText(/goes to the Agent Swarm team/)).toHaveCount(1);
     await expect(page.getByText(/this text included, goes to the Agent Swarm team/)).toBeVisible();
@@ -315,12 +317,12 @@ test.describe("how did you hear about us", () => {
     await expect
       .poll(() => posts.at(-1)?.message)
       .toBe(
-        "[acquisition] source=ai_assistant assistant=chatgpt surface=setup\ntools to run many coding agents",
+        "[acquisition] source=ai_assistant assistant=grok surface=setup\ntools to run many coding agents",
       );
     const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
     const stored = (key: string) => configs.find((row) => row.key === key)?.value;
     expect(stored("SWARM_ORG_ACQUISITION_SOURCE")).toBe("ai_assistant");
-    expect(stored("SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("chatgpt");
+    expect(stored("SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("grok");
     expect(stored("SWARM_ORG_ACQUISITION_DETAIL")).toBe("tools to run many coding agents");
     await clean.assertClean();
   });

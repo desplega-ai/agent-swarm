@@ -73,9 +73,8 @@ export const AI_ASSISTANTS = [
   { value: "chatgpt", label: "ChatGPT" },
   { value: "claude", label: "Claude" },
   { value: "claude_code", label: "Claude Code" },
-  { value: "cursor", label: "Cursor" },
-  { value: "copilot", label: "GitHub Copilot" },
   { value: "gemini", label: "Gemini" },
+  { value: "grok", label: "Grok" },
   { value: "perplexity", label: "Perplexity" },
   { value: "other", label: "Other" },
 ] as const;

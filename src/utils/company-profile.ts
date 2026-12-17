@@ -38,9 +38,8 @@ export const COMPANY_AI_ASSISTANTS = [
   "chatgpt",
   "claude",
   "claude_code",
-  "cursor",
-  "copilot",
   "gemini",
+  "grok",
   "perplexity",
   "other",
 ] as const;
