@@ -11,11 +11,11 @@ export function mergeScheduleTiming(
   };
 }
 
-export type RecurringTimingError = { kind: "both-null" } | null;
+export type RecurringTimingError = { kind: "missing-cadence" } | null;
 
 export function validateRecurringTiming(merged: MergedScheduleTiming): RecurringTimingError {
-  if (merged.mergedCron === null && merged.mergedInterval === null) {
-    return { kind: "both-null" };
+  if (!merged.mergedCron?.trim() && merged.mergedInterval === null) {
+    return { kind: "missing-cadence" };
   }
   return null;
 }
