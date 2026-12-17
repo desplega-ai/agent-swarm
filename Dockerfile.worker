@@ -176,7 +176,7 @@ RUN if ! gh extension install github/gh-stack; then \
 # install.cjs copies its platform binary over the bin/claude.exe placeholder.
 # The path is literal (as in PI_PACKAGE_DIR): a bare `npm root -g` here runs as
 # root without HOME=/root and leaves root-owned logs in /home/worker/.npm.
-ARG CLAUDE_CODE_VERSION=2.1.348
+ARG CLAUDE_CODE_VERSION=2.1.351
 USER root
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache \
     npm install -g --ignore-scripts @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} \
@@ -849,9 +849,9 @@ RUN case "$TARGETARCH" in \
 # (`kiro-cli-chat` is gone), and only that binary is extracted. Bump
 # KIRO_CLI_VERSION and both pins together. Proprietary (AWS): confirm its
 # licence before publishing.
-ARG KIRO_CLI_VERSION=3.11.0
-ARG KIRO_CLI_SHA256_AMD64=047a0047a7d396dacfe1f4713b1192735fee767e81b77760ca667ed300f988fc
-ARG KIRO_CLI_SHA256_ARM64=e27f3aa97ca1dbcf82c623d8417e02b75e594a380fe7a1819512dc696874acc9
+ARG KIRO_CLI_VERSION=3.11.1
+ARG KIRO_CLI_SHA256_AMD64=b6c8e1099e2b3cff2758d365e2f26c7ca5e97f343cb4bc501745e25b0a00e343
+ARG KIRO_CLI_SHA256_ARM64=f2f21cfb371bff886fefc6e8368796e1ec3ba02eccf942df750bce612f997cdd
 RUN case "$TARGETARCH" in \
       amd64) kiro_arch=x86_64; kiro_sha256="$KIRO_CLI_SHA256_AMD64" ;; \
       arm64) kiro_arch=aarch64; kiro_sha256="$KIRO_CLI_SHA256_ARM64" ;; \
@@ -880,8 +880,8 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 
 # Qwen Code (Apache-2.0), the `qwen` ACP target (`qwen --acp`). Its own prefix
 # keeps the ~120 MB bundle out of the shared global-deps layer. Lifecycle
-# scripts are not needed for ACP (verified on 0.30.3), so none run as root.
-ARG QWEN_CODE_VERSION=0.30.3
+# scripts are not needed for ACP (verified on 0.30.5), so none run as root.
+ARG QWEN_CODE_VERSION=0.30.5
 RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
       --prefix /opt/qwen-code --ignore-scripts --no-audit --no-fund \
       "@qwen-code/qwen-code@${QWEN_CODE_VERSION}" \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1797422445-g4c8a6f
-ARG AMP_SHA512_AMD64=59072c9e75d50bbb5b2cc17b2e267b44c9d7f3f503bf69c588a0e9d0c46df80a4c96370bd5eae6a7cc6bf31995f049c12208c84f70badc3d134e50374c3dd3d4
-ARG AMP_SHA512_ARM64=77f4e916db802229e539ea210b7409a263fcb5b618c649856d6848016d1bf9f54964bb17906e18c958878e63b908e4864e0794902901fc4b676a6b42e3a1686b
+ARG AMP_VERSION=0.0.1797480046-g232365
+ARG AMP_SHA512_AMD64=8a871914c44c3a1960cd93485304384d52a9b23fdae0c0e45556a5ed135fceb308f98bcd3bcec0da386e851acfc73fbf81c4a27e612a769af400799cd01ae28d
+ARG AMP_SHA512_ARM64=e95ecac83fffa440d704b9cb32bc2cbe7c3fe73a0122413d0710e176b557641d75d642f92208205eb924bac5b5ce885b0aab97d60687a521249334f523b8e9fe
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
