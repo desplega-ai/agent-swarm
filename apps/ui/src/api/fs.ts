@@ -135,13 +135,16 @@ export function useTaskAttachments(
   options?: { status?: AgentTaskStatus },
 ) {
   // A finished task stops the poll: its file list is settled, and this tab's
-  // own upload or delete invalidates the key.
+  // own upload or delete invalidates the key. When the session detail already
+  // batched the terminal task's attachments, skip the per-task GET completely.
   const terminal = options?.status ? TERMINAL_STATUSES.has(options.status) : false;
+  const batchedTerminal = terminal && initialData !== undefined;
   const query = useQuery({
     queryKey: ["task", taskId, "attachments"],
     queryFn: () => fetchTaskAttachments(taskId),
-    enabled: !!taskId,
-    initialData: initialData ? { attachments: initialData } : undefined,
+    enabled: !!taskId && !batchedTerminal,
+    initialData: initialData && !batchedTerminal ? { attachments: initialData } : undefined,
+    staleTime: terminal ? Number.POSITIVE_INFINITY : undefined,
     refetchInterval: terminal ? false : LIVE_POLL_MS,
   });
   // The files an agent stores with its final progress land as it finishes:
@@ -163,6 +166,7 @@ export function useUploadAttachment(taskId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["task", taskId] });
       queryClient.invalidateQueries({ queryKey: ["task", taskId, "attachments"] });
+      queryClient.invalidateQueries({ queryKey: ["session"] });
       toast.success("Attachment uploaded");
     },
     onError: (error) => {
@@ -178,6 +182,7 @@ export function useDeleteAttachment(taskId: string) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["task", taskId] });
       queryClient.invalidateQueries({ queryKey: ["task", taskId, "attachments"] });
+      queryClient.invalidateQueries({ queryKey: ["session"] });
       toast.success("Attachment deleted");
     },
     onError: (error) => {

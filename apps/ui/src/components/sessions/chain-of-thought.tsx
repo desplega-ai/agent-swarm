@@ -121,13 +121,18 @@ export function ChainOfThought({
 
   // Same gate as everywhere else. Both hooks are react-query-cached globals
   // (`/health` version + `/stats`), so calling them per timeline row costs one
-  // shared subscription rather than one request each.
+  // shared subscription rather than one request each. When `GET /api/sessions/:id`
+  // already batched steering history for a terminal task, skip the per-task GET.
   const steerGate = useFeatureGate("1.122.1");
   const { data: steeringEnabled = true } = useSteeringEnabled();
-  const { data: steeringMessages, refetch: refetchSteering } = useTaskSteeringMessages(taskId, {
-    enabled: steerGate.supported && steeringEnabled,
+  const knownSteering = known?.steeringMessages;
+  const skipSteeringFetch = !isActive && knownSteering !== undefined;
+  const { data: fetchedSteering, refetch: refetchSteering } = useTaskSteeringMessages(taskId, {
+    enabled: steerGate.supported && steeringEnabled && !skipSteeringFetch,
     refetchInterval: isLive ? 5000 : false,
+    staleTime: !isActive ? Number.POSITIVE_INFINITY : undefined,
   });
+  const steeringMessages = fetchedSteering ?? knownSteering;
   const wasLive = useRef(isLive);
   useEffect(() => {
     // A queued row read once is stale when the session poll says it started.

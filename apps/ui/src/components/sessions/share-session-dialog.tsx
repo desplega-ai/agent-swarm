@@ -71,6 +71,8 @@ export interface ShareSessionButtonProps {
   onOpenChange?: (open: boolean) => void;
   /** Where the focus goes when the dialog closes. Default: back to the button. */
   onCloseAutoFocus?: (event: Event) => void;
+  /** Active shares batched by `GET /api/sessions/:id` to avoid a per-switch `/shares` GET. */
+  initialShares?: SessionShares;
 }
 
 /**
@@ -86,11 +88,15 @@ export function ShareSessionButton({
   open: openProp,
   onOpenChange,
   onCloseAutoFocus,
+  initialShares,
 }: ShareSessionButtonProps) {
   const [ownOpen, setOwnOpen] = useState(false);
   const open = openProp ?? ownOpen;
   const setOpen = onOpenChange ?? setOwnOpen;
-  const { data: shares } = useSessionShares(rootTaskId);
+  // When `GET /api/sessions/:id` already sent the shares, defer `/shares`
+  // until the dialog opens so session switches make no extra request.
+  const { data: fetchedShares } = useSessionShares(rootTaskId, initialShares === undefined || open);
+  const shares = fetchedShares !== undefined ? fetchedShares : initialShares;
   // `null`: the API predates session sharing. `undefined`: still loading.
   if (!shares) return null;
   return (

@@ -8,6 +8,7 @@
 
 import { ChevronDown, Lock } from "lucide-react";
 import {
+  memo,
   type ReactNode,
   useCallback,
   useEffect,
@@ -19,7 +20,7 @@ import {
 import { useFeatureGate } from "@/api/hooks/use-feature-gate";
 import { sessionErrorStatus, useSession } from "@/api/hooks/use-sessions";
 import { useSteeringEnabled } from "@/api/hooks/use-stats";
-import type { AgentTask } from "@/api/types";
+import type { AgentTask, SessionApproval } from "@/api/types";
 import { TurnTimeline } from "@/components/sessions-v2/pane/turn-timeline";
 import { EmptyState } from "@/components/shared/empty-state";
 import { TaskComposer, type TaskComposerProps } from "@/components/shared/task-composer";
@@ -28,7 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAutoScroll } from "@/hooks/use-auto-scroll";
 import { CHAT_COLUMN } from "@/lib/chat-width";
 import { useComposerCitations } from "@/lib/composer-citations";
-import { typingLabel } from "@/lib/session-presence";
+import { type SessionViewer, typingLabel } from "@/lib/session-presence";
 import { isReadOnlyAccess } from "@/lib/session-sharing";
 import {
   anyAgentComposerTarget,
@@ -83,13 +84,18 @@ export interface SessionConversationProps {
   routeLabel?: string;
   /** Shown right above the composer, while the viewer can type. */
   composerNotice?: ReactNode;
+  /** False when this pane stays mounted in the background: pauses polling, scroll pins, and cite listeners. */
+  active?: boolean;
 }
 
 const SCROLLED_UP_FADE = {
   maskImage: "linear-gradient(to bottom, black calc(100% - 1rem), transparent)",
 } as const;
 
-export function SessionConversation({
+const EMPTY_VIEWERS: SessionViewer[] = [];
+const EMPTY_APPROVALS: SessionApproval[] = [];
+
+export const SessionConversation = memo(function SessionConversation({
   rootTaskId,
   showInternalHandoffs = false,
   scrollClassName,
@@ -107,19 +113,30 @@ export function SessionConversation({
   placeholder,
   routeLabel,
   composerNotice,
+  active = true,
 }: SessionConversationProps) {
   // Steering (≥1.122.1). Older servers 404 `/api/tasks/:id/steer`, so the
   // composer falls back to its pre-steering chained-task behaviour.
   const steerGate = useFeatureGate("1.122.1");
   const { data: steeringEnabled = true } = useSteeringEnabled();
-  const { data: detail, isLoading, error } = useSession(rootTaskId);
+  const {
+    data: detail,
+    isLoading,
+    error,
+  } = useSession(rootTaskId, {
+    poll: active ? "pane" : "off",
+  });
   // A 403 wins over cached data, so a viewer whose share was revoked loses
   // the conversation on the next poll instead of keeping a stale copy.
   const noAccess = sessionErrorStatus(error) === 403;
   const { viewers, setTyping } = useSessionPresenceContext();
   const typing = typingLabel(viewers);
   const turns = timeline === "turns";
-  const typingViewers = useMemo(() => viewers.filter((viewer) => viewer.typing), [viewers]);
+  const typingViewers = useMemo(() => {
+    const filtered = viewers.filter((viewer) => viewer.typing);
+    return filtered.length > 0 ? filtered : EMPTY_VIEWERS;
+  }, [viewers]);
+  const approvals = detail?.approvals?.length ? detail.approvals : EMPTY_APPROVALS;
 
   // Typing = the composer has focus and holds text. The steer box and the
   // follow-up dock swap under a typing user, so track both on a wrapper.
@@ -186,28 +203,63 @@ export function SessionConversation({
 
   // Turns: open each session at its newest line at once. A smooth scroll from
   // the top passes the follow threshold, so the Latest strip would flash.
+  // While hidden in the LRU pane cache (`display: none`), browsers reset
+  // `scrollTop` to 0: save it on scroll and restore it when switching back.
   const openedAt = useRef<string | null>(null);
+  const wasActive = useRef(active);
+  const userScrolled = useRef(false);
+  const savedScroll = useRef<{ top: number; following: boolean }>({ top: 0, following: true });
+
+  useEffect(() => {
+    if (!scrollEl) return;
+    const onScroll = () => {
+      if (!active || scrollEl.clientHeight === 0) return;
+      const nearBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 100;
+      savedScroll.current = { top: scrollEl.scrollTop, following: nearBottom };
+    };
+    scrollEl.addEventListener("scroll", onScroll, { passive: true });
+    return () => scrollEl.removeEventListener("scroll", onScroll);
+  }, [scrollEl, active]);
+
   useLayoutEffect(() => {
-    if (!turns || !scrollEl || detail?.root.id !== rootTaskId) return;
-    if (openedAt.current === rootTaskId) return;
-    openedAt.current = rootTaskId;
-    scrollEl.scrollTop = scrollEl.scrollHeight;
-  }, [turns, scrollEl, detail, rootTaskId]);
+    if (!active || !scrollEl) return;
+    const returning = !wasActive.current;
+    wasActive.current = true;
+    if (turns && detail?.root.id === rootTaskId && openedAt.current !== rootTaskId) {
+      openedAt.current = rootTaskId;
+      userScrolled.current = false;
+      scrollEl.scrollTop = scrollEl.scrollHeight;
+      savedScroll.current = { top: scrollEl.scrollTop, following: true };
+    } else if (returning && openedAt.current === rootTaskId && scrollEl.scrollTop === 0) {
+      // Only restore if an ancestor `display: none` (e.g. New session / Group
+      // tab) reset `scrollTop` to 0; normal `visibility: hidden` tab switches
+      // keep `scrollTop` intact and avoid any layout read here.
+      if (savedScroll.current.following) {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      } else if (savedScroll.current.top > 0) {
+        scrollEl.scrollTop = savedScroll.current.top;
+      }
+    }
+    return () => {
+      wasActive.current = false;
+    };
+  }, [active, turns, scrollEl, detail, rootTaskId]);
 
   // Markdown, attachments, and logs keep growing the timeline after that
   // first jump, which left it short of the end. Hold the bottom while the
   // content settles, until the person scrolls, clicks, or types in it.
-  const pinFor = turns && detail ? rootTaskId : null;
+  const pinFor = active && turns && detail && !userScrolled.current ? rootTaskId : null;
   useEffect(() => {
     if (!pinFor || !scrollEl?.firstElementChild) return;
     let pinned = true;
     const release = () => {
       pinned = false;
+      userScrolled.current = true;
     };
     const events = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     for (const name of events) scrollEl.addEventListener(name, release, { passive: true });
     const observer = new ResizeObserver(() => {
-      if (pinned) scrollEl.scrollTop = scrollEl.scrollHeight;
+      if (pinned && scrollEl.clientHeight > 0) scrollEl.scrollTop = scrollEl.scrollHeight;
     });
     observer.observe(scrollEl.firstElementChild);
     return () => {
@@ -215,6 +267,15 @@ export function SessionConversation({
       for (const name of events) scrollEl.removeEventListener(name, release);
     };
   }, [pinFor, scrollEl]);
+
+  const handleComposerValueChange = useCallback(
+    (next: string) => {
+      composer.current.hasText = next.trim().length > 0;
+      reportTyping();
+      onValueChange?.(next);
+    },
+    [reportTyping, onValueChange],
+  );
 
   return (
     <>
@@ -248,7 +309,7 @@ export function SessionConversation({
               <TurnTimeline
                 rootTaskId={rootTaskId}
                 chain={detail.chain}
-                approvals={detail.approvals ?? []}
+                approvals={approvals}
                 showHandoffs={showInternalHandoffs}
                 typing={typingViewers}
                 onLayoutChange={recheck}
@@ -275,7 +336,7 @@ export function SessionConversation({
             />
           )}
         </div>
-        {canCite && scrollEl ? (
+        {active && canCite && scrollEl ? (
           <CiteOutcomeSelection
             key={rootTaskId}
             timeline={scrollEl}
@@ -361,17 +422,13 @@ export function SessionConversation({
             // Uncontrolled: the draft persists per session (`lib/composer-drafts.ts`).
             // `PendingFollowUps` writes Edit's text back under the same key.
             draftKey={`session:${rootTaskId}`}
-            onValueChange={(next) => {
-              composer.current.hasText = next.trim().length > 0;
-              reportTyping();
-              onValueChange?.(next);
-            }}
+            onValueChange={handleComposerValueChange}
           />
         </div>
       )}
     </>
   );
-}
+});
 
 /** A session that exists but was not shared with this viewer (HTTP 403). */
 export function SessionNoAccess() {

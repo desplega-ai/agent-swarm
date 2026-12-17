@@ -2,7 +2,9 @@ import { ChevronUp, MessageSquarePlus } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Fragment,
+  memo,
   type ReactNode,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -31,7 +33,6 @@ import {
   partSteps,
   shownTry,
   type TurnPart,
-  type WorkerSummary,
   workerSummary,
 } from "@/lib/session-turns";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
@@ -45,6 +46,9 @@ import { useStepBlocks } from "./use-step-blocks";
 import { WorkerStep } from "./worker-step";
 import { WorkerSummaryLine } from "./worker-summary";
 
+const EMPTY_TASKS: AgentTask[] = [];
+const EMPTY_APPROVALS: SessionApproval[] = [];
+
 /** Re-renders every 30 s while `ticking`, so a running time keeps counting between polls. */
 function useClock(ticking: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -54,7 +58,7 @@ function useClock(ticking: boolean): number {
     const id = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, [ticking]);
-  return ticking ? now : Date.now();
+  return now;
 }
 
 /** A step block opens and closes in 150/120 ms (`AnimatedReveal` fast). */
@@ -171,7 +175,7 @@ function fileReviewRequest(task: AgentTask): string | null {
  * render as plain task cards at the end. A typing person shows as a bubble
  * row in the flow, so it never covers a message.
  */
-export function TurnTimeline({
+export const TurnTimeline = memo(function TurnTimeline({
   rootTaskId,
   chain,
   approvals,
@@ -233,7 +237,7 @@ export function TurnTimeline({
     .filter((approval) => pendingIds.has(approval.id));
   const earlierRef = useRef<HTMLDivElement>(null);
   const { data: agents } = useAgents();
-  const nameOf = (agentId: string | null) => agentName(agents, agentId);
+  const nameOf = useCallback((agentId: string | null) => agentName(agents, agentId), [agents]);
   const blocks = useStepBlocks(rootTaskId, showHandoffs);
   const idPrefix = useId();
   // Open work ("is working · 3m") and live waits ("~12m left") tick between polls.
@@ -248,13 +252,16 @@ export function TurnTimeline({
   );
   const now = useClock(openWork);
   const rootSource = turns[0]?.parts[0]?.reply.source ?? "ui";
-  const relayout = () => {
+  const relayout = useCallback(() => {
     if (onLayoutChange) window.setTimeout(onLayoutChange, REVEAL_MS);
-  };
-  const toggle = (partId: string) => {
-    blocks.toggle(partId);
-    relayout();
-  };
+  }, [onLayoutChange]);
+  const toggle = useCallback(
+    (partId: string) => {
+      blocks.toggle(partId);
+      relayout();
+    },
+    [blocks, relayout],
+  );
 
   if (turns.length === 0 && rest.length === 0) {
     return (
@@ -324,15 +331,15 @@ export function TurnTimeline({
             ) : (
               <PartView
                 key={run.part.id}
+                partId={run.part.id}
                 part={run.part}
                 // A root no person wrote (a schedule, a workflow) keeps the task card, so its prompt shows.
                 card={run.part === turn.parts[0] && !turn.person}
-                summary={workerSummary(run.part, now)}
-                approvals={placed.get(run.part.id) ?? []}
+                approvals={placed.get(run.part.id) ?? EMPTY_APPROVALS}
                 pendingIds={pendingIds}
                 showHandoffs={showHandoffs}
                 open={blocks.isOpen(run.part.id)}
-                onToggle={() => toggle(run.part.id)}
+                onTogglePart={toggle}
                 onStepToggle={relayout}
                 stepsId={`${idPrefix}-steps-${run.part.id}`}
                 nameOf={nameOf}
@@ -355,38 +362,40 @@ export function TurnTimeline({
       <TypingRow typing={typing} />
     </div>
   );
-}
+});
 
-function PartView({
+const PartView = memo(function PartView({
+  partId,
   part,
   card,
-  summary,
   approvals,
   pendingIds,
   showHandoffs,
   open,
-  onToggle,
+  onTogglePart,
   onStepToggle,
   stepsId,
   nameOf,
   now,
 }: {
+  partId: string;
   part: TurnPart;
   card: boolean;
-  summary: WorkerSummary | null;
   approvals: SessionApproval[];
   /** Approval ids still in the session detail's pending list. */
   pendingIds: Set<string>;
   showHandoffs: boolean;
   open: boolean;
-  onToggle: () => void;
+  onTogglePart: (partId: string) => void;
   /** Called after a person opens or closes one step row. */
   onStepToggle: () => void;
   stepsId: string;
   nameOf: (agentId: string | null) => string;
   now: number;
 }) {
-  const internal = showHandoffs ? part.internal : [];
+  const summary = useMemo(() => workerSummary(part, now), [part, now]);
+  const handleToggle = useCallback(() => onTogglePart(partId), [onTogglePart, partId]);
+  const internal = showHandoffs ? part.internal : EMPTY_TASKS;
   const steps = partSteps(part);
   // Steps and handoffs in one column, oldest first.
   const rows = [
@@ -425,7 +434,7 @@ function PartView({
             steps={steps}
             nameOf={nameOf}
             open={open}
-            onToggle={onToggle}
+            onToggle={handleToggle}
             controls={stepsId}
           />
           <div id={stepsId}>
@@ -447,7 +456,7 @@ function PartView({
       {part.live ? <SwarmReply task={part.live} /> : null}
     </div>
   );
-}
+});
 
 /** A swarm reply, or one live pulsing line when the reply only says the swarm waits. */
 function Reply({
@@ -462,7 +471,7 @@ function Reply({
   onToggle: () => void;
 }) {
   const task = shownTry(step);
-  const earlier = step.tries.slice(0, -1);
+  const earlier = step.tries.length > 1 ? step.tries.slice(0, -1) : EMPTY_TASKS;
   return isDeferral(task) ? (
     <DeferralLine task={task} earlier={earlier} waits={waits} now={now} onToggle={onToggle} />
   ) : (

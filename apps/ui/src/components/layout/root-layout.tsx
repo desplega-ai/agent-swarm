@@ -20,6 +20,7 @@ import { AgentFsProvider } from "@/contexts/agent-fs-context";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { useConfig } from "@/hooks/use-config";
 import { useLaterNotifier } from "@/hooks/use-later-notifier";
+import { TaskSheetParamProvider } from "@/hooks/use-task-sheet-param";
 import { CREDENTIAL_URL_PARAMS, withoutConnectionParams } from "@/lib/connection-url-params";
 import { isAgentPreview } from "@/lib/deployment-config";
 import { GitHubStarNudge } from "@/lib/github-star-nudge-toast";
@@ -85,20 +86,50 @@ function LaterNotifier() {
   return null;
 }
 
-export function RootLayout() {
+/** Redirects unconfigured browsers to `/setup`, preserving their entry URL. */
+function UnconfiguredRedirect() {
   const { pathname, search, hash } = useLocation();
-  const { config, isConfigured } = useConfig();
+  return <Navigate to="/setup" replace state={{ from: `${pathname}${search}${hash}` }} />;
+}
+
+/**
+ * Main landmark wrapping `<Outlet />`. Reading `useLocation()` here instead of
+ * in `RootLayout` keeps the app shell (providers, header, footer, overlays)
+ * from re-rendering on every route or session switch.
+ */
+function MainContent() {
+  const { pathname } = useLocation();
   // The unified Home (`/`) owns its own internal padding so the full-bleed
   // canvas can reach the content-area edges. Every other route gets the
   // standard gutter, which has no top: content starts under the app header.
   const mainPadding = pathname === "/" ? "p-0" : MAIN_GUTTER;
+  return (
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className={cn(
+        "flex flex-1 flex-col min-h-0 min-w-0 overflow-x-hidden overflow-y-auto max-lg:[scrollbar-gutter:stable] lg:overflow-hidden outline-none",
+        mainPadding,
+      )}
+    >
+      <ErrorBoundary>
+        <Suspense fallback={<HiveLoadingScreen />}>
+          <Outlet />
+        </Suspense>
+      </ErrorBoundary>
+    </main>
+  );
+}
+
+export function RootLayout() {
+  const { config, isConfigured } = useConfig();
 
   const access = useAccessCheck();
 
   // No connection yet: the full-page `/setup` flow starts at step 1 (connect)
   // and returns here after connecting.
   if (!isConfigured) {
-    return <Navigate to="/setup" replace state={{ from: `${pathname}${search}${hash}` }} />;
+    return <UnconfiguredRedirect />;
   }
 
   // The API rejects the saved key: no cached pages, no polling, only the way out.
@@ -113,47 +144,36 @@ export function RootLayout() {
             routes and the palette. */}
         <CommandMenuProvider>
           <ContextPanelProvider>
-            {/* The first Tab stop: it moves focus past the sidebar and the
-              header to the page content (the browser focuses the target,
-              which has tabIndex -1). Off screen until it has focus. */}
-            <a
-              href="#main-content"
-              className="fixed top-3 left-3 z-50 -translate-y-[calc(100%+1rem)] rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground shadow-sm outline-none focus:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring/60"
-            >
-              Skip to content
-            </a>
-            {/* Inset shell: the sidebar (`variant="floating"`) and the page are
-              two rounded panels on the canvas, 8px apart. Phones keep the
-              full-bleed page and the sheet. */}
-            <SidebarProvider className="h-dvh max-w-full overflow-hidden bg-canvas">
-              <AppSidebar />
-              <SidebarInset className="min-w-0 md:my-2 md:mr-2 md:rounded-xl md:border md:border-border md:shadow-xs">
-                <AppHeader />
-                {/* The page's one `main` landmark (the inset is a div). Below lg
-                the main column is the scroll container so pages that flow
-                naturally (detail pages, forms) can scroll; at lg+ it goes
-                back to overflow-hidden and pages own their scroll regions
-                (pinned headers, grid-internal scrolling). */}
-                <main
-                  id="main-content"
-                  tabIndex={-1}
-                  className={cn(
-                    "flex flex-1 flex-col min-h-0 min-w-0 overflow-x-hidden overflow-y-auto max-lg:[scrollbar-gutter:stable] lg:overflow-hidden outline-none",
-                    mainPadding,
-                  )}
-                >
-                  <ErrorBoundary>
-                    <Suspense fallback={<HiveLoadingScreen />}>
-                      <Outlet />
-                    </Suspense>
-                  </ErrorBoundary>
-                </main>
-                <AppFooter />
-              </SidebarInset>
-              {/* Contextual session panel: a flex sibling of the inset, so the page
-              stays interactive while the user gives feedback. */}
-              <ContextSessionPanel />
-            </SidebarProvider>
+            <TaskSheetParamProvider>
+              {/* The first Tab stop: it moves focus past the sidebar and the
+                header to the page content (the browser focuses the target,
+                which has tabIndex -1). Off screen until it has focus. */}
+              <a
+                href="#main-content"
+                className="fixed top-3 left-3 z-50 -translate-y-[calc(100%+1rem)] rounded-md border border-border bg-background px-3 py-2 text-sm font-medium text-foreground shadow-sm outline-none focus:translate-y-0 focus-visible:ring-2 focus-visible:ring-ring/60"
+              >
+                Skip to content
+              </a>
+              {/* Inset shell: the sidebar (`variant="floating"`) and the page are
+                two rounded panels on the canvas, 8px apart. Phones keep the
+                full-bleed page and the sheet. */}
+              <SidebarProvider className="h-dvh max-w-full overflow-hidden bg-canvas">
+                <AppSidebar />
+                <SidebarInset className="min-w-0 md:my-2 md:mr-2 md:rounded-xl md:border md:border-border md:shadow-xs">
+                  <AppHeader />
+                  {/* The page's one `main` landmark (the inset is a div). Below lg
+                  the main column is the scroll container so pages that flow
+                  naturally (detail pages, forms) can scroll; at lg+ it goes
+                  back to overflow-hidden and pages own their scroll regions
+                  (pinned headers, grid-internal scrolling). */}
+                  <MainContent />
+                  <AppFooter />
+                </SidebarInset>
+                {/* Contextual session panel: a flex sibling of the inset, so the page
+                stays interactive while the user gives feedback. */}
+                <ContextSessionPanel />
+              </SidebarProvider>
+            </TaskSheetParamProvider>
           </ContextPanelProvider>
           <CommandMenu />
           <WrappedOverlayHost />

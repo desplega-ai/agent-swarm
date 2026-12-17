@@ -74,7 +74,9 @@ export function sessionWorkers(detail: SessionDetailResponse): PaneAgent[] {
 export function useSessionPeople(detail: SessionDetailResponse) {
   const { userId } = useCurrentUser();
   const { data: users } = useUsers();
-  const { data: shares } = useSessionShares(detail.root.id);
+  // Prefer shares batched on `GET /api/sessions/:id`; only hit `/shares` on older servers.
+  const { data: fetchedShares } = useSessionShares(detail.root.id, detail.shares === undefined);
+  const shares = fetchedShares !== undefined ? fetchedShares : detail.shares;
   const { viewers } = useSessionPresenceContext();
 
   return useMemo(() => {

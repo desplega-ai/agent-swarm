@@ -30,6 +30,7 @@ import { registerVolatileSecret, unregisterVolatileSecret } from "../utils/secre
 import { closeSessionTokenConnections } from "../utils/session-token-connections";
 import { randomChars } from "../utils/short-id";
 import { applyDefaultRole } from "./rbac-roles";
+import { memoizedRead } from "./request-memo";
 import { getStorage } from "./storage";
 import { validateRuntimeTokenTtlHours } from "./swarm-config-guard";
 
@@ -118,8 +119,10 @@ function rowToUser(row: UserRow): User {
 
 /** Single SELECT by primary key. */
 export async function findUserById(id: string): Promise<User | null> {
-  const row = await usersRepo().findUserById(id);
-  return row ? rowToUser(row) : null;
+  return memoizedRead("user", id, async () => {
+    const row = await usersRepo().findUserById(id);
+    return row ? rowToUser(row) : null;
+  });
 }
 
 /**

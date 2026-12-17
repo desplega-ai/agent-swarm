@@ -5,7 +5,7 @@
 // Relative imports only: `bun:test` runs this from the repo root.
 
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { sourceOfGroupKey } from "../../lib/session-groups";
+import { isNoGroupKey, sourceOfGroupKey } from "../../lib/session-groups";
 import { getSessionsShow, type SessionsShow } from "../../lib/sessions-show";
 import { sidebarListParams } from "../../lib/sessions-v2";
 import type {
@@ -97,11 +97,21 @@ interface Arrival {
   ids: string[];
 }
 
+/** Unread-count decrements applied optimistically to one cached tree on "read". */
+interface UnreadTreeDelta {
+  treeKey: QueryKey;
+  inbox: number;
+  noGroup: number;
+  groups: Map<string, number>;
+}
+
 export interface TriageContext {
   patch: RowPatch;
   changes: PageChange[];
   /** One per Mine / All view that the moved rows belong to. */
   arrivals: Arrival[];
+  /** Optimistic unread decrements applied to cached trees on "read". */
+  unreadDeltas: UnreadTreeDelta[];
   /** The open session details this write patched, with their read state before it. */
   details: Array<{ key: QueryKey; before: SessionReadState }>;
   /** The list fetches the write cancelled before it patched (`cancelForTriage`). */
@@ -282,7 +292,60 @@ export function patchTriageCaches(
       arrivals.push({ section, listKey, treeKey, ids: [...moved.keys()] });
     }
   }
-  return { patch, changes, details, arrivals, leftLaterOrDone };
+  const unreadDeltas: UnreadTreeDelta[] = [];
+  if (action.kind === "read" && !leftLaterOrDone) {
+    for (const view of ["mine", "all"] as const) {
+      const readRows = new Map<string, SessionListItem>();
+      for (const [key, page] of pages) {
+        if (!viewCovers(view, sessionListView(sessionListParamsOf(key)))) continue;
+        for (const row of page?.sessions ?? []) {
+          if (ids.has(row.root.id) && row.readState === "unread" && !readRows.has(row.root.id)) {
+            readRows.set(row.root.id, row);
+          }
+        }
+      }
+      if (readRows.size === 0) continue;
+      const treeKey = sessionTreeKey(userId, view);
+      const existingTree = queryClient.getQueryData<SessionTreeResponse>(treeKey);
+      if (!existingTree) continue;
+      let inboxDec = 0;
+      let noGroupDec = 0;
+      const groupDecs = new Map<string, number>();
+      for (const row of readRows.values()) {
+        const gk = row.groupKey;
+        const inNoGroup = !gk || isNoGroupKey(gk, userId);
+        if (inNoGroup) {
+          inboxDec++;
+          noGroupDec++;
+        } else {
+          if (existingTree.groups.some((g) => g.key === gk)) {
+            groupDecs.set(gk, (groupDecs.get(gk) ?? 0) + 1);
+          } else {
+            // Resource/ungrouped rows that live in the Inbox section.
+            inboxDec++;
+          }
+        }
+      }
+      if (inboxDec === 0 && noGroupDec === 0 && groupDecs.size === 0) continue;
+      queryClient.setQueryData<SessionTreeResponse>(treeKey, (tree) => {
+        if (!tree) return tree;
+        return {
+          ...tree,
+          inbox: { ...tree.inbox, unread: Math.max(0, tree.inbox.unread - inboxDec) },
+          noGroup: { ...tree.noGroup, unread: Math.max(0, tree.noGroup.unread - noGroupDec) },
+          groups:
+            groupDecs.size > 0
+              ? tree.groups.map((g) => {
+                  const dec = groupDecs.get(g.key);
+                  return dec ? { ...g, unread: Math.max(0, g.unread - dec) } : g;
+                })
+              : tree.groups,
+        };
+      });
+      unreadDeltas.push({ treeKey, inbox: inboxDec, noGroup: noGroupDec, groups: groupDecs });
+    }
+  }
+  return { patch, changes, details, arrivals, unreadDeltas, leftLaterOrDone };
 }
 
 /** Undo `patchTriageCaches` after a failed write. A newer write to the same row keeps its state. */
@@ -317,6 +380,23 @@ export function rollBackTriageCaches(queryClient: QueryClient, context: TriageCo
         : tree,
     );
   }
+  for (const delta of context.unreadDeltas) {
+    queryClient.setQueryData<SessionTreeResponse>(delta.treeKey, (tree) => {
+      if (!tree) return tree;
+      return {
+        ...tree,
+        inbox: { ...tree.inbox, unread: tree.inbox.unread + delta.inbox },
+        noGroup: { ...tree.noGroup, unread: tree.noGroup.unread + delta.noGroup },
+        groups:
+          delta.groups.size > 0
+            ? tree.groups.map((g) => {
+                const inc = delta.groups.get(g.key);
+                return inc ? { ...g, unread: g.unread + inc } : g;
+              })
+            : tree.groups,
+      };
+    });
+  }
   for (const { key, before } of context.details) {
     queryClient.setQueryData<SessionDetailResponse>(key, (detail) =>
       detail && detail.readState === patch.readState ? { ...detail, readState: before } : detail,
@@ -328,11 +408,19 @@ export function rollBackTriageCaches(queryClient: QueryClient, context: TriageCo
 interface PendingRefresh {
   /** A write other than "read" settled: refetch every list. */
   all: boolean;
-  /** The list pages that held a row a "read" write changed, by key hash. */
+  /** True when inbox-state rows (snoozed/later wake times) need refetching. */
+  inboxState: boolean;
+  /** True when the session tree needs an immediate refetch rather than a coalesced read sync. */
+  treeNow: boolean;
+  /** The list pages that dropped rows or were interrupted by a "read" write, by key hash. */
   lists: Map<string, QueryKey>;
 }
 
 const pendingRefresh = new WeakMap<QueryClient, PendingRefresh>();
+const deferredTreeRefresh = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>();
+
+/** Coalesce background tree count sync after rapid mark-read-on-open switches. */
+const READ_TREE_SYNC_DEBOUNCE_MS = 1_500;
 
 /**
  * The refetch after a triage write settles, once no other write is in
@@ -341,28 +429,55 @@ const pendingRefresh = new WeakMap<QueryClient, PendingRefresh>();
  * only add to what the last one refetches.
  *
  * Opening an unread session marks it read, so "read" is the common write.
- * It changes no list's membership except lists that held the row (an
- * Unread list drops it), and the rows already show it. So it refetches
- * the tree (its counts), those lists, and the list fetches it cancelled
- * (opening a session from a link cancels the Inbox's first load). A read
- * that takes a row out of Later or Done, and every other write, refetches
- * every list: a row can arrive in a list that never held it.
+ * Its optimistic patch already flipped `readState` on the cached detail and
+ * every list row (and decremented tree unread counts). Only lists that
+ * dropped a row (e.g. an Unread list) or had a fetch cancelled need an
+ * immediate refetch; the tree reconciles once switching settles (1.5 s
+ * debounce), avoiding a full tree + inbox-list refetch on every session
+ * switch. Any write that moves a row out of Later/Done, any other triage
+ * action, or a failed write refetches immediately.
  */
 export function refreshAfterTriage(
   queryClient: QueryClient,
   action: TriageAction,
   context: TriageContext | undefined,
   othersInFlight: boolean,
+  failed = false,
 ) {
-  const pending = pendingRefresh.get(queryClient) ?? { all: false, lists: new Map() };
+  const pending = pendingRefresh.get(queryClient) ?? {
+    all: false,
+    inboxState: false,
+    treeNow: false,
+    lists: new Map(),
+  };
   pendingRefresh.set(queryClient, pending);
-  if (action.kind === "read" && context && !context.leftLaterOrDone) {
-    for (const { key } of context.changes) pending.lists.set(hashKey(key), key);
+  if (!failed && action.kind === "read" && context && !context.leftLaterOrDone) {
+    for (const change of context.changes) {
+      if (change.removed.length > 0) pending.lists.set(hashKey(change.key), change.key);
+    }
     for (const key of context.interrupted ?? []) pending.lists.set(hashKey(key), key);
-  } else pending.all = true;
+  } else {
+    pending.all = true;
+    pending.inboxState = true;
+    pending.treeNow = true;
+  }
   if (othersInFlight) return;
   pendingRefresh.delete(queryClient);
-  void queryClient.invalidateQueries({ queryKey: SESSION_TREE_KEY });
+
+  const prevTimer = deferredTreeRefresh.get(queryClient);
+  if (prevTimer) {
+    clearTimeout(prevTimer);
+    deferredTreeRefresh.delete(queryClient);
+  }
+  if (pending.treeNow) {
+    void queryClient.invalidateQueries({ queryKey: SESSION_TREE_KEY });
+  } else {
+    const timer = setTimeout(() => {
+      deferredTreeRefresh.delete(queryClient);
+      void queryClient.invalidateQueries({ queryKey: SESSION_TREE_KEY });
+    }, READ_TREE_SYNC_DEBOUNCE_MS);
+    deferredTreeRefresh.set(queryClient, timer);
+  }
   if (pending.all) void queryClient.invalidateQueries({ queryKey: ["sessions"] });
   else {
     for (const key of pending.lists.values()) {
@@ -370,5 +485,5 @@ export function refreshAfterTriage(
     }
   }
   // The dashboard inbox (and the pane's Later wake time) read the same rows.
-  void queryClient.invalidateQueries({ queryKey: ["inbox-state"] });
+  if (pending.inboxState) void queryClient.invalidateQueries({ queryKey: ["inbox-state"] });
 }

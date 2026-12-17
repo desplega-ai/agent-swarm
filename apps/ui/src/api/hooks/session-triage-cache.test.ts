@@ -65,4 +65,42 @@ describe("patchTriageCaches", () => {
     expect(ids(client, sectionKey("done", "mine"))).toEqual([]);
     expect(ids(client, sectionKey("inbox", "mine"))).toEqual(["a"]);
   });
+
+  test("marking a session read optimistically decrements unread counts and restores them on rollback", () => {
+    setSessionsShow("mine");
+    const client = new QueryClient();
+    const initialTree: SessionTreeResponse = {
+      groups: [],
+      inbox: { total: 2, unread: 2 },
+      later: { total: 0, unread: 0 },
+      done: { total: 0, unread: 0 },
+      noGroup: { total: 2, unread: 2 },
+    } as unknown as SessionTreeResponse;
+    client.setQueryData(sessionTreeKey(USER, "mine"), initialTree);
+    client.setQueryData(
+      sectionKey("inbox", "mine"),
+      page(row("a", "2026-10-22T10:00:00.000Z"), row("b", "2026-10-22T09:00:00.000Z")),
+    );
+
+    const context = patchTriageCaches(client, USER, new Set(["a"]), { kind: "read" });
+
+    const patchedTree = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(patchedTree?.inbox.unread).toBe(1);
+    expect(patchedTree?.noGroup.unread).toBe(1);
+    const patchedRows = client.getQueryData<SessionsListResponse>(
+      sectionKey("inbox", "mine"),
+    )?.sessions;
+    expect(patchedRows?.find((r) => r.root.id === "a")?.readState).toBe("read");
+    expect(patchedRows?.find((r) => r.root.id === "b")?.readState).toBe("unread");
+
+    rollBackTriageCaches(client, context);
+
+    const restoredTree = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(restoredTree?.inbox.unread).toBe(2);
+    expect(restoredTree?.noGroup.unread).toBe(2);
+    const restoredRows = client.getQueryData<SessionsListResponse>(
+      sectionKey("inbox", "mine"),
+    )?.sessions;
+    expect(restoredRows?.find((r) => r.root.id === "a")?.readState).toBe("unread");
+  });
 });

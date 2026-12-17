@@ -31,7 +31,7 @@ export function useAutoScroll(
 
   // Track scroll position to determine if user is near bottom
   const handleScroll = useCallback(() => {
-    if (element) {
+    if (element && element.clientHeight > 0) {
       const { scrollTop, scrollHeight, clientHeight } = element;
       // Consider "near bottom" if within 100px of the bottom
       const nearBottom = scrollHeight - scrollTop - clientHeight < 100;
@@ -64,9 +64,11 @@ export function useAutoScroll(
     if (!element) return;
     let height = element.clientHeight;
     const observer = new ResizeObserver(() => {
+      const next = element.clientHeight;
+      if (next === 0) return;
       const before = height;
-      height = element.clientHeight;
-      if (height >= before) return;
+      height = next;
+      if (before === 0 || height >= before) return;
       const fromEnd = element.scrollHeight - element.scrollTop - before;
       if (fromEnd < 100) element.scrollTop = element.scrollHeight;
     });
@@ -80,6 +82,7 @@ export function useAutoScroll(
 
     const doScrollToBottom = () => {
       setTimeout(() => {
+        if (element.clientHeight === 0) return;
         element.scrollTo({
           top: element.scrollHeight,
           behavior: hasInitializedRef.current ? scrollBehavior() : "instant",

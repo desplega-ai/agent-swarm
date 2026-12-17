@@ -66835,6 +66835,18 @@
                                   "queue"
                                 ]
                               }
+                            },
+                            "attachments": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/TaskAttachment"
+                              }
+                            },
+                            "steeringMessages": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/SteeringMessage"
+                              }
                             }
                           },
                           "required": [
@@ -67021,6 +67033,18 @@
                                     "queue"
                                   ]
                                 }
+                              },
+                              "attachments": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/TaskAttachment"
+                                }
+                              },
+                              "steeringMessages": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/SteeringMessage"
+                                }
                               }
                             },
                             "required": [
@@ -67087,6 +67111,9 @@
                     },
                     "lastActivityAt": {
                       "type": "string"
+                    },
+                    "shares": {
+                      "$ref": "#/components/schemas/SessionShares"
                     }
                   },
                   "required": [
