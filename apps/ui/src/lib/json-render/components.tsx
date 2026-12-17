@@ -865,6 +865,9 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
   const tabs = (props.tabs ?? []) as TabsTab[];
   const panels = positionalChildren(children);
   const path = `/ui/${props.id}/tab`;
+  // `fill` panels shrink to the space left (`min-h-0 flex-1`) and scroll inside
+  // themselves: a child taller than that (an ObjectEmbed at its min height)
+  // otherwise paints over, and takes clicks from, whatever sits below the Tabs.
   const fill = props.fill === true;
 
   const stored = getByPath(state, path);
@@ -922,7 +925,7 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
             className={cn(
               "flex min-w-0 flex-col gap-4",
               tab.key !== active && "hidden",
-              fill && "min-h-0 flex-1",
+              fill && "min-h-0 flex-1 overflow-y-auto",
             )}
           >
             {bodyFor(index)}
@@ -961,7 +964,7 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
             className={cn(
               "flex min-w-0 flex-col gap-4",
               !isActive && "hidden",
-              fill && "min-h-0 flex-1",
+              fill && "min-h-0 flex-1 overflow-y-auto",
             )}
           >
             {bodyFor(index)}

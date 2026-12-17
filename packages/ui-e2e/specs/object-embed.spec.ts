@@ -278,3 +278,75 @@ test("ObjectEmbed fill: a board in a fill Tabs panel takes the rest of the viewp
     await api.delete(`/api/apps/${app.id}`);
   }
 });
+
+for (const variant of ["tabs", "segmented"] as const) {
+  test(`ObjectEmbed fill: a board taller than its ${variant} fill panel scrolls inside it, not over the button below`, {
+    tag: "@objects",
+  }, async ({ page, api, seed }) => {
+    test.skip(!seed, "remote run without seed");
+    // 400 px tall: the board's 480 px minimum cannot fit the panel.
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await stubBoard(page, []);
+    const { app } = await api.post<{ app: { id: string } }>("/api/apps", {
+      name: `e2e-object-embed-fill-overflow-${variant}`,
+      definition: {
+        models: {},
+        queries: {},
+        pages: {
+          main: {
+            root: "column",
+            elements: {
+              column: {
+                type: "Stack",
+                props: { direction: "column", fill: true, motion: "none" },
+                children: ["tabs", "after"],
+              },
+              tabs: {
+                type: "Tabs",
+                props: {
+                  id: "t",
+                  fill: true,
+                  ...(variant === "segmented" ? { variant: "segmented" } : {}),
+                  tabs: [
+                    { key: "intro", label: "Intro" },
+                    { key: "board", label: "Board" },
+                  ],
+                },
+                children: ["intro", "embed"],
+              },
+              intro: { type: "Text", props: { content: "intro" } },
+              embed: { type: "ObjectEmbed", props: { objectId: boardId, fill: true } },
+              after: { type: "Button", props: { label: "After the tabs" } },
+            },
+          },
+        },
+        defaultPage: "main",
+      },
+    });
+    try {
+      await page.goto(`/apps/${app.id}`);
+      const embed = page.locator('[data-object-kind="board"]');
+      // The board mounts in the hidden panel first; open it once its canvas exists.
+      await expect(embed.locator("canvas.interactive")).toBeAttached(pageLoad);
+      await page.getByRole(variant === "tabs" ? "tab" : "radio", { name: "Board" }).click();
+      await expect(embed.locator("canvas.interactive")).toBeVisible(pageLoad);
+
+      // The button below the Tabs takes the click: the board does not paint over it.
+      await page
+        .getByRole("button", { name: "After the tabs" })
+        .click({ trial: true, timeout: 5_000 });
+
+      const box = await embed.boundingBox();
+      if (!box) throw new Error("no embed box");
+      // The embed keeps its 480 px minimum; the panel scrolls instead of the page.
+      expect(box.height).toBeGreaterThanOrEqual(479);
+      const pageScrolls = await page.evaluate(() => {
+        const root = document.scrollingElement ?? document.documentElement;
+        return root.scrollHeight > root.clientHeight;
+      });
+      expect(pageScrolls).toBe(false);
+    } finally {
+      await api.delete(`/api/apps/${app.id}`);
+    }
+  });
+}
