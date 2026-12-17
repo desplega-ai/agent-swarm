@@ -48,6 +48,14 @@ interface ContextPanelState {
 
 const ContextPanelContext = createContext<ContextPanelState | null>(null);
 
+/** Closes the link preview on route change without subscribing `ContextPanelProvider` to `useLocation()`. */
+function PreviewRouteReset({ onReset }: { onReset: () => void }) {
+  const { pathname } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: close on every route change
+  useEffect(() => onReset(), [pathname, onReset]);
+  return null;
+}
+
 export function ContextPanelProvider({ children }: { children: ReactNode }) {
   const { supported } = useFeatureGate(CONTEXT_PANEL_MIN_VERSION);
   const [storedOpen, setStoredOpen] = useLocalToggle("context-panel:open", false);
@@ -80,9 +88,6 @@ export function ContextPanelProvider({ children }: { children: ReactNode }) {
     [setStoredOpen],
   );
   const closePreview = useCallback(() => setPreview(null), []);
-  const { pathname } = useLocation();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: close on every route change
-  useEffect(() => setPreview(null), [pathname]);
 
   useEffect(() => {
     if (!supported) return;
@@ -122,7 +127,12 @@ export function ContextPanelProvider({ children }: { children: ReactNode }) {
       closePreview,
     ],
   );
-  return <ContextPanelContext.Provider value={value}>{children}</ContextPanelContext.Provider>;
+  return (
+    <ContextPanelContext.Provider value={value}>
+      <PreviewRouteReset onReset={closePreview} />
+      {children}
+    </ContextPanelContext.Provider>
+  );
 }
 
 /** Null outside the provider (`/setup`, unit tests). */

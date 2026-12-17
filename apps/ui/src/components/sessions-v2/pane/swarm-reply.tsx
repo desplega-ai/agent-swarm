@@ -1,5 +1,5 @@
 import { ExternalLink } from "lucide-react";
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { AgentTask } from "@/api/types";
 import { ChainOfThought } from "@/components/sessions/chain-of-thought";
@@ -61,7 +61,7 @@ export function MessageTime({ at, focusable = true }: { at: string; focusable?: 
  * tinted frame. `earlier` holds the tries a deploy or a crash cut before
  * `task` took the work over: they fold under the same "Worked for".
  */
-export function SwarmReply({
+export const SwarmReply = memo(function SwarmReply({
   task,
   earlier,
   waits,
@@ -113,4 +113,4 @@ export function SwarmReply({
       </div>
     </div>
   );
-}
+});

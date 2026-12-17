@@ -194,6 +194,16 @@ export class PostgresSessionsRepository extends BaseSessionsRepository {
       ORDER BY t."createdAt", t."_rowid"`);
   }
 
+  listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]> {
+    return this.db.query(sql`
+      SELECT t.*,
+        (SELECT SUM("totalCostUsd") FROM session_costs WHERE session_costs."taskId" = t.id) AS "totalCostUsd"
+      FROM session_members m
+      JOIN agent_tasks t ON t.id = m."taskId"
+      WHERE m."rootId" = ${rootTaskId}
+      ORDER BY t."createdAt", t."_rowid"`);
+  }
+
   listLogsBySession(sessionId: string, iteration: number): Promise<SessionLogRow[]> {
     return this.db.query<SessionLogRow>(sql`
       SELECT ${LOG_COLUMNS} FROM session_logs WHERE "sessionId" = ${sessionId} AND iteration = ${iteration}

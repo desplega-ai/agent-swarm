@@ -24,15 +24,14 @@ export function useComposerCitations(sessionId: string | undefined) {
     (quote: string) => setText(JSON.stringify([...quotes, quote])),
     [quotes, setText],
   );
-  return {
-    quotes,
-    add,
-    remove: (index: number) => {
+  const remove = useCallback(
+    (index: number) => {
       if (quotes.length === 1) clear();
       else setText(JSON.stringify(quotes.filter((_, i) => i !== index)));
     },
-    clear,
-  };
+    [quotes, clear, setText],
+  );
+  return useMemo(() => ({ quotes, add, remove, clear }), [quotes, add, remove, clear]);
 }
 
 export function messageWithCitations(draft: string, citations?: ComposerCitations): string {

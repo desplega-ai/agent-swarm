@@ -26202,6 +26202,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             };
                             chain: (components["schemas"]["AgentTask"] & {
                                 citations: {
@@ -26245,6 +26247,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             })[];
                             /** @enum {string} */
                             access: "owner" | "write" | "read";
@@ -26260,6 +26264,7 @@ export interface paths {
                             /** @enum {string} */
                             readState?: "unread" | "read" | "later" | "done";
                             lastActivityAt?: string;
+                            shares?: components["schemas"]["SessionShares"];
                         };
                     };
                 };

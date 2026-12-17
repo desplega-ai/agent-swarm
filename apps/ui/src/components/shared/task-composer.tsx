@@ -70,7 +70,7 @@
  */
 
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useRef, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { sessionDetailKey } from "@/api/hooks/session-query-keys";
@@ -300,7 +300,7 @@ function warnNotStarted() {
   toast.warning("Task created, but it could not start yet. It starts within 5 minutes.");
 }
 
-export function TaskComposer({
+export const TaskComposer = memo(function TaskComposer({
   targetTask,
   canSteer,
   rootTaskId,
@@ -691,4 +691,4 @@ export function TaskComposer({
       />
     </div>
   );
-}
+});

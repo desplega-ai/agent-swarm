@@ -7,6 +7,7 @@ import { SunIcon } from "@/components/icons/sun";
 import { ImprovementHeaderButton } from "@/components/improvements/improvement-header-button";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { SetupPill } from "@/components/onboarding/setup-pill";
+import { usePendingAppUpdate } from "@/components/shared/app-update-prompt";
 import { useOpenCommandMenu } from "@/components/shared/command-menu";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -21,7 +22,7 @@ import { modKeyLabel } from "@/lib/approval-shortcuts";
 import { isDemoMode } from "@/lib/deployment-config";
 import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "./breadcrumbs";
-import { HealthBadge } from "./health-badge";
+import { AppUpdateBadge, HealthBadge } from "./health-badge";
 import { PhoneHeaderMenu } from "./phone-header-menu";
 import { WrappedHeaderButton } from "./wrapped-header-button";
 
@@ -48,6 +49,8 @@ function PhoneHeader() {
   // wins over a `/status` snapshot, which may be stale from before the outage.
   const disconnected = healthFailed || (!status && Boolean(statusError));
   const connectionErrorMessage = statusError?.message || healthError?.message || null;
+  // A pending dashboard update also needs a person: the dot offers the reload.
+  const updatePending = usePendingAppUpdate() !== null;
 
   return (
     <header className="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-0.5 bg-background pt-[env(safe-area-inset-top)] pr-[max(0.25rem,env(safe-area-inset-right))] pl-[max(0.25rem,env(safe-area-inset-left))]">
@@ -62,8 +65,11 @@ function PhoneHeader() {
       </div>
       {disconnected ? (
         <PhoneDisconnected message={connectionErrorMessage} />
-      ) : status && status.health !== "ok" ? (
+      ) : status && (status.health !== "ok" || updatePending) ? (
         <HealthBadge status={status} className="h-11 min-w-11 justify-center" />
+      ) : !status && updatePending ? (
+        // `/status` 404 (older API): no health badge, so the update gets its own.
+        <AppUpdateBadge className="h-11 min-w-11 justify-center" />
       ) : null}
       <Button
         variant="ghost"
@@ -119,6 +125,7 @@ function DesktopHeader() {
   const { data: status, error: statusError } = useStatusContext();
   const { activeConnection } = useConfig();
   const openCommandMenu = useOpenCommandMenu();
+  const update = usePendingAppUpdate();
 
   const isHealthy = health && !isError;
   const devMode = Boolean(isHealthy && !stats.isError && stats.data?.devMode === true);
@@ -129,9 +136,12 @@ function DesktopHeader() {
 
   // Aggregate health (components/layout/health-badge.tsx), seated inside the
   // right-hand utility group so there is no loose floating dot next to DEV.
-  // `/status` 404 (older API) falls back to the binary /health probe.
+  // `/status` 404 (older API) falls back to the binary /health probe, and a
+  // pending dashboard update to its own orange dot with the Reload.
   const healthEl = status ? (
     <HealthBadge status={status} compact className="size-7 justify-center px-0" />
+  ) : isHealthy && update ? (
+    <AppUpdateBadge className="size-7 justify-center" />
   ) : (
     <Tooltip>
       <TooltipTrigger asChild>

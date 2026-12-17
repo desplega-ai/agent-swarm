@@ -639,6 +639,8 @@ export interface AgentTask {
   contextKey?: string;
   /** Pointer-based artifacts attached to the task, when included by the API response. */
   attachments?: TaskAttachment[];
+  /** Steering messages attached to the task, when batched on `GET /api/sessions/:rootTaskId`. */
+  steeringMessages?: SteeringMessage[];
   citations?: TaskCitation[];
   uiSpec?: TaskUiSpec | null;
   /** Caller-supplied JSON object, set at task creation. Absent when the caller sent none. */
@@ -1474,6 +1476,8 @@ export interface SessionDetailResponse {
   readState?: SessionReadState;
   /** Newest chain activity: the read cursor that "mark read" writes. With `readState`. */
   lastActivityAt?: string;
+  /** Active shares for owners, batched on `GET /api/sessions/:rootTaskId`. */
+  shares?: SessionShares;
 }
 
 /** What the caller may do in a session: `owner` and `write` can post, `read` can only view. */

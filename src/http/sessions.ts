@@ -20,6 +20,8 @@ import {
   getAgentHeader,
   getPendingApprovalsForTasks,
   getRootTaskChain,
+  getSteeringMessagesForTasks,
+  getTaskAttachmentsForTasks,
   getTaskById,
   getTasksDispatchedFrom,
   listRecentSessions,
@@ -78,7 +80,9 @@ import {
   SessionOwnerSchema,
   SessionSharesSchema,
   SessionSharesUpdateSchema,
+  SteeringMessageSchema,
   SteerModeSchema,
+  TaskAttachmentSchema,
 } from "../types";
 import { getRequestAuth } from "../utils/request-auth-context";
 import { isRuntimePoolsEnabled } from "../utils/runtime-pools-flag";
@@ -221,6 +225,8 @@ const TaskWithSteeringSchema = AgentTaskSchema.extend({
   uiSpec: TaskUiSpecSchema.nullable(),
   isLeadTask: z.boolean(),
   supportedSteerModes: z.array(SteerModeSchema),
+  attachments: z.array(TaskAttachmentSchema).optional(),
+  steeringMessages: z.array(SteeringMessageSchema).optional(),
 });
 
 // ─── Route Definitions ───────────────────────────────────────────────────────
@@ -880,6 +886,8 @@ const getSession = route({
         readState: z.enum(["unread", "read", "later", "done"]).optional(),
         /** Newest chain activity: the read cursor that "mark read" writes. With `readState`. */
         lastActivityAt: z.string().optional(),
+        /** Active shares of this session, batched to avoid a separate `/shares` round-trip. */
+        shares: SessionSharesSchema.optional(),
       }),
     },
     401: { description: "Unauthorized" },
@@ -1106,17 +1114,14 @@ export async function handleSessions(
       offset: parsed.query.offset,
     };
     // List responses default to slim (root is a task summary); `?fields=full` restores it.
-    const sessions =
-      parsed.query.fields === "full"
-        ? await listRecentSessions(baseOpts)
-        : await listRecentSessions({ ...baseOpts, slim: true });
-    // Filter-aware total: same WHERE as the list query, so the UI pager
-    // reflects the filtered result set. Page 1 counts; later pages reuse it
-    // for 30 s (keyed without the request clock).
+    // Run the page query and total count in parallel (on page 1 both hit the DB).
     const { now: _now, ...totalKey } = filterOpts;
-    const total = await sessionTotals.get(totalKey, parsed.query.offset, () =>
-      countSessions(filterOpts),
-    );
+    const [sessions, total] = await Promise.all([
+      parsed.query.fields === "full"
+        ? listRecentSessions(baseOpts)
+        : listRecentSessions({ ...baseOpts, slim: true }),
+      sessionTotals.get(totalKey, parsed.query.offset, () => countSessions(filterOpts)),
+    ]);
     listSessions.respond(res, 200, {
       sessions,
       total,
@@ -1308,49 +1313,75 @@ export async function handleSessions(
       return true;
     }
     // The route accepts any task id; access follows the topmost root.
-    const sessionRoot = (await getSessionRoot(root.id)) ?? {
-      id: root.id,
-      requestedByUserId: root.requestedByUserId ?? null,
-    };
+    // Top-level roots (`parentTaskId === null`) already know their own root
+    // without walking `listTaskAncestors`.
+    const isTopLevelRoot = !root.parentTaskId;
+    const sessionRoot = isTopLevelRoot
+      ? {
+          id: root.id,
+          requestedByUserId: root.requestedByUserId ?? null,
+          scheduleId: root.scheduleId ?? null,
+        }
+      : ((await getSessionRoot(root.id)) ?? {
+          id: root.id,
+          requestedByUserId: root.requestedByUserId ?? null,
+          scheduleId: root.scheduleId ?? null,
+        });
     const actor = await resolveSessionActor(req, myAgentId);
     const access = await accessForRoot(actor, sessionRoot);
     if (access === "none") {
       jsonError(res, "You don't have access to this session. Ask the owner to share it.", 403);
       return true;
     }
-    const ownerUser = sessionRoot.requestedByUserId
-      ? await findUserById(sessionRoot.requestedByUserId)
-      : null;
+    const [ownerUser, rawChain] = await Promise.all([
+      sessionRoot.requestedByUserId
+        ? findUserById(sessionRoot.requestedByUserId)
+        : Promise.resolve(null),
+      getRootTaskChain(parsed.params.rootTaskId, { isRoot: isTopLevelRoot }),
+    ]);
     const owner = sessionRoot.requestedByUserId
       ? {
           id: sessionRoot.requestedByUserId,
           name: ownerUser?.name ?? sessionRoot.requestedByUserId,
         }
       : null;
-    const chain = await withDispatchedTasks(
-      await getRootTaskChain(parsed.params.rootTaskId),
-      sessionRoot.id,
-      actor,
-    );
-    // Load steering, citations, UI specs and pending approvals for the already loaded chain.
-    const tasks = [root, ...chain];
-    const [steering, citations, uiSpecs, approvals, read, groupKey] = await Promise.all([
+    const chain = await withDispatchedTasks(rawChain, sessionRoot.id, actor);
+    // Load steering, citations, UI specs, attachments, steering messages,
+    // pending approvals, read state, group key, and owner shares in one parallel wave.
+    const tasks = chain.some((task) => task.id === root.id) ? chain : [root, ...chain];
+    const taskIds = tasks.map((task) => task.id);
+    const [
+      steering,
+      citations,
+      uiSpecs,
+      attachments,
+      steeringMessages,
+      approvals,
+      read,
+      groupKey,
+      activeShares,
+    ] = await Promise.all([
       getTaskSteeringFieldsForTasks(tasks),
-      getTaskCitationsForTasks(tasks.map((task) => task.id)),
-      getTaskUiSpecsForTasks(tasks.map((task) => task.id)),
-      getPendingApprovalsForTasks(tasks.map((task) => task.id)),
+      getTaskCitationsForTasks(taskIds),
+      getTaskUiSpecsForTasks(taskIds),
+      getTaskAttachmentsForTasks(taskIds),
+      getSteeringMessagesForTasks(taskIds),
+      getPendingApprovalsForTasks(taskIds),
       // The viewer's read state, so a client marks a session read on open
       // without the list row (the same rule as `GET /api/sessions`).
       actor.kind === "user" && actor.userId
         ? getSessionReadState(sessionRoot.id, actor.userId, undefined, actor.readAll)
         : Promise.resolve(null),
       getSessionGroupKey(root),
+      listActiveSessionShares(sessionRoot.id),
     ]);
     const decorate = (task: AgentTask) => ({
       ...task,
       ...steering.get(task.id)!,
       citations: citations.get(task.id)!,
       uiSpec: uiSpecs.get(task.id) ?? null,
+      attachments: attachments.get(task.id) ?? [],
+      steeringMessages: steeringMessages.get(task.id) ?? [],
     });
     getSession.respond(res, 200, {
       root: decorate(root),
@@ -1360,6 +1391,7 @@ export async function handleSessions(
       groupKey,
       ...(approvals.length ? { approvals } : {}),
       ...(read ?? {}),
+      shares: toSessionSharesState(activeShares),
     });
     return true;
   }

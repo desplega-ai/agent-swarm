@@ -1,6 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import type { ForwardRefExoticComponent, MouseEvent, ReactNode, RefAttributes } from "react";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { useAntigravityAccounts } from "@/api/hooks/use-antigravity-accounts";
 import { useApiKeyStatuses } from "@/api/hooks/use-api-keys";
@@ -748,7 +748,21 @@ function isNavPathActive(activePath: string, itemPath: string): boolean {
 export function AppSidebar() {
   const location = useLocation();
   // An integration page highlights the Connect page that lists it.
-  const activePath = navActivePath(location.pathname);
+  const rawActivePath = navActivePath(location.pathname);
+  // All session detail URLs highlight the same `/sessions` nav item; collapsing
+  // them lets `AppSidebarBody` bail out on session switches.
+  const activePath = rawActivePath.startsWith("/sessions/") ? "/sessions" : rawActivePath;
+  const badgePoll = needsYouBadgePoll(location.pathname);
+  return <AppSidebarBody activePath={activePath} badgePoll={badgePoll} />;
+}
+
+const AppSidebarBody = memo(function AppSidebarBody({
+  activePath,
+  badgePoll,
+}: {
+  activePath: string;
+  badgePoll: number | undefined;
+}) {
   const { status, gates, grants, canSee, isGated, isHidden, isFlyoutHidden } = useNavGates();
   const homePath = useFirstVisiblePath() ?? "/";
 
@@ -770,7 +784,7 @@ export function AppSidebar() {
   // Off Home it polls slower, since only the badge reads it there.
   const needsYou = useNeedsYou({
     enabled: countsEnabled,
-    refetchInterval: needsYouBadgePoll(location.pathname),
+    refetchInterval: badgePoll,
   });
 
   // Map of `nav path -> resolved badge string`. An entry is present only when
@@ -932,4 +946,4 @@ export function AppSidebar() {
       <SidebarRail />
     </Sidebar>
   );
-}
+});

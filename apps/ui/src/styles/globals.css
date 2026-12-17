@@ -1122,3 +1122,21 @@ button[data-slot="sidebar-rail"] {
     --ag-cell-horizontal-padding: 12px;
   }
 }
+
+/*
+ * Kept-alive background session panes in Sessions v2. `content-visibility:
+ * hidden` skips rendering, hit-testing, focus, and accessibility while
+ * keeping the layout tree and scroll position warm (no layout rebuild on tab
+ * switch) and without mutating inherited properties (`visibility`, `inert`,
+ * `pointer-events`) that would force full-subtree style recalculation.
+ */
+[data-session-pane-hidden] {
+  content-visibility: hidden;
+  z-index: 0;
+}
+
+@supports not (content-visibility: hidden) {
+  [data-session-pane-hidden] {
+    display: none;
+  }
+}
