@@ -178,7 +178,7 @@ async function checkOlderApi(
         await route.fulfill({ response: res, json: { ...(await res.json()), devMode: false } });
       });
       await p.route("**/health", (route) =>
-        route.fulfill({ json: { status: "ok", version: "2.19.5" } }),
+        route.fulfill({ json: { status: "ok", version: "2.19.6" } }),
       );
       await p.route(
         (url) => url.pathname === "/api/extensions",
@@ -264,7 +264,7 @@ async function checkOlderApi(
     await expect(tab.getByRole("heading", { name: entry.name, exact: true })).toBeVisible();
     await expect(tab.getByTestId("replaced-notice")).toHaveCount(0);
 
-    // v2.19.5 list, details and versions omit newer package/operation fields on an ordinary extension.
+    // v2.19.6 list, details and versions omit newer package/operation fields on an ordinary extension.
     await tab.goto("/settings/extensions");
     await expect(card(tab, "task-digest")).toBeVisible();
     await expect(tab.getByTestId("extension-builtin-badge")).toHaveCount(0);
@@ -287,7 +287,7 @@ async function checkOlderApi(
     await tab.keyboard.press("Escape");
     await expect(ordSheet).toBeHidden();
 
-    // v2.19.5 catalog omits hasHooks and operations.
+    // v2.19.6 catalog omits hasHooks and operations.
     await tab.goto("/settings/extensions/new");
     await expect(card(tab, "notify-on-complete")).toContainText("hooks only");
     await btn(card(tab, "task-digest"), "Details").click();
@@ -305,6 +305,57 @@ async function checkOlderApi(
     await session.api.delete(ordinaryPath).catch(() => undefined);
   }
   assertClean?.();
+}
+
+/**
+ * v2.19.6 has no built-in extensions and no fork routes. A signed-in admin gets
+ * the replacement notice and the header Fork of an independent copy only from
+ * v2.19.7. Dev mode stays off. The supported pass runs first. Its persisted
+ * cache then shows both on the first render of the v2.19.6 pass, so only the
+ * version can remove them.
+ */
+async function checkVersionBoundary(
+  session: { api: { get<T>(path: string): Promise<T> }; open(): Promise<Page> },
+  copies: Replaced[],
+) {
+  const { grants } = await session.api.get<{ grants?: { roles: string[] } }>("/api/whoami");
+  expect(grants?.roles).toContain("admin");
+  let version = "2.19.7";
+  const { tab, assertClean } = await openAs(
+    session,
+    "/settings/extensions",
+    undefined,
+    async (p) => {
+      await p.route("**/api/stats", async (route) => {
+        const res = await route.fetch();
+        await route.fulfill({ response: res, json: { ...(await res.json()), devMode: false } });
+      });
+      await p.route("**/health", (route) => route.fulfill({ json: { status: "ok", version } }));
+    },
+  );
+  try {
+    for (const supported of [true, false]) {
+      version = supported ? "2.19.7" : "2.19.6";
+      for (const copy of copies) {
+        const health = tab.waitForResponse(
+          (r) => new URL(r.url()).pathname === "/health" && r.ok(),
+        );
+        await tab.goto(`/${copy.kind}s/${copy.assetId}`);
+        expect(await (await health).json()).toMatchObject({ version });
+        await expect(
+          tab.getByRole("heading", { level: 1, name: copy.name, exact: true }),
+        ).toBeVisible();
+        for (const control of [tab.getByTestId("replaced-notice"), btn(tab, "Fork")]) {
+          if (supported) await expect(control).toBeVisible();
+          else await expect(control).toHaveCount(0);
+        }
+      }
+    }
+  } finally {
+    await tab.unrouteAll({ behavior: "ignoreErrors" });
+    await tab.close();
+  }
+  assertClean();
 }
 
 test.use({ seededUpgrade: "builtin-extensions" });
@@ -567,6 +618,10 @@ test.describe("built-in extensions @local", () => {
         `#replacement-${entry.assetId}`,
       );
       await expect(btn(adminRow, "Restore")).toBeVisible();
+      await checkVersionBoundary(admin, [
+        entry,
+        await getReplaced(api, "schedule", "daily-blocker-digest"),
+      ]);
       await checkOlderApi(admin, github.id, entry);
     } finally {
       for (const view of views) await view.tab.close();

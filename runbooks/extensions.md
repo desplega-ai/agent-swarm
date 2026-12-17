@@ -588,8 +588,9 @@ Keep reports private. They contain names and paths. Delete the key, captures, re
 
 ### Release scope
 
-`apps/ui/src/lib/managed-assets.ts` sets `MANAGED_ASSETS_MIN_VERSION` and `BUILTIN_EXTENSIONS_MIN_VERSION` to 2.19.6.
-These dashboard gates assume that release 2.19.6 ships managed assets and built-in extensions together.
+`apps/ui/src/lib/managed-assets.ts` sets `MANAGED_ASSETS_MIN_VERSION` and `BUILTIN_EXTENSIONS_MIN_VERSION` to 2.19.7.
+Release 2.19.6 shipped without either layer.
+These dashboard gates assume that release 2.19.7 ships managed assets and built-in extensions together.
 If a separate release ships first, raise the gate of each layer that it does not contain. Do this before that layer ships.
 Each gate must equal the first version that contains its layer.
 

@@ -11,7 +11,7 @@ export const MANAGED_ASSETS_MIN_VERSION = "2.19.7";
  * on replaced assets and serves replacement review and restore routes.
  * Gate built-in extension controls with `useFeatureGate` on it.
  */
-export const BUILTIN_EXTENSIONS_MIN_VERSION = "2.19.6";
+export const BUILTIN_EXTENSIONS_MIN_VERSION = "2.19.7";
 
 /**
  * True when the user can change `field`. An unmanaged asset allows every field.
