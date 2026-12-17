@@ -171,6 +171,51 @@ afterAll(async () => {
 // ─── Tests ───────────────────────────────────────────────────
 
 describe("Workflow validation and retries", () => {
+  test("a successful leaf retry reports a sibling's mandatory validation failure", async () => {
+    const workflow = await makeWorkflow({
+      nodes: [
+        { id: "start", type: "number-gen", config: { value: 1 }, next: ["blocked", "retry"] },
+        {
+          id: "blocked",
+          type: "number-gen",
+          config: { value: 10 },
+          validation: { executor: "validate", config: {}, mustPass: true },
+        },
+        {
+          id: "retry",
+          type: "number-gen",
+          config: { value: 20 },
+          validation: {
+            executor: "validate",
+            config: {},
+            mustPass: true,
+            retry: { strategy: "static", maxRetries: 1, baseDelayMs: 10, maxDelayMs: 10 },
+          },
+        },
+      ],
+    });
+
+    const runId = await startWorkflowExecution(workflow, {}, registry);
+    validateAlwaysPass = true;
+    startRetryPoller(registry, 10);
+    try {
+      await waitForRunStatus(runId, "completed");
+    } finally {
+      stopRetryPoller();
+      validateAlwaysPass = false;
+    }
+
+    const steps = await getWorkflowRunStepsByRunId(runId);
+    expect(steps.find((s) => s.nodeId === "retry")).toMatchObject({
+      status: "completed",
+      retryCount: 1,
+    });
+    expect(steps.find((s) => s.nodeId === "blocked")?.status).toBe("failed");
+    expect((await getWorkflowRun(runId))?.error).toEqual(
+      expect.stringContaining("Partial failure: nodes [blocked]"),
+    );
+  });
+
   test("validation failure on retry exhausts the retry policy", async () => {
     validateCallCount = 0;
     validateAlwaysPass = false;
