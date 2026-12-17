@@ -146,11 +146,9 @@ export const SessionHeader = memo(function SessionHeader({
   const shareOwner = access === "owner" && owner ? owner : null;
   // The Share icon (and its divider) shows once the server answers that it shares.
   // Newer servers include `detail.shares` on `GET /api/sessions/:id`, skipping `/shares`.
-  const shares = useSessionShares(
-    detail.root.id,
-    shareOwner !== null && detail.shares === undefined,
-  );
-  const shareState = detail.shares ?? shares.data;
+  const sharesQueryEnabled = shareOwner !== null && detail.shares === undefined;
+  const shares = useSessionShares(detail.root.id, sharesQueryEnabled);
+  const shareState = sharesQueryEnabled ? shares.data : detail.shares;
 
   return (
     <TooltipProvider delayDuration={300} skipDelayDuration={300}>

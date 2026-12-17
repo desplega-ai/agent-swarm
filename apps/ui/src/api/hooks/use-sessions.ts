@@ -136,7 +136,6 @@ export function useSessionShares(rootTaskId: string | undefined, enabled = true)
     queryKey: ["session-shares", rootTaskId],
     queryFn: () => api.getSessionShares(rootTaskId!),
     enabled: !!rootTaskId && enabled,
-    staleTime: 30_000,
   });
 }
 

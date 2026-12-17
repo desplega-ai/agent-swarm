@@ -132,29 +132,38 @@ export function useFsCapabilities() {
 export function useTaskAttachments(
   taskId: string,
   initialData?: TaskAttachment[],
-  options?: { status?: AgentTaskStatus },
+  options?: { status?: AgentTaskStatus; enabled?: boolean },
 ) {
   // A finished task stops the poll: its file list is settled, and this tab's
   // own upload or delete invalidates the key. When the session detail already
-  // batched the terminal task's attachments, skip the per-task GET completely.
+  // batched the terminal task's attachments, skip the per-task GET completely
+  // and return the batched list (even when empty) instead of any stale cache
+  // left behind from while the task was running.
   const terminal = options?.status ? TERMINAL_STATUSES.has(options.status) : false;
   const batchedTerminal = terminal && initialData !== undefined;
+  const callerEnabled = options?.enabled ?? true;
+  const queryEnabled = callerEnabled && !!taskId && !batchedTerminal;
   const query = useQuery({
     queryKey: ["task", taskId, "attachments"],
     queryFn: () => fetchTaskAttachments(taskId),
-    enabled: !!taskId && !batchedTerminal,
+    enabled: queryEnabled,
     initialData: initialData && !batchedTerminal ? { attachments: initialData } : undefined,
     staleTime: terminal ? Number.POSITIVE_INFINITY : undefined,
-    refetchInterval: terminal ? false : LIVE_POLL_MS,
+    refetchInterval: queryEnabled && !terminal ? LIVE_POLL_MS : false,
   });
   // The files an agent stores with its final progress land as it finishes:
-  // read the list once more when the task turns terminal.
+  // read the list once more when the task turns terminal (only when the server
+  // did not already batch terminal attachments on the session detail).
   const { refetch } = query;
   const wasTerminal = useRef(terminal);
   useEffect(() => {
-    if (terminal && !wasTerminal.current && taskId) void refetch();
+    if (!callerEnabled) return;
+    if (terminal && !wasTerminal.current && taskId && !batchedTerminal) void refetch();
     wasTerminal.current = terminal;
-  }, [terminal, taskId, refetch]);
+  }, [callerEnabled, terminal, taskId, batchedTerminal, refetch]);
+  if (batchedTerminal) {
+    return { ...query, data: { attachments: initialData } };
+  }
   return query;
 }
 

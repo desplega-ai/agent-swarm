@@ -45,6 +45,7 @@ import { taskReason } from "@/lib/task-reason";
 import { taskListTitle } from "@/lib/task-title";
 import { cn, normalizeNewlines } from "@/lib/utils";
 import { parseSessionLogs } from "@/logs-parser";
+import { useSessionPaneActive } from "./session-pane-active";
 
 export interface TaskDetailSheetProps {
   taskId: string;
@@ -64,13 +65,15 @@ const usdFormatter = new Intl.NumberFormat("en-US", {
 });
 
 export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetailSheetProps) {
-  // Only fetch once the sheet opens — keeps idle session-list pages cheap.
-  const { data: logs, isLoading: logsLoading } = useTaskSessionLogs(open ? taskId : "");
+  const paneActive = useSessionPaneActive();
+  const activeOpen = open && paneActive;
+  // Only fetch once the sheet opens (and while its pane is visible) — keeps idle panes cheap.
+  const { data: logs, isLoading: logsLoading } = useTaskSessionLogs(activeOpen ? taskId : "");
   // The same steering gate and rows as the task page.
   const steerGate = useFeatureGate("1.122.1");
   const { data: steeringEnabled = true } = useSteeringEnabled();
   const { data: steering } = useTaskSteeringMessages(taskId, {
-    enabled: open && steerGate.supported && steeringEnabled,
+    enabled: activeOpen && steerGate.supported && steeringEnabled,
   });
   const rows = useMemo(
     () => buildTranscriptRows({ messages: parseSessionLogs(logs ?? []), steering }),
@@ -80,7 +83,7 @@ export function TaskDetailSheet({ taskId, task, open, onOpenChange }: TaskDetail
   const [body, setBody] = useState<HTMLDivElement | null>(null);
   const { data: costs, isLoading: costsLoading } = useSessionCosts({
     taskId,
-    enabled: open,
+    enabled: activeOpen,
   });
 
   const citations = task?.citations;

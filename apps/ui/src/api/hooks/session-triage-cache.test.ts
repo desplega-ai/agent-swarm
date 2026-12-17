@@ -8,12 +8,17 @@ import { patchTriageCaches, rollBackTriageCaches } from "./session-triage-cache"
 
 const USER = "user-1";
 
-function row(id: string, lastActivityAt: string): SessionListItem {
+function row(
+  id: string,
+  lastActivityAt: string,
+  overrides: Partial<SessionListItem> = {},
+): SessionListItem {
   return {
     root: { id },
     lastActivityAt,
     readState: "unread",
     snoozeUntil: null,
+    ...overrides,
   } as unknown as SessionListItem;
 }
 
@@ -24,10 +29,11 @@ function page(...sessions: SessionListItem[]): SessionsListResponse {
 function tree(done: number): SessionTreeResponse {
   return {
     groups: [],
-    inbox: { total: 1, unread: 1 },
-    later: { total: 0, unread: 0 },
-    done: { total: done, unread: 0 },
-    noGroup: { total: 0, unread: 0 },
+    inbox: { total: 1, unread: 1, running: 0, needsYou: 0 },
+    working: { total: 0, unread: 0, running: 0, needsYou: 0 },
+    later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+    done: { total: done, unread: 0, running: 0, needsYou: 0 },
+    noGroup: { total: 0, unread: 0, running: 0, needsYou: 0 },
   } as unknown as SessionTreeResponse;
 }
 
@@ -102,5 +108,205 @@ describe("patchTriageCaches", () => {
       sectionKey("inbox", "mine"),
     )?.sessions;
     expect(restoredRows?.find((r) => r.root.id === "a")?.readState).toBe("unread");
+  });
+
+  test("opening an ungrouped unread Working session decrements Working and No group, not Inbox, and rolls back", () => {
+    setSessionsShow("mine");
+    const client = new QueryClient();
+    const initialTree: SessionTreeResponse = {
+      groups: [],
+      inbox: { total: 1, unread: 1, running: 0, needsYou: 0 },
+      working: { total: 1, unread: 1, running: 1, needsYou: 0 },
+      later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      noGroup: { total: 2, unread: 2, running: 1, needsYou: 0 },
+    } as unknown as SessionTreeResponse;
+    client.setQueryData(sessionTreeKey(USER, "mine"), initialTree);
+    client.setQueryData(
+      sectionKey("working", "mine"),
+      page(
+        row("w1", "2026-10-22T10:00:00.000Z", {
+          latestStatus: "in_progress",
+          needsYou: false,
+          groupKey: "shared/",
+        }),
+      ),
+    );
+
+    const context = patchTriageCaches(client, USER, new Set(["w1"]), { kind: "read" });
+
+    const patched = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(patched?.inbox.unread).toBe(1);
+    expect(patched?.working.unread).toBe(0);
+    expect(patched?.noGroup.unread).toBe(1);
+
+    rollBackTriageCaches(client, context);
+
+    const restored = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(restored?.inbox.unread).toBe(1);
+    expect(restored?.working.unread).toBe(1);
+    expect(restored?.noGroup.unread).toBe(2);
+  });
+
+  test("a running unread session with needsYou decrements Inbox instead of Working", () => {
+    setSessionsShow("mine");
+    const client = new QueryClient();
+    const initialTree: SessionTreeResponse = {
+      groups: [],
+      inbox: { total: 1, unread: 1, running: 1, needsYou: 1 },
+      working: { total: 1, unread: 1, running: 1, needsYou: 0 },
+      later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      noGroup: { total: 2, unread: 2, running: 2, needsYou: 1 },
+    } as unknown as SessionTreeResponse;
+    client.setQueryData(sessionTreeKey(USER, "mine"), initialTree);
+    client.setQueryData(
+      sectionKey("inbox", "mine"),
+      page(
+        row("n1", "2026-10-22T10:00:00.000Z", {
+          latestStatus: "in_progress",
+          needsYou: true,
+          groupKey: "shared/",
+        }),
+      ),
+    );
+
+    const context = patchTriageCaches(client, USER, new Set(["n1"]), { kind: "read" });
+
+    const patched = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(patched?.inbox.unread).toBe(0);
+    expect(patched?.working.unread).toBe(1);
+    expect(patched?.noGroup.unread).toBe(1);
+
+    rollBackTriageCaches(client, context);
+
+    const restored = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(restored?.inbox.unread).toBe(1);
+    expect(restored?.working.unread).toBe(1);
+    expect(restored?.noGroup.unread).toBe(2);
+  });
+
+  test("source groups and viewer resource groups decrement both Inbox/Working and their group, while user groups decrement only the group", () => {
+    setSessionsShow("mine");
+    const client = new QueryClient();
+    const slackKey = "shared/slack/c123/";
+    const pageKey = "shared/page:p1/";
+    const userGroupKey = "shared/team/";
+    const initialTree: SessionTreeResponse = {
+      groups: [
+        {
+          key: slackKey,
+          total: 2,
+          unread: 2,
+          running: 1,
+          needsYou: 0,
+          lastActivityAt: "2026-10-22T10:00:00.000Z",
+        },
+        {
+          key: pageKey,
+          total: 1,
+          unread: 1,
+          running: 0,
+          needsYou: 0,
+          lastActivityAt: "2026-10-22T10:00:00.000Z",
+        },
+        {
+          key: userGroupKey,
+          total: 1,
+          unread: 1,
+          running: 1,
+          needsYou: 0,
+          lastActivityAt: "2026-10-22T10:00:00.000Z",
+        },
+      ],
+      inbox: { total: 2, unread: 2, running: 0, needsYou: 0 },
+      working: { total: 1, unread: 1, running: 1, needsYou: 0 },
+      later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      noGroup: { total: 0, unread: 0, running: 0, needsYou: 0 },
+    } as unknown as SessionTreeResponse;
+    client.setQueryData(sessionTreeKey(USER, "mine"), initialTree);
+    client.setQueryData(
+      sectionKey("inbox", "mine"),
+      page(
+        row("slack-done", "2026-10-22T10:00:00.000Z", {
+          latestStatus: "completed",
+          groupKey: slackKey,
+        }),
+        row("page-done", "2026-10-22T09:00:00.000Z", {
+          latestStatus: "completed",
+          groupKey: pageKey,
+        }),
+      ),
+    );
+    client.setQueryData(
+      sectionKey("working", "mine"),
+      page(
+        row("slack-work", "2026-10-22T10:01:00.000Z", {
+          latestStatus: "in_progress",
+          needsYou: false,
+          groupKey: slackKey,
+        }),
+      ),
+    );
+    client.setQueryData(
+      sectionKey(userGroupKey, "mine"),
+      page(
+        row("team-work", "2026-10-22T10:02:00.000Z", {
+          latestStatus: "in_progress",
+          needsYou: false,
+          groupKey: userGroupKey,
+        }),
+      ),
+    );
+
+    const ctx = patchTriageCaches(
+      client,
+      USER,
+      new Set(["slack-done", "slack-work", "page-done", "team-work"]),
+      { kind: "read" },
+    );
+
+    const patched = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(patched?.inbox.unread).toBe(0);
+    expect(patched?.working.unread).toBe(0);
+    expect(patched?.noGroup.unread).toBe(0);
+    expect(patched?.groups.find((g) => g.key === slackKey)?.unread).toBe(0);
+    expect(patched?.groups.find((g) => g.key === pageKey)?.unread).toBe(0);
+    expect(patched?.groups.find((g) => g.key === userGroupKey)?.unread).toBe(0);
+
+    rollBackTriageCaches(client, ctx);
+
+    const restored = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(restored?.inbox.unread).toBe(2);
+    expect(restored?.working.unread).toBe(1);
+    expect(restored?.noGroup.unread).toBe(0);
+    expect(restored?.groups.find((g) => g.key === slackKey)?.unread).toBe(2);
+    expect(restored?.groups.find((g) => g.key === pageKey)?.unread).toBe(1);
+    expect(restored?.groups.find((g) => g.key === userGroupKey)?.unread).toBe(1);
+  });
+
+  test("clamped zero unread counts do not inflate on rollback", () => {
+    setSessionsShow("mine");
+    const client = new QueryClient();
+    client.setQueryData(sessionTreeKey(USER, "mine"), {
+      groups: [],
+      inbox: { total: 1, unread: 0, running: 0, needsYou: 0 },
+      working: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      noGroup: { total: 1, unread: 0, running: 0, needsYou: 0 },
+    } as unknown as SessionTreeResponse);
+    client.setQueryData(
+      sectionKey("inbox", "mine"),
+      page(row("z1", "2026-10-22T10:00:00.000Z", { latestStatus: "completed" })),
+    );
+
+    const ctx = patchTriageCaches(client, USER, new Set(["z1"]), { kind: "read" });
+    rollBackTriageCaches(client, ctx);
+
+    const restored = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    expect(restored?.inbox.unread).toBe(0);
+    expect(restored?.noGroup.unread).toBe(0);
   });
 });

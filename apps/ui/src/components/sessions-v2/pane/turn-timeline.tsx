@@ -37,6 +37,7 @@ import {
 } from "@/lib/session-turns";
 import { TERMINAL_STATUSES } from "@/lib/task-activity";
 import { cn } from "@/lib/utils";
+import { useSessionPaneActive } from "../../sessions/session-pane-active";
 import { ApprovalLine } from "./approval-line";
 import { DeferralGroup, DeferralLine, ResumedWaits } from "./deferral-line";
 import { InternalLine } from "./internal-line";
@@ -250,7 +251,8 @@ export const TurnTimeline = memo(function TurnTimeline({
         ),
     ),
   );
-  const now = useClock(openWork);
+  const paneActive = useSessionPaneActive();
+  const now = useClock(paneActive && openWork);
   const rootSource = turns[0]?.parts[0]?.reply.source ?? "ui";
   const relayout = useCallback(() => {
     if (onLayoutChange) window.setTimeout(onLayoutChange, REVEAL_MS);

@@ -41,6 +41,7 @@ import { cn } from "@/lib/utils";
 import { CiteOutcomeSelection } from "./cite-outcome-selection";
 import { ComposerReadOnlyNotice } from "./composer-dock";
 import { PendingFollowUps, usePendingFollowUps } from "./pending-follow-ups";
+import { SessionPaneActiveProvider } from "./session-pane-active";
 import { useSessionPresenceContext } from "./session-presence";
 import { SessionTimeline } from "./session-timeline";
 
@@ -215,6 +216,7 @@ export const SessionConversation = memo(function SessionConversation({
     const onScroll = () => {
       if (!active || scrollEl.clientHeight === 0) return;
       const nearBottom = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight < 100;
+      if (!nearBottom) userScrolled.current = true;
       savedScroll.current = { top: scrollEl.scrollTop, following: nearBottom };
     };
     scrollEl.addEventListener("scroll", onScroll, { passive: true });
@@ -278,7 +280,7 @@ export const SessionConversation = memo(function SessionConversation({
   );
 
   return (
-    <>
+    <SessionPaneActiveProvider active={active}>
       {/* Timeline (scrollable), wrapped in a relative container so the
           "Jump to latest" button can sit on its bottom edge, where the
           composer starts, when the user has scrolled away from the tail. */}
@@ -426,7 +428,7 @@ export const SessionConversation = memo(function SessionConversation({
           />
         </div>
       )}
-    </>
+    </SessionPaneActiveProvider>
   );
 });
 

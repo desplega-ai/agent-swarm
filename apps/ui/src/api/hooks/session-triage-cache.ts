@@ -5,9 +5,15 @@
 // Relative imports only: `bun:test` runs this from the repo root.
 
 import { hashKey, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { isNoGroupKey, sourceOfGroupKey } from "../../lib/session-groups";
+import {
+  groupKeyOf,
+  isNoGroupKey,
+  SESSION_RESOURCE_KINDS,
+  sourceOfGroupKey,
+} from "../../lib/session-groups";
 import { getSessionsShow, type SessionsShow } from "../../lib/sessions-show";
 import { sidebarListParams } from "../../lib/sessions-v2";
+import { TERMINAL_STATUSES } from "../../lib/task-activity";
 import type {
   SessionDetailResponse,
   SessionListItem,
@@ -101,8 +107,18 @@ interface Arrival {
 interface UnreadTreeDelta {
   treeKey: QueryKey;
   inbox: number;
+  working: number;
   noGroup: number;
   groups: Map<string, number>;
+}
+
+/** Matches `inResourceScope` in `src/be/db/session-tree.ts`. */
+function inViewerResourceScope(key: string | undefined, userId: string | null): boolean {
+  if (!key) return false;
+  const bases = userId ? ["shared/", `personal/${userId}/`] : ["shared/"];
+  return bases.some((base) =>
+    SESSION_RESOURCE_KINDS.some((kind) => key.startsWith(`${base}${kind}:`)),
+  );
 }
 
 export interface TriageContext {
@@ -308,31 +324,64 @@ export function patchTriageCaches(
       const treeKey = sessionTreeKey(userId, view);
       const existingTree = queryClient.getQueryData<SessionTreeResponse>(treeKey);
       if (!existingTree) continue;
-      let inboxDec = 0;
-      let noGroupDec = 0;
-      const groupDecs = new Map<string, number>();
+      let rawInboxDec = 0;
+      let rawWorkingDec = 0;
+      let rawNoGroupDec = 0;
+      const rawGroupDecs = new Map<string, number>();
       for (const row of readRows.values()) {
-        const gk = row.groupKey;
+        const gk = row.groupKey ?? (row.root?.key ? groupKeyOf(row.root.key) : undefined);
         const inNoGroup = !gk || isNoGroupKey(gk, userId);
+        const isSource = !!gk && sourceOfGroupKey(gk) !== null;
+        const inResource =
+          inViewerResourceScope(row.root?.key, userId) || inViewerResourceScope(gk, userId);
+        // Mirror `getSessionTree` (`src/be/db/session-tree.ts`): Inbox/Working hold
+        // No group, source groups, and the viewer's resource groups. Running rows
+        // without `needsYou` belong to Working, not Inbox.
+        const inInbox = inNoGroup || isSource || inResource;
+        const isWorking =
+          row.latestStatus !== undefined &&
+          !TERMINAL_STATUSES.has(row.latestStatus) &&
+          !row.needsYou;
+        if (inInbox) {
+          if (isWorking) rawWorkingDec++;
+          else rawInboxDec++;
+        }
         if (inNoGroup) {
-          inboxDec++;
-          noGroupDec++;
-        } else {
-          if (existingTree.groups.some((g) => g.key === gk)) {
-            groupDecs.set(gk, (groupDecs.get(gk) ?? 0) + 1);
-          } else {
-            // Resource/ungrouped rows that live in the Inbox section.
-            inboxDec++;
-          }
+          rawNoGroupDec++;
+        } else if (gk && existingTree.groups.some((g) => g.key === gk)) {
+          rawGroupDecs.set(gk, (rawGroupDecs.get(gk) ?? 0) + 1);
         }
       }
-      if (inboxDec === 0 && noGroupDec === 0 && groupDecs.size === 0) continue;
+      // Clamp each delta to the actual decrement so rollback restores exact counts.
+      const inboxDec = Math.min(existingTree.inbox.unread, rawInboxDec);
+      const workingDec = existingTree.working
+        ? Math.min(existingTree.working.unread, rawWorkingDec)
+        : 0;
+      const noGroupDec = Math.min(existingTree.noGroup.unread, rawNoGroupDec);
+      const groupDecs = new Map<string, number>();
+      for (const [gk, raw] of rawGroupDecs) {
+        const existing = existingTree.groups.find((g) => g.key === gk);
+        const clamped = existing ? Math.min(existing.unread, raw) : 0;
+        if (clamped > 0) groupDecs.set(gk, clamped);
+      }
+      if (inboxDec === 0 && workingDec === 0 && noGroupDec === 0 && groupDecs.size === 0) continue;
       queryClient.setQueryData<SessionTreeResponse>(treeKey, (tree) => {
         if (!tree) return tree;
         return {
           ...tree,
-          inbox: { ...tree.inbox, unread: Math.max(0, tree.inbox.unread - inboxDec) },
-          noGroup: { ...tree.noGroup, unread: Math.max(0, tree.noGroup.unread - noGroupDec) },
+          inbox:
+            inboxDec > 0
+              ? { ...tree.inbox, unread: Math.max(0, tree.inbox.unread - inboxDec) }
+              : tree.inbox,
+          ...(workingDec > 0 && tree.working
+            ? {
+                working: { ...tree.working, unread: Math.max(0, tree.working.unread - workingDec) },
+              }
+            : {}),
+          noGroup:
+            noGroupDec > 0
+              ? { ...tree.noGroup, unread: Math.max(0, tree.noGroup.unread - noGroupDec) }
+              : tree.noGroup,
           groups:
             groupDecs.size > 0
               ? tree.groups.map((g) => {
@@ -342,7 +391,13 @@ export function patchTriageCaches(
               : tree.groups,
         };
       });
-      unreadDeltas.push({ treeKey, inbox: inboxDec, noGroup: noGroupDec, groups: groupDecs });
+      unreadDeltas.push({
+        treeKey,
+        inbox: inboxDec,
+        working: workingDec,
+        noGroup: noGroupDec,
+        groups: groupDecs,
+      });
     }
   }
   return { patch, changes, details, arrivals, unreadDeltas, leftLaterOrDone };
@@ -385,8 +440,15 @@ export function rollBackTriageCaches(queryClient: QueryClient, context: TriageCo
       if (!tree) return tree;
       return {
         ...tree,
-        inbox: { ...tree.inbox, unread: tree.inbox.unread + delta.inbox },
-        noGroup: { ...tree.noGroup, unread: tree.noGroup.unread + delta.noGroup },
+        inbox:
+          delta.inbox > 0 ? { ...tree.inbox, unread: tree.inbox.unread + delta.inbox } : tree.inbox,
+        ...(delta.working > 0 && tree.working
+          ? { working: { ...tree.working, unread: tree.working.unread + delta.working } }
+          : {}),
+        noGroup:
+          delta.noGroup > 0
+            ? { ...tree.noGroup, unread: tree.noGroup.unread + delta.noGroup }
+            : tree.noGroup,
         groups:
           delta.groups.size > 0
             ? tree.groups.map((g) => {

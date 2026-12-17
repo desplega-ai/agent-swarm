@@ -2,6 +2,7 @@ import { memo, useCallback } from "react";
 import { sessionErrorStatus, useSession } from "@/api/hooks/use-sessions";
 import type { SessionListItem } from "@/api/types";
 import { SessionConversation } from "@/components/sessions/session-conversation";
+import { SessionPaneActiveProvider } from "@/components/sessions/session-pane-active";
 import { SessionPresenceProvider } from "@/components/sessions/session-presence";
 import { useLocalToggle } from "@/hooks/use-local-toggle";
 import type { PaneIndex } from "@/lib/sessions-v2";
@@ -41,7 +42,7 @@ export const SessionPane = memo(function SessionPane({
 }) {
   // The conversation below polls this session: the header reads the same cache with no timer.
   const { data: detail, isLoading, error } = useSession(rootTaskId, { poll: "off" });
-  useMarkReadOnOpen(active ? detail : undefined);
+  useMarkReadOnOpen(detail, active);
   const handleRenamingChange = useCallback(
     (on: boolean) => onRenamingChange(rootTaskId, pane, on),
     [onRenamingChange, rootTaskId, pane],
@@ -55,30 +56,32 @@ export const SessionPane = memo(function SessionPane({
   const noAccess = sessionErrorStatus(error) === 403;
   return (
     // Off until the session loads and is visible, so background tabs release presence.
-    <PaneKeysActiveContext.Provider value={keysActive}>
-      <SessionPresenceProvider rootTaskId={rootTaskId} enabled={active && !!detail}>
-        <div className="@container/pane flex min-h-0 flex-1 flex-col">
-          {detail && !noAccess ? (
-            <SessionHeader
-              detail={detail}
-              showHandoffs={showInternalHandoffs}
-              onShowHandoffs={setShowInternalHandoffs}
-              renaming={renaming}
-              onRenamingChange={handleRenamingChange}
-              onMove={onMove}
-              onRevealGroup={onRevealGroup}
+    <SessionPaneActiveProvider active={active}>
+      <PaneKeysActiveContext.Provider value={keysActive}>
+        <SessionPresenceProvider rootTaskId={rootTaskId} enabled={active && !!detail}>
+          <div className="@container/pane flex min-h-0 flex-1 flex-col">
+            {detail && !noAccess ? (
+              <SessionHeader
+                detail={detail}
+                showHandoffs={showInternalHandoffs}
+                onShowHandoffs={setShowInternalHandoffs}
+                renaming={renaming}
+                onRenamingChange={handleRenamingChange}
+                onMove={onMove}
+                onRevealGroup={onRevealGroup}
+              />
+            ) : isLoading ? (
+              <SessionHeaderSkeleton />
+            ) : null}
+            <SessionConversation
+              rootTaskId={rootTaskId}
+              showInternalHandoffs={showInternalHandoffs}
+              timeline="turns"
+              active={active}
             />
-          ) : isLoading ? (
-            <SessionHeaderSkeleton />
-          ) : null}
-          <SessionConversation
-            rootTaskId={rootTaskId}
-            showInternalHandoffs={showInternalHandoffs}
-            timeline="turns"
-            active={active}
-          />
-        </div>
-      </SessionPresenceProvider>
-    </PaneKeysActiveContext.Provider>
+          </div>
+        </SessionPresenceProvider>
+      </PaneKeysActiveContext.Provider>
+    </SessionPaneActiveProvider>
   );
 });

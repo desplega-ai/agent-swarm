@@ -94,9 +94,16 @@ export function ShareSessionButton({
   const open = openProp ?? ownOpen;
   const setOpen = onOpenChange ?? setOwnOpen;
   // When `GET /api/sessions/:id` already sent the shares, defer `/shares`
-  // until the dialog opens so session switches make no extra request.
-  const { data: fetchedShares } = useSessionShares(rootTaskId, initialShares === undefined || open);
-  const shares = fetchedShares !== undefined ? fetchedShares : initialShares;
+  // until the dialog opens so session switches make no extra request. While
+  // the query is disabled, prefer the batched `initialShares` over any stale
+  // cached value from an earlier dialog open.
+  const sharesQueryEnabled = initialShares === undefined || open;
+  const { data: fetchedShares } = useSessionShares(rootTaskId, sharesQueryEnabled);
+  const shares = sharesQueryEnabled
+    ? fetchedShares !== undefined
+      ? fetchedShares
+      : initialShares
+    : initialShares;
   // `null`: the API predates session sharing. `undefined`: still loading.
   if (!shares) return null;
   return (

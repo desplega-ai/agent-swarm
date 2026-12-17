@@ -75,8 +75,10 @@ export function useSessionPeople(detail: SessionDetailResponse) {
   const { userId } = useCurrentUser();
   const { data: users } = useUsers();
   // Prefer shares batched on `GET /api/sessions/:id`; only hit `/shares` on older servers.
-  const { data: fetchedShares } = useSessionShares(detail.root.id, detail.shares === undefined);
-  const shares = fetchedShares !== undefined ? fetchedShares : detail.shares;
+  // When disabled, never fall back to a stale cached `/shares` response from an earlier dialog open.
+  const sharesQueryEnabled = detail.shares === undefined;
+  const { data: fetchedShares } = useSessionShares(detail.root.id, sharesQueryEnabled);
+  const shares = sharesQueryEnabled ? fetchedShares : detail.shares;
   const { viewers } = useSessionPresenceContext();
 
   return useMemo(() => {
