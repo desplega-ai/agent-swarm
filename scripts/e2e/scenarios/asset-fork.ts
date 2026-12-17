@@ -507,6 +507,66 @@ async function raceForks(ctx: ScenarioContext, originals: Asset[], lead: string)
   }
 }
 
+/** Each binding of a shared child keeps its own pin, and the expanded graph has a total bound. */
+async function checkSharedChild(ctx: ScenarioContext, script: Asset, lead: string) {
+  const name = `fork-shared-${ctx.nonce}`;
+  const chain = (nodes: Record<string, unknown>[]) =>
+    nodes.map((node, index) => ({ ...node, next: nodes[index + 1]?.id }));
+  const scripts = (count: number) =>
+    chain(
+      Array.from({ length: count }, (_, index) => ({
+        id: `s${index}`,
+        type: "swarm-script",
+        config: { scriptName: script.name, scope: "global", args: { value: String(index) } },
+      })),
+    );
+  const calls = (child: Asset, count: number) =>
+    chain(
+      Array.from({ length: count }, (_, index) => ({
+        id: `c${index}`,
+        type: "sub-workflow",
+        config: { workflowId: child.id },
+      })),
+    );
+  const workflow = async (suffix: string, nodes: Record<string, unknown>[]): Promise<Asset> => {
+    const created = await ctx.api("POST", "/api/workflows", {
+      agentId: lead,
+      body: { name: `${name}-${suffix}`, definition: { nodes } },
+    });
+    expectStatus(created, [201], `create ${suffix} workflow`);
+    return {
+      kind: "workflow",
+      id: asString(asRecord(created.json).id, `${suffix} workflow ID`),
+      name: `${name}-${suffix}`,
+    };
+  };
+  const child = await workflow("child", scripts(1));
+  const copy = await forkHttp(ctx, await workflow("parent", calls(child, 2)), `${name}-copy`, lead);
+  expect(
+    JSON.stringify(copy.dependencies.map((row) => [row.reference, row.targetId])) ===
+      JSON.stringify(
+        ["c0", "c1"].map((id) => [`nodes.${id}.workflowId/nodes.s0.scriptName`, script.id]),
+      ),
+    `a shared child lost a binding: ${JSON.stringify(copy.dependencies)}`,
+  );
+  // 16 bindings of one child with 16 script nodes expand to 16 + 256 references.
+  const wide = await workflow("wide", scripts(16));
+  const over = await workflow("over", calls(wide, 16));
+  const refused = await ctx.api("POST", `/api/assets/workflow/${over.id}/fork`, {
+    agentId: lead,
+    body: { name: `${name}-over-copy` },
+  });
+  expectStatus(refused, [422], "refuse a fork over the reference bound");
+  expect(
+    refused.text.includes("exceeds 256 references"),
+    `reference bound error changed: ${refused.text.slice(0, 200)}`,
+  );
+  expect(
+    !ctx.db.get(sql`SELECT id FROM workflows WHERE name = ${`${name}-over-copy`}`),
+    "refused fork left a copy",
+  );
+}
+
 async function runSchedule(ctx: ScenarioContext, schedule: Asset, lead: string, marker: string) {
   const before = ctx.db
     .query<{ id: string }>(sql`SELECT id FROM script_runs WHERE "scheduleId" = ${schedule.id}`)
@@ -800,8 +860,9 @@ async function exercise(ctx: ScenarioContext) {
     }
     await checkDenials(ctx, assets[0]!, assets[3]!, coder, assets[1]!, assets[2]!, worker, lead);
     await raceForks(ctx, assets, lead);
+    await checkSharedChild(ctx, assets[0]!, lead);
     ctx.log(
-      "forks: all five kinds copied and edited through HTTP and MCP; concurrent writes and scope denials checked",
+      "forks: all five kinds copied and edited through HTTP and MCP; concurrent writes, scope denials, and shared child bindings checked",
     );
 
     const listing = await ctx.api("GET", "/api/skills");
