@@ -1,7 +1,7 @@
 import { sql } from "../db";
 import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
-import { cancelQuietly, claimTask } from "./core-helpers";
+import { cancelQuietly, claimTask, expectToolOk, withMcp } from "./core-helpers";
 import { deleteConfig, putConfig, registerAgent, reloadConfig } from "./platform-helpers";
 
 type Call = { method: string; body: Record<string, unknown> };
@@ -10,13 +10,16 @@ const sentText = (body: Record<string, unknown>) =>
   String(body.text ?? asRecord(body.rich_message).markdown ?? "");
 
 /**
- * Telegram answer settings and reaction overrides, driven by a real inbound DM
- * topic message: the config API refuses a reaction outside the Bot API list,
- * `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED=false` drops the `#<id>` line,
- * `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED=false` posts the answer in the DM
- * topic without quoting the ask, `CHAT_SDK_TELEGRAM_FOLD_CHARS=0` never folds,
- * and the `CHAT_SDK_TELEGRAM_REACTION_*` keys pick the emoji. With the keys
- * removed, the next answer quotes the ask and carries the tag again.
+ * Telegram answer settings and reaction overrides, driven by real inbound DM
+ * topic messages: the config API refuses a reaction outside the Bot API list,
+ * an explicitly empty reaction key counts as set, `..._TASK_TAG_ENABLED=false`
+ * drops the `#<id>` line, `..._DM_THREAD_REPLY_ENABLED=false` posts both the
+ * final answer and a `chat-reply` in the DM topic without quoting the ask,
+ * `..._FOLD_CHARS=0` never folds, and the `..._REACTION_*` keys pick the emoji.
+ * With every override removed, the defaults apply again: the tag, the quote,
+ * folding above 1000 characters and the default reactions. Last, distinct
+ * `STEERED`, `ACCEPTED` and `BUFFERED` emoji show a steering message and the
+ * first and later messages of one batch each read their own key.
  */
 export const telegramAnswerSettings: Scenario = {
   name: "telegram-answer-settings",
@@ -98,20 +101,26 @@ export const telegramAnswerSettings: Scenario = {
       await setKey("CHAT_SDK_TELEGRAM_REACTION_NOW", "🤔");
       // A keyboard heart carries U+FE0F; the bot sends the listed `❤`.
       await setKey("CHAT_SDK_TELEGRAM_REACTION_COMPLETED", "\u2764\uFE0F");
+      // An explicitly empty reaction is a setting (off), not an absent key.
+      await setKey("CHAT_SDK_TELEGRAM_REACTION_FAILED", "");
       await reloadConfig(ctx);
+      const presence = await ctx.api(
+        "GET",
+        "/api/config/env-presence?keys=CHAT_SDK_TELEGRAM_REACTION_FAILED,CHAT_SDK_TELEGRAM_REACTION_BUFFERED",
+      );
+      expectStatus(presence, [200], "env presence of the reaction keys");
+      const present = asRecord(asRecord(presence.json).presence);
+      expect(
+        present.CHAT_SDK_TELEGRAM_REACTION_FAILED === true &&
+          present.CHAT_SDK_TELEGRAM_REACTION_BUFFERED === false,
+        `an empty FAILED is present, an unset BUFFERED is not: ${JSON.stringify(present)}`,
+      );
 
       const worker = await registerAgent(ctx, "tg-settings");
 
-      /**
-       * Send `text` to the bot and return the task it creates: in the DM topic,
-       * or with `groupId` in a supergroup without topics.
-       */
-      const ask = async (
-        text: string,
-        groupId?: number,
-      ): Promise<{ taskId: string; messageId: number }> => {
+      /** Post `text` to the bot, in the DM topic or with `groupId` in a supergroup without topics. */
+      const post = async (text: string, groupId?: number): Promise<number> => {
         const messageId = ++askId;
-        const chatId = groupId ?? userId;
         const response = await ctx.api("POST", "/api/integrations/chat/telegram/webhook", {
           headers: { "X-Telegram-Bot-Api-Secret-Token": secretToken },
           body: {
@@ -129,15 +138,20 @@ export const telegramAnswerSettings: Scenario = {
               from: { id: userId, is_bot: false, first_name: "Asker" },
               // A group message reaches the bot only when it mentions the bot.
               ...(groupId === undefined
-                ? { text: `!now swarm#${worker} ${text}` }
+                ? { text }
                 : {
-                    text: `@${bot.username} !now swarm#${worker} ${text}`,
+                    text: `@${bot.username} ${text}`,
                     entities: [{ type: "mention", offset: 0, length: bot.username.length + 1 }],
                   }),
             },
           },
         });
         expectStatus(response, [200], `Telegram message ${messageId}`);
+        return messageId;
+      };
+
+      /** Wait for the task that answers message `messageId` of `chatId`. */
+      const taskFor = async (chatId: number, messageId: number): Promise<string> => {
         const mention = `${chatId}:${messageId}`;
         let taskId: string | undefined;
         expect(
@@ -150,7 +164,17 @@ export const telegramAnswerSettings: Scenario = {
           `the message ${messageId} creates a task`,
         );
         taskIds.push(taskId as string);
-        return { taskId: taskId as string, messageId };
+        return taskId as string;
+      };
+
+      /** Send a `!now` ask routed to `agentId` (the worker by default) and return its task. */
+      const ask = async (
+        text: string,
+        groupId?: number,
+        agentId = worker,
+      ): Promise<{ taskId: string; messageId: number }> => {
+        const messageId = await post(`!now swarm#${agentId} ${text}`, groupId);
+        return { taskId: await taskFor(groupId ?? userId, messageId), messageId };
       };
 
       /** Finish the task as the worker and return its relayed Telegram send. */
@@ -158,8 +182,9 @@ export const telegramAnswerSettings: Scenario = {
         taskId: string,
         output: string,
         status: "completed" | "failed" = "completed",
+        claim = true,
       ): Promise<Call> => {
-        await claimTask(ctx, worker, taskId);
+        if (claim) await claimTask(ctx, worker, taskId);
         expectStatus(
           await ctx.api("POST", `/api/tasks/${taskId}/finish`, {
             agentId: worker,
@@ -199,15 +224,26 @@ export const telegramAnswerSettings: Scenario = {
         ),
         `the ask gets the configured now reaction: ${reactionsOn(first.messageId)}`,
       );
+      // A progress chat-reply follows the same DM-topic anchor rule as the answer.
+      await claimTask(ctx, worker, first.taskId);
+      const progress = `Progress ${ctx.nonce}`;
+      await withMcp(ctx, worker, (conn) => expectToolOk(conn, "chat-reply", { text: progress }));
+      const reply = calls.find(
+        (call) =>
+          /^send(Rich)?Message$/.test(call.method) && sentText(call.body).includes(progress),
+      );
+      expect(reply !== undefined, `chat-reply posts: ${JSON.stringify(calls.slice(-3))}`);
+      expect(
+        reply?.body.reply_parameters === undefined && reply?.body.message_thread_id === topicId,
+        `chat-reply stays in topic ${topicId} without a quote: ${JSON.stringify(reply?.body)}`,
+      );
       const longOutput = `Plain answer ${ctx.nonce}.\n\n${"word ".repeat(400).trim()}`;
-      const plain = await answer(first.taskId, longOutput);
+      const plain = await answer(first.taskId, longOutput, "completed", false);
       const plainText = sentText(plain.body);
       expect(
-        plainText.startsWith(`Plain answer ${ctx.nonce}.`) &&
-          !plainText.includes(first.taskId.slice(0, 8)),
-        `the answer has no task tag: ${plainText.slice(0, 200)}`,
+        plainText === longOutput,
+        `untagged and unfolded, the answer is the body alone: ${plainText.slice(0, 200)}`,
       );
-      expect(!plainText.includes("<details>"), "fold threshold 0 never folds");
       expect(
         plain.body.reply_parameters === undefined,
         `no quote in the DM topic: ${JSON.stringify(plain.body)}`,
@@ -223,7 +259,6 @@ export const telegramAnswerSettings: Scenario = {
 
       // ── a group keeps the quote; a failed task keeps its status line ──────
       await setKey("CHAT_SDK_TELEGRAM_FOLD_CHARS", "20");
-      await setKey("CHAT_SDK_TELEGRAM_REACTION_FAILED", "");
       await reloadConfig(ctx);
       const groupId = -(1_000_000 + Number.parseInt(ctx.nonce.slice(0, 6), 16));
       const group = await ask(`group ${ctx.nonce}`, groupId);
@@ -247,27 +282,92 @@ export const telegramAnswerSettings: Scenario = {
         `a disabled failed reaction clears the bot's reaction: ${reactionsOn(group.messageId)}`,
       );
 
-      // ── keys removed: the next answer quotes the ask and carries the tag ───
-      for (const key of [
-        "CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED",
-        "CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED",
-      ]) {
-        await deleteConfig(ctx, configIds.get(key) as string);
+      // ── every override removed: the defaults apply again ──────────────────
+      for (const [key, id] of [...configIds]) {
+        if (key === "CHAT_SDK_ADAPTERS") continue;
+        await deleteConfig(ctx, id);
         configIds.delete(key);
       }
       await reloadConfig(ctx);
-      const second = await ask(`settings off ${ctx.nonce}`);
-      const quoted = await answer(second.taskId, `Quoted answer ${ctx.nonce}.`);
+      const atAsk = await ask(`at the fold limit ${ctx.nonce}`);
+      const atOutput = `At limit ${ctx.nonce} `.padEnd(1000, "x");
+      const atLimit = await answer(atAsk.taskId, atOutput);
+      const atText = sentText(atLimit.body);
+      // The emitted answer is the escaped tag line, a blank line and the body.
+      const atTag = `\\#${atAsk.taskId.slice(0, 8)} · platform-tg-settings-${ctx.nonce}`;
       expect(
-        sentText(quoted.body).includes(second.taskId.slice(0, 8)),
-        `the default answer carries the task tag: ${sentText(quoted.body).slice(0, 200)}`,
+        atText === `${atTag}\n\n${atOutput}`,
+        `the default answer is the task tag and the body: ${atText.slice(0, 200)}`,
       );
+      expect(!atText.includes("<details>"), "1000 characters do not fold by default");
       expect(
-        asRecord(quoted.body.reply_parameters).message_id === second.messageId,
-        `the default answer quotes the ask: ${JSON.stringify(quoted.body)}`,
+        asRecord(atLimit.body.reply_parameters).message_id === atAsk.messageId,
+        `the default answer quotes the ask: ${JSON.stringify(atLimit.body).slice(0, 300)}`,
       );
+      const overAsk = await ask(`over the fold limit ${ctx.nonce}`);
+      const overOutput = `Over limit ${ctx.nonce} `.padEnd(1001, "y");
+      const overText = sentText((await answer(overAsk.taskId, overOutput)).body);
+      expect(
+        overText.includes("<details><summary>Full answer</summary>"),
+        `1001 characters fold by default: ${overText.slice(0, 200)}`,
+      );
+      for (const asked of [atAsk, overAsk]) {
+        expect(
+          await pollUntil(() => {
+            const seen = reactionsOn(asked.messageId);
+            return (
+              seen[0] === '[{"type":"emoji","emoji":"⚡"}]' &&
+              seen.at(-1) === '[{"type":"emoji","emoji":"👍"}]'
+            );
+          }, 10_000),
+          `default now and completed reactions: ${reactionsOn(asked.messageId)}`,
+        );
+      }
+
+      // ── steering and a batch each read their own reaction key ──────────────
+      await setKey("CHAT_SDK_TELEGRAM_REACTION_STEERED", "🫡");
+      await setKey("CHAT_SDK_TELEGRAM_REACTION_ACCEPTED", "🤔");
+      await setKey("CHAT_SDK_TELEGRAM_REACTION_BUFFERED", "🔥");
+      // Room for two posts in one batch.
+      await setKey("CHAT_SDK_BUFFER_MS", "3000");
+      await reloadConfig(ctx);
+      const lead = await registerAgent(ctx, "tg-settings-lead", { lead: true });
+      const running = await ask(`steer base ${ctx.nonce}`, undefined, lead);
+      await claimTask(ctx, lead, running.taskId);
+      const steerId = await post(`steer the running task ${ctx.nonce}`);
+      expect(
+        await pollUntil(
+          () => reactionsOn(steerId).includes('[{"type":"emoji","emoji":"🫡"}]'),
+          10_000,
+        ),
+        `a steering message gets the steered reaction: ${reactionsOn(steerId)}`,
+      );
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${running.taskId}/finish`, {
+          agentId: lead,
+          body: { status: "completed", output: `Steered answer ${ctx.nonce}.` },
+        }),
+        [200],
+        `finish ${running.taskId}`,
+      );
+      const batchFirst = await post(`first of a batch ${ctx.nonce}`);
+      const batchSecond = await post(`second of a batch ${ctx.nonce}`);
+      expect(
+        await pollUntil(
+          () =>
+            reactionsOn(batchFirst)[0] === '[{"type":"emoji","emoji":"🤔"}]' &&
+            reactionsOn(batchSecond)[0] === '[{"type":"emoji","emoji":"🔥"}]',
+          10_000,
+        ),
+        `the first message is accepted, the next buffered: ${reactionsOn(batchFirst)} / ${reactionsOn(batchSecond)}`,
+      );
+      await taskFor(userId, batchSecond);
     } finally {
       try {
+        const threadTasks = ctx.db.query<{ id: string }>(
+          sql`SELECT id FROM agent_tasks WHERE "mentionMessageId" LIKE ${`${userId}:%`}`,
+        );
+        for (const { id } of threadTasks) if (!taskIds.includes(id)) taskIds.push(id);
         for (const taskId of taskIds) await cancelQuietly(ctx, taskId);
         for (const id of configIds.values()) await deleteConfig(ctx, id);
         await reloadConfig(ctx);

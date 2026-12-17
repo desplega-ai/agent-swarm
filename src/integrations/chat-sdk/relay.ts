@@ -77,12 +77,6 @@ function joinHeadAndBody(head: string, body: string): string {
   return [head, body].filter(Boolean).join("\n\n");
 }
 
-/** The text posted for a terminal task. Failed and cancelled tasks get a status line after the tag. */
-export function formatChatRelayText(task: AgentTask, agentName?: string, showTag = true): string {
-  const { head, body } = relayHeadAndBody(task, agentName, showTag);
-  return joinHeadAndBody(head, body);
-}
-
 /** A first paragraph up to this long stays visible above the collapsed rest. */
 const FOLD_LEAD_MAX_CHARS = 280;
 /** Room for the `<details>` markup and separators around one folded piece. */
