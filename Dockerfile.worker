@@ -242,7 +242,7 @@ RUN mkdir -p /home/worker/.codex && \
 # build). The CLI, needed only by the ACP target, must run its postinstall to
 # fetch its platform binary, so it installs as `worker` into ~/.opencode.
 # One version for both: they ship from the same release.
-ARG OPENCODE_VERSION=2.5.1
+ARG OPENCODE_VERSION=2.6.1
 RUN NPM_CONFIG_CACHE=/tmp/npm-cache-worker \
     npm install -g --prefix /home/worker/.opencode @opencode/cli@${OPENCODE_VERSION} \
     && rm -rf /tmp/npm-cache-worker /home/worker/.npm \
@@ -815,8 +815,8 @@ ENV CURSOR_RIPGREP_PATH=/opt/cursor-sdk/platform/bin/rg \
 # Keep dsh and its transitive lifecycle scripts out of the shared root install.
 # Verify the pinned npm release tarball before installing without lifecycle hooks.
 # Bump the version and its SHA-512 pin together.
-ARG DSH_VERSION=0.3.0-rc.3
-ARG DSH_SHA512=012069e52ee22f03e25eae05da27909bb771b9726596277605c2a0c642369243940486415db5db9612013f8e0e7acf94abf8f9d7cf49ebf9c83e07174cd3f150
+ARG DSH_VERSION=0.3.0-rc.4
+ARG DSH_SHA512=a050a993650c352c30544082abb1c86ce0fbcf083bcfd09791a0ca5e151dd3401db04edf1ba5857783f7d8037eaa63bebb0be5a0ae50a873117aed7cdb7a77ed
 RUN curl -fsSL "https://registry.npmjs.org/@deepseek-ai/dsh/-/dsh-${DSH_VERSION}.tgz" -o /tmp/dsh.tgz \
     && echo "${DSH_SHA512}  /tmp/dsh.tgz" | sha512sum -c - \
     && HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
@@ -895,9 +895,9 @@ RUN HOME=/root NPM_CONFIG_CACHE=/tmp/npm-cache npm install \
 # "disabled". Bump AMP_VERSION, both SHA-512 pins and AMP_PACKAGE in
 # src/providers/amp-adapter.ts together. The vendor licence is proprietary
 # (https://ampcode.com/terms): confirm it before publishing this image.
-ARG AMP_VERSION=0.0.1797480046-g232365
-ARG AMP_SHA512_AMD64=8a871914c44c3a1960cd93485304384d52a9b23fdae0c0e45556a5ed135fceb308f98bcd3bcec0da386e851acfc73fbf81c4a27e612a769af400799cd01ae28d
-ARG AMP_SHA512_ARM64=e95ecac83fffa440d704b9cb32bc2cbe7c3fe73a0122413d0710e176b557641d75d642f92208205eb924bac5b5ce885b0aab97d60687a521249334f523b8e9fe
+ARG AMP_VERSION=0.0.1797508834-gd564a8
+ARG AMP_SHA512_AMD64=0c76456318c8112724783d8e6c0f888a22eea9d639a0fe780ffa19339c86fb7aaa6f6d1f5e9960dae4382eac977d661f7342883c3482133d82702c7917532cb9
+ARG AMP_SHA512_ARM64=1801dec7359dcf94b2343a199604c04b9efb7271749ce6afc2f041e105312dac8d712de16aa3132e3b20392983e36ac9474010b830a8cc035e3a880dec76c92b
 RUN case "$TARGETARCH" in \
       amd64) amp_platform=linux-x64; amp_sha512="$AMP_SHA512_AMD64" ;; \
       arm64) amp_platform=linux-arm64; amp_sha512="$AMP_SHA512_ARM64" ;; \
