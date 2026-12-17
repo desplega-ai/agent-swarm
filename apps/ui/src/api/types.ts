@@ -4438,7 +4438,7 @@ export interface SwarmMetrics {
 // ─── Swarm apps (spike) ─────────────────────────────────────────────────────
 // Mirrors the frozen `AppDefinition` contract served by `/api/apps/*`.
 
-export type AppColumnKind = "string" | "number" | "boolean" | "date" | "enum" | "json";
+export type AppColumnKind = "string" | "number" | "boolean" | "date" | "enum" | "json" | "ref";
 
 export type JsonDef = Record<string, unknown> | unknown[];
 
@@ -4448,6 +4448,9 @@ export interface AppColumnDef {
   enum?: string[];
   index?: boolean;
   default?: string | number | boolean | JsonDef;
+  /** `ref` only: a model of the same app, or `swarm:task`. The value is a row (or task) id. */
+  to?: string;
+  onDelete?: "restrict" | "nullify";
 }
 
 export interface AppModelDef {

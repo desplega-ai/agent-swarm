@@ -145,3 +145,5 @@ src/tests/await-tasks-handoff.test.ts  # orders a follow-up after the reply and 
 src/tests/egress-guard.test.ts  # a private-origin exemption for a host that resolves to a private address, rebinding answers and redirect hops need an injected resolver and fetch no route exposes; the quickjs ctx.fs path is in scripts/e2e/scenarios/script-fs-private-agent-fs.ts
 src/tests/prompt-cache-ttl.test.ts  # The HTTP API cannot inject a fixed clock for future and four-minute heartbeat boundaries.
 src/tests/script-native-eperm-teardown.test.ts  # simulating EPERM on process.kill requires an in-process spy; the black-box E2E suite runs with its boot capabilities and cannot drop CAP_KILL or force EPERM
+src/tests/app-ref-columns.test.ts  # lowers ONDELETE_LIMITS and the listAppRows caps in-process and writes colliding index rows straight into KV; the black-box e2e suite can do neither
+src/tests/app-query-expand.test.ts  # writes false-positive index rows straight into KV ahead of real children and drives the task read check with granted and ungranted user principals; no route can plant index rows
