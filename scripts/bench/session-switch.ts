@@ -2,20 +2,20 @@
 /**
  * Rerunnable end-to-end session-switch benchmark (SQLite and Postgres, 10k+ sessions).
  *
- * Seeds (or reuses) a 10,000+ session database, starts the local API and dashboard UI
- * unless --api-url/--ui-url are supplied, runs 12 cold sidebar switches + 24 warm tab
+ * Creates its own database (a new temp SQLite file, or a new Postgres database in a
+ * temp cluster), seeds 10,000+ sessions, starts the local API on it and the dashboard
+ * UI unless --ui-url is supplied, runs 12 cold sidebar switches + 24 warm tab
  * switches in headless Chromium, and prints ONE JSON line on stdout:
  *
  *   {"backend":"sqlite","sessions":10000,"switchP50Ms":...,"switchP95Ms":...,"apiP95Ms":...,"renderP95Ms":...}
  *
  * All progress logs go to stderr. Pass --out <file> for the full breakdown (cold/warm,
- * per-route counts, direct API microbench).
+ * per-route counts, direct API microbench). The database is removed after the run
+ * (kept with --keep-tmp). There is no flag to point the bench at an existing database.
  *
  * Usage:
  *   bun scripts/bench/session-switch.ts --backend sqlite
  *   bun scripts/bench/session-switch.ts --backend postgres
- *   bun scripts/bench/session-switch.ts --backend sqlite --sqlite /tmp/bench.sqlite
- *   bun scripts/bench/session-switch.ts --backend postgres --postgres postgres://...
  */
 import { randomBytes } from "node:crypto";
 import {
@@ -68,12 +68,7 @@ function parseBenchArgs() {
     options: {
       backend: { type: "string" },
       roots: { type: "string", default: "10000" },
-      sqlite: { type: "string" },
-      postgres: { type: "string" },
-      "api-url": { type: "string" },
-      "api-key": { type: "string" },
       "ui-url": { type: "string" },
-      manifest: { type: "string" },
       "repo-dir": { type: "string" },
       "build-ui": { type: "boolean", default: false },
       chromium: { type: "string" },
@@ -92,12 +87,6 @@ function resolveBackend(args: BenchArgs): "sqlite" | "postgres" {
   if (args.backend) {
     console.error(`Invalid --backend "${args.backend}". Expected "sqlite" or "postgres".`);
     process.exit(1);
-  }
-  if (args.postgres) return "postgres";
-  if (args.sqlite) return "sqlite";
-  if (args.manifest && existsSync(args.manifest)) {
-    const m = JSON.parse(readFileSync(args.manifest, "utf8")) as SeedManifest;
-    return m.backend;
   }
   return "sqlite";
 }
@@ -154,7 +143,7 @@ async function freePort(): Promise<number> {
   });
 }
 
-function findPostgresBinDir(): string | null {
+export function findPostgresBinDir(): string | null {
   const fromPath = Bun.which("initdb");
   if (fromPath) return resolve(fromPath, "..");
   const pgRoot = "/usr/lib/postgresql";
@@ -268,11 +257,11 @@ interface EphemeralPostgres {
   stop: () => Promise<void>;
 }
 
-async function startEphemeralPostgres(tmpDir: string): Promise<EphemeralPostgres> {
+export async function startEphemeralPostgres(tmpDir: string): Promise<EphemeralPostgres> {
   const binDir = findPostgresBinDir();
   if (!binDir) {
     throw new Error(
-      "Postgres binaries (initdb/pg_ctl) not found. Install local Postgres binaries for a temporary bench cluster or pass --postgres <url> explicitly.",
+      "Postgres binaries (initdb/pg_ctl) not found. Install local Postgres binaries: the bench runs on a temporary cluster it creates.",
     );
   }
   const pgDir = join(tmpDir, "pg");
@@ -982,93 +971,67 @@ async function main(args: BenchArgs) {
   process.once("SIGTERM", onSignal);
 
   try {
-    if (args.sqlite && args.postgres) {
-      throw new Error("Specify at most one of --sqlite <path> or --postgres <url>.");
-    }
-    if (backend === "sqlite" && args.postgres) {
-      throw new Error("Cannot combine --backend sqlite with --postgres <url>.");
-    }
-    if (backend === "postgres" && args.sqlite) {
-      throw new Error("Cannot combine --backend postgres with --sqlite <path>.");
-    }
-    if (args.manifest && !args["api-url"] && !args.sqlite && !args.postgres) {
-      throw new Error(
-        "When --manifest is supplied without --api-url, explicitly pass --sqlite <path> or --postgres <url>.",
+    // 1. Create and seed the bench's own database: never one that existed before this run.
+    const manifestPath = join(tmpDir, "manifest.json");
+    let sqlitePath: string | undefined;
+    let postgresUrl: string | undefined;
+    if (backend === "sqlite") {
+      sqlitePath = join(tmpDir, "bench.sqlite");
+      await runCmd(
+        [
+          "bun",
+          "--no-env-file",
+          seedScriptPath,
+          "--sqlite",
+          sqlitePath,
+          "--roots",
+          args.roots,
+          "--manifest",
+          manifestPath,
+        ],
+        { cwd: defaultRepoRoot, env: buildSeedEnv() },
       );
-    }
-
-    let manifestPath = args.manifest;
-    let sqlitePath = args.sqlite ? resolve(args.sqlite) : undefined;
-    // Never fall back to ambient DATABASE_URL / DATABASE_PATH: default runs
-    // always target a disposable temporary DB unless explicitly selected.
-    let postgresUrl = args.postgres;
-
-    // 1. Seed or inspect the 10k+ session DB unless caller supplied an explicit manifest + external API.
-    if (!manifestPath) {
-      manifestPath = join(tmpDir, "manifest.json");
-      if (backend === "sqlite") {
-        sqlitePath = sqlitePath ?? join(tmpDir, "bench.sqlite");
-        await runCmd(
-          [
-            "bun",
-            "--no-env-file",
-            seedScriptPath,
-            "--sqlite",
-            sqlitePath,
-            "--roots",
-            args.roots,
-            "--manifest",
-            manifestPath,
-          ],
-          { cwd: defaultRepoRoot, env: buildSeedEnv() },
-        );
-      } else {
-        if (!postgresUrl) {
-          ephemeralPg = await startEphemeralPostgres(tmpDir);
-          postgresUrl = ephemeralPg.url;
-        }
-        await runCmd(
-          [
-            "bun",
-            "--no-env-file",
-            seedScriptPath,
-            "--postgres-env",
-            "--roots",
-            args.roots,
-            "--manifest",
-            manifestPath,
-          ],
-          {
-            cwd: defaultRepoRoot,
-            env: buildSeedEnv({ BENCH_POSTGRES_URL: postgresUrl }),
-            redact: [postgresUrl],
-          },
-        );
-      }
+    } else {
+      ephemeralPg = await startEphemeralPostgres(tmpDir);
+      postgresUrl = ephemeralPg.url;
+      await runCmd(
+        [
+          "bun",
+          "--no-env-file",
+          seedScriptPath,
+          "--postgres-env",
+          "--roots",
+          args.roots,
+          "--manifest",
+          manifestPath,
+        ],
+        {
+          cwd: defaultRepoRoot,
+          env: buildSeedEnv({ BENCH_POSTGRES_URL: postgresUrl }),
+          redact: [postgresUrl],
+        },
+      );
     }
 
     const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as SeedManifest;
 
-    // 2. Start UI first (so its origin is known for CORS), then API unless external URLs were supplied.
+    // 2. Start UI first (so its origin is known for CORS), then the API on the bench database.
     let uiUrl = args["ui-url"]?.replace(/\/+$/, "");
     if (!uiUrl) {
       localUi = await startLocalUi({ repoDir, forceBuild: Boolean(args["build-ui"]) });
       uiUrl = localUi.url;
     }
 
-    const apiKey = args["api-key"] ?? "bench-key";
-    let apiUrl = args["api-url"]?.replace(/\/+$/, "");
-    if (!apiUrl) {
-      localApi = await startLocalApi({
-        repoDir,
-        tmpDir,
-        apiKey,
-        uiOrigin: new URL(uiUrl).origin,
-        sqlitePath,
-        postgresUrl,
-      });
-      apiUrl = localApi.url;
-    }
+    const apiKey = "bench-key";
+    localApi = await startLocalApi({
+      repoDir,
+      tmpDir,
+      apiKey,
+      uiOrigin: new URL(uiUrl).origin,
+      sqlitePath,
+      postgresUrl,
+    });
+    const apiUrl = localApi.url;
 
     // 3. Direct API microbench + real-browser Playwright switch bench.
     log(
@@ -1126,7 +1089,7 @@ if (import.meta.main) {
   const args = parseBenchArgs();
   main(args).catch((err) => {
     const raw = err instanceof Error ? err.message : String(err);
-    console.error(redactConnectionStrings(raw, args.postgres ? [args.postgres] : undefined));
+    console.error(redactConnectionStrings(raw));
     process.exit(1);
   });
 }

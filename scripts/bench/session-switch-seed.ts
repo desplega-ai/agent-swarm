@@ -1,21 +1,18 @@
 #!/usr/bin/env bun
 /**
- * Deterministic 10,000+ session database seeder (and existing-DB manifest reader)
- * for session-switch benchmarks. Supports SQLite (--sqlite <path>) and Postgres
- * (--postgres <url>).
- *
- * When pointed at a DB that already contains >= --roots sessions, it reuses the
- * existing DB without writing (either its prior bench targets or read-only
- * sampled targets from an external 10k+ DB). Pass --force to always insert.
+ * Deterministic 10,000+ session database seeder for session-switch benchmarks.
+ * `session-switch.ts` runs it against a database it just created: a new SQLite
+ * file (--sqlite <path>) or a new Postgres database (--postgres-env, URL in
+ * BENCH_POSTGRES_URL). It refuses any target that is not empty before it opens
+ * it, so it never migrates or writes into a database it does not own.
  *
  * Usage:
- *   bun scripts/bench/session-switch-seed.ts --sqlite /tmp/bench-switch.sqlite --roots 10000 --manifest /tmp/bench-manifest.json
- *   bun scripts/bench/session-switch-seed.ts --postgres postgres://... --roots 10000 --manifest /tmp/bench-manifest.json
+ *   bun scripts/bench/session-switch-seed.ts --sqlite /tmp/new-bench.sqlite --roots 10000 --manifest /tmp/bench-manifest.json
  */
-import { Database } from "bun:sqlite";
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type SqlQuery, sql, sqlJoin } from "@desplega/storage";
+import { SQL } from "bun";
 import { defaultAssetKey } from "../../src/assets/key";
 import { closeDatabase, getDb, getDbClient, initDb, startPostgres } from "../../src/be/db/runtime";
 import { getStorage } from "../../src/be/storage";
@@ -24,12 +21,10 @@ function parseSeedArgs() {
   const { values } = parseArgs({
     options: {
       sqlite: { type: "string" },
-      postgres: { type: "string" },
       "postgres-env": { type: "boolean", default: false },
       roots: { type: "string", default: "10000" },
       manifest: { type: "string" },
       "text-kb": { type: "string", default: "2" },
-      force: { type: "boolean", default: false },
     },
   });
   return values;
@@ -237,7 +232,6 @@ export interface TargetSessionInfo {
 export interface SeedManifest {
   backend: "sqlite" | "postgres";
   seedMs: number;
-  reused?: boolean;
   userId: string;
   counts: {
     sessions: number;
@@ -252,357 +246,30 @@ export interface SeedManifest {
   targets: TargetSessionInfo[];
 }
 
-function extractMarker(taskText: string, title: string): string {
-  const benchMatch = taskText.match(/BENCH_MARKER_\d+/);
-  if (benchMatch) return benchMatch[0];
-  const clean = taskText.replace(/\s+/g, " ").trim();
-  if (clean.length >= 16) return clean.slice(0, 32);
-  return title;
-}
-
-async function tryBuildExistingManifest(
-  query: <T>(q: SqlQuery) => Promise<T[]>,
-  get: <T>(q: SqlQuery) => Promise<T | null>,
-): Promise<SeedManifest | null> {
-  const sessionRow = await get<{ cnt: number | string }>(
-    sql`SELECT COUNT(*) AS cnt FROM session_summaries`,
-  );
-  const existingSessions = Number(sessionRow?.cnt ?? 0);
-  if (existingSessions < ROOTS) return null;
-
-  const taskRow = await get<{ cnt: number | string }>(sql`SELECT COUNT(*) AS cnt FROM agent_tasks`);
-  const costRow = await get<{ cnt: number | string }>(
-    sql`SELECT COUNT(*) AS cnt FROM session_costs`,
-  );
-  const inboxRow = await get<{ cnt: number | string }>(
-    sql`SELECT COUNT(*) AS cnt FROM inbox_item_state`,
-  );
-  const shareRow = await get<{ cnt: number | string }>(
-    sql`SELECT COUNT(*) AS cnt FROM session_shares`,
-  );
-  const steeringRow = await get<{ cnt: number | string }>(
-    sql`SELECT COUNT(*) AS cnt FROM task_steering_messages`,
-  );
-  const citationRow = await get<{ cnt: number | string }>(
-    sql`SELECT COUNT(*) AS cnt FROM task_citations`,
-  );
-  const attachmentRow = await get<{ cnt: number | string }>(
-    sql`SELECT COUNT(*) AS cnt FROM task_attachments`,
-  );
-
-  type TargetRow = {
-    id: string;
-    title: string | null;
-    task: string;
-    userId: string;
-    taskCount: number | string;
-    readState: "read" | "unread";
-  };
-
-  // Prefer previously seeded bench targets if present.
-  let rows = await query<TargetRow>(sql`
-    SELECT
-      t.id AS id,
-      t.title AS title,
-      t.task AS task,
-      t."requestedByUserId" AS "userId",
-      s."chainCount" AS "taskCount",
-      CASE WHEN i."lastReadAt" IS NOT NULL THEN 'read' ELSE 'unread' END AS "readState"
-    FROM agent_tasks t
-    JOIN session_summaries s ON s."rootId" = t.id
-    LEFT JOIN inbox_item_state i
-      ON i."userId" = t."requestedByUserId"
-      AND i."itemType" = 'to_read'
-      AND i."itemId" = t.id
-    WHERE t."parentTaskId" IS NULL
-      AND t."requestedByUserId" IS NOT NULL
-      AND t.title LIKE 'Target Session %'
-    ORDER BY s."lastActivityAt" DESC
-    LIMIT 24`);
-
-  let userId = rows[0]?.userId;
-
-  // Otherwise sample open UI sessions from the busiest user in an external 10k+ DB (read-only).
-  if (rows.length < 16) {
-    const topUser = await get<{ userId: string; cnt: number | string }>(sql`
-      SELECT t."requestedByUserId" AS "userId", COUNT(*) AS cnt
-      FROM agent_tasks t
-      LEFT JOIN inbox_item_state i
-        ON i."userId" = t."requestedByUserId"
-        AND i."itemType" = 'to_read'
-        AND i."itemId" = t.id
-      WHERE t."parentTaskId" IS NULL
-        AND t.source = 'ui'
-        AND t."requestedByUserId" IS NOT NULL
-        AND t.title IS NOT NULL
-        AND (i.status IS NULL OR i.status = 'open')
-      GROUP BY t."requestedByUserId"
-      ORDER BY cnt DESC
-      LIMIT 1`);
-
-    if (!topUser || Number(topUser.cnt) < 16) {
-      throw new Error(
-        `Existing DB has ${existingSessions} sessions but fewer than 16 open UI sessions for any single user. Point at a seeded bench DB or pass --force on an empty DB.`,
-      );
-    }
-    userId = topUser.userId;
-    rows = await query<TargetRow>(sql`
-      SELECT
-        t.id AS id,
-        t.title AS title,
-        t.task AS task,
-        t."requestedByUserId" AS "userId",
-        s."chainCount" AS "taskCount",
-        CASE WHEN i."lastReadAt" IS NOT NULL THEN 'read' ELSE 'unread' END AS "readState"
-      FROM agent_tasks t
-      JOIN session_summaries s ON s."rootId" = t.id
-      LEFT JOIN inbox_item_state i
-        ON i."userId" = t."requestedByUserId"
-        AND i."itemType" = 'to_read'
-        AND i."itemId" = t.id
-      WHERE t."parentTaskId" IS NULL
-        AND t.source = 'ui'
-        AND t."requestedByUserId" = ${userId}
-        AND t.title IS NOT NULL
-        AND (i.status IS NULL OR i.status = 'open')
-      ORDER BY s."lastActivityAt" DESC
-      LIMIT 24`);
-  }
-
-  // Order oldest -> newest so manifest.targets[targets.length - 1] is the newest top row.
-  const ordered = [...rows].reverse();
-  const targets: TargetSessionInfo[] = ordered.map((r) => {
-    const title = r.title ?? r.id;
-    const taskCount = Number(r.taskCount);
-    return {
-      id: r.id,
-      title,
-      taskCount,
-      turns: Math.max(1, Math.round(taskCount / 3)),
-      initialReadState: r.readState,
-      marker: extractMarker(r.task, title),
-    };
-  });
-
-  return {
-    backend: isPostgres ? "postgres" : "sqlite",
-    seedMs: 0,
-    reused: true,
-    userId: userId!,
-    counts: {
-      sessions: existingSessions,
-      tasks: Number(taskRow?.cnt ?? 0),
-      costs: Number(costRow?.cnt ?? 0),
-      inboxStates: Number(inboxRow?.cnt ?? 0),
-      shares: Number(shareRow?.cnt ?? 0),
-      steering: Number(steeringRow?.cnt ?? 0),
-      citations: Number(citationRow?.cnt ?? 0),
-      attachments: Number(attachmentRow?.cnt ?? 0),
-    },
-    targets,
-  };
-}
-
-export const BENCH_FIXTURE_CONFIG_KEY = "SWARM_BENCH_FIXTURE";
-export const BENCH_FIXTURE_CONFIG_VALUE = "session-switch";
-
-export interface ExistingDbState {
-  tasks: number;
-  sessions: number;
-  users: number;
-  agents: number;
-  config: number;
-  workflows: number;
-  schedules: number;
-  hasBenchMarker: boolean;
-  hasBenchOrgName: boolean;
-  benchTargetTasks: number;
-  nonBenchUsers: number;
-  nonBenchAgents: number;
-}
-
-export function isDatabaseEmpty(state: ExistingDbState): boolean {
-  return (
-    state.tasks === 0 &&
-    state.sessions === 0 &&
-    state.users === 0 &&
-    state.agents === 0 &&
-    state.config === 0 &&
-    state.workflows === 0 &&
-    state.schedules === 0
-  );
-}
-
-export function isVerifiedBenchDatabase(state: ExistingDbState): boolean {
-  if (state.hasBenchMarker) return true;
-  return (
-    state.hasBenchOrgName &&
-    state.nonBenchUsers === 0 &&
-    state.nonBenchAgents === 0 &&
-    state.workflows === 0 &&
-    state.schedules === 0 &&
-    (state.tasks === 0 || state.benchTargetTasks > 0)
-  );
-}
-
-const REQUIRED_SWARM_TABLES = [
-  "_migrations",
-  "agent_tasks",
-  "session_summaries",
-  "users",
-  "agents",
-  "swarm_config",
-  "workflows",
-  "scheduled_tasks",
-] as const;
-
-/**
- * Inspect an existing SQLite file read-only before `initDb` opens it, so we
- * never apply migrations or write fixtures into an unrelated or populated
- * non-bench SQLite file (or a non-SQLite file).
- */
-export function assertSqliteTargetSafeBeforeInit(
-  sqlitePath: string,
-  opts: { roots: number; force: boolean },
-): void {
-  if (!existsSync(sqlitePath) || statSync(sqlitePath).size === 0) return;
-
-  let ro: Database | undefined;
-  let objects: Array<{ name: string; type: string }>;
-  try {
-    ro = new Database(sqlitePath, { readonly: true });
-    objects = ro
-      .query<{ name: string; type: string }, []>(
-        "SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
-      )
-      .all();
-  } catch (err) {
-    ro?.close();
+/** Refuse a SQLite target that is not a new or zero-byte file, before `initDb` opens it. */
+function assertEmptySqliteTarget(path: string): void {
+  if (existsSync(path) && statSync(path).size > 0) {
     throw new Error(
-      `Refusing to seed existing non-SQLite or unreadable file (${sqlitePath}): ${err instanceof Error ? err.message : String(err)}`,
+      `Refusing to seed ${path}: the file is not empty. The bench seeds only a database it just created.`,
     );
   }
+}
 
+/** Refuse a Postgres target that holds any table, before migrations touch it. */
+async function assertEmptyPostgresTarget(url: string): Promise<void> {
+  const client = new SQL(url);
   try {
-    if (objects.length === 0) return;
-
-    const tableNames = new Set(objects.filter((o) => o.type === "table").map((o) => o.name));
-    const missing = REQUIRED_SWARM_TABLES.filter((t) => !tableNames.has(t));
-    if (missing.length > 0) {
+    const [row] = await client`
+      SELECT COUNT(*)::int AS n FROM information_schema.tables
+      WHERE table_schema NOT IN ('pg_catalog', 'information_schema')`;
+    if (row.n > 0) {
       throw new Error(
-        `Refusing to seed unrelated existing SQLite database (${sqlitePath}): ` +
-          `found ${objects.length} schema object(s) without required agent-swarm tables (${missing.join(", ")}). ` +
-          `Point at a new or empty disposable SQLite path, or omit --sqlite to use a temporary file.`,
+        `Refusing to seed the Postgres target: it already has ${row.n} table(s). The bench seeds only a database it just created.`,
       );
     }
-
-    const count = (query: string): number =>
-      Number(ro.query<{ cnt: number }, []>(query).get()?.cnt ?? 0);
-    const benchAgentIds = AGENTS.map((a) => `'${a.id}'`).join(", ");
-    const state: ExistingDbState = {
-      tasks: count("SELECT COUNT(*) AS cnt FROM agent_tasks"),
-      sessions: count("SELECT COUNT(*) AS cnt FROM session_summaries"),
-      users: count("SELECT COUNT(*) AS cnt FROM users"),
-      agents: count("SELECT COUNT(*) AS cnt FROM agents"),
-      config: count("SELECT COUNT(*) AS cnt FROM swarm_config"),
-      workflows: count("SELECT COUNT(*) AS cnt FROM workflows"),
-      schedules: count("SELECT COUNT(*) AS cnt FROM scheduled_tasks"),
-      hasBenchMarker:
-        count(
-          `SELECT COUNT(*) AS cnt FROM swarm_config WHERE key = '${BENCH_FIXTURE_CONFIG_KEY}' AND value = '${BENCH_FIXTURE_CONFIG_VALUE}'`,
-        ) > 0,
-      hasBenchOrgName:
-        count(
-          "SELECT COUNT(*) AS cnt FROM swarm_config WHERE key = 'SWARM_ORG_NAME' AND value = 'Bench Organization'",
-        ) > 0,
-      benchTargetTasks: count(
-        "SELECT COUNT(*) AS cnt FROM agent_tasks WHERE title LIKE 'Target Session %'",
-      ),
-      nonBenchUsers: count(
-        "SELECT COUNT(*) AS cnt FROM users WHERE email IS NULL OR email NOT LIKE '%@bench.local' OR id NOT LIKE 'benchuser%'",
-      ),
-      nonBenchAgents: count(
-        `SELECT COUNT(*) AS cnt FROM agents WHERE id NOT IN (${benchAgentIds})`,
-      ),
-    };
-
-    if (!opts.force && state.sessions >= opts.roots) return;
-    assertSafeToSeedFixtures(state, "sqlite");
   } finally {
-    ro.close();
+    await client.close();
   }
-}
-
-export function assertSafeToSeedFixtures(
-  state: ExistingDbState,
-  backend: "sqlite" | "postgres",
-): void {
-  if (isDatabaseEmpty(state) || isVerifiedBenchDatabase(state)) return;
-  throw new Error(
-    `Refusing to write benchmark fixtures into a nonempty non-bench ${backend} database ` +
-      `(tasks=${state.tasks}, sessions=${state.sessions}, users=${state.users}, ` +
-      `agents=${state.agents}, config=${state.config}, workflows=${state.workflows}, ` +
-      `schedules=${state.schedules}). Point at an empty disposable database or omit --sqlite/--postgres to use a temporary one.`,
-  );
-}
-
-async function inspectExistingDbState(
-  get: <T>(q: SqlQuery) => Promise<T | null>,
-): Promise<ExistingDbState> {
-  const countOf = async (q: SqlQuery): Promise<number> => {
-    const row = await get<{ cnt: number | string }>(q);
-    return Number(row?.cnt ?? 0);
-  };
-  const benchAgentIds = AGENTS.map((a) => sql`${a.id}`);
-  const [
-    tasks,
-    sessions,
-    users,
-    agents,
-    config,
-    workflows,
-    schedules,
-    benchMarkerCnt,
-    benchOrgCnt,
-    benchTargetTasks,
-    nonBenchUsers,
-    nonBenchAgents,
-  ] = await Promise.all([
-    countOf(sql`SELECT COUNT(*) AS cnt FROM agent_tasks`),
-    countOf(sql`SELECT COUNT(*) AS cnt FROM session_summaries`),
-    countOf(sql`SELECT COUNT(*) AS cnt FROM users`),
-    countOf(sql`SELECT COUNT(*) AS cnt FROM agents`),
-    countOf(sql`SELECT COUNT(*) AS cnt FROM swarm_config`),
-    countOf(sql`SELECT COUNT(*) AS cnt FROM workflows`),
-    countOf(sql`SELECT COUNT(*) AS cnt FROM scheduled_tasks`),
-    countOf(
-      sql`SELECT COUNT(*) AS cnt FROM swarm_config WHERE key = ${BENCH_FIXTURE_CONFIG_KEY} AND value = ${BENCH_FIXTURE_CONFIG_VALUE}`,
-    ),
-    countOf(
-      sql`SELECT COUNT(*) AS cnt FROM swarm_config WHERE key = 'SWARM_ORG_NAME' AND value = 'Bench Organization'`,
-    ),
-    countOf(sql`SELECT COUNT(*) AS cnt FROM agent_tasks WHERE title LIKE 'Target Session %'`),
-    countOf(
-      sql`SELECT COUNT(*) AS cnt FROM users WHERE email IS NULL OR email NOT LIKE '%@bench.local' OR id NOT LIKE 'benchuser%'`,
-    ),
-    countOf(
-      sql`SELECT COUNT(*) AS cnt FROM agents WHERE id NOT IN (${sqlJoin(benchAgentIds, sql`, `)})`,
-    ),
-  ]);
-  return {
-    tasks,
-    sessions,
-    users,
-    agents,
-    config,
-    workflows,
-    schedules,
-    hasBenchMarker: benchMarkerCnt > 0,
-    hasBenchOrgName: benchOrgCnt > 0,
-    benchTargetTasks,
-    nonBenchUsers,
-    nonBenchAgents,
-  };
 }
 
 function redactPgError(text: string): string {
@@ -614,15 +281,10 @@ function redactPgError(text: string): string {
 }
 
 async function main(args: SeedArgs) {
-  const postgresUrl =
-    args.postgres ?? (args["postgres-env"] ? process.env.BENCH_POSTGRES_URL : undefined);
-  if (args.postgres && args["postgres-env"]) {
-    console.error("Specify only one of --postgres <url> or --postgres-env");
-    process.exit(1);
-  }
+  const postgresUrl = args["postgres-env"] ? process.env.BENCH_POSTGRES_URL : undefined;
   if (Boolean(args.sqlite) === Boolean(postgresUrl)) {
     console.error(
-      "Specify exactly one of --sqlite <path>, --postgres <url>, or --postgres-env (with BENCH_POSTGRES_URL)",
+      "Specify exactly one of --sqlite <new path> or --postgres-env (with BENCH_POSTGRES_URL)",
     );
     process.exit(1);
   }
@@ -637,16 +299,14 @@ async function main(args: SeedArgs) {
 
   const t0 = performance.now();
   if (isPostgres) {
+    await assertEmptyPostgresTarget(postgresUrl!);
     process.env.DATABASE_URL = postgresUrl!;
     await startPostgres();
   } else {
     // Prevent ambient DATABASE_URL / DATABASE_PASSWORD from hijacking SQLite mode.
     delete process.env.DATABASE_URL;
     delete process.env.DATABASE_PASSWORD;
-    assertSqliteTargetSafeBeforeInit(args.sqlite!, {
-      roots: ROOTS,
-      force: Boolean(args.force),
-    });
+    assertEmptySqliteTarget(args.sqlite!);
     initDb(args.sqlite!);
   }
 
@@ -656,36 +316,8 @@ async function main(args: SeedArgs) {
     const { text, params } = query.render(dialect);
     return db.run(text, params);
   };
-  const queryAll = <T>(query: SqlQuery) => {
-    const { text, params } = query.render(dialect);
-    return db.query<T>(text, params);
-  };
-  const queryOne = <T>(query: SqlQuery) => {
-    const { text, params } = query.render(dialect);
-    return db.get<T>(text, params);
-  };
 
   try {
-    if (!args.force) {
-      const existing = await tryBuildExistingManifest(queryAll, queryOne);
-      if (existing) {
-        log(
-          `reusing existing ${existing.backend} DB (${existing.counts.sessions} sessions, ${existing.counts.tasks} tasks, ${existing.targets.length} targets)`,
-        );
-        const json = `${JSON.stringify(existing, null, 2)}\n`;
-        if (args.manifest) {
-          writeFileSync(args.manifest, json);
-          log(`wrote manifest to ${args.manifest}`);
-        } else {
-          process.stdout.write(json);
-        }
-        return;
-      }
-    }
-
-    const dbState = await inspectExistingDbState(queryOne);
-    assertSafeToSeedFixtures(dbState, isPostgres ? "postgres" : "sqlite");
-
     if (!isPostgres) {
       getDb().run("DROP TABLE IF EXISTS sqlite_stat1");
     }
@@ -1031,8 +663,7 @@ async function main(args: SeedArgs) {
       await exec(sql`
       INSERT INTO swarm_config (id, scope, "scopeId", key, value, "isSecret", "createdAt", "lastUpdatedAt")
       VALUES
-        (${uuid()}, 'global', NULL, 'SWARM_ORG_NAME', 'Bench Organization', ${b(false)}, ${iso(NOW)}, ${iso(NOW)}),
-        (${uuid()}, 'global', NULL, ${BENCH_FIXTURE_CONFIG_KEY}, ${BENCH_FIXTURE_CONFIG_VALUE}, ${b(false)}, ${iso(NOW)}, ${iso(NOW)})
+        (${uuid()}, 'global', NULL, 'SWARM_ORG_NAME', 'Bench Organization', ${b(false)}, ${iso(NOW)}, ${iso(NOW)})
       ON CONFLICT DO NOTHING`);
 
       // Users
