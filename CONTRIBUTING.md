@@ -195,6 +195,16 @@ gh pr create --title "<title>" --body-file /tmp/pr-body.md
 
 The **PR Body** check runs the same script on every PR, and **Merge Gate** (the required check) fails while it is red. Edit the PR description to fix it; no push is needed. The detailed section rules are in the pull request block of [CLAUDE.md](./CLAUDE.md).
 
+### Open a design issue first for big or core changes
+
+Open an issue with the design before you write code when your PR will be over 400 code lines, or touches a core surface: DB migrations, task, agent or schedule types, or the public API or MCP tool schemas. Code lines exclude tests, docs, lockfiles and generated files. The issue says the problem, the shape you chose and the existing mechanisms you checked. Link it in the PR body's `## Design` section. A PR without one is asked for the issue before line review.
+
+[REVIEW.md](./REVIEW.md) lists the invariants every PR is reviewed against. Three of them shape the PR body:
+
+- **Existing mechanisms checked** (invariant 5): new core code says which extension hooks, workflows, scripts, skills or generic fields like task `metadata` you checked, and why they don't fit.
+- **Why a migration** (invariant 6): a PR with a migration says what data it holds, why an existing column or `metadata` won't do, and how to roll back.
+- **Recording** (invariant 8): a changed user flow gets one recording that starts at the user's trigger and ends at the outcome. A video of toggling a flag or a settings page does not count.
+
 ---
 
 ## Building
