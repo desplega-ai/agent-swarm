@@ -900,6 +900,10 @@
       "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
       "scenarios": ["core-task-reopen-and-hold"]
     },
+    "task-create-backlog": {
+      "description": "status backlog on REST create and MCP send-task parks an ownerless task (no Lead default, no parent auto-route) that pool claimers cannot take until from_backlog",
+      "scenarios": ["task-create-backlog"]
+    },
     "task-dependencies": {
       "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",
       "scenarios": ["core-task-dependencies"]
