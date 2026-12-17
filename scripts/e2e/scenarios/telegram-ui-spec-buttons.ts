@@ -3,6 +3,7 @@ import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
 import { cancelQuietly, claimTask, expectToolOk, registerWorker, withMcp } from "./core-helpers";
 import { deleteConfig, putConfig, reloadConfig } from "./platform-helpers";
+import { type CardScriptPin, pinCardScript, unpinCardScript } from "./task-ui-actions";
 
 type Call = { method: string; body: Record<string, unknown>; messageId?: number };
 
@@ -21,12 +22,31 @@ const rerunSpec = (title: string) => ({
   actions: { rerun: { kind: "follow_up", prompt: PROMPT } },
 });
 
+const NEXT_PROMPT = "Send the refreshed Telegram deploys digest.";
+/** Returns a fresh card whose only Button starts a follow-up. */
+const REFRESH_SOURCE = `export default async function main(args: { label?: string }) {
+  return {
+    spec: {
+      root: "c",
+      elements: {
+        c: { type: "Card", props: { title: \`Refreshed \${args.label ?? ""}\` }, children: ["a"] },
+        a: { type: "Actions", props: {}, children: ["b"] },
+        b: { type: "Button", props: { id: "next", label: "Send digest" }, children: [] },
+      },
+    },
+    actions: { next: { kind: "follow_up", prompt: ${JSON.stringify(NEXT_PROMPT)} } },
+  };
+}
+`;
+
 /**
  * A task card `Button` on Telegram: the relayed card carries a short callback
  * token (Telegram's 64-byte limit), a stranger's click is refused in their DM
  * and starts nothing, the requester's click starts one follow-up that answers
- * in the same chat, and a second click starts none. With
- * `UI_SPEC_ACTIONS_ENABLED` off the card keeps only its LinkButton.
+ * in the same chat, and a second click starts none. A pinned script Button
+ * edits the clicked message in place, and the refreshed card's own Button
+ * starts a follow-up. With `UI_SPEC_ACTIONS_ENABLED` off the card keeps only
+ * its LinkButton.
  */
 export const telegramUiSpecButtons: Scenario = {
   name: "telegram-ui-spec-buttons",
@@ -75,6 +95,7 @@ export const telegramUiSpecButtons: Scenario = {
     const configIds: string[] = [];
     let adapterConfigId: string | undefined;
     const taskIds: string[] = [];
+    const pin: CardScriptPin = {};
     try {
       const created = await ctx.api("POST", "/api/users", {
         body: {
@@ -99,7 +120,10 @@ export const telegramUiSpecButtons: Scenario = {
 
       const worker = await registerWorker(ctx, "tg-ui");
       /** Complete a chat task with the card. */
-      const completeWithCard = async (title: string): Promise<void> => {
+      const completeWithCard = async (
+        title: string,
+        uiSpec: Record<string, unknown> = rerunSpec(title),
+      ): Promise<void> => {
         const created = await ctx.api("POST", "/api/tasks", {
           body: {
             task: `telegram card ${title}`,
@@ -119,7 +143,7 @@ export const telegramUiSpecButtons: Scenario = {
             taskId,
             status: "completed",
             output: "Deploys are ready.",
-            uiSpec: rerunSpec(title),
+            uiSpec,
           }),
         );
       };
@@ -154,7 +178,7 @@ export const telegramUiSpecButtons: Scenario = {
       const parent = taskIds[0] as string;
 
       let updateId = Number.parseInt(ctx.nonce.slice(0, 6), 16) + 100;
-      const click = async (fromId: string) => {
+      const click = async (fromId: string, target = { data, messageId: card.messageId }) => {
         const response = await ctx.api("POST", "/api/integrations/chat/telegram/webhook", {
           headers: { "X-Telegram-Bot-Api-Secret-Token": secretToken },
           body: {
@@ -164,12 +188,12 @@ export const telegramUiSpecButtons: Scenario = {
               from: { id: Number(fromId), is_bot: false, first_name: "Clicker" },
               chat_instance: "e2e",
               message: {
-                message_id: card.messageId,
+                message_id: target.messageId,
                 date: Math.floor(Date.now() / 1000),
                 chat: { id: Number(chatId), type: "group" },
                 text: title,
               },
-              data,
+              data: target.data,
             },
           },
         });
@@ -183,9 +207,9 @@ export const telegramUiSpecButtons: Scenario = {
             ),
           15_000,
         );
-      const followUps = () =>
+      const followUps = (parentId = parent, prompt = PROMPT) =>
         ctx.db.query<{ id: string; source: string; contextKey: string; requestedByUserId: string }>(
-          sql`SELECT id, source, "contextKey", "requestedByUserId" FROM agent_tasks WHERE "parentTaskId" = ${parent} AND task LIKE ${`%${PROMPT}%`}`,
+          sql`SELECT id, source, "contextKey", "requestedByUserId" FROM agent_tasks WHERE "parentTaskId" = ${parentId} AND task LIKE ${`%${prompt}%`}`,
         );
 
       await click(strangerTelegramId);
@@ -213,6 +237,76 @@ export const telegramUiSpecButtons: Scenario = {
       expect(await dmTo(requesterTelegramId, /already ran/), "a second click is refused");
       expect(followUps().length === 1, "a second click starts no second follow-up");
 
+      // A pinned script Button: the click edits the clicked message with the script's card.
+      const scriptName = await pinCardScript(ctx, "tg-ui-script", REFRESH_SOURCE, pin);
+      const scriptTitle = `Telegram script card ${ctx.nonce}`;
+      await completeWithCard(scriptTitle, {
+        spec: {
+          root: "c",
+          elements: {
+            c: { type: "Card", props: { title: scriptTitle }, children: ["a"] },
+            a: { type: "Actions", props: {}, children: ["b"] },
+            b: leaf("Button", { id: "refresh", label: "Refresh" }),
+          },
+        },
+        actions: { refresh: { kind: "script", script: scriptName, args: { label: ctx.nonce } } },
+      });
+      const scriptTask = taskIds.at(-1) as string;
+      const scriptCard = await relayedCard(scriptTitle);
+      const callbackOf = (markup: unknown): string | undefined =>
+        ((asRecord(markup).inline_keyboard ?? []) as Record<string, unknown>[][])
+          .flat()
+          .map((button) => button.callback_data)
+          .find((value): value is string => typeof value === "string");
+      const refreshData = asString(callbackOf(scriptCard.body.reply_markup), "refresh button");
+      await click(requesterTelegramId, { data: refreshData, messageId: scriptCard.messageId });
+      const refreshedTitle = `Refreshed ${ctx.nonce}`;
+      let edit: Call | undefined;
+      const edited = await pollUntil(() => {
+        edit = calls.find(
+          (c) => c.method === "editMessageText" && JSON.stringify(c.body).includes(refreshedTitle),
+        );
+        return edit !== undefined;
+      }, 20_000);
+      expect(
+        edited && edit,
+        `the click did not edit the card: ${JSON.stringify(calls).slice(-1500)}`,
+      );
+      expect(
+        String(edit.body.chat_id) === chatId &&
+          Number(edit.body.message_id) === scriptCard.messageId,
+        `the edit targets the clicked message ${chatId}/${scriptCard.messageId}: ${JSON.stringify(edit.body)}`,
+      );
+      const nextData = asString(callbackOf(edit.body.reply_markup), "refreshed card button");
+      expect(
+        nextData.includes('"a":"ua:') &&
+          Buffer.byteLength(nextData) <= 64 &&
+          nextData !== refreshData,
+        `the refreshed card carries its own lookup token: ${nextData}`,
+      );
+
+      // The refreshed card's Button is live: it starts its follow-up in the chat.
+      await click(requesterTelegramId, { data: nextData, messageId: scriptCard.messageId });
+      expect(
+        await pollUntil(() => followUps(scriptTask, NEXT_PROMPT).length === 1, 15_000),
+        "the refreshed card's button starts its follow-up",
+      );
+      const next = followUps(scriptTask, NEXT_PROMPT)[0];
+      expect(
+        next?.source === "chat" &&
+          next.contextKey === `task:chat-sdk:telegram:${chatId}` &&
+          next.requestedByUserId === requester,
+        `the refreshed button's follow-up answers in the chat: ${JSON.stringify(next)}`,
+      );
+      expect(
+        !calls.some(
+          (c) =>
+            String(c.body.chat_id) === requesterTelegramId &&
+            /refreshed in the dashboard/.test(JSON.stringify(c.body)),
+        ),
+        "an edited card sends no dashboard fallback DM",
+      );
+
       // Stored with actions on, relayed with them off: hold the relay by stopping the adapter.
       await deleteConfig(ctx, adapterConfigId);
       adapterConfigId = undefined;
@@ -235,6 +329,7 @@ export const telegramUiSpecButtons: Scenario = {
           );
           for (const child of children) await cancelQuietly(ctx, child.id);
         }
+        await unpinCardScript(ctx, pin);
         if (adapterConfigId) configIds.push(adapterConfigId);
         for (const id of configIds) await deleteConfig(ctx, id);
         await reloadConfig(ctx);
