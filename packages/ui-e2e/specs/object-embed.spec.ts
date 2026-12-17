@@ -228,3 +228,53 @@ test("ObjectEmbed board: a save 409 offers Keep mine, which saves over the newer
     await api.delete(`/api/apps/${appId}`);
   }
 });
+
+test("ObjectEmbed fill: a board in a fill Tabs panel takes the rest of the viewport", {
+  tag: "@objects",
+}, async ({ page, api, seed }) => {
+  test.skip(!seed, "remote run without seed");
+  await stubBoard(page, []);
+  const { app } = await api.post<{ app: { id: string } }>("/api/apps", {
+    name: "e2e-object-embed-fill",
+    definition: {
+      models: {},
+      queries: {},
+      pages: {
+        main: {
+          root: "tabs",
+          elements: {
+            tabs: {
+              type: "Tabs",
+              props: {
+                id: "t",
+                fill: true,
+                tabs: [
+                  { key: "intro", label: "Intro" },
+                  { key: "board", label: "Board" },
+                ],
+              },
+              children: ["intro", "embed"],
+            },
+            intro: { type: "Text", props: { content: "intro" } },
+            embed: { type: "ObjectEmbed", props: { objectId: boardId, height: 200, fill: true } },
+          },
+        },
+      },
+      defaultPage: "main",
+    },
+  });
+  try {
+    await page.goto(`/apps/${app.id}`);
+    await page.getByRole("tab", { name: "Board" }).click();
+    const embed = page.locator('[data-object-kind="board"]');
+    await expect(embed.locator("canvas.interactive")).toBeVisible(pageLoad);
+    const box = await embed.boundingBox();
+    const viewport = page.viewportSize();
+    if (!box || !viewport) throw new Error("no embed box or viewport");
+    // Grew past its 200 px minimum and ends inside the viewport: the page does not scroll.
+    expect(box.height).toBeGreaterThan(300);
+    expect(box.y + box.height).toBeLessThanOrEqual(viewport.height);
+  } finally {
+    await api.delete(`/api/apps/${app.id}`);
+  }
+});

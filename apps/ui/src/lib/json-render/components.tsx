@@ -865,6 +865,7 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
   const tabs = (props.tabs ?? []) as TabsTab[];
   const panels = positionalChildren(children);
   const path = `/ui/${props.id}/tab`;
+  const fill = props.fill === true;
 
   const stored = getByPath(state, path);
   const fallback =
@@ -900,7 +901,10 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
     // Same state and the same warm panels as the tab strip: every body stays
     // mounted, the inactive ones hidden.
     return (
-      <div className="flex min-w-0 flex-col gap-3" data-testid="json-render-tabs">
+      <div
+        className={cn("flex min-w-0 flex-col gap-3", fill && "min-h-0 flex-1")}
+        data-testid="json-render-tabs"
+      >
         <SegmentedControl
           aria-label="Sections"
           value={active}
@@ -915,7 +919,11 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
           <div
             key={tab.key}
             hidden={tab.key !== active}
-            className={cn("flex min-w-0 flex-col gap-4", tab.key !== active && "hidden")}
+            className={cn(
+              "flex min-w-0 flex-col gap-4",
+              tab.key !== active && "hidden",
+              fill && "min-h-0 flex-1",
+            )}
           >
             {bodyFor(index)}
           </div>
@@ -928,7 +936,7 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
     <Tabs
       value={active}
       onValueChange={(next) => set(path, next)}
-      className="gap-3"
+      className={cn("gap-3", fill && "min-h-0 flex-1")}
       data-testid="json-render-tabs"
     >
       {/* On a phone a tab row wider than the screen scrolls sideways instead of running off the edge. */}
@@ -950,7 +958,11 @@ function TabsComponent({ props, children }: { props: TabsComponentProps; childre
             value={tab.key}
             forceMount
             hidden={!isActive}
-            className={cn("flex min-w-0 flex-col gap-4", !isActive && "hidden")}
+            className={cn(
+              "flex min-w-0 flex-col gap-4",
+              !isActive && "hidden",
+              fill && "min-h-0 flex-1",
+            )}
           >
             {bodyFor(index)}
           </TabsContent>
