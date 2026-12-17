@@ -241,6 +241,8 @@ export interface ProviderSessionConfig {
    * matching result; other adapters ignore it.
    */
   outputSchema?: Record<string, unknown>;
+  /** Caller-supplied, harness-agnostic task metadata (`task.metadata`). */
+  taskMetadata?: Record<string, unknown>;
 }
 
 export type SteerDelivery = { mode: SteerMode; text: string };
@@ -352,11 +354,28 @@ export interface ProviderTraits {
   steerModes?: SteerMode[];
 }
 
+/** Optional result returned by `ProviderAdapter.resolveTaskMetadata`. */
+export interface TaskMetadataResolution {
+  /** Metadata keys recognized by this adapter. */
+  handledKeys?: string[];
+  /** Non-fatal error or warning messages to log before starting the session. */
+  warnings?: string[];
+}
+
 /** Main contract for a harness provider adapter. */
 export interface ProviderAdapter {
   readonly name: string;
   readonly traits: ProviderTraits;
   createSession(config: ProviderSessionConfig): Promise<ProviderSession>;
+  /**
+   * Optional. Validate or interpret `task.metadata` before `createSession`.
+   * Adapters that omit this method ignore task metadata; the runner logs an
+   * error and fails safe when unsupported harness hints are present.
+   */
+  resolveTaskMetadata?(
+    metadata: Record<string, unknown>,
+    config: ProviderSessionConfig,
+  ): Promise<TaskMetadataResolution | undefined> | TaskMetadataResolution | undefined;
   canResume(sessionId: string): Promise<boolean>;
   formatCommand(commandName: string): string;
 }

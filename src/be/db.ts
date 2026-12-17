@@ -2183,6 +2183,9 @@ export async function createTaskExtended(
       ) {
         options.followUpConfig = parent.followUpConfig;
       }
+      if (parent.metadata && !options.metadata && options.inheritParentMetadata === true) {
+        options.metadata = parent.metadata;
+      }
       if (parent.routingAffinityInvalid && options.inheritParentRoutingAffinity !== false) {
         // Never let a corrupt parent affinity create an apparently untagged
         // continuation. This is a fail-closed quarantine, including recovery.
@@ -2501,6 +2504,7 @@ export async function createTaskExtended(
         workflowRunStepId: options?.workflowRunStepId ?? null,
         outputSchema: options?.outputSchema ? JSON.stringify(options.outputSchema) : null,
         followUpConfig: options?.followUpConfig ? JSON.stringify(options.followUpConfig) : null,
+        metadata: options?.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null,
         requestedByUserId: options?.requestedByUserId ?? null,
         requestedByUserIdInherited,
         contextKey: options?.contextKey ?? null,

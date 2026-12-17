@@ -205,6 +205,7 @@ export type TaskCreateModify = Partial<
     | "effort"
     | "outputSchema"
     | "followUpConfig"
+    | "metadata"
     | "bypassTrackerContextDedup"
   >
 > & { description?: string };
@@ -235,7 +236,7 @@ export interface TaskSteerModify {
 }
 
 export type TaskFollowUpModify = Partial<
-  Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig">
+  Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig" | "metadata">
 > & { description?: string };
 
 export interface SlackRouteEvent {

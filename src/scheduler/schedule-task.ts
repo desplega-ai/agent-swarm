@@ -120,6 +120,7 @@ export async function prepareStandaloneScheduleTask(
       // A defer-task wake-up continues the deferred work, so it keeps the
       // creator's onCompleted/onFailed. Other schedules start new work.
       inheritParentFollowUpConfig: schedule.taskType === "deferred" && !!schedule.parentTaskId,
+      inheritParentMetadata: schedule.taskType === "deferred" && !!schedule.parentTaskId,
     },
     {
       origin: "schedule",
