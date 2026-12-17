@@ -123,6 +123,45 @@ describe("Telegram card photos as a reply", () => {
     expect(replyTo(calls[0])).toEqual(REPLY);
   });
 
+  // A Markdown link reference definition has text but Telegram renders it as
+  // nothing, so the card left next to the photo would be an empty message.
+  const referenceOnly = {
+    type: "Text",
+    props: { content: "[Source]: https://example.com" },
+    children: [],
+  };
+
+  test("text that Telegram renders empty is dropped and the Table goes as the photo reply", async () => {
+    const card = await validCard({
+      card: { type: "Card", props: {}, children: ["table", "extra"] },
+      table,
+      extra: referenceOnly,
+    });
+    const calls = await reply(card);
+    expect(calls.map((call) => call.method)).toEqual(["sendPhoto"]);
+    expect(replyTo(calls[0])).toEqual(REPLY);
+  });
+
+  test("text that Telegram renders empty with a LinkButton keeps the whole card as text", async () => {
+    const card = await validCard({
+      card: { type: "Card", props: {}, children: ["table", "extra", "actions"] },
+      table,
+      extra: referenceOnly,
+      actions: { type: "Actions", props: {}, children: ["open"] },
+      open: {
+        type: "LinkButton",
+        props: { label: "Open run", url: "https://example.com/run/7" },
+        children: [],
+      },
+    });
+    const calls = await reply(card);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.method).toMatch(/^send(Rich)?Message$/);
+    expect(sentText(calls[0])).toContain("web-7f3a");
+    expect(JSON.stringify(calls[0]?.body.reply_markup)).toContain("https://example.com/run/7");
+    expect(replyTo(calls[0])).toEqual(REPLY);
+  });
+
   test("after a text message, the photo is a plain post", async () => {
     const card = await validCard({
       card: { type: "Card", props: {}, children: ["table"] },

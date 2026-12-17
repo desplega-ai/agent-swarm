@@ -1,4 +1,5 @@
 import { cardToFallbackText } from "@chat-adapter/shared";
+import { TelegramFormatConverter } from "@chat-adapter/telegram";
 import type { Attachment, CardChild, CardElement, FileUpload } from "chat";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { workflowEventBus } from "@/workflows/event-bus";
@@ -322,16 +323,26 @@ function hasActions(children: CardChild[]): boolean {
   );
 }
 
+const telegramFormat = new TelegramFormatConverter();
+
+/**
+ * The text Telegram sends for a card, rendered the way its adapter does. Raw
+ * card text can render empty, such as a Markdown link reference definition.
+ */
+function telegramCardText(card: CardElement): string {
+  return telegramFormat.fromMarkdown(cardToFallbackText(card, { boldFormat: "**" })).trim();
+}
+
 /**
  * The card to send as text next to its Chart and Table photos. Telegram cannot
- * send a message with no text, so a card left with none is dropped, unless it
- * still has buttons: those need a text message, so the whole card stays text.
+ * send a message with no text, so a card that renders empty is dropped, unless
+ * it still has buttons: those need a text message, so the whole card stays text.
  */
 async function splitTelegramCard(
   card: CardElement,
 ): Promise<{ card?: CardElement; images: CardImage[] }> {
   const split = await splitCardImages(card);
-  if (split.images.length === 0 || cardToFallbackText(split.card).trim()) return split;
+  if (split.images.length === 0 || telegramCardText(split.card)) return split;
   if (hasActions(split.card.children)) return { card, images: [] };
   return { images: split.images };
 }
