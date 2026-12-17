@@ -4,6 +4,7 @@ interface UiEnvironment {
   VITE_USER_ID?: string;
   VITE_DEMO_MODE?: string | boolean;
   VITE_AGENT_PREVIEW?: string | boolean;
+  VITE_APP_UPDATE_PROMPT?: string | boolean;
 }
 
 export interface UiDeploymentConfig {
@@ -17,6 +18,12 @@ export interface UiDeploymentConfig {
    * of product analytics.
    */
   agentPreview: boolean;
+  /**
+   * Only our hosted dashboard sets this: it polls `/version.json` and offers a reload when a
+   * newer build is deployed. Self-hosted builds leave it off, since a UI release on GitHub
+   * does not mean their own dashboard changed.
+   */
+  appUpdatePrompt: boolean;
 }
 
 function optionalString(value: string | undefined): string | null {
@@ -48,6 +55,7 @@ export function parseUiDeploymentConfig(env: UiEnvironment): UiDeploymentConfig 
     userId,
     demoMode: enabled(env.VITE_DEMO_MODE),
     agentPreview: enabled(env.VITE_AGENT_PREVIEW),
+    appUpdatePrompt: enabled(env.VITE_APP_UPDATE_PROMPT),
   };
 }
 

@@ -30,6 +30,7 @@ Set these Vite build variables:
 | `VITE_API_KEY` | Fixed API credential. Required with `VITE_API_URL`. |
 | `VITE_USER_ID` | Fixed user identity. Requires the URL and key. |
 | `VITE_DEMO_MODE` | Shows the diagonal live demo ribbon when set to `true` or `1`. |
+| `VITE_APP_UPDATE_PROMPT` | Polls `/version.json` and shows a "New version available" reload toast after a new deploy when set to `true` or `1`. Only our hosted dashboard sets it; self-hosted builds leave it off. |
 
 The URL and key replace stored connections and disable all connection changes. URL connection
 parameters cannot override them. The Connections settings page remains available in read-only mode.

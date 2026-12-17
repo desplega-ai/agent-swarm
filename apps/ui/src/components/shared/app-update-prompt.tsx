@@ -12,6 +12,7 @@ import {
   VERSION_FILE_PATH,
   writeDismissedBuildId,
 } from "@/lib/app-version";
+import { uiDeploymentConfig } from "@/lib/deployment-config";
 
 const TOAST_ID = "app-update-available";
 const CHECK_INTERVAL_MS = 5 * 60_000;
@@ -90,9 +91,11 @@ async function checkForNewVersion(running: string) {
  * Called when a chunk of this build failed to load. The failure itself is proof
  * that a newer deploy replaced this one, so the prompt shows even if the user
  * dismissed it earlier. A version check also runs so a dismissal can record the
- * deployed id.
+ * deployed id. Builds without `VITE_APP_UPDATE_PROMPT` show no toast; the inline
+ * `StaleVersionNotice` still covers the missing page.
  */
-export function reportStaleChunk() {
+export function reportStaleChunk(enabled = uiDeploymentConfig.appUpdatePrompt) {
+  if (!enabled) return;
   showReloadPrompt();
   const running = runningBuildId();
   if (running) void checkForNewVersion(running);
@@ -100,12 +103,18 @@ export function reportStaleChunk() {
 
 /**
  * Polls `/version.json` on focus, on tab show, and every few minutes. Does
- * nothing on the dev server, where index.html carries no build id. Also turns
- * Vite's `vite:preloadError` into the reload prompt. It does not reload the page
+ * nothing on the dev server, where index.html carries no build id, or in builds
+ * without `VITE_APP_UPDATE_PROMPT` (self-hosted). Also turns Vite's
+ * `vite:preloadError` into the reload prompt. It does not reload the page
  * itself: the user decides when.
  */
-export function AppUpdateWatcher() {
+export function AppUpdateWatcher({
+  enabled = uiDeploymentConfig.appUpdatePrompt,
+}: {
+  enabled?: boolean;
+}) {
   useEffect(() => {
+    if (!enabled) return;
     const onPreloadError = () => reportStaleChunk();
     window.addEventListener("vite:preloadError", onPreloadError);
 
@@ -126,7 +135,7 @@ export function AppUpdateWatcher() {
       window.removeEventListener("focus", check);
       document.removeEventListener("visibilitychange", check);
     };
-  }, []);
+  }, [enabled]);
 
   return null;
 }

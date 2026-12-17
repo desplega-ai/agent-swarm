@@ -16,6 +16,7 @@ describe("parseUiDeploymentConfig", () => {
       userId: "user-123",
       demoMode: true,
       agentPreview: false,
+      appUpdatePrompt: false,
     });
   });
 
@@ -24,6 +25,15 @@ describe("parseUiDeploymentConfig", () => {
     expect(parseUiDeploymentConfig({ VITE_AGENT_PREVIEW: "true" }).agentPreview).toBe(true);
     expect(parseUiDeploymentConfig({ VITE_AGENT_PREVIEW: "0" }).agentPreview).toBe(false);
     expect(parseUiDeploymentConfig({ VITE_DEMO_MODE: "1" }).agentPreview).toBe(false);
+  });
+
+  test("turns on the app update prompt only when the hosted flag is set", () => {
+    expect(parseUiDeploymentConfig({}).appUpdatePrompt).toBe(false);
+    expect(parseUiDeploymentConfig({ VITE_APP_UPDATE_PROMPT: "1" }).appUpdatePrompt).toBe(true);
+    expect(parseUiDeploymentConfig({ VITE_APP_UPDATE_PROMPT: " TRUE " }).appUpdatePrompt).toBe(
+      true,
+    );
+    expect(parseUiDeploymentConfig({ VITE_APP_UPDATE_PROMPT: "0" }).appUpdatePrompt).toBe(false);
   });
 
   test("rejects an incomplete fixed connection", () => {
