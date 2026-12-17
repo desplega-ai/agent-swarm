@@ -82,6 +82,8 @@ async function sendDraft(threadId: string): Promise<void> {
     clearDraft(threadId);
     return;
   }
+  // Set before the call, so a progress arriving while it is in flight waits its turn.
+  draft.sentAt = Date.now();
   try {
     await adapter.sendMessageDraft(threadId, draft.draftId, draft.text);
   } catch (error) {
@@ -92,7 +94,6 @@ async function sendDraft(threadId: string): Promise<void> {
     );
     return;
   }
-  draft.sentAt = Date.now();
   // A newer progress may have replaced this draft while the call was in flight.
   if (drafts.get(threadId) === draft && !draft.timer) {
     schedule(threadId, draft, getChatSdkTestHooks().draftRenewMs ?? DRAFT_RENEW_MS);
