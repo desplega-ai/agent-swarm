@@ -232,6 +232,14 @@ const ColumnDefSchema = z
         path: ["onDelete"],
         message: "onDelete nullify is not allowed on a required ref",
       });
+    } else if (column.onDelete === "nullify" && column.source !== undefined) {
+      // Nulling the ref is a row write, and a bound column is the source's
+      // read-only projection: deleting the target could never complete.
+      ctx.addIssue({
+        code: "custom",
+        path: ["onDelete"],
+        message: "onDelete nullify is not allowed on a source-bound ref; use restrict",
+      });
     }
 
     if (column.kind === "enum") {

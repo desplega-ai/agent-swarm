@@ -1102,7 +1102,10 @@ async function deleteRowsUnlocked(
   const deleting = new Set(rows.map((row) => row.id));
 
   const restricted: string[] = [];
-  const nullify = new Map<string, AppRowPatch[]>();
+  // One patch per dependent row, by model then row id: a row that refs the
+  // deleted rows through several columns (or several deleted rows through one
+  // column per row) counts once toward the cap and is written once.
+  const nullify = new Map<string, Map<string, AppRowPatch>>();
   let nullified = 0;
   scan: for (const ref of refs) {
     // Once a restrict blocks the delete, nullify dependents no longer matter.
@@ -1116,6 +1119,13 @@ async function deleteRowsUnlocked(
           if (restricted.length >= ONDELETE_RESTRICT_NAMED) break scan;
           continue;
         }
+        const patches = nullify.get(ref.model) ?? new Map<string, AppRowPatch>();
+        nullify.set(ref.model, patches);
+        const pending = patches.get(dependent.id);
+        if (pending) {
+          pending.values[ref.column] = null;
+          continue;
+        }
         if (++nullified > ONDELETE_LIMITS.nullifyMax) {
           throw new AppRowValidationError([
             {
@@ -1124,14 +1134,12 @@ async function deleteRowsUnlocked(
             },
           ]);
         }
-        const patches = nullify.get(ref.model) ?? [];
-        patches.push({
+        patches.set(dependent.id, {
           rowId: dependent.id,
           values: { [ref.column]: null },
           options: { actor: options.actor },
           prior: dependent,
         });
-        nullify.set(ref.model, patches);
       }
     }
   }
@@ -1145,8 +1153,13 @@ async function deleteRowsUnlocked(
   }
   const appPresent = await appExists(appId);
   for (const [refModel, patches] of nullify) {
-    // A row hit through two columns: one call chains its patches.
-    await patchAppRowsUnlocked(appId, refModel, definition.models[refModel]!, patches, appPresent);
+    await patchAppRowsUnlocked(
+      appId,
+      refModel,
+      definition.models[refModel]!,
+      [...patches.values()],
+      appPresent,
+    );
   }
   const keys = rows.flatMap((row) => [
     ...indexKeys(model, modelDefinition, row),

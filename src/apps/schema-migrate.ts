@@ -12,6 +12,7 @@ import {
   type ModelDef,
   parseAppDefinition,
   type SourceDef,
+  SWARM_TASK_REF,
   SYSTEM_COLUMN_KINDS,
 } from "./definition";
 import { upgradeAppDefinition } from "./format-upgrades";
@@ -378,9 +379,11 @@ function isPurgeDirective(
 }
 
 /**
- * The values that resolve, for each ref column whose target changes in the
- * plan being built (`planModel` fills it), so `columnAccepts` keeps only refs
- * that name a row and reports the rest like any other invalid value.
+ * The values that resolve, for each changed ref column of the plan being
+ * built (`planModel` fills it), so `columnAccepts` keeps only refs that name a
+ * row and reports the rest like any other invalid value. Every changed ref
+ * column gets an entry, even with `to` unchanged: a `set`, `map` or `else`
+ * value is new data all the same.
  */
 const resolvedRefs = new WeakMap<ColumnDef, ReadonlySet<string>>();
 
@@ -763,10 +766,8 @@ async function planModel(
   planSources(modelName, oldModel, nextModel, rows, report, issues);
 
   for (const columnName of changedColumns) {
-    const oldColumn = ownColumn(oldModel, columnName);
     const nextColumn = ownColumn(nextModel, columnName);
     if (nextColumn?.kind !== "ref" || nextColumn.to === undefined) continue;
-    if (oldColumn?.kind === "ref" && oldColumn.to === nextColumn.to) continue;
     resolvedRefs.set(
       nextColumn,
       await existingRefTargets(
@@ -882,7 +883,10 @@ async function planModel(
         (nextColumn.kind === "ref" && oldColumn.to !== nextColumn.to) ||
         (nextColumn.kind === "enum" &&
           !definitionsEqual(oldColumn.enum ?? [], nextColumn.enum ?? [])));
-    if (!directive && compatibilityChanged) {
+    // A hidden ref is not indexed, so deleting its target never saw it: its
+    // values can name rows that are gone by the time it is unhidden.
+    const unhiddenRef = exactUnhide && nextColumn.kind === "ref";
+    if (!directive && (compatibilityChanged || unhiddenRef)) {
       const counts = valueCounts(rows, columnName, nextColumn);
       if (counts) {
         issues.push({
@@ -1051,6 +1055,30 @@ export function withAppDefinitionLock<T>(
   return withMutationLock(appId, APP_DEFINITION_LOCK_SENTINEL, operation);
 }
 
+/**
+ * The model locks a migration holds from planning through commit: the models
+ * it rewrites, plus every model a ref column of theirs points at. A delete of
+ * a target row takes the target's lock, so it cannot slip in between the ref
+ * check and the commit and leave a migrated ref pointing nowhere. Sorted, the
+ * same order `deleteAppRows` locks in.
+ */
+function migrationLockModels(
+  previousDefinition: AppDefinition | undefined,
+  nextDefinition: AppDefinition,
+  migration: AppMigration,
+): string[] {
+  const affected = affectedModelNames(previousDefinition, nextDefinition, migration);
+  const names = new Set(affected);
+  for (const modelName of affected) {
+    for (const column of Object.values(modelAt(nextDefinition, modelName)?.columns ?? {})) {
+      if (column.kind === "ref" && column.to !== undefined && column.to !== SWARM_TASK_REF) {
+        names.add(column.to);
+      }
+    }
+  }
+  return [...names].sort();
+}
+
 function withModelLocks<T>(
   appId: string,
   modelNames: string[],
@@ -1091,7 +1119,7 @@ export async function planAppSchemaMigration(input: {
   forceElementBreak?: string[];
 }): Promise<AppMigrationReport> {
   const migration = input.migration ?? {};
-  const modelNames = affectedModelNames(input.previousDefinition, input.nextDefinition, migration);
+  const modelNames = migrationLockModels(input.previousDefinition, input.nextDefinition, migration);
   return withModelLocks(input.appId, modelNames, async () => {
     const plan = await buildPlan(
       input.appId,
@@ -1117,7 +1145,7 @@ export async function migrateAppSchema<T>(input: {
   writeDefinition: () => T | Promise<T>;
 }): Promise<{ result: T; migration: AppMigrationReport }> {
   const migration = input.migration ?? {};
-  const modelNames = affectedModelNames(input.previousDefinition, input.nextDefinition, migration);
+  const modelNames = migrationLockModels(input.previousDefinition, input.nextDefinition, migration);
   return withModelLocks(input.appId, modelNames, async () => {
     const plan = await buildPlan(
       input.appId,

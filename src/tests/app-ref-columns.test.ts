@@ -14,8 +14,10 @@ import {
   listAppRows,
   ONDELETE_LIMITS,
 } from "../apps/row-store";
-import { createApp, getApp } from "../apps/store";
+import { AppSchemaMigrationError, migrateAppSchema } from "../apps/schema-migrate";
+import { createApp, getApp, updateApp } from "../apps/store";
 import { closeDb, createTaskExtended, initDb, upsertKv } from "../be/db";
+import { getStorage } from "../be/storage";
 
 const TEST_DB_PATH = `/tmp/test-app-ref-columns-${process.pid}.sqlite`;
 
@@ -117,6 +119,36 @@ async function insertFalsePositives(
   }
 }
 
+/** Migrate `app` to `models` and store the new definition, as an app write does. */
+async function migrateTo(
+  app: { appId: string; definition: AppDefinition },
+  models: Record<string, unknown>,
+  migration?: Record<string, unknown>,
+): Promise<AppDefinition> {
+  const next = await parse(models);
+  if (!next.success) throw new Error(JSON.stringify(next.issues));
+  await migrateAppSchema({
+    appId: app.appId,
+    previousDefinition: app.definition,
+    nextDefinition: next.definition,
+    migration: migration as never,
+    snapshot: () => {},
+    writeDefinition: () => updateApp(app.appId, { definition: next.definition }),
+  });
+  app.definition = next.definition;
+  return next.definition;
+}
+
+async function expectMigrationRefused(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    expect(error).toBeInstanceOf(AppSchemaMigrationError);
+    return JSON.stringify((error as AppSchemaMigrationError).issues);
+  }
+  throw new Error("expected AppSchemaMigrationError");
+}
+
 async function expectRefused(promise: Promise<unknown>): Promise<AppRowValidationError> {
   try {
     await promise;
@@ -167,6 +199,51 @@ describe("ref columns: schema", () => {
     expect(result.issues.map((issue) => issue.message)).toContain(
       "onDelete nullify is not allowed on a required ref",
     );
+  });
+
+  test("nullify is refused on a source-bound ref, in a definition and in a bundle", async () => {
+    const models = {
+      customers: { columns: { name: { kind: "string" } } },
+      invoices: {
+        sources: { pool: { connector: "swarm-tasks", joinKey: "taskKey" } },
+        columns: {
+          taskKey: { kind: "string" },
+          customer: {
+            kind: "ref",
+            to: "customers",
+            onDelete: "nullify",
+            source: { of: "pool", field: "customerId" },
+          },
+        },
+      },
+    };
+    const result = await parse(models);
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(result.issues).toContainEqual({
+      path: "models.invoices.columns.customer.onDelete",
+      message: "onDelete nullify is not allowed on a source-bound ref; use restrict",
+    });
+    // The same model with restrict is fine: a delete refuses, it never writes.
+    (models.invoices.columns.customer as Record<string, unknown>).onDelete = "restrict";
+    const restrict = await parse(models);
+    expect(restrict.success).toBe(true);
+    if (!restrict.success) return;
+
+    const id = `bundle-${crypto.randomUUID()}`;
+    const definition = structuredClone(restrict.definition);
+    definition.models.invoices!.columns.customer!.onDelete = "nullify";
+    const imported = await importAppBundle(
+      {
+        format: "swarm-app-bundle/v1",
+        app: { id, name: `Bundle ${id}`, definition },
+        rows: { customers: [{ id: "c1", name: "Acme" }] },
+        scripts: [],
+      },
+      { keepId: true, writer: { kind: "operator" } },
+    );
+    expect(imported.ok).toBe(false);
+    expect(await getApp(id)).toBeNull();
   });
 
   test("a dangling ref is refused on write", async () => {
@@ -381,6 +458,36 @@ describe("ref columns: onDelete", () => {
   });
 });
 
+describe("ref columns: onDelete nullify cap counts rows", () => {
+  test("two rows that ref the target through two columns each are two rows", async () => {
+    const app = await makeApp({
+      customers: { columns: { name: { kind: "string" } } },
+      invoices: {
+        columns: {
+          billTo: { kind: "ref", to: "customers", onDelete: "nullify" },
+          shipTo: { kind: "ref", to: "customers", onDelete: "nullify" },
+        },
+      },
+    });
+    const customer = await row(app, "customers", { name: "Acme" });
+    const invoices = [];
+    for (let i = 0; i < 2; i++)
+      invoices.push(await row(app, "invoices", { billTo: customer.id, shipTo: customer.id }));
+    ONDELETE_LIMITS.nullifyMax = 3;
+    try {
+      expect(await deleteRow(app, "customers", customer.id)).toBe(true);
+    } finally {
+      ONDELETE_LIMITS.nullifyMax = 10000;
+    }
+    for (const invoice of invoices) {
+      const after = await getAppRow(app.appId, "invoices", invoice.id);
+      expect(after).not.toBeNull();
+      expect(after && Object.hasOwn(after, "billTo")).toBe(false);
+      expect(after && Object.hasOwn(after, "shipTo")).toBe(false);
+    }
+  });
+});
+
 describe("ref columns: schema migration", () => {
   test("string -> ref keeps values that resolve and reports the rest", async () => {
     const before = await makeApp({
@@ -429,5 +536,90 @@ describe("ref columns: schema migration", () => {
     ))
       found.push(dependent.id);
     expect(found).toEqual([good.id]);
+  });
+  test("a target delete during a string -> ref migration waits for the commit", async () => {
+    const app = await makeApp({
+      customers: { columns: { name: { kind: "string" } } },
+      invoices: { columns: { customer: { kind: "string" } } },
+    });
+    const customer = await row(app, "customers", { name: "Acme" });
+    const invoice = await row(app, "invoices", { customer: customer.id });
+
+    // Pause the migration right after its ref check read the customer row.
+    const kv = getStorage().repos.kv;
+    const findEntries = kv.findEntries;
+    let reached!: () => void;
+    const paused = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let armed = true;
+    kv.findEntries = (async (...args: Parameters<typeof findEntries>) => {
+      const found = await findEntries.apply(kv, args);
+      if (armed && args[1].includes(`customers/row/${customer.id}`)) {
+        armed = false;
+        reached();
+        await gate;
+      }
+      return found;
+    }) as typeof findEntries;
+    let outcome: PromiseSettledResult<unknown>[];
+    try {
+      const migration = migrateTo(app, billing());
+      await paused;
+      const deletion = deleteRow(app, "customers", customer.id);
+      await Bun.sleep(50);
+      release();
+      outcome = await Promise.race([
+        Promise.allSettled([migration, deletion]),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("deadlock")), 5000)),
+      ]);
+    } finally {
+      kv.findEntries = findEntries;
+      release();
+    }
+    expect(outcome.map((result) => result.status)).toEqual(["fulfilled", "rejected"]);
+    expect((outcome[1] as PromiseRejectedResult).reason).toBeInstanceOf(AppRowValidationError);
+    const stored = await getAppRow(app.appId, "invoices", invoice.id);
+    expect(stored?.customer).toBe(customer.id);
+    expect(await getAppRow(app.appId, "customers", customer.id)).not.toBeNull();
+  });
+
+  test("a set directive on a ref whose target stays the same must name a row", async () => {
+    const app = await makeApp(billing());
+    const invoice = await row(app, "invoices", { amount: 1 });
+    const required = billing();
+    (required.invoices.columns.customer as Record<string, unknown>).required = true;
+    const issues = await expectMigrationRefused(
+      migrateTo(app, required, { customer: { set: "missing" } }),
+    );
+    expect(issues).toContain('value \\"missing\\" is not valid');
+    expect(await getAppRow(app.appId, "invoices", invoice.id)).not.toHaveProperty("customer");
+
+    const customer = await row(app, "customers", { name: "Acme" });
+    await migrateTo(app, required, { customer: { set: customer.id } });
+    expect((await getAppRow(app.appId, "invoices", invoice.id))?.customer).toBe(customer.id);
+  });
+
+  test("unhiding a ref whose target was deleted while hidden is refused", async () => {
+    const app = await makeApp(billing());
+    const customer = await row(app, "customers", { name: "Acme" });
+    const kept = await row(app, "customers", { name: "Kept" });
+    const invoice = await row(app, "invoices", { customer: customer.id });
+    const other = await row(app, "invoices", { customer: kept.id });
+    const hidden = billing();
+    (hidden.invoices.columns.customer as Record<string, unknown>).hidden = true;
+    await migrateTo(app, hidden);
+    expect(await deleteRow(app, "customers", customer.id)).toBe(true);
+
+    const issues = await expectMigrationRefused(migrateTo(app, billing()));
+    expect(issues).toContain(`1 row holds \\"${customer.id}\\"`);
+    expect(app.definition.models.invoices!.columns.customer!.hidden).toBe(true);
+
+    await migrateTo(app, billing(), { customer: { coerce: true, else: null } });
+    const cleared = await getAppRow(app.appId, "invoices", invoice.id);
+    expect(cleared && Object.hasOwn(cleared, "customer")).toBe(false);
+    expect((await getAppRow(app.appId, "invoices", other.id))?.customer).toBe(kept.id);
+    // Visible again, the kept ref restricts its target once more.
+    await expectRefused(deleteRow(app, "customers", kept.id));
   });
 });
