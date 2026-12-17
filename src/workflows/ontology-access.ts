@@ -190,10 +190,9 @@ function gateReadError(
   event: Record<string, unknown> | typeof ORPHAN,
 ): string | null {
   if (event !== ORPHAN) return recordReadError(principal, typeof event.appId !== "string", event);
-  const admin =
-    principal.kind === "operator" ||
-    (principal.kind === "agent" && principal.isLead) ||
-    (principal.kind === "user" && !!principal.grant?.grantsAll);
+  // Operator and lead pass every live root's check too (task.read.own, app.use); a
+  // person never does for every root, so no person reads an orphan.
+  const admin = principal.kind === "operator" || (principal.kind === "agent" && principal.isLead);
   return admin ? null : "the run's root run is gone, so its record cannot be checked";
 }
 

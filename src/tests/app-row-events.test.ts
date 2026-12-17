@@ -390,4 +390,48 @@ describe("app row events", () => {
     expect(await ontologyRunReadError({ kind: "operator" }, orphan)).toBeNull();
     expect(await redactOntologyRun({ kind: "operator" }, orphan)).toBe(orphan);
   });
+
+  test("an admin who cannot read a task cannot read its event run's orphaned child", async () => {
+    const name = () => `task-events-orphan-${crypto.randomUUID().slice(0, 8)}`;
+    const definition = { nodes: [{ id: "n", type: "notify", config: {} }] };
+    const parentWf = await createWorkflow({ name: name(), definition });
+    const childWf = await createWorkflow({ name: name(), definition });
+    const rootId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: rootId,
+      workflowId: parentWf.id,
+      triggerType: "event",
+      triggerData: {
+        ...{ model: "swarm:task", rowId: "t-other", op: "updated", changed: ["status"] },
+        ...{ after: { title: "secret", requestedByUserId: "u-owner" } },
+        ...{ origin: { kind: "system", chain: [] }, delivery_id: "d5" },
+      },
+    });
+    const stepId = crypto.randomUUID();
+    await createWorkflowRunStep({
+      id: stepId,
+      runId: rootId,
+      nodeId: "sub",
+      nodeType: "sub-workflow",
+    });
+    const childId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: childId,
+      workflowId: childWf.id,
+      triggerData: { title: "secret" },
+      parentStepId: stepId,
+    });
+    const admin = {
+      kind: "user" as const,
+      userId: "u-admin",
+      grant: { grantsAll: true, verbs: new Set<never>() },
+    };
+    expect(
+      await ontologyRunReadError(admin, (await getWorkflowRunSummary(childId))!),
+    ).not.toBeNull();
+    expect(await deleteWorkflow(parentWf.id)).toBe(true);
+    const orphan = (await getWorkflowRunSummary(childId))!;
+    expect(await ontologyRunReadError(admin, orphan)).not.toBeNull();
+    expect((await redactOntologyRun(admin, orphan)).triggerData).toEqual({});
+  });
 });
