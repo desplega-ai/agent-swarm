@@ -9,7 +9,7 @@
  *   left, the meta line (`SessionMetaLine`) on the right.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { useInboxState } from "@/api/hooks/use-inbox-state";
 import { useSessionLabels } from "@/api/hooks/use-session-tree";
 import { useSessionShares } from "@/api/hooks/use-sessions";
@@ -105,7 +105,7 @@ export function useSessionItem(detail: SessionDetailResponse): SessionListItem {
   return useMemo(() => itemFromDetail(detail, wake), [detail, wake]);
 }
 
-export function SessionHeader({
+export const SessionHeader = memo(function SessionHeader({
   detail,
   showHandoffs,
   onShowHandoffs,
@@ -145,7 +145,10 @@ export function SessionHeader({
       : null;
   const shareOwner = access === "owner" && owner ? owner : null;
   // The Share icon (and its divider) shows once the server answers that it shares.
-  const shares = useSessionShares(detail.root.id, shareOwner !== null);
+  // Newer servers include `detail.shares` on `GET /api/sessions/:id`, skipping `/shares`.
+  const sharesQueryEnabled = shareOwner !== null && detail.shares === undefined;
+  const shares = useSessionShares(detail.root.id, sharesQueryEnabled);
+  const shareState = sharesQueryEnabled ? shares.data : detail.shares;
 
   return (
     <TooltipProvider delayDuration={300} skipDelayDuration={300}>
@@ -173,7 +176,7 @@ export function SessionHeader({
               }
             />
             <TriageButtons session={session} onMove={onMove} keysActive={keysActive} />
-            {shareOwner && shares.data ? (
+            {shareOwner && shareState ? (
               <>
                 <Separator
                   orientation="vertical"
@@ -184,6 +187,7 @@ export function SessionHeader({
                   rootTaskId={detail.root.id}
                   title={sessionDisplayTitle(detail.root)}
                   owner={shareOwner}
+                  initialShares={detail.shares}
                   open={shareOpen}
                   onOpenChange={setShareOpen}
                   onCloseAutoFocus={(event) => {
@@ -218,4 +222,4 @@ export function SessionHeader({
       </header>
     </TooltipProvider>
   );
-}
+});

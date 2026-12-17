@@ -247,7 +247,9 @@ function DetailHeader({
   const canAct = useCan("task.action.own");
   const canRename = canAct && access !== "read";
   const shareOwner = access === "owner" && owner ? owner : null;
-  const shares = useSessionShares(detail.root.id, shareOwner !== null);
+  const sharesQueryEnabled = shareOwner !== null && detail.shares === undefined;
+  const shares = useSessionShares(detail.root.id, sharesQueryEnabled);
+  const shareState = sharesQueryEnabled ? shares.data : detail.shares;
   const { canTriage, actions, doneOrBack, laterOrBack } = useSessionTriageActions({
     pickDate: () => setDateOpen(true),
     // The move sheet gives the focus back to "⋯".
@@ -282,7 +284,7 @@ function DetailHeader({
                   ref={pillRef}
                   detail={detail}
                   className="h-9 px-3 hit-area [--hit-size:44px]"
-                  onShare={shareOwner && shares.data ? () => setShareOpen(true) : undefined}
+                  onShare={shareOwner && shareState ? () => setShareOpen(true) : undefined}
                 />
                 {/* Someone else views it now: their color on the pill (UX review R9). */}
                 {viewers[0] ? (
@@ -362,7 +364,7 @@ function DetailHeader({
         {canRename ? (
           <ActionSheetItem icon={Pencil} label="Rename" onSelect={() => setRenaming("sheet")} />
         ) : null}
-        {shareOwner && shares.data ? (
+        {shareOwner && shareState ? (
           <ActionSheetItem icon={Share2} label="Share…" onSelect={() => setShareOpen(true)} />
         ) : null}
         {meta.handoffRows ? (
@@ -399,6 +401,7 @@ function DetailHeader({
           rootTaskId={detail.root.id}
           title={title}
           owner={shareOwner}
+          initialShares={detail.shares}
           open={shareOpen}
           onOpenChange={setShareOpen}
         />

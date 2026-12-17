@@ -412,6 +412,274 @@ test.describe("desktop", () => {
     await clean.assertClean();
   });
 
+  test("hidden retained pane pauses per-task polling while split panes stay live", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    // Enable steering in stats so /steering-messages polling is exercised too.
+    await page.route("**/api/stats", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as Record<string, unknown>;
+      await route.fulfill({ response, json: { ...body, steeringEnabled: true } });
+    });
+
+    // Running session A: root in_progress (claimed by a worker) + pending child.
+    const { id: workerId } = await api.post<{ id: string }>("/api/agents", {
+      name: `live-poll-worker-${randomUUID().slice(0, 8)}`,
+      isLead: false,
+    });
+    const run = randomUUID().slice(0, 8);
+    const titleA = `e2e v2 live-a ${run}`;
+    const rootA = await api.post<{ id: string }>("/api/tasks", {
+      task: titleA,
+      source: "ui",
+      requestedByUserId: seed!.user.id,
+      agentId: workerId,
+      routingReason: "human_pinned",
+      tags: ["e2e"],
+    });
+    const pollRes = await fetch(`${swarm.apiUrl}/api/poll`, {
+      headers: { Authorization: `Bearer ${swarm.apiKey}`, "X-Agent-ID": workerId },
+    });
+    expect(pollRes.ok).toBe(true);
+    const childA = await api.post<{ id: string }>("/api/tasks", {
+      task: `${titleA} pending child`,
+      source: "ui",
+      requestedByUserId: seed!.user.id,
+      parentTaskId: rootA.id,
+      tags: ["e2e"],
+    });
+
+    // Settled session B to switch to.
+    const sessionB = await startSession(api, seed!.user.id, "live-b");
+    await api.post(`/api/tasks/${sessionB.id}/cancel`, {});
+
+    const aTaskIds = new Set([rootA.id, childA.id]);
+    const isPerTaskRequestForA = (url: string) => {
+      const path = new URL(url).pathname;
+      for (const id of aTaskIds) {
+        if (
+          path === `/api/tasks/${id}` ||
+          path === `/api/tasks/${id}/session-logs` ||
+          path === `/api/tasks/${id}/steering-messages` ||
+          path === `/api/fs/tasks/${id}/files`
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const activeReqs: string[] = [];
+    let recordingHidden = false;
+    const hiddenReqs: string[] = [];
+    let recordingSplit = false;
+    const splitReqs: string[] = [];
+    page.on("request", (req) => {
+      if (req.method() !== "GET" || !isPerTaskRequestForA(req.url())) return;
+      const path = new URL(req.url()).pathname;
+      activeReqs.push(path);
+      if (recordingHidden) hiddenReqs.push(path);
+      if (recordingSplit) splitReqs.push(path);
+    });
+
+    await page.goto(`/sessions/${rootA.id}`);
+    await expect(page.getByRole("heading", { level: 2, name: titleA })).toBeVisible();
+    // Wait until A's initial live per-task fetches have fired.
+    await expect
+      .poll(() => ({
+        task: activeReqs.some((p) => p === `/api/tasks/${rootA.id}`),
+        logs: activeReqs.some((p) => p === `/api/tasks/${rootA.id}/session-logs`),
+        steering: activeReqs.some((p) => p === `/api/tasks/${rootA.id}/steering-messages`),
+        files: activeReqs.some((p) => p === `/api/fs/tasks/${rootA.id}/files`),
+      }))
+      .toEqual({ task: true, logs: true, steering: true, files: true });
+
+    // Switch to B via the sidebar so A stays mounted as a hidden kept-alive tab.
+    const tree = page.getByRole("tree", { name: "Sessions" });
+    await sessionRow(tree, sessionB.title).click();
+    await expect(page.getByRole("heading", { level: 2, name: sessionB.title })).toBeVisible();
+    await expect(page.locator("[data-session-pane-hidden]")).toHaveCount(1);
+
+    // Wait past any in-flight request, then observe 12 s (>2 poll ticks for 4s/5s intervals).
+    await page.waitForTimeout(500);
+    recordingHidden = true;
+    await page.waitForTimeout(12_000);
+    recordingHidden = false;
+    expect(hiddenReqs).toEqual([]);
+
+    // Split pane: A visible alongside B keeps A's live per-task polling active.
+    await page.goto(`/sessions/${sessionB.id}?tabs=${sessionB.id}&split=${rootA.id}`);
+    await expect(page.getByRole("heading", { level: 2, name: sessionB.title })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: titleA })).toBeVisible();
+    recordingSplit = true;
+    await expect
+      .poll(
+        () => ({
+          task: splitReqs.some((p) => p === `/api/tasks/${rootA.id}`),
+          logs: splitReqs.some((p) => p === `/api/tasks/${rootA.id}/session-logs`),
+          steering: splitReqs.some((p) => p === `/api/tasks/${rootA.id}/steering-messages`),
+          files: splitReqs.some((p) => p === `/api/fs/tasks/${rootA.id}/files`),
+        }),
+        { timeout: 15_000 },
+      )
+      .toEqual({ task: true, logs: true, steering: true, files: true });
+    recordingSplit = false;
+    await clean.assertClean();
+  });
+
+  test("marking an open session unread and returning from another tab marks it read", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const sessionA = await startSession(api, seed!.user.id, "unread-return-a");
+    const sessionB = await startSession(api, seed!.user.id, "unread-return-b");
+    await api.post(`/api/tasks/${sessionA.id}/cancel`, {});
+    await api.post(`/api/tasks/${sessionB.id}/cancel`, {});
+
+    await page.goto(`/sessions/${sessionA.id}`);
+    await expect(page.getByRole("heading", { level: 2, name: sessionA.title })).toBeVisible();
+    await expect
+      .poll(async () => (await sessionFor(swarm, seed!.user.id, sessionA.id)).readState)
+      .toBe("read");
+
+    // Mark A unread while open: it must remain unread until we leave and come back.
+    const markUnread = page
+      .getByRole("group", { name: "Triage" })
+      .getByRole("button", { name: "Mark unread" });
+    await markUnread.click();
+    await expect
+      .poll(async () => (await sessionFor(swarm, seed!.user.id, sessionA.id)).readState)
+      .toBe("unread");
+
+    // Switch to B (retaining A in the hidden LRU pool), then click A's tab to return.
+    const tree = page.getByRole("tree", { name: "Sessions" });
+    await sessionRow(tree, sessionB.title).click();
+    await expect(page.getByRole("heading", { level: 2, name: sessionB.title })).toBeVisible();
+    await page.getByRole("tab", { name: new RegExp(sessionA.title) }).click();
+    await expect(page.getByRole("heading", { level: 2, name: sessionA.title })).toBeVisible();
+
+    // Reopening A without any new activity must mark it read again.
+    await expect
+      .poll(async () => (await sessionFor(swarm, seed!.user.id, sessionA.id)).readState)
+      .toBe("read");
+    await clean.assertClean();
+  });
+
+  test("reopening a watched terminal task shows attachments added and removed elsewhere", async ({
+    page,
+    api,
+    swarm,
+    seed,
+    clean,
+  }) => {
+    const { id: workerId } = await api.post<{ id: string }>("/api/agents", {
+      name: `att-worker-${randomUUID().slice(0, 8)}`,
+      isLead: false,
+    });
+    const sessionA = await api.post<{ id: string }>("/api/tasks", {
+      task: `e2e v2 att-a ${randomUUID().slice(0, 8)}`,
+      source: "ui",
+      requestedByUserId: seed!.user.id,
+      agentId: workerId,
+      routingReason: "human_pinned",
+      tags: ["e2e"],
+    });
+    const sessionB = await startSession(api, seed!.user.id, "att-b");
+    await api.post(`/api/tasks/${sessionB.id}/cancel`, {});
+
+    const headers = {
+      Authorization: `Bearer ${swarm.apiKey}`,
+      "Content-Type": "application/json",
+      "X-Agent-ID": workerId,
+    };
+    expect((await fetch(`${swarm.apiUrl}/api/poll`, { headers })).ok).toBe(true);
+
+    const file1 = {
+      id: randomUUID(),
+      taskId: sessionA.id,
+      kind: "shared-fs",
+      name: "alpha-report.txt",
+      path: "/files/alpha-report.txt",
+      mimeType: "text/plain",
+      sizeBytes: 42,
+      intent: "user-upload",
+      createdAt: "2026-12-17T10:00:00.000Z",
+    };
+    const file2 = {
+      id: randomUUID(),
+      taskId: sessionA.id,
+      kind: "shared-fs",
+      name: "beta-addendum.txt",
+      path: "/files/beta-addendum.txt",
+      mimeType: "text/plain",
+      sizeBytes: 64,
+      intent: "user-upload",
+      createdAt: "2026-12-17T10:01:00.000Z",
+    };
+
+    // Simulate per-task /files returning [file1] while running and at finish.
+    let filesGetCount = 0;
+    await page.route(`**/api/fs/tasks/${sessionA.id}/files`, (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      filesGetCount++;
+      return route.fulfill({ json: { attachments: [file1] } });
+    });
+
+    // Control batched attachments returned by GET /api/sessions/:id after completion.
+    let batchedAttachments: Array<typeof file1> | null = null;
+    await page.route(`**/api/sessions/${sessionA.id}`, async (route) => {
+      const response = await route.fetch();
+      if (!batchedAttachments) return route.fulfill({ response });
+      const body = (await response.json()) as {
+        root: Record<string, unknown>;
+        chain: Array<Record<string, unknown>>;
+      };
+      const patch = (t: Record<string, unknown>) =>
+        t.id === sessionA.id ? { ...t, attachments: batchedAttachments } : t;
+      await route.fulfill({
+        response,
+        json: { ...body, root: patch(body.root), chain: body.chain.map(patch) },
+      });
+    });
+
+    await page.goto(`/sessions/${sessionA.id}`);
+    await expect(page.getByText("alpha-report.txt")).toBeVisible();
+    const countBeforeFinish = filesGetCount;
+    expect(countBeforeFinish).toBeGreaterThan(0);
+
+    // Finish the watched task so it becomes terminal while the tab is open.
+    const finishRes = await fetch(`${swarm.apiUrl}/api/tasks/${sessionA.id}/finish`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ status: "completed", output: "Done with alpha." }),
+    });
+    expect(finishRes.ok).toBe(true);
+    await expect(page.getByText("Done with alpha.")).toBeVisible({ timeout: 15_000 });
+
+    // Switch away to B, add file2 remotely via batched detail, and return to A.
+    const tree = page.getByRole("tree", { name: "Sessions" });
+    await sessionRow(tree, sessionB.title).click();
+    await expect(page.getByRole("heading", { level: 2, name: sessionB.title })).toBeVisible();
+
+    batchedAttachments = [file1, file2];
+    await page.getByRole("tab", { name: /e2e v2 att-a/ }).click();
+    // Wait for the next active-pane session poll (10s) to deliver the updated batched list.
+    await expect(page.getByText("beta-addendum.txt")).toBeVisible({ timeout: 15_000 });
+
+    // Remove all files elsewhere; batched [] must clear the stale cached list.
+    batchedAttachments = [];
+    await expect(page.getByText("alpha-report.txt")).toBeHidden({ timeout: 15_000 });
+    await expect(page.getByText("beta-addendum.txt")).toBeHidden();
+    await clean.assertClean();
+  });
+
   test("overflowing tab strip closes via middle-click without autoscroll and via right-click menu", async ({
     page,
     api,

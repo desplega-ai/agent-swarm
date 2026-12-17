@@ -4,7 +4,7 @@
 // Relative imports only: `bun:test` runs this from the repo root.
 
 import type { MutationOptions, QueryClient } from "@tanstack/react-query";
-import type { SessionShares } from "../api/types";
+import type { SessionDetailResponse, SessionShares } from "../api/types";
 
 type ShareEditContext = { previous: SessionShares | null | undefined };
 
@@ -41,7 +41,14 @@ export function sessionSharesMutationOptions(
       onFailure(error);
     },
     onSuccess: (saved) => {
-      if (!newerEditPending()) queryClient.setQueryData(key, saved);
+      if (!newerEditPending()) {
+        queryClient.setQueryData(key, saved);
+        // Keep batched `detail.shares` in sync for readers that skip `/shares`.
+        queryClient.setQueriesData<SessionDetailResponse>(
+          { queryKey: ["session", rootTaskId] },
+          (detail) => (detail ? { ...detail, shares: saved } : detail),
+        );
+      }
     },
   };
 }
