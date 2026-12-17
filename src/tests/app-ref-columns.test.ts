@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import { importAppBundle } from "../apps/bundle";
 import { type AppDefinition, parseAppDefinition } from "../apps/definition";
@@ -9,6 +9,7 @@ import {
   appIndexKey,
   appsNamespace,
   createAppRow,
+  createAppRows,
   deleteAppRow,
   getAppRow,
   listAppRows,
@@ -16,7 +17,7 @@ import {
 } from "../apps/row-store";
 import { AppSchemaMigrationError, migrateAppSchema } from "../apps/schema-migrate";
 import { createApp, getApp, updateApp } from "../apps/store";
-import { closeDb, createTaskExtended, initDb, upsertKv } from "../be/db";
+import { closeDb, createTaskExtended, getDbClient, initDb, upsertKv } from "../be/db";
 import { getStorage } from "../be/storage";
 
 const TEST_DB_PATH = `/tmp/test-app-ref-columns-${process.pid}.sqlite`;
@@ -252,6 +253,38 @@ describe("ref columns: schema", () => {
     expect(error.issues[0]?.message).toBe('no "customers" row with id "missing"');
     const customer = await row(app, "customers", { name: "Acme" });
     expect((await row(app, "invoices", { customer: customer.id })).customer).toBe(customer.id);
+  });
+
+  test("bulk writes batch task checks across columns and reject oversized batches before lookup", async () => {
+    const names = ["a", "b", "c", "d", "e"];
+    const columns = Object.fromEntries(
+      names.map((name) => [name, { kind: "ref", to: "swarm:task" }]),
+    );
+    const app = await makeApp({ notes: { columns } });
+    const write = (distinct: boolean) =>
+      createAppRows(
+        app.appId,
+        "notes",
+        app.definition.models.notes!,
+        Array.from({ length: 500 }, (_, i) =>
+          Object.fromEntries(names.map((name) => [name, distinct ? name + i : String(i)])),
+        ),
+      );
+    const client = getDbClient();
+    const reads = [spyOn(client, "query"), spyOn(client, "get")];
+    const taskReads = () =>
+      reads.flatMap((read) => read.mock.calls).filter(([sql]) => sql.includes("agent_tasks"));
+    try {
+      const error = await expectRefused(write(false));
+      expect(error.issues[0]?.message).toContain("no task");
+      expect(taskReads()).toHaveLength(1);
+      const oversized = await expectRefused(write(true));
+      expect(oversized.issues[0]?.message).toContain("distinct");
+      expect(taskReads()).toHaveLength(1);
+      expect(await listAppRows(app.appId, "notes")).toHaveLength(0);
+    } finally {
+      for (const read of reads) read.mockRestore();
+    }
   });
 
   test("a swarm:task ref must name a task", async () => {

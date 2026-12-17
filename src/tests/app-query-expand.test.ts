@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { unlink } from "node:fs/promises";
 import {
   createServer as createHttpServer,
@@ -14,9 +14,11 @@ import {
   appIndexKey,
   appsNamespace,
   createAppRow,
+  createAppRows,
 } from "../apps/row-store";
 import { createApp } from "../apps/store";
-import { closeDb, createTaskExtended, createUser, initDb, upsertKv } from "../be/db";
+import { closeDb, createTaskExtended, createUser, getDbClient, initDb, upsertKv } from "../be/db";
+import { getStorage } from "../be/storage";
 import { handleApps } from "../http/apps";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { listenOnFreePort } from "./test-net";
@@ -82,6 +84,7 @@ async function makeApp(): Promise<{ appId: string; definition: AppDefinition }> 
       },
       queries: {
         withInvoices: {
+          limit: 1000,
           model: "customers",
           backlinks: [{ model: "invoices", via: "customer", limit: 1 }],
         },
@@ -189,6 +192,28 @@ describe("expand and backlinks", () => {
     const backlinks = (linked!.$backlinks as Record<string, Backlinks>)["invoices.customer"]!;
     expect(backlinks.rows.map((row) => row.id).sort()).toEqual(real.map((row) => row.id).sort());
     expect(backlinks.hasMore).toBe(false);
+
+    // The first parent needs three pages, even though only two rows match.
+    const parents = [
+      customer,
+      ...Array.from({ length: 249 }, (_, i) => ({ ...other, id: String(i) })),
+    ];
+    const scans = spyOn(getStorage().repos.kv, "listLiveEntriesAfter");
+    try {
+      await expect(
+        attachRowLinks(
+          app.appId,
+          app.definition.models,
+          "customers",
+          parents,
+          { backlinks: [{ model: "invoices", via: "customer", limit: 2 }] },
+          AGENT,
+        ),
+      ).rejects.toBeInstanceOf(AppRowValidationError);
+      expect(scans).toHaveBeenCalledTimes(250);
+    } finally {
+      scans.mockRestore();
+    }
   });
 
   test("a swarm:task expansion is hidden from a caller without task read", async () => {
@@ -231,6 +256,93 @@ describe("expand and backlinks", () => {
       agentId: task.agentId,
       updatedAt: task.lastUpdatedAt,
     });
+  });
+
+  test("1,000 rows share task batches and reject excess task ids or backlink scans before reads", async () => {
+    const app = await makeApp();
+    const models = app.definition.models;
+    const columns = models.invoices!.columns;
+    columns.other = columns.task!;
+    columns.billing = columns.customer!;
+    const rows = Array.from({ length: 1000 }, (_, i) => ({
+      id: String(i),
+      createdAt: "",
+      updatedAt: "",
+      task: String(i),
+      other: "999",
+    }));
+    const client = getDbClient();
+    const reads = [spyOn(client, "query"), spyOn(client, "get")];
+    const scans = spyOn(getStorage().repos.kv, "listLiveEntriesAfter");
+    try {
+      const expand = ["task", "other", "task"];
+      const linked = await attachRowLinks(app.appId, models, "invoices", rows, { expand }, AGENT);
+      expect(linked).toHaveLength(1000);
+      expect(linked[999]!.$expand).toEqual({ task: null, other: null });
+      rows[0]!.other = "extra";
+      await expect(
+        attachRowLinks(app.appId, models, "invoices", rows, { expand }, AGENT),
+      ).rejects.toBeInstanceOf(AppRowValidationError);
+      expect(
+        reads.flatMap((read) => read.mock.calls).filter(([sql]) => sql.includes("agent_tasks")),
+      ).toHaveLength(2);
+      const backlinks = ["customer", "billing"].map((via) => ({ model: "invoices", via }));
+      await expect(
+        attachRowLinks(app.appId, models, "customers", rows, { backlinks }, AGENT),
+      ).rejects.toBeInstanceOf(AppRowValidationError);
+      expect(scans).not.toHaveBeenCalled();
+    } finally {
+      scans.mockRestore();
+      for (const read of reads) read.mockRestore();
+    }
+  });
+
+  test("duplicate backlinks scan once, respect the last limit and count all attached rows", async () => {
+    const app = await makeApp();
+    const customer = await create(app, "customers", { name: "Acme" });
+    const models = app.definition.models;
+    await createAppRows(
+      app.appId,
+      "invoices",
+      models.invoices!,
+      Array.from({ length: 101 }, () => ({ customer: customer.id })),
+    );
+    const backlinks = [1, 100].map((limit) => ({ model: "invoices", via: "customer", limit }));
+    const scans = spyOn(getStorage().repos.kv, "listLiveEntriesAfter");
+    try {
+      const list = (n: number) =>
+        attachRowLinks(
+          app.appId,
+          models,
+          "customers",
+          Array(n).fill(customer),
+          { backlinks },
+          AGENT,
+        );
+      const linked = await list(20);
+      expect(scans).toHaveBeenCalledTimes(20);
+      const result = (linked[0]!.$backlinks as Record<string, Backlinks>)["invoices.customer"]!;
+      expect(result.rows).toHaveLength(100);
+      expect(result.hasMore).toBe(true);
+      await expect(list(21)).rejects.toBeInstanceOf(AppRowValidationError);
+    } finally {
+      scans.mockRestore();
+    }
+  });
+
+  test("the named query returns a validation error for too many backlink scans", async () => {
+    const app = await makeApp();
+    await createAppRows(
+      app.appId,
+      "customers",
+      app.definition.models.customers!,
+      Array.from({ length: 251 }, () => ({ name: "Acme" })),
+    );
+    const response = await get<{ issues: { path: string }[] }>(
+      `/api/apps/${app.appId}/queries/withInvoices`,
+    );
+    expect(response.status).toBe(400);
+    expect(response.body.issues[0]?.path).toBe("backlinks");
   });
 
   test("a bad option is refused", async () => {

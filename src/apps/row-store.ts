@@ -1,7 +1,6 @@
 import {
   deleteKv,
   getKv,
-  getTaskById,
   kvPrefixUpperBound,
   listKv,
   literalPrefixPattern,
@@ -318,13 +317,11 @@ export async function existingRefTargets(
   to: string,
   values: Iterable<string>,
 ): Promise<Set<string>> {
-  const ids = [...new Set(values)];
   if (to === SWARM_TASK_REF) {
-    const found = new Set<string>();
-    for (const id of ids) if (await getTaskById(id)) found.add(id);
-    return found;
+    const tasks = await getStorage().repos.tasks.findTaskStatusesByIds([...values]);
+    return new Set(tasks.keys());
   }
-  return new Set((await getAppRowsByIds(appId, to, ids)).keys());
+  return new Set((await getAppRowsByIds(appId, to, values)).keys());
 }
 
 /** The stored rows of `model` among `ids`, by id, in one batched read. */
@@ -346,34 +343,53 @@ export async function getAppRowsByIds(
   return rows;
 }
 
-/**
- * Refuse a write whose ref values name no row (or task). One read per ref
- * column for the whole batch. Run it under the writing model's lock: a delete
- * of a target takes that lock too before it checks for dependents.
- */
+const MAX_WRITE_REFS = 2000;
+
+/** Validate the whole batch under the writing model's lock, before any mutation. */
 async function assertRefTargetsExist(
   appId: string,
   definition: ModelDef,
   rows: ReadonlyArray<Record<string, unknown>>,
 ): Promise<void> {
-  const issues: AppValidationIssue[] = [];
-  for (const [name, column] of Object.entries(definition.columns)) {
-    if (column.kind !== "ref" || column.to === undefined) continue;
-    const values = rows.flatMap((row) =>
-      Object.hasOwn(row, name) && typeof row[name] === "string" ? [row[name] as string] : [],
+  const targets = new Map<string, Set<string>>();
+  const refs: { name: string; to: string; values: Set<string> }[] = [];
+  let count = 0;
+  for (const [name, { kind, to }] of Object.entries(definition.columns)) {
+    if (kind !== "ref" || to === undefined) continue;
+    const values = new Set(
+      rows.flatMap((row) =>
+        Object.hasOwn(row, name) && typeof row[name] === "string" ? [row[name]] : [],
+      ),
     );
-    if (values.length === 0) continue;
-    const found = await existingRefTargets(appId, column.to, values);
-    for (const value of new Set(values)) {
-      if (!found.has(value)) {
-        issues.push({
-          path: `values.${name}`,
-          message: `no ${column.to === SWARM_TASK_REF ? "task" : `"${column.to}" row`} with id "${value}"`,
-        });
-      }
+    if (!values.size) continue;
+    refs.push({ name, to, values });
+    const ids = targets.get(to) ?? new Set<string>();
+    targets.set(to, ids);
+    const before = ids.size;
+    for (const value of values) ids.add(value);
+    count += ids.size - before;
+    if (count > MAX_WRITE_REFS) {
+      throw new AppRowValidationError([
+        { path: "values", message: `at most ${MAX_WRITE_REFS} distinct ref targets per write` },
+      ]);
     }
   }
-  if (issues.length > 0) throw new AppRowValidationError(issues.slice(0, 50));
+  for (const [to, ids] of targets) {
+    targets.set(to, await existingRefTargets(appId, to, ids));
+  }
+  const issues: AppValidationIssue[] = [];
+  for (const { name, to, values } of refs) {
+    const found = targets.get(to)!;
+    for (const value of values) {
+      if (found.has(value)) continue;
+      issues.push({
+        path: `values.${name}`,
+        message: `no ${to === SWARM_TASK_REF ? "task" : `"${to}" row`} with id "${value}"`,
+      });
+      if (issues.length === 50) throw new AppRowValidationError(issues);
+    }
+  }
+  if (issues.length) throw new AppRowValidationError(issues);
 }
 
 function newRow(prepared: Record<string, unknown>, options: AppRowWriteOptions): AppRow {
@@ -987,19 +1003,26 @@ export async function* referencingRows(
   model: string,
   column: string,
   value: string,
+  scan?: { pageSize: number; pagesLeft: number },
 ): AsyncGenerator<AppRow> {
   const namespace = appsNamespace(appId);
   const prefix = appIndexKey(model, column, value, "");
   const upper = kvPrefixUpperBound(prefix)!;
+  const pageSize = scan?.pageSize ?? REF_SCAN_PAGE;
   let afterKey = "";
   while (true) {
+    if (scan && scan.pagesLeft-- <= 0) {
+      throw new AppRowValidationError([
+        { path: "backlinks", message: "backlink scan limit exceeded, request fewer rows" },
+      ]);
+    }
     const page = await getStorage().repos.kv.listLiveEntriesAfter(
       namespace,
       prefix,
       upper,
       afterKey,
       Date.now(),
-      REF_SCAN_PAGE,
+      pageSize,
     );
     const keys = page.map((entry) => rowKey(model, entry.key.slice(prefix.length)));
     const stored = await getKvMany(namespace, keys);
@@ -1007,7 +1030,7 @@ export async function* referencingRows(
       const row = asAppRow(stored.get(key)?.value);
       if (row && Object.hasOwn(row, column) && row[column] === value) yield row;
     }
-    if (page.length < REF_SCAN_PAGE) return;
+    if (page.length < pageSize) return;
     afterKey = page[page.length - 1]!.key;
   }
 }

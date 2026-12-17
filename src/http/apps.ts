@@ -1780,6 +1780,7 @@ export async function handleApps(
         rows: await linkRows(req, myAgentId, app, query.model, rows, query),
       });
     } catch (error) {
+      if (invalidRows(res, error)) return true;
       if (!(error instanceof AppQueryParamsError)) throw error;
       json(
         res,

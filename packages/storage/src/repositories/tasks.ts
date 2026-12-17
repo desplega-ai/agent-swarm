@@ -816,6 +816,11 @@ export type ConcurrentTaskRow = {
   progress?: string | null;
 };
 
+type TaskLinkRow = Pick<
+  TaskRow,
+  "id" | "requestedByUserId" | "agentId" | "status" | "title" | "task" | "lastUpdatedAt"
+>;
+
 export interface TasksRepository {
   // ---- agent_tasks: drafts and Slack folds ----
   /** Appends `suffix` to a draft's text. Returns the changed row count (0: not a draft). */
@@ -1668,6 +1673,7 @@ export interface TasksRepository {
    */
   findRootTaskSource(taskId: string, maxDepth: number): Promise<{ source: string | null } | null>;
   findTaskStatus(taskId: string): Promise<string | null>;
+  listTaskLinkRows(ids: readonly string[]): Promise<TaskLinkRow[]>;
   findTaskStatusesByIds(taskIds: readonly string[]): Promise<Map<string, string>>;
   findReadableTaskIds(
     taskIds: readonly string[],
@@ -4074,6 +4080,18 @@ export abstract class BaseTasksRepository implements TasksRepository {
       sql`SELECT status FROM agent_tasks WHERE id = ${taskId}`,
     );
     return row?.status ?? null;
+  }
+
+  async listTaskLinkRows(ids: readonly string[]): Promise<TaskLinkRow[]> {
+    const rows: TaskLinkRow[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      rows.push(
+        ...(await this.db.query<TaskLinkRow>(sql`
+        SELECT id, "requestedByUserId", "agentId", status, title, substr(task, 1, 200) AS task, "lastUpdatedAt"
+        FROM agent_tasks WHERE id IN (${sqlList(ids.slice(i, i + 500))})`)),
+      );
+    }
+    return rows;
   }
 
   /** Batch-load statuses for a set of task IDs in constant chunked queries. */
