@@ -105,9 +105,10 @@ describe("github refs, grouping, and accuracy issues", () => {
 describe("citation persistence and completion warnings", () => {
   const dbPath = `/tmp/test-task-citations-${crypto.randomUUID()}.sqlite`;
   let agentId: string;
+  const priorVerifiesFlag = process.env.CITATION_VERIFIES_ENABLED;
   beforeAll(async () => {
-    // The refusal tests below need verifications on; set it so a stray env cannot turn them off.
-    process.env.CITATION_VERIFIES_ENABLED = "true";
+    // Leave the flag unset so the refusal tests below prove verifications are on by default.
+    delete process.env.CITATION_VERIFIES_ENABLED;
     initDb(dbPath);
     agentId = (
       await createAgent({
@@ -120,7 +121,8 @@ describe("citation persistence and completion warnings", () => {
     ).id;
   });
   afterAll(async () => {
-    delete process.env.CITATION_VERIFIES_ENABLED;
+    if (priorVerifiesFlag === undefined) delete process.env.CITATION_VERIFIES_ENABLED;
+    else process.env.CITATION_VERIFIES_ENABLED = priorVerifiesFlag;
     closeDb();
     await Promise.all(["", "-wal", "-shm"].map((suffix) => rm(dbPath + suffix, { force: true })));
   });
