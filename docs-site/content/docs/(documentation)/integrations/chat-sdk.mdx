@@ -41,6 +41,7 @@ The channel reads these keys from the environment or from global swarm config:
 | `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED` | Quote the ask in a Telegram DM topic. Default `true`. See [Telegram answer settings](#telegram-answer-settings). |
 | `CHAT_SDK_TELEGRAM_FOLD_CHARS` | Collapse a Telegram answer longer than this many characters. Default `1000`, 0 to 100000. `0` never folds. |
 | `CHAT_SDK_TELEGRAM_REACTION_*` | The Telegram reaction for each lifecycle event. See [Telegram reactions](#telegram-reactions). |
+| `TELEGRAM_NATIVE_STREAMING_ENABLED` | `true` to show a running task's progress as a live Telegram draft in private chats (Bot API `sendMessageDraft`). Default `false`. See [Live drafts](#live-drafts-telegram). No restart needed. |
 | `CHAT_SDK_API_URL_OVERRIDES` | Environment only. JSON of platform API base URLs by adapter name, for example `{"telegram":"http://127.0.0.1:8081"}`. For the hosted platforms this is for development and tests only. For self-hosted [Rocket.Chat](#rocketchat) it is how the instance URL is set in production. |
 
 ### Secrets by reference
@@ -355,6 +356,15 @@ Save an empty value (**No icon** in **Settings → Configuration**) to turn an e
 ### Telegram groups
 
 In a Telegram group or supergroup, the bot takes a message only when it is meant for the bot: it mentions the bot, it replies to one of the bot's messages, or its sender asked for the thread's task and the owner window is open. Everything else is side chatter. It neither steers the running task nor creates a task. A `swarm#<agentId>` or `swarm#all` token, or an agent channel mapping, still routes any message. A reply to the bot counts as a mention whatever `TELEGRAM_MENTION_ON_REPLY` says. DMs and other adapters' threads are unchanged.
+
+### Live drafts (Telegram)
+
+With `TELEGRAM_NATIVE_STREAMING_ENABLED=true`, a running task in a private chat shows its latest progress line as a native draft under the task tag, for the Lead and for workers it delegates to in that thread. The draft shows every line the task's progress field gets:
+
+- the agent's own `store-progress` updates;
+- tool activity the worker reports on its own, such as `📖 Reading src/app.ts` or `⚡ Run the tests`, at most every 3 s. This needs no agent action, so a draft usually appears within seconds of the first tool call.
+
+The draft is a status line, not the answer text: it does not stream the model's reply token by token. Updates go out at most every 1.5 s per chat. That limit covers the chat's topics and the next task in the same chat too. The draft is renewed every 20 s because Telegram drops it after 30 s. A draft is never a message: the final answer posts as before and replaces it. Group chats get no draft. A failed draft call stops drafts for that task only and changes nothing else. Drafts stop when the task ends in any way (completed, failed, cancelled, skipped or superseded), leaves the running state, or stores no progress for 15 minutes.
 
 ## Voice notes
 

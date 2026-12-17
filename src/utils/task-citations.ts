@@ -126,9 +126,13 @@ export function citationDropReason(citation: TaskCitation): string | null {
       : `${citation.kind} "${citation.ref}" was not found`;
   }
   if (citation.resolvedUrl === null) {
-    return ["memory", "script-run", "slack"].includes(citation.kind)
-      ? null
-      : `ref does not resolve to a link; expected ${EXPECTED_REF[citation.kind]}`;
+    if (["memory", "script-run", "slack"].includes(citation.kind)) return null;
+    // A web link under a typed kind: name the fix, so the retry is not a guessed identifier.
+    const hint =
+      citation.kind !== "url" && citationHttpUrl(citation.ref)
+        ? '; to cite a web link as written, use kind "url"'
+        : "";
+    return `ref does not resolve to a link; expected ${EXPECTED_REF[citation.kind]}${hint}`;
   }
   return citationHttpUrl(citation.resolvedUrl) === null ? "resolved URL is not http(s)" : null;
 }

@@ -26,6 +26,8 @@ import {
   AppDefinitionOpSchema,
   AppNameSchema,
   type AppQueryDef,
+  type AppRowLinks,
+  AppRowLinksSchema,
   type AppValidationIssue,
   applyAppDefinitionOps,
   applyAppDefinitionPatch,
@@ -37,6 +39,7 @@ import {
   SYSTEM_COLUMN_KINDS,
   scriptCompatWarnings,
 } from "../apps/definition";
+import { attachRowLinks, taskReadCheck } from "../apps/row-links";
 import {
   type AppRow,
   AppRowAppNotFoundError,
@@ -646,6 +649,16 @@ const listRowsRoute = route({
   query: z.looseObject({
     sort: z.string().optional(),
     limit: z.coerce.number().int().positive().max(1000).optional(),
+    expand: z
+      .string()
+      .optional()
+      .describe("Comma-separated ref columns; each row gets `$expand.<column>`."),
+    backlinks: z
+      .string()
+      .optional()
+      .describe(
+        'Comma-separated `<model>.<via>[:<limit>]`; each row gets `$backlinks["<model>.<via>"]` as `{rows, hasMore}`.',
+      ),
   }),
   responses: {
     200: {
@@ -701,6 +714,7 @@ const deleteRowRoute = route({
   params: rowParamsSchema,
   responses: {
     200: { description: "Row deleted", schema: z.object({ ok: z.literal(true) }) },
+    400: { description: "A ref with onDelete restrict still points at the row" },
     403: { description: "Permission denied" },
     404: { description: "App, model, or row not found" },
   },
@@ -1315,6 +1329,45 @@ export async function selectAppRows(
   return { rows: rows.slice(0, limit), total };
 }
 
+/** `expand=a,b&backlinks=model.via:5,...` from a row-list query string. */
+function rowLinksFromQuery(query: { expand?: string; backlinks?: string }): AppRowLinks {
+  const split = (raw: string | undefined) => (raw ? raw.split(",").filter(Boolean) : undefined);
+  const parsed = AppRowLinksSchema.safeParse({
+    expand: split(query.expand),
+    backlinks: split(query.backlinks)?.map((entry) => {
+      const [path = "", limit] = entry.split(":");
+      const [model, via] = path.split(".");
+      return { model, via, ...(limit === undefined ? {} : { limit: Number(limit) }) };
+    }),
+  });
+  if (parsed.success) return parsed.data;
+  throw new AppRowValidationError(
+    parsed.error.issues.map((issue) => ({ path: issue.path.join("."), message: issue.message })),
+  );
+}
+
+async function linkRows(
+  req: IncomingMessage,
+  myAgentId: string | undefined,
+  app: { id: string; definition: AppDefinition },
+  modelName: string,
+  rows: AppRow[],
+  links: AppRowLinks,
+): Promise<AppRow[]> {
+  if (!links.expand?.length && !links.backlinks?.length) return rows;
+  const principal = await requestPrincipal(req, myAgentId, {
+    unauthenticatedFallback: "anonymous-agent",
+  });
+  return attachRowLinks(
+    app.id,
+    app.definition.models,
+    modelName,
+    rows,
+    links,
+    taskReadCheck(principal, "http"),
+  );
+}
+
 export async function handleApps(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1600,21 +1653,29 @@ export async function handleApps(
       return true;
     }
     try {
-      listRowsRoute.respond(
-        res,
-        200,
-        await selectAppRows(
-          parsed.params.id,
-          parsed.params.model,
-          resolved.model,
-          filters,
-          parsed.query.sort,
-          parsed.query.limit,
-        ),
+      const links = rowLinksFromQuery(parsed.query);
+      const selected = await selectAppRows(
+        parsed.params.id,
+        parsed.params.model,
+        resolved.model,
+        filters,
+        parsed.query.sort,
+        parsed.query.limit,
       );
+      listRowsRoute.respond(res, 200, {
+        ...selected,
+        rows: await linkRows(
+          req,
+          myAgentId,
+          resolved.app,
+          parsed.params.model,
+          selected.rows,
+          links,
+        ),
+      });
     } catch (error) {
       if (!(error instanceof AppRowValidationError)) throw error;
-      json(res, { error: "invalid sort", issues: error.issues }, 400);
+      json(res, { error: "invalid row query", issues: error.issues }, 400);
     }
     return true;
   }
@@ -1664,17 +1725,25 @@ export async function handleApps(
   if (deleteRowRoute.match(req.method, pathSegments)) {
     const parsed = await deleteRowRoute.parse(req, res, pathSegments, queryParams);
     if (!parsed) return true;
-    if (!(await authorizeAppUse(req, res, myAgentId, parsed.params.id))) return true;
+    const actor = await authorizeAppUse(req, res, myAgentId, parsed.params.id);
+    if (!actor) return true;
     const resolved = await resolveModel(parsed.params.id, parsed.params.model, res);
     if (!resolved) return true;
-    if (
-      !(await deleteAppRow(
+    let deleted: boolean;
+    try {
+      deleted = await deleteAppRow(
         parsed.params.id,
         parsed.params.model,
         resolved.model,
         parsed.params.rowId,
-      ))
-    ) {
+        undefined,
+        { actor },
+      );
+    } catch (error) {
+      if (invalidRows(res, error)) return true;
+      throw error;
+    }
+    if (!deleted) {
       jsonError(res, "row not found", 404);
       return true;
     }
@@ -1700,16 +1769,18 @@ export async function handleApps(
     }
     const model = app.definition.models[query.model]!;
     try {
+      const rows = applyQuery(
+        await listAppRows(app.id, query.model),
+        query,
+        model,
+        appQueryParamsFromRequest(queryParams),
+        parsed.params.name,
+      );
       runNamedQueryRoute.respond(res, 200, {
-        rows: applyQuery(
-          await listAppRows(app.id, query.model),
-          query,
-          model,
-          appQueryParamsFromRequest(queryParams),
-          parsed.params.name,
-        ),
+        rows: await linkRows(req, myAgentId, app, query.model, rows, query),
       });
     } catch (error) {
+      if (invalidRows(res, error)) return true;
       if (!(error instanceof AppQueryParamsError)) throw error;
       json(
         res,

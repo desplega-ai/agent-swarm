@@ -1,13 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
+import { AppRowLinksSchema } from "@/apps/definition";
 import { appDefinitionOutline, readDefinitionPath } from "@/apps/definition-edit";
-import { type AppRow, listAppRows } from "@/apps/row-store";
+import { attachRowLinks, taskReadCheck } from "@/apps/row-links";
+import { type AppRow, AppRowValidationError, listAppRows } from "@/apps/row-store";
 import { appSourcesPath, listAppSources } from "@/apps/sources";
 import { appDefinitionNeedsRepair, getApp } from "@/apps/store";
 import { collectAppSyncStatus } from "@/apps/sync";
 import { getAgentById } from "@/be/db";
 import { AppQueryParamsError, applyQuery } from "@/http/apps";
-import { can } from "@/rbac";
+import { can, type RbacPrincipal } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 function escapeTableCell(value: unknown): string {
@@ -130,7 +132,7 @@ export const registerAppQueryTool = (server: McpServer) => {
     {
       title: "Run an app query",
       description:
-        "Run one declared named app query with optional $param values and return its rows.",
+        "Run one declared named app query with optional $param values and return its rows. `expand` and `backlinks` replace the query's own (see app-rows-list).",
       annotations: { readOnlyHint: true },
       rbac: { permission: "app.use" },
       inputSchema: z.object({
@@ -140,6 +142,7 @@ export const registerAppQueryTool = (server: McpServer) => {
           .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
           .optional()
           .describe("Values for any $param filters declared by the named query."),
+        ...AppRowLinksSchema.shape,
       }),
       outputSchema: swarmToolOutputSchema({
         rows: z.array(z.looseObject({})).optional(),
@@ -150,11 +153,16 @@ export const registerAppQueryTool = (server: McpServer) => {
         missingParams: z.array(z.string()).optional(),
       }),
     },
-    async ({ appId, query: queryName, params }, requestInfo) => {
+    async ({ appId, query: queryName, params, expand, backlinks }, requestInfo) => {
       if (!requestInfo.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       const agent = await getAgentById(requestInfo.agentId);
+      const principal: RbacPrincipal = {
+        kind: "agent",
+        agentId: requestInfo.agentId,
+        isLead: agent?.isLead ?? false,
+      };
       const decision = can({
-        principal: { kind: "agent", agentId: requestInfo.agentId, isLead: agent?.isLead ?? false },
+        principal,
         verb: "app.use",
         resource: { kind: "app", appId },
         source: "mcp",
@@ -168,7 +176,18 @@ export const registerAppQueryTool = (server: McpServer) => {
       let rows: AppRow[];
       try {
         rows = applyQuery(await listAppRows(app.id, query.model), query, model, params, queryName);
+        rows = await attachRowLinks(
+          app.id,
+          app.definition.models,
+          query.model,
+          rows,
+          { expand: expand ?? query.expand, backlinks: backlinks ?? query.backlinks },
+          taskReadCheck(principal, "mcp"),
+        );
       } catch (error) {
+        if (error instanceof AppRowValidationError) {
+          return toolErr(error.message, { data: { issues: error.issues } });
+        }
         if (!(error instanceof AppQueryParamsError)) throw error;
         return toolErr(error.message, {
           details: error.issues.map((issue) => `${issue.path}: ${issue.message}`).join("\n"),

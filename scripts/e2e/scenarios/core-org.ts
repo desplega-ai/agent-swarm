@@ -251,6 +251,40 @@ async function fleetBenchmark(ctx: ScenarioContext) {
   );
 }
 
+/**
+ * "Which one?" for an AI-assistant source: the picker no longer offers Cursor or Copilot,
+ * but a stored answer or an older client still writes them, so the API keeps accepting both.
+ */
+async function acquisitionAssistant(ctx: ScenarioContext) {
+  for (const value of ["grok", "other", "cursor", "copilot", ""]) {
+    await setGlobal(ctx, "SWARM_ORG_ACQUISITION_ASSISTANT", value);
+    expect(
+      configRow(ctx, "SWARM_ORG_ACQUISITION_ASSISTANT")?.value === value,
+      `SWARM_ORG_ACQUISITION_ASSISTANT=${value} not stored`,
+    );
+  }
+  for (const value of ["bard", "Cursor", "github_copilot"]) {
+    const response = await ctx.api("PUT", "/api/config", {
+      body: {
+        scope: "global",
+        scopeId: null,
+        key: "SWARM_ORG_ACQUISITION_ASSISTANT",
+        value,
+        isSecret: false,
+      },
+    });
+    expectStatus(response, [400], `SWARM_ORG_ACQUISITION_ASSISTANT=${value}`);
+    expect(
+      String(asRecord(response.json).error).includes("SWARM_ORG_ACQUISITION_ASSISTANT"),
+      `400 for ${value} lacks the key: ${response.text}`,
+    );
+  }
+  expect(
+    configRow(ctx, "SWARM_ORG_ACQUISITION_ASSISTANT")?.value === "",
+    "A refused write changed the stored assistant",
+  );
+}
+
 export const coreOrg: Scenario = {
   name: "core-org",
   order: 265,
@@ -260,6 +294,7 @@ export const coreOrg: Scenario = {
       await usedBy(ctx, website);
       await ranking(ctx, website);
       await fleetBenchmark(ctx);
+      await acquisitionAssistant(ctx);
     } finally {
       await clearConfig(ctx);
       // The ranking opt-out stored PUBLIC_RANKING_ENABLED; drop that row too.
