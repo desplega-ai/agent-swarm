@@ -7,25 +7,15 @@ import { postChatMessage } from "./outbound";
 import { chatChannelKey } from "./router";
 import { getChatInstance } from "./runtime";
 import { assertTrustedChatTarget } from "./teams-origin";
+import { TELEGRAM_REACTION_DEFAULTS, telegramReaction } from "./telegram-settings";
 
 /**
- * Telegram reactions per lifecycle event. A bot may set only the emoji in the
- * Bot API `ReactionTypeEmoji` list (https://core.telegram.org/bots/api#reactiontypeemoji),
- * which has no ✅ or ❌. `✍` is U+270D with no variation selector, as listed.
- * A bot sets one reaction per message, so each call replaces the previous one.
+ * Adapters that show the task lifecycle as a reaction on the user's message,
+ * each with its per-event emoji resolver. `null` means the operator disabled
+ * that event's reaction.
  */
-export const TELEGRAM_REACTIONS: Record<ReactionEvent, string> = {
-  accepted: "👀",
-  buffered: "👀",
-  now: "⚡",
-  steered: "✍",
-  completed: "👍",
-  failed: "👎",
-};
-
-/** Adapters that show the task lifecycle as a reaction on the user's message. */
-const CHAT_REACTIONS: Readonly<Record<string, Record<ReactionEvent, string>>> = {
-  telegram: TELEGRAM_REACTIONS,
+const CHAT_REACTIONS: Readonly<Record<string, (event: ReactionEvent) => string | null>> = {
+  telegram: telegramReaction,
 };
 
 /** True when `adapter` shows the lifecycle as reactions instead of text acknowledgements. */
@@ -83,6 +73,10 @@ export function acknowledgeRocketChat(
  * a reaction map is a no-op, and a platform error (Telegram answers
  * `400 REACTION_INVALID` for an emoji a group admin disallowed) is logged and
  * never thrown, so it cannot block delivery or fail the task.
+ *
+ * A disabled acceptance-stage event sets nothing. A disabled terminal event
+ * (`completed`, `failed`) clears the bot's reaction instead, so the ask does
+ * not keep showing 👀 after its answer posted.
  */
 export async function setChatMessageReaction(
   adapter: string,
@@ -90,13 +84,18 @@ export async function setChatMessageReaction(
   messageId: string,
   event: ReactionEvent,
 ): Promise<void> {
-  const emoji = CHAT_REACTIONS[adapter]?.[event];
-  if (!emoji) return;
+  const resolve = CHAT_REACTIONS[adapter];
+  if (!resolve) return;
+  const emoji = resolve(event);
+  const terminal = event === "completed" || event === "failed";
+  if (!emoji && !terminal) return;
   try {
     const target = getChatInstance(adapter)?.getAdapter(adapter);
     if (!target) return;
     assertTrustedChatTarget(threadId);
-    await target.addReaction(threadId, messageId, emoji);
+    if (emoji) await target.addReaction(threadId, messageId, emoji);
+    // Telegram clears the bot's whole reaction whatever emoji is named.
+    else await target.removeReaction(threadId, messageId, TELEGRAM_REACTION_DEFAULTS.accepted);
   } catch (error) {
     console.warn(
       scrubSecrets(
@@ -118,7 +117,7 @@ export async function clearChatMessageReactions(
   for (const messageId of messageIds) {
     try {
       // Telegram clears the bot's whole reaction whatever emoji is named.
-      await target.removeReaction(threadId, messageId, TELEGRAM_REACTIONS.accepted);
+      await target.removeReaction(threadId, messageId, TELEGRAM_REACTION_DEFAULTS.accepted);
     } catch (error) {
       console.warn(
         scrubSecrets(
