@@ -5,12 +5,14 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
+  failTask,
   initDb,
   skipTask,
   startTask,
   supersedeTask,
   updateTaskProgress,
 } from "../be/db";
+import { reopenTask } from "../be/db/tasks/reopen";
 import { getStorage } from "../be/storage";
 import { teardownExtensionPostBridge } from "../extensions/post-bridge";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
@@ -331,18 +333,54 @@ describe("Telegram native draft streaming", () => {
     await finishAndRelay(b);
   });
 
-  test("a draft call that fails after its task ended leaves no failed entry", async () => {
+  test("a draft call rejected after its task failed does not silence the task once reopened", async () => {
     const chatId = nextChatId;
     const task = await runningChatTask(chatId);
     const release = harness.mock.holdNextDraft();
-    await updateTaskProgress(task.id, "reading the repo");
+    await updateTaskProgress(task.id, "first run");
     await waitFor(() => draftsTo(chatId).length === 1);
 
-    await finishAndRelay(task);
+    await failTask(task.id, "boom");
+    await processPendingChatRelays();
     release(true);
-    await sleep(250);
-    expect(sendsTo(chatId)).toHaveLength(1);
-    expect(draftsTo(chatId)).toHaveLength(1);
+    await sleep(150);
+
+    expect((await reopenTask(task.id, { agentId: lead.id })).ok).toBe(true);
+    expect(await startTask(task.id)).not.toBeNull();
+    await updateTaskProgress(task.id, "second run");
+    await waitFor(() => draftsTo(chatId).some((d) => String(d.text).includes("second run")));
+    await finishAndRelay(task);
+  });
+
+  test("a progress read overtaken by a newer one of its task never shows its older text", async () => {
+    setChatSdkTestHooks({ draftMinIntervalMs: 50, draftRenewMs: 10_000 });
+    const chatId = nextChatId;
+    const a = await runningChatTask(chatId);
+    const b = await runningChatTask(chatId);
+    const hold = holdTaskRead(a.id, 1);
+    try {
+      await updateTaskProgress(a.id, "A one");
+      await waitFor(hold.held);
+      await updateTaskProgress(a.id, "A two");
+      await updateTaskProgress(b.id, "B one");
+      hold.release();
+      await sleep(200);
+      await updateTaskProgress(b.id, "B two");
+      await sleep(150);
+
+      const beforeFinish = draftsTo(chatId).length;
+      await finishAndRelay(b);
+      await sleep(200);
+      const restored = draftsTo(chatId)
+        .slice(beforeFinish)
+        .map((d) => String(d.text));
+      expect(restored.length).toBeGreaterThan(0);
+      expect(restored.every((text) => text.includes("A two"))).toBe(true);
+      expect(draftsTo(chatId).some((d) => String(d.text).includes("A one"))).toBe(false);
+    } finally {
+      hold.restore();
+    }
+    await finishAndRelay(a);
   });
 
   test("the per-chat cooldown holds when the next task in the chat starts", async () => {

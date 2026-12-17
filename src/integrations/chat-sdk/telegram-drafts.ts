@@ -62,6 +62,8 @@ const chatSentAt = new Map<string, number>();
 /** Tasks whose draft call failed: no more drafts for them; the final answer still posts. */
 const failedTasks = new Set<string>();
 const pendingWork = new Set<PendingWork>();
+/** The newest progress read per task: an older read still pending when it starts draws nothing. */
+const latestReads = new Map<string, PendingWork>();
 
 function draftAdapter(): DraftAdapter | undefined {
   const adapter = getChatInstance("telegram")?.getAdapter("telegram") as
@@ -221,6 +223,8 @@ export async function streamTaskProgressDraft(data: unknown): Promise<void> {
   if (!isTelegramNativeStreamingEnabled()) return;
   // A terminal event while these reads are pending marks `read` ended: it then draws nothing.
   const read = beginWork(taskId);
+  latestReads.set(taskId, read);
+  let superseded = false;
   let task: Awaited<ReturnType<typeof getTaskById>>;
   let agentName: string | undefined;
   try {
@@ -229,8 +233,11 @@ export async function streamTaskProgressDraft(data: unknown): Promise<void> {
     agentName = task.agentId ? (await getAgentById(task.agentId))?.name : undefined;
   } finally {
     pendingWork.delete(read);
+    // A newer progress of the task started its read meanwhile: its text wins, even if it lands first.
+    superseded = latestReads.get(taskId) !== read;
+    if (!superseded) latestReads.delete(taskId);
   }
-  if (read.ended || failedTasks.has(taskId)) return;
+  if (read.ended || superseded || failedTasks.has(taskId)) return;
   const target = chatThreadOfContextKey(task.contextKey);
   if (target?.adapter !== "telegram") return;
   const adapter = draftAdapter();
@@ -295,6 +302,7 @@ export function stopTelegramDraftStreaming(): void {
   for (const threadId of [...drafts.keys()]) clearThread(threadId);
   for (const work of pendingWork) work.ended = true;
   pendingWork.clear();
+  latestReads.clear();
   chatSentAt.clear();
   failedTasks.clear();
 }
