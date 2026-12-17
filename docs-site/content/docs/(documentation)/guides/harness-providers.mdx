@@ -485,6 +485,10 @@ In-flight task sessions hold their own `ProviderSession` reference and continue 
 
 Invalid `HARNESS_PROVIDER` values are rejected at write time (`validateConfigValue` in `src/be/swarm-config-guard.ts`), so a typo via `PUT /api/config` or the `set-config` MCP tool returns 400 instead of being silently stored.
 
+### Per-task native agent (`metadata.nativeAgent`)
+
+A task can carry caller-supplied `metadata` (the `send-task` and `create-task-plan` field). Before the session starts, the runner hands it to the adapter's optional `resolveTaskMetadata` hook. Today only `opencode` implements it: `metadata.nativeAgent` names a prepared OpenCode agent to run instead of the swarm persona. The ID must be well formed and cannot be the reserved `swarm`; when the worker sets `OPENCODE_ALLOWED_AGENTS` (comma-separated), the ID must be on that list. The task's model must be a `provider/model` id. Harnesses without the hook log the unsupported hint and run the default persona.
+
 ### Per-task `outputSchema` support
 
 Tasks may carry an optional JSON Schema on `outputSchema` that the agent's final output must conform to. Enforcement depends on the harness:
