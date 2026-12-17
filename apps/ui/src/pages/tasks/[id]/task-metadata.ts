@@ -29,12 +29,13 @@ const KNOWN_READERS = new Map<string, KnownReader>([
       const applied = meta && "nativeAgent" in meta ? meta.nativeAgent : undefined;
       // The worker writes `claudeSessionId` at session init, together with the
       // agent the harness confirmed. A harness without native agents confirms
-      // none and runs its default persona.
+      // none and runs its default persona. The warning holds for each case,
+      // also for a confirmed agent that is not this one.
       const ignored = Boolean(task.claudeSessionId) && applied !== value;
       return {
         label: "Native agent",
         value,
-        ...(ignored ? { warning: "Not applied. The harness ran its default persona." } : {}),
+        ...(ignored ? { warning: "Not applied. The session ran without this agent." } : {}),
       };
     },
   ],

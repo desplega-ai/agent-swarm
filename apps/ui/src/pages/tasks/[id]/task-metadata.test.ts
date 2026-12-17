@@ -44,7 +44,7 @@ describe("parseTaskMetadata", () => {
 
   describe("nativeAgent", () => {
     const metadata = { nativeAgent: "reviewer" };
-    const warning = "Not applied. The harness ran its default persona.";
+    const warning = "Not applied. The session ran without this agent.";
 
     test("no warning before the session starts", () => {
       expect(parseTaskMetadata({ metadata }).known[0]?.warning).toBeUndefined();
