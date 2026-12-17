@@ -3,6 +3,7 @@ import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, type ReactNode } from "react";
 import type {
+  AgentLog,
   AgentTask,
   SessionDetailResponse,
   SessionShares,
@@ -27,6 +28,13 @@ let serverFiles: TaskAttachment[] = [];
 let serverSteering: SteeringMessage[] = [];
 let serverShares: SessionShares = { everyone: "none", users: [] };
 let lastTranscriptSteering: SteeringMessage[] | undefined;
+let lastTranscriptLogs: AgentLog[] | undefined;
+const cachedTaskLog: AgentLog = {
+  id: "log-1",
+  eventType: "task_progress",
+  newValue: "working on step 1",
+  createdAt: "2026-12-17T10:00:05.000Z",
+} as AgentLog;
 
 const mockApi = {
   fetchTask: async (id: string) => {
@@ -42,7 +50,7 @@ const mockApi = {
       createdAt: "2026-12-17T10:00:00.000Z",
       lastUpdatedAt: "2026-12-17T10:00:00.000Z",
       acceptedAt: "2026-12-17T10:00:01.000Z",
-      logs: [],
+      logs: [cachedTaskLog],
     };
   },
   fetchTaskSessionLogs: async () => {
@@ -134,15 +142,44 @@ mock.module("@/components/shared/relative-time", () => ({
 }));
 mock.module("@/components/shared/transcript/transcript", () => ({
   resumeLabel: () => "Resumed",
-  Transcript: () => <div data-testid="transcript" />,
+  Transcript: ({
+    fold,
+  }: {
+    fold?: { label: string; open: boolean; onOpenChange: (open: boolean) => void } | null;
+  }) => (
+    <div data-testid="transcript">
+      <span>{fold?.label ?? ""}</span>
+      {fold ? (
+        <button
+          type="button"
+          data-testid="toggle-fold"
+          onClick={() => fold.onOpenChange(!fold.open)}
+        >
+          toggle
+        </button>
+      ) : null}
+    </div>
+  ),
 }));
+mock.module("@/components/shared/session-log-viewer", () => ({
+  classifyTool: () => ({ kind: "other", name: "tool", title: "tool", detail: "" }),
+}));
+mock.module("@/lib/auto-review", () => ({ isAutoReview: () => false }));
+const realTranscriptRows = require("../shared/transcript/transcript-rows");
 mock.module("@/components/shared/transcript/transcript-rows", () => ({
-  buildTranscriptRows: ({ steering }: { steering?: SteeringMessage[] }) => {
+  buildTranscriptRows: ({
+    steering,
+    logs,
+  }: {
+    steering?: SteeringMessage[];
+    logs?: AgentLog[];
+  }) => {
     lastTranscriptSteering = steering;
+    lastTranscriptLogs = logs;
     return [];
   },
-  workedForLabel: () => "Worked for 1s",
-  workedForTotalLabel: () => "Worked for 1s",
+  workedForLabel: realTranscriptRows.workedForLabel,
+  workedForTotalLabel: realTranscriptRows.workedForTotalLabel,
 }));
 mock.module("@/contexts/agent-fs-context", () => ({ useOptionalAgentFs: () => null }));
 mock.module("@/components/link-preview/link-preview-state", () => ({
@@ -251,6 +288,7 @@ beforeEach(() => {
   serverSteering = [];
   serverShares = { everyone: "none", users: [] };
   lastTranscriptSteering = undefined;
+  lastTranscriptLogs = undefined;
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -375,7 +413,7 @@ describe("retained-pane polling and batched data precedence", () => {
     expect(host.textContent).not.toContain("second.txt");
   });
 
-  test("B3: ChainOfThought prefers batched terminal steeringMessages (including empty list) over stale disabled query cache", async () => {
+  test("B3/B6: ChainOfThought prefers completed metadata and batched steering over stale disabled task cache while keeping logs", async () => {
     const pendingMsg = steer("s1", "pending");
     const handledMsg = steer("s1", "handled");
     const extraMsg = steer("s2", "handled");
@@ -391,11 +429,15 @@ describe("retained-pane polling and batched data precedence", () => {
     });
     await flush();
     expect(lastTranscriptSteering).toEqual([pendingMsg]);
+    expect(lastTranscriptLogs).toEqual([cachedTaskLog]);
 
-    // Task finishes and session detail brings updated batched steeringMessages.
+    // Task finishes and session detail brings finishedAt + updated batched steeringMessages
+    // before the disabled ["task", "t-1"] observer refetches.
     const doneUpdated = makeTask({
       id: "t-1",
       status: "completed",
+      finishedAt: "2026-12-17T10:01:01.000Z",
+      lastUpdatedAt: "2026-12-17T10:01:01.000Z",
       steeringMessages: [handledMsg, extraMsg],
     });
     await act(async () => {
@@ -406,19 +448,73 @@ describe("retained-pane polling and batched data precedence", () => {
       );
     });
     await flush();
+    expect(host.textContent).toContain("Worked for 1m");
+    expect(host.textContent).not.toContain("Activity");
     expect(lastTranscriptSteering).toEqual([handledMsg, extraMsg]);
+    expect(lastTranscriptLogs).toEqual([cachedTaskLog]);
+    // Stale running snapshot in ["task", "t-1"] must not keep live polling intervals on.
+    for (const key of [
+      ["task", "t-1", "session-logs"],
+      ["task", "t-1", "steering-messages"],
+    ]) {
+      const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+      for (const observer of query?.observers ?? []) {
+        const interval = observer.options.refetchInterval;
+        const resolved = typeof interval === "function" ? interval(query as never) : interval;
+        expect(resolved).toBe(false);
+      }
+    }
 
-    // Empty batched steering list also beats the stale disabled cache.
-    const doneEmpty = makeTask({ id: "t-1", status: "completed", steeringMessages: [] });
+    // Empty batched steering list also beats the stale disabled cache, and earlier tries keep total duration.
+    const earlierTry = makeTask({
+      id: "t-0",
+      status: "failed",
+      acceptedAt: "2026-12-17T09:59:00.000Z",
+      finishedAt: "2026-12-17T09:59:30.000Z",
+      lastUpdatedAt: "2026-12-17T09:59:30.000Z",
+    });
+    const doneEmpty = makeTask({
+      id: "t-1",
+      status: "completed",
+      finishedAt: "2026-12-17T10:01:01.000Z",
+      lastUpdatedAt: "2026-12-17T10:01:01.000Z",
+      steeringMessages: [],
+    });
     await act(async () => {
       root.render(
         <QueryClientProvider client={queryClient}>
-          <ChainOfThought taskId="t-1" status="completed" task={doneEmpty} />
+          <ChainOfThought taskId="t-1" status="completed" task={doneEmpty} earlier={[earlierTry]} />
         </QueryClientProvider>,
       );
     });
     await flush();
     expect(lastTranscriptSteering).toEqual([]);
+    expect(lastTranscriptLogs).toEqual([cachedTaskLog]);
+    expect(host.textContent).toContain("Worked for 1m 30s");
+
+    // Expanding the fold while cached ["task", "t-1"] is still stale in_progress must keep
+    // the completed duration label and never restart 4s/5s live polling.
+    const toggle = host.querySelector('[data-testid="toggle-fold"]') as HTMLButtonElement | null;
+    expect(toggle).not.toBeNull();
+    await act(async () => {
+      toggle?.click();
+    });
+    await flush();
+    expect(host.textContent).toContain("Worked for 1m 30s");
+    expect(host.textContent).not.toContain("Activity");
+    expect(lastTranscriptLogs).toEqual([cachedTaskLog]);
+    for (const key of [
+      ["task", "t-1"],
+      ["task", "t-1", "session-logs"],
+      ["task", "t-1", "steering-messages"],
+    ]) {
+      const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+      for (const observer of query?.observers ?? []) {
+        const interval = observer.options.refetchInterval;
+        const resolved = typeof interval === "function" ? interval(query as never) : interval;
+        expect(resolved).toBe(false);
+      }
+    }
   });
 
   test("B3: useSessionPeople prefers fresh batched detail.shares over stale disabled /shares cache", async () => {

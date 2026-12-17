@@ -110,7 +110,7 @@ export function ChainOfThought({
     // Only a working task polls. A queued one with no caller row polls its
     // own row to notice the start; with a row, the session poll does that.
     refetchInterval: (query) =>
-      !paneActive
+      !paneActive || !isActive
         ? false
         : status === "in_progress" ||
             query.state.data?.status === "in_progress" ||
@@ -118,9 +118,18 @@ export function ChainOfThought({
           ? 4000
           : false,
   });
-  const task = fetched ?? known;
-  // Either source may be the fresher one: the caller's session poll or this row.
-  const isLive = status === "in_progress" || fetched?.status === "in_progress";
+  // A disabled observer (collapsed terminal fold or hidden pane) or a stale
+  // active snapshot after the caller reports a terminal status must not
+  // override `known` metadata (such as `finishedAt`). `fetched?.logs` is read
+  // separately below so live-watched activity stays visible after completion.
+  const freshFetched =
+    fetched && taskQueryEnabled && (isActive || !ACTIVE_STATUSES.has(fetched.status))
+      ? fetched
+      : undefined;
+  const task = known ? (freshFetched ?? known) : fetched;
+  // Either source may be the fresher one while active: the caller's session
+  // poll or an enabled task poll. A terminal caller status is never live.
+  const isLive = isActive && (status === "in_progress" || freshFetched?.status === "in_progress");
 
   // Same gate as everywhere else. Both hooks are react-query-cached globals
   // (`/health` version + `/stats`), so calling them per timeline row costs one
@@ -185,9 +194,9 @@ export function ChainOfThought({
 
   if (!isActive && !task) return null;
 
-  // The polled row is fresher than the caller's (a session poll): a queued
-  // task flips to "Working for…" as soon as an agent starts it.
-  const liveStatus = fetched?.status ?? status;
+  // The polled row is fresher than the caller's (a session poll) while active:
+  // a queued task flips to "Working for…" as soon as an agent starts it.
+  const liveStatus = isActive && freshFetched ? freshFetched.status : status;
   const workingSince =
     liveStatus === "in_progress" && task ? (task.acceptedAt ?? task.createdAt) : undefined;
 

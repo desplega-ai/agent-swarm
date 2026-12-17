@@ -38,8 +38,8 @@ function tree(done: number): SessionTreeResponse {
 }
 
 /** The key of a sidebar section list in one Mine / All view. */
-function sectionKey(section: string, show: "mine" | "all") {
-  return sessionListKey(USER, sessionListParams(sidebarListParams(section), show));
+function sectionKey(section: string, show: "mine" | "all", shown?: readonly string[]) {
+  return sessionListKey(USER, sessionListParams(sidebarListParams(section), show, shown));
 }
 
 const ids = (client: QueryClient, key: readonly unknown[]) =>
@@ -188,6 +188,7 @@ describe("patchTriageCaches", () => {
 
   test("source groups and viewer resource groups decrement both Inbox/Working and their group, while user groups decrement only the group", () => {
     setSessionsShow("mine");
+    const shown = ["comb", "slack", "ui"];
     const client = new QueryClient();
     const slackKey = "shared/slack/c123/";
     const pageKey = "shared/page:p1/";
@@ -225,9 +226,9 @@ describe("patchTriageCaches", () => {
       done: { total: 0, unread: 0, running: 0, needsYou: 0 },
       noGroup: { total: 0, unread: 0, running: 0, needsYou: 0 },
     } as unknown as SessionTreeResponse;
-    client.setQueryData(sessionTreeKey(USER, "mine"), initialTree);
+    client.setQueryData(sessionTreeKey(USER, "mine", shown), initialTree);
     client.setQueryData(
-      sectionKey("inbox", "mine"),
+      sectionKey("inbox", "mine", shown),
       page(
         row("slack-done", "2026-10-22T10:00:00.000Z", {
           latestStatus: "completed",
@@ -240,7 +241,7 @@ describe("patchTriageCaches", () => {
       ),
     );
     client.setQueryData(
-      sectionKey("working", "mine"),
+      sectionKey("working", "mine", shown),
       page(
         row("slack-work", "2026-10-22T10:01:00.000Z", {
           latestStatus: "in_progress",
@@ -250,7 +251,7 @@ describe("patchTriageCaches", () => {
       ),
     );
     client.setQueryData(
-      sectionKey(userGroupKey, "mine"),
+      sectionKey(userGroupKey, "mine", shown),
       page(
         row("team-work", "2026-10-22T10:02:00.000Z", {
           latestStatus: "in_progress",
@@ -267,7 +268,7 @@ describe("patchTriageCaches", () => {
       { kind: "read" },
     );
 
-    const patched = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    const patched = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine", shown));
     expect(patched?.inbox.unread).toBe(0);
     expect(patched?.working.unread).toBe(0);
     expect(patched?.noGroup.unread).toBe(0);
@@ -277,7 +278,7 @@ describe("patchTriageCaches", () => {
 
     rollBackTriageCaches(client, ctx);
 
-    const restored = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
+    const restored = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine", shown));
     expect(restored?.inbox.unread).toBe(2);
     expect(restored?.working.unread).toBe(1);
     expect(restored?.noGroup.unread).toBe(0);
@@ -308,5 +309,191 @@ describe("patchTriageCaches", () => {
     const restored = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine"));
     expect(restored?.inbox.unread).toBe(0);
     expect(restored?.noGroup.unread).toBe(0);
+  });
+
+  // B4: cached pages from another showSource filter (e.g. comb,slack,ui) must not
+  // decrement counts in the current filtered tree (comb,ui) when marking a hidden-source
+  // session read, nor leak into its groups or arrivals.
+  test("B4: marking a hidden Slack Working session read does not decrement the comb,ui Working count, and rollback keeps both trees exact", () => {
+    setSessionsShow("mine");
+    const withSlack = ["comb", "slack", "ui"];
+    const withoutSlack = ["comb", "ui"];
+    const slackGroup = "shared/slack/chan/";
+    const client = new QueryClient();
+
+    // Cached Working list from when Slack was visible.
+    const slackWorkingKey = sectionKey("working", "mine", withSlack);
+    client.setQueryData(
+      slackWorkingKey,
+      page(
+        row("slack-run", "2026-10-22T10:00:00.000Z", {
+          root: { id: "slack-run", key: "shared/slack/chan/thread:1/", source: "slack" } as never,
+          latestStatus: "in_progress",
+          needsYou: false,
+          groupKey: slackGroup,
+        }),
+      ),
+    );
+    // Cached comb,slack,ui tree still in cache from before hiding Slack.
+    client.setQueryData(sessionTreeKey(USER, "mine", withSlack), {
+      groups: [
+        {
+          key: slackGroup,
+          total: 1,
+          unread: 1,
+          running: 1,
+          needsYou: 0,
+          lastActivityAt: "2026-10-22T10:00:00.000Z",
+        },
+      ],
+      inbox: { total: 1, unread: 1, running: 0, needsYou: 0 },
+      working: { total: 2, unread: 2, running: 2, needsYou: 0 },
+      later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      noGroup: { total: 2, unread: 2, running: 1, needsYou: 0 },
+    } as unknown as SessionTreeResponse);
+    // Current comb,ui tree (Slack hidden) has one unrelated UI Working unread.
+    client.setQueryData(sessionTreeKey(USER, "mine", withoutSlack), {
+      groups: [],
+      inbox: { total: 1, unread: 1, running: 0, needsYou: 0 },
+      working: { total: 1, unread: 1, running: 1, needsYou: 0 },
+      later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      noGroup: { total: 2, unread: 2, running: 1, needsYou: 0 },
+    } as unknown as SessionTreeResponse);
+
+    const ctx = patchTriageCaches(client, USER, new Set(["slack-run"]), { kind: "read" });
+
+    // Hidden Slack tab does NOT decrement the visible comb,ui Working/Inbox/No group counts.
+    const visibleTree = client.getQueryData<SessionTreeResponse>(
+      sessionTreeKey(USER, "mine", withoutSlack),
+    );
+    expect(visibleTree?.working.unread).toBe(1);
+    expect(visibleTree?.inbox.unread).toBe(1);
+    expect(visibleTree?.noGroup.unread).toBe(2);
+    // Cached comb,slack,ui tree DOES decrement Working and its Slack group.
+    const slackTree = client.getQueryData<SessionTreeResponse>(
+      sessionTreeKey(USER, "mine", withSlack),
+    );
+    expect(slackTree?.working.unread).toBe(1);
+    expect(slackTree?.groups.find((g) => g.key === slackGroup)?.unread).toBe(0);
+    // Cached list row itself flips to read.
+    expect(client.getQueryData<SessionsListResponse>(slackWorkingKey)?.sessions[0]?.readState).toBe(
+      "read",
+    );
+
+    rollBackTriageCaches(client, ctx);
+
+    const visibleAfterRollback = client.getQueryData<SessionTreeResponse>(
+      sessionTreeKey(USER, "mine", withoutSlack),
+    );
+    expect(visibleAfterRollback?.working.unread).toBe(1);
+    expect(visibleAfterRollback?.inbox.unread).toBe(1);
+    expect(visibleAfterRollback?.noGroup.unread).toBe(2);
+    const slackAfterRollback = client.getQueryData<SessionTreeResponse>(
+      sessionTreeKey(USER, "mine", withSlack),
+    );
+    expect(slackAfterRollback?.working.unread).toBe(2);
+    expect(slackAfterRollback?.groups.find((g) => g.key === slackGroup)?.unread).toBe(1);
+    expect(client.getQueryData<SessionsListResponse>(slackWorkingKey)?.sessions[0]?.readState).toBe(
+      "unread",
+    );
+  });
+
+  test("B4: hidden-source rows in user groups, untyped wider-filter pages, and Done arrivals obey showSource while grouped schedule runs keep their group count", () => {
+    setSessionsShow("mine");
+    const withSlack = ["comb", "slack", "ui"];
+    const withoutSlack = ["comb", "ui"];
+    const teamGroup = "shared/team/";
+    const client = new QueryClient();
+
+    client.setQueryData(sessionTreeKey(USER, "mine", withoutSlack), {
+      groups: [
+        {
+          key: teamGroup,
+          total: 2,
+          unread: 2,
+          running: 0,
+          needsYou: 0,
+          lastActivityAt: "2026-10-22T10:00:00.000Z",
+        },
+      ],
+      inbox: { total: 1, unread: 1, running: 0, needsYou: 0 },
+      working: { total: 1, unread: 1, running: 1, needsYou: 0 },
+      later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+      noGroup: { total: 1, unread: 1, running: 0, needsYou: 0 },
+    } as unknown as SessionTreeResponse);
+
+    // 1. A hidden Slack session filed in a user group cached under comb,slack,ui.
+    client.setQueryData(
+      sectionKey(teamGroup, "mine", withSlack),
+      page(
+        row("slack-in-team", "2026-10-22T10:00:00.000Z", {
+          root: {
+            id: "slack-in-team",
+            key: "shared/team/task:slack-in-team/",
+            source: "slack",
+          } as never,
+          latestStatus: "completed",
+          groupKey: teamGroup,
+        }),
+      ),
+    );
+    // 2. A grouped schedule run in the same user group cached under comb,ui (showsScheduleRuns).
+    client.setQueryData(
+      sectionKey(teamGroup, "mine", withoutSlack),
+      page(
+        row("sched-in-team", "2026-10-22T10:01:00.000Z", {
+          root: {
+            id: "sched-in-team",
+            key: "shared/team/task:sched-in-team/",
+            source: "schedule",
+            scheduleId: "sched-1",
+          } as never,
+          latestStatus: "completed",
+          groupKey: teamGroup,
+        }),
+      ),
+    );
+    // 3. A row with no root.source on a wider comb,slack,ui page.
+    client.setQueryData(
+      sectionKey("inbox", "mine", withSlack),
+      page(
+        row("unknown-src", "2026-10-22T09:00:00.000Z", {
+          latestStatus: "completed",
+          groupKey: "shared/",
+        }),
+      ),
+    );
+
+    // Hidden Slack row in user group + unknown-source row from wider filter must NOT touch comb,ui counts.
+    patchTriageCaches(client, USER, new Set(["slack-in-team", "unknown-src"]), { kind: "read" });
+    const afterHidden = client.getQueryData<SessionTreeResponse>(
+      sessionTreeKey(USER, "mine", withoutSlack),
+    );
+    expect(afterHidden?.inbox.unread).toBe(1);
+    expect(afterHidden?.working.unread).toBe(1);
+    expect(afterHidden?.noGroup.unread).toBe(1);
+    expect(afterHidden?.groups.find((g) => g.key === teamGroup)?.unread).toBe(2);
+
+    // Grouped schedule run DOES decrement its user group in comb,ui and restores on rollback.
+    const schedCtx = patchTriageCaches(client, USER, new Set(["sched-in-team"]), { kind: "read" });
+    const afterSched = client.getQueryData<SessionTreeResponse>(
+      sessionTreeKey(USER, "mine", withoutSlack),
+    );
+    expect(afterSched?.inbox.unread).toBe(1);
+    expect(afterSched?.groups.find((g) => g.key === teamGroup)?.unread).toBe(1);
+    rollBackTriageCaches(client, schedCtx);
+    expect(
+      client
+        .getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine", withoutSlack))
+        ?.groups.find((g) => g.key === teamGroup)?.unread,
+    ).toBe(2);
+
+    // Moving a hidden-source row to Done must not add it to comb,ui Done list or Done total.
+    patchTriageCaches(client, USER, new Set(["slack-in-team"]), { kind: "done" });
+    expect(doneTotal(client, "mine")).toBe(0);
+    expect(ids(client, sectionKey("done", "mine", withoutSlack))).toBeUndefined();
   });
 });

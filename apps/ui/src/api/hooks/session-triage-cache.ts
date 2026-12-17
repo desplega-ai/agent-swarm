@@ -11,7 +11,11 @@ import {
   SESSION_RESOURCE_KINDS,
   sourceOfGroupKey,
 } from "../../lib/session-groups";
-import { getSessionsShow, type SessionsShow } from "../../lib/sessions-show";
+import {
+  getSessionsShow,
+  getSessionsShownSources,
+  type SessionsShow,
+} from "../../lib/sessions-show";
 import { sidebarListParams } from "../../lib/sessions-v2";
 import { TERMINAL_STATUSES } from "../../lib/task-activity";
 import type {
@@ -119,6 +123,64 @@ function inViewerResourceScope(key: string | undefined, userId: string | null): 
   return bases.some((base) =>
     SESSION_RESOURCE_KINDS.some((kind) => key.startsWith(`${base}${kind}:`)),
   );
+}
+
+const RESOURCE_PREFIX_RE = new RegExp(
+  `^(?:shared/|personal/[^/]+/)(?:${SESSION_RESOURCE_KINDS.join("|")}):`,
+);
+
+/** Mirrors `showsScheduleRuns` in `src/be/db/session-tree.ts`. */
+function isUserGroupKey(key: string | undefined): boolean {
+  if (!key) return false;
+  if (sourceOfGroupKey(key) !== null || RESOURCE_PREFIX_RE.test(key)) return false;
+  const parts = key.split("/").filter(Boolean);
+  if (parts[0] === "shared") return parts.length >= 2;
+  if (parts[0] === "personal") return parts.length >= 3;
+  return false;
+}
+
+/** Mirrors `effectiveSource` in `src/assets/source-key.ts`, falling back to `groupKey`. */
+function effectiveSourceOfRow(row: SessionListItem): string | null {
+  const fromKey = sourceOfGroupKey(row.root?.key ?? "") ?? sourceOfGroupKey(row.groupKey ?? "");
+  if (fromKey) return fromKey;
+  const source = row.root?.source;
+  if (!source) return null;
+  if (source === "mcp" && row.root?.taskType === "lead-session") return "ui";
+  return source;
+}
+
+/** Parse a comma-joined `showSource` query param (`""` → empty set, `undefined` → unknown). */
+function parseShowSource(raw: string | undefined): Set<string> | null {
+  if (raw === undefined) return null;
+  return new Set(raw ? raw.split(",") : []);
+}
+
+/**
+ * Whether `row` (taken from a cached list page with `params`) belongs to a tree
+ * filtered to `treeShown` sources. Uses the row's effective source when known,
+ * otherwise requires the page's `showSource` filter to be a subset of `treeShown`.
+ */
+function rowMatchesTreeSources(
+  row: SessionListItem,
+  params: SessionListParams | undefined,
+  treeShown: ReadonlySet<string>,
+): boolean {
+  const rowSource = effectiveSourceOfRow(row);
+  if (rowSource !== null) return treeShown.has(rowSource);
+  const pageShown = parseShowSource(params?.showSource);
+  if (pageShown === null) return false;
+  for (const source of pageShown) {
+    if (!treeShown.has(source)) return false;
+  }
+  return true;
+}
+
+/** Extract `(view, shown)` from a cached `["session-tree", userId, view, shownCsv]` key. */
+function treeFilterOf(key: QueryKey): { view: SessionsShow; shown: Set<string> } | null {
+  const view = key[2];
+  const shownRaw = key[3];
+  if ((view !== "mine" && view !== "all") || typeof shownRaw !== "string") return null;
+  return { view, shown: new Set(shownRaw ? shownRaw.split(",") : []) };
 }
 
 export interface TriageContext {
@@ -275,12 +337,19 @@ export function patchTriageCaches(
   if (patch.readState === "later" || patch.readState === "done") {
     const section = patch.readState;
     const current = getSessionsShow();
+    const currentShown = new Set(getSessionsShownSources());
     for (const view of ["mine", "all"] as const) {
       const moved = new Map<string, SessionListItem>();
       for (const [key, page] of pages) {
-        if (!viewCovers(view, sessionListView(sessionListParamsOf(key)))) continue;
+        const params = sessionListParamsOf(key);
+        if (!viewCovers(view, sessionListView(params))) continue;
         for (const row of page?.sessions ?? []) {
-          if (ids.has(row.root.id) && row.readState !== section && !moved.has(row.root.id)) {
+          if (
+            ids.has(row.root.id) &&
+            row.readState !== section &&
+            !moved.has(row.root.id) &&
+            rowMatchesTreeSources(row, params, currentShown)
+          ) {
             moved.set(row.root.id, { ...row, ...patch });
           }
         }
@@ -310,25 +379,36 @@ export function patchTriageCaches(
   }
   const unreadDeltas: UnreadTreeDelta[] = [];
   if (action.kind === "read" && !leftLaterOrDone) {
-    for (const view of ["mine", "all"] as const) {
-      const readRows = new Map<string, SessionListItem>();
+    const cachedTrees = queryClient.getQueriesData<SessionTreeResponse>({
+      queryKey: [...SESSION_TREE_KEY, userId],
+    });
+    for (const [treeKey, existingTree] of cachedTrees) {
+      if (!existingTree) continue;
+      const filter = treeFilterOf(treeKey);
+      if (!filter) continue;
+      const { view, shown: treeShown } = filter;
+      const readRows = new Map<string, { row: SessionListItem; sectionVisible: boolean }>();
       for (const [key, page] of pages) {
-        if (!viewCovers(view, sessionListView(sessionListParamsOf(key)))) continue;
+        const params = sessionListParamsOf(key);
+        if (!viewCovers(view, sessionListView(params))) continue;
         for (const row of page?.sessions ?? []) {
-          if (ids.has(row.root.id) && row.readState === "unread" && !readRows.has(row.root.id)) {
-            readRows.set(row.root.id, row);
+          if (!ids.has(row.root.id) || row.readState !== "unread") continue;
+          const gk = row.groupKey ?? (row.root?.key ? groupKeyOf(row.root.key) : undefined);
+          const sectionVisible = rowMatchesTreeSources(row, params, treeShown);
+          const groupedSchedule = Boolean(row.root?.scheduleId) && isUserGroupKey(gk);
+          if (!sectionVisible && !groupedSchedule) continue;
+          const prev = readRows.get(row.root.id);
+          if (!prev || (!prev.sectionVisible && sectionVisible)) {
+            readRows.set(row.root.id, { row, sectionVisible });
           }
         }
       }
       if (readRows.size === 0) continue;
-      const treeKey = sessionTreeKey(userId, view);
-      const existingTree = queryClient.getQueryData<SessionTreeResponse>(treeKey);
-      if (!existingTree) continue;
       let rawInboxDec = 0;
       let rawWorkingDec = 0;
       let rawNoGroupDec = 0;
       const rawGroupDecs = new Map<string, number>();
-      for (const row of readRows.values()) {
+      for (const { row, sectionVisible } of readRows.values()) {
         const gk = row.groupKey ?? (row.root?.key ? groupKeyOf(row.root.key) : undefined);
         const inNoGroup = !gk || isNoGroupKey(gk, userId);
         const isSource = !!gk && sourceOfGroupKey(gk) !== null;
@@ -342,13 +422,13 @@ export function patchTriageCaches(
           row.latestStatus !== undefined &&
           !TERMINAL_STATUSES.has(row.latestStatus) &&
           !row.needsYou;
-        if (inInbox) {
+        if (sectionVisible && inInbox) {
           if (isWorking) rawWorkingDec++;
           else rawInboxDec++;
         }
-        if (inNoGroup) {
+        if (sectionVisible && inNoGroup) {
           rawNoGroupDec++;
-        } else if (gk && existingTree.groups.some((g) => g.key === gk)) {
+        } else if (!inNoGroup && gk && existingTree.groups.some((g) => g.key === gk)) {
           rawGroupDecs.set(gk, (rawGroupDecs.get(gk) ?? 0) + 1);
         }
       }

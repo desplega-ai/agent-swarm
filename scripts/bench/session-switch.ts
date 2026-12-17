@@ -57,30 +57,37 @@ interface SwitchSample {
   apiLatenciesMs: { route: string; status: number; ms: number }[];
 }
 
-const { values: args } = parseArgs({
-  options: {
-    backend: { type: "string" },
-    roots: { type: "string", default: "10000" },
-    sqlite: { type: "string" },
-    postgres: { type: "string" },
-    "api-url": { type: "string" },
-    "api-key": { type: "string" },
-    "ui-url": { type: "string" },
-    manifest: { type: "string" },
-    "repo-dir": { type: "string" },
-    "build-ui": { type: "boolean", default: false },
-    chromium: { type: "string" },
-    label: { type: "string" },
-    out: { type: "string" },
-    "keep-tmp": { type: "boolean", default: false },
-  },
-});
-
 const defaultRepoRoot = resolve(import.meta.dir, "../..");
-const repoDir = args["repo-dir"] ? resolve(args["repo-dir"]) : defaultRepoRoot;
 const seedScriptPath = resolve(import.meta.dir, "session-switch-seed.ts");
 
-function resolveBackend(): "sqlite" | "postgres" {
+let label = "bench";
+const log = (...parts: unknown[]) => console.error(`[bench:${label}]`, ...parts);
+
+function parseBenchArgs() {
+  const { values } = parseArgs({
+    options: {
+      backend: { type: "string" },
+      roots: { type: "string", default: "10000" },
+      sqlite: { type: "string" },
+      postgres: { type: "string" },
+      "api-url": { type: "string" },
+      "api-key": { type: "string" },
+      "ui-url": { type: "string" },
+      manifest: { type: "string" },
+      "repo-dir": { type: "string" },
+      "build-ui": { type: "boolean", default: false },
+      chromium: { type: "string" },
+      label: { type: "string" },
+      out: { type: "string" },
+      "keep-tmp": { type: "boolean", default: false },
+    },
+  });
+  return values;
+}
+
+type BenchArgs = ReturnType<typeof parseBenchArgs>;
+
+function resolveBackend(args: BenchArgs): "sqlite" | "postgres" {
   if (args.backend === "sqlite" || args.backend === "postgres") return args.backend;
   if (args.backend) {
     console.error(`Invalid --backend "${args.backend}". Expected "sqlite" or "postgres".`);
@@ -94,10 +101,6 @@ function resolveBackend(): "sqlite" | "postgres" {
   }
   return "sqlite";
 }
-
-const backend = resolveBackend();
-const label = args.label ?? backend;
-const log = (...parts: unknown[]) => console.error(`[bench:${label}]`, ...parts);
 
 function round(n: number): number {
   return Math.round(n * 100) / 100;
@@ -116,8 +119,8 @@ function stats(samples: number[]): Stats {
   };
 }
 
-function findChromium(): string | undefined {
-  if (args.chromium) return args.chromium;
+function findChromium(explicitChromium?: string): string | undefined {
+  if (explicitChromium) return explicitChromium;
   if (process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH) {
     return process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH;
   }
@@ -169,9 +172,70 @@ function findPostgresBinDir(): string | null {
   return null;
 }
 
+export function redactConnectionStrings(text: string, extraSecrets?: readonly string[]): string {
+  let out = text;
+  if (extraSecrets) {
+    for (const secret of extraSecrets) {
+      if (secret) out = out.split(secret).join("<redacted-postgres-url>");
+    }
+  }
+  out = out.replace(/postgres(?:ql)?:\/\/[^\s"'`<>]+/gi, "<redacted-postgres-url>");
+  out = out.replace(/\b(password|passwd|pwd|secret|token)=[^\s"'`&;]+/gi, "$1=<redacted>");
+  return out;
+}
+
+export function redactCommand(cmd: readonly string[], extraSecrets?: readonly string[]): string {
+  const masked: string[] = [];
+  for (let i = 0; i < cmd.length; i++) {
+    const arg = cmd[i]!;
+    const prev = i > 0 ? cmd[i - 1] : undefined;
+    if (prev === "--postgres" || prev === "--database-url") {
+      masked.push("<redacted-postgres-url>");
+      continue;
+    }
+    if (arg.startsWith("--postgres=")) {
+      masked.push("--postgres=<redacted-postgres-url>");
+      continue;
+    }
+    if (arg.startsWith("--database-url=")) {
+      masked.push("--database-url=<redacted-postgres-url>");
+      continue;
+    }
+    masked.push(redactConnectionStrings(arg, extraSecrets));
+  }
+  return masked.join(" ");
+}
+
+const DB_AMBIENT_ENV_KEYS = [
+  "DATABASE_URL",
+  "DATABASE_PATH",
+  "BENCH_POSTGRES_URL",
+  "PGHOST",
+  "PGPORT",
+  "PGUSER",
+  "PGPASSWORD",
+  "PGDATABASE",
+  "PGURI",
+  "PGPASSFILE",
+  "PGSERVICE",
+] as const;
+
+function buildSeedEnv(extra: Record<string, string> = {}): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const key of DB_AMBIENT_ENV_KEYS) {
+    delete env[key];
+  }
+  return { ...env, ...extra };
+}
+
 async function runCmd(
   cmd: string[],
-  opts: { cwd?: string; env?: Record<string, string | undefined>; quiet?: boolean } = {},
+  opts: {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    quiet?: boolean;
+    redact?: readonly string[];
+  } = {},
 ): Promise<void> {
   const proc = Bun.spawn(cmd, {
     cwd: opts.cwd,
@@ -184,16 +248,18 @@ async function runCmd(
     new Response(proc.stderr).text(),
     proc.exited,
   ]);
+  const safeOut = redactConnectionStrings(outText, opts.redact);
+  const safeErr = redactConnectionStrings(errText, opts.redact);
   if (!opts.quiet) {
-    if (outText.trim()) process.stderr.write(outText);
-    if (errText.trim()) process.stderr.write(errText);
+    if (safeOut.trim()) process.stderr.write(safeOut);
+    if (safeErr.trim()) process.stderr.write(safeErr);
   }
   if (exitCode !== 0) {
     if (opts.quiet) {
-      if (outText.trim()) process.stderr.write(outText);
-      if (errText.trim()) process.stderr.write(errText);
+      if (safeOut.trim()) process.stderr.write(safeOut);
+      if (safeErr.trim()) process.stderr.write(safeErr);
     }
-    throw new Error(`Command failed (${exitCode}): ${cmd.join(" ")}`);
+    throw new Error(`Command failed (${exitCode}): ${redactCommand(cmd, opts.redact)}`);
   }
 }
 
@@ -206,7 +272,7 @@ async function startEphemeralPostgres(tmpDir: string): Promise<EphemeralPostgres
   const binDir = findPostgresBinDir();
   if (!binDir) {
     throw new Error(
-      "Postgres binaries (initdb/pg_ctl) not found. Pass --postgres <url> or set DATABASE_URL.",
+      "Postgres binaries (initdb/pg_ctl) not found. Install local Postgres binaries for a temporary bench cluster or pass --postgres <url> explicitly.",
     );
   }
   const pgDir = join(tmpDir, "pg");
@@ -345,7 +411,10 @@ async function startLocalApi(opts: {
     await child.exited.catch(() => {});
     await drains.catch(() => {});
     const tail = existsSync(apiLogPath)
-      ? readFileSync(apiLogPath, "utf8").split("\n").slice(-30).join("\n")
+      ? redactConnectionStrings(
+          readFileSync(apiLogPath, "utf8").split("\n").slice(-30).join("\n"),
+          opts.postgresUrl ? [opts.postgresUrl] : undefined,
+        )
       : "";
     throw new Error(`API failed to start on ${url} (exit=${child.exitCode}):\n${tail}`);
   }
@@ -503,11 +572,12 @@ async function benchBrowser(
   apiKey: string,
   uiUrl: string,
   manifest: SeedManifest,
+  explicitChromium?: string,
 ): Promise<{
   coldSamples: SwitchSample[];
   warmSamples: SwitchSample[];
 }> {
-  const executablePath = findChromium();
+  const executablePath = findChromium(explicitChromium);
   log(`launching chromium: ${executablePath ?? "(default)"}`);
   const browser = await chromium.launch({
     executablePath,
@@ -870,7 +940,11 @@ function summarizeBrowser(samples: SwitchSample[]) {
   };
 }
 
-async function main() {
+async function main(args: BenchArgs) {
+  const backend = resolveBackend(args);
+  const repoDir = args["repo-dir"] ? resolve(args["repo-dir"]) : defaultRepoRoot;
+  label = args.label ?? backend;
+
   const stamp = `${Date.now()}-${randomBytes(3).toString("hex")}`;
   const tmpDir = `/tmp/bench-session-switch-${backend}-${stamp}`;
   mkdirSync(tmpDir, { recursive: true });
@@ -904,10 +978,26 @@ async function main() {
   process.once("SIGTERM", onSignal);
 
   try {
+    if (args.sqlite && args.postgres) {
+      throw new Error("Specify at most one of --sqlite <path> or --postgres <url>.");
+    }
+    if (backend === "sqlite" && args.postgres) {
+      throw new Error("Cannot combine --backend sqlite with --postgres <url>.");
+    }
+    if (backend === "postgres" && args.sqlite) {
+      throw new Error("Cannot combine --backend postgres with --sqlite <path>.");
+    }
+    if (args.manifest && !args["api-url"] && !args.sqlite && !args.postgres) {
+      throw new Error(
+        "When --manifest is supplied without --api-url, explicitly pass --sqlite <path> or --postgres <url>.",
+      );
+    }
+
     let manifestPath = args.manifest;
     let sqlitePath = args.sqlite;
-    let postgresUrl =
-      args.postgres ?? (backend === "postgres" ? process.env.DATABASE_URL : undefined);
+    // Never fall back to ambient DATABASE_URL / DATABASE_PATH: default runs
+    // always target a disposable temporary DB unless explicitly selected.
+    let postgresUrl = args.postgres;
 
     // 1. Seed or inspect the 10k+ session DB unless caller supplied an explicit manifest + external API.
     if (!manifestPath) {
@@ -925,7 +1015,7 @@ async function main() {
             "--manifest",
             manifestPath,
           ],
-          { cwd: defaultRepoRoot },
+          { cwd: defaultRepoRoot, env: buildSeedEnv() },
         );
       } else {
         if (!postgresUrl) {
@@ -936,14 +1026,17 @@ async function main() {
           [
             "bun",
             seedScriptPath,
-            "--postgres",
-            postgresUrl,
+            "--postgres-env",
             "--roots",
             args.roots,
             "--manifest",
             manifestPath,
           ],
-          { cwd: defaultRepoRoot },
+          {
+            cwd: defaultRepoRoot,
+            env: buildSeedEnv({ BENCH_POSTGRES_URL: postgresUrl }),
+            redact: [postgresUrl],
+          },
         );
       }
     }
@@ -978,7 +1071,13 @@ async function main() {
     const apiBench = await benchApiEndpoints(apiUrl, apiKey, manifest);
 
     log(`running Playwright switch bench against ${uiUrl}`);
-    const { coldSamples, warmSamples } = await benchBrowser(apiUrl, apiKey, uiUrl, manifest);
+    const { coldSamples, warmSamples } = await benchBrowser(
+      apiUrl,
+      apiKey,
+      uiUrl,
+      manifest,
+      args.chromium,
+    );
 
     const allSamples = [...coldSamples, ...warmSamples];
     const allSummary = summarizeBrowser(allSamples);
@@ -1017,4 +1116,11 @@ async function main() {
   }
 }
 
-await main();
+if (import.meta.main) {
+  const args = parseBenchArgs();
+  main(args).catch((err) => {
+    const raw = err instanceof Error ? err.message : String(err);
+    console.error(redactConnectionStrings(raw, args.postgres ? [args.postgres] : undefined));
+    process.exit(1);
+  });
+}
