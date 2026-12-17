@@ -520,4 +520,116 @@ process.exit(1);
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
+
+  test.skipIf(!findPostgresBinDir())(
+    "session-switch-seed refuses Postgres targets with a materialized view or role-hidden table, and seeds an empty one (B8)",
+    async () => {
+      const workDir = makeTempDir("bench-pg-catalog-guard");
+      const pg = await startEphemeralPostgres(workDir);
+      const psql = join(findPostgresBinDir()!, "psql");
+      const pgUrl = (dbName: string, user = "postgres") => {
+        const u = new URL(pg.url);
+        u.username = user;
+        u.pathname = `/${dbName}`;
+        return u.toString();
+      };
+      const execSql = async (url: string, query: string) => {
+        const res = await runChild([psql, url, "-v", "ON_ERROR_STOP=1", "-At", "-c", query], {
+          cwd: REPO_ROOT,
+        });
+        expect(res.exitCode).toBe(0);
+        return res.stdout.trim();
+      };
+      const userRelations = (url: string) =>
+        execSql(
+          url,
+          "SELECT COALESCE(string_agg(c.relname || ':' || c.relkind::text, ',' ORDER BY c.relname), '') " +
+            "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+            "WHERE c.relkind IN ('r','p','v','m','f','S') " +
+            "AND n.nspname NOT IN ('pg_catalog','information_schema') " +
+            "AND n.nspname !~ '^pg_(toast|temp)'",
+        );
+
+      try {
+        // 1. Materialized-view-only DB (invisible in information_schema.tables).
+        await execSql(pg.url, "CREATE DATABASE matview_db");
+        const matviewUrl = pgUrl("matview_db");
+        await execSql(matviewUrl, "CREATE MATERIALIZED VIEW notes AS SELECT 1");
+
+        // 2. Table hidden from a non-superuser role (invisible in information_schema.tables to that role).
+        await execSql(pg.url, "CREATE ROLE limited LOGIN");
+        await execSql(pg.url, "CREATE DATABASE hidden_db");
+        const hiddenAdminUrl = pgUrl("hidden_db");
+        await execSql(
+          hiddenAdminUrl,
+          "CREATE TABLE secret_notes (id int); REVOKE ALL ON TABLE secret_notes FROM PUBLIC; GRANT CREATE ON SCHEMA public TO limited",
+        );
+        const hiddenLimitedUrl = pgUrl("hidden_db", "limited");
+
+        // 3. Sequence-only DB (relkind = 'S', invisible in information_schema.tables).
+        await execSql(pg.url, "CREATE DATABASE seq_db");
+        const seqUrl = pgUrl("seq_db");
+        await execSql(seqUrl, "CREATE SEQUENCE counter_seq");
+
+        const cases = [
+          { name: "matview", seedUrl: matviewUrl, adminUrl: matviewUrl, expected: "notes:m" },
+          {
+            name: "hidden-table",
+            seedUrl: hiddenLimitedUrl,
+            adminUrl: hiddenAdminUrl,
+            expected: "secret_notes:r",
+          },
+          { name: "sequence", seedUrl: seqUrl, adminUrl: seqUrl, expected: "counter_seq:S" },
+        ];
+
+        for (const c of cases) {
+          const manifestPath = join(workDir, `manifest-${c.name}.json`);
+          const res = await runChild(
+            [
+              process.execPath,
+              SEED_SCRIPT,
+              "--postgres-env",
+              "--roots",
+              "24",
+              "--manifest",
+              manifestPath,
+            ],
+            {
+              cwd: REPO_ROOT,
+              env: { ...process.env, DATABASE_URL: undefined, BENCH_POSTGRES_URL: c.seedUrl },
+            },
+          );
+          expect(res.exitCode).not.toBe(0);
+          expect(res.stderr).toMatch(/refusing to seed the postgres target/i);
+          expect(existsSync(manifestPath)).toBe(false);
+          expect(await userRelations(c.adminUrl)).toBe(c.expected);
+        }
+
+        // 4. An actually empty Postgres DB still passes the guard and seeds cleanly.
+        const emptyManifestPath = join(workDir, "manifest-empty.json");
+        const emptyRes = await runChild(
+          [
+            process.execPath,
+            SEED_SCRIPT,
+            "--postgres-env",
+            "--roots",
+            "24",
+            "--manifest",
+            emptyManifestPath,
+          ],
+          {
+            cwd: REPO_ROOT,
+            env: { ...process.env, DATABASE_URL: undefined, BENCH_POSTGRES_URL: pg.url },
+          },
+        );
+        expect(emptyRes.exitCode).toBe(0);
+        const manifest = JSON.parse(readFileSync(emptyManifestPath, "utf8"));
+        expect(manifest.backend).toBe("postgres");
+        expect(manifest.counts.sessions).toBe(24);
+      } finally {
+        await pg.stop();
+      }
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
 });

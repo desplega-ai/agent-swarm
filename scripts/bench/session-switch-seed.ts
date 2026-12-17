@@ -255,16 +255,20 @@ function assertEmptySqliteTarget(path: string): void {
   }
 }
 
-/** Refuse a Postgres target that holds any table, before migrations touch it. */
+/** Refuse a Postgres target that holds any user-schema relation, before migrations touch it. */
 async function assertEmptyPostgresTarget(url: string): Promise<void> {
   const client = new SQL(url);
   try {
     const [row] = await client`
-      SELECT COUNT(*)::int AS n FROM information_schema.tables
-      WHERE table_schema NOT IN ('pg_catalog', 'information_schema')`;
+      SELECT COUNT(*)::int AS n
+      FROM pg_catalog.pg_class c
+      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+        AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+        AND n.nspname !~ '^pg_(toast|temp)'`;
     if (row.n > 0) {
       throw new Error(
-        `Refusing to seed the Postgres target: it already has ${row.n} table(s). The bench seeds only a database it just created.`,
+        `Refusing to seed the Postgres target: it already has ${row.n} relation(s). The bench seeds only a database it just created.`,
       );
     }
   } finally {
