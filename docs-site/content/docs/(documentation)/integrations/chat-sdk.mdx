@@ -328,7 +328,12 @@ In a Telegram group or supergroup, the bot takes a message only when it is meant
 
 ### Live drafts (Telegram)
 
-With `TELEGRAM_NATIVE_STREAMING_ENABLED=true`, each progress update a task in a private chat stores (`store-progress`) shows as a native draft under the task tag, for the Lead and for workers it delegates to in that thread. Updates go out at most every 1.5 s per chat, and the draft is renewed every 20 s because Telegram drops it after 30 s. A draft is never a message: the final answer posts as before and replaces it. Group chats get no draft. A failed draft call stops drafts for that task and changes nothing else. Renewal stops when the task ends or stores no progress for 15 minutes.
+With `TELEGRAM_NATIVE_STREAMING_ENABLED=true`, a running task in a private chat shows its latest progress line as a native draft under the task tag, for the Lead and for workers it delegates to in that thread. The draft shows every line the task's progress field gets:
+
+- the agent's own `store-progress` updates;
+- tool activity the worker reports on its own, such as `📖 Reading src/app.ts` or `⚡ Run the tests`, at most every 3 s. This needs no agent action, so a draft usually appears within seconds of the first tool call.
+
+The draft is a status line, not the answer text: it does not stream the model's reply token by token. Updates go out at most every 1.5 s per chat. That limit covers the chat's topics and the next task in the same chat too. The draft is renewed every 20 s because Telegram drops it after 30 s. A draft is never a message: the final answer posts as before and replaces it. Group chats get no draft. A failed draft call stops drafts for that task only and changes nothing else. Drafts stop when the task ends in any way (completed, failed, cancelled, skipped or superseded), leaves the running state, or stores no progress for 15 minutes.
 
 ## Voice notes
 

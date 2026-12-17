@@ -6,11 +6,15 @@ import {
   createAgent,
   createTaskExtended,
   initDb,
+  skipTask,
   startTask,
+  supersedeTask,
   updateTaskProgress,
 } from "../be/db";
+import { getStorage } from "../be/storage";
 import { teardownExtensionPostBridge } from "../extensions/post-bridge";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
+import { telegramDraftStateSizes } from "../integrations/chat-sdk/telegram-drafts";
 import { setChatSdkTestHooks } from "../integrations/chat-sdk/test-hooks";
 import { chatSdkContextKey } from "../tasks/context-key";
 import type { Agent, AgentTask } from "../types";
@@ -31,6 +35,14 @@ async function removeDbFiles(): Promise<void> {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function waitFor(check: () => boolean, timeoutMs = 2_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error("waitFor timed out");
+    await sleep(5);
+  }
+}
+
 function callsTo(method: RegExp, chatId: number): Array<Record<string, unknown>> {
   return harness.mock.calls
     .filter((call) => method.test(call.method))
@@ -41,11 +53,12 @@ function callsTo(method: RegExp, chatId: number): Array<Record<string, unknown>>
 const draftsTo = (chatId: number) => callsTo(/^sendMessageDraft$/, chatId);
 const sendsTo = (chatId: number) => callsTo(/^send(Rich)?Message$/, chatId);
 
-async function runningChatTask(chatId: number): Promise<AgentTask> {
-  const task = await createTaskExtended(`chat task for ${chatId}`, {
+async function runningChatTask(chatId: number, topicId?: number): Promise<AgentTask> {
+  const threadId = topicId === undefined ? `telegram:${chatId}` : `telegram:${chatId}:${topicId}`;
+  const task = await createTaskExtended(`chat task for ${threadId}`, {
     agentId: lead.id,
     source: "chat",
-    contextKey: chatSdkContextKey(`telegram:${chatId}`),
+    contextKey: chatSdkContextKey(threadId),
   });
   await startTask(task.id);
   return task;
@@ -166,5 +179,134 @@ describe("Telegram native draft streaming", () => {
 
     await finishAndRelay(task);
     expect(sendsTo(chatId)).toHaveLength(1);
+  });
+
+  test("a progress read still pending when the task ends draws nothing after the final post", async () => {
+    const chatId = nextChatId;
+    const task = await runningChatTask(chatId);
+    const agents = getStorage().repos.agents;
+    const original = agents.findAgentById;
+    let releaseRead: (() => void) | undefined;
+    agents.findAgentById = async function (this: unknown, ...args) {
+      agents.findAgentById = original;
+      await new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      return original.apply(this, args);
+    } as typeof original;
+    try {
+      await updateTaskProgress(task.id, "reading the repo");
+      await waitFor(() => releaseRead !== undefined);
+
+      await finishAndRelay(task);
+      expect(sendsTo(chatId)).toHaveLength(1);
+      const atFinal = draftsTo(chatId).length;
+      releaseRead?.();
+      await sleep(250);
+      expect(draftsTo(chatId)).toHaveLength(atFinal);
+    } finally {
+      agents.findAgentById = original;
+    }
+  });
+
+  for (const [ending, end] of [
+    ["skipped", (id: string) => skipTask(id, "not for me")],
+    ["superseded", (id: string) => supersedeTask(id, { reason: "replaced", resumeTaskId: null })],
+  ] as const) {
+    test(`a ${ending} task stops renewing its draft`, async () => {
+      const chatId = nextChatId;
+      const task = await runningChatTask(chatId);
+      await updateTaskProgress(task.id, "reading the repo");
+      await waitFor(() => draftsTo(chatId).length >= 1);
+
+      await end(task.id);
+      await sleep(20);
+      const atEnd = draftsTo(chatId).length;
+      await sleep(250);
+      expect(draftsTo(chatId)).toHaveLength(atEnd);
+      expect(telegramDraftStateSizes().drafts).toBe(0);
+    });
+  }
+
+  test("a rejected draft call stops only the task that sent it", async () => {
+    const chatId = nextChatId;
+    const a = await runningChatTask(chatId);
+    const b = await runningChatTask(chatId);
+    const releaseA = harness.mock.holdNextDraft();
+    await updateTaskProgress(a.id, "A one");
+    await waitFor(() => draftsTo(chatId).length === 1);
+    await updateTaskProgress(b.id, "B one");
+    await sleep(20);
+    releaseA(true);
+    await sleep(150);
+
+    const afterReject = draftsTo(chatId).length;
+    await updateTaskProgress(b.id, "B two");
+    await sleep(120);
+    await updateTaskProgress(a.id, "A two");
+    await sleep(120);
+    const later = draftsTo(chatId)
+      .slice(afterReject)
+      .map((d) => String(d.text));
+    expect(later.some((text) => text.includes("B two"))).toBe(true);
+    expect(later.some((text) => text.includes("A two"))).toBe(false);
+
+    await finishAndRelay(a);
+    await finishAndRelay(b);
+    expect(telegramDraftStateSizes().failedTasks).toBe(0);
+  });
+
+  test("a draft call that fails after its task ended leaves no failed entry", async () => {
+    const chatId = nextChatId;
+    const task = await runningChatTask(chatId);
+    const release = harness.mock.holdNextDraft();
+    await updateTaskProgress(task.id, "reading the repo");
+    await waitFor(() => draftsTo(chatId).length === 1);
+
+    await finishAndRelay(task);
+    release(true);
+    await sleep(50);
+    expect(sendsTo(chatId)).toHaveLength(1);
+    expect(telegramDraftStateSizes().failedTasks).toBe(0);
+    expect(telegramDraftStateSizes().pending).toBe(0);
+  });
+
+  test("the per-chat cooldown holds when the next task in the chat starts", async () => {
+    setChatSdkTestHooks({ draftMinIntervalMs: 600, draftRenewMs: 10_000 });
+    const chatId = nextChatId;
+    const a = await runningChatTask(chatId);
+    await updateTaskProgress(a.id, "A one");
+    await waitFor(() => draftsTo(chatId).length === 1);
+    await finishAndRelay(a);
+
+    const b = await runningChatTask(chatId);
+    await updateTaskProgress(b.id, "B one");
+    await sleep(200);
+    expect(draftsTo(chatId)).toHaveLength(1);
+    await sleep(600);
+    expect(draftsTo(chatId)).toHaveLength(2);
+    expect(String(draftsTo(chatId)[1]?.text)).toContain("B one");
+    await finishAndRelay(b);
+  });
+
+  test("topics of one private chat share its cooldown and keep their own thread", async () => {
+    setChatSdkTestHooks({ draftMinIntervalMs: 600, draftRenewMs: 10_000 });
+    const chatId = nextChatId;
+    const a = await runningChatTask(chatId, 41);
+    const b = await runningChatTask(chatId, 42);
+    await updateTaskProgress(a.id, "topic 41");
+    await updateTaskProgress(b.id, "topic 42");
+    await sleep(200);
+    expect(draftsTo(chatId)).toHaveLength(1);
+    await sleep(600);
+    const drafts = draftsTo(chatId);
+    expect(drafts).toHaveLength(2);
+    const byTopic = new Map(drafts.map((d) => [Number(d.message_thread_id), String(d.text)]));
+    expect(byTopic.get(41)).toContain("topic 41");
+    expect(byTopic.get(42)).toContain("topic 42");
+
+    await finishAndRelay(a);
+    await finishAndRelay(b);
+    expect(telegramDraftStateSizes().drafts).toBe(0);
   });
 });
