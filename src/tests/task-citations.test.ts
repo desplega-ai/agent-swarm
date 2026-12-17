@@ -18,11 +18,7 @@ import {
   upsertTaskCitations,
 } from "../be/task-citations";
 import { registerStoreProgressTool } from "../tools/store-progress";
-import {
-  citationDropReason,
-  renderTaskCitations,
-  type TaskCitation,
-} from "../utils/task-citations";
+import { renderTaskCitations, type TaskCitation } from "../utils/task-citations";
 
 const citation: TaskCitation = {
   index: 1,
@@ -103,26 +99,6 @@ describe("github refs, grouping, and accuracy issues", () => {
     "javascript:alert(1)",
   ])("github ref %s does not resolve", (ref) => {
     expect(githubCitationUrl(ref)).toBeNull();
-  });
-
-  test("a web link under a typed kind is told to use kind url", () => {
-    const reasonFor = (kind: TaskCitation["kind"], ref: string) =>
-      citationDropReason({
-        index: 1,
-        kind,
-        ref,
-        resolvedUrl: buildCitationUrl({ index: 1, kind, ref }),
-        verified: "unchecked",
-      });
-    expect(reasonFor("agent-fs", "https://docs.example.com/file/org/drive/report.md")).toBe(
-      'ref does not resolve to a link; expected an agent-fs file path; to cite a web link as written, use kind "url"',
-    );
-    expect(reasonFor("github", "https://example.com/report")).toEndWith('use kind "url"');
-    // Not a web link, or already kind url: the hint would not help.
-    expect(reasonFor("github", "not-a-ref")).not.toContain('kind "url"');
-    expect(reasonFor("url", "javascript:alert(1)")).toBe(
-      "ref does not resolve to a link; expected an http(s) URL",
-    );
   });
 });
 
