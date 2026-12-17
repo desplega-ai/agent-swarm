@@ -575,6 +575,62 @@ test.describe("how did you hear about us", () => {
     }
   });
 
+  test("a switch to Other clears a prompt stored elsewhere after an earlier clear", async ({
+    page,
+    api,
+  }) => {
+    const posts = await stubFeedback(page);
+    const storeGrok = async (prompt: string) => {
+      for (const [key, value] of [
+        ["SWARM_ORG_ACQUISITION_SOURCE", "ai_assistant"],
+        ["SWARM_ORG_ACQUISITION_DETAIL", prompt],
+        ["SWARM_ORG_ACQUISITION_ASSISTANT", "grok"],
+      ]) {
+        await api.put("/api/config", { scope: "global", key, value, isSecret: false });
+      }
+    };
+    await storeGrok("first");
+    await page.goto("/setup?step=source");
+    await expect(page.getByLabel("What did you ask? (optional)")).toHaveValue("first");
+    const group = page.getByRole("radiogroup", { name: "How did you hear about us?" });
+    await group.getByRole("radio", { name: /^GitHub/ }).check({ force: true });
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe("[acquisition] source=github surface=setup");
+    expect(await storedValue(api, "SWARM_ORG_ACQUISITION_DETAIL")).toBe("");
+
+    // Another surface stores a new Grok answer; a successful refetch brings it in.
+    await storeGrok("new AI prompt");
+    await page.waitForTimeout(2400);
+    const refetch = page.waitForResponse(
+      (response) =>
+        response.request().method() === "GET" &&
+        new URL(response.url()).pathname === "/api/config" &&
+        new URL(response.url()).searchParams.get("scope") === "global" &&
+        response.ok(),
+      { timeout: 5000 },
+    );
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    const { configs } = (await (await refetch).json()) as { configs: ConfigRow[] };
+    expect(configs.find((row) => row.key === "SWARM_ORG_ACQUISITION_DETAIL")?.value).toBe(
+      "new AI prompt",
+    );
+    await page.waitForTimeout(350);
+
+    await group.getByRole("radio", { name: /^Other/ }).check({ force: true });
+    await expect.poll(() => posts.at(-1)?.message).toBe("[acquisition] source=other surface=setup");
+    const stored = await Promise.all(
+      [
+        "SWARM_ORG_ACQUISITION_SOURCE",
+        "SWARM_ORG_ACQUISITION_DETAIL",
+        "SWARM_ORG_ACQUISITION_ASSISTANT",
+      ].map((key) => storedValue(api, key)),
+    );
+    await page.reload();
+    const where = await page.getByLabel("Where? (optional)").inputValue();
+    expect({ stored, where }).toEqual({ stored: ["other", "", ""], where: "" });
+  });
+
   test("a save in flight holds Skip, so a skipped step never stores an answer", async ({
     page,
     api,

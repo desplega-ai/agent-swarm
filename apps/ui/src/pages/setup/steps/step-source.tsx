@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query";
 import {
   AtSign,
   Ellipsis,
@@ -13,10 +12,9 @@ import {
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { useSubmitAcquisitionSource } from "@/api/hooks/use-acquisition-feedback";
-import { configsQueryKey, useConfigs } from "@/api/hooks/use-config-api";
+import { useConfigs } from "@/api/hooks/use-config-api";
 import { useStatus } from "@/api/hooks/use-status";
 import { sendUiTelemetry } from "@/api/hooks/use-ui-telemetry";
-import type { SwarmConfigsResponse } from "@/api/types";
 import { AiAssistantFields } from "@/components/home/ai-assistant-fields";
 import { SaveIndicator } from "@/components/onboarding/save-indicator";
 import { useSetupSave } from "@/components/onboarding/use-setup-save";
@@ -75,7 +73,6 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
   // `/setup` renders outside the shell's status context: read and write like step 2.
   const { data: status } = useStatus({ pollIntervalMs: 0 });
   const { data: configs } = useConfigs({ scope: "global" });
-  const queryClient = useQueryClient();
   const { save } = useSetupSave();
   const stored = (key: string) => configs?.find((entry) => entry.key === key)?.value ?? "";
   const storedSource = optionValue(ACQUISITION_SOURCES, stored(SWARM_ORG_ACQUISITION_SOURCE));
@@ -93,8 +90,6 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
   const [assistantDraft, setAssistantDraft] = useState<AiAssistant | "" | null>(null);
   // The step method the last save completed with: a queued save must not read a stale `step`.
   const completedMethod = useRef<AcquisitionSource | null>(null);
-  // What this form's saves stored, by key; null after a failed save, when what stored is unknown.
-  const written = useRef<Map<string, string> | null>(new Map());
   const pick = pickDraft ?? storedSource;
   const detail = detailDraft ?? storedDetail;
   const assistant = assistantDraft === null ? storedAssistant : assistantDraft || null;
@@ -118,35 +113,15 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
       if (!pick) return;
       // Unread rows compare as empty, so a save would overwrite stored values.
       if (configs === undefined) throw new Error("Settings are still loading. Try again.");
-      // A queued save runs after the save before it, so compare with what that save
-      // wrote, then with the cache now, not with the rows of the render that queued it:
-      // those miss the earlier save. The cache alone is not enough: its refetch can
-      // fail and leave the old rows, and an unchanged-looking key would keep its value.
-      const fresh =
-        queryClient.getQueryData<SwarmConfigsResponse>(configsQueryKey({ scope: "global" }))
-          ?.configs ?? configs;
-      const known = written.current;
-      const current = (key: string) =>
-        known?.get(key) ?? fresh.find((entry) => entry.key === key)?.value ?? "";
       const text = hasText ? detail.trim() : "";
-      const entries = [
-        { key: SWARM_ORG_ACQUISITION_SOURCE, value: pick },
-        { key: SWARM_ORG_ACQUISITION_DETAIL, value: text },
-        { key: SWARM_ORG_ACQUISITION_ASSISTANT, value: answerAssistant },
-      ].filter((entry) => known === null || entry.value !== current(entry.key));
-      const sourceChanged = pick !== current(SWARM_ORG_ACQUISITION_SOURCE);
-      try {
-        await save(entries.map((entry) => ({ ...entry, isSecret: false })));
-      } catch (err) {
-        // Some keys may have stored: the next save writes all three.
-        written.current = null;
-        throw err;
-      }
-      written.current = new Map([
-        ...(known ?? []),
-        ...entries.map((entry) => [entry.key, entry.value] as const),
+      // Write all three keys every time: skipping "unchanged" keys compares with
+      // cached rows that can be stale, and a skipped clear keeps the old answer.
+      await save([
+        { key: SWARM_ORG_ACQUISITION_SOURCE, value: pick, isSecret: false },
+        { key: SWARM_ORG_ACQUISITION_DETAIL, value: text, isSecret: false },
+        { key: SWARM_ORG_ACQUISITION_ASSISTANT, value: answerAssistant, isSecret: false },
       ]);
-      if (sourceChanged) {
+      if (pick !== storedSource) {
         // The detail is free text: it never goes to telemetry.
         sendUiTelemetry(status, {
           event: "org.profile_updated",
