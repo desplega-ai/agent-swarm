@@ -17,13 +17,16 @@ import {
   createWorkflow,
   deleteWorkflow,
   getTaskByWorkflowRunStepId,
+  getUserById,
   getWorkflow,
   getWorkflowRun,
   getWorkflowRunStepsByRunId,
   initDb,
 } from "../be/db";
+import { getStorage } from "../be/storage";
 import { getPathSegments, parseQueryParams } from "../http/utils";
 import { handleWorkflows } from "../http/workflows";
+import { LEGACY_POLICY, type LegacyRule } from "../rbac";
 import { SwarmConfig } from "../scripts-runtime/swarm-config";
 import { createSwarmSdk } from "../scripts-runtime/swarm-sdk";
 import { registerCreateWorkflowTool } from "../tools/workflows/create-workflow";
@@ -31,7 +34,8 @@ import { registerPatchWorkflowTool } from "../tools/workflows/patch-workflow";
 import { registerPatchWorkflowNodeTool } from "../tools/workflows/patch-workflow-node";
 import { registerTriggerWorkflowTool } from "../tools/workflows/trigger-workflow";
 import { registerUpdateWorkflowTool } from "../tools/workflows/update-workflow";
-import type { WorkflowDefinition } from "../types";
+import type { TriggerConfig, WorkflowDefinition } from "../types";
+import { setRequestAuth } from "../utils/request-auth-context";
 import { initWorkflows, stopRetryPoller } from "../workflows";
 import { listenOnFreePort } from "./test-net";
 
@@ -114,6 +118,10 @@ function createTestServer(): Server {
     const pathSegments = getPathSegments(req.url || "");
     const queryParams = parseQueryParams(req.url || "");
     const myAgentId = req.headers["x-agent-id"] as string | undefined;
+    // A person's request: the auth the real server resolves from their token.
+    const userId = req.headers["x-test-user-id"] as string | undefined;
+    const user = userId ? await getUserById(userId) : null;
+    if (user) setRequestAuth(req, { kind: "user", userId: user.id, user });
     const handled = await handleWorkflows(req, res, pathSegments, queryParams, myAgentId);
     if (!handled) {
       res.writeHead(404);
@@ -583,5 +591,139 @@ describe("MCP create-workflow / update-workflow / patch-workflow accept triggerS
     // Schema is echoed for the agent to self-correct
     expect(text).toContain('"required"');
     expect(text).toContain('"foo"');
+  });
+
+  // ─── Row and task event triggers: every save route runs the access check ───
+
+  describe("row and task event triggers on each save route", () => {
+    const unpinnedTask: TriggerConfig = { type: "event", eventName: "swarm:task.updated" };
+    const pinnedTask = (userId: string): TriggerConfig => ({
+      type: "event",
+      eventName: "swarm:task.updated",
+      match: { where: { "after.requestedByUserId": userId } },
+    });
+    const rowTrigger: TriggerConfig = {
+      type: "event",
+      eventName: "app.row.updated",
+      match: { appId: "app-entry-points" },
+    };
+    const notifyDefinition: WorkflowDefinition = {
+      nodes: [{ id: "n1", type: "notify", config: { channel: "swarm", template: "t" } }],
+    };
+    let person: string;
+    let noGrant: string;
+
+    beforeAll(async () => {
+      // The first active user is bootstrapped as admin: take that slot with a filler.
+      await createUser({ name: "entry-points-filler" });
+      person = (await createUser({ name: "entry-points-person" })).id;
+      noGrant = (await createUser({ name: "entry-points-no-grant" }, { skipDefaultRole: true })).id;
+      const rbac = getStorage().repos.rbac;
+      for (const role of await rbac.listUserRoles(noGrant))
+        await rbac.detachUserRole(noGrant, role.id);
+    });
+
+    async function post(userId: string, triggers: TriggerConfig[]) {
+      const res = await fetch(`http://localhost:${TEST_PORT}/api/workflows`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Test-User-Id": userId },
+        body: JSON.stringify({
+          name: uniqueName("event-post"),
+          definition: notifyDefinition,
+          triggers,
+        }),
+      });
+      const body = (await res.json()) as { id?: string; error?: string };
+      if (body.id) createdWorkflowIds.push(body.id);
+      return { status: res.status, body };
+    }
+
+    /** Stored directly, with no save check, as a seeder or a version restore does. */
+    async function storedBy(createdBy: string) {
+      const wf = await createWorkflow({
+        name: uniqueName("event-stored"),
+        definition: notifyDefinition,
+        createdBy,
+      });
+      createdWorkflowIds.push(wf.id);
+      return wf;
+    }
+
+    async function put(id: string, triggers: TriggerConfig[]) {
+      const res = await fetch(`http://localhost:${TEST_PORT}/api/workflows/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", "X-Agent-ID": crypto.randomUUID() },
+        body: JSON.stringify({ triggers }),
+      });
+      return { status: res.status, body: (await res.json()) as { error?: string } };
+    }
+
+    async function withoutAppUse<T>(fn: () => Promise<T>): Promise<T> {
+      const policy = LEGACY_POLICY as unknown as Record<"app.use", LegacyRule>;
+      const original = policy["app.use"];
+      policy["app.use"] = { name: "deny-app-use", denyReason: "no app.use", evaluate: () => false };
+      try {
+        return await fn();
+      } finally {
+        policy["app.use"] = original;
+      }
+    }
+
+    test("HTTP POST: a person's unpinned task trigger and a row trigger without app.use get 400", async () => {
+      const unpinned = await post(person, [unpinnedTask]);
+      expect(unpinned.status).toBe(400);
+      expect(unpinned.body.error).toContain("Invalid triggers");
+      expect(unpinned.body.error).toContain("after.requestedByUserId");
+      const row = await post(noGrant, [rowTrigger]);
+      expect(row.status).toBe(400);
+      expect(row.body.error).toContain("Invalid triggers");
+      expect(row.body.error).toContain("app.use");
+      // Control: the person's own pinned tasks save, as that person.
+      const pinned = await post(person, [pinnedTask(person)]);
+      expect(pinned.status).toBe(201);
+      expect((await getWorkflow(pinned.body.id!))?.createdBy).toBe(person);
+    });
+
+    test("HTTP PUT: judged against the stored creator", async () => {
+      const unpinned = await put((await storedBy(person)).id, [unpinnedTask]);
+      expect(unpinned.status).toBe(400);
+      expect(unpinned.body.error).toContain("Invalid triggers");
+      expect(unpinned.body.error).toContain("after.requestedByUserId");
+      const row = await put((await storedBy(noGrant)).id, [rowTrigger]);
+      expect(row.status).toBe(400);
+      expect(row.body.error).toContain("app.use");
+      expect((await put((await storedBy(person)).id, [pinnedTask(person)])).status).toBe(200);
+    });
+
+    test("MCP create-workflow: a row trigger without app.use is refused", async () => {
+      // An MCP caller is always an agent, which reads every task: only the app.use rule applies.
+      const create = () =>
+        tools.callCreate({
+          name: uniqueName("event-mcp-create"),
+          definition: notifyDefinition,
+          triggers: [rowTrigger],
+        });
+      const refused = await withoutAppUse(create);
+      expect(refused.structuredContent?.success).toBe(false);
+      expect(refused.structuredContent?.message).toContain("Invalid triggers");
+      expect(refused.structuredContent?.message).toContain("app.use");
+      // Control: an agent holding app.use saves it.
+      const saved = await create();
+      expect(saved.structuredContent?.success).toBe(true);
+      createdWorkflowIds.push(saved.structuredContent?.workflow?.id as string);
+    });
+
+    test("MCP update-workflow: judged against the stored creator", async () => {
+      const update = async (createdBy: string, triggers: TriggerConfig[]) =>
+        tools.callUpdate({ id: (await storedBy(createdBy)).id, triggers });
+      const unpinned = await update(person, [unpinnedTask]);
+      expect(unpinned.structuredContent?.success).toBe(false);
+      expect(unpinned.structuredContent?.message).toContain("Invalid triggers");
+      expect(unpinned.structuredContent?.message).toContain("after.requestedByUserId");
+      const row = await update(noGrant, [rowTrigger]);
+      expect(row.structuredContent?.success).toBe(false);
+      expect(row.structuredContent?.message).toContain("app.use");
+      expect((await update(person, [pinnedTask(person)])).structuredContent?.success).toBe(true);
+    });
   });
 });

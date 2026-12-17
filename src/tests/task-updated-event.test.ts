@@ -7,6 +7,7 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
+  createUser,
   createWorkflow,
   failTask,
   initDb,
@@ -180,5 +181,64 @@ describe("swarm:task.updated dispatch", () => {
     const first = runs[0]!.triggerData as Record<string, unknown>;
     expect(first).toMatchObject({ model: "swarm:task", op: "updated", changed: ["status"] });
     expect((first.after as Record<string, unknown>).agentId).toBe(agentId);
+  });
+
+  const statusWorkflow = (createdBy?: string) =>
+    createWorkflow({
+      name: `on-task-${crypto.randomUUID().slice(0, 8)}`,
+      definition: {
+        nodes: [
+          {
+            id: "m",
+            type: "property-match",
+            config: { conditions: [{ field: "trigger.rowId", op: "exists" }] },
+          },
+        ],
+      },
+      triggers: [
+        { type: "event", eventName: "swarm:task.updated", match: { changed: ["status"] } },
+      ],
+      ...(createdBy ? { createdBy } : {}),
+    });
+
+  async function runsFor(workflowId: string, taskId: string, expected: number) {
+    const deadline = Date.now() + 2000;
+    const mine = async () =>
+      (await listWorkflowRuns(workflowId)).filter(
+        (run) => (run.triggerData as { rowId: string }).rowId === taskId,
+      );
+    while ((await mine()).length < expected && Date.now() < deadline) await Bun.sleep(20);
+    await Bun.sleep(150);
+    return mine();
+  }
+
+  test("a person's unpinned workflow saved without the save check sees only their own tasks", async () => {
+    installTaskTransitionEvents();
+    // The first user is bootstrapped as admin, who reads every task: take that slot first.
+    await createUser({ name: "admin" });
+    const a = await createUser({ name: "person-a" });
+    const b = await createUser({ name: "person-b" });
+    // Inserted directly, as a seeder, an extension asset or a version restore does: no save check.
+    const wf = await statusWorkflow(a.id);
+    const theirs = await createTaskExtended("b's task", { agentId, requestedByUserId: b.id });
+    const own = await createTaskExtended("a's task", { agentId, requestedByUserId: a.id });
+    await startTask(theirs.id);
+    await startTask(own.id);
+    expect(await runsFor(wf.id, own.id, 1)).toHaveLength(1);
+    expect(await runsFor(wf.id, theirs.id, 1)).toHaveLength(0);
+  });
+
+  test("a status write with no caller context on a task whose chain holds W skips W", async () => {
+    installTaskTransitionEvents();
+    const wf = await statusWorkflow();
+    const task = await createTaskExtended("t11", { agentId });
+    await failTask(task.id, "boom");
+    expect(await runsFor(wf.id, task.id, 1)).toHaveLength(1);
+    // W's own run reopened the task: the task now carries W in its chain.
+    expect((await reopenTask(task.id, { originChain: [`workflow:${wf.id}`] })).ok).toBe(true);
+    // Later writes with no request, script token or source task (a sweep): only the row's chain.
+    await startTask(task.id);
+    await failTask(task.id, "again");
+    expect(await runsFor(wf.id, task.id, 2)).toHaveLength(1);
   });
 });
