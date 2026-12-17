@@ -314,6 +314,8 @@ export async function startSut(
     NODE_ENV: "test",
     // Contract fixtures use legacy agent registration without runtime identities.
     MULTI_RUNTIME_ENABLED: "false",
+    // Fixtures complete with bare "done" outputs; the citation scenarios turn verifications on.
+    CITATION_VERIFIES_ENABLED: "false",
     // Legacy Slack scenarios pin their renderer; v2 scenarios opt in via config.
     SLACK_RENDER_V2: "false",
     SLACK_THREAD_STEERING: "off",

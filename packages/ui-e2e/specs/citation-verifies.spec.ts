@@ -10,8 +10,8 @@ import { expect, test } from "../fixtures";
  * Enter opens their list, so Tab reaches every source. Hover lists the sources by
  * label; a tap toggles the tooltip. Sessions leave verifications out of "Sources".
  *
- * The API hides `verifies` on reads while `CITATION_VERIFIES_ENABLED` is off (the
- * default), so the session and task reads get the citations injected.
+ * The API hides `verifies` on reads while `CITATION_VERIFIES_ENABLED` is off, so
+ * the session and task reads get the citations injected whatever the switch says.
  */
 
 const EVIDENCE = "https://evidence.example.com/checks/run-1";

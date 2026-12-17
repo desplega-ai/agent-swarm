@@ -3,6 +3,7 @@ import { registerChatApprovalActions } from "./approvals";
 import { trackBackground } from "./background";
 import { registerChatCommands } from "./commands";
 import { type ChatInboundKind, handleChatInbound } from "./inbound";
+import { registerChatUiActions } from "./ui-actions";
 
 async function onHumanMessage(
   thread: Thread,
@@ -27,4 +28,5 @@ export function registerChatHandlers(chat: Chat): void {
   // it here. Without a handler Telegram would drop it silently.
   registerChatCommands(chat);
   registerChatApprovalActions(chat);
+  registerChatUiActions(chat);
 }
