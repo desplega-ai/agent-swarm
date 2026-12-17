@@ -406,6 +406,9 @@ test("a pending mutation with no write in flight keeps a page change client-side
   await page.getByRole("link", { name: "Schedules" }).first().click();
   await expect(page).toHaveURL(/\/schedules$/);
   expect(await sameDocument(page)).toBe(true);
+  // Until the task page unmounts, Retry's onSuccess still moves to the copy:
+  // a page change after the send settled, so it full-loads the new build.
+  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
 
   const created = gate();
   let copy: { status: number; id?: string } | null = null;
