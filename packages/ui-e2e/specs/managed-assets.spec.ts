@@ -110,9 +110,16 @@ test("a managed schedule saves only timing and its fork keeps the package depend
     expect(JSON.parse(await args.inputValue())).toEqual({ hours: 24 });
     await dialog.getByRole("button", { name: "Cancel" }).click();
     const scheduleId = url.slice("/schedules/".length);
-    const { assets } = await api.get<{ assets: { kind: string; id: string }[] }>(path);
-    const workflowId = assets.find((asset) => asset.kind === "workflow")?.id;
+    const { assets } = await api.get<{ assets: { kind: string; id: string; name: string }[] }>(
+      path,
+    );
+    const workflow = assets.find((asset) => asset.kind === "workflow");
+    const workflowId = workflow?.id;
     expect(workflowId).toBeTruthy();
+    await checkForkGate(user, [
+      { path: url, name },
+      { path: `/workflows/${workflowId}`, name: workflow!.name },
+    ]);
     // An operator key has no verified human identity, so automation fork stays hidden and 403s.
     await page.goto(url);
     await expect(page.getByTestId("managed-notice")).toContainText("task-digest");
@@ -653,15 +660,58 @@ async function checkViewerWithoutProfileRead(
   }
 }
 
+/**
+ * v2.19.6 has no fork routes, so a Fork there returns 404. A signed-in admin
+ * gets Fork on the schedule and workflow details only from v2.19.7. The local
+ * API opens every version gate through dev mode, so the routes turn dev mode
+ * off. The supported pass runs first. Its persisted cache then shows Fork on
+ * the first render of the v2.19.6 pass, so only the version can remove it.
+ */
+async function checkForkGate(
+  user: { api: { get<T>(path: string): Promise<T> }; open(): Promise<Page> },
+  details: { path: string; name: string }[],
+) {
+  const { grants } = await user.api.get<{ grants?: { roles: string[] } }>("/api/whoami");
+  expect(grants?.roles).toContain("admin");
+  const tab = await user.open();
+  let version = "2.19.7";
+  try {
+    await tab.route("**/api/stats", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
+    });
+    await tab.route("**/health", (route) => route.fulfill({ json: { status: "ok", version } }));
+    const fork = tab.getByRole("button", { name: "Fork", exact: true });
+    for (const supported of [true, false]) {
+      version = supported ? "2.19.7" : "2.19.6";
+      for (const { path, name } of details) {
+        const health = tab.waitForResponse(
+          (r) => new URL(r.url()).pathname === "/health" && r.ok(),
+        );
+        await tab.goto(path);
+        expect(await (await health).json()).toMatchObject({ version });
+        await expect(tab.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
+        if (supported) await expect(fork).toBeVisible();
+        else await expect(fork).toHaveCount(0);
+      }
+    }
+  } finally {
+    await tab.close();
+  }
+}
+
 async function checkOlderApi(page: Page, poolId: string) {
-  // v2.19.5 shipped without ownership, profiles and forks. The local API
+  // v2.19.6 shipped without ownership, profiles and forks. The local API
   // normally enables all features through dev mode.
+  // The persisted cache keeps the dev-mode stats of the earlier pages. They open
+  // the gate on the first render, before the routed stats arrive.
+  await page.addInitScript(() => localStorage.removeItem("agent-swarm-query-cache-v1"));
   await page.route("**/api/stats", async (route) => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...(await response.json()), devMode: false } });
   });
   await page.route("**/health", (route) =>
-    route.fulfill({ json: { status: "ok", version: "2.19.5" } }),
+    route.fulfill({ json: { status: "ok", version: "2.19.6" } }),
   );
   const requests: string[] = [];
   page.on("request", (req) => {
