@@ -1,6 +1,6 @@
 /**
  * Ontology origin chains: the `workflow:<id>` and `action:<appId>/<name>`
- * entries a run, task or script token descends from (migration 455). A script
+ * entries a run, task or script token descends from (migration 456). A script
  * token's `objectChain` also holds durable-object identities; those are not
  * origin hops.
  */

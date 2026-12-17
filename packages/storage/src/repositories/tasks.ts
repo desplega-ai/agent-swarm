@@ -159,7 +159,7 @@ export type TaskRow = {
   outputSchema: string | null;
   followUpConfig: string | null;
   metadata?: string | null;
-  /** JSON array of the workflows and actions this task descends from (migration 455). */
+  /** JSON array of the workflows and actions this task descends from (migration 456). */
   originChain?: string | null;
   contextKey: string | null;
   createdAt: string;
@@ -1066,7 +1066,7 @@ export interface TasksRepository {
   /** Sets the title only while it is NULL. */
   setTaskTitleIfUnset(taskId: string, title: string): Promise<TaskRow | null>;
   /** The stored tags JSON; null for an unknown task. */
-  /** The task's `originChain` JSON text (migration 455), or null. */
+  /** The task's `originChain` JSON text (migration 456), or null. */
   findTaskOriginChain(taskId: string): Promise<string | null>;
   findTaskTags(taskId: string): Promise<{ tags: string | null } | null>;
   /** Sets the tags JSON; `touch` also sets `lastUpdatedAt` to now. */

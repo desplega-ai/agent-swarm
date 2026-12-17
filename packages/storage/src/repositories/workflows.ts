@@ -232,7 +232,7 @@ export type NewWorkflowRun = {
   sourceStepId: string | null;
   principal: string | null;
   scheduleId?: string | null;
-  /** JSON array, the ontology origin chain (migration 455). Server-set only. */
+  /** JSON array, the ontology origin chain (migration 456). Server-set only. */
   originChain?: string | null;
 };
 

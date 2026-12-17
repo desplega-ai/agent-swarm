@@ -110,8 +110,20 @@ export async function ontologyDeliveryReadError(
   eventName: string,
   payload: Record<string, unknown>,
 ): Promise<string | null> {
-  const principal = await creatorPrincipal(workflow);
-  if (eventName === "swarm:task.updated") {
+  return recordReadError(
+    await creatorPrincipal(workflow),
+    eventName === "swarm:task.updated",
+    payload,
+  );
+}
+
+/** Null when `principal` may read the row or task an event payload snapshots, else the reason. */
+function recordReadError(
+  principal: RbacPrincipal,
+  isTask: boolean,
+  payload: Record<string, unknown>,
+): string | null {
+  if (isTask) {
     const after = (payload.after ?? payload.before ?? {}) as Record<string, unknown>;
     const str = (value: unknown) => (typeof value === "string" ? value : null);
     const decision = can({
@@ -135,4 +147,46 @@ export async function ontologyDeliveryReadError(
     source: "http",
   });
   return decision.allow ? null : decision.reason;
+}
+
+/**
+ * The event payload a row or task event run was started with, or null for any
+ * other run. Judged by shape: a run does not store its trigger type.
+ */
+function ontologyRunEvent(triggerData: unknown): Record<string, unknown> | null {
+  if (!triggerData || typeof triggerData !== "object" || Array.isArray(triggerData)) return null;
+  const data = triggerData as Record<string, unknown>;
+  return typeof data.model === "string" &&
+    typeof data.rowId === "string" &&
+    typeof data.delivery_id === "string" &&
+    !!data.origin &&
+    typeof data.origin === "object"
+    ? data
+    : null;
+}
+
+/**
+ * Run reads: a row or task event run snapshots the record in `triggerData`
+ * (and its context and steps), so a reader needs the same access to that
+ * record as the workflow's creator. Null when allowed or not an event run.
+ */
+export function ontologyRunReadError(
+  principal: RbacPrincipal,
+  run: { triggerData?: unknown },
+): string | null {
+  const event = ontologyRunEvent(run.triggerData);
+  return event ? recordReadError(principal, typeof event.appId !== "string", event) : null;
+}
+
+/** A run list row whose record `principal` may not read keeps only the event envelope. */
+export function redactOntologyRun<T extends { triggerData?: unknown }>(
+  principal: RbacPrincipal,
+  run: T,
+): T {
+  if (!ontologyRunReadError(principal, run)) return run;
+  const { appId, model, rowId, op, changed, delivery_id } = run.triggerData as Record<
+    string,
+    unknown
+  >;
+  return { ...run, triggerData: { appId, model, rowId, op, changed, delivery_id } };
 }

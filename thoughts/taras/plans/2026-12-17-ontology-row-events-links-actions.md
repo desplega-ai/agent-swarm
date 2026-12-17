@@ -139,7 +139,7 @@ The log is not a choke point (Current State, row 4), so the hook goes where stat
 **Changes**: the save check is not enough, since access can be revoked later. For the four names, `handleEventTrigger` re-runs the same read check per matching workflow at dispatch (`app.use` on `appId`; task read on the task) and skips with a logged reason when it fails.
 
 #### 4. Loop guard and rate cap
-**File**: `src/be/migrations/455_workflow_run_origin_chain.sql` and `src/be/migrations/postgres/455_workflow_run_origin_chain.sql` (both new)
+**File**: `src/be/migrations/456_workflow_run_origin_chain.sql` and `src/be/migrations/postgres/456_workflow_run_origin_chain.sql` (both new)
 **Changes**: `ALTER TABLE workflow_runs ADD COLUMN originChain TEXT` and `ALTER TABLE agent_tasks ADD COLUMN originChain TEXT` (JSON arrays, null outside ontology chains). Server-set, never from `triggerData` or task input, the same rule migration 133 applied to `triggerType`.
 
 **File**: `src/workflows/origin-guard.ts` (new)

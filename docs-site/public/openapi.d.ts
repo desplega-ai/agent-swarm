@@ -34156,6 +34156,15 @@ export interface paths {
                         };
                     };
                 };
+                /** @description A row or task event run whose record the caller may not read */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
+                    };
+                };
                 /** @description Run not found */
                 404: {
                     headers: {

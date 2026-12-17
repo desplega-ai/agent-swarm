@@ -1952,7 +1952,7 @@ export async function createTaskExtended(
    * `readCommitted`: run the INSERT transaction at READ COMMITTED on Postgres
    * when it is the outermost transaction (decision D7 opt-down). Only the
    * unkeyed REST create sets it; see the comment at the transaction.
-   * `originChain`: the ontology origin chain (migration 455), server-set only;
+   * `originChain`: the ontology origin chain (migration 456), server-set only;
    * when absent the task inherits it from its run, run token or source task.
    */
   txMode?: { readCommitted?: boolean; originChain?: string[] },
@@ -6264,7 +6264,7 @@ export async function createWorkflowRun(data: {
   principal?: string;
   /** The schedule that triggered this run (migration 424). */
   scheduleId?: string;
-  /** Row and task event runs: the ontology origin chain (migration 455). Server-set only. */
+  /** Row and task event runs: the ontology origin chain (migration 456). Server-set only. */
   originChain?: string[];
 }): Promise<WorkflowRun> {
   const now = new Date().toISOString();

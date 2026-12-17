@@ -1,7 +1,7 @@
 /**
  * Loop guard for row and task events (`ONTOLOGY_EVENT_NAMES`). A run or task
  * started by an event carries the chain of workflows and actions it descends
- * from (`originChain`, migration 455; `objectChain` on a script's run token),
+ * from (`originChain`, migration 456; `objectChain` on a script's run token),
  * and every event its writes emit carries that chain back.
  */
 import { getStorage } from "../be/storage";

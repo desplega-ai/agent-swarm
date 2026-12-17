@@ -83731,6 +83731,16 @@
               }
             }
           },
+          "403": {
+            "description": "A row or task event run whose record the caller may not read",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Run not found",
             "content": {

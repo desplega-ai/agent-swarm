@@ -16,6 +16,7 @@ import { getStorage } from "../be/storage";
 import type { Workflow, WorkflowRun } from "../types";
 import { validateDefinition } from "../workflows/definition";
 import { workflowEventBus } from "../workflows/event-bus";
+import { ontologyRunReadError, redactOntologyRun } from "../workflows/ontology-access";
 
 const TEST_DB_PATH = `/tmp/test-app-row-events-${process.pid}.sqlite`;
 
@@ -238,5 +239,35 @@ describe("app row events", () => {
         nodes: [{ id: "w", type: "wait", config: { mode: "event", eventName: "task.completed" } }],
       }).valid,
     ).toBe(true);
+  });
+
+  test("a run reader without access to the record sees only the event envelope", () => {
+    const origin = { kind: "system", chain: [] };
+    const rowRun = {
+      triggerData: {
+        ...{ appId: "app-1", model: "issue", rowId: "r1", op: "updated" },
+        ...{ before: { title: "a" }, after: { title: "b" }, changed: ["title"] },
+        ...{ origin, delivery_id: "d1" },
+      },
+    };
+    const taskRun = {
+      triggerData: {
+        ...{ model: "swarm:task", rowId: "t1", op: "updated", before: { status: "pending" } },
+        ...{ after: { title: "x", requestedByUserId: "u-owner" }, changed: ["status"] },
+        ...{ origin, delivery_id: "d2" },
+      },
+    };
+    const grant = { grantsAll: false, verbs: new Set(["task.read.own"] as const) };
+    const outsider = { kind: "user" as const, userId: "u-other", grant };
+    expect(ontologyRunReadError(outsider, rowRun)).not.toBeNull();
+    expect(redactOntologyRun(outsider, rowRun).triggerData).toEqual({
+      ...{ appId: "app-1", model: "issue", rowId: "r1", op: "updated" },
+      ...{ changed: ["title"], delivery_id: "d1" },
+    });
+    expect(ontologyRunReadError(outsider, taskRun)).not.toBeNull();
+    expect(ontologyRunReadError({ ...outsider, userId: "u-owner" }, taskRun)).toBeNull();
+    expect(redactOntologyRun({ kind: "operator" }, rowRun)).toBe(rowRun);
+    const manual = { triggerData: { rowId: "r1", after: { title: "b" } } };
+    expect(redactOntologyRun(outsider, manual)).toBe(manual);
   });
 });
