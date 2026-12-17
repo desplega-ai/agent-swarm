@@ -139,7 +139,7 @@ The log is not a choke point (Current State, row 4), so the hook goes where stat
 **Changes**: the save check is not enough, since access can be revoked later. For the four names, `handleEventTrigger` re-runs the same read check per matching workflow at dispatch (`app.use` on `appId`; task read on the task) and skips with a logged reason when it fails.
 
 #### 4. Loop guard and rate cap
-**File**: `src/be/migrations/445_workflow_run_origin_chain.sql` and `src/be/migrations/postgres/445_workflow_run_origin_chain.sql` (both new)
+**File**: `src/be/migrations/455_workflow_run_origin_chain.sql` and `src/be/migrations/postgres/455_workflow_run_origin_chain.sql` (both new)
 **Changes**: `ALTER TABLE workflow_runs ADD COLUMN originChain TEXT` and `ALTER TABLE agent_tasks ADD COLUMN originChain TEXT` (JSON arrays, null outside ontology chains). Server-set, never from `triggerData` or task input, the same rule migration 133 applied to `triggerType`.
 
 **File**: `src/workflows/origin-guard.ts` (new)
@@ -164,7 +164,7 @@ Today the chart pins one API replica. With more than one: the event fires on the
 #### Rollout and rollback
 
 - Rollout: the emit is free when no workflow subscribes (one cached read per name). No flag needed; the new trigger names do nothing until someone saves a workflow with them.
-- Rollback: revert the PR. Migration 445 adds two nullable columns and stays. Saved workflows with the new names fail schema parse after a revert, so disable them first (`list-workflows`, filter by `eventName`).
+- Rollback: revert the PR. Migration 455 adds two nullable columns and stays. Saved workflows with the new names fail schema parse after a revert, so disable them first (`list-workflows`, filter by `eventName`).
 
 ### Success Criteria:
 

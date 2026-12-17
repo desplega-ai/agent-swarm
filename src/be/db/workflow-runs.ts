@@ -106,7 +106,7 @@ export async function getWorkflowRunPrincipalRow(
   return workflowsRepo().getRunPrincipal(runId);
 }
 
-/** The run's ontology origin chain (migration 445); empty outside row and task event chains. */
+/** The run's ontology origin chain (migration 455); empty outside row and task event chains. */
 export async function getWorkflowRunOriginChain(runId: string): Promise<string[]> {
   return parseOriginChain(await workflowsRepo().getRunOriginChain(runId));
 }
