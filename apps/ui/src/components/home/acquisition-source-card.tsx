@@ -102,7 +102,10 @@ function AdminAcquisitionSourceCard() {
           <X />
         </Button>
       }
-      footer="One tap. Your answer goes to the Agent Swarm team."
+      // AiAssistantFields carries its own note (AI_PROMPT_NOTE).
+      footer={
+        open === "ai_assistant" ? undefined : "One tap. Your answer goes to the Agent Swarm team."
+      }
       bodyClassName="flex flex-col gap-3 px-4 py-3"
     >
       <p className="text-sm">How did you hear about Agent Swarm?</p>

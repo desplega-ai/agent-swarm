@@ -138,6 +138,8 @@ test.describe("how did you hear about us", () => {
     await card.getByRole("radio", { name: "Claude Code", exact: true }).click();
     const asked = card.getByLabel("What did you ask? (optional)");
     await expect(asked).toHaveAttribute("maxlength", "200");
+    // One note: the AI fields' note replaces the card's generic footer.
+    await expect(card.getByText(/goes to the Agent Swarm team/)).toHaveCount(1);
     await expect(card.getByText("this text included, goes to the Agent Swarm team")).toBeVisible();
     await asked.fill("open source agent orchestration");
     await card.getByRole("button", { name: "Send" }).click();
@@ -278,7 +280,9 @@ test.describe("how did you hear about us", () => {
     await popup.getByRole("button", { name: "9 out of 10" }).click();
     await popup.getByRole("radio", { name: "An AI assistant" }).click();
     await popup.getByRole("radio", { name: "Perplexity", exact: true }).click();
-    await expect(popup.getByText("this text included, goes to the Agent Swarm team")).toBeVisible();
+    // One note: the popup's footer already says Submit sends these answers.
+    await expect(popup.getByText(/goes to the Agent Swarm team/)).toHaveCount(0);
+    await expect(popup.getByText(/Submit sends these answers to Desplega/)).toBeVisible();
     const asked = popup.getByRole("textbox", { name: "What did you ask?" });
     await asked.focus();
     await page.keyboard.insertText("p".repeat(201));
@@ -301,6 +305,9 @@ test.describe("how did you hear about us", () => {
     await page.goto("/setup?step=source");
     await page.getByRole("radio", { name: /^An AI assistant/ }).check({ force: true });
     await page.getByRole("radio", { name: "ChatGPT", exact: true }).click();
+    // One note: the AI fields' note replaces the step's generic footer.
+    await expect(page.getByText(/goes to the Agent Swarm team/)).toHaveCount(1);
+    await expect(page.getByText(/this text included, goes to the Agent Swarm team/)).toBeVisible();
     const asked = page.getByLabel("What did you ask? (optional)");
     await asked.fill("tools to run many coding agents");
     await asked.blur();

@@ -212,10 +212,13 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
           status={<SaveIndicator phase={answerSave.phase} error={answerSave.error} />}
         />
       ) : null}
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        Your answer goes to the Agent Swarm team. Telemetry gets only the category.
-        {hasText ? null : <SaveIndicator phase={answerSave.phase} error={answerSave.error} />}
-      </p>
+      {/* AiAssistantFields carries its own note (AI_PROMPT_NOTE) and save indicator. */}
+      {pick === "ai_assistant" ? null : (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Your answer goes to the Agent Swarm team. Telemetry gets only the category.
+          {hasText ? null : <SaveIndicator phase={answerSave.phase} error={answerSave.error} />}
+        </p>
+      )}
     </SetupCard>
   );
 }

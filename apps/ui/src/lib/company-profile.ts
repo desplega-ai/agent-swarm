@@ -81,8 +81,9 @@ export const AI_ASSISTANTS = [
 ] as const;
 export type AiAssistant = (typeof AI_ASSISTANTS)[number]["value"];
 
-/** Shown under "What did you ask?": the text goes to the team, unlike telemetry's category-only answer. */
-export const AI_PROMPT_NOTE = "Your answer, this text included, goes to the Agent Swarm team.";
+/** Shown under "What did you ask?" in place of the surface's generic note, so only one renders. */
+export const AI_PROMPT_NOTE =
+  "Your answer, this text included, goes to the Agent Swarm team. Telemetry gets only the category.";
 
 /** `ACQUISITION_SOURCES` in a random order, with "Other" last: a fixed order biases answers. */
 export function shuffledAcquisitionSources(): ProfileOption<AcquisitionSource>[] {
