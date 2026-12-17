@@ -496,4 +496,165 @@ describe("patchTriageCaches", () => {
     expect(doneTotal(client, "mine")).toBe(0);
     expect(ids(client, sectionKey("done", "mine", withoutSlack))).toBeUndefined();
   });
+
+  // B4: caching running UI task A under comb,slack,ui, hiding Slack, then caching A
+  // completed in comb,ui Inbox must classify A consistently per tree in both cache orders
+  // so reading A decrements Inbox rather than clearing unrelated task B's Working count.
+  test("B4: running UI task A cached before hiding Slack then completed in comb,ui Inbox does not clear B's Working count in either cache order", () => {
+    setSessionsShow("mine");
+    const withSlack = ["comb", "slack", "ui"];
+    const withoutSlack = ["comb", "ui"];
+
+    for (const order of ["working-then-inbox", "inbox-then-working"] as const) {
+      const client = new QueryClient();
+      const runningA = row("ui-a", "2026-10-22T10:00:00.000Z", {
+        root: { id: "ui-a", key: "shared/task:ui-a/", source: "ui" } as never,
+        latestStatus: "in_progress",
+        needsYou: false,
+        groupKey: "shared/",
+      });
+      const completedA = row("ui-a", "2026-10-22T10:00:00.000Z", {
+        root: { id: "ui-a", key: "shared/task:ui-a/", source: "ui" } as never,
+        latestStatus: "completed",
+        needsYou: false,
+        groupKey: "shared/",
+      });
+
+      const cacheWorking = () =>
+        client.setQueryData(sectionKey("working", "mine", withSlack), page(runningA));
+      const cacheInbox = () =>
+        client.setQueryData(sectionKey("inbox", "mine", withoutSlack), page(completedA));
+
+      if (order === "working-then-inbox") {
+        cacheWorking();
+        cacheInbox();
+      } else {
+        cacheInbox();
+        cacheWorking();
+      }
+
+      client.setQueryData(sessionTreeKey(USER, "mine", withoutSlack), {
+        groups: [],
+        inbox: { total: 1, unread: 1, running: 0, needsYou: 0 },
+        working: { total: 1, unread: 1, running: 1, needsYou: 0 },
+        later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+        done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+        noGroup: { total: 2, unread: 2, running: 1, needsYou: 0 },
+      } as unknown as SessionTreeResponse);
+      client.setQueryData(sessionTreeKey(USER, "mine", withSlack), {
+        groups: [],
+        inbox: { total: 0, unread: 0, running: 0, needsYou: 0 },
+        working: { total: 2, unread: 2, running: 2, needsYou: 0 },
+        later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+        done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+        noGroup: { total: 2, unread: 2, running: 2, needsYou: 0 },
+      } as unknown as SessionTreeResponse);
+
+      const ctx = patchTriageCaches(client, USER, new Set(["ui-a"]), { kind: "read" });
+
+      const visibleTree = client.getQueryData<SessionTreeResponse>(
+        sessionTreeKey(USER, "mine", withoutSlack),
+      );
+      expect(visibleTree?.inbox.unread).toBe(0);
+      expect(visibleTree?.working.unread).toBe(1);
+      expect(visibleTree?.noGroup.unread).toBe(1);
+
+      const slackTree = client.getQueryData<SessionTreeResponse>(
+        sessionTreeKey(USER, "mine", withSlack),
+      );
+      expect(slackTree?.inbox.unread).toBe(0);
+      expect(slackTree?.working.unread).toBe(1);
+      expect(slackTree?.noGroup.unread).toBe(1);
+
+      rollBackTriageCaches(client, ctx);
+
+      const visibleRestored = client.getQueryData<SessionTreeResponse>(
+        sessionTreeKey(USER, "mine", withoutSlack),
+      );
+      expect(visibleRestored?.inbox.unread).toBe(1);
+      expect(visibleRestored?.working.unread).toBe(1);
+      expect(visibleRestored?.noGroup.unread).toBe(2);
+
+      const slackRestored = client.getQueryData<SessionTreeResponse>(
+        sessionTreeKey(USER, "mine", withSlack),
+      );
+      expect(slackRestored?.inbox.unread).toBe(0);
+      expect(slackRestored?.working.unread).toBe(2);
+      expect(slackRestored?.noGroup.unread).toBe(2);
+    }
+  });
+
+  test("B4: within the same showSource filter, fresher page wins over stale Working or stale unread copy in both cache orders", () => {
+    setSessionsShow("mine");
+    const shown = ["comb", "ui"];
+
+    for (const order of ["stale-first", "fresh-first"] as const) {
+      const client = new QueryClient();
+      const staleRunning = row("ui-a", "2026-10-22T10:00:00.000Z", {
+        root: { id: "ui-a", key: "shared/task:ui-a/", source: "ui" } as never,
+        latestStatus: "in_progress",
+        needsYou: false,
+        groupKey: "shared/",
+      });
+      const freshCompleted = row("ui-a", "2026-10-22T10:05:00.000Z", {
+        root: { id: "ui-a", key: "shared/task:ui-a/", source: "ui" } as never,
+        latestStatus: "completed",
+        needsYou: false,
+        groupKey: "shared/",
+      });
+      const staleUnread = row("ui-r", "2026-10-22T10:00:00.000Z", {
+        root: { id: "ui-r", key: "shared/task:ui-r/", source: "ui" } as never,
+        latestStatus: "completed",
+        readState: "unread",
+        groupKey: "shared/",
+      });
+      const freshRead = row("ui-r", "2026-10-22T10:05:00.000Z", {
+        root: { id: "ui-r", key: "shared/task:ui-r/", source: "ui" } as never,
+        latestStatus: "completed",
+        readState: "read",
+        groupKey: "shared/",
+      });
+
+      const cacheStale = () =>
+        client.setQueryData(sectionKey("working", "mine", shown), page(staleRunning, staleUnread), {
+          updatedAt: 1000,
+        });
+      const cacheFresh = () =>
+        client.setQueryData(sectionKey("inbox", "mine", shown), page(freshCompleted, freshRead), {
+          updatedAt: 2000,
+        });
+
+      if (order === "stale-first") {
+        cacheStale();
+        cacheFresh();
+      } else {
+        cacheFresh();
+        cacheStale();
+      }
+
+      client.setQueryData(sessionTreeKey(USER, "mine", shown), {
+        groups: [],
+        inbox: { total: 2, unread: 1, running: 0, needsYou: 0 },
+        working: { total: 1, unread: 1, running: 1, needsYou: 0 },
+        later: { total: 0, unread: 0, running: 0, needsYou: 0 },
+        done: { total: 0, unread: 0, running: 0, needsYou: 0 },
+        noGroup: { total: 3, unread: 2, running: 1, needsYou: 0 },
+      } as unknown as SessionTreeResponse);
+
+      const ctx = patchTriageCaches(client, USER, new Set(["ui-a", "ui-r"]), { kind: "read" });
+
+      const patched = client.getQueryData<SessionTreeResponse>(sessionTreeKey(USER, "mine", shown));
+      expect(patched?.inbox.unread).toBe(0);
+      expect(patched?.working.unread).toBe(1);
+      expect(patched?.noGroup.unread).toBe(1);
+
+      rollBackTriageCaches(client, ctx);
+      const restored = client.getQueryData<SessionTreeResponse>(
+        sessionTreeKey(USER, "mine", shown),
+      );
+      expect(restored?.inbox.unread).toBe(1);
+      expect(restored?.working.unread).toBe(1);
+      expect(restored?.noGroup.unread).toBe(2);
+    }
+  });
 });

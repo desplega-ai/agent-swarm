@@ -12,7 +12,8 @@
  *   bun scripts/bench/session-switch-seed.ts --sqlite /tmp/bench-switch.sqlite --roots 10000 --manifest /tmp/bench-manifest.json
  *   bun scripts/bench/session-switch-seed.ts --postgres postgres://... --roots 10000 --manifest /tmp/bench-manifest.json
  */
-import { writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, statSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type SqlQuery, sql, sqlJoin } from "@desplega/storage";
 import { defaultAssetKey } from "../../src/assets/key";
@@ -444,6 +445,94 @@ export function isVerifiedBenchDatabase(state: ExistingDbState): boolean {
   );
 }
 
+const REQUIRED_SWARM_TABLES = [
+  "_migrations",
+  "agent_tasks",
+  "session_summaries",
+  "users",
+  "agents",
+  "swarm_config",
+  "workflows",
+  "scheduled_tasks",
+] as const;
+
+/**
+ * Inspect an existing SQLite file read-only before `initDb` opens it, so we
+ * never apply migrations or write fixtures into an unrelated or populated
+ * non-bench SQLite file (or a non-SQLite file).
+ */
+export function assertSqliteTargetSafeBeforeInit(
+  sqlitePath: string,
+  opts: { roots: number; force: boolean },
+): void {
+  if (!existsSync(sqlitePath) || statSync(sqlitePath).size === 0) return;
+
+  let ro: Database | undefined;
+  let objects: Array<{ name: string; type: string }>;
+  try {
+    ro = new Database(sqlitePath, { readonly: true });
+    objects = ro
+      .query<{ name: string; type: string }, []>(
+        "SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+      )
+      .all();
+  } catch (err) {
+    ro?.close();
+    throw new Error(
+      `Refusing to seed existing non-SQLite or unreadable file (${sqlitePath}): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  try {
+    if (objects.length === 0) return;
+
+    const tableNames = new Set(objects.filter((o) => o.type === "table").map((o) => o.name));
+    const missing = REQUIRED_SWARM_TABLES.filter((t) => !tableNames.has(t));
+    if (missing.length > 0) {
+      throw new Error(
+        `Refusing to seed unrelated existing SQLite database (${sqlitePath}): ` +
+          `found ${objects.length} schema object(s) without required agent-swarm tables (${missing.join(", ")}). ` +
+          `Point at a new or empty disposable SQLite path, or omit --sqlite to use a temporary file.`,
+      );
+    }
+
+    const count = (query: string): number =>
+      Number(ro.query<{ cnt: number }, []>(query).get()?.cnt ?? 0);
+    const benchAgentIds = AGENTS.map((a) => `'${a.id}'`).join(", ");
+    const state: ExistingDbState = {
+      tasks: count("SELECT COUNT(*) AS cnt FROM agent_tasks"),
+      sessions: count("SELECT COUNT(*) AS cnt FROM session_summaries"),
+      users: count("SELECT COUNT(*) AS cnt FROM users"),
+      agents: count("SELECT COUNT(*) AS cnt FROM agents"),
+      config: count("SELECT COUNT(*) AS cnt FROM swarm_config"),
+      workflows: count("SELECT COUNT(*) AS cnt FROM workflows"),
+      schedules: count("SELECT COUNT(*) AS cnt FROM scheduled_tasks"),
+      hasBenchMarker:
+        count(
+          `SELECT COUNT(*) AS cnt FROM swarm_config WHERE key = '${BENCH_FIXTURE_CONFIG_KEY}' AND value = '${BENCH_FIXTURE_CONFIG_VALUE}'`,
+        ) > 0,
+      hasBenchOrgName:
+        count(
+          "SELECT COUNT(*) AS cnt FROM swarm_config WHERE key = 'SWARM_ORG_NAME' AND value = 'Bench Organization'",
+        ) > 0,
+      benchTargetTasks: count(
+        "SELECT COUNT(*) AS cnt FROM agent_tasks WHERE title LIKE 'Target Session %'",
+      ),
+      nonBenchUsers: count(
+        "SELECT COUNT(*) AS cnt FROM users WHERE email IS NULL OR email NOT LIKE '%@bench.local' OR id NOT LIKE 'benchuser%'",
+      ),
+      nonBenchAgents: count(
+        `SELECT COUNT(*) AS cnt FROM agents WHERE id NOT IN (${benchAgentIds})`,
+      ),
+    };
+
+    if (!opts.force && state.sessions >= opts.roots) return;
+    assertSafeToSeedFixtures(state, "sqlite");
+  } finally {
+    ro.close();
+  }
+}
+
 export function assertSafeToSeedFixtures(
   state: ExistingDbState,
   backend: "sqlite" | "postgres",
@@ -551,8 +640,13 @@ async function main(args: SeedArgs) {
     process.env.DATABASE_URL = postgresUrl!;
     await startPostgres();
   } else {
-    // Prevent ambient DATABASE_URL from hijacking or rejecting SQLite mode.
+    // Prevent ambient DATABASE_URL / DATABASE_PASSWORD from hijacking SQLite mode.
     delete process.env.DATABASE_URL;
+    delete process.env.DATABASE_PASSWORD;
+    assertSqliteTargetSafeBeforeInit(args.sqlite!, {
+      roots: ROOTS,
+      force: Boolean(args.force),
+    });
     initDb(args.sqlite!);
   }
 

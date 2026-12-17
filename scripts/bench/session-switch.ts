@@ -369,12 +369,16 @@ async function startLocalApi(opts: {
   }
   if (opts.postgresUrl) {
     env.DATABASE_URL = opts.postgresUrl;
+    env.DATABASE_PATH = "";
   } else if (opts.sqlitePath) {
+    // Explicit empty DATABASE_URL + --no-env-file prevent Bun from auto-loading
+    // DATABASE_URL from <repoDir>/.env and silently switching to Postgres.
+    env.DATABASE_URL = "";
     env.DATABASE_PATH = opts.sqlitePath;
   }
 
   const logWriter = Bun.file(apiLogPath).writer();
-  const child = Bun.spawn(["bun", "--no-orphans", "run", "src/http.ts"], {
+  const child = Bun.spawn(["bun", "--no-env-file", "--no-orphans", "run", "src/http.ts"], {
     cwd: opts.repoDir,
     env,
     stdout: "pipe",
@@ -994,7 +998,7 @@ async function main(args: BenchArgs) {
     }
 
     let manifestPath = args.manifest;
-    let sqlitePath = args.sqlite;
+    let sqlitePath = args.sqlite ? resolve(args.sqlite) : undefined;
     // Never fall back to ambient DATABASE_URL / DATABASE_PATH: default runs
     // always target a disposable temporary DB unless explicitly selected.
     let postgresUrl = args.postgres;
@@ -1003,10 +1007,11 @@ async function main(args: BenchArgs) {
     if (!manifestPath) {
       manifestPath = join(tmpDir, "manifest.json");
       if (backend === "sqlite") {
-        sqlitePath = sqlitePath ? resolve(sqlitePath) : join(tmpDir, "bench.sqlite");
+        sqlitePath = sqlitePath ?? join(tmpDir, "bench.sqlite");
         await runCmd(
           [
             "bun",
+            "--no-env-file",
             seedScriptPath,
             "--sqlite",
             sqlitePath,
@@ -1025,6 +1030,7 @@ async function main(args: BenchArgs) {
         await runCmd(
           [
             "bun",
+            "--no-env-file",
             seedScriptPath,
             "--postgres-env",
             "--roots",

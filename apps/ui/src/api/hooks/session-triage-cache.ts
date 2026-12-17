@@ -155,6 +155,40 @@ function parseShowSource(raw: string | undefined): Set<string> | null {
   return new Set(raw ? raw.split(",") : []);
 }
 
+function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const item of a) {
+    if (!b.has(item)) return false;
+  }
+  return true;
+}
+
+function rowGroupKey(row: SessionListItem): string | undefined {
+  return row.groupKey ?? (row.root?.key ? groupKeyOf(row.root.key) : undefined);
+}
+
+function isWorkingRow(row: SessionListItem): boolean {
+  return (
+    row.latestStatus !== undefined && !TERMINAL_STATUSES.has(row.latestStatus) && !row.needsYou
+  );
+}
+
+interface RowCandidateRank {
+  exactSources: boolean;
+  exactView: boolean;
+  updatedAt: number;
+  lastActivityAt: string;
+}
+
+/** Positive if `a` should supersede `b`, negative if `b` wins, 0 on an exact tie. */
+function compareCandidateRank(a: RowCandidateRank, b: RowCandidateRank): number {
+  if (a.exactSources !== b.exactSources) return a.exactSources ? 1 : -1;
+  if (a.exactView !== b.exactView) return a.exactView ? 1 : -1;
+  if (a.updatedAt !== b.updatedAt) return a.updatedAt - b.updatedAt;
+  if (a.lastActivityAt !== b.lastActivityAt) return a.lastActivityAt > b.lastActivityAt ? 1 : -1;
+  return 0;
+}
+
 /**
  * Whether `row` (taken from a cached list page with `params`) belongs to a tree
  * filtered to `treeShown` sources. Uses the row's effective source when known,
@@ -291,9 +325,26 @@ export function patchTriageCaches(
   ids: Set<string>,
   action: TriageAction,
 ): TriageContext {
-  const pages = queryClient.getQueriesData<SessionsListResponse>({
-    queryKey: [...SESSION_LIST_KEY, userId],
-  });
+  // Capture pre-patch page snapshots and their `dataUpdatedAt` timestamps before
+  // `setQueryData` below mutates them.
+  const listEntries: Array<{
+    key: QueryKey;
+    params: SessionListParams | undefined;
+    page: SessionsListResponse;
+    updatedAt: number;
+  }> = [];
+  for (const query of queryClient
+    .getQueryCache()
+    .findAll({ queryKey: [...SESSION_LIST_KEY, userId] })) {
+    const page = query.state.data as SessionsListResponse | undefined;
+    if (!page) continue;
+    listEntries.push({
+      key: query.queryKey,
+      params: sessionListParamsOf(query.queryKey),
+      page,
+      updatedAt: query.state.dataUpdatedAt,
+    });
+  }
   const patch = optimisticRow(action);
   const details: TriageContext["details"] = [];
   const parked = (state: SessionReadState | undefined) => state === "later" || state === "done";
@@ -310,9 +361,9 @@ export function patchTriageCaches(
   // A row that leaves its list (Done or Later out of the Inbox and the
   // groups, back to the Inbox out of Later and Done) drops out at once, so
   // the next row moves up. The other rows show the new state.
-  for (const [key, page] of pages) {
-    if (!page?.sessions.some((row) => ids.has(row.root.id))) continue;
-    const holds = listHolds(sessionListParamsOf(key), patch.readState);
+  for (const { key, params, page } of listEntries) {
+    if (!page.sessions.some((row) => ids.has(row.root.id))) continue;
+    const holds = listHolds(params, patch.readState);
     const change: PageChange = { key, patched: new Map(), removed: [] };
     const sessions: SessionListItem[] = [];
     page.sessions.forEach((row, index) => {
@@ -339,19 +390,38 @@ export function patchTriageCaches(
     const current = getSessionsShow();
     const currentShown = new Set(getSessionsShownSources());
     for (const view of ["mine", "all"] as const) {
-      const moved = new Map<string, SessionListItem>();
-      for (const [key, page] of pages) {
-        const params = sessionListParamsOf(key);
-        if (!viewCovers(view, sessionListView(params))) continue;
-        for (const row of page?.sessions ?? []) {
-          if (
-            ids.has(row.root.id) &&
-            row.readState !== section &&
-            !moved.has(row.root.id) &&
-            rowMatchesTreeSources(row, params, currentShown)
-          ) {
-            moved.set(row.root.id, { ...row, ...patch });
+      const best = new Map<
+        string,
+        {
+          row: SessionListItem;
+          params: SessionListParams | undefined;
+          rank: RowCandidateRank;
+        }
+      >();
+      for (const { params, page, updatedAt } of listEntries) {
+        const pageView = sessionListView(params);
+        if (!viewCovers(view, pageView)) continue;
+        const pageShown = parseShowSource(params?.showSource);
+        const exactSources = pageShown !== null && sameStringSet(pageShown, currentShown);
+        const exactView = pageView === view;
+        for (const row of page.sessions) {
+          if (!ids.has(row.root.id)) continue;
+          const rank: RowCandidateRank = {
+            exactSources,
+            exactView,
+            updatedAt,
+            lastActivityAt: row.lastActivityAt,
+          };
+          const prev = best.get(row.root.id);
+          if (!prev || compareCandidateRank(rank, prev.rank) > 0) {
+            best.set(row.root.id, { row, params, rank });
           }
+        }
+      }
+      const moved = new Map<string, SessionListItem>();
+      for (const [id, { row, params }] of best) {
+        if (row.readState !== section && rowMatchesTreeSources(row, params, currentShown)) {
+          moved.set(id, { ...row, ...patch });
         }
       }
       if (moved.size === 0) continue;
@@ -387,29 +457,78 @@ export function patchTriageCaches(
       const filter = treeFilterOf(treeKey);
       if (!filter) continue;
       const { view, shown: treeShown } = filter;
-      const readRows = new Map<string, { row: SessionListItem; sectionVisible: boolean }>();
-      for (const [key, page] of pages) {
-        const params = sessionListParamsOf(key);
-        if (!viewCovers(view, sessionListView(params))) continue;
-        for (const row of page?.sessions ?? []) {
-          if (!ids.has(row.root.id) || row.readState !== "unread") continue;
-          const gk = row.groupKey ?? (row.root?.key ? groupKeyOf(row.root.key) : undefined);
+      // Classify each read id from one consistent row per tree: only pages matching
+      // this tree's showSource filter participate, and when multiple cached pages
+      // contain the same id, the exact-view / freshest snapshot wins regardless of
+      // cache order. Contradictory same-rank ties skip optimistic decrements so the
+      // debounced tree refetch reconciles without clearing an unrelated count.
+      const readCandidates = new Map<
+        string,
+        {
+          row: SessionListItem;
+          sectionVisible: boolean;
+          groupedSchedule: boolean;
+          rank: RowCandidateRank;
+          ambiguous: boolean;
+        }
+      >();
+      for (const { params, page, updatedAt } of listEntries) {
+        const pageView = sessionListView(params);
+        if (!viewCovers(view, pageView)) continue;
+        const pageShown = parseShowSource(params?.showSource);
+        if (pageShown === null || !sameStringSet(pageShown, treeShown)) continue;
+        const exactView = pageView === view;
+        for (const row of page.sessions) {
+          if (!ids.has(row.root.id)) continue;
+          const gk = rowGroupKey(row);
           const sectionVisible = rowMatchesTreeSources(row, params, treeShown);
           const groupedSchedule = Boolean(row.root?.scheduleId) && isUserGroupKey(gk);
-          if (!sectionVisible && !groupedSchedule) continue;
-          const prev = readRows.get(row.root.id);
-          if (!prev || (!prev.sectionVisible && sectionVisible)) {
-            readRows.set(row.root.id, { row, sectionVisible });
+          const rank: RowCandidateRank = {
+            exactSources: true,
+            exactView,
+            updatedAt,
+            lastActivityAt: row.lastActivityAt,
+          };
+          const prev = readCandidates.get(row.root.id);
+          if (!prev) {
+            readCandidates.set(row.root.id, {
+              row,
+              sectionVisible,
+              groupedSchedule,
+              rank,
+              ambiguous: false,
+            });
+            continue;
+          }
+          const cmp = compareCandidateRank(rank, prev.rank);
+          if (cmp > 0) {
+            readCandidates.set(row.root.id, {
+              row,
+              sectionVisible,
+              groupedSchedule,
+              rank,
+              ambiguous: false,
+            });
+          } else if (cmp === 0) {
+            const agrees =
+              prev.row.readState === row.readState &&
+              isWorkingRow(prev.row) === isWorkingRow(row) &&
+              rowGroupKey(prev.row) === gk &&
+              prev.sectionVisible === sectionVisible &&
+              prev.groupedSchedule === groupedSchedule;
+            if (!agrees) prev.ambiguous = true;
           }
         }
       }
-      if (readRows.size === 0) continue;
+      if (readCandidates.size === 0) continue;
       let rawInboxDec = 0;
       let rawWorkingDec = 0;
       let rawNoGroupDec = 0;
       const rawGroupDecs = new Map<string, number>();
-      for (const { row, sectionVisible } of readRows.values()) {
-        const gk = row.groupKey ?? (row.root?.key ? groupKeyOf(row.root.key) : undefined);
+      for (const { row, sectionVisible, groupedSchedule, ambiguous } of readCandidates.values()) {
+        if (ambiguous || row.readState !== "unread") continue;
+        if (!sectionVisible && !groupedSchedule) continue;
+        const gk = rowGroupKey(row);
         const inNoGroup = !gk || isNoGroupKey(gk, userId);
         const isSource = !!gk && sourceOfGroupKey(gk) !== null;
         const inResource =
@@ -418,12 +537,8 @@ export function patchTriageCaches(
         // No group, source groups, and the viewer's resource groups. Running rows
         // without `needsYou` belong to Working, not Inbox.
         const inInbox = inNoGroup || isSource || inResource;
-        const isWorking =
-          row.latestStatus !== undefined &&
-          !TERMINAL_STATUSES.has(row.latestStatus) &&
-          !row.needsYou;
         if (sectionVisible && inInbox) {
-          if (isWorking) rawWorkingDec++;
+          if (isWorkingRow(row)) rawWorkingDec++;
           else rawInboxDec++;
         }
         if (sectionVisible && inNoGroup) {

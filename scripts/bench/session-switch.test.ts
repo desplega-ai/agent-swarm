@@ -395,4 +395,161 @@ describe("scripts/bench/session-switch safety (B7)", () => {
     },
     CHILD_PROCESS_TEST_BUDGET_MS,
   );
+
+  test(
+    "SQLite mode spawned API ignores DATABASE_URL in repoDir/.env (Bun auto-load)",
+    async () => {
+      const workDir = makeTempDir("bench-sqlite-dotenv");
+      const fakeRepo = join(workDir, "repo");
+      mkdirSync(join(fakeRepo, "src"), { recursive: true });
+      const dbPath = join(workDir, "bench.sqlite");
+      const manifestPath = join(workDir, "manifest.json");
+      const recordPath = join(workDir, "api-env.json");
+      const dotenvPgUrl = "postgres://dotenvuser:dotenvsecret@dotenv.example.invalid:5432/dotenvdb";
+
+      writeFileSync(join(fakeRepo, ".env"), `DATABASE_URL=${dotenvPgUrl}\n`);
+      writeFileSync(
+        join(fakeRepo, "src/http.ts"),
+        `import { writeFileSync } from "node:fs";
+import { selectStorageEngine } from ${JSON.stringify(join(REPO_ROOT, "src/be/storage-root.ts"))};
+writeFileSync(
+  ${JSON.stringify(recordPath)},
+  JSON.stringify({
+    databaseUrl: process.env.DATABASE_URL ?? null,
+    databasePath: process.env.DATABASE_PATH ?? null,
+    engine: selectStorageEngine(),
+  }),
+);
+process.exit(1);
+`,
+      );
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({
+          backend: "sqlite",
+          counts: { sessions: 24, tasks: 24 },
+          targets: [],
+        }),
+      );
+
+      const env: Record<string, string | undefined> = { ...process.env };
+      delete env.DATABASE_URL;
+      delete env.DATABASE_PATH;
+
+      const res = await runChild(
+        [
+          process.execPath,
+          BENCH_SCRIPT,
+          "--backend",
+          "sqlite",
+          "--repo-dir",
+          fakeRepo,
+          "--sqlite",
+          dbPath,
+          "--manifest",
+          manifestPath,
+          "--ui-url",
+          "http://127.0.0.1:1",
+        ],
+        { cwd: REPO_ROOT, env },
+      );
+
+      expect(res.exitCode).not.toBe(0);
+      expect(existsSync(recordPath)).toBe(true);
+      const recorded = JSON.parse(readFileSync(recordPath, "utf8")) as {
+        databaseUrl: string | null;
+        databasePath: string | null;
+        engine: string;
+      };
+      expect(recorded.engine).toBe("sqlite");
+      expect(recorded.databasePath).toBe(dbPath);
+      expect(recorded.databaseUrl ?? "").not.toContain("dotenv.example.invalid");
+      expect(recorded.databaseUrl ?? "").not.toContain("dotenvsecret");
+      expect(`${res.stdout}\n${res.stderr}`).not.toContain("dotenvsecret");
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
+  test(
+    "session-switch-seed refuses a populated unrelated SQLite file and leaves it untouched (with or without --force)",
+    async () => {
+      const workDir = makeTempDir("bench-unrelated-sqlite");
+      const dbPath = join(workDir, "notes.sqlite");
+      const textFilePath = join(workDir, "plain.sqlite");
+      const manifestPath = join(workDir, "manifest.json");
+
+      // Populate an unrelated SQLite DB (no agent-swarm schema tables at all).
+      const initDbFile = new Database(dbPath, { create: true });
+      initDbFile.run("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
+      initDbFile.run("INSERT INTO notes (id, body) VALUES (1, 'keep me'), (2, 'unrelated data')");
+      initDbFile.close();
+
+      writeFileSync(textFilePath, "not a sqlite database\n");
+
+      for (const extraArgs of [[], ["--force"]]) {
+        const res = await runChild(
+          [
+            process.execPath,
+            SEED_SCRIPT,
+            "--sqlite",
+            dbPath,
+            "--roots",
+            "24",
+            "--manifest",
+            manifestPath,
+            ...extraArgs,
+          ],
+          {
+            cwd: REPO_ROOT,
+            env: { ...process.env, DATABASE_URL: undefined, DATABASE_PATH: undefined },
+          },
+        );
+        expect(res.exitCode).not.toBe(0);
+        expect(res.stderr).toMatch(/unrelated|non-bench|refus/i);
+        expect(existsSync(manifestPath)).toBe(false);
+      }
+
+      // Confirm ZERO agent-swarm migrations or benchmark rows touched the unrelated file.
+      const ro = new Database(dbPath, { readonly: true });
+      try {
+        const tables = ro
+          .query<{ name: string }, []>(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+          )
+          .all()
+          .map((t) => t.name);
+        expect(tables).toEqual(["notes"]);
+        const notes = ro
+          .query<{ id: number; body: string }, []>("SELECT id, body FROM notes ORDER BY id")
+          .all();
+        expect(notes).toEqual([
+          { id: 1, body: "keep me" },
+          { id: 2, body: "unrelated data" },
+        ]);
+      } finally {
+        ro.close();
+      }
+
+      // Also refuse a non-SQLite file without modifying its bytes.
+      const textRes = await runChild(
+        [
+          process.execPath,
+          SEED_SCRIPT,
+          "--sqlite",
+          textFilePath,
+          "--roots",
+          "24",
+          "--manifest",
+          manifestPath,
+        ],
+        {
+          cwd: REPO_ROOT,
+          env: { ...process.env, DATABASE_URL: undefined, DATABASE_PATH: undefined },
+        },
+      );
+      expect(textRes.exitCode).not.toBe(0);
+      expect(readFileSync(textFilePath, "utf8")).toBe("not a sqlite database\n");
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
 });
