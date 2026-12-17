@@ -327,7 +327,7 @@
       }
     },
     "Tabs": {
-      "description": "Tabbed sections. POSITIONAL children: children[i] is the body of tabs[i], so declare exactly as many children as tabs, in the same order. Only the active tab is visible but every child stays mounted, so polled Tables in background tabs keep their data warm. The active key is mirrored into state at `/ui/<id>/tab`, so other components can bind `{ \"$state\": \"/ui/<id>/tab\" }`. `defaultTab` picks the initial key (defaults to the first tab). Tab entries take an optional `icon` and `count` (a small count pill; a literal or a bound number). `variant: \"segmented\"` renders a compact segmented control instead of the tab strip (same state and warm panels).",
+      "description": "Tabbed sections. POSITIONAL children: children[i] is the body of tabs[i], so declare exactly as many children as tabs, in the same order. Only the active tab is visible but every child stays mounted, so polled Tables in background tabs keep their data warm. The active key is mirrored into state at `/ui/<id>/tab`, so other components can bind `{ \"$state\": \"/ui/<id>/tab\" }`. `defaultTab` picks the initial key (defaults to the first tab). Tab entries take an optional `icon` and `count` (a small count pill; a literal or a bound number). `variant: \"segmented\"` renders a compact segmented control instead of the tab strip (same state and warm panels). `fill: true` makes Tabs grow to the remaining height of a `fill`-aware parent and passes that height to the active panel, so a `fill` child (e.g. an ObjectEmbed) fills it.",
       "slots": ["default"],
       "props": {
         "$schema": "http://json-schema.org/draft-07/schema#",
@@ -407,6 +407,9 @@
           "variant": {
             "type": "string",
             "enum": ["line", "segmented"]
+          },
+          "fill": {
+            "type": "boolean"
           }
         },
         "required": ["id", "tabs"],
@@ -3620,7 +3623,7 @@
       }
     },
     "ObjectEmbed": {
-      "description": "One board (Excalidraw) or sheet (formula grid) by `objectId`, editable in place by the viewer. Create the object with `ctx.boards.create` / `ctx.sheets.create` (or the board-* / sheet-* tools) on the swarm's shared drive and put its id here. Sheet edits and TSV pastes go to the server, which recalculates formulas; a formula cell shows its result and edits as its formula. A board autosaves 1.5 s after the last edit, and when someone else saved first it offers Keep mine / Take theirs. Both views poll every 4 s, so agent writes show up. `height` 160-1200 px (default 480); `readOnly` disables edits; `tab` opens a sheet tab; `range` (e.g. `Tasks!B2:F20`) shows only that window. A missing object, or one off the shared drive, shows an error with a copy-id button.",
+      "description": "One board (Excalidraw) or sheet (formula grid) by `objectId`, editable in place by the viewer. Create the object with `ctx.boards.create` / `ctx.sheets.create` (or the board-* / sheet-* tools) on the swarm's shared drive and put its id here. Sheet edits and TSV pastes go to the server, which recalculates formulas; a formula cell shows its result and edits as its formula. A board autosaves 1.5 s after the last edit, and when someone else saved first it offers Keep mine / Take theirs. Both views poll every 4 s, so agent writes show up. A board opens zoomed to fit its whole content (never above 100%). `height` 160-1200 px (default 480); `fill: true` grows the embed to the remaining height of a `fill`-aware parent, with `height` as the minimum; `readOnly` disables edits; `tab` opens a sheet tab; `range` (e.g. `Tasks!B2:F20`) shows only that window. A missing object, or one off the shared drive, shows an error with a copy-id button.",
       "props": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
@@ -3634,6 +3637,9 @@
             "type": "integer",
             "minimum": 160,
             "maximum": 1200
+          },
+          "fill": {
+            "type": "boolean"
           },
           "readOnly": {
             "type": "boolean"

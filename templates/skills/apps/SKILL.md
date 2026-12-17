@@ -1378,7 +1378,7 @@ The tool returns `{ appId, url: "/apps/<id>" }`. Open that URL to verify the liv
 
 ## Embed a sheet or board
 
-`{ "type": "ObjectEmbed", "props": { "objectId": "<object id>" } }` shows a live, editable sheet or board (see the `boards-and-sheets` skill). Optional props: `height` (160-1200), `readOnly`, and for sheets `tab` and `range`. To show the same object on an HTML page instead, use the page snippet, where `${APP_URL}` is the dashboard origin:
+`{ "type": "ObjectEmbed", "props": { "objectId": "<object id>" } }` shows a live, editable sheet or board (see the `boards-and-sheets` skill). A board opens zoomed to fit its whole content, never above 100%. Optional props: `height` (160-1200, default 480), `fill`, `readOnly`, and for sheets `tab` and `range`. `fill: true` grows the embed to the remaining height of a `fill`-aware parent (a `fill` Stack, Split pane or Tabs), with `height` as the minimum; chain `fill` from the page root so a board takes the whole viewport and the page does not scroll. To show the same object on an HTML page instead, use the page snippet, where `${APP_URL}` is the dashboard origin:
 
 ```html
 <script type="module" src="${APP_URL}/embed/v1/swarm-object.js"></script>
