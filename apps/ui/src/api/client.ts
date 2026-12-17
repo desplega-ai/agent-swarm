@@ -7,6 +7,7 @@ import { allUsersScopeEnabled, SESSION_SCOPE_HEADER } from "../lib/all-users-sco
 import { DASHBOARD_USER_HEADER, dashboardUserIdFor } from "../lib/dashboard-user";
 import { withAddressSpace } from "../lib/local-network";
 import type { VcsRef } from "../lib/swarm-links";
+import { trackWrite } from "../lib/writes-in-flight";
 import { type AccessConnection, noteForbidden, noteUnauthorized } from "./access-rejection";
 import type {
   AcpRuntimeConfig,
@@ -258,7 +259,10 @@ async function fetchAs(
 ): Promise<Response> {
   if (!getActiveConnection()) throw new Error("Not connected to an API yet");
   const url = input instanceof Request ? input.url : String(input);
-  const res = await globalThis.fetch(input, withAddressSpace(url, init));
+  // A write counts as in flight until it answers: a pending dashboard update
+  // never full-loads the page under it (`lib/writes-in-flight.ts`).
+  const method = init.method ?? (input instanceof Request ? input.method : undefined);
+  const res = await trackWrite(method, () => globalThis.fetch(input, withAddressSpace(url, init)));
   if (res.status === 401 || res.status === 403) {
     const headers = init.headers ?? (input instanceof Request ? input.headers : undefined);
     const origin = globalThis.location?.origin ?? "http://localhost";
