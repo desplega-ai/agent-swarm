@@ -370,8 +370,8 @@
       "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
     },
     "chat-sdk-tools": {
-      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, and the Rocket.Chat webhook and REST round trip.",
-      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat"]
+      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, card Charts and Tables sent as Telegram photos with a text fallback, and the Rocket.Chat webhook and REST round trip.",
+      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat", "telegram-card-images"]
     },
     "config-roundtrip": {
       "description": "A config write is readable back and masked when secret",

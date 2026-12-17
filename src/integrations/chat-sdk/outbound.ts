@@ -2,6 +2,7 @@ import type { Attachment, CardElement, FileUpload } from "chat";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { workflowEventBus } from "@/workflows/event-bus";
 import { formatFileSize } from "./attachments";
+import { type CardImage, splitCardImages } from "./card-images";
 import {
   CHAT_FILES_PER_MESSAGE,
   chatMessageLimit,
@@ -287,6 +288,33 @@ async function postFiles(
   return { messageIds, unsent };
 }
 
+/**
+ * Send the rendered Charts and Tables as one photo message (a media group when
+ * there are several). When the platform refuses it, post them as a text card,
+ * so the data still reaches the thread. Returns the message id.
+ */
+async function postCardImages(
+  adapter: string,
+  target: PostTarget,
+  images: CardImage[],
+): Promise<string> {
+  const files = images.flatMap(({ element, pngs }, i) =>
+    pngs.map((png, page) => ({
+      name: `${element.type}-${i + 1}${pngs.length > 1 ? `-${page + 1}` : ""}.png`,
+      mimeType: "image/png",
+      data: Buffer.from(png.buffer, png.byteOffset, png.byteLength),
+    })),
+  );
+  try {
+    // A media group takes at most 10 photos; the card caps (2 charts, 1 table
+    // of 4 pages) keep this at 6.
+    return (await target.post(fileMessage(adapter, files))).id;
+  } catch (error) {
+    console.warn(`[chat-sdk] Card photos refused, sending them as text: ${errorMessage(error)}`);
+    return (await target.post({ type: "card", children: images.map((image) => image.element) })).id;
+  }
+}
+
 /** Tool-result suffix naming the files that did not go out; empty when all did. */
 export function unsentFilesSummary(unsent: UnsentChatFile[]): string {
   return unsent.length === 0 ? "" : ` ${formatUnsentFilesNote(unsent)}`;
@@ -372,6 +400,8 @@ function scrubCard(card: CardElement): CardElement {
  *
  * `card` (a validated Chat SDK card) is posted after the text as its own
  * message; `text` may then be empty. Its strings are scrubbed like the text.
+ * On Telegram its Charts and Tables go out as PNG photos right after it; one
+ * that does not render, or whose photos are refused, stays text.
  *
  * `replyToMessageId` anchors the first message to that message on a thread
  * target. Telegram sends it with `allow_sending_without_reply`, so a deleted
@@ -408,10 +438,16 @@ export async function postChatMessage(args: {
   const chat = getChatInstance(args.adapter);
   if (!chat) throw new ChatAdapterUnavailableError(args.adapter);
   const parts = (typeof args.text === "string" ? [args.text] : args.text).map(scrubSecrets);
-  const card = args.card && scrubCard(args.card);
+  let card = args.card && scrubCard(args.card);
   // shortcut: a card-only message reports its title as the event text; add a
   // plain-text rendering of the card if an event consumer needs the body.
   const text = parts.join("\n\n") || (card?.title ?? "");
+  let cardImages: CardImage[] = [];
+  if (card && args.adapter === "telegram") {
+    ({ card, images: cardImages } = await splitCardImages(card));
+    // A card that was only Charts and Tables has no text left to send.
+    if (!card.title && !card.subtitle && card.children.length === 0) card = undefined;
+  }
 
   let result: ChatPostResult;
   let target: PostTarget;
@@ -448,6 +484,10 @@ export async function postChatMessage(args: {
     };
   } else {
     throw new Error("postChatMessage needs a threadId or a channelId");
+  }
+
+  if (cardImages.length) {
+    result.messageIds.push(await postCardImages(args.adapter, target, cardImages));
   }
 
   if (args.files?.length) {
