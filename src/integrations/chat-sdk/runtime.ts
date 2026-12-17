@@ -3,6 +3,7 @@ import type { Chat } from "chat";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { registerVolatileSecret, scrubSecrets } from "@/utils/secret-scrubber";
 import { DEFAULT_BOT_USER_NAME, loadAdapter, watchSocketConnection } from "./adapters";
+import { startChatApprovalListener, stopChatApprovalListener } from "./approvals";
 import { drainBackground } from "./background";
 import { registerTelegramCommands } from "./commands";
 import {
@@ -200,6 +201,7 @@ export async function startChatSdk(): Promise<void> {
   // without counting an attempt, and pending rows from before a restart drain
   // as soon as their adapter is up.
   startChatRelayWatcher();
+  startChatApprovalListener();
   await Promise.all(
     CHAT_SDK_ADAPTER_NAMES.map(async (name) => {
       const adapterConfig = config.adapters[name];
@@ -265,6 +267,7 @@ export async function stopChatSdk(budgetMs: number = SHUTDOWN_BUDGET_MS): Promis
   // No new relay tick or claim from here. The wait for an in-flight send comes
   // after the inbound flush, so a stuck send cannot use the flush's budget.
   const relayStopped = stopChatRelayWatcher();
+  stopChatApprovalListener();
   // Discord has no `disconnect()`, so `chat.shutdown()` would leave the
   // Gateway open. Abort it before the drain: the open window is tracked
   // background work, so the drain bounds the wait for it to close.
