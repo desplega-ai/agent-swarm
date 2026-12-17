@@ -155,10 +155,14 @@ export const slackSessionAutoShare: Scenario = {
     expect(shareRows(ctx, outsideRoot).length === 0, "An ownerless session got share rows");
 
     // A post while the Lead works steers its task and creates none: still shared.
-    // The base SUT turns thread steering off, so this leg restarts with it on.
-    await ctx.restartSut({ env: { SLACK_THREAD_STEERING: "lead" } });
+    // The base SUT turns thread steering off, so this leg restarts with it on, and
+    // with a short thread buffer for the plain (non-mention) replies below.
+    await ctx.restartSut({
+      env: { SLACK_THREAD_STEERING: "lead", ADDITIVE_SLACK_BUFFER_MS: "1500" },
+    });
     try {
       const steerer = await teammate(ctx, "steerer");
+      const buffered = await teammate(ctx, "buffered");
       const live = await ctx.slack.postMessage({
         channel: "general",
         user: owner.slackId,
@@ -194,6 +198,39 @@ export const slackSessionAutoShare: Scenario = {
         sql`SELECT id FROM agent_tasks WHERE "slackTriggerMessageTs" = ${steer.ts}`,
       );
       expect(spawned.length === 0, `The steering post created a task ${JSON.stringify(spawned)}`);
+
+      // Plain replies go through the thread buffer. The partner (registered, external)
+      // sends first, so the teammate steers through the buffer's remaining-sender flush.
+      for (const [slackId, text] of [
+        [partner.slackId, "partner note"],
+        [buffered.slackId, "teammate note"],
+      ] as const) {
+        await ctx.slack.postMessage({
+          channel: "general",
+          user: slackId,
+          text,
+          thread_ts: live.ts,
+        });
+      }
+      const bufferSteered = await pollUntil(
+        () =>
+          ctx.db.query<{ id: string }>(
+            sql`SELECT id FROM task_steering_messages WHERE task_id = ${liveId}`,
+          ).length >= 3,
+        20_000,
+      );
+      expect(bufferSteered, `The buffered replies did not steer the running task ${liveId}`);
+      const bufferShared = await pollUntil(
+        () => shareRows(ctx, liveRoot).some((row) => row.userId === buffered.userId),
+        15_000,
+      );
+      rows = shareRows(ctx, liveRoot);
+      expect(
+        bufferShared &&
+          rows.length === 2 &&
+          rows.every((row) => row.userId === steerer.userId || row.userId === buffered.userId),
+        `A buffered steer should share the teammate and never the partner, rows ${JSON.stringify(rows)}`,
+      );
       await finish(ctx, leadId, liveId, { status: "completed", output: "Done: long job" });
     } finally {
       await ctx.restartSut();

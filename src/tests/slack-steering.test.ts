@@ -16,7 +16,6 @@ import {
 
 process.env.SLACK_RENDER_V2 = "false";
 
-import { listSessionShareHistory } from "../be/session-shares";
 import { linkIdentity } from "../be/users";
 import * as slackApp from "../slack/app";
 import { routeMessage } from "../slack/router";
@@ -290,56 +289,6 @@ describe("Slack thread steering", () => {
         (await getLogsByTaskId(task.id)).filter((log) => log.newValue === "slack_reaction"),
       ).toHaveLength(5);
       expect(await getChildTasks(task.id)).toEqual([]);
-    } finally {
-      appSpy.mockRestore();
-    }
-  });
-
-  test("a steered buffered reply shares the session with an internal sender, never an external one", async () => {
-    process.env.SLACK_THREAD_STEERING = "lead";
-    process.env.SLACK_THREAD_STEERING_MODE = "queue";
-    const channelId = "C_STEER_SHARE";
-    const threadTs = "5200.0001";
-    const tz = "Europe/Madrid";
-    const owner = await createUser({
-      name: "Owner",
-      email: "owner-share@example.com",
-      timezone: tz,
-    });
-    const mate = await createUser({ name: "Mate", email: "mate-share@example.com", timezone: tz });
-    const partner = await createUser({
-      name: "Partner",
-      email: "partner-share@example.com",
-      timezone: tz,
-      metadata: { audience: "external" },
-    });
-    await linkIdentity(mate.id, "slack", "U_MATE_SHARE", { kind: "system", id: "test" });
-    await linkIdentity(partner.id, "slack", "U_PARTNER_SHARE", { kind: "system", id: "test" });
-    const task = await createRunningSlackTask(leadId, channelId, threadTs, undefined, owner.id);
-    const appSpy = spyOn(slackApp, "getSlackApp").mockReturnValue({
-      client: {
-        users: { info: async () => ({ user: { profile: {} } }) },
-        chat: { postMessage: async () => ({ ok: true }) },
-      },
-    } as unknown as NonNullable<ReturnType<typeof slackApp.getSlackApp>>);
-    try {
-      // Two senders in one flush: the second steers through the remaining-sender flush.
-      await bufferThreadMessage(
-        channelId,
-        threadTs,
-        "partner note",
-        "U_PARTNER_SHARE",
-        "5200.0002",
-      );
-      await bufferThreadMessage(channelId, threadTs, "mate note", "U_MATE_SHARE", "5200.0003");
-      await instantFlush(`${channelId}:${threadTs}`);
-
-      expect(await getSteeringMessagesForTask(task.id)).toHaveLength(2);
-      expect(await getChildTasks(task.id)).toEqual([]);
-      const shares = await listSessionShareHistory(task.id);
-      expect(shares.map(({ userId, access }) => ({ userId, access }))).toEqual([
-        { userId: mate.id, access: "write" },
-      ]);
     } finally {
       appSpy.mockRestore();
     }
