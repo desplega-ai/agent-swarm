@@ -1105,6 +1105,8 @@ async function deleteRowsUnlocked(
   const nullify = new Map<string, AppRowPatch[]>();
   let nullified = 0;
   scan: for (const ref of refs) {
+    // Once a restrict blocks the delete, nullify dependents no longer matter.
+    if (ref.nullify && restricted.length > 0) continue;
     for (const row of rows) {
       for await (const dependent of referencingRows(appId, ref.model, ref.column, row.id)) {
         // A self-ref between rows of this same delete is no dependent.
@@ -1114,7 +1116,6 @@ async function deleteRowsUnlocked(
           if (restricted.length >= ONDELETE_RESTRICT_NAMED) break scan;
           continue;
         }
-        if (restricted.length > 0) continue;
         if (++nullified > ONDELETE_LIMITS.nullifyMax) {
           throw new AppRowValidationError([
             {
