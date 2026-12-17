@@ -1,6 +1,7 @@
 import type { PreparedTaskCreate } from "../../../tasks/sibling-awareness";
 import type { AgentTask, TaskSlackParticipants } from "../../../types";
 import { createLogEntry, createTaskExtended } from "../../db";
+import { autoShareSlackSession } from "../../session-shares";
 import { getStorage } from "../../storage";
 
 /**
@@ -38,7 +39,7 @@ export async function foldIntoPendingSlackTask(args: {
   slackParticipants?: TaskSlackParticipants;
 }): Promise<boolean> {
   const tasks = getStorage().repos.tasks;
-  return await getStorage().transaction(async () => {
+  const landed = await getStorage().transaction(async () => {
     const changes = await tasks.foldPendingTaskText({
       taskId: args.taskId,
       expectedTask: args.expectedTask,
@@ -66,6 +67,13 @@ export async function foldIntoPendingSlackTask(args: {
     }
     return true;
   });
+  if (landed && args.slackParticipants) {
+    // Best effort: a failed share never undoes the fold.
+    await autoShareSlackSession(args.taskId, args.slackParticipants).catch((err) =>
+      console.error("[slack-fold] Slack session auto-share failed:", err),
+    );
+  }
+  return landed;
 }
 
 /**
