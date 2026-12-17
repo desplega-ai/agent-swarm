@@ -106,7 +106,7 @@ describe("citation persistence and completion warnings", () => {
   const dbPath = `/tmp/test-task-citations-${crypto.randomUUID()}.sqlite`;
   let agentId: string;
   beforeAll(async () => {
-    // Verifications are off by default; the refusal tests below need them on.
+    // The refusal tests below need verifications on; set it so a stray env cannot turn them off.
     process.env.CITATION_VERIFIES_ENABLED = "true";
     initDb(dbPath);
     agentId = (
