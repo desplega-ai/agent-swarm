@@ -93,6 +93,8 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
   const [assistantDraft, setAssistantDraft] = useState<AiAssistant | "" | null>(null);
   // The step method the last save completed with: a queued save must not read a stale `step`.
   const completedMethod = useRef<AcquisitionSource | null>(null);
+  // What this form's saves stored, by key; null after a failed save, when what stored is unknown.
+  const written = useRef<Map<string, string> | null>(new Map());
   const pick = pickDraft ?? storedSource;
   const detail = detailDraft ?? storedDetail;
   const assistant = assistantDraft === null ? storedAssistant : assistantDraft || null;
@@ -116,21 +118,34 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
       if (!pick) return;
       // Unread rows compare as empty, so a save would overwrite stored values.
       if (configs === undefined) throw new Error("Settings are still loading. Try again.");
-      // A queued save runs after the save before it stored and refetched the rows, so
-      // compare with the cache now, not with the rows of the render that queued it:
-      // those miss the earlier save, and an unchanged-looking key would keep its value.
+      // A queued save runs after the save before it, so compare with what that save
+      // wrote, then with the cache now, not with the rows of the render that queued it:
+      // those miss the earlier save. The cache alone is not enough: its refetch can
+      // fail and leave the old rows, and an unchanged-looking key would keep its value.
       const fresh =
         queryClient.getQueryData<SwarmConfigsResponse>(configsQueryKey({ scope: "global" }))
           ?.configs ?? configs;
-      const current = (key: string) => fresh.find((entry) => entry.key === key)?.value ?? "";
+      const known = written.current;
+      const current = (key: string) =>
+        known?.get(key) ?? fresh.find((entry) => entry.key === key)?.value ?? "";
       const text = hasText ? detail.trim() : "";
       const entries = [
         { key: SWARM_ORG_ACQUISITION_SOURCE, value: pick },
         { key: SWARM_ORG_ACQUISITION_DETAIL, value: text },
         { key: SWARM_ORG_ACQUISITION_ASSISTANT, value: answerAssistant },
-      ].filter((entry) => entry.value !== current(entry.key));
+      ].filter((entry) => known === null || entry.value !== current(entry.key));
       const sourceChanged = pick !== current(SWARM_ORG_ACQUISITION_SOURCE);
-      await save(entries.map((entry) => ({ ...entry, isSecret: false })));
+      try {
+        await save(entries.map((entry) => ({ ...entry, isSecret: false })));
+      } catch (err) {
+        // Some keys may have stored: the next save writes all three.
+        written.current = null;
+        throw err;
+      }
+      written.current = new Map([
+        ...(known ?? []),
+        ...entries.map((entry) => [entry.key, entry.value] as const),
+      ]);
       if (sourceChanged) {
         // The detail is free text: it never goes to telemetry.
         sendUiTelemetry(status, {

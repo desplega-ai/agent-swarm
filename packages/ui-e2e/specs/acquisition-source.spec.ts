@@ -47,6 +47,32 @@ async function holdRequests(page: Page, method: string, path: string): Promise<(
   return release;
 }
 
+/**
+ * Answer the next `count` page reads of the global config rows with 503 (CORS
+ * included, so the app sees the status), then pass reads through. Returns how
+ * many it failed.
+ */
+async function failConfigReads(page: Page, count: number): Promise<() => number> {
+  let failed = 0;
+  await page.route(
+    (url) => url.pathname === "/api/config" && url.searchParams.get("scope") === "global",
+    async (route) => {
+      const request = route.request();
+      if (request.method() !== "GET" || failed >= count) return route.fallback();
+      failed += 1;
+      await route.fulfill({
+        status: 503,
+        headers: {
+          "access-control-allow-origin": request.headers().origin ?? "*",
+          "access-control-allow-credentials": "true",
+        },
+        json: { error: "e2e: config read down" },
+      });
+    },
+  );
+  return () => failed;
+}
+
 /** A global config row's value, or "" when no row holds it. */
 async function storedValue(
   api: { get<T>(path: string): Promise<T> },
@@ -464,9 +490,8 @@ test.describe("how did you hear about us", () => {
   test("a prompt save still in flight does not survive a switch to Other", async ({
     page,
     api,
-    clean,
   }) => {
-    await stubFeedback(page);
+    const posts = await stubFeedback(page);
     await api.put("/api/config", {
       scope: "global",
       key: "SWARM_ORG_ACQUISITION_SOURCE",
@@ -489,25 +514,28 @@ test.describe("how did you hear about us", () => {
         .getByRole("radiogroup", { name: "How did you hear about us?" })
         .getByRole("radio", { name: /^Other/ })
         .check({ force: true });
+      // The refetch after the held save fails (first try plus two retries), so the
+      // switch must not compare with the stale rows that still lack the prompt.
+      const failedReads = await failConfigReads(page, 3);
       releaseSave();
 
-      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("other");
-      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_DETAIL")).toBe("");
+      await expect
+        .poll(() => posts.at(-1)?.message, { timeout: 15000 })
+        .toBe("[acquisition] source=other surface=setup");
+      expect(failedReads()).toBe(3);
+      expect(await storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("other");
+      expect(await storedValue(api, "SWARM_ORG_ACQUISITION_DETAIL")).toBe("");
       await page.reload();
       await expect(page.getByLabel("Where? (optional)")).toHaveValue("");
-      await clean.assertClean();
+      // No clean.assertClean(): the three stubbed 503 reads are the point of this test.
     } finally {
       releaseSave();
       await page.unrouteAll({ behavior: "ignoreErrors" });
     }
   });
 
-  test("a Grok save still in flight does not survive a switch to GitHub", async ({
-    page,
-    api,
-    clean,
-  }) => {
-    await stubFeedback(page);
+  test("a Grok save still in flight does not survive a switch to GitHub", async ({ page, api }) => {
+    const posts = await stubFeedback(page);
     await api.put("/api/config", {
       scope: "global",
       key: "SWARM_ORG_ACQUISITION_SOURCE",
@@ -528,11 +556,19 @@ test.describe("how did you hear about us", () => {
         .getByRole("radiogroup", { name: "How did you hear about us?" })
         .getByRole("radio", { name: /^GitHub/ })
         .check({ force: true });
+      // The refetch after the held save fails (first try plus two retries), so the
+      // switch must not compare with the stale rows that still lack Grok.
+      const failedReads = await failConfigReads(page, 3);
       releaseSave();
 
-      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("github");
-      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("");
-      await clean.assertClean();
+      await expect
+        .poll(() => posts.at(-1)?.message, { timeout: 15000 })
+        .toBe("[acquisition] source=github surface=setup");
+      expect(failedReads()).toBe(3);
+      expect(await storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("github");
+      expect(await storedValue(api, "SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("");
+      expect(await storedValue(api, "SWARM_ORG_ACQUISITION_DETAIL")).toBe("");
+      // No clean.assertClean(): the three stubbed 503 reads are the point of this test.
     } finally {
       releaseSave();
       await page.unrouteAll({ behavior: "ignoreErrors" });
