@@ -22,7 +22,7 @@ const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export const telegramCardImages: Scenario = {
   name: "telegram-card-images",
   // After platform-chat-sdk (651), which stops its own mock on the same port.
-  order: 651.7,
+  order: 651.8,
   async run(ctx) {
     const leadId = await registerAgent(ctx, "tg-card-lead", { lead: true });
     const lead = await ctx.connectMcp(leadId);
