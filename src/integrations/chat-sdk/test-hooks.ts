@@ -24,6 +24,10 @@ export interface ChatSdkTestHooks {
   typingIntervalMs?: number;
   /** Typing keepalive hard cap, shortened so a test can reach it. */
   typingMaxMs?: number;
+  /** Telegram draft renewal interval, shortened so a test sees a renewal. */
+  draftRenewMs?: number;
+  /** Minimum gap between Telegram draft updates, shortened for tests. */
+  draftMinIntervalMs?: number;
 }
 
 let hooks: ChatSdkTestHooks = {};
