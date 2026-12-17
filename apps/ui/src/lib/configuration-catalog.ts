@@ -2345,10 +2345,19 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },
       {
+        key: "SWARM_ORG_ACQUISITION_ASSISTANT",
+        label: "How you heard about us: which AI assistant",
+        description: 'Which AI assistant, when the answer above is "ai_assistant".',
+        kind: "enum",
+        options: ["chatgpt", "claude", "claude_code", "gemini", "grok", "perplexity", "other"],
+        defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#company-profile`,
+      },
+      {
         key: "SWARM_ORG_ACQUISITION_DETAIL",
         label: "How you heard about us: details",
         description:
-          'Where you heard about Agent Swarm, when the answer above is "other". At most 120 characters. Setup sends it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
+          'Where you heard about Agent Swarm when the answer above is "other" (at most 120 characters), or what you asked the AI assistant when it is "ai_assistant" (at most 200). Setup, the Home card and the feedback popup send it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
         kind: "string",
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },
