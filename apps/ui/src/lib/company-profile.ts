@@ -5,6 +5,7 @@
  * helpers that pre-fill the swarm name and website.
  */
 import { z } from "zod";
+import { LEGACY_AI_ASSISTANTS } from "../../../../src/utils/company-profile";
 import { normalizeOrgWebsite, websiteSuggestion } from "../../../../src/utils/org-website";
 
 /** Global `swarm_config` keys. An empty value clears the answer. */
@@ -79,6 +80,14 @@ export const AI_ASSISTANTS = [
   { value: "other", label: "Other" },
 ] as const;
 export type AiAssistant = (typeof AI_ASSISTANTS)[number]["value"];
+/** A stored "Which one?": a listed assistant or one an earlier build offered (`LEGACY_AI_ASSISTANTS`). */
+export type StoredAiAssistant = AiAssistant | (typeof LEGACY_AI_ASSISTANTS)[number];
+
+/** The stored assistant as is, a legacy one included, or null for blank or unknown. */
+export function storedAiAssistant(value: string): StoredAiAssistant | null {
+  const legacy = LEGACY_AI_ASSISTANTS.find((id) => id === value);
+  return optionValue(AI_ASSISTANTS, value) ?? legacy ?? null;
+}
 
 /** Shown under "What did you ask?" in place of the surface's generic note, so only one renders. */
 export const AI_PROMPT_NOTE =

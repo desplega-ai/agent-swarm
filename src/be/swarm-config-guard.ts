@@ -16,6 +16,7 @@ import {
   COMPANY_AI_ASSISTANTS,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
+  LEGACY_AI_ASSISTANTS,
 } from "../utils/company-profile";
 import { envExportRestrictedError, isEnvExportRestrictedKey } from "../utils/config-env-export";
 import { validateEgressAllowlist } from "../utils/egress-guard";
@@ -759,7 +760,11 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
-  ...enumValidator("SWARM_ORG_ACQUISITION_ASSISTANT", ["", ...COMPANY_AI_ASSISTANTS]),
+  ...enumValidator("SWARM_ORG_ACQUISITION_ASSISTANT", [
+    "",
+    ...COMPANY_AI_ASSISTANTS,
+    ...LEGACY_AI_ASSISTANTS,
+  ]),
   // Free text behind "Other" or "An AI assistant" (the longer cap). Never read into telemetry.
   SWARM_ORG_ACQUISITION_DETAIL: (value) =>
     typeof value === "string" && value.length <= ACQUISITION_PROMPT_MAX

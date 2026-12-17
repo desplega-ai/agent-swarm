@@ -47,6 +47,15 @@ async function holdRequests(page: Page, method: string, path: string): Promise<(
   return release;
 }
 
+/** A global config row's value, or "" when no row holds it. */
+async function storedValue(
+  api: { get<T>(path: string): Promise<T> },
+  key: string,
+): Promise<string> {
+  const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+  return configs.find((row) => row.key === key)?.value ?? "";
+}
+
 test.describe("how did you hear about us", () => {
   test.describe.configure({ mode: "serial" });
 
@@ -390,6 +399,144 @@ test.describe("how did you hear about us", () => {
       "A friend's Discord",
     );
     await clean.assertClean();
+  });
+
+  test("the API still accepts the dropped Cursor and Copilot assistants and rejects an unknown one", async ({
+    api,
+  }) => {
+    for (const value of ["cursor", "copilot"]) {
+      await api.put("/api/config", {
+        scope: "global",
+        key: "SWARM_ORG_ACQUISITION_ASSISTANT",
+        value,
+        isSecret: false,
+      });
+      expect(await storedValue(api, "SWARM_ORG_ACQUISITION_ASSISTANT")).toBe(value);
+    }
+    await expect(
+      api.put("/api/config", {
+        scope: "global",
+        key: "SWARM_ORG_ACQUISITION_ASSISTANT",
+        value: "bard",
+        isSecret: false,
+      }),
+    ).rejects.toThrow("PUT /api/config failed: 400");
+    expect(await storedValue(api, "SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("copilot");
+  });
+
+  for (const legacy of ["cursor", "copilot"]) {
+    test(`a prompt-only edit keeps a stored ${legacy} assistant, shown as Other`, async ({
+      page,
+      api,
+      clean,
+    }) => {
+      const posts = await stubFeedback(page);
+      for (const [key, value] of [
+        ["SWARM_ORG_ACQUISITION_SOURCE", "ai_assistant"],
+        ["SWARM_ORG_ACQUISITION_ASSISTANT", legacy],
+      ]) {
+        await api.put("/api/config", { scope: "global", key, value, isSecret: false });
+      }
+      await page.goto("/setup?step=source");
+      const which = page.getByRole("radiogroup", { name: "Which one?" });
+      await expect(which.getByRole("radio", { name: "Other" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      const asked = page.getByLabel("What did you ask? (optional)");
+      await expect(asked).toBeEnabled();
+      await asked.fill("agents that open pull requests");
+      await asked.blur();
+
+      await expect
+        .poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_DETAIL"))
+        .toBe("agents that open pull requests");
+      expect(await storedValue(api, "SWARM_ORG_ACQUISITION_ASSISTANT")).toBe(legacy);
+      await expect
+        .poll(() => posts.at(-1)?.message)
+        .toBe(
+          `[acquisition] source=ai_assistant assistant=${legacy} surface=setup\nagents that open pull requests`,
+        );
+      await clean.assertClean();
+    });
+  }
+
+  test("a prompt save still in flight does not survive a switch to Other", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    await stubFeedback(page);
+    await api.put("/api/config", {
+      scope: "global",
+      key: "SWARM_ORG_ACQUISITION_SOURCE",
+      value: "ai_assistant",
+      isSecret: false,
+    });
+    await page.goto("/setup?step=source");
+    const asked = page.getByLabel("What did you ask? (optional)");
+    await expect(asked).toBeEnabled();
+    const releaseSave = await holdRequests(page, "PUT", "/api/config");
+    try {
+      const held = page.waitForRequest(
+        (request) =>
+          request.method() === "PUT" && new URL(request.url()).pathname === "/api/config",
+      );
+      await asked.fill("open source agent orchestration");
+      await asked.blur();
+      await held;
+      await page
+        .getByRole("radiogroup", { name: "How did you hear about us?" })
+        .getByRole("radio", { name: /^Other/ })
+        .check({ force: true });
+      releaseSave();
+
+      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("other");
+      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_DETAIL")).toBe("");
+      await page.reload();
+      await expect(page.getByLabel("Where? (optional)")).toHaveValue("");
+      await clean.assertClean();
+    } finally {
+      releaseSave();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
+  });
+
+  test("a Grok save still in flight does not survive a switch to GitHub", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    await stubFeedback(page);
+    await api.put("/api/config", {
+      scope: "global",
+      key: "SWARM_ORG_ACQUISITION_SOURCE",
+      value: "ai_assistant",
+      isSecret: false,
+    });
+    await page.goto("/setup?step=source");
+    await expect(page.getByLabel("What did you ask? (optional)")).toBeEnabled();
+    const releaseSave = await holdRequests(page, "PUT", "/api/config");
+    try {
+      const held = page.waitForRequest(
+        (request) =>
+          request.method() === "PUT" && new URL(request.url()).pathname === "/api/config",
+      );
+      await page.getByRole("radio", { name: "Grok", exact: true }).click();
+      await held;
+      await page
+        .getByRole("radiogroup", { name: "How did you hear about us?" })
+        .getByRole("radio", { name: /^GitHub/ })
+        .check({ force: true });
+      releaseSave();
+
+      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_SOURCE")).toBe("github");
+      await expect.poll(() => storedValue(api, "SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("");
+      await clean.assertClean();
+    } finally {
+      releaseSave();
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+    }
   });
 
   test("a save in flight holds Skip, so a skipped step never stores an answer", async ({

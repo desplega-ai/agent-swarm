@@ -4,7 +4,7 @@ import { useStatus } from "@/api/hooks/use-status";
 import { isUiTelemetryEnabled } from "@/api/hooks/use-ui-telemetry";
 import { useCurrentUser } from "@/contexts/current-user-context";
 import { type AcquisitionSurface, acquisitionFeedback } from "@/lib/acquisition-feedback";
-import type { AcquisitionSource, AiAssistant } from "@/lib/company-profile";
+import type { AcquisitionSource, StoredAiAssistant } from "@/lib/company-profile";
 import { randomUUID } from "@/lib/uuid";
 
 /**
@@ -19,7 +19,11 @@ export function useSubmitAcquisitionSource(surface: AcquisitionSurface) {
   const status = useStatus({ pollIntervalMs: 0 });
   const { userId } = useCurrentUser();
   const [submissionId] = useState(randomUUID);
-  const notify = (source: AcquisitionSource, detail = "", assistant: AiAssistant | null = null) => {
+  const notify = (
+    source: AcquisitionSource,
+    detail = "",
+    assistant: StoredAiAssistant | null = null,
+  ) => {
     if (!userId) return;
     submit.mutate(
       acquisitionFeedback({

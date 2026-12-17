@@ -44,6 +44,12 @@ export const COMPANY_AI_ASSISTANTS = [
   "other",
 ] as const;
 
+/**
+ * Assistants an earlier build offered under "Which one?". No picker lists them,
+ * but the API still accepts them, so a stored answer and an older client keep working.
+ */
+export const LEGACY_AI_ASSISTANTS = ["cursor", "copilot"] as const;
+
 export const USER_FUNCTIONS = [
   "engineer",
   "eng_lead",

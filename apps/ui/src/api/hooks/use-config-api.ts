@@ -16,9 +16,14 @@ export interface ConfigFilters {
   includeSecrets?: boolean;
 }
 
+/** The `useConfigs` cache key. Its data is the raw `SwarmConfigsResponse`. */
+export function configsQueryKey(filters?: ConfigFilters) {
+  return ["configs", filters] as const;
+}
+
 export function useConfigs(filters?: ConfigFilters) {
   return useQuery({
-    queryKey: ["configs", filters],
+    queryKey: configsQueryKey(filters),
     // A reload immediately after Save can restore a still-fresh persisted snapshot.
     // Configuration controls must confirm their saved values with the server.
     refetchOnMount: "always",

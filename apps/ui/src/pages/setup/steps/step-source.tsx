@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
   AtSign,
   Ellipsis,
@@ -10,11 +11,12 @@ import {
   Ticket,
   Users,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useSubmitAcquisitionSource } from "@/api/hooks/use-acquisition-feedback";
-import { useConfigs } from "@/api/hooks/use-config-api";
+import { configsQueryKey, useConfigs } from "@/api/hooks/use-config-api";
 import { useStatus } from "@/api/hooks/use-status";
 import { sendUiTelemetry } from "@/api/hooks/use-ui-telemetry";
+import type { SwarmConfigsResponse } from "@/api/types";
 import { AiAssistantFields } from "@/components/home/ai-assistant-fields";
 import { SaveIndicator } from "@/components/onboarding/save-indicator";
 import { useSetupSave } from "@/components/onboarding/use-setup-save";
@@ -29,10 +31,12 @@ import {
   AI_ASSISTANTS,
   type AiAssistant,
   optionValue,
+  type StoredAiAssistant,
   SWARM_ORG_ACQUISITION_ASSISTANT,
   SWARM_ORG_ACQUISITION_DETAIL,
   SWARM_ORG_ACQUISITION_SOURCE,
   shuffledAcquisitionSources,
+  storedAiAssistant,
 } from "@/lib/company-profile";
 import { cn } from "@/lib/utils";
 import type { StepProps } from "../step-contract";
@@ -71,30 +75,36 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
   // `/setup` renders outside the shell's status context: read and write like step 2.
   const { data: status } = useStatus({ pollIntervalMs: 0 });
   const { data: configs } = useConfigs({ scope: "global" });
+  const queryClient = useQueryClient();
   const { save } = useSetupSave();
   const stored = (key: string) => configs?.find((entry) => entry.key === key)?.value ?? "";
   const storedSource = optionValue(ACQUISITION_SOURCES, stored(SWARM_ORG_ACQUISITION_SOURCE));
   const storedDetail = stored(SWARM_ORG_ACQUISITION_DETAIL);
-  const rawAssistant = stored(SWARM_ORG_ACQUISITION_ASSISTANT);
-  // A value this build does not list (a dropped option) reads as "Other".
+  const rawAssistant = storedAiAssistant(stored(SWARM_ORG_ACQUISITION_ASSISTANT));
+  // A legacy assistant (Cursor, Copilot) shows as "Other", but only the chips read
+  // this: a save keeps the stored ID until the person picks an assistant.
   const storedAssistant: AiAssistant | null =
     optionValue(AI_ASSISTANTS, rawAssistant) ?? (rawAssistant ? "other" : null);
   const { ready, notify } = useSubmitAcquisitionSource("setup");
   const [options] = useState(shuffledAcquisitionSources);
   const [pickDraft, setPickDraft] = useState<AcquisitionSource | null>(null);
   const [detailDraft, setDetailDraft] = useState<string | null>(null);
-  const [assistantDraft, setAssistantDraft] = useState<AiAssistant | null>(null);
+  // "" = cleared by a source switch, null = untouched (the stored value stands).
+  const [assistantDraft, setAssistantDraft] = useState<AiAssistant | "" | null>(null);
+  // The step method the last save completed with: a queued save must not read a stale `step`.
+  const completedMethod = useRef<AcquisitionSource | null>(null);
   const pick = pickDraft ?? storedSource;
   const detail = detailDraft ?? storedDetail;
-  const assistant = assistantDraft ?? storedAssistant;
+  const assistant = assistantDraft === null ? storedAssistant : assistantDraft || null;
   const hasText = pick === "other" || pick === "ai_assistant";
   const step = onboarding.state.steps.source;
   const name = useId();
   const detailId = useId();
 
-  const answerAssistant = pick === "ai_assistant" ? (assistant ?? "") : "";
+  const answerAssistant: StoredAiAssistant | "" =
+    pick === "ai_assistant" ? (assistantDraft ?? rawAssistant ?? "") : "";
   const answer = `${pick ?? ""}\n${hasText ? detail.trim() : ""}\n${answerAssistant}`;
-  const storedAnswer = `${storedSource ?? ""}\n${storedDetail}\n${storedAssistant ?? ""}`;
+  const storedAnswer = `${storedSource ?? ""}\n${storedDetail}\n${rawAssistant ?? ""}`;
   const answerSave = useAutosave({
     value: answer,
     dirty:
@@ -106,22 +116,32 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
       if (!pick) return;
       // Unread rows compare as empty, so a save would overwrite stored values.
       if (configs === undefined) throw new Error("Settings are still loading. Try again.");
+      // A queued save runs after the save before it stored and refetched the rows, so
+      // compare with the cache now, not with the rows of the render that queued it:
+      // those miss the earlier save, and an unchanged-looking key would keep its value.
+      const fresh =
+        queryClient.getQueryData<SwarmConfigsResponse>(configsQueryKey({ scope: "global" }))
+          ?.configs ?? configs;
+      const current = (key: string) => fresh.find((entry) => entry.key === key)?.value ?? "";
       const text = hasText ? detail.trim() : "";
       const entries = [
         { key: SWARM_ORG_ACQUISITION_SOURCE, value: pick },
         { key: SWARM_ORG_ACQUISITION_DETAIL, value: text },
         { key: SWARM_ORG_ACQUISITION_ASSISTANT, value: answerAssistant },
-      ].filter((entry) => entry.value !== stored(entry.key));
+      ].filter((entry) => entry.value !== current(entry.key));
+      const sourceChanged = pick !== current(SWARM_ORG_ACQUISITION_SOURCE);
       await save(entries.map((entry) => ({ ...entry, isSecret: false })));
-      if (pick !== storedSource) {
+      if (sourceChanged) {
         // The detail is free text: it never goes to telemetry.
         sendUiTelemetry(status, {
           event: "org.profile_updated",
           properties: { fields: ["acquisition_source"], surface: "setup" },
         });
       }
-      if (step.status !== "done" || step.method !== pick) {
+      const method = completedMethod.current ?? (step.status === "done" ? step.method : null);
+      if (method !== pick) {
         await act({ action: "complete", step: "source", method: pick });
+        completedMethod.current = pick;
       }
       notify(pick, text, answerAssistant || null);
     },
@@ -155,8 +175,11 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
                 // A pick before the user ID resolves would store with no post.
                 disabled={!ready}
                 onChange={() => {
-                  // The text box is per answer: a switch starts it empty.
-                  if (option.value !== pick) setDetailDraft("");
+                  // The follow-ups are per answer: a switch starts them empty.
+                  if (option.value !== pick) {
+                    setDetailDraft("");
+                    setAssistantDraft("");
+                  }
                   setPickDraft(option.value);
                   answerSave.commit();
                 }}

@@ -1,5 +1,5 @@
 import type { FeedbackInput } from "../api/types";
-import type { AcquisitionSource, AiAssistant } from "./company-profile";
+import type { AcquisitionSource, StoredAiAssistant } from "./company-profile";
 
 /** Where the answer was given: the `/setup` step, the Home card or the feedback popup. */
 export type AcquisitionSurface = "setup" | "home_card" | "feedback";
@@ -19,7 +19,7 @@ export function acquisitionFeedback(answer: {
   source: AcquisitionSource;
   detail: string;
   /** "Which one?", sent only with "An AI assistant". */
-  assistant?: AiAssistant | null;
+  assistant?: StoredAiAssistant | null;
   surface: AcquisitionSurface;
   orgName: string | null;
   swarmVersion: string;
