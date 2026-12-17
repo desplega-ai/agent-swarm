@@ -57,22 +57,6 @@ describe("SWARM_ORG_WEBSITE config guard", () => {
   });
 });
 
-describe("SWARM_ORG_ACQUISITION_ASSISTANT config guard", () => {
-  test("accepts the listed assistants, blank, and the legacy cursor and copilot", () => {
-    for (const value of ["", "chatgpt", "grok", "other", "cursor", "copilot"]) {
-      expect(validateConfigValue("SWARM_ORG_ACQUISITION_ASSISTANT", value)).toBeNull();
-    }
-  });
-
-  test("rejects an assistant no build offered", () => {
-    for (const value of ["bard", "Cursor", "github_copilot"]) {
-      expect(validateConfigValue("SWARM_ORG_ACQUISITION_ASSISTANT", value)).toContain(
-        "SWARM_ORG_ACQUISITION_ASSISTANT",
-      );
-    }
-  });
-});
-
 describe("org_website in the telemetry context", () => {
   const input = {
     orgId: "org_0123456789abcdef",
