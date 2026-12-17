@@ -3766,6 +3766,10 @@ export interface paths {
                 query?: {
                     sort?: string;
                     limit?: number;
+                    /** @description Comma-separated ref columns; each row gets `$expand.<column>`. */
+                    expand?: string;
+                    /** @description Comma-separated `<model>.<via>[:<limit>]`; each row gets `$backlinks["<model>.<via>"]` as `{rows, hasMore}`. */
+                    backlinks?: string;
                 };
                 header?: never;
                 path: {
@@ -4073,6 +4077,15 @@ export interface paths {
                             /** @enum {boolean} */
                             ok: true;
                         };
+                    };
+                };
+                /** @description A ref with onDelete restrict still points at the row */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Permission denied */
