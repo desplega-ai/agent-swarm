@@ -3766,6 +3766,10 @@ export interface paths {
                 query?: {
                     sort?: string;
                     limit?: number;
+                    /** @description Comma-separated ref columns; each row gets `$expand.<column>`. */
+                    expand?: string;
+                    /** @description Comma-separated `<model>.<via>[:<limit>]`; each row gets `$backlinks["<model>.<via>"]` as `{rows, hasMore}`. */
+                    backlinks?: string;
                 };
                 header?: never;
                 path: {
@@ -4073,6 +4077,15 @@ export interface paths {
                             /** @enum {boolean} */
                             ok: true;
                         };
+                    };
+                };
+                /** @description A ref with onDelete restrict still points at the row */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ErrorResponse"];
                     };
                 };
                 /** @description Permission denied */
@@ -26189,6 +26202,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             };
                             chain: (components["schemas"]["AgentTask"] & {
                                 citations: {
@@ -26232,6 +26247,8 @@ export interface paths {
                                 } | null;
                                 isLeadTask: boolean;
                                 supportedSteerModes: ("steer" | "queue")[];
+                                attachments?: components["schemas"]["TaskAttachment"][];
+                                steeringMessages?: components["schemas"]["SteeringMessage"][];
                             })[];
                             /** @enum {string} */
                             access: "owner" | "write" | "read";
@@ -26247,6 +26264,7 @@ export interface paths {
                             /** @enum {string} */
                             readState?: "unread" | "read" | "later" | "done";
                             lastActivityAt?: string;
+                            shares?: components["schemas"]["SessionShares"];
                         };
                     };
                 };

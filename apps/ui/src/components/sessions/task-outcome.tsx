@@ -6,7 +6,7 @@
  */
 
 import { Check, Copy } from "lucide-react";
-import { type ReactNode, useMemo } from "react";
+import { memo, type ReactNode, useMemo } from "react";
 import { Streamdown } from "streamdown";
 import { renderTaskCitations } from "../../../../../src/utils/task-citations";
 import "streamdown/styles.css";
@@ -40,7 +40,7 @@ export function outcomeCopyText(task: AgentTask): string | null {
   return renderTaskCitations(task.output, task.citations ?? [], "markdown").trim();
 }
 
-export function TaskOutcome({
+export const TaskOutcome = memo(function TaskOutcome({
   task,
   fallbackLines,
   hideCopy = false,
@@ -108,7 +108,7 @@ export function TaskOutcome({
       ))}
     </ul>
   );
-}
+});
 
 // Env-var names in inline code get a copy button; other inline code is unchanged.
 // Links to this swarm render as chips (`useSwarmLinkPlugins`), and embedded
@@ -118,6 +118,11 @@ const STREAMDOWN_COMPONENTS = {
   "swarm-link": SwarmLinkChip,
   img: MarkdownImage,
 };
+
+const outcomePluginsCache = new WeakMap<
+  ReturnType<typeof useSwarmLinkPlugins>,
+  ReturnType<typeof useSwarmLinkPlugins>
+>();
 
 /**
  * Successful output — renders inline as plain prose, no border. Hover surfaces
@@ -145,10 +150,21 @@ function OutcomeProse({
 }) {
   const trimmed = text.trim();
   const linkPlugins = useSwarmLinkPlugins();
-  const rehypePlugins = useMemo(() => [...linkPlugins, rehypeVerifiedChecks], [linkPlugins]);
+  const rehypePlugins = useMemo(() => {
+    let cached = outcomePluginsCache.get(linkPlugins);
+    if (!cached) {
+      cached = [...linkPlugins, rehypeVerifiedChecks];
+      outcomePluginsCache.set(linkPlugins, cached);
+    }
+    return cached;
+  }, [linkPlugins]);
+  const hasVerified = Boolean(citations?.some((citation) => citation.verifies));
   const components = useMemo(
-    () => ({ ...STREAMDOWN_COMPONENTS, ...verifiedCheckComponents(citations ?? []) }),
-    [citations],
+    () =>
+      hasVerified
+        ? { ...STREAMDOWN_COMPONENTS, ...verifiedCheckComponents(citations ?? []) }
+        : STREAMDOWN_COMPONENTS,
+    [hasVerified, citations],
   );
   // The Sessions Cite action accepts selections inside one outcome body.
   const prose = (
@@ -156,7 +172,7 @@ function OutcomeProse({
       data-outcome-text=""
       className="text-sm leading-relaxed text-foreground/85 min-w-0 break-words [&_pre]:overflow-x-auto [&_pre]:max-w-full prose-chat"
     >
-      <Streamdown components={components} rehypePlugins={rehypePlugins}>
+      <Streamdown mode="static" components={components} rehypePlugins={rehypePlugins}>
         {normalizeNewlines(trimmed)}
       </Streamdown>
       {sources}
@@ -283,7 +299,9 @@ function OutcomeFrame({
           FRAME_TONE[tone].body,
         )}
       >
-        <Streamdown components={STREAMDOWN_COMPONENTS}>{normalizeNewlines(trimmed)}</Streamdown>
+        <Streamdown mode="static" components={STREAMDOWN_COMPONENTS}>
+          {normalizeNewlines(trimmed)}
+        </Streamdown>
       </div>
     </div>
   );

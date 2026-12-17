@@ -33,12 +33,38 @@ export { useLinkPreviewScope };
 /** Turns link previews on for `children`. */
 export function LinkPreviewScope({ children }: { children: ReactNode }) {
   const panel = useOptionalContextPanel();
+  const { id, rootTaskId } = useParams();
   const [docks, setDocks] = useState(0);
   const registerDock = useCallback(() => {
     setDocks((n) => n + 1);
     return () => setDocks((n) => n - 1);
   }, []);
-  const value = useMemo(() => ({ registerDock }), [registerDock]);
+  // Keep latest origin and panel opener in refs so route param changes
+  // (e.g. switching sessions) never invalidate LinkPreviewScopeContext or
+  // force every markdown link chip to subscribe to `useParams()`.
+  const originRef = useRef<{ kind: "task" | "session"; id: string } | undefined>(undefined);
+  originRef.current = id
+    ? { kind: "task", id }
+    : rootTaskId
+      ? { kind: "session", id: rootTaskId }
+      : undefined;
+  const openPreviewRef = useRef(panel?.openPreview);
+  openPreviewRef.current = panel?.openPreview;
+  const hasOpenPreview = !!panel?.openPreview;
+  const value = useMemo(
+    () => ({
+      registerDock,
+      open: hasOpenPreview
+        ? (target: LinkPreviewTarget) => {
+            const origin = originRef.current;
+            openPreviewRef.current?.(
+              target.kind === "file" && origin ? { ...target, origin } : target,
+            );
+          }
+        : undefined,
+    }),
+    [registerDock, hasOpenPreview],
+  );
   const target = panel?.preview ?? null;
   return (
     <LinkPreviewScopeContext.Provider value={value}>
@@ -81,20 +107,7 @@ export function LinkPreviewOpener({
  * tab) when it has one, else in the side panel. Undefined outside a scope.
  */
 export function useOpenLinkPreview(): ((target: LinkPreviewTarget) => void) | undefined {
-  const scope = useContext(LinkPreviewScopeContext);
-  const openPreview = useOptionalContextPanel()?.openPreview;
-  const { id, rootTaskId } = useParams();
-  return useMemo(() => {
-    if (!scope || !openPreview) return scope?.open;
-    if (scope.open) return scope.open;
-    const origin = id
-      ? { kind: "task" as const, id }
-      : rootTaskId
-        ? { kind: "session" as const, id: rootTaskId }
-        : undefined;
-    return (target: LinkPreviewTarget) =>
-      openPreview(target.kind === "file" && origin ? { ...target, origin } : target);
-  }, [scope, openPreview, id, rootTaskId]);
+  return useContext(LinkPreviewScopeContext)?.open;
 }
 
 /**

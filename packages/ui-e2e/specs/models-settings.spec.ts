@@ -14,6 +14,8 @@ async function pickModel(page: Page, search: string) {
   await page.getByPlaceholder("Search or enter a model ID...").fill(search);
   // Skip the creatable "Use <search>" entry: pick a real catalog row.
   await page.getByRole("option").filter({ hasText: search, hasNotText: /^Use / }).first().click();
+  // Wait out the popover's exit animation: a Save clicked while it still unmounts can be lost.
+  await expect(page.getByPlaceholder("Search or enter a model ID...")).toBeHidden();
 }
 
 function profileRow(page: Page, name: string) {

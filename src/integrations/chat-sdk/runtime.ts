@@ -27,6 +27,7 @@ import { createScrubbingLogger, errorMessage } from "./logger";
 import { startChatRelayWatcher, stopChatRelayWatcher } from "./relay";
 import { SqliteChatState } from "./state";
 import { TelegramBotApiError } from "./telegram-api";
+import { startTelegramDraftStreaming, stopTelegramDraftStreaming } from "./telegram-drafts";
 import { getChatSdkTestHooks } from "./test-hooks";
 import { flushAllChatBuffers } from "./thread-buffer";
 import { stopAllTypingKeepalives } from "./typing";
@@ -202,6 +203,7 @@ export async function startChatSdk(): Promise<void> {
   // as soon as their adapter is up.
   startChatRelayWatcher();
   startChatApprovalListener();
+  startTelegramDraftStreaming();
   await Promise.all(
     CHAT_SDK_ADAPTER_NAMES.map(async (name) => {
       const adapterConfig = config.adapters[name];
@@ -262,6 +264,7 @@ export async function stopChatSdk(budgetMs: number = SHUTDOWN_BUDGET_MS): Promis
   // Ingress first: webhooks answer 503 and refuse new work from here.
   stopping = true;
   stopAllTypingKeepalives();
+  stopTelegramDraftStreaming();
   const deadline = Date.now() + budgetMs;
   const remaining = (): number => Math.max(0, deadline - Date.now());
   // No new relay tick or claim from here. The wait for an in-flight send comes

@@ -1,5 +1,6 @@
 import type { TelegramMessage } from "@chat-adapter/telegram";
 import type { Adapter, Logger } from "chat";
+import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { type ChatSdkAdapterName, type ResolvedAdapterConfig, readApiUrlOverrides } from "./config";
 import { isTelegramReplyToBot, type TelegramRawMessage } from "./facts";
 import { withInfoFilter } from "./logger";
@@ -90,6 +91,15 @@ export async function loadAdapter(
               isTelegramReplyToBot(message as TelegramRawMessage, this.botUserId))
           );
         }
+
+        /** One native draft frame in a private chat, through the adapter's own Bot API transport. */
+        async sendMessageDraft(threadId: string, draftId: number, text: string): Promise<void> {
+          await this.telegramFetch("sendMessageDraft", {
+            ...this.buildChatTargetParams(this.resolveThreadId(threadId)),
+            draft_id: draftId,
+            text,
+          });
+        }
       }
       // Explicit `false` blocks the TELEGRAM_ALLOW_UNVERIFIED_WEBHOOKS env fallback.
       // Explicit `true` makes a reply to the bot a mention whatever
@@ -98,6 +108,8 @@ export async function loadAdapter(
         ...base,
         allowUnverifiedWebhooks: false,
         mentionOnReply: true,
+        // Read at adapter start; telegram-drafts.ts reads the flag per update.
+        nativeStreaming: isEnvFlagEnabled("TELEGRAM_NATIVE_STREAMING_ENABLED", false),
       } as ConstructorParameters<typeof TelegramAdapter>[0]);
     }
     case "slack": {

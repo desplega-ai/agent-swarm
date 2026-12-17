@@ -112,6 +112,7 @@ export function useSessionsUrlState(): SessionsUrlState {
         pane?: GroupPane | null;
       },
       replace = false,
+      flushSync = false,
     ) => {
       const params = new URLSearchParams(searchParams);
       const value = serializeTabs(next.tabs, next.focused);
@@ -131,6 +132,7 @@ export function useSessionsUrlState(): SessionsUrlState {
       const qs = params.toString();
       void navigate(`${tabPath(next.focused, nextView !== null)}${qs ? `?${qs}` : ""}`, {
         replace,
+        flushSync,
       });
     },
     [navigate, searchParams, view, groupPane],
@@ -145,7 +147,7 @@ export function useSessionsUrlState(): SessionsUrlState {
         return paneOf(panes, id) ?? 0;
       }
       const next = openInPane(panes, options?.pane ?? 0, id);
-      go(next);
+      go(next, false, true);
       return paneOf(next, id) ?? 0;
     },
     [go, panes, focused],
@@ -157,7 +159,7 @@ export function useSessionsUrlState(): SessionsUrlState {
   const focusTab = useCallback(
     (tab: string) => {
       const next = openInPane(panes, 0, tab);
-      go(next);
+      go(next, false, true);
       return paneOf(next, tab) ?? 0;
     },
     [go, panes],

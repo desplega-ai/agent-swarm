@@ -16301,6 +16301,26 @@
             "required": false,
             "name": "limit",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated ref columns; each row gets `$expand.<column>`."
+            },
+            "required": false,
+            "description": "Comma-separated ref columns; each row gets `$expand.<column>`.",
+            "name": "expand",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated `<model>.<via>[:<limit>]`; each row gets `$backlinks[\"<model>.<via>\"]` as `{rows, hasMore}`."
+            },
+            "required": false,
+            "description": "Comma-separated `<model>.<via>[:<limit>]`; each row gets `$backlinks[\"<model>.<via>\"]` as `{rows, hasMore}`.",
+            "name": "backlinks",
+            "in": "query"
           }
         ],
         "responses": {
@@ -16831,6 +16851,16 @@
                   "required": [
                     "ok"
                   ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A ref with onDelete restrict still points at the row",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -66907,6 +66937,18 @@
                                   "queue"
                                 ]
                               }
+                            },
+                            "attachments": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/TaskAttachment"
+                              }
+                            },
+                            "steeringMessages": {
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/components/schemas/SteeringMessage"
+                              }
                             }
                           },
                           "required": [
@@ -67093,6 +67135,18 @@
                                     "queue"
                                   ]
                                 }
+                              },
+                              "attachments": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/TaskAttachment"
+                                }
+                              },
+                              "steeringMessages": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/SteeringMessage"
+                                }
                               }
                             },
                             "required": [
@@ -67159,6 +67213,9 @@
                     },
                     "lastActivityAt": {
                       "type": "string"
+                    },
+                    "shares": {
+                      "$ref": "#/components/schemas/SessionShares"
                     }
                   },
                   "required": [

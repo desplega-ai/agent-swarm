@@ -79,6 +79,25 @@ describe("sessionSharesMutationOptions", () => {
     expect(cached()).toEqual(saved);
   });
 
+  test("a saved share edit also updates batched detail.shares on cached session details", async () => {
+    const { queryClient, puts, edit } = setup();
+    queryClient.setQueryData(KEY, start);
+    const detailKey = ["session", ROOT, "user-1"];
+    queryClient.setQueryData(detailKey, { root: { id: ROOT }, chain: [], shares: start });
+
+    const next = setPerson(start, "b", "remove");
+    const done = edit(next);
+    await until(() => puts.length === 1);
+    const saved: SessionShares = {
+      everyone: "none",
+      users: [{ userId: "a", access: "read", createdAt: at }],
+    };
+    puts[0]!.reply.resolve(saved);
+    await done;
+
+    expect(queryClient.getQueryData<{ shares: SessionShares }>(detailKey)?.shares).toEqual(saved);
+  });
+
   test("an older failure does not roll back a newer pending edit; the newest failure undoes and refetches", async () => {
     const { queryClient, puts, failures, edit, cached } = setup();
     queryClient.setQueryData(KEY, start);

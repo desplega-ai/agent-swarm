@@ -93,7 +93,9 @@ function buildVersionManifest(): Plugin {
     },
     writeBundle(options) {
       if (!buildId || !options.dir) return;
-      fs.writeFileSync(path.join(options.dir, "version.json"), `${JSON.stringify({ buildId })}\n`);
+      // `version` lets the prompt name the jump (v<running> → v<deployed>).
+      const manifest = { buildId, version: packageJson.version ?? null };
+      fs.writeFileSync(path.join(options.dir, "version.json"), `${JSON.stringify(manifest)}\n`);
     },
   };
 }

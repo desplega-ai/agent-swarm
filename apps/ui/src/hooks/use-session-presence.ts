@@ -89,17 +89,21 @@ export function useSessionPresence(rootTaskId: string | undefined, enabled: bool
       namespace,
       getTicket: sessionTicket,
       socketUrl: (ticket) => api.realtimeSocketUrl(ticket),
-      onPeers: (raw) =>
-        setPeers(
-          raw.flatMap((entry) => {
-            const peer = parseSessionPeer(entry);
-            return peer ? [peer] : [];
-          }),
-        ),
+      onPeers: (raw) => {
+        const next = raw.flatMap((entry) => {
+          const peer = parseSessionPeer(entry);
+          return peer ? [peer] : [];
+        });
+        setPeers((prev) => (prev.length === 0 && next.length === 0 ? prev : next));
+      },
     });
     clientRef.current = client;
-    client.start();
-    publishNow();
+    // Brief settle delay avoids churning ticket + socket handshakes while
+    // flipping rapidly across tabs; staying on a tab connects right away.
+    const startTimer = setTimeout(() => {
+      client.start();
+      publishNow();
+    }, 120);
 
     const onPageHide = () => client.stop();
     const onPageShow = (event: PageTransitionEvent) => {
@@ -112,6 +116,7 @@ export function useSessionPresence(rootTaskId: string | undefined, enabled: bool
     // The heartbeat keeps this tab's avatar alive on other screens.
     const heartbeat = setInterval(publishNow, SESSION_HEARTBEAT_MS);
     return () => {
+      clearTimeout(startTimer);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);
       clearInterval(heartbeat);
@@ -120,7 +125,7 @@ export function useSessionPresence(rootTaskId: string | undefined, enabled: bool
       state.current.typing = false;
       client.stop();
       clientRef.current = null;
-      setPeers([]);
+      setPeers((prev) => (prev.length === 0 ? prev : []));
     };
   }, [namespace, publishNow]);
 
