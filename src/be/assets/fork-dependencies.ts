@@ -172,25 +172,53 @@ function references(kind: ForkAutomationKind, asset: ScheduledTask | Workflow): 
   return result;
 }
 
+const MAX_FORK_CHILD_WORKFLOWS = 16;
+// Each binding path of a shared child is a separate pin, so repeated children multiply the list.
+const MAX_FORK_REFERENCES = 256;
+
+type ExpansionNode = { key: string; refs: Reference[] };
+
 async function expandedReferences(
   kind: ForkAutomationKind,
   asset: ScheduledTask | Workflow,
-  visited = new Set<string>(),
 ): Promise<Reference[]> {
-  const refs = references(kind, asset);
-  if (visited.has(`${kind}:${asset.id}`)) return [];
-  visited.add(`${kind}:${asset.id}`);
-  if (visited.size > 17)
-    throw new ForkDependencyError("The fork dependency graph exceeds 16 child workflows");
-  const all = [...refs];
-  for (const ref of refs) {
-    if (ref.targetKind !== "workflow") continue;
-    const child = await getWorkflow(ref.targetName);
-    if (!child) continue;
-    for (const nested of await expandedReferences("workflow", child, new Set(visited)))
-      all.push({ ...nested, reference: `${ref.reference}/${nested.reference}` });
-  }
-  return all;
+  const node = (nodeKind: ForkAutomationKind, value: ScheduledTask | Workflow) => ({
+    key: `${nodeKind}:${value.id}`,
+    refs: references(nodeKind, value),
+  });
+  // Load and read each child once. Expand per path: the cycle check depends on the ancestors.
+  const children = new Map<string, ExpansionNode | null>();
+  let total = 0;
+  const expand = async (
+    { key, refs }: ExpansionNode,
+    ancestors: ReadonlySet<string>,
+  ): Promise<Reference[]> => {
+    if (ancestors.has(key)) return [];
+    const path = new Set(ancestors).add(key);
+    if (path.size > MAX_FORK_CHILD_WORKFLOWS + 1)
+      throw new ForkDependencyError(
+        `The fork dependency graph exceeds ${MAX_FORK_CHILD_WORKFLOWS} child workflows`,
+      );
+    total += refs.length;
+    if (total > MAX_FORK_REFERENCES)
+      throw new ForkDependencyError(
+        `The fork dependency graph exceeds ${MAX_FORK_REFERENCES} references`,
+      );
+    const all = [...refs];
+    for (const ref of refs) {
+      if (ref.targetKind !== "workflow") continue;
+      if (!children.has(ref.targetName)) {
+        const workflow = await getWorkflow(ref.targetName);
+        children.set(ref.targetName, workflow ? node("workflow", workflow) : null);
+      }
+      const child = children.get(ref.targetName);
+      if (!child) continue;
+      for (const nested of await expand(child, path))
+        all.push({ ...nested, reference: `${ref.reference}/${nested.reference}` });
+    }
+    return all;
+  };
+  return expand(node(kind, asset), new Set());
 }
 
 async function load(kind: ForkAutomationKind, id: string) {
