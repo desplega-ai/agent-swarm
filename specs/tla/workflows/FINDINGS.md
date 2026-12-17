@@ -1741,3 +1741,17 @@ workflow test files (`workflow-tla-races` and the twelve from the last sync, plu
 | `Probe-task-retry.cfg` | on | holds (CX12 closed) | 5,862,566 | - |
 | `Probe-task-skip.cfg` | on | holds | 178,432 | - |
 | `Probe-task-skip-sweep.cfg` | on | holds (CX12 closed) | 8,595,582 | - |
+
+## Sync with #4231 (`main` @ `a4e6258eb`)
+
+#4231 lets `createTaskExtended` (`src/be/db.ts`) copy the parent's `metadata` onto a child task that
+opts in, and stores `metadata` as one more column of the same task INSERT. The INSERT keeps its F9
+`getStepExecutionBlock` check in the same transaction and adds no run or step write, so `XRun` and
+`XTaskIns` are unchanged and the `.tla` and `.cfg` files are unchanged. ACTIONS.md re-pins every
+`db.ts` line (+3 past the parent inheritance block, +4 past the INSERT); line shifts only.
+
+Every verdict comes from the cache (the `.tla`, the configs and tla2tools are unchanged), BFS,
+`-workers 4 -deadlock` (`-workers 8` for `Probe-join-retry-sweep.cfg`). All 52 checked configs keep
+their verdicts and distinct-state counts from the #4167 table above, including `Workflows.cfg`
+(`JoinWaitsForBranches` violated, CX20, 209,181 distinct states). `Long.cfg` was not re-run, so it
+has no verdict this sync. The same 13 workflow test files: 199 pass / 0 fail / 0 `test.failing`.
