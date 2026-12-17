@@ -593,6 +593,7 @@ declare module "swarm-extension" {
       | "effort"
       | "outputSchema"
       | "followUpConfig"
+      | "metadata"
       | "bypassTrackerContextDedup"
     >
   > & {
@@ -629,7 +630,7 @@ declare module "swarm-extension" {
     message: string;
   }
   export type TaskFollowUpModify = Partial<
-    Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig">
+    Pick<CreateTaskOptions, "agentId" | "priority" | "followUpConfig" | "metadata">
   > & {
     description?: string;
   };
