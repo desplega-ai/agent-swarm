@@ -30,7 +30,7 @@ import { SnoozeDateDialog, SnoozeMenuItems } from "../sidebar/snooze-picker";
 import { TipKey } from "../sidebar/tree-row";
 import { useSessionTriageActions } from "../use-session-triage-actions";
 import { focusQuietly, useQuietTooltip } from "./quiet-focus";
-import { usePaneKeys } from "./use-pane-keys";
+import { usePaneKeys, usePaneKeysActive } from "./use-pane-keys";
 
 /**
  * A 28 px icon button with its name and key in a tooltip. `pressed` makes it
@@ -101,11 +101,15 @@ export function TriageButtons({
   const inDone = session.readState === "done";
   const inLater = session.readState === "later";
 
+  const paneKeysActive = usePaneKeysActive();
   const toggleRead = () => actions.toggleRead(targets);
   const done = () => doneOrBack(targets);
   const later = () => laterOrBack(targets, () => setLaterOpen(true));
   const move = () => actions.move(targets);
-  usePaneKeys(canTriage ? { read: toggleRead, done, later, move } : { move }, keysActive);
+  usePaneKeys(
+    canTriage ? { read: toggleRead, done, later, move } : { move },
+    keysActive && paneKeysActive,
+  );
 
   return (
     // biome-ignore lint/a11y/useSemanticElements: a fieldset groups form fields; these are action buttons

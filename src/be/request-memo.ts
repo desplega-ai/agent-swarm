@@ -24,17 +24,17 @@ const MEMO_TTL_MS = 250;
 const MAX_ENTRIES = 1_000;
 
 // "slack" (slack_messages) is never memoized here: it only keeps a write epoch for requestMemoEpoch.
-type Kind = "task" | "agent" | "slack";
+type Kind = "task" | "agent" | "user" | "slack";
 type Entry = { epoch: number; at: number; value: Promise<unknown> };
 type Scope = Record<Kind, Map<string, Entry>> & { hits: number; misses: number };
 
 const scopes = new AsyncLocalStorage<Scope>();
-const epochs: Record<Kind, number> = { task: 0, agent: 0, slack: 0 };
+const epochs: Record<Kind, number> = { task: 0, agent: 0, user: 0, slack: 0 };
 
 /** Run `fn` with a fresh memo scope: one per HTTP request. */
 export function withRequestMemo<T>(fn: () => Promise<T>): Promise<T> {
   return scopes.run(
-    { task: new Map(), agent: new Map(), slack: new Map(), hits: 0, misses: 0 },
+    { task: new Map(), agent: new Map(), user: new Map(), slack: new Map(), hits: 0, misses: 0 },
     fn,
   );
 }
@@ -76,6 +76,7 @@ export function requestMemoKindsWritten(sql: string): Kind[] {
   const kinds: Kind[] = [];
   if (/\bagent_tasks\b/i.test(sql)) kinds.push("task");
   if (/\b(agents|runtime_pools)\b/i.test(sql)) kinds.push("agent");
+  if (/\busers\b/i.test(sql)) kinds.push("user");
   if (/\bslack_messages\b/i.test(sql)) kinds.push("slack");
   return kinds;
 }

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { memo, type ReactNode, useState } from "react";
 import { useUsers } from "@/api/hooks/use-users";
 import type { AgentTask, AgentTaskSource } from "@/api/types";
 import { stripContextFooter } from "@/components/session-panel/model";
@@ -29,7 +29,7 @@ function viaNote(task: AgentTask, rootSource: AgentTaskSource): string | null {
  * the bubble holds the time, the via note, and "Show raw" and Copy, which
  * fade in on hover.
  */
-export function PersonBubble({
+export const PersonBubble = memo(function PersonBubble({
   task,
   rootSource,
   text: givenText,
@@ -125,4 +125,4 @@ export function PersonBubble({
       </div>
     </section>
   );
-}
+});
