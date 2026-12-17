@@ -5,6 +5,7 @@
  * delivery, since access can be revoked after the save.
  */
 import { getAgentById } from "../be/db/agents";
+import { getWorkflowRunRootId, getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { getUserGrant } from "../be/rbac-roles";
 import { can, isRbacEnabled } from "../rbac";
 import type { RbacPrincipal } from "../rbac/types";
@@ -165,28 +166,40 @@ function ontologyRunEvent(triggerData: unknown): Record<string, unknown> | null 
     : null;
 }
 
+/** The event payload that gates `run`: its own, or its root run's when it is a sub-workflow child. */
+async function ontologyRunGate(run: {
+  id?: string;
+  parentStepId?: string;
+  triggerData?: unknown;
+}): Promise<Record<string, unknown> | null> {
+  // A child run's triggerData is its parent's `inputs`, which can carry the
+  // root event's record (`{{trigger.after}}`), so the root's event gates it.
+  if (!run.id || !run.parentStepId) return ontologyRunEvent(run.triggerData);
+  const rootId = await getWorkflowRunRootId(run.id);
+  const root = rootId ? await getWorkflowRunSummary(rootId) : null;
+  return ontologyRunEvent(root?.triggerData);
+}
+
 /**
  * Run reads: a row or task event run snapshots the record in `triggerData`
- * (and its context and steps), so a reader needs the same access to that
- * record as the workflow's creator. Null when allowed or not an event run.
+ * (and its context and steps), and its sub-workflow children can receive it as
+ * inputs, so a reader of the run or any descendant needs the same access to
+ * that record as the workflow's creator. Null when allowed or not an event run.
  */
-export function ontologyRunReadError(
+export async function ontologyRunReadError(
   principal: RbacPrincipal,
-  run: { triggerData?: unknown },
-): string | null {
-  const event = ontologyRunEvent(run.triggerData);
+  run: { id?: string; parentStepId?: string; triggerData?: unknown },
+): Promise<string | null> {
+  const event = await ontologyRunGate(run);
   return event ? recordReadError(principal, typeof event.appId !== "string", event) : null;
 }
 
-/** A run list row whose record `principal` may not read keeps only the event envelope. */
-export function redactOntologyRun<T extends { triggerData?: unknown }>(
-  principal: RbacPrincipal,
-  run: T,
-): T {
-  if (!ontologyRunReadError(principal, run)) return run;
-  const { appId, model, rowId, op, changed, delivery_id } = run.triggerData as Record<
-    string,
-    unknown
-  >;
+/** A run list row whose record `principal` may not read keeps only the root event's envelope. */
+export async function redactOntologyRun<
+  T extends { id?: string; parentStepId?: string; triggerData?: unknown },
+>(principal: RbacPrincipal, run: T): Promise<T> {
+  const event = await ontologyRunGate(run);
+  if (!event || !recordReadError(principal, typeof event.appId !== "string", event)) return run;
+  const { appId, model, rowId, op, changed, delivery_id } = event;
   return { ...run, triggerData: { appId, model, rowId, op, changed, delivery_id } };
 }

@@ -1228,7 +1228,7 @@ export async function handleWorkflows(
     const principal = await requestPrincipal(req, myAgentId, {
       unauthenticatedFallback: "operator",
     });
-    const runs = page.runs.map((run) => redactOntologyRun(principal, run));
+    const runs = await Promise.all(page.runs.map((run) => redactOntologyRun(principal, run)));
     listWorkflowRunsRoute.respond(res, 200, { ...page, runs });
     return true;
   }
@@ -1251,7 +1251,7 @@ export async function handleWorkflows(
     const principal = await requestPrincipal(req, myAgentId, {
       unauthenticatedFallback: "operator",
     });
-    const denied = ontologyRunReadError(principal, run);
+    const denied = await ontologyRunReadError(principal, run);
     if (denied) {
       jsonError(res, `Forbidden: ${denied}`, 403);
       return true;
@@ -1283,7 +1283,7 @@ export async function handleWorkflows(
     const principal = await requestPrincipal(req, myAgentId, {
       unauthenticatedFallback: "operator",
     });
-    const runs = tree.runs.map((run) => redactOntologyRun(principal, run));
+    const runs = await Promise.all(tree.runs.map((run) => redactOntologyRun(principal, run)));
     getWorkflowRunTreeRoute.respond(res, 200, { ...tree, runs });
     return true;
   }

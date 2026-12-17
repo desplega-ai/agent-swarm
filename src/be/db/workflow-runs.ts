@@ -465,6 +465,16 @@ export async function getWorkflowRunLineage(runId: string, maxDepth: number): Pr
   return workflowsRepo().listRunLineageWorkflowIds(runId, maxDepth);
 }
 
+/**
+ * The topmost run reachable up a run's parent links (the run itself when it
+ * has no parent), or null when the run is missing. A broken or over-deep chain
+ * yields the highest run found.
+ */
+export async function getWorkflowRunRootId(runId: string): Promise<string | null> {
+  const rows = await workflowsRepo().listRunLineage(runId, WORKFLOW_RUN_TREE_MAX_DEPTH);
+  return rows.at(-1)?.id ?? null;
+}
+
 /** Waiting `sub-workflow` steps whose current attempt's child run is terminal or deleted. */
 export async function getSettledChildRunParentSteps(): Promise<string[]> {
   return workflowsRepo().listSettledChildRunParentStepIds();

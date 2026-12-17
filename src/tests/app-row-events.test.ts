@@ -11,7 +11,15 @@ import {
   writeImportedAppRows,
 } from "../apps/row-store";
 import { createApp } from "../apps/store";
-import { closeDb, createWorkflow, initDb, listWorkflowRuns } from "../be/db";
+import {
+  closeDb,
+  createWorkflow,
+  createWorkflowRun,
+  createWorkflowRunStep,
+  initDb,
+  listWorkflowRuns,
+} from "../be/db";
+import { getWorkflowRunSummary } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import type { Workflow, WorkflowRun } from "../types";
 import { validateDefinition } from "../workflows/definition";
@@ -241,7 +249,7 @@ describe("app row events", () => {
     ).toBe(true);
   });
 
-  test("a run reader without access to the record sees only the event envelope", () => {
+  test("a run reader without access to the record sees only the event envelope", async () => {
     const origin = { kind: "system", chain: [] };
     const rowRun = {
       triggerData: {
@@ -259,15 +267,74 @@ describe("app row events", () => {
     };
     const grant = { grantsAll: false, verbs: new Set(["task.read.own"] as const) };
     const outsider = { kind: "user" as const, userId: "u-other", grant };
-    expect(ontologyRunReadError(outsider, rowRun)).not.toBeNull();
-    expect(redactOntologyRun(outsider, rowRun).triggerData).toEqual({
+    expect(await ontologyRunReadError(outsider, rowRun)).not.toBeNull();
+    expect((await redactOntologyRun(outsider, rowRun)).triggerData).toEqual({
       ...{ appId: "app-1", model: "issue", rowId: "r1", op: "updated" },
       ...{ changed: ["title"], delivery_id: "d1" },
     });
-    expect(ontologyRunReadError(outsider, taskRun)).not.toBeNull();
-    expect(ontologyRunReadError({ ...outsider, userId: "u-owner" }, taskRun)).toBeNull();
-    expect(redactOntologyRun({ kind: "operator" }, rowRun)).toBe(rowRun);
+    expect(await ontologyRunReadError(outsider, taskRun)).not.toBeNull();
+    expect(await ontologyRunReadError({ ...outsider, userId: "u-owner" }, taskRun)).toBeNull();
+    expect(await redactOntologyRun({ kind: "operator" }, rowRun)).toBe(rowRun);
     const manual = { triggerData: { rowId: "r1", after: { title: "b" } } };
-    expect(redactOntologyRun(outsider, manual)).toBe(manual);
+    expect(await redactOntologyRun(outsider, manual)).toBe(manual);
+  });
+
+  test("a sub-workflow child of an event run is gated by the root run's record", async () => {
+    const wf = await createWorkflow({
+      name: `row-events-child-${crypto.randomUUID().slice(0, 8)}`,
+      definition: { nodes: [{ id: "n", type: "notify", config: {} }] },
+    });
+    const rootId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: rootId,
+      workflowId: wf.id,
+      triggerType: "event",
+      triggerData: {
+        ...{ appId, model: "issue", rowId: "r1", op: "updated", changed: ["title"] },
+        ...{ after: { title: "secret" }, origin: { kind: "system", chain: [] }, delivery_id: "d3" },
+      },
+    });
+    const stepId = crypto.randomUUID();
+    await createWorkflowRunStep({
+      id: stepId,
+      runId: rootId,
+      nodeId: "sub",
+      nodeType: "sub-workflow",
+    });
+    // Two levels down, so the walk reaches the root and not just the parent.
+    const midId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: midId,
+      workflowId: wf.id,
+      triggerData: {},
+      parentStepId: stepId,
+    });
+    const midStep = crypto.randomUUID();
+    await createWorkflowRunStep({
+      id: midStep,
+      runId: midId,
+      nodeId: "sub",
+      nodeType: "sub-workflow",
+    });
+    const childId = crypto.randomUUID();
+    await createWorkflowRun({
+      id: childId,
+      workflowId: wf.id,
+      triggerData: { title: "secret" },
+      parentStepId: midStep,
+    });
+    const child = (await getWorkflowRunSummary(childId))!;
+    const outsider = {
+      kind: "user" as const,
+      userId: "u-other",
+      grant: { grantsAll: false, verbs: new Set<never>() },
+    };
+    expect(await ontologyRunReadError(outsider, child)).not.toBeNull();
+    expect((await redactOntologyRun(outsider, child)).triggerData).toEqual({
+      ...{ appId, model: "issue", rowId: "r1", op: "updated" },
+      ...{ changed: ["title"], delivery_id: "d3" },
+    });
+    expect(await ontologyRunReadError({ kind: "operator" }, child)).toBeNull();
+    expect(await redactOntologyRun({ kind: "operator" }, child)).toBe(child);
   });
 });
