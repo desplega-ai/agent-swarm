@@ -622,4 +622,80 @@ describe("ref columns: schema migration", () => {
     // Visible again, the kept ref restricts its target once more.
     await expectRefused(deleteRow(app, "customers", kept.id));
   });
+
+  /** billing() plus a model whose hidden `customer` column a purge can target. */
+  function withArchive(models: Record<string, unknown>): Record<string, unknown> {
+    return {
+      ...models,
+      archived: { columns: { customer: { kind: "string", hidden: true } } },
+    };
+  }
+
+  test("a purge for another model's hidden column does not waive an unhidden ref's check", async () => {
+    const app = await makeApp(withArchive(billing()));
+    const customer = await row(app, "customers", { name: "Acme" });
+    const invoice = await row(app, "invoices", { customer: customer.id });
+    const hidden = billing();
+    (hidden.invoices.columns.customer as Record<string, unknown>).hidden = true;
+    await migrateTo(app, withArchive(hidden));
+    expect(await deleteRow(app, "customers", customer.id)).toBe(true);
+
+    const issues = await expectMigrationRefused(
+      migrateTo(app, withArchive(billing()), { customer: { purge: true } }),
+    );
+    expect(issues).toContain(`1 row holds \\"${customer.id}\\"`);
+    expect(app.definition.models.invoices!.columns.customer!.hidden).toBe(true);
+    expect((await getAppRow(app.appId, "invoices", invoice.id))?.customer).toBe(customer.id);
+
+    // A directive that does apply to the visible column still repairs it.
+    await migrateTo(app, withArchive(billing()), { customer: { coerce: true, else: null } });
+    const cleared = await getAppRow(app.appId, "invoices", invoice.id);
+    expect(cleared && Object.hasOwn(cleared, "customer")).toBe(false);
+  });
+
+  test("a purge for another model's hidden column does not waive a string -> ref check", async () => {
+    const app = await makeApp(
+      withArchive({
+        customers: { columns: { name: { kind: "string" } } },
+        invoices: { columns: { amount: { kind: "number" }, customer: { kind: "string" } } },
+      }),
+    );
+    const customer = await row(app, "customers", { name: "Acme" });
+    const invoice = await row(app, "invoices", { customer: customer.id });
+    const archived = await row(app, "archived", {});
+    await upsertKv({
+      namespace: appsNamespace(app.appId),
+      key: `archived/row/${archived.id}`,
+      value: { ...archived, customer: "old" },
+      valueType: "json",
+    });
+    expect(await deleteRow(app, "customers", customer.id)).toBe(true);
+
+    const issues = await expectMigrationRefused(
+      migrateTo(app, withArchive(billing()), { customer: { purge: true } }),
+    );
+    expect(issues).toContain(`1 row holds \\"${customer.id}\\"`);
+    expect(app.definition.models.invoices!.columns.customer!.kind).toBe("string");
+    expect((await getAppRow(app.appId, "archived", archived.id))?.customer).toBe("old");
+
+    // The purge still removes the hidden values it does target.
+    await migrateTo(app, app.definition.models, { customer: { purge: true } });
+    const purged = await getAppRow(app.appId, "archived", archived.id);
+    expect(purged && Object.hasOwn(purged, "customer")).toBe(false);
+    expect((await getAppRow(app.appId, "invoices", invoice.id))?.customer).toBe(customer.id);
+  });
+
+  test("a purge still waives the checks of a column it hides while changing its kind", async () => {
+    const app = await makeApp({
+      customers: { columns: { name: { kind: "string" } } },
+      invoices: { columns: { amount: { kind: "number" }, customer: { kind: "string" } } },
+    });
+    const invoice = await row(app, "invoices", { customer: "not-a-row" });
+    const hidden = billing();
+    (hidden.invoices.columns.customer as Record<string, unknown>).hidden = true;
+    await migrateTo(app, hidden, { customer: { purge: true } });
+    const purged = await getAppRow(app.appId, "invoices", invoice.id);
+    expect(purged && Object.hasOwn(purged, "customer")).toBe(false);
+    expect(app.definition.models.invoices!.columns.customer!.kind).toBe("ref");
+  });
 });

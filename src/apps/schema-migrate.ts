@@ -379,6 +379,26 @@ function isPurgeDirective(
 }
 
 /**
+ * The directive that applies to a changed column of one model. A migration is
+ * keyed by column name across every model, and a purge applies only where the
+ * column is hidden or removed (the same rule the apply loop of `planModel`
+ * uses). A purge aimed at a hidden column of another model must not count as a
+ * directive for a visible column of this one: that would waive its
+ * compatibility, unhide and required checks while the purge never touches it.
+ */
+function directiveFor(
+  migration: AppMigration,
+  columnName: string,
+  nextColumn: ColumnDef | undefined,
+): AppMigrationDirective | undefined {
+  const directive = Object.hasOwn(migration, columnName) ? migration[columnName] : undefined;
+  if (isPurgeDirective(directive) && nextColumn !== undefined && nextColumn.hidden !== true) {
+    return undefined;
+  }
+  return directive;
+}
+
+/**
  * The values that resolve, for each changed ref column of the plan being
  * built (`planModel` fills it), so `columnAccepts` keeps only refs that name a
  * row and reports the rest like any other invalid value. Every changed ref
@@ -773,7 +793,7 @@ async function planModel(
       await existingRefTargets(
         appId,
         nextColumn.to,
-        refCandidates(rows, columnName, migration[columnName]),
+        refCandidates(rows, columnName, directiveFor(migration, columnName, nextColumn)),
       ),
     );
   }
@@ -781,7 +801,7 @@ async function planModel(
   for (const columnName of changedColumns) {
     const oldColumn = ownColumn(oldModel, columnName);
     const nextColumn = ownColumn(nextModel, columnName);
-    const directive = migration[columnName];
+    const directive = directiveFor(migration, columnName, nextColumn);
     const path = `models.${modelName}.columns.${columnName}`;
 
     const exactUnhide =
