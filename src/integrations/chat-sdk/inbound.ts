@@ -279,7 +279,7 @@ async function resolveChatRequester(
 }
 
 /** {@link resolveChatRequester} for a bare sender id; records it as unmapped only when `sample` is set. */
-async function resolveChatSender(
+export async function resolveChatSender(
   adapter: string,
   userId: string,
   sample?: { sampleEventType: string; sampleContext: string },

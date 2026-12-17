@@ -28,8 +28,43 @@ export type TaskUiActionResult =
     };
 
 /**
- * Runs the action a spec Button names. The Slack click and the web route both
- * call it. Only the task requester may run it. A `follow_up` runs once per
+ * The reply to the clicker, or `null` when the click needs none.
+ * `cardEditedInPlace`: the surface replaced the card itself after a refresh.
+ */
+export function taskUiActionReply(
+  result: TaskUiActionResult,
+  cardEditedInPlace: boolean,
+): string | null {
+  switch (result.status) {
+    case "started":
+      return null;
+    case "refreshed":
+      return cardEditedInPlace ? null : "Card refreshed in the dashboard.";
+    case "forbidden":
+      return "Only the person who asked for this task can use its buttons.";
+    case "already_done":
+      return "This button already ran.";
+    case "disabled":
+      return "Card buttons are turned off on this swarm.";
+    case "unknown_action":
+      return "This button has no action.";
+    case "not_allowlisted":
+      return "This button's script is not allowlisted for card buttons.";
+    case "script_changed":
+      return "This button's script changed since it was allowlisted. An admin must re-pin it.";
+    case "running":
+      return "This button is already running. Try again in a moment.";
+    case "rate_limited":
+      return `This button ran recently. Try again in ${result.retryAfterSec}s.`;
+    case "script_failed":
+    case "invalid_output":
+      return `Refresh failed: ${result.error}`;
+  }
+}
+
+/**
+ * Runs the action a spec Button names. The Slack click, the Chat SDK click
+ * and the web route call it. Only the task requester may run it. A `follow_up` runs once per
  * task and action; a `script` action can run again after its cooldown.
  */
 export async function runTaskUiAction({
@@ -41,11 +76,14 @@ export async function runTaskUiAction({
 }: {
   taskId: string;
   actionId: string;
-  surface: TaskUiActionSurface;
+  surface: TaskUiActionSurface | "chat";
   actorUserId: string | undefined;
   slackUserId?: string;
 }): Promise<TaskUiActionResult> {
   if (!isEnvFlagEnabled("UI_SPEC_ACTIONS_ENABLED", true)) return { status: "disabled" };
+  // shortcut: the run row's CHECK allows only 'slack' and 'web', so a Chat SDK
+  // click is stored as 'web'; add a 'chat' surface by migration when audits must tell them apart.
+  const runSurface: TaskUiActionSurface = surface === "chat" ? "web" : surface;
 
   const task = await getTaskById(taskId);
   const stored = task ? await getTaskUiSpec(taskId) : null;
@@ -63,7 +101,7 @@ export async function runTaskUiAction({
       actionId,
       action,
       stored,
-      surface,
+      surface: runSurface,
       actorUserId,
       slackUserId,
     });
@@ -72,7 +110,7 @@ export async function runTaskUiAction({
   const reserved = await reserveTaskUiActionRun({
     taskId,
     actionId,
-    surface,
+    surface: runSurface,
     slackUserId,
     userId: actorUserId,
   });
@@ -89,7 +127,8 @@ export async function runTaskUiAction({
         agentId: lead?.id,
         routingReason: lead ? "skill" : undefined,
         routingSource: lead ? "engine_default" : undefined,
-        source: surface === "slack" ? "slack" : "ui",
+        // "chat" makes the relay post the answer to the chat thread the task inherits.
+        source: surface === "web" ? "ui" : surface,
         parentTaskId: taskId,
         inheritParentOutputSchema: false,
         slackChannelId: task.slackChannelId,

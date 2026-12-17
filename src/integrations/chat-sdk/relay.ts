@@ -26,6 +26,7 @@ import { setChatMessageReaction } from "./reactions";
 import { getChatInstance, getChatSdkHealth } from "./runtime";
 import { sweepExpired } from "./state";
 import { stopTypingKeepalive } from "./typing";
+import { withChatUiActionButtons } from "./ui-actions";
 
 /**
  * Stop retrying a relay row this long after its obligation was created. Time,
@@ -101,7 +102,7 @@ function formatChatRelayMessages(task: AgentTask, adapter: string, agentName?: s
 
 /**
  * The card's children with every callback Button removed, and any Actions row
- * left empty dropped. Chat SDK clicks have no handler, so a Button would do
+ * left empty dropped. With `UI_SPEC_ACTIONS_ENABLED` off a click would do
  * nothing; a LinkButton stays.
  */
 function withoutCallbackButtons(children: CardChild[]): CardChild[] {
@@ -116,7 +117,8 @@ function withoutCallbackButtons(children: CardChild[]): CardChild[] {
 }
 
 /**
- * The task's stored card for a Chat SDK channel, without callback Buttons.
+ * The task's stored card for a Chat SDK channel. Callback Buttons run their
+ * action when `UI_SPEC_ACTIONS_ENABLED` is on and are removed when it is off.
  * `null` when `UI_SPEC_ENABLED` is off or the task has no spec. `card` is
  * `null` when the stored spec no longer converts; the caller then posts the
  * stored fallback text. Logs the issues, never the spec body.
@@ -132,7 +134,12 @@ export async function chatRelayUiSpec(
       limits: UI_SPEC_CARD_LIMITS,
     });
     return {
-      card: { ...card, children: withoutCallbackButtons(card.children) },
+      card: {
+        ...card,
+        children: isEnvFlagEnabled("UI_SPEC_ACTIONS_ENABLED", true)
+          ? await withChatUiActionButtons(taskId, card.children)
+          : withoutCallbackButtons(card.children),
+      },
       fallbackText: stored.fallbackText,
     };
   } catch (error) {
