@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { asRecord, asString, expect } from "../http";
+import { asRecord, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario } from "../run";
 import {
   callToolErr,
@@ -183,6 +183,57 @@ export const knowledgeSheetsXlsx: Scenario = {
           JSON.stringify(reread.SheetNames) === `["Tasks","Summary"]` &&
             cachedInExport.length === 120,
           `exported file: ${reread.SheetNames}, ${cachedInExport.length} formulas`,
+        );
+
+        // With APP_URL and Comb on, the export links to the dashboard file route, like every
+        // other agent-fs file. The global config is reverted, and the revert awaited, before
+        // the scenario goes on: APP_URL changes link targets for every scenario on the stack.
+        const appOrigin = `https://ui-${ctx.nonce}.e2e.test`;
+        const linkPath = `link-${ctx.nonce}.xlsx`;
+        const dashboardLink = `${appOrigin}/file/~/${fake.org}/${fake.drive}/${linkPath}`;
+        const exportLink = async () =>
+          (await call("sheet-export-xlsx", { id, targetPath: linkPath, overwrite: true })).link;
+        const globalIds: string[] = [];
+        let onDashboard: unknown;
+        try {
+          for (const [key, value] of [
+            ["APP_URL", `${appOrigin}/`],
+            ["AGENT_FS_API_URL", fake.origin],
+            ["COMB_ENABLED", "true"],
+          ] as const) {
+            const response = await ctx.api("PUT", "/api/config", {
+              body: { scope: "global", scopeId: null, key, value, isSecret: false },
+            });
+            expectStatus(response, [200], `set global config ${key}`);
+            globalIds.push(asString(asRecord(response.json).id, `config ${key} id`));
+          }
+          await pollUntil(
+            async () => {
+              onDashboard = await exportLink();
+              return onDashboard === dashboardLink;
+            },
+            10_000,
+            100,
+          );
+        } finally {
+          await removeConfigs(ctx, globalIds);
+        }
+        expect(
+          onDashboard === dashboardLink,
+          `with APP_URL and Comb on, sheet-export-xlsx links to the dashboard file route: ${onDashboard}`,
+        );
+        let afterRevert: unknown;
+        await pollUntil(
+          async () => {
+            afterRevert = await exportLink();
+            return !String(afterRevert).startsWith(appOrigin);
+          },
+          10_000,
+          100,
+        );
+        expect(
+          !String(afterRevert).startsWith(appOrigin),
+          `the revert puts the export link back on the live app: ${afterRevert}`,
         );
 
         // re-import the export: tabs, values and the formula count are unchanged
