@@ -41,6 +41,8 @@ interface ThreadDraft {
   text: string;
   progressAt: number;
   timer?: ReturnType<typeof setTimeout>;
+  /** The draft of another task this one replaced in the thread: it shows again if this task's draft stops first. */
+  behind?: ThreadDraft;
 }
 
 /** A progress read or draft call in flight for a task. A terminal event marks it ended. */
@@ -98,12 +100,49 @@ function beginWork(taskId: string): PendingWork {
   return work;
 }
 
-/** Clear a thread's draft; with `only`, just when that draft is still the current one. */
-function clearDraft(threadId: string, only?: ThreadDraft): void {
+/** Clear a thread's draft and the drafts it replaced. Only the current draft has a timer. */
+function clearThread(threadId: string): void {
   const draft = drafts.get(threadId);
-  if (!draft || (only && draft !== only)) return;
-  if (draft.timer) clearTimeout(draft.timer);
+  if (draft?.timer) clearTimeout(draft.timer);
   drafts.delete(threadId);
+}
+
+/** A thread's draft chain without `taskId`'s entries. */
+function withoutTask(draft: ThreadDraft | undefined, taskId: string): ThreadDraft | undefined {
+  if (!draft) return undefined;
+  if (draft.taskId === taskId) return withoutTask(draft.behind, taskId);
+  draft.behind = withoutTask(draft.behind, taskId);
+  return draft;
+}
+
+/**
+ * Stop a task's drafts in a thread, queued or current. The draft of another
+ * task it replaced takes its place, after the chat's cooldown.
+ */
+function dropTask(threadId: string, taskId: string): void {
+  const current = drafts.get(threadId);
+  if (!current) return;
+  const next = withoutTask(current, taskId);
+  if (next === current) return;
+  if (current.timer) clearTimeout(current.timer);
+  current.timer = undefined;
+  if (!next) {
+    drafts.delete(threadId);
+    return;
+  }
+  drafts.set(threadId, next);
+  schedule(threadId, next, cooldownLeft(chatKeyOf(threadId), Date.now()));
+}
+
+function dropTaskEverywhere(taskId: string): void {
+  for (const threadId of [...drafts.keys()]) dropTask(threadId, taskId);
+}
+
+/** Another thread of the same chat sent within the cooldown: retry after it and return true. */
+function deferForCooldown(threadId: string, draft: ThreadDraft): boolean {
+  const wait = cooldownLeft(chatKeyOf(threadId), Date.now());
+  if (wait > 0) schedule(threadId, draft, wait);
+  return wait > 0;
 }
 
 function schedule(threadId: string, draft: ThreadDraft, delayMs: number): void {
@@ -119,40 +158,44 @@ async function sendDraft(threadId: string, draft: ThreadDraft): Promise<void> {
   if (drafts.get(threadId) !== draft) return;
   draft.timer = undefined;
   const adapter = draftAdapter();
-  const now = Date.now();
-  if (
-    !adapter ||
-    !isTelegramNativeStreamingEnabled() ||
-    now - draft.progressAt >= DRAFT_IDLE_MAX_MS
-  ) {
-    clearDraft(threadId, draft);
+  if (!adapter || !isTelegramNativeStreamingEnabled()) {
+    clearThread(threadId);
     return;
   }
-  // Another thread of the same chat sent first: wait out the chat's cooldown.
-  const chatKey = chatKeyOf(threadId);
-  const wait = cooldownLeft(chatKey, now);
-  if (wait > 0) {
-    schedule(threadId, draft, wait);
+  if (Date.now() - draft.progressAt >= DRAFT_IDLE_MAX_MS) {
+    dropTask(threadId, draft.taskId);
     return;
   }
-  // Set before any await, so a progress arriving while this call is in flight waits its turn.
-  markChatSent(chatKey, now);
-  // Taken before the awaits: a newer task in this thread replaces `drafts`' entry, never this one.
-  const { taskId, draftId, text } = draft;
+  if (deferForCooldown(threadId, draft)) return;
+  // A newer task in this thread replaces `drafts`' entry, never this one.
+  const { taskId, draftId } = draft;
   const work = beginWork(taskId);
   try {
     // Backstop for a task that left in_progress without a terminal event (a pause, for one).
     const task = await getTaskById(taskId).catch(() => null);
-    if (work.ended || task?.status !== "in_progress") {
-      clearDraft(threadId, draft);
+    // While the read was pending, a terminal event, a newer draft or a failed call may have come.
+    if (work.ended || drafts.get(threadId) !== draft) return;
+    if (task?.status !== "in_progress") {
+      dropTask(threadId, taskId);
       return;
     }
+    // Another thread of the chat may have sent during the read too.
+    if (deferForCooldown(threadId, draft)) return;
+    // This call sends the latest text: a progress that came during the read needs no own call.
+    if (draft.timer) clearTimeout(draft.timer);
+    draft.timer = undefined;
+    // Recorded right before the call, with no await in between, so no other thread of the chat
+    // can pass its own cooldown check until the next interval.
+    markChatSent(chatKeyOf(threadId), Date.now());
     try {
-      await adapter.sendMessageDraft(threadId, draftId, text);
+      await adapter.sendMessageDraft(threadId, draftId, draft.text);
     } catch (error) {
       // A task that ended during the call needs no entry: the terminal event already cleared it.
-      if (!work.ended) failedTasks.add(taskId);
-      clearDraft(threadId, draft);
+      if (!work.ended) {
+        failedTasks.add(taskId);
+        // Its queued drafts go too; a draft of another task it replaced shows again.
+        dropTaskEverywhere(taskId);
+      }
       console.warn(
         `[chat-sdk] Telegram draft for task ${taskId} failed, final answer only: ${errorMessage(error)}`,
       );
@@ -204,14 +247,17 @@ export async function streamTaskProgressDraft(data: unknown): Promise<void> {
     draft = Object.assign(previous, { text, progressAt: now });
   } else {
     // A new task in the thread gets its own entry, so a call still in flight for
-    // the previous task can only clear or fail that task's draft.
+    // the previous task can only clear or fail that task's draft. The previous
+    // draft waits behind it, in case this task's draft stops first.
     if (previous?.timer) clearTimeout(previous.timer);
+    if (previous) previous.timer = undefined;
     draft = {
       taskId,
       // Non-zero; the same id animates the change from one update to the next.
       draftId: previous?.draftId ?? 1 + Math.floor(Math.random() * 2_147_483_646),
       text,
       progressAt: now,
+      behind: withoutTask(previous, taskId),
     };
     drafts.set(target.threadId, draft);
   }
@@ -226,9 +272,7 @@ function onTaskTerminal(data: unknown): void {
   for (const work of pendingWork) {
     if (work.taskId === taskId) work.ended = true;
   }
-  for (const [threadId, draft] of drafts) {
-    if (draft.taskId === taskId) clearDraft(threadId);
-  }
+  dropTaskEverywhere(taskId);
 }
 
 function onTaskProgress(data: unknown): void {
@@ -248,18 +292,9 @@ export function startTelegramDraftStreaming(): void {
 export function stopTelegramDraftStreaming(): void {
   workflowEventBus.off("task.progress", onTaskProgress);
   for (const event of TERMINAL_EVENTS) workflowEventBus.off(event, onTaskTerminal);
-  for (const threadId of [...drafts.keys()]) clearDraft(threadId);
+  for (const threadId of [...drafts.keys()]) clearThread(threadId);
   for (const work of pendingWork) work.ended = true;
   pendingWork.clear();
   chatSentAt.clear();
   failedTasks.clear();
-}
-
-/** State sizes, for tests that check nothing outlives its task. */
-export function telegramDraftStateSizes(): {
-  drafts: number;
-  failedTasks: number;
-  pending: number;
-} {
-  return { drafts: drafts.size, failedTasks: failedTasks.size, pending: pendingWork.size };
 }

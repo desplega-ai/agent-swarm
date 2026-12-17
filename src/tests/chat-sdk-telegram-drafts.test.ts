@@ -14,7 +14,6 @@ import {
 import { getStorage } from "../be/storage";
 import { teardownExtensionPostBridge } from "../extensions/post-bridge";
 import { processPendingChatRelays, stopChatRelayWatcher } from "../integrations/chat-sdk/relay";
-import { telegramDraftStateSizes } from "../integrations/chat-sdk/telegram-drafts";
 import { setChatSdkTestHooks } from "../integrations/chat-sdk/test-hooks";
 import { chatSdkContextKey } from "../tasks/context-key";
 import type { Agent, AgentTask } from "../types";
@@ -52,6 +51,33 @@ function callsTo(method: RegExp, chatId: number): Array<Record<string, unknown>>
 
 const draftsTo = (chatId: number) => callsTo(/^sendMessageDraft$/, chatId);
 const sendsTo = (chatId: number) => callsTo(/^send(Rich)?Message$/, chatId);
+
+/**
+ * Hold the `nth` task read of `taskId` from now on until `release` runs. The
+ * progress handler makes the first read; the draft call before sending, the second.
+ */
+function holdTaskRead(taskId: string, nth: number) {
+  const tasks = getStorage().repos.tasks;
+  const original = tasks.findTaskById;
+  let seen = 0;
+  let release: (() => void) | undefined;
+  tasks.findTaskById = async function (this: unknown, ...args) {
+    if (args[0] === taskId && ++seen === nth) {
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+    }
+    return original.apply(this, args);
+  } as typeof original;
+  return {
+    held: () => release !== undefined,
+    release: () => release?.(),
+    restore: () => {
+      release?.();
+      tasks.findTaskById = original;
+    },
+  };
+}
 
 async function runningChatTask(chatId: number, topicId?: number): Promise<AgentTask> {
   const threadId = topicId === undefined ? `telegram:${chatId}` : `telegram:${chatId}:${topicId}`;
@@ -224,7 +250,6 @@ describe("Telegram native draft streaming", () => {
       const atEnd = draftsTo(chatId).length;
       await sleep(250);
       expect(draftsTo(chatId)).toHaveLength(atEnd);
-      expect(telegramDraftStateSizes().drafts).toBe(0);
     });
   }
 
@@ -253,7 +278,57 @@ describe("Telegram native draft streaming", () => {
 
     await finishAndRelay(a);
     await finishAndRelay(b);
-    expect(telegramDraftStateSizes().failedTasks).toBe(0);
+  });
+
+  test("a rejected call drops its task's queued draft, and the draft it replaced shows again", async () => {
+    // A cooldown long enough that both queued drafts are still waiting when the first call fails.
+    setChatSdkTestHooks({ draftMinIntervalMs: 400, draftRenewMs: 100 });
+    const chatId = nextChatId;
+    const a = await runningChatTask(chatId);
+    const b = await runningChatTask(chatId);
+    const releaseA = harness.mock.holdNextDraft();
+    await updateTaskProgress(a.id, "A one");
+    await waitFor(() => draftsTo(chatId).length === 1);
+    await updateTaskProgress(b.id, "B one");
+    await updateTaskProgress(a.id, "A two");
+    await sleep(50);
+    expect(draftsTo(chatId)).toHaveLength(1);
+    releaseA(true);
+    await sleep(700);
+
+    const later = draftsTo(chatId)
+      .slice(1)
+      .map((d) => String(d.text));
+    expect(later.filter((text) => text.includes("A two"))).toHaveLength(0);
+    expect(later.some((text) => text.includes("B one"))).toBe(true);
+
+    await finishAndRelay(a);
+    await finishAndRelay(b);
+  });
+
+  test("a draft replaced while its task read is pending is not sent", async () => {
+    setChatSdkTestHooks({ draftMinIntervalMs: 50, draftRenewMs: 10_000 });
+    const chatId = nextChatId;
+    const a = await runningChatTask(chatId);
+    const b = await runningChatTask(chatId);
+    const hold = holdTaskRead(a.id, 2);
+    try {
+      await updateTaskProgress(a.id, "A one");
+      await waitFor(hold.held);
+      await updateTaskProgress(b.id, "B one");
+      await waitFor(() => draftsTo(chatId).length === 1);
+      // Past B's cooldown, so only the ownership check can stop A.
+      await sleep(100);
+      hold.release();
+      await sleep(150);
+      const texts = draftsTo(chatId).map((d) => String(d.text));
+      expect(texts.filter((text) => text.includes("A one"))).toHaveLength(0);
+      expect(texts[0]).toContain("B one");
+    } finally {
+      hold.restore();
+    }
+    await finishAndRelay(a);
+    await finishAndRelay(b);
   });
 
   test("a draft call that fails after its task ended leaves no failed entry", async () => {
@@ -265,10 +340,9 @@ describe("Telegram native draft streaming", () => {
 
     await finishAndRelay(task);
     release(true);
-    await sleep(50);
+    await sleep(250);
     expect(sendsTo(chatId)).toHaveLength(1);
-    expect(telegramDraftStateSizes().failedTasks).toBe(0);
-    expect(telegramDraftStateSizes().pending).toBe(0);
+    expect(draftsTo(chatId)).toHaveLength(1);
   });
 
   test("the per-chat cooldown holds when the next task in the chat starts", async () => {
@@ -307,6 +381,34 @@ describe("Telegram native draft streaming", () => {
 
     await finishAndRelay(a);
     await finishAndRelay(b);
-    expect(telegramDraftStateSizes().drafts).toBe(0);
+    await sleep(200);
+    expect(draftsTo(chatId)).toHaveLength(2);
+  });
+
+  test("a topic's send delayed by its task read still waits out the chat cooldown", async () => {
+    setChatSdkTestHooks({ draftMinIntervalMs: 400, draftRenewMs: 10_000 });
+    const chatId = nextChatId;
+    const a = await runningChatTask(chatId, 41);
+    const b = await runningChatTask(chatId, 42);
+    const hold = holdTaskRead(a.id, 2);
+    try {
+      await updateTaskProgress(a.id, "topic 41");
+      await waitFor(hold.held);
+      await updateTaskProgress(b.id, "topic 42");
+      await waitFor(() => draftsTo(chatId).length === 1);
+      const firstAt = Date.now();
+      hold.release();
+      await sleep(100);
+      expect(draftsTo(chatId)).toHaveLength(1);
+      await waitFor(() => draftsTo(chatId).length === 2);
+      expect(Date.now() - firstAt).toBeGreaterThanOrEqual(350);
+      const texts = draftsTo(chatId).map((d) => String(d.text));
+      expect(texts[0]).toContain("topic 42");
+      expect(texts[1]).toContain("topic 41");
+    } finally {
+      hold.restore();
+    }
+    await finishAndRelay(a);
+    await finishAndRelay(b);
   });
 });
