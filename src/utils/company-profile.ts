@@ -27,8 +27,23 @@ export const COMPANY_ACQUISITION_SOURCES = [
   "other",
 ] as const;
 
-/** Max length of `SWARM_ORG_ACQUISITION_DETAIL`, the free text behind "Other". */
+/** Max length of the free text behind "Other" ("Where?"). */
 export const ACQUISITION_DETAIL_MAX = 120;
+
+/** Max length of the free text behind "An AI assistant" ("What did you ask?"). */
+export const ACQUISITION_PROMPT_MAX = 200;
+
+/** "Which one?" after "An AI assistant" (`SWARM_ORG_ACQUISITION_ASSISTANT`). */
+export const COMPANY_AI_ASSISTANTS = [
+  "chatgpt",
+  "claude",
+  "claude_code",
+  "cursor",
+  "copilot",
+  "gemini",
+  "perplexity",
+  "other",
+] as const;
 
 export const USER_FUNCTIONS = [
   "engineer",

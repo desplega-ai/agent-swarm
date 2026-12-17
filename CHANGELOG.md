@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- UI: picking "An AI assistant" for "How did you hear about us?" asks "Which one?" and an optional "What did you ask?" in setup, the Home card, the feedback popup and Settings (`SWARM_ORG_ACQUISITION_ASSISTANT`). Both go with the answer to the team's feedback channel.
+
 ## [2.19.6] - 2026-12-17
 
 ### Added

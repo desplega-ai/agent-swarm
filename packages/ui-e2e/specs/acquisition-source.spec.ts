@@ -8,7 +8,12 @@ interface ConfigRow {
 }
 
 const FEEDBACK = "https://feedback.e2e.test/v1/feedback";
-const KEYS = ["SWARM_ORG_ACQUISITION_SOURCE", "SWARM_ORG_ACQUISITION_DETAIL", "feedback_endpoint"];
+const KEYS = [
+  "SWARM_ORG_ACQUISITION_SOURCE",
+  "SWARM_ORG_ACQUISITION_DETAIL",
+  "SWARM_ORG_ACQUISITION_ASSISTANT",
+  "feedback_endpoint",
+];
 
 /** Stub the feedback proxy (CORS included) and collect what the dashboard posts to it. */
 async function stubFeedback(page: Page): Promise<Array<Record<string, unknown>>> {
@@ -121,6 +126,37 @@ test.describe("how did you hear about us", () => {
     await clean.assertClean();
   });
 
+  test("the Home card's AI assistant asks Which one? and What did you ask?, then stores and posts both", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    await page.goto("/");
+    const card = page.getByRole("region", { name: "One quick question" });
+    await card.getByRole("radio", { name: "An AI assistant" }).click();
+    await card.getByRole("radio", { name: "Claude Code", exact: true }).click();
+    const asked = card.getByLabel("What did you ask? (optional)");
+    await expect(asked).toHaveAttribute("maxlength", "200");
+    await expect(card.getByText("this text included, goes to the Agent Swarm team")).toBeVisible();
+    await asked.fill("open source agent orchestration");
+    await card.getByRole("button", { name: "Send" }).click();
+    await expect(card).toBeHidden();
+
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    const stored = (key: string) => configs.find((row) => row.key === key)?.value;
+    expect(stored("SWARM_ORG_ACQUISITION_SOURCE")).toBe("ai_assistant");
+    expect(stored("SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("claude_code");
+    expect(stored("SWARM_ORG_ACQUISITION_DETAIL")).toBe("open source agent orchestration");
+    await expect.poll(() => posts.length).toBe(1);
+    expect(posts[0]).toMatchObject({
+      acquisition_source: "ai_assistant",
+      message:
+        "[acquisition] source=ai_assistant assistant=claude_code surface=home_card\nopen source agent orchestration",
+    });
+    await clean.assertClean();
+  });
+
   test("a failed Where? write keeps the Home card, and Send again stores both and posts once", async ({
     page,
     api,
@@ -217,6 +253,68 @@ test.describe("how did you hear about us", () => {
           "y".repeat(150),
         ]),
       );
+    await clean.assertClean();
+  });
+
+  test("the feedback popup asks Which one? after An AI assistant and posts the prompt up to 200 characters", async ({
+    page,
+    swarm,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    await page.addInitScript(() => {
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith("swarm:feedback-popup:")) localStorage.removeItem(key);
+      }
+    });
+    await page.route(`${swarm.apiUrl}/status`, async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.instance = { ...(body.instance ?? {}), workflow_runs_completed: 1 };
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto("/");
+    const popup = page.locator("[data-feedback-popup]");
+    await popup.getByRole("button", { name: "9 out of 10" }).click();
+    await popup.getByRole("radio", { name: "An AI assistant" }).click();
+    await popup.getByRole("radio", { name: "Perplexity", exact: true }).click();
+    await expect(popup.getByText("this text included, goes to the Agent Swarm team")).toBeVisible();
+    const asked = popup.getByRole("textbox", { name: "What did you ask?" });
+    await asked.focus();
+    await page.keyboard.insertText("p".repeat(201));
+    await expect(asked).toHaveValue("p".repeat(200));
+    await popup.getByRole("button", { name: "Submit" }).click();
+    await expect
+      .poll(() => posts.map((post) => post.message))
+      .toContain(
+        `[acquisition] source=ai_assistant assistant=perplexity surface=feedback\n${"p".repeat(200)}`,
+      );
+    await clean.assertClean();
+  });
+
+  test("the setup step stores An AI assistant with its assistant and prompt, and posts them", async ({
+    page,
+    api,
+    clean,
+  }) => {
+    const posts = await stubFeedback(page);
+    await page.goto("/setup?step=source");
+    await page.getByRole("radio", { name: /^An AI assistant/ }).check({ force: true });
+    await page.getByRole("radio", { name: "ChatGPT", exact: true }).click();
+    const asked = page.getByLabel("What did you ask? (optional)");
+    await asked.fill("tools to run many coding agents");
+    await asked.blur();
+
+    await expect
+      .poll(() => posts.at(-1)?.message)
+      .toBe(
+        "[acquisition] source=ai_assistant assistant=chatgpt surface=setup\ntools to run many coding agents",
+      );
+    const { configs } = await api.get<{ configs: ConfigRow[] }>("/api/config?scope=global");
+    const stored = (key: string) => configs.find((row) => row.key === key)?.value;
+    expect(stored("SWARM_ORG_ACQUISITION_SOURCE")).toBe("ai_assistant");
+    expect(stored("SWARM_ORG_ACQUISITION_ASSISTANT")).toBe("chatgpt");
+    expect(stored("SWARM_ORG_ACQUISITION_DETAIL")).toBe("tools to run many coding agents");
     await clean.assertClean();
   });
 

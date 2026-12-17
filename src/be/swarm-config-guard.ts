@@ -11,8 +11,9 @@ import {
 } from "../ui-spec/script-allowlist";
 import { API_DRAIN_MAX_MS_LIMIT } from "../utils/api-drain";
 import {
-  ACQUISITION_DETAIL_MAX,
+  ACQUISITION_PROMPT_MAX,
   COMPANY_ACQUISITION_SOURCES,
+  COMPANY_AI_ASSISTANTS,
   COMPANY_TEAM_SIZES,
   COMPANY_USE_CASES,
 } from "../utils/company-profile";
@@ -758,11 +759,12 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   ...enumValidator("SWARM_ORG_TEAM_SIZE", ["", ...COMPANY_TEAM_SIZES]),
   ...enumValidator("SWARM_ORG_USE_CASE", ["", ...COMPANY_USE_CASES]),
   ...enumValidator("SWARM_ORG_ACQUISITION_SOURCE", ["", ...COMPANY_ACQUISITION_SOURCES]),
-  // Free text behind "Other". Stays on the swarm: never read into telemetry.
+  ...enumValidator("SWARM_ORG_ACQUISITION_ASSISTANT", ["", ...COMPANY_AI_ASSISTANTS]),
+  // Free text behind "Other" or "An AI assistant" (the longer cap). Never read into telemetry.
   SWARM_ORG_ACQUISITION_DETAIL: (value) =>
-    typeof value === "string" && value.length <= ACQUISITION_DETAIL_MAX
+    typeof value === "string" && value.length <= ACQUISITION_PROMPT_MAX
       ? null
-      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_DETAIL_MAX} characters)`,
+      : `Invalid SWARM_ORG_ACQUISITION_DETAIL (must be text of at most ${ACQUISITION_PROMPT_MAX} characters)`,
   ...booleanValidators([
     "SWARM_USED_BY_CONSENT",
     "PUBLIC_RANKING_ENABLED",

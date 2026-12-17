@@ -11,9 +11,14 @@ import { normalizeOrgWebsite, websiteSuggestion } from "../../../../src/utils/or
 export const SWARM_ORG_TEAM_SIZE = "SWARM_ORG_TEAM_SIZE";
 export const SWARM_ORG_USE_CASE = "SWARM_ORG_USE_CASE";
 export const SWARM_ORG_ACQUISITION_SOURCE = "SWARM_ORG_ACQUISITION_SOURCE";
-/** The free text behind "Other". Stays on the swarm: never sent with telemetry. */
+/** The free text behind "Other" or "An AI assistant". Never sent with telemetry. */
 export const SWARM_ORG_ACQUISITION_DETAIL = "SWARM_ORG_ACQUISITION_DETAIL";
-export { ACQUISITION_DETAIL_MAX } from "../../../../src/utils/company-profile";
+/** "Which one?" after "An AI assistant". */
+export const SWARM_ORG_ACQUISITION_ASSISTANT = "SWARM_ORG_ACQUISITION_ASSISTANT";
+export {
+  ACQUISITION_DETAIL_MAX,
+  ACQUISITION_PROMPT_MAX,
+} from "../../../../src/utils/company-profile";
 
 export interface ProfileOption<V extends string = string> {
   readonly value: V;
@@ -62,6 +67,22 @@ export const ACQUISITION_SOURCES = [
   { value: "other", label: "Other" },
 ] as const;
 export type AcquisitionSource = (typeof ACQUISITION_SOURCES)[number]["value"];
+
+/** "Which one?" after "An AI assistant". Values match `COMPANY_AI_ASSISTANTS` in `src/utils/company-profile.ts`. */
+export const AI_ASSISTANTS = [
+  { value: "chatgpt", label: "ChatGPT" },
+  { value: "claude", label: "Claude" },
+  { value: "claude_code", label: "Claude Code" },
+  { value: "cursor", label: "Cursor" },
+  { value: "copilot", label: "GitHub Copilot" },
+  { value: "gemini", label: "Gemini" },
+  { value: "perplexity", label: "Perplexity" },
+  { value: "other", label: "Other" },
+] as const;
+export type AiAssistant = (typeof AI_ASSISTANTS)[number]["value"];
+
+/** Shown under "What did you ask?": the text goes to the team, unlike telemetry's category-only answer. */
+export const AI_PROMPT_NOTE = "Your answer, this text included, goes to the Agent Swarm team.";
 
 /** `ACQUISITION_SOURCES` in a random order, with "Other" last: a fixed order biases answers. */
 export function shuffledAcquisitionSources(): ProfileOption<AcquisitionSource>[] {

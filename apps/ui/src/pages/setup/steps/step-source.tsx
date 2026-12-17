@@ -15,6 +15,7 @@ import { useSubmitAcquisitionSource } from "@/api/hooks/use-acquisition-feedback
 import { useConfigs } from "@/api/hooks/use-config-api";
 import { useStatus } from "@/api/hooks/use-status";
 import { sendUiTelemetry } from "@/api/hooks/use-ui-telemetry";
+import { AiAssistantFields } from "@/components/home/ai-assistant-fields";
 import { SaveIndicator } from "@/components/onboarding/save-indicator";
 import { useSetupSave } from "@/components/onboarding/use-setup-save";
 import { SetupCard } from "@/components/shared/setup-card";
@@ -25,7 +26,10 @@ import {
   ACQUISITION_DETAIL_MAX,
   ACQUISITION_SOURCES,
   type AcquisitionSource,
+  AI_ASSISTANTS,
+  type AiAssistant,
   optionValue,
+  SWARM_ORG_ACQUISITION_ASSISTANT,
   SWARM_ORG_ACQUISITION_DETAIL,
   SWARM_ORG_ACQUISITION_SOURCE,
   shuffledAcquisitionSources,
@@ -48,8 +52,9 @@ const TILE: Record<AcquisitionSource, { icon: LucideIcon; hint: string }> = {
 /**
  * Step 3, "How did you hear about us?": one tap. A pick stores
  * `SWARM_ORG_ACQUISITION_SOURCE` at once and completes the step; with
- * "Other", the optional text stores in `SWARM_ORG_ACQUISITION_DETAIL` as it
- * is typed. Each save posts the answer to the team's feedback channel. Skip
+ * "Other" or "An AI assistant", the optional text stores in
+ * `SWARM_ORG_ACQUISITION_DETAIL` as it is typed, and the assistant in
+ * `SWARM_ORG_ACQUISITION_ASSISTANT`. Each save posts the answer to the team's feedback channel. Skip
  * stores nothing, so the Home card asks again after setup.
  */
 export function StepSource({ onboarding, act, setContinueBlocker }: StepProps) {
@@ -70,22 +75,27 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
   const stored = (key: string) => configs?.find((entry) => entry.key === key)?.value ?? "";
   const storedSource = optionValue(ACQUISITION_SOURCES, stored(SWARM_ORG_ACQUISITION_SOURCE));
   const storedDetail = stored(SWARM_ORG_ACQUISITION_DETAIL);
+  const storedAssistant = optionValue(AI_ASSISTANTS, stored(SWARM_ORG_ACQUISITION_ASSISTANT));
   const { ready, notify } = useSubmitAcquisitionSource("setup");
   const [options] = useState(shuffledAcquisitionSources);
   const [pickDraft, setPickDraft] = useState<AcquisitionSource | null>(null);
   const [detailDraft, setDetailDraft] = useState<string | null>(null);
+  const [assistantDraft, setAssistantDraft] = useState<AiAssistant | null>(null);
   const pick = pickDraft ?? storedSource;
   const detail = detailDraft ?? storedDetail;
+  const assistant = assistantDraft ?? storedAssistant;
+  const hasText = pick === "other" || pick === "ai_assistant";
   const step = onboarding.state.steps.source;
   const name = useId();
   const detailId = useId();
 
-  const answer = `${pick ?? ""}\n${pick === "other" ? detail.trim() : ""}`;
-  const storedAnswer = `${storedSource ?? ""}\n${storedDetail}`;
+  const answerAssistant = pick === "ai_assistant" ? (assistant ?? "") : "";
+  const answer = `${pick ?? ""}\n${hasText ? detail.trim() : ""}\n${answerAssistant}`;
+  const storedAnswer = `${storedSource ?? ""}\n${storedDetail}\n${storedAssistant ?? ""}`;
   const answerSave = useAutosave({
     value: answer,
     dirty:
-      (pickDraft !== null || detailDraft !== null) &&
+      (pickDraft !== null || detailDraft !== null || assistantDraft !== null) &&
       (answer !== storedAnswer || step.status !== "done" || step.method !== pick),
     // No save before the user ID resolves: the post needs it, and a stored answer never posts again.
     ready: pick !== null && ready,
@@ -93,10 +103,11 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
       if (!pick) return;
       // Unread rows compare as empty, so a save would overwrite stored values.
       if (configs === undefined) throw new Error("Settings are still loading. Try again.");
-      const text = pick === "other" ? detail.trim() : "";
+      const text = hasText ? detail.trim() : "";
       const entries = [
         { key: SWARM_ORG_ACQUISITION_SOURCE, value: pick },
         { key: SWARM_ORG_ACQUISITION_DETAIL, value: text },
+        { key: SWARM_ORG_ACQUISITION_ASSISTANT, value: answerAssistant },
       ].filter((entry) => entry.value !== stored(entry.key));
       await save(entries.map((entry) => ({ ...entry, isSecret: false })));
       if (pick !== storedSource) {
@@ -109,7 +120,7 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
       if (step.status !== "done" || step.method !== pick) {
         await act({ action: "complete", step: "source", method: pick });
       }
-      notify(pick, text);
+      notify(pick, text, answerAssistant || null);
     },
   });
 
@@ -141,6 +152,8 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
                 // A pick before the user ID resolves would store with no post.
                 disabled={!ready}
                 onChange={() => {
+                  // The text box is per answer: a switch starts it empty.
+                  if (option.value !== pick) setDetailDraft("");
                   setPickDraft(option.value);
                   answerSave.commit();
                 }}
@@ -184,12 +197,24 @@ function SourceForm({ onboarding, act }: Pick<StepProps, "onboarding" | "act">) 
             onBlur={answerSave.commit}
           />
         </SettingsRow>
+      ) : pick === "ai_assistant" ? (
+        <AiAssistantFields
+          assistant={assistant}
+          onAssistantChange={(value) => {
+            setAssistantDraft(value);
+            answerSave.commit();
+          }}
+          prompt={detail}
+          onPromptChange={setDetailDraft}
+          onPromptBlur={answerSave.commit}
+          // An edit before the user ID resolves would store with no post.
+          disabled={!ready}
+          status={<SaveIndicator phase={answerSave.phase} error={answerSave.error} />}
+        />
       ) : null}
       <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
         Your answer goes to the Agent Swarm team. Telemetry gets only the category.
-        {pick === "other" ? null : (
-          <SaveIndicator phase={answerSave.phase} error={answerSave.error} />
-        )}
+        {hasText ? null : <SaveIndicator phase={answerSave.phase} error={answerSave.error} />}
       </p>
     </SetupCard>
   );

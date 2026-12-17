@@ -26,8 +26,11 @@ import { useConfig } from "@/hooks/use-config";
 import { promptShownThisLoad, useOtherDialogOpen } from "@/hooks/use-other-dialog-open";
 import {
   ACQUISITION_DETAIL_MAX,
+  ACQUISITION_PROMPT_MAX,
   ACQUISITION_SOURCES,
   type AcquisitionSource,
+  AI_ASSISTANTS,
+  AI_PROMPT_NOTE,
   optionLabel,
   optionValue,
   type ProfileOption,
@@ -81,6 +84,24 @@ const ACQUISITION_DETAIL_QUESTION: ApprovalQuestion = {
   placeholder: "A friend's Discord server",
   maxLength: ACQUISITION_DETAIL_MAX,
 };
+
+/** Shown under "How did you hear about us?" once "An AI assistant" is picked, as in the setup step. */
+const AI_ASSISTANT_QUESTIONS: ApprovalQuestion[] = [
+  {
+    id: "acquisition_assistant",
+    type: "single-select",
+    label: "Which one?",
+    options: [...AI_ASSISTANTS],
+  },
+  {
+    id: "acquisition_prompt",
+    type: "text",
+    label: "What did you ask?",
+    description: AI_PROMPT_NOTE,
+    placeholder: "Open-source tool to run a team of coding agents",
+    maxLength: ACQUISITION_PROMPT_MAX,
+  },
+];
 
 /** What the follow-up Submit sends, beyond the score. */
 interface FollowUpAnswers {
@@ -535,7 +556,7 @@ function FeedbackFollowUp({
   const profile = useCompanyProfile();
   const canSave = useCan("config.write.any");
   const acquisition = useSubmitAcquisitionSource("feedback");
-  const [otherPicked, setOtherPicked] = useState(false);
+  const [sourcePicked, setSourcePicked] = useState<unknown>(null);
   const [messageLength, setMessageLength] = useState(0);
   const colleague = score >= 9;
   // Pinned on mount: a later config poll does not add or drop a card mid-flow.
@@ -563,9 +584,10 @@ function FeedbackFollowUp({
         label: question.label,
         options: [...question.options],
       };
-      return question.id === "acquisition_source" && otherPicked
-        ? [card, ACQUISITION_DETAIL_QUESTION]
-        : [card];
+      if (question.id !== "acquisition_source") return [card];
+      if (sourcePicked === "other") return [card, ACQUISITION_DETAIL_QUESTION];
+      if (sourcePicked === "ai_assistant") return [card, ...AI_ASSISTANT_QUESTIONS];
+      return [card];
     }),
     {
       id: "message",
@@ -600,13 +622,21 @@ function FeedbackFollowUp({
     const useCase = picked("use_case", USE_CASES);
     const teamSize = picked("team_size", TEAM_SIZES);
     const acquisitionSource = picked("acquisition_source", ACQUISITION_SOURCES);
+    const ai = acquisitionSource === "ai_assistant";
+    const detailValue = ai ? values.acquisition_prompt : values.acquisition_detail;
     const acquisitionDetail =
-      acquisitionSource === "other" && typeof values.acquisition_detail === "string"
-        ? values.acquisition_detail.trim()
+      (acquisitionSource === "other" || ai) && typeof detailValue === "string"
+        ? detailValue.trim()
         : "";
-    if (acquisitionDetail.length > ACQUISITION_DETAIL_MAX) {
-      throw new Error(`Keep "Where?" under ${ACQUISITION_DETAIL_MAX} characters.`);
+    const [detailLabel, detailMax] = ai
+      ? ["What did you ask?", ACQUISITION_PROMPT_MAX]
+      : ["Where?", ACQUISITION_DETAIL_MAX];
+    if (acquisitionDetail.length > detailMax) {
+      throw new Error(`Keep "${detailLabel}" under ${detailMax} characters.`);
     }
+    const acquisitionAssistant = ai
+      ? optionValue(AI_ASSISTANTS, values.acquisition_assistant)
+      : null;
     const contactEmail = email.trim();
     if (reply && !EMAIL_PATTERN.test(contactEmail)) {
       throw new Error("Enter a valid email, so we can reply.");
@@ -621,7 +651,9 @@ function FeedbackFollowUp({
         : undefined,
       answered: [useCase, teamSize, acquisitionSource].filter(Boolean).length,
     });
-    if (acquisitionDetail) acquisition.notify("other", acquisitionDetail);
+    if (acquisitionSource && (acquisitionDetail || acquisitionAssistant)) {
+      acquisition.notify(acquisitionSource, acquisitionDetail, acquisitionAssistant);
+    }
     if (!canSave || !(useCase || teamSize || acquisitionSource)) return;
     try {
       setSaved(
@@ -631,6 +663,7 @@ function FeedbackFollowUp({
             teamSize: teamSize ?? undefined,
             acquisitionSource: acquisitionSource ?? undefined,
             acquisitionDetail: acquisitionSource ? acquisitionDetail : undefined,
+            acquisitionAssistant: acquisitionSource ? acquisitionAssistant : undefined,
           },
           "feedback",
         ),
@@ -652,7 +685,7 @@ function FeedbackFollowUp({
       foldAnswered
       questions={questions}
       onChange={(values) => {
-        setOtherPicked(values.acquisition_source === "other");
+        setSourcePicked(values.acquisition_source);
         setMessageLength(typeof values.message === "string" ? values.message.length : 0);
       }}
       onSubmit={submit}
