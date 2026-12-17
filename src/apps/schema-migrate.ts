@@ -17,6 +17,7 @@ import {
 import { upgradeAppDefinition } from "./format-upgrades";
 import {
   type AppRow,
+  existingRefTargets,
   listAllAppRowsForMigrationUnlocked,
   rebuildAppColumnIndexUnlocked,
   withMutationLock,
@@ -376,9 +377,33 @@ function isPurgeDirective(
   return directive !== undefined && "purge" in directive;
 }
 
+/**
+ * The values that resolve, for each ref column whose target changes in the
+ * plan being built (`planModel` fills it), so `columnAccepts` keeps only refs
+ * that name a row and reports the rest like any other invalid value.
+ */
+const resolvedRefs = new WeakMap<ColumnDef, ReadonlySet<string>>();
+
 function columnAccepts(column: ColumnDef, value: unknown): boolean {
   if (value === null) return column.hidden === true || column.required !== true;
-  return isValidColumnValue(column, value);
+  if (!isValidColumnValue(column, value)) return false;
+  return resolvedRefs.get(column)?.has(value as string) ?? true;
+}
+
+/** Every string a ref column could end up holding after `directive`. */
+function refCandidates(
+  rows: AppRow[],
+  columnName: string,
+  directive: AppMigrationDirective | undefined,
+): string[] {
+  const values: unknown[] = rows.map((row) => row[columnName]);
+  if (directive && "set" in directive) values.push(directive.set);
+  if (directive && "from" in directive) {
+    values.push(...rows.map((row) => row[directive.from]));
+    values.push(...Object.values(directive.map ?? {}));
+  }
+  if (directive && "else" in directive) values.push(directive.else);
+  return values.filter((value): value is string => typeof value === "string");
 }
 
 function coerceValue(
@@ -740,6 +765,21 @@ async function planModel(
   for (const columnName of changedColumns) {
     const oldColumn = ownColumn(oldModel, columnName);
     const nextColumn = ownColumn(nextModel, columnName);
+    if (nextColumn?.kind !== "ref" || nextColumn.to === undefined) continue;
+    if (oldColumn?.kind === "ref" && oldColumn.to === nextColumn.to) continue;
+    resolvedRefs.set(
+      nextColumn,
+      await existingRefTargets(
+        appId,
+        nextColumn.to,
+        refCandidates(rows, columnName, migration[columnName]),
+      ),
+    );
+  }
+
+  for (const columnName of changedColumns) {
+    const oldColumn = ownColumn(oldModel, columnName);
+    const nextColumn = ownColumn(nextModel, columnName);
     const directive = migration[columnName];
     const path = `models.${modelName}.columns.${columnName}`;
 
@@ -839,6 +879,7 @@ async function planModel(
     const compatibilityChanged =
       oldColumn !== undefined &&
       (oldColumn.kind !== nextColumn.kind ||
+        (nextColumn.kind === "ref" && oldColumn.to !== nextColumn.to) ||
         (nextColumn.kind === "enum" &&
           !definitionsEqual(oldColumn.enum ?? [], nextColumn.enum ?? [])));
     if (!directive && compatibilityChanged) {

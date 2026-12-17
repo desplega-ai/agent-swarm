@@ -22,13 +22,30 @@ export const AppNameSchema = z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, {
   message: "must start with a lowercase letter and contain only letters, numbers, or underscores",
 });
 
-export const ColumnKindSchema = z.enum(["string", "number", "boolean", "date", "enum", "json"]);
+export const ColumnKindSchema = z.enum([
+  "string",
+  "number",
+  "boolean",
+  "date",
+  "enum",
+  "json",
+  "ref",
+]);
 
 /**
  * Column kinds allowed where values must stay scalar (user-config fields and
- * element props) — `json` is model-column only.
+ * element props) — `json` and `ref` are model-column only.
  */
-export const ScalarColumnKindSchema = ColumnKindSchema.exclude(["json"]);
+export const ScalarColumnKindSchema = ColumnKindSchema.exclude(["json", "ref"]);
+
+/** A `ref` column's target: a model of the same app, or a swarm task. */
+export const SWARM_TASK_REF = "swarm:task";
+
+/**
+ * The stored row-id shape (imported ids and `ref` values). Task UUIDs fit, and
+ * a value in this shape is never cut by the 128-character index value limit.
+ */
+export const ROW_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 
 const ISO_8601_PREFIX = /^\d{4}-\d{2}-\d{2}(?:T.*)?$/;
 
@@ -141,6 +158,7 @@ export function isValidColumnValue(
   if (column.kind === "boolean") return typeof value === "boolean";
   if (column.kind === "date") return typeof value === "string" && isIso8601Date(value);
   if (column.kind === "json") return jsonColumnValueIssue(value) === null;
+  if (column.kind === "ref") return typeof value === "string" && ROW_ID_PATTERN.test(value);
   return typeof value === "string" && Boolean(column.enum?.includes(value));
 }
 
@@ -180,10 +198,40 @@ const ColumnDefSchema = z
       .optional(),
     hidden: z.boolean().optional(),
     source: ColumnSourceBindingSchema.optional(),
+    /** `ref` only: a model of the same app, or `swarm:task`. */
+    to: z.union([AppNameSchema, z.literal(SWARM_TASK_REF)]).optional(),
+    /** `ref` to a model only: what deleting the target does. Default `restrict`. */
+    onDelete: z.enum(["restrict", "nullify"]).optional(),
   })
   .superRefine((column, ctx) => {
     if (column.kind === "json" && column.index) {
       ctx.addIssue({ code: "custom", path: ["index"], message: "json columns cannot be indexed" });
+    }
+
+    if (column.kind !== "ref") {
+      for (const key of ["to", "onDelete"] as const) {
+        if (column[key] !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: [key],
+            message: `${key} is only allowed for ref columns`,
+          });
+        }
+      }
+    } else if (column.to === undefined) {
+      ctx.addIssue({ code: "custom", path: ["to"], message: "ref columns require to" });
+    } else if (column.to === SWARM_TASK_REF && column.onDelete !== undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["onDelete"],
+        message: "onDelete is not allowed on a swarm:task ref",
+      });
+    } else if (column.onDelete === "nullify" && column.required === true) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["onDelete"],
+        message: "onDelete nullify is not allowed on a required ref",
+      });
     }
 
     if (column.kind === "enum") {
@@ -371,7 +419,67 @@ export const SYSTEM_COLUMN_KINDS: Record<string, "string" | "date" | "boolean"> 
  */
 export const SORTABLE_SYSTEM_DATE_COLUMNS = new Set(["createdAt", "updatedAt", "syncedAt"]);
 
-const AppQueryDefSchema = z.object({
+export const BACKLINKS_DEFAULT_LIMIT = 20;
+export const BACKLINKS_MAX_LIMIT = 100;
+
+/** Linked rows to attach to listed rows: see `appRowLinkIssues`. */
+export const AppRowLinksSchema = z.object({
+  /** Ref columns of the listed model: `row.$expand.<column>` holds the target. */
+  expand: z.array(AppNameSchema).max(20).optional(),
+  /** Rows of `model` whose ref column `via` points at the listed row, per row. */
+  backlinks: z
+    .array(
+      z
+        .object({
+          model: AppNameSchema,
+          via: AppNameSchema,
+          limit: z.number().int().positive().max(BACKLINKS_MAX_LIMIT).optional(),
+        })
+        .strict(),
+    )
+    .max(10)
+    .optional(),
+});
+
+export type AppRowLinks = z.infer<typeof AppRowLinksSchema>;
+
+/**
+ * Why `links` cannot apply to rows of `modelName`: every `expand` entry must be
+ * a visible ref column of the model, and every backlink `via` a visible ref
+ * column of its `model` pointing at `modelName`.
+ */
+export function appRowLinkIssues(
+  models: Record<string, ModelDef>,
+  modelName: string,
+  links: AppRowLinks,
+  path = "",
+): AppValidationIssue[] {
+  const issues: AppValidationIssue[] = [];
+  const refColumn = (model: string, column: string) => {
+    const columns = Object.hasOwn(models, model) ? models[model]!.columns : {};
+    const def = Object.hasOwn(columns, column) ? columns[column] : undefined;
+    return def?.kind === "ref" && def.hidden !== true ? def : undefined;
+  };
+  (links.expand ?? []).forEach((column, index) => {
+    if (!refColumn(modelName, column)) {
+      issues.push({
+        path: `${path}expand.${index}`,
+        message: `"${column}" is not a ref column of model "${modelName}"`,
+      });
+    }
+  });
+  (links.backlinks ?? []).forEach((backlink, index) => {
+    if (refColumn(backlink.model, backlink.via)?.to !== modelName) {
+      issues.push({
+        path: `${path}backlinks.${index}`,
+        message: `"${backlink.model}.${backlink.via}" is not a ref column pointing at model "${modelName}"`,
+      });
+    }
+  });
+  return issues;
+}
+
+const AppQueryDefSchema = AppRowLinksSchema.extend({
   model: AppNameSchema,
   filter: z
     .record(z.string(), z.union([z.string(), z.number(), z.boolean(), AppQueryParamRefSchema]))
@@ -584,6 +692,23 @@ export const AppDefinitionSchema = z
       });
     }
 
+    for (const [modelName, model] of Object.entries(definition.models)) {
+      for (const [columnName, column] of Object.entries(model.columns)) {
+        if (
+          column.kind === "ref" &&
+          column.to !== undefined &&
+          column.to !== SWARM_TASK_REF &&
+          !Object.hasOwn(definition.models, column.to)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["models", modelName, "columns", columnName, "to"],
+            message: `unknown model "${column.to}"`,
+          });
+        }
+      }
+    }
+
     for (const [queryName, query] of Object.entries(definition.queries ?? {})) {
       if (!Object.hasOwn(definition.models, query.model)) {
         ctx.addIssue({
@@ -594,6 +719,13 @@ export const AppDefinitionSchema = z
         continue;
       }
       const model = definition.models[query.model]!;
+      for (const issue of appRowLinkIssues(definition.models, query.model, query)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["queries", queryName, ...issue.path.split(".")],
+          message: issue.message,
+        });
+      }
       for (const [column, value] of Object.entries(query.filter ?? {})) {
         const columnDefinition = Object.hasOwn(model.columns, column)
           ? model.columns[column]!
@@ -621,7 +753,8 @@ export const AppDefinitionSchema = z
         }
         if (typeof value === "object") continue;
         const valid =
-          (columnDefinition.kind === "string" && typeof value === "string") ||
+          ((columnDefinition.kind === "string" || columnDefinition.kind === "ref") &&
+            typeof value === "string") ||
           (columnDefinition.kind === "number" &&
             typeof value === "number" &&
             Number.isFinite(value)) ||
