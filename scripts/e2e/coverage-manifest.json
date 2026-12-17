@@ -815,10 +815,11 @@
       ]
     },
     "slack-conversations": {
-      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the native Stop button, 👍/👎 answer feedback",
+      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the session auto-shared with registered thread posters, the native Stop button, 👍/👎 answer feedback",
       "scenarios": [
         "slack-mention",
         "slack-follow-up",
+        "slack-session-auto-share",
         "slack-session-mirror",
         "slack-session-mirror-render-v2",
         "slack-session-mirror-delegation",

@@ -337,6 +337,7 @@ import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
+import { autoShareSlackSession } from "./session-shares";
 import { promotePendingSteeringForTask } from "./steering";
 import { getStorage } from "./storage";
 import {
@@ -2496,6 +2497,13 @@ export async function createTaskExtended(
       },
     });
   } catch {}
+
+  if (row.source === "slack" && options.slackParticipants) {
+    // Best effort: a failed share never fails the Slack task.
+    await autoShareSlackSession(row.id, options.slackParticipants).catch((err) =>
+      console.error("[db] Slack session auto-share failed:", err),
+    );
+  }
 
   emitTaskLifecycleTelemetryAfterCommit(
     "created",
