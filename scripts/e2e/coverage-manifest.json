@@ -370,8 +370,8 @@
       "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
     },
     "chat-sdk-tools": {
-      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, card Charts and Tables sent as Telegram photos with a text fallback, and the Rocket.Chat webhook and REST round trip.",
-      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat", "telegram-card-images"]
+      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, card Charts and Tables sent as Telegram photos with a text fallback, the Rocket.Chat webhook and REST round trip, and the Telegram answer format and reaction settings.",
+      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat", "telegram-card-images", "telegram-answer-settings"]
     },
     "config-roundtrip": {
       "description": "A config write is readable back and masked when secret",
@@ -815,10 +815,11 @@
       ]
     },
     "slack-conversations": {
-      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the native Stop button, 👍/👎 answer feedback",
+      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the session auto-shared with registered thread posters, the native Stop button, 👍/👎 answer feedback",
       "scenarios": [
         "slack-mention",
         "slack-follow-up",
+        "slack-session-auto-share",
         "slack-session-mirror",
         "slack-session-mirror-render-v2",
         "slack-session-mirror-delegation",

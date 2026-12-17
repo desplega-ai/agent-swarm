@@ -47,7 +47,7 @@ export interface ConfigCatalogEntry {
   label: string;
   description: string;
   kind: ConfigCatalogKind;
-  /** An empty saved string disables this Slack icon. */
+  /** An empty saved string disables this Slack icon or Telegram reaction. */
   emptyDisablesIcon?: boolean;
   /** Native storage unit for numeric durations. Never inferred by the renderer. */
   unit?: DurationUnit;
@@ -1619,6 +1619,100 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         defaultValue: "15",
         placeholder: "15",
         docsUrl: `${DOCS}integrations/chat-sdk`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED",
+        label: "Show Telegram task tag",
+        description:
+          "Start every Telegram answer with the task tag: the short task id and the agent name. Off posts the answer without it; a failed or cancelled task keeps its status line.",
+        kind: "boolean",
+        defaultValue: "true",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED",
+        label: "Quote the ask in Telegram DM topics",
+        description:
+          "In a topic of a private chat with the bot, answers reply to the ask, so Telegram quotes it. Off posts a plain message there. Groups and DMs without topics always quote the ask.",
+        kind: "boolean",
+        defaultValue: "true",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_FOLD_CHARS",
+        label: "Telegram fold threshold",
+        description:
+          "A Telegram answer longer than this many characters goes into a collapsed block. 0 never folds. 0 to 100000.",
+        kind: "number",
+        defaultValue: "1000",
+        placeholder: "1000",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_ACCEPTED",
+        emptyDisablesIcon: true,
+        label: "Telegram accepted reaction",
+        description:
+          "Emoji the bot sets on the user's message when the bot takes a message from a mention, DM or reply. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👀",
+        placeholder: "e.g. 👀",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_BUFFERED",
+        emptyDisablesIcon: true,
+        label: "Telegram buffered reaction",
+        description:
+          "Emoji the bot sets on the user's message when a message joins a batch that is still waiting. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👀",
+        placeholder: "e.g. 👀",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_NOW",
+        emptyDisablesIcon: true,
+        label: "Telegram instant-flush reaction",
+        description:
+          "Emoji the bot sets on the user's message when a !now message flushes the buffer. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "⚡",
+        placeholder: "e.g. ⚡",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_STEERED",
+        emptyDisablesIcon: true,
+        label: "Telegram steering reaction",
+        description:
+          "Emoji the bot sets on the user's message when a message is accepted as steering for a running task. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "✍",
+        placeholder: "e.g. ✍",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_COMPLETED",
+        emptyDisablesIcon: true,
+        label: "Telegram completed reaction",
+        description:
+          "Emoji the bot sets on the user's message when the answer posts for a completed task. Empty clears the reaction instead. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👍",
+        placeholder: "e.g. 👍",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_FAILED",
+        emptyDisablesIcon: true,
+        label: "Telegram failed reaction",
+        description:
+          "Emoji the bot sets on the user's message when the answer posts for a failed or cancelled task. Empty clears the reaction instead. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👎",
+        placeholder: "e.g. 👎",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
       },
       {
         key: "TELEGRAM_NATIVE_STREAMING_ENABLED",

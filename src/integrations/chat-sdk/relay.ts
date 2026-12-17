@@ -25,6 +25,7 @@ import { taskOutputChatFiles } from "./outbound-files";
 import { setChatMessageReaction } from "./reactions";
 import { getChatInstance, getChatSdkHealth } from "./runtime";
 import { sweepExpired } from "./state";
+import { chatReplyAnchor, telegramFoldChars, telegramTaskTagEnabled } from "./telegram-settings";
 import { stopTypingKeepalive } from "./typing";
 import { withChatUiActionButtons } from "./ui-actions";
 
@@ -53,50 +54,61 @@ export function formatChatTaskTag(task: Pick<AgentTask, "id">, agentName?: strin
   return agentName ? `#${shortId(task)} · ${agentName}` : `#${shortId(task)}`;
 }
 
-/** The task tag, an optional status line, and the answer itself. */
-function relayHeadAndBody(task: AgentTask, agentName?: string): { head: string; body: string } {
-  const tag = formatChatTaskTag(task, agentName);
+/**
+ * The task tag, an optional status line, and the answer itself. With
+ * `showTag` false (Telegram, `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED=false`) the
+ * head is only the status line, or empty for a completed task.
+ */
+function relayHeadAndBody(
+  task: AgentTask,
+  agentName?: string,
+  showTag = true,
+): { head: string; body: string } {
+  const tag = showTag ? formatChatTaskTag(task, agentName) : "";
+  const withStatus = (status: string) => (tag ? `${tag}\n${status}` : status);
   const body = (task.output || task.failureReason || "").trim();
-  if (task.status === "failed") return { head: `${tag}\n**Task failed.**`, body };
-  if (task.status === "cancelled") return { head: `${tag}\n**Task cancelled.**`, body };
+  if (task.status === "failed") return { head: withStatus("**Task failed.**"), body };
+  if (task.status === "cancelled") return { head: withStatus("**Task cancelled.**"), body };
   return { head: tag, body: body || "Task completed." };
 }
 
-/** The text posted for a terminal task. Failed and cancelled tasks get a status line after the tag. */
-export function formatChatRelayText(task: AgentTask, agentName?: string): string {
-  const { head, body } = relayHeadAndBody(task, agentName);
-  return body ? `${head}\n\n${body}` : head;
+/** The head and body joined, skipping an empty part. */
+function joinHeadAndBody(head: string, body: string): string {
+  return [head, body].filter(Boolean).join("\n\n");
 }
 
-/** On Telegram, an answer body longer than this is posted collapsed. */
-const TELEGRAM_FOLD_CHARS = 1000;
 /** A first paragraph up to this long stays visible above the collapsed rest. */
 const FOLD_LEAD_MAX_CHARS = 280;
 /** Room for the `<details>` markup and separators around one folded piece. */
 const FOLD_MARKUP_CHARS = 80;
 
 /**
- * The messages posted for a terminal task. On Telegram a long body goes into
+ * The messages posted for a terminal task. On Telegram a body longer than
+ * `CHAT_SDK_TELEGRAM_FOLD_CHARS` (default 1000, `0` never folds) goes into
  * collapsed `<details>` blocks: Bot API 10.1 rich messages render them folded
  * and parse the markdown inside. Each message gets its own block, so the
- * length split never cuts the markup in two.
+ * length split never cuts the markup in two. Telegram also drops the task tag
+ * when `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` is false.
  */
 function formatChatRelayMessages(task: AgentTask, adapter: string, agentName?: string): string[] {
-  const { head, body } = relayHeadAndBody(task, agentName);
-  if (adapter !== "telegram" || body.length <= TELEGRAM_FOLD_CHARS) {
-    return [formatChatRelayText(task, agentName)];
+  const telegram = adapter === "telegram";
+  const showTag = !telegram || telegramTaskTagEnabled();
+  const { head, body } = relayHeadAndBody(task, agentName, showTag);
+  const foldChars = telegram ? telegramFoldChars() : 0;
+  if (foldChars === 0 || body.length <= foldChars) {
+    return [joinHeadAndBody(head, body)];
   }
   const breakAt = body.indexOf("\n\n");
   const lead = breakAt > 0 && breakAt <= FOLD_LEAD_MAX_CHARS ? body.slice(0, breakAt) : "";
   const rest = lead ? body.slice(breakAt).trim() : body;
-  const top = lead ? `${head}\n\n${lead}` : head;
+  const top = joinHeadAndBody(head, lead);
   const room = chatMessageLimit(adapter) - top.length - FOLD_MARKUP_CHARS;
   const pieces = splitChatMessage(rest, room);
   return pieces.map((piece, index) => {
     const label = lead ? "Rest of the answer" : "Full answer";
     const summary = pieces.length > 1 ? `${label} (${index + 1}/${pieces.length})` : label;
     const block = `<details><summary>${summary}</summary>\n\n${piece}\n\n</details>`;
-    return index === 0 ? `${top}\n\n${block}` : block;
+    return index === 0 ? joinHeadAndBody(top, block) : block;
   });
 }
 
@@ -249,7 +261,8 @@ export async function processPendingChatRelays(
         files: await taskOutputChatFiles(task.id),
         // The inbound message this task answers. A lead follow-up, resume or
         // defer wake-up inherits it from its parent, so it answers the same ask.
-        replyToMessageId: task.mentionMessageId,
+        // A Telegram DM topic may opt out of the quote.
+        replyToMessageId: chatReplyAnchor(target.adapter, target.threadId, task.mentionMessageId),
       });
       await postChatRelayCard(target.adapter, target.threadId, task);
       stopTypingKeepalive(target.threadId);

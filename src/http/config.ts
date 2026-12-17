@@ -29,6 +29,7 @@ import {
   validateConfigEntry,
 } from "../be/swarm-config-guard";
 import { isScriptRunToken } from "../be/users";
+import { isTelegramReactionConfigKey } from "../integrations/chat-sdk/telegram-settings";
 import { can, decide, isRbacEnabled, type PermissionVerb, type RbacCheck } from "../rbac";
 import { isSlackIconConfigKey } from "../slack/reaction-shortcode";
 import { type SwarmConfig, SwarmConfigSchema } from "../types";
@@ -532,7 +533,10 @@ export async function handleConfig(
       // An empty workflow allowlist is an active deny-all setting.
       presence[key] =
         value !== undefined &&
-        (key === "WORKFLOW_INPUT_ENV_ALLOWLIST" || isSlackIconConfigKey(key) || value !== "");
+        (key === "WORKFLOW_INPUT_ENV_ALLOWLIST" ||
+          isSlackIconConfigKey(key) ||
+          isTelegramReactionConfigKey(key) ||
+          value !== "");
     }
     envPresence.respond(res, 200, { presence });
     return true;
