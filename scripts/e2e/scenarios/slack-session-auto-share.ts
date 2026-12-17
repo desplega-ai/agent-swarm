@@ -1,16 +1,19 @@
 import { sql } from "../db";
-import { asRecord, expect, expectStatus } from "../http";
+import { asRecord, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { asUser } from "./core-helpers";
 import { claim, findSlackTask, finish, registerLead } from "./slack-helpers";
 
 type ShareRow = { userId: string | null; access: string; revokedAt: string | null };
 
-/** A registered user and a Slack user with the same email, so Slack links them as internal. */
-async function teammate(ctx: ScenarioContext, label: string) {
+/**
+ * A registered user and a Slack user with the same email, so Slack links them.
+ * They resolve as internal unless `metadata` sets another audience.
+ */
+async function teammate(ctx: ScenarioContext, label: string, metadata?: Record<string, unknown>) {
   const email = `auto-share-${label}-${ctx.nonce}@example.test`;
   const response = await ctx.api("POST", "/api/users", {
-    body: { name: `Auto share ${label} ${ctx.nonce}`, email, status: "active" },
+    body: { name: `Auto share ${label} ${ctx.nonce}`, email, status: "active", metadata },
   });
   expectStatus(response, [200], `create user ${label}`);
   const userId = String(asRecord(asRecord(response.json).user).id);
@@ -57,9 +60,10 @@ function rootOf(ctx: ScenarioContext, taskId: string): string {
 
 /**
  * A session that started in a Slack thread is shared, with write access, with the
- * registered internal people who posted in that thread. Outside senders, people who
- * never posted, and users whose share was revoked by hand are left out, and repeat
- * posts add no rows.
+ * registered internal people who posted in that thread, including a post that steers
+ * the running Lead task instead of creating one. Outside senders (registered or not),
+ * people who never posted, and users whose share was revoked by hand are left out,
+ * and repeat posts add no rows.
  */
 export const slackSessionAutoShare: Scenario = {
   name: "slack-session-auto-share",
@@ -70,6 +74,8 @@ export const slackSessionAutoShare: Scenario = {
     const mate = await teammate(ctx, "mate");
     const later = await teammate(ctx, "revoked");
     const silent = await teammate(ctx, "silent");
+    // Registered and linked, but the user row marks them external (a partner).
+    const partner = await teammate(ctx, "partner", { audience: "external" });
     ctx.slack.invite("general", [silent.slackId]);
     // A Slack user whose email matches no registered user: an outside sender.
     const customer = ctx.slack.addUser({
@@ -88,6 +94,7 @@ export const slackSessionAutoShare: Scenario = {
     // Rule 1 and 2: a registered teammate who posts gets write access; the customer gets nothing.
     await say(ctx, leadId, mate.slackId, "add the migration notes", start.ts);
     await say(ctx, leadId, customer, "what about our account?", start.ts);
+    await say(ctx, leadId, partner.slackId, "our side is ready", start.ts);
     await say(ctx, leadId, later.slackId, "I can review it", start.ts);
     let rows = shareRows(ctx, rootId);
     const active = (userId: string) => rows.filter((row) => row.userId === userId);
@@ -100,8 +107,12 @@ export const slackSessionAutoShare: Scenario = {
       `The reviewer should be shared, ${JSON.stringify(rows)}`,
     );
     expect(
+      active(partner.userId).length === 0,
+      `A registered external sender was shared, rows ${JSON.stringify(rows)}`,
+    );
+    expect(
       rows.every((row) => row.userId === mate.userId || row.userId === later.userId),
-      `Only the two teammates who posted are shared (no owner, customer or silent member), rows ${JSON.stringify(rows)}`,
+      `Only the two teammates who posted are shared (no owner, customer, partner or silent member), rows ${JSON.stringify(rows)}`,
     );
     const opened = await ctx.api("GET", `/api/sessions/${rootId}`, {
       headers: asUser(mate.userId),
@@ -142,5 +153,50 @@ export const slackSessionAutoShare: Scenario = {
     await say(ctx, leadId, mate.slackId, "hi there", outside.ts);
     const outsideRoot = rootOf(ctx, outside.taskId);
     expect(shareRows(ctx, outsideRoot).length === 0, "An ownerless session got share rows");
+
+    // A post while the Lead works steers its task and creates none: still shared.
+    // The base SUT turns thread steering off, so this leg restarts with it on.
+    await ctx.restartSut({ env: { SLACK_THREAD_STEERING: "lead" } });
+    try {
+      const steerer = await teammate(ctx, "steerer");
+      const live = await ctx.slack.postMessage({
+        channel: "general",
+        user: owner.slackId,
+        text: `<@${ctx.slack.bot.userId}> run the long job`,
+      });
+      const liveId = String((await findSlackTask(ctx, live.ts)).id);
+      await claim(ctx, leadId, liveId);
+      const liveRoot = rootOf(ctx, liveId);
+      const steer = await ctx.slack.postMessage({
+        channel: "general",
+        user: steerer.slackId,
+        text: `<@${ctx.slack.bot.userId}> also check the docs`,
+        thread_ts: live.ts,
+      });
+      const steered = await pollUntil(
+        () =>
+          ctx.db.query<{ id: string }>(
+            sql`SELECT id FROM task_steering_messages WHERE task_id = ${liveId}`,
+          ).length > 0,
+        15_000,
+      );
+      expect(steered, `The teammate's post did not steer the running task ${liveId}`);
+      const shared = await pollUntil(
+        () => shareRows(ctx, liveRoot).some((row) => row.userId === steerer.userId),
+        15_000,
+      );
+      rows = shareRows(ctx, liveRoot);
+      expect(
+        shared && rows.length === 1 && rows[0]?.access === "write" && rows[0]?.revokedAt === null,
+        `The steering teammate should hold one write share, rows ${JSON.stringify(rows)}`,
+      );
+      const spawned = ctx.db.query<{ id: string }>(
+        sql`SELECT id FROM agent_tasks WHERE "slackTriggerMessageTs" = ${steer.ts}`,
+      );
+      expect(spawned.length === 0, `The steering post created a task ${JSON.stringify(spawned)}`);
+      await finish(ctx, leadId, liveId, { status: "completed", output: "Done: long job" });
+    } finally {
+      await ctx.restartSut();
+    }
   },
 };
