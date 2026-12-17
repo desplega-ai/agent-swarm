@@ -1,4 +1,12 @@
 import { validateChatSdkAdaptersValue } from "../integrations/chat-sdk/schema";
+import {
+  normalizeTelegramReactionEmoji,
+  TELEGRAM_DM_THREAD_REPLY_KEY,
+  TELEGRAM_FOLD_CHARS_KEY,
+  TELEGRAM_FOLD_CHARS_MAX,
+  TELEGRAM_REACTION_CONFIG_KEYS,
+  TELEGRAM_TASK_TAG_KEY,
+} from "../integrations/chat-sdk/telegram-settings";
 import { parseTelemetryRanking, TELEMETRY_RANKING_KEY } from "../ranking/telemetry-ranking";
 import { RoleNameSchema } from "../rbac/role-name";
 import { validateQuickJSPoolSize } from "../scripts-runtime/executors/quickjs-pool-config";
@@ -414,6 +422,22 @@ function shortcodeValidators(keys: string[]): Record<string, ConfigValidator> {
   );
 }
 
+/** Build `{ KEY: validator }` entries accepting one Telegram reaction emoji, or empty. */
+function telegramReactionValidators(keys: string[]): Record<string, ConfigValidator> {
+  const message = (key: string) =>
+    `Invalid ${key} (must be empty to disable, or one emoji from the Telegram Bot API ReactionTypeEmoji list, such as 👀 👍 👎 ⚡ ✍ 🔥 🎉 🤔 🫡; ✅ and ❌ are not allowed)`;
+  return Object.fromEntries(
+    keys.map((key) => [
+      key,
+      (value: unknown) =>
+        typeof value === "string" &&
+        (value.trim() === "" || normalizeTelegramReactionEmoji(value) !== null)
+          ? null
+          : message(key),
+    ]),
+  );
+}
+
 /** Build `{ KEY: validator }` entries accepting integers >= `min`. */
 function integerValidators(keys: string[], min: number): Record<string, ConfigValidator> {
   return Object.fromEntries(
@@ -791,6 +815,8 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
     "CURSOR_NATIVE_SYSTEM_PROMPT",
     "SLACK_DISABLE",
     "CHAT_SDK_ENABLED",
+    TELEGRAM_TASK_TAG_KEY,
+    TELEGRAM_DM_THREAD_REPLY_KEY,
     "SLACK_RENDER_V2",
     "SLACK_RENDER_V2_TASK_TREE_ENABLED",
     "SLACK_REPLY_FOOTER_ENABLED",
@@ -951,6 +977,9 @@ const VALIDATED_KEYS: Record<string, ConfigValidator> = {
   // Minutes a Chat SDK thread keeps its owner after the owner's task ends.
   // 0 keeps it only while the task is open; a day is the longest useful window.
   ...boundedIntegerValidators(["CHAT_SDK_OWNER_WINDOW_MIN"], 0, 1440),
+  // Telegram answer fold threshold in characters. 0 never folds.
+  ...boundedIntegerValidators([TELEGRAM_FOLD_CHARS_KEY], 0, TELEGRAM_FOLD_CHARS_MAX),
+  ...telegramReactionValidators(Object.values(TELEGRAM_REACTION_CONFIG_KEYS)),
   // Below ~100 tokens the preamble can't fit a useful summary; above 20000
   // (~80k chars) it risks the SIGTERM-143 context-saturation failure mode
   // the cap exists to prevent (see context-preamble.ts).

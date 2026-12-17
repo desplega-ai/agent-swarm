@@ -9,6 +9,7 @@ import {
   unsentFilesSummary,
 } from "@/integrations/chat-sdk/outbound";
 import { resolveChatAttachmentRefs } from "@/integrations/chat-sdk/outbound-files";
+import { chatReplyAnchor } from "@/integrations/chat-sdk/telegram-settings";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
 import { chatAttachmentsSchema } from "@/tools/chat-access";
 import {
@@ -95,7 +96,7 @@ export const registerChatReplyTool = (server: McpServer) => {
           taskId: task.id,
           files: resolved.files,
           // Same anchor as the final answer: the message that started this task.
-          replyToMessageId: task.mentionMessageId,
+          replyToMessageId: chatReplyAnchor(thread.adapter, thread.threadId, task.mentionMessageId),
         });
         const receipt = {
           ...data,
