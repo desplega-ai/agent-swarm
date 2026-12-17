@@ -411,6 +411,123 @@ test.describe("desktop", () => {
     await expect(legacySearch).toBeHidden();
     await clean.assertClean();
   });
+
+  test("overflowing tab strip closes via middle-click without autoscroll and via right-click menu", async ({
+    page,
+    api,
+    seed,
+    clean,
+  }) => {
+    const run = randomUUID().slice(0, 8);
+    const groupKey = `shared/e2e-tabs-${run}/`;
+    const sessions = await Promise.all(
+      Array.from({ length: 32 }, async (_, i) => {
+        const title = `e2e tab ${run} #${String(i + 1).padStart(2, "0")}`;
+        const task = await api.post<{ id: string }>("/api/tasks", {
+          task: title,
+          key: groupKey,
+          source: "ui",
+          requestedByUserId: seed!.user.id,
+          tags: ["e2e"],
+        });
+        return { id: task.id, title };
+      }),
+    );
+
+    const allTabsParam = ["view", ...sessions.map((s) => s.id)].join(",");
+    await page.goto(`/sessions/${sessions[0]!.id}?view=inbox&tabs=${allTabsParam}`);
+
+    const tablist = page.getByRole("tablist", { name: "Tabs" });
+    const tabItems = tablist.getByRole("tab");
+    await expect(tabItems).toHaveCount(33);
+
+    // Strip overflows horizontally with 30+ open tabs.
+    const overflow = await tablist.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(overflow.scrollWidth).toBeGreaterThan(overflow.clientWidth);
+
+    // Scroll to the middle of the strip and middle-click a tab (with slight pointer jitter).
+    const middleTarget = tablist.getByRole("tab", { name: new RegExp(sessions[14]!.title) });
+    await middleTarget.scrollIntoViewIfNeeded();
+    await expect(middleTarget).toBeVisible();
+    const scrollBefore = await tablist.evaluate((el) => el.scrollLeft);
+    expect(scrollBefore).toBeGreaterThan(0);
+
+    await page.evaluate(() => {
+      (
+        window as unknown as { __midMouseDown?: { button: number; defaultPrevented: boolean } }
+      ).__midMouseDown = undefined;
+      document.addEventListener(
+        "mousedown",
+        (event) => {
+          if (event.button === 1) {
+            (
+              window as unknown as {
+                __midMouseDown?: { button: number; defaultPrevented: boolean };
+              }
+            ).__midMouseDown = {
+              button: event.button,
+              defaultPrevented: event.defaultPrevented,
+            };
+          }
+        },
+        { once: true },
+      );
+    });
+
+    const box = await middleTarget.boundingBox();
+    expect(box).not.toBeNull();
+    const startX = box!.x + box!.width / 2 - 5;
+    const midY = box!.y + box!.height / 2;
+    await page.mouse.move(startX, midY);
+    await page.mouse.down({ button: "middle" });
+    // Moving 10 px inside the tab would activate dnd-kit MouseSensor (5 px threshold) if unfiltered.
+    await page.mouse.move(startX + 10, midY);
+    await page.mouse.up({ button: "middle" });
+
+    const midDown = await page.evaluate(
+      () =>
+        (window as unknown as { __midMouseDown?: { button: number; defaultPrevented: boolean } })
+          .__midMouseDown,
+    );
+    expect(midDown).toEqual({ button: 1, defaultPrevented: true });
+    await expect(middleTarget).toHaveCount(0);
+    await expect(tabItems).toHaveCount(32);
+
+    // Right-click menu: Close removes only the clicked tab.
+    const closeTarget = tablist.getByRole("tab", { name: new RegExp(sessions[15]!.title) });
+    await closeTarget.scrollIntoViewIfNeeded();
+    await closeTarget.click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Close", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Close others", exact: true })).toBeEnabled();
+    await expect(page.getByRole("menuitem", { name: "Close all", exact: true })).toBeEnabled();
+    await page.getByRole("menuitem", { name: "Close", exact: true }).click();
+    await expect(closeTarget).toHaveCount(0);
+    await expect(tabItems).toHaveCount(31);
+
+    // Right-click menu: Close others on an unfocused tab keeps only that tab, focuses it, and drops ?view=.
+    const keepTarget = tablist.getByRole("tab", { name: new RegExp(sessions[16]!.title) });
+    await keepTarget.scrollIntoViewIfNeeded();
+    await keepTarget.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Close others", exact: true }).click();
+    await expect(tabItems).toHaveCount(1);
+    await expect(keepTarget).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(new RegExp(`/sessions/${sessions[16]!.id}$`));
+
+    // With only one tab open, Close others is disabled and Close all leaves New session.
+    await keepTarget.click({ button: "right" });
+    await expect(page.getByRole("menuitem", { name: "Close others", exact: true })).toBeDisabled();
+    await page.getByRole("menuitem", { name: "Close all", exact: true }).click();
+    await expect(tabItems).toHaveCount(1);
+    await expect(tablist.getByRole("tab", { name: "New session" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(page).toHaveURL(/\/sessions$/);
+    await clean.assertClean();
+  });
 });
 
 test.describe("phone", () => {

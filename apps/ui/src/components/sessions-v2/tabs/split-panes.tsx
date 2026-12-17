@@ -157,6 +157,8 @@ export function SplitPanes({
   onActivatePane,
   onFocusTab,
   onCloseTab,
+  onCloseOtherTabs,
+  onCloseAllTabs,
   onNewSession,
   onPickSplit,
   onCloseSplit,
@@ -173,6 +175,8 @@ export function SplitPanes({
   onActivatePane: (pane: PaneIndex) => void;
   onFocusTab: (tab: string, pane: PaneIndex) => void;
   onCloseTab: (tab: string) => void;
+  onCloseOtherTabs: (tab: string) => void;
+  onCloseAllTabs: (pane: PaneIndex) => void;
   /** "+" in a pane's strip: a New session tab there. */
   onNewSession: (pane: PaneIndex) => void;
   /** The Columns2 button with no split: pick a session for it. */
@@ -316,6 +320,8 @@ export function SplitPanes({
             move={moveToSplit}
             onFocusTab={(tab) => onFocusTab(tab, 0)}
             onCloseTab={onCloseTab}
+            onCloseOtherTabs={onCloseOtherTabs}
+            onCloseAllTabs={() => onCloseAllTabs(0)}
             onNewSession={() => onNewSession(0)}
             actions={splitButton}
           />
@@ -374,6 +380,13 @@ export function SplitPanes({
                   );
                 }
                 onCloseTab(tab);
+              }}
+              onCloseOtherTabs={onCloseOtherTabs}
+              onCloseAllTabs={() => {
+                focusQuietly(
+                  mainRef.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]"),
+                );
+                onCloseAllTabs(1);
               }}
               onNewSession={() => onNewSession(1)}
             />
