@@ -293,26 +293,6 @@ export async function startEphemeralPostgres(tmpDir: string): Promise<EphemeralP
     quiet: true,
   });
 
-  await runCmd(
-    [
-      join(binDir, "createdb"),
-      "-h",
-      "127.0.0.1",
-      "-p",
-      String(port),
-      "-U",
-      "postgres",
-      "-T",
-      "template0",
-      "-E",
-      "UTF8",
-      "--lc-collate=C",
-      "--lc-ctype=C",
-      "bench",
-    ],
-    { quiet: true },
-  );
-
   return {
     url: `postgres://postgres@127.0.0.1:${port}/bench`,
     stop: async () => {

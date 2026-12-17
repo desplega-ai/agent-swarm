@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 /**
  * Deterministic 10,000+ session database seeder for session-switch benchmarks.
- * `session-switch.ts` runs it against a database it just created: a new SQLite
- * file (--sqlite <path>) or a new Postgres database (--postgres-env, URL in
- * BENCH_POSTGRES_URL). It refuses any target that is not empty before it opens
- * it, so it never migrates or writes into a database it does not own.
+ * `session-switch.ts` runs it against a database it owns: a new SQLite file
+ * (--sqlite <path>) or a new Postgres database (--postgres-env, URL in
+ * BENCH_POSTGRES_URL) that this script creates itself via CREATE DATABASE.
+ * It refuses any existing Postgres database or non-empty SQLite file before
+ * migrations touch it.
  *
  * Usage:
  *   bun scripts/bench/session-switch-seed.ts --sqlite /tmp/new-bench.sqlite --roots 10000 --manifest /tmp/bench-manifest.json
@@ -33,6 +34,7 @@ function parseSeedArgs() {
 type SeedArgs = ReturnType<typeof parseSeedArgs>;
 
 let activePostgresUrl: string | undefined;
+let activeAdminPostgresUrl: string | undefined;
 let isPostgres = false;
 let ROOTS = 10000;
 let TEXT_BYTES = 2048;
@@ -255,30 +257,67 @@ function assertEmptySqliteTarget(path: string): void {
   }
 }
 
-/** Refuse a Postgres target that holds any user-schema relation, before migrations touch it. */
-async function assertEmptyPostgresTarget(url: string): Promise<void> {
-  const client = new SQL(url);
+function parsePostgresTarget(url: string): { dbName: string; adminUrl: string } {
+  let parsed: URL;
   try {
-    const [row] = await client`
-      SELECT COUNT(*)::int AS n
-      FROM pg_catalog.pg_class c
-      JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-      WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
-        AND n.nspname NOT IN ('pg_catalog', 'information_schema')
-        AND n.nspname !~ '^pg_(toast|temp)'`;
-    if (row.n > 0) {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Invalid BENCH_POSTGRES_URL: expected a postgres:// or postgresql:// URL.");
+  }
+  if (parsed.protocol !== "postgres:" && parsed.protocol !== "postgresql:") {
+    throw new Error("Invalid BENCH_POSTGRES_URL: expected a postgres:// or postgresql:// URL.");
+  }
+  let dbName: string;
+  try {
+    dbName = decodeURIComponent(parsed.pathname.replace(/^\/+/, ""));
+  } catch {
+    throw new Error("Invalid BENCH_POSTGRES_URL: malformed database name in URL path.");
+  }
+  if (!dbName || dbName.includes("/") || dbName.includes("\0")) {
+    throw new Error("Invalid BENCH_POSTGRES_URL: URL must name a single target database.");
+  }
+  const admin = new URL(parsed.toString());
+  admin.pathname = "/postgres";
+  return { dbName, adminUrl: admin.toString() };
+}
+
+function pgSqlState(err: unknown): string | undefined {
+  if (!err || typeof err !== "object") return undefined;
+  const record = err as { errno?: unknown; code?: unknown; sqlstate?: unknown; cause?: unknown };
+  if (typeof record.errno === "string") return record.errno;
+  if (typeof record.sqlstate === "string") return record.sqlstate;
+  if (typeof record.code === "string" && /^[0-9A-Z]{5}$/.test(record.code)) return record.code;
+  return record.cause ? pgSqlState(record.cause) : undefined;
+}
+
+/** Create the target Postgres database itself; refuse if it already exists (SQLSTATE 42P04). */
+async function createFreshPostgresTarget(url: string): Promise<void> {
+  const { dbName, adminUrl } = parsePostgresTarget(url);
+  activeAdminPostgresUrl = adminUrl;
+  const quotedName = `"${dbName.replaceAll('"', '""')}"`;
+  const client = new SQL(adminUrl);
+  try {
+    await client.unsafe(
+      `CREATE DATABASE ${quotedName} TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C'`,
+    );
+  } catch (err) {
+    if (pgSqlState(err) === "42P04") {
       throw new Error(
-        `Refusing to seed the Postgres target: it already has ${row.n} relation(s). The bench seeds only a database it just created.`,
+        `Refusing to seed the Postgres target: database "${dbName}" already exists. The bench creates and seeds only a new database.`,
       );
     }
+    throw err;
   } finally {
-    await client.close();
+    await client.close().catch(() => {});
   }
 }
 
 function redactPgError(text: string): string {
   let out = text;
   if (activePostgresUrl) out = out.split(activePostgresUrl).join("<redacted-postgres-url>");
+  if (activeAdminPostgresUrl) {
+    out = out.split(activeAdminPostgresUrl).join("<redacted-postgres-url>");
+  }
   return out
     .replace(/postgres(?:ql)?:\/\/[^\s"'`<>]+/gi, "<redacted-postgres-url>")
     .replace(/\b(password|passwd|pwd|secret|token)=[^\s"'`&;]+/gi, "$1=<redacted>");
@@ -303,7 +342,7 @@ async function main(args: SeedArgs) {
 
   const t0 = performance.now();
   if (isPostgres) {
-    await assertEmptyPostgresTarget(postgresUrl!);
+    await createFreshPostgresTarget(postgresUrl!);
     process.env.DATABASE_URL = postgresUrl!;
     await startPostgres();
   } else {

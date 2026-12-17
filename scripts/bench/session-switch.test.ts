@@ -31,7 +31,7 @@ function writeExecutable(path: string, content: string): void {
 }
 
 /**
- * Create PATH stubs for `initdb`, `pg_ctl`, `createdb`, and `bun` (seed child).
+ * Create PATH stubs for `initdb`, `pg_ctl`, and `bun` (seed child).
  * The `bun` stub records argv + selected env vars to `recordPath`, prints a
  * failure line (including any passed URLs so we verify redaction), and exits 1.
  */
@@ -55,7 +55,6 @@ exit 0
 `,
   );
   writeExecutable(join(binDir, "pg_ctl"), "#!/bin/sh\nexit 0\n");
-  writeExecutable(join(binDir, "createdb"), "#!/bin/sh\nexit 0\n");
   writeExecutable(
     join(binDir, "bun"),
     `#!/bin/sh
@@ -473,66 +472,18 @@ process.exit(1);
   );
 
   test.skipIf(!findPostgresBinDir())(
-    "session-switch-seed refuses a Postgres database that already has a table, before migrating it",
+    "session-switch-seed creates its own Postgres database and refuses any existing one (type-only or empty) without leaking URLs (B8)",
     async () => {
-      const workDir = makeTempDir("bench-nonempty-pg");
+      const workDir = makeTempDir("bench-pg-create-db");
       const pg = await startEphemeralPostgres(workDir);
       const psql = join(findPostgresBinDir()!, "psql");
-      const tables = async () => {
-        const res = await runChild(
-          [
-            psql,
-            pg.url,
-            "-At",
-            "-c",
-            "SELECT string_agg(table_name, ',' ORDER BY table_name) FROM information_schema.tables WHERE table_schema = 'public'",
-          ],
-          { cwd: REPO_ROOT },
-        );
-        return res.stdout.trim();
-      };
-      try {
-        await runChild([psql, pg.url, "-c", "CREATE TABLE notes (id int)"], { cwd: REPO_ROOT });
-        expect(await tables()).toBe("notes");
-        const manifestPath = join(workDir, "manifest.json");
-        const res = await runChild(
-          [
-            process.execPath,
-            SEED_SCRIPT,
-            "--postgres-env",
-            "--roots",
-            "24",
-            "--manifest",
-            manifestPath,
-          ],
-          {
-            cwd: REPO_ROOT,
-            env: { ...process.env, DATABASE_URL: undefined, BENCH_POSTGRES_URL: pg.url },
-          },
-        );
-        expect(res.exitCode).not.toBe(0);
-        expect(res.stderr).toMatch(/refusing to seed the postgres target/i);
-        expect(existsSync(manifestPath)).toBe(false);
-        expect(await tables()).toBe("notes");
-      } finally {
-        await pg.stop();
-      }
-    },
-    CHILD_PROCESS_TEST_BUDGET_MS,
-  );
-
-  test.skipIf(!findPostgresBinDir())(
-    "session-switch-seed refuses Postgres targets with a materialized view, role-hidden table, or sequence, and lets an empty DB pass the guard (B8)",
-    async () => {
-      const workDir = makeTempDir("bench-pg-catalog-guard");
-      const pg = await startEphemeralPostgres(workDir);
-      const psql = join(findPostgresBinDir()!, "psql");
-      const pgUrl = (dbName: string, user = "postgres") => {
+      const pgUrl = (dbName: string, password?: string) => {
         const u = new URL(pg.url);
-        u.username = user;
+        if (password) u.password = password;
         u.pathname = `/${dbName}`;
         return u.toString();
       };
+      const adminUrl = pgUrl("postgres");
       const execSql = async (url: string, query: string) => {
         const res = await runChild([psql, url, "-v", "ON_ERROR_STOP=1", "-At", "-c", query], {
           cwd: REPO_ROOT,
@@ -540,82 +491,29 @@ process.exit(1);
         expect(res.exitCode).toBe(0);
         return res.stdout.trim();
       };
-      const userRelations = (url: string) =>
+      const userTables = (url: string) =>
         execSql(
           url,
-          "SELECT COALESCE(string_agg(c.relname || ':' || c.relkind::text, ',' ORDER BY c.relname), '') " +
-            "FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
-            "WHERE c.relkind IN ('r','p','v','m','f','S') " +
-            "AND n.nspname NOT IN ('pg_catalog','information_schema') " +
-            "AND n.nspname !~ '^pg_(toast|temp)'",
+          "SELECT COALESCE(string_agg(tablename, ',' ORDER BY tablename), '') " +
+            "FROM pg_catalog.pg_tables " +
+            "WHERE schemaname NOT IN ('pg_catalog', 'information_schema')",
+        );
+      const publicCompositeTypes = (url: string) =>
+        execSql(
+          url,
+          "SELECT COALESCE(string_agg(t.typname, ',' ORDER BY t.typname), '') " +
+            "FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace " +
+            "WHERE n.nspname = 'public' AND t.typtype = 'c'",
         );
 
       try {
-        // 1. Materialized-view-only DB (invisible in information_schema.tables).
-        await execSql(pg.url, "CREATE DATABASE matview_db");
-        const matviewUrl = pgUrl("matview_db");
-        await execSql(matviewUrl, "CREATE MATERIALIZED VIEW notes AS SELECT 1");
+        // 1. Existing DB holding only a composite type is refused and untouched.
+        await execSql(adminUrl, "CREATE DATABASE type_only_db");
+        const typeOnlyUrl = pgUrl("type_only_db");
+        await execSql(typeOnlyUrl, "CREATE TYPE address AS (street text)");
 
-        // 2. Table hidden from a non-superuser role (invisible in information_schema.tables to that role).
-        await execSql(pg.url, "CREATE ROLE limited LOGIN");
-        await execSql(pg.url, "CREATE DATABASE hidden_db");
-        const hiddenAdminUrl = pgUrl("hidden_db");
-        await execSql(
-          hiddenAdminUrl,
-          "CREATE TABLE secret_notes (id int); REVOKE ALL ON TABLE secret_notes FROM PUBLIC; GRANT CREATE ON SCHEMA public TO limited",
-        );
-        const hiddenLimitedUrl = pgUrl("hidden_db", "limited");
-
-        // 3. Sequence-only DB (relkind = 'S', invisible in information_schema.tables).
-        await execSql(pg.url, "CREATE DATABASE seq_db");
-        const seqUrl = pgUrl("seq_db");
-        await execSql(seqUrl, "CREATE SEQUENCE counter_seq");
-
-        const cases = [
-          { name: "matview", seedUrl: matviewUrl, adminUrl: matviewUrl, expected: "notes:m" },
-          {
-            name: "hidden-table",
-            seedUrl: hiddenLimitedUrl,
-            adminUrl: hiddenAdminUrl,
-            expected: "secret_notes:r",
-          },
-          { name: "sequence", seedUrl: seqUrl, adminUrl: seqUrl, expected: "counter_seq:S" },
-        ];
-
-        for (const c of cases) {
-          const manifestPath = join(workDir, `manifest-${c.name}.json`);
-          const res = await runChild(
-            [
-              process.execPath,
-              SEED_SCRIPT,
-              "--postgres-env",
-              "--roots",
-              "24",
-              "--manifest",
-              manifestPath,
-            ],
-            {
-              cwd: REPO_ROOT,
-              env: { ...process.env, DATABASE_URL: undefined, BENCH_POSTGRES_URL: c.seedUrl },
-            },
-          );
-          expect(res.exitCode).not.toBe(0);
-          expect(res.stderr).toMatch(/refusing to seed the postgres target/i);
-          expect(existsSync(manifestPath)).toBe(false);
-          expect(await userRelations(c.adminUrl)).toBe(c.expected);
-        }
-
-        // 4. An actually empty Postgres DB still passes the guard.
-        // Full migration + seed requires pgvector (367_baseline.sql runs CREATE EXTENSION vector);
-        // on runners whose local Postgres lacks pgvector (e.g. ubuntu-latest in Run Tests),
-        // assert the guard passed and execution entered migrations before hitting missing pgvector.
-        const hasPgvector =
-          (await execSql(
-            pg.url,
-            "SELECT COUNT(*) FROM pg_available_extensions WHERE name = 'vector'",
-          )) === "1";
-        const emptyManifestPath = join(workDir, "manifest-empty.json");
-        const emptyRes = await runChild(
+        const typeManifest = join(workDir, "manifest-type.json");
+        const typeRes = await runChild(
           [
             process.execPath,
             SEED_SCRIPT,
@@ -623,7 +521,94 @@ process.exit(1);
             "--roots",
             "24",
             "--manifest",
-            emptyManifestPath,
+            typeManifest,
+          ],
+          {
+            cwd: REPO_ROOT,
+            env: {
+              ...process.env,
+              DATABASE_URL: undefined,
+              BENCH_POSTGRES_URL: pgUrl("type_only_db", "supersecret"),
+            },
+          },
+        );
+        expect(typeRes.exitCode).not.toBe(0);
+        expect(typeRes.stderr).toMatch(/refusing to seed the postgres target.*already exists/i);
+        expect(`${typeRes.stdout}\n${typeRes.stderr}`).not.toContain("supersecret");
+        expect(existsSync(typeManifest)).toBe(false);
+        expect(await publicCompositeTypes(typeOnlyUrl)).toBe("address");
+        expect(await userTables(typeOnlyUrl)).toBe("");
+
+        // 2. Existing EMPTY DB is also refused (existence, not contents, is the rule).
+        await execSql(adminUrl, "CREATE DATABASE empty_existing_db");
+        const emptyExistingUrl = pgUrl("empty_existing_db");
+        const emptyExistingManifest = join(workDir, "manifest-empty-existing.json");
+        const emptyExistingRes = await runChild(
+          [
+            process.execPath,
+            SEED_SCRIPT,
+            "--postgres-env",
+            "--roots",
+            "24",
+            "--manifest",
+            emptyExistingManifest,
+          ],
+          {
+            cwd: REPO_ROOT,
+            env: {
+              ...process.env,
+              DATABASE_URL: undefined,
+              BENCH_POSTGRES_URL: emptyExistingUrl,
+            },
+          },
+        );
+        expect(emptyExistingRes.exitCode).not.toBe(0);
+        expect(emptyExistingRes.stderr).toMatch(
+          /refusing to seed the postgres target.*already exists/i,
+        );
+        expect(existsSync(emptyExistingManifest)).toBe(false);
+        expect(await userTables(emptyExistingUrl)).toBe("");
+
+        // 3. Invalid or unreachable BENCH_POSTGRES_URL fails without leaking credentials.
+        for (const badUrl of [
+          "postgres://appuser:supersecret@127.0.0.1:1/new_db",
+          "postgres://appuser:supersecret@[bad/new_db",
+          pgUrl("", "supersecret"),
+        ]) {
+          const badRes = await runChild(
+            [process.execPath, SEED_SCRIPT, "--postgres-env", "--roots", "24"],
+            {
+              cwd: REPO_ROOT,
+              env: { ...process.env, DATABASE_URL: undefined, BENCH_POSTGRES_URL: badUrl },
+            },
+          );
+          expect(badRes.exitCode).not.toBe(0);
+          expect(`${badRes.stdout}\n${badRes.stderr}`).not.toContain("supersecret");
+        }
+
+        // 4. A new database name (pg.url -> /bench, not pre-created by startEphemeralPostgres)
+        //    is created with UTF8/C collation and seeded.
+        //    Full migration + seed requires pgvector (367_baseline.sql runs CREATE EXTENSION vector);
+        //    on runners whose local Postgres lacks pgvector (e.g. ubuntu-latest in Run Tests),
+        //    assert CREATE DATABASE succeeded and execution entered migrations before hitting missing pgvector.
+        expect(
+          await execSql(adminUrl, "SELECT COUNT(*) FROM pg_database WHERE datname = 'bench'"),
+        ).toBe("0");
+        const hasPgvector =
+          (await execSql(
+            adminUrl,
+            "SELECT COUNT(*) FROM pg_available_extensions WHERE name = 'vector'",
+          )) === "1";
+        const freshManifestPath = join(workDir, "manifest-fresh.json");
+        const freshRes = await runChild(
+          [
+            process.execPath,
+            SEED_SCRIPT,
+            "--postgres-env",
+            "--roots",
+            "24",
+            "--manifest",
+            freshManifestPath,
           ],
           {
             cwd: REPO_ROOT,
@@ -636,20 +621,26 @@ process.exit(1);
             },
           },
         );
+        expect(
+          await execSql(
+            adminUrl,
+            "SELECT pg_encoding_to_char(encoding) || ':' || datcollate || ':' || datctype FROM pg_database WHERE datname = 'bench'",
+          ),
+        ).toBe("UTF8:C:C");
         if (hasPgvector) {
-          if (emptyRes.exitCode !== 0) {
+          if (freshRes.exitCode !== 0) {
             throw new Error(
-              `session-switch-seed failed on empty Postgres (exit ${emptyRes.exitCode}):\n${emptyRes.stderr}`,
+              `session-switch-seed failed on fresh Postgres DB (exit ${freshRes.exitCode}):\n${freshRes.stderr}`,
             );
           }
-          const manifest = JSON.parse(readFileSync(emptyManifestPath, "utf8"));
+          const manifest = JSON.parse(readFileSync(freshManifestPath, "utf8"));
           expect(manifest.backend).toBe("postgres");
           expect(manifest.counts.sessions).toBe(24);
         } else {
-          expect(emptyRes.exitCode).not.toBe(0);
-          expect(emptyRes.stderr).not.toMatch(/refusing to seed the postgres target/i);
-          expect(emptyRes.stderr).toMatch(/extension "vector" is not available/i);
-          expect(await userRelations(pg.url)).toContain("_migrations:r");
+          expect(freshRes.exitCode).not.toBe(0);
+          expect(freshRes.stderr).not.toMatch(/refusing to seed the postgres target/i);
+          expect(freshRes.stderr).toMatch(/extension "vector" is not available/i);
+          expect(await userTables(pg.url)).toContain("_migrations");
         }
       } finally {
         await pg.stop();
