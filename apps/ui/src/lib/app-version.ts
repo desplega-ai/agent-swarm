@@ -67,6 +67,30 @@ export function pendingAfterManifest(
   return chunkFailed ? { version: null, chunkFailed } : null;
 }
 
+/**
+ * Orders `/version.json` reads that overlap (a slow answer, then a focus 30 s
+ * later). Each read takes a ticket when it starts; its answer applies only
+ * when no read started after it has applied. A late answer about the deploy a
+ * newer read replaced, or about a rolled-back one, is obsolete and dropped. A
+ * read that gave no manifest applies nothing, so it never blocks an older one.
+ */
+export function manifestReadOrder() {
+  let started = 0;
+  let applied = 0;
+  return {
+    start(): number {
+      started += 1;
+      return started;
+    },
+    /** True when the read with `ticket` may apply its answer; it then counts as applied. */
+    apply(ticket: number): boolean {
+      if (ticket < applied) return false;
+      applied = ticket;
+      return true;
+    },
+  };
+}
+
 /** The pending update after a chunk of this build failed to load. */
 export function pendingAfterChunkError(current: PendingAppUpdate | null): PendingAppUpdate {
   return { version: current?.version ?? null, chunkFailed: true };

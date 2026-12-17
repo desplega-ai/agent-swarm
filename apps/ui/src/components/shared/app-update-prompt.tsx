@@ -8,6 +8,7 @@ import {
   appUpdateText,
   BUILD_ID_META_NAME,
   isChunkLoadError,
+  manifestReadOrder,
   type PendingAppUpdate,
   parseVersionManifest,
   pendingAfterChunkError,
@@ -23,6 +24,7 @@ const MIN_CHECK_GAP_MS = 30_000;
 
 let pendingUpdate: PendingAppUpdate | null = null;
 let lastCheckAt = 0;
+const manifestReads = manifestReadOrder();
 const listeners = new Set<() => void>();
 
 function setPendingUpdate(next: PendingAppUpdate | null) {
@@ -80,7 +82,10 @@ async function checkForNewVersion(running: string) {
   const now = Date.now();
   if (now - lastCheckAt < MIN_CHECK_GAP_MS) return;
   lastCheckAt = now;
+  const ticket = manifestReads.start();
   const manifest = await fetchDeployedManifest();
+  // An answer that lands after a newer read applied is obsolete.
+  if (!manifest || !manifestReads.apply(ticket)) return;
   setPendingUpdate(pendingAfterManifest(pendingUpdate, manifest, running));
 }
 

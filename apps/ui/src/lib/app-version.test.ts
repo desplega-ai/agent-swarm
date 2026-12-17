@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   appUpdateText,
   isChunkLoadError,
+  manifestReadOrder,
   parseVersionManifest,
   pendingAfterChunkError,
   pendingAfterManifest,
@@ -90,6 +91,31 @@ describe("pendingAfterManifest", () => {
     const pending = { version: "2.20.0", chunkFailed: false };
     expect(pendingAfterManifest(pending, null, "build-a")).toBe(pending);
     expect(pendingAfterManifest(null, null, "build-a")).toBeNull();
+  });
+});
+
+describe("manifestReadOrder", () => {
+  test("reads that answer in order all apply", () => {
+    const order = manifestReadOrder();
+    const first = order.start();
+    expect(order.apply(first)).toBe(true);
+    const second = order.start();
+    expect(order.apply(second)).toBe(true);
+  });
+
+  test("an answer that lands after a newer read applied is dropped", () => {
+    const order = manifestReadOrder();
+    const slow = order.start();
+    const fast = order.start();
+    expect(order.apply(fast)).toBe(true);
+    expect(order.apply(slow)).toBe(false);
+  });
+
+  test("an older answer still applies while the newer read has not applied", () => {
+    const order = manifestReadOrder();
+    const slow = order.start();
+    order.start(); // gave no manifest: never applied
+    expect(order.apply(slow)).toBe(true);
   });
 });
 

@@ -78,6 +78,12 @@ test("a page change during a send stays client-side and every file uploads", asy
       json: { id: randomUUID(), name: url.searchParams.get("name"), intent: "user-upload" },
     });
   });
+  const cancels: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "POST" && /\/api\/tasks\/[^/]+\/cancel$/.test(request.url())) {
+      cancels.push(request.url());
+    }
+  });
   await page.route("**/api/fs/tasks/*/files", (route) =>
     route.request().method() === "GET"
       ? route.fulfill({ json: { attachments: [] } })
@@ -109,14 +115,23 @@ test("a page change during a send stays client-side and every file uploads", asy
   await expect(page).toHaveURL(/\/schedules$/);
   expect(await sameDocument(page)).toBe(true);
 
+  // A failed upload withdraws the draft (cancel) and leaves it `cancelled`,
+  // so the send counts only when the draft is promoted and nothing cancelled it.
+  const promoted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && response.url().endsWith("/promote-draft"),
+    { timeout: 15_000 },
+  );
   release();
   await expect.poll(() => uploads.length, { timeout: 15_000 }).toBe(4);
   expect(followUpId).not.toBeNull();
-  await expect
-    .poll(async () => (await api.get<{ status: string }>(`/api/tasks/${followUpId}`)).status, {
-      timeout: 15_000,
-    })
-    .not.toBe("draft");
+  const promotion = await promoted;
+  expect(promotion.ok()).toBe(true);
+  const promotedStatus = ((await promotion.json()) as { status: string }).status;
+  expect(["draft", "cancelled"]).not.toContain(promotedStatus);
+  expect(cancels).toEqual([]);
+  const stored = await api.get<{ status: string }>(`/api/tasks/${followUpId}`);
+  expect(["draft", "cancelled"]).not.toContain(stored.status);
   expect(await sameDocument(page)).toBe(true);
 
   // The send settled: the next page change loads the new build.
@@ -147,6 +162,270 @@ test("a rollback to the running build clears the pending update", async ({ page,
   await page.getByRole("link", { name: "Schedules" }).first().click();
   await expect(page).toHaveURL(/\/schedules$/);
   expect(await sameDocument(page)).toBe(true);
+});
+
+/** A promise and the function that resolves it. */
+function gate() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { open, opened };
+}
+
+/**
+ * Answers `/version.json` reads in turn: `answers[n]` is the n-th read's
+ * build (null: the real manifest of the running build). A read in `hold`
+ * waits for its gate, and `answered[n]` opens once its answer reached the tab.
+ */
+async function manifestReads(
+  page: Page,
+  answers: (string | null)[],
+  hold: Record<number, Promise<void>>,
+) {
+  let reads = 0;
+  const answered = answers.map(() => gate());
+  await page.route("**/version.json*", async (route) => {
+    const n = reads++;
+    const buildId = answers[n] ?? null;
+    const response = buildId ? null : await route.fetch();
+    await hold[n];
+    await (response
+      ? route.fulfill({ response })
+      : route.fulfill({ json: { buildId, version: "9.9.9" } }));
+    answered[n]?.open();
+  });
+  return { reads: () => reads, answered: answered.map((g) => g.opened) };
+}
+
+/** Two frames: the answer's JSON is read and the header re-rendered. */
+async function nextFrames(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+
+test("a late answer about the running build keeps the newer deploy pending", async ({
+  page,
+  swarm,
+}) => {
+  await forceHealth(page, swarm.apiUrl, "ok");
+  // Read 0 (the running build) answers after read 1 (a new deploy).
+  const late = gate();
+  const versions = await manifestReads(page, [null, "e2e-next-build"], { 0: late.opened });
+  await page.clock.install();
+  await page.goto("/tasks");
+
+  await focusTab(page);
+  await expect.poll(versions.reads).toBe(1);
+  await page.clock.fastForward(31_000);
+  await focusTab(page);
+  const updateDot = page.getByRole("button", { name: UPDATE_LABEL });
+  await expect(updateDot).toBeVisible();
+
+  late.open();
+  await versions.answered[0];
+  await nextFrames(page);
+  await expect(updateDot).toBeVisible();
+
+  // The next page change loads the new build.
+  await markDocument(page);
+  await page.getByRole("link", { name: "Schedules" }).first().click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  await expect.poll(() => sameDocument(page)).toBe(false);
+});
+
+test("a late answer about a rolled-back deploy does not bring it back", async ({ page, swarm }) => {
+  await forceHealth(page, swarm.apiUrl, "ok");
+  // Read 0 finds a new deploy. Read 1 finds it too, but answers after read 2
+  // found the running build again (the deploy was rolled back).
+  const late = gate();
+  const versions = await manifestReads(page, ["e2e-next-build", "e2e-next-build", null], {
+    1: late.opened,
+  });
+  await page.clock.install();
+  await page.goto("/tasks");
+
+  await focusTab(page);
+  const updateDot = page.getByRole("button", { name: UPDATE_LABEL });
+  await expect(updateDot).toBeVisible();
+  await page.clock.fastForward(31_000);
+  await focusTab(page);
+  await expect.poll(versions.reads).toBe(2);
+  await page.clock.fastForward(31_000);
+  await focusTab(page);
+  await expect(updateDot).toBeHidden();
+
+  late.open();
+  await versions.answered[1];
+  await nextFrames(page);
+  await expect(updateDot).toBeHidden();
+  await expect(page.getByRole("button", { name: "Swarm health: All systems go" })).toBeVisible();
+
+  await markDocument(page);
+  await page.getByRole("link", { name: "Schedules" }).first().click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  expect(await sameDocument(page)).toBe(true);
+});
+
+/**
+ * Comb on and connected against a stubbed agent-fs server: `/api/fs/keys`
+ * mints this browser's key, and agent-fs answers an empty drive.
+ */
+async function stubConnectedComb(page: Page, apiUrl: string, baseURL: string) {
+  const agentFs = `${baseURL}/e2e-agent-fs`;
+  await page.route(`${apiUrl}/status`, async (route) => {
+    const response = await route.fetch({ maxRetries: 2 });
+    const body = await response.json();
+    body.health = "ok";
+    body.agent_fs = {
+      ...(body.agent_fs ?? {}),
+      configured: true,
+      comb: {
+        enabled: true,
+        reason: null,
+        api_url: agentFs,
+        live_url: agentFs,
+        org_id: "e2e-org",
+        drive_id: "e2e-drive",
+        review_follow_ups: false,
+        service_user_id: null,
+      },
+    };
+    await route.fulfill({ response, json: body });
+  });
+  const account = {
+    agentFsUserId: "e2e-fs-user",
+    email: "e2e-fs-user@example.com",
+    displayName: "e2e fs user",
+    orgId: "e2e-org",
+    driveId: "e2e-drive",
+  };
+  await page.route(`${apiUrl}/api/fs/me`, (route) =>
+    route.fulfill({ json: { status: "ready", ...account } }),
+  );
+  await page.route(`${apiUrl}/api/fs/keys`, (route) =>
+    route.fulfill({
+      status: 201,
+      json: { ...account, apiKey: "e2e-fs-key", keyId: "e2e-key", label: "e2e" },
+    }),
+  );
+  await page.route(`${agentFs}/health`, (route) =>
+    route.fulfill({ json: { version: "0.19.0", features: [], maxUploadBytes: 52_428_800 } }),
+  );
+  await page.route(`${agentFs}/orgs/*/ops`, (route) =>
+    route.fulfill({ json: { entries: [], comments: [], items: [], results: [], total: 0 } }),
+  );
+  return agentFs;
+}
+
+test("a held Comb upload, outside React Query, keeps a page change client-side", async ({
+  page,
+  swarm,
+  baseURL,
+}) => {
+  const agentFs = await stubConnectedComb(page, swarm.apiUrl, baseURL as string);
+  await serveManifest(page, () => ({ buildId: "e2e-next-build", version: "9.9.9" }));
+  const arrived = gate();
+  const held = gate();
+  await page.route(`${agentFs}/orgs/*/drives/*/files/*/raw`, async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    arrived.open();
+    await held.opened;
+    return route.fulfill({ status: 201, json: { version: 1, path: "/notes.txt", size: 5 } });
+  });
+
+  await page.goto("/file/~/e2e-org/e2e-drive/");
+  await focusTab(page);
+  await expect(page.getByRole("button", { name: UPDATE_LABEL })).toBeVisible();
+  const upload = page.getByRole("button", { name: "Upload files" });
+  await expect(upload).toBeEnabled();
+  await markDocument(page);
+
+  await page.locator('input[type="file"][multiple]').setInputFiles({
+    name: "notes.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("notes"),
+  });
+  await arrived.opened;
+  // Comb's upload queue is no React Query mutation: only the write count guards this.
+  await page.getByRole("link", { name: "Schedules" }).first().click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  expect(await sameDocument(page)).toBe(true);
+
+  // A cancelled upload ends as "Uploaded 0 files": only a landed one names 1.
+  held.open();
+  await expect(page.getByText("Uploaded 1 file", { exact: true })).toBeVisible();
+  expect(await sameDocument(page)).toBe(true);
+
+  await page.getByRole("link", { name: "Workflows" }).first().click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await expect.poll(() => sameDocument(page)).toBe(false);
+});
+
+test("a pending mutation with no write in flight keeps a page change client-side", async ({
+  page,
+  api,
+  swarm,
+  seed,
+}) => {
+  test.skip(!seed, "needs the seeded session user");
+  await forceHealth(page, swarm.apiUrl, "ok");
+  await serveManifest(page, () => ({ buildId: "e2e-next-build", version: "9.9.9" }));
+  const source = await api.post<{ id: string }>("/api/tasks", {
+    task: `e2e retry during update ${randomUUID().slice(0, 8)}`,
+    source: "ui",
+    requestedByUserId: seed!.user.id,
+    tags: ["e2e"],
+  });
+  await api.post(`/api/tasks/${source.id}/cancel`, {});
+
+  // Retry reads the full task (a GET) before it creates the copy: hold that
+  // read, so the mutation is pending while no write is in flight.
+  let armed = false;
+  const arrived = gate();
+  const held = gate();
+  await page.route(`${swarm.apiUrl}/api/tasks/${source.id}`, async (route) => {
+    if (!armed || route.request().method() !== "GET") return route.fallback();
+    arrived.open();
+    await held.opened;
+    return route.fallback();
+  });
+
+  await page.goto(`/tasks/${source.id}`);
+  await focusTab(page);
+  await expect(page.getByRole("button", { name: UPDATE_LABEL })).toBeVisible();
+  await markDocument(page);
+
+  armed = true;
+  await page.getByRole("button", { name: "Retry", exact: true }).first().click();
+  await arrived.opened;
+  await page.getByRole("link", { name: "Schedules" }).first().click();
+  await expect(page).toHaveURL(/\/schedules$/);
+  expect(await sameDocument(page)).toBe(true);
+
+  const created = gate();
+  let copy: { status: number; id?: string } | null = null;
+  await page.route(`${swarm.apiUrl}/api/tasks`, async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const response = await route.fetch();
+    copy = { status: response.status(), id: ((await response.json()) as { id?: string }).id };
+    await route.fulfill({ response });
+    created.open();
+  });
+  held.open();
+  await created.opened;
+  expect(copy).toMatchObject({ status: 201 });
+  expect(copy!.id).toBeTruthy();
+  expect(copy!.id).not.toBe(source.id);
+  expect(await sameDocument(page)).toBe(true);
+
+  await page.getByRole("link", { name: "Workflows" }).first().click();
+  await expect(page).toHaveURL(/\/workflows$/);
+  await expect.poll(() => sameDocument(page)).toBe(false);
 });
 
 test("a healthy update is orange, apart from the yellow of degraded health", async ({
