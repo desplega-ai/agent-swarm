@@ -621,7 +621,11 @@ export interface AgentTask {
   credentialKeyType?: string;
   swarmVersion?: string;
   provider?: ProviderName;
-  providerMeta?: DevinProviderMeta | ClaudeProviderMeta | Record<string, never>;
+  providerMeta?:
+    | DevinProviderMeta
+    | ClaudeProviderMeta
+    | OpencodeProviderMeta
+    | Record<string, never>;
   harnessVariant?: string;
   harnessVariantMeta?: { version?: string; failureArtifact?: string };
   peakContextPercent?: number;
@@ -639,6 +643,8 @@ export interface AgentTask {
   steeringMessages?: SteeringMessage[];
   citations?: TaskCitation[];
   uiSpec?: TaskUiSpec | null;
+  /** Caller-supplied JSON object, set at task creation. Absent when the caller sent none. */
+  metadata?: Record<string, unknown>;
   /**
    * Steering (≥1.122.1), derived server-side: true when the assigned agent is
    * the Lead. Only present on task *read* responses (`GET /api/tasks/:id`,
@@ -682,6 +688,10 @@ export type DevinProviderMeta = {
 /** Persisted by the worker at session init (`providerMeta.transport`). */
 export type ClaudeProviderMeta = {
   transport?: ClaudeTransport;
+};
+/** Persisted by the worker at session init: the native agent OpenCode ran, when the task named one. */
+export type OpencodeProviderMeta = {
+  nativeAgent?: string;
 };
 
 // ============================================================================

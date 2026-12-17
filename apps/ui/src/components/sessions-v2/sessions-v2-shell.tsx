@@ -228,6 +228,10 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
     setActivePane(0);
     url.closeSplit(keep);
   };
+  const closeAllTabs = (pane: PaneIndex) => {
+    if (pane === 1 || split.length > 0) setActivePane(0);
+    url.closeAllTabs(pane);
+  };
   /**
    * A link in a pane opens its file, page, or task as a tab in the other
    * pane (the split starts if there is none), so the session stays in view
@@ -479,6 +483,8 @@ export function SessionsV2Shell({ onViewChange }: SessionsV2ShellProps) {
             onActivatePane={setActivePane}
             onFocusTab={focusStripTab}
             onCloseTab={url.closeTab}
+            onCloseOtherTabs={url.closeOtherTabs}
+            onCloseAllTabs={closeAllTabs}
             onNewSession={(pane) => newSession(null, pane)}
             onPickSplit={() => setPickingSplit(true)}
             onCloseSplit={closeSplit}

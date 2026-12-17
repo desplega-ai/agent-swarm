@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentTask } from "../api/types";
 import {
+  closeAllPaneTabs,
+  closeOtherPaneTabs,
   latestTask,
   NEW_SESSION_TAB,
   type Panes,
@@ -34,6 +36,19 @@ describe("sessions v2 panes", () => {
       panes("a*", "b,c*"),
     );
     expect(replacePaneTab(panes("a*"), NEW_SESSION_TAB, "c")).toEqual(panes("a,c*"));
+  });
+
+  test("closeOtherPaneTabs keeps only the target tab in its pane and focuses it", () => {
+    expect(closeOtherPaneTabs(panes("a*,b,c"), "b")).toEqual(panes("b*"));
+    expect(closeOtherPaneTabs(panes("a*,b", "c*,d"), "b")).toEqual(panes("b*", "c*,d"));
+    expect(closeOtherPaneTabs(panes("a*,b", "c*,d"), "d")).toEqual(panes("a*,b", "d*"));
+    expect(closeOtherPaneTabs(panes("a*,b"), "missing")).toEqual(panes("a*,b"));
+  });
+
+  test("closeAllPaneTabs clears the pane and settles the remaining panes", () => {
+    expect(closeAllPaneTabs(panes("a,b*,c"), 0)).toEqual(panes(`${NEW_SESSION_TAB}*`));
+    expect(closeAllPaneTabs(panes("a*,b", "c,d*"), 0)).toEqual(panes("c,d*"));
+    expect(closeAllPaneTabs(panes("a*,b", "c,d*"), 1)).toEqual(panes("a*,b"));
   });
 });
 

@@ -111,6 +111,21 @@ describe("ClaudeSession spawn env", () => {
     });
   }
 
+  for (const [label, overrides, expected] of [
+    ["default", {}, "5m"],
+    ["explicit", { CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: "1h" }, "1h"],
+  ] as const) {
+    test(`sub-agent prompt cache TTL: ${label}`, async () => {
+      await new ClaudeAdapter(async () => {}).createSession(
+        makeConfig({ env: { ...CLEAN_ENV, ...overrides } }),
+      );
+      expect(spawnedEnvs).toHaveLength(1);
+      expect(spawnedEnvs[0]?.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL).toBe(expected);
+      expect(spawnedEnvs[0]?.CLAUDE_CODE_PROMPT_CACHE_TTL).toBeUndefined();
+      expect(spawnedEnvs[0]?.ENABLE_PROMPT_CACHING_1H).toBe("1");
+    });
+  }
+
   test("reasoningEffort: 'high' on claude-opus-4-8 sets CLAUDE_CODE_EFFORT_LEVEL", async () => {
     const adapter = new ClaudeAdapter(async () => {});
     await adapter.createSession(
