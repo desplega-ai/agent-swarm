@@ -1,4 +1,5 @@
-import type { Attachment, CardElement, FileUpload } from "chat";
+import { cardToFallbackText } from "@chat-adapter/shared";
+import type { Attachment, CardChild, CardElement, FileUpload } from "chat";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { workflowEventBus } from "@/workflows/event-bus";
 import { formatFileSize } from "./attachments";
@@ -307,12 +308,32 @@ async function postCardImages(
   );
   try {
     // A media group takes at most 10 photos; the card caps (2 charts, 1 table
-    // of 4 pages) keep this at 6.
+    // of 8 pages) keep this at 10.
     return (await target.post(fileMessage(adapter, files))).id;
   } catch (error) {
     console.warn(`[chat-sdk] Card photos refused, sending them as text: ${errorMessage(error)}`);
     return (await target.post({ type: "card", children: images.map((image) => image.element) })).id;
   }
+}
+
+function hasActions(children: CardChild[]): boolean {
+  return children.some(
+    (child) => child.type === "actions" || (child.type === "section" && hasActions(child.children)),
+  );
+}
+
+/**
+ * The card to send as text next to its Chart and Table photos. Telegram cannot
+ * send a message with no text, so a card left with none is dropped, unless it
+ * still has buttons: those need a text message, so the whole card stays text.
+ */
+async function splitTelegramCard(
+  card: CardElement,
+): Promise<{ card?: CardElement; images: CardImage[] }> {
+  const split = await splitCardImages(card);
+  if (split.images.length === 0 || cardToFallbackText(split.card).trim()) return split;
+  if (hasActions(split.card.children)) return { card, images: [] };
+  return { images: split.images };
 }
 
 /** Tool-result suffix naming the files that did not go out; empty when all did. */
@@ -444,26 +465,20 @@ export async function postChatMessage(args: {
   const text = parts.join("\n\n") || (card?.title ?? "");
   let cardImages: CardImage[] = [];
   if (card && args.adapter === "telegram") {
-    ({ card, images: cardImages } = await splitCardImages(card));
-    // A card that was only Charts and Tables has no text left to send.
-    if (!card.title && !card.subtitle && card.children.length === 0) card = undefined;
+    ({ card, images: cardImages } = await splitTelegramCard(card));
   }
 
   let result: ChatPostResult;
   let target: PostTarget;
+  let replyFirst: ((message: OutboundMessage) => Promise<SentChunk>) | undefined;
   if (threadId) {
     const thread = chat.thread(threadId);
     target = thread;
     // Only adapters with a native reply (Telegram in this SDK version) anchor;
     // the others post unanchored, as before.
     const replyTo = args.replyToMessageId;
-    const sent = await postChunks(
-      args.adapter,
-      thread,
-      parts,
-      replyTo && thread.adapter.reply ? (message) => thread.reply(replyTo, message) : undefined,
-      card,
-    );
+    if (replyTo && thread.adapter.reply) replyFirst = (message) => thread.reply(replyTo, message);
+    const sent = await postChunks(args.adapter, thread, parts, replyFirst, card);
     result = {
       adapter: args.adapter,
       threadId: thread.id,
@@ -486,17 +501,28 @@ export async function postChatMessage(args: {
     throw new Error("postChatMessage needs a threadId or a channelId");
   }
 
+  // When no text or card went out, the first photo, file or note is the reply.
+  let anchored = result.messageIds.length > 0;
+  const after: PostTarget = {
+    post: async (message) => {
+      if (anchored || !replyFirst) return target.post(message);
+      const sent = await replyFirst(message);
+      anchored = true;
+      return sent;
+    },
+  };
+
   if (cardImages.length) {
-    result.messageIds.push(await postCardImages(args.adapter, target, cardImages));
+    result.messageIds.push(await postCardImages(args.adapter, after, cardImages));
   }
 
   if (args.files?.length) {
-    const sent = await postFiles(args.adapter, target, args.files);
+    const sent = await postFiles(args.adapter, after, args.files);
     result.messageIds.push(...sent.messageIds);
     result.unsentFiles = sent.unsent;
     if (sent.unsent.length > 0) {
       const note = formatUnsentFilesNote(sent.unsent);
-      const noted = await postChunks(args.adapter, target, [scrubSecrets(note)]);
+      const noted = await postChunks(args.adapter, after, [scrubSecrets(note)]);
       result.messageIds.push(...noted.messageIds);
     }
   }

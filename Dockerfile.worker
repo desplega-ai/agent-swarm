@@ -498,6 +498,9 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+# The binary embeds the Space Mono font for chat card images; its OFL asks that
+# the copyright and license ship with it.
+COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
 COPY src/commands/entrypoint-api-readiness.ts /usr/local/lib/agent-swarm/entrypoint-api-readiness.ts
 COPY src/commands/entrypoint-mcp-config.ts /usr/local/lib/agent-swarm/entrypoint-mcp-config.ts
 
@@ -978,6 +981,9 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 # Copy binary from builder.
 # --chmod avoids a separate `RUN chmod` layer that would duplicate the binary.
 COPY --from=builder --chmod=755 /build/agent-swarm /usr/local/bin/agent-swarm
+# The binary embeds the Space Mono font for chat card images; its OFL asks that
+# the copyright and license ship with it.
+COPY src/integrations/chat-sdk/fonts/spacemono-OFL.txt /usr/share/doc/agent-swarm/space-mono-OFL.txt
 COPY src/commands/entrypoint-api-readiness.ts /usr/local/lib/agent-swarm/entrypoint-api-readiness.ts
 COPY src/commands/entrypoint-mcp-config.ts /usr/local/lib/agent-swarm/entrypoint-mcp-config.ts
 

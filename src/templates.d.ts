@@ -14,3 +14,9 @@ declare module "*.ttf" {
   const path: string;
   export default path;
 }
+
+// A .txt file imported `with { type: "text" }` is its contents.
+declare module "*.txt" {
+  const content: string;
+  export default content;
+}
