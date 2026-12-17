@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.19.6] - 2026-12-17
+
+### Added
+- Tasks: `send-task` and `create-task-plan` accept a caller-supplied `metadata` object; `metadata.nativeAgent` runs a prepared native OpenCode agent, optionally limited by `OPENCODE_ALLOWED_AGENTS`. Resumes and deferred wake-ups inherit the metadata, and `pre.task.create` handlers can modify it (#4231).
+- Extensions: a `pre.memory.write` handler can veto deliberate memory writes (#4211), and `post.memory.changed` announces expiry purges and ratings (#4210).
+- Workflows: time waits are capped at 50 ms in test mode (#4218).
+
+### Changed
+- agent-fs pins bumped 0.18.53 -> 0.18.54.
+- Worker image: claude-code, codex, gemini, qwen, kiro and amp (#4220); dsh, copilot, amp and antigravity (#4229).
+- CI: the Postgres service image pull retries and falls back to a mirror (#4219).
+- Tests: UI tests wait for agent summary reads to settle (#4223) and the Agents rows to draw (#4225).
+- Docs: TLA+ heartbeat and workflows specs synced with main (#4222).
+
+### Fixed
+- Scripts: hardened EPERM teardown, warm harness stdin is closed, and capabilities are documented (#4230).
+- UI: the Agents table paints without waiting on the models snapshot (#4224).
+
 ## [2.19.5] - 2026-12-16
 
 ### Added
