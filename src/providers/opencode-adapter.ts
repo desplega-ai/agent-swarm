@@ -89,6 +89,7 @@ import type {
   ProviderTraits,
   SteerDelivery,
   SteerDeliveryResult,
+  TaskMetadataResolution,
 } from "./types";
 
 /**
@@ -461,6 +462,47 @@ export function applyProviderKeySplice(
 }
 
 const SWARM_AGENT_NAME = "swarm";
+const MAX_NATIVE_AGENT_ID_LENGTH = 256;
+
+/**
+ * Validate and resolve `metadata.nativeAgent` for OpenCode.
+ * Rejects reserved/malformed IDs and enforces optional `OPENCODE_ALLOWED_AGENTS`
+ * (comma-separated agent IDs on the worker env) when configured.
+ */
+export function resolveOpencodeNativeAgent(
+  metadata: Record<string, unknown> | undefined,
+  env: Record<string, string | undefined> = process.env,
+): string | undefined {
+  const raw = metadata?.nativeAgent;
+  if (raw === undefined || raw === null) return undefined;
+  if (
+    typeof raw !== "string" ||
+    raw.length === 0 ||
+    raw.length > MAX_NATIVE_AGENT_ID_LENGTH ||
+    raw.trim() !== raw ||
+    raw === SWARM_AGENT_NAME ||
+    [...raw].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127) ||
+    /[\\*?]/.test(raw) ||
+    raw.split("/").some((part) => part === "" || part === "." || part === "..")
+  ) {
+    throw new Error(
+      "Invalid native OpenCode agent selector in metadata.nativeAgent (swarm is reserved)",
+    );
+  }
+  const allowlistRaw = env.OPENCODE_ALLOWED_AGENTS?.trim();
+  if (allowlistRaw) {
+    const allowed = new Set(
+      allowlistRaw
+        .split(",")
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    );
+    if (!allowed.has(raw)) {
+      throw new Error(`Native OpenCode agent "${raw}" is not allowed by OPENCODE_ALLOWED_AGENTS`);
+    }
+  }
+  return raw;
+}
 const TRANSCRIPT_TAIL_CHARS = 20_000;
 const TOOL_RESULT_PREVIEW_CHARS = 500;
 // The last response body finishes streaming with the step; this only covers
@@ -682,13 +724,17 @@ export class OpencodeSession implements ProviderSession {
     return this.completed;
   }
 
-  emitSessionInit(harnessVariantMeta?: Record<string, unknown>): void {
+  emitSessionInit(
+    harnessVariantMeta?: Record<string, unknown>,
+    providerMeta?: Record<string, unknown>,
+  ): void {
     this.emit({
       type: "session_init",
       sessionId: this._sessionId,
       provider: "opencode",
       harnessVariant: "stock",
       ...(harnessVariantMeta ? { harnessVariantMeta } : {}),
+      ...(providerMeta ? { providerMeta } : {}),
     });
   }
 
@@ -1381,9 +1427,34 @@ export class OpencodeAdapter implements ProviderAdapter {
     return validateOpencodeCredentials(env);
   }
 
+  resolveTaskMetadata(
+    metadata: Record<string, unknown>,
+    config: ProviderSessionConfig,
+  ): TaskMetadataResolution {
+    const nativeAgent = resolveOpencodeNativeAgent(metadata, config.env ?? process.env);
+    if (!nativeAgent) return { handledKeys: [] };
+    const slash = config.model.indexOf("/");
+    if (config.model && (slash <= 0 || slash === config.model.length - 1)) {
+      throw new Error("Native OpenCode agent selection requires a provider/model identifier");
+    }
+    return { handledKeys: ["nativeAgent"] };
+  }
+
   async createSession(config: ProviderSessionConfig): Promise<ProviderSession> {
     const taskId = config.taskId;
     const env = config.env ?? process.env;
+    const nativeAgent = resolveOpencodeNativeAgent(config.taskMetadata, env);
+    let nativeModel: { providerID: string; id: string } | undefined;
+    if (nativeAgent !== undefined && config.model) {
+      const slash = config.model.indexOf("/");
+      if (slash <= 0 || slash === config.model.length - 1) {
+        throw new Error("Native OpenCode agent selection requires a provider/model identifier");
+      }
+      nativeModel = {
+        providerID: config.model.slice(0, slash),
+        id: config.model.slice(slash + 1),
+      };
+    }
 
     // Build MCP config: swarm endpoint + installed MCP servers
     const installedMcp =
@@ -1430,6 +1501,10 @@ export class OpencodeAdapter implements ProviderAdapter {
         [SWARM_AGENT_NAME]: { mode: "primary", prompt: config.systemPrompt ?? "" },
       },
     };
+    if (nativeAgent !== undefined) {
+      delete opencodeConfig.agent;
+      delete opencodeConfig.permission;
+    }
 
     // One picked key for the model's provider (D3). It stays in this
     // in-memory config; registering it lets every scrubbed egress redact it
@@ -1494,6 +1569,7 @@ export class OpencodeAdapter implements ProviderAdapter {
     let onContext: ((event: OpencodeRequestContext) => void) | undefined;
     const billing = config.model.startsWith("openrouter/") ? new OpenRouterBilling() : undefined;
     let sessionId: string | undefined;
+    let nativeAgentError: string | undefined;
     // The config string carries the spliced provider key and the swarm MCP
     // bearer. It goes to the SDK only; nothing logs, writes, or uploads it,
     // and errors raised while the SDK parses it are scrubbed before they
@@ -1516,6 +1592,18 @@ export class OpencodeAdapter implements ProviderAdapter {
               : {}),
             onContext: (event) => onContext?.(event),
             mcpServers: Object.keys(mcp),
+            ...(nativeAgent !== undefined
+              ? {
+                  nativeAgent: {
+                    id: nativeAgent,
+                    rootSessionId: () => sessionId,
+                    systemPrompt: config.systemPrompt ?? "",
+                    onError: (message) => {
+                      nativeAgentError = message;
+                    },
+                  },
+                }
+              : {}),
             ignoredInstructionPaths,
             instructionFiles: config.instructionFiles,
           }),
@@ -1532,7 +1620,8 @@ export class OpencodeAdapter implements ProviderAdapter {
     try {
       const created = await host.sessions.create({
         location: { directory: config.cwd },
-        agent: SWARM_AGENT_NAME,
+        agent: nativeAgent ?? SWARM_AGENT_NAME,
+        ...(nativeModel ? { model: nativeModel } : {}),
       });
       sessionId = created.id;
     } catch (err) {
@@ -1549,7 +1638,10 @@ export class OpencodeAdapter implements ProviderAdapter {
       appliedReasoningEffort,
       billing,
     );
-    session.emitSessionInit(opencodeVersion ? { version: opencodeVersion } : undefined);
+    session.emitSessionInit(
+      opencodeVersion ? { version: opencodeVersion } : undefined,
+      nativeAgent !== undefined ? { nativeAgent } : undefined,
+    );
     if (config.runnerSessionId && taskId) {
       const composition = new HookCompositionReporter(
         { sessionId: config.runnerSessionId, provider: "opencode" },
@@ -1605,7 +1697,9 @@ export class OpencodeAdapter implements ProviderAdapter {
       });
       session.recordUserPrompt(prompt);
       await session.queuePrompt(prompt);
-    })().catch((err: unknown) => session.fail(scrubSecrets(errorMessage(err, String(err)))));
+    })().catch((err: unknown) =>
+      session.fail(scrubSecrets(nativeAgentError ?? errorMessage(err, String(err)))),
+    );
 
     return session;
   }

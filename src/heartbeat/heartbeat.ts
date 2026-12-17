@@ -1121,6 +1121,7 @@ export async function runRebootSweep(): Promise<void> {
               // The retry re-runs the same work, so it keeps the creator's
               // onCompleted/onFailed.
               inheritParentFollowUpConfig: true,
+              inheritParentMetadata: true,
               routingAffinity,
               // Same work: a task-level model pin must survive the retry.
               ...inheritedModelSelection(task),

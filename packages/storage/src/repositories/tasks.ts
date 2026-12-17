@@ -158,6 +158,7 @@ export type TaskRow = {
   workflowRunStepId: string | null;
   outputSchema: string | null;
   followUpConfig: string | null;
+  metadata?: string | null;
   contextKey: string | null;
   createdAt: string;
   lastUpdatedAt: string;
@@ -737,6 +738,7 @@ export type NewTaskRow = {
   workflowRunStepId: string | null;
   outputSchema: string | null;
   followUpConfig: string | null;
+  metadata?: string | null;
   requestedByUserId: string | null;
   requestedByUserIdInherited: boolean;
   contextKey: string | null;
@@ -3485,7 +3487,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         "agentmailInboxId", "agentmailMessageId", "agentmailThreadId",
         "mentionMessageId", "mentionChannelId", dir, "parentTaskId", "dispatchedByTaskId", model,
         "modelTier", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
-        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", "requestedByUserId",
+        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", metadata, "requestedByUserId",
         "requestedByUserIdInherited", "contextKey", "routingAffinity", "swarmVersion", "createdAt",
         "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId"
       ) VALUES (
@@ -3501,6 +3503,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.effort}, ${r.profile},
         ${r.modelGroup}, ${jsonText(r.fallbackHops)}, ${r.scheduleId},
         ${r.workflowRunId}, ${r.workflowRunStepId}, ${jsonText(r.outputSchema)}, ${jsonText(r.followUpConfig)},
+        ${jsonText(r.metadata ?? null)},
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},
         ${r.routingAffinity}, ${r.swarmVersion}, ${r.createdAt}, ${r.lastUpdatedAt},
         ${r.created_by}, ${r.updated_by}, ${r.isHumanFree}, ${r.sourceStepId}, ${r.sourceScriptRunId}

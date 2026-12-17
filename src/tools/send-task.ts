@@ -50,6 +50,7 @@ import {
   RoutingReasonSchema,
   splitLegacyModelAlias,
   TaskDependencyFailurePolicySchema,
+  TaskMetadataSchema,
 } from "@/types";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
@@ -222,6 +223,9 @@ export const sendTaskInputSchema = z
       .describe(
         "Optional JSON Schema the assignee's final output must satisfy. store-progress rejects a completion that does not match. Supported keywords: type, required, properties, enum, const, items. When omitted, the child inherits the schema of its parent task (your current task by default). An empty object {} means no schema: the child stores none and inherits none.",
       ),
+    metadata: TaskMetadataSchema.optional().describe(
+      "Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }` to run a prepared native agent on supporting harnesses).",
+    ),
   })
   .superRefine((data, ctx) => {
     const hasChannel = !!data.slackChannelId;
@@ -328,6 +332,7 @@ export async function sendTaskHandler(
     requestedByUserId: inputRequestedByUserId,
     followUpConfig,
     outputSchema,
+    metadata,
   }: SendTaskArgs,
 ): Promise<SwarmToolResult> {
   const userLead = ctx.kind === "user" ? await getLeadAgent() : null;
@@ -608,7 +613,9 @@ export async function sendTaskHandler(
     // parent's followUpConfig. A `resume` re-delegation (the reroute-decision
     // template) continues the parent's work, so it keeps it.
     inheritParentFollowUpConfig: taskType === "resume",
+    inheritParentMetadata: taskType === "resume",
     outputSchema,
+    metadata,
     routingReason: effectiveRoutingReason,
     routingSource: effectiveRoutingSource,
     routingNote: effectiveRoutingNote,
@@ -868,6 +875,7 @@ export async function sendTaskHandler(
             status: sent.status,
             parentTaskId: sent.parentTaskId,
             routingReason: sent.routingReason,
+            ...(sent.metadata ? { metadata: sent.metadata } : {}),
           },
     ...(modelTierDeprecated ? { modelTierDeprecated } : {}),
   };

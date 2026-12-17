@@ -236,6 +236,10 @@
         "class": "jsonb",
         "evidence": "db.ts:3003 INSERT options.outputSchema ? JSON.stringify(...) : null; no other writer"
       },
+      "metadata": {
+        "class": "jsonb",
+        "evidence": "src/be/db.ts INSERT options.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null; only writer"
+      },
       "peakContextTokens": {
         "class": "bigint",
         "evidence": "src/be/db.ts:11007 SET peakContextTokens = MAX(COALESCE(peakContextTokens,0), ?) token count (scalar MAX -> GREATEST on PG)"

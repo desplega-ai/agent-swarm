@@ -969,7 +969,7 @@ export type ProviderMetaMap = {
   codex: NoProviderMeta;
   pi: NoProviderMeta;
   "claude-managed": NoProviderMeta;
-  opencode: NoProviderMeta;
+  opencode: { nativeAgent?: string };
   acp: NoProviderMeta;
   dsh: NoProviderMeta;
   amp: NoProviderMeta;
@@ -978,6 +978,15 @@ export type ProviderMetaMap = {
   fx: NoProviderMeta;
   antigravity: NoProviderMeta;
 };
+
+export const TASK_METADATA_MAX_BYTES = 16_384;
+
+export const TaskMetadataSchema = z
+  .record(z.string(), z.unknown())
+  .refine(
+    (value) => Buffer.byteLength(JSON.stringify(value), "utf8") <= TASK_METADATA_MAX_BYTES,
+    `Task metadata must not exceed ${TASK_METADATA_MAX_BYTES} bytes.`,
+  );
 
 export const FollowUpConfigSchema = z
   .object({
@@ -1218,6 +1227,9 @@ export const AgentTaskSchema = z
     // Lead follow-up control (optional — null/undefined preserves default behavior)
     followUpConfig: FollowUpConfigSchema.optional(),
 
+    // Caller-supplied, harness-agnostic task metadata (optional JSON object)
+    metadata: TaskMetadataSchema.optional(),
+
     // Pause tracking
     wasPaused: z.boolean().default(false),
 
@@ -1357,6 +1369,8 @@ export const CreateTaskOptionsSchema = z.object({
    * a schema'd task should be defensive about JSON parsing.
    */
   outputSchema: z.record(z.string(), z.unknown()).optional(),
+  /** Caller-supplied, harness-agnostic metadata JSON object (max 16KB). */
+  metadata: TaskMetadataSchema.optional(),
   /**
    * When a `parentTaskId` is set, the child inherits the parent's `outputSchema`
    * by default. Set this to `false` to opt out — used by control-plane children
@@ -1385,6 +1399,8 @@ export const CreateTaskOptionsSchema = z.object({
    * `followUpConfig` always wins.
    */
   inheritParentFollowUpConfig: z.boolean().optional(),
+  /** Same continuation rule as `inheritParentFollowUpConfig`: carry parent `metadata` unless explicitly set. */
+  inheritParentMetadata: z.boolean().optional(),
   followUpConfig: FollowUpConfigSchema.optional(),
   requestedByUserId: z.string().optional(),
   contextKey: z.string().optional(),

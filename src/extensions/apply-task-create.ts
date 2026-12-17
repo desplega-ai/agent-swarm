@@ -40,6 +40,7 @@ const MODIFIABLE_OPTION_KEYS = [
   "effort",
   "outputSchema",
   "followUpConfig",
+  "metadata",
   "bypassTrackerContextDedup",
 ] as const satisfies readonly Exclude<keyof TaskCreateModify, "description">[];
 
