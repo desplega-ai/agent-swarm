@@ -1,4 +1,4 @@
-import { type ApprovalRequest, getApprovalRequestById } from "../be/db";
+import { type ApprovalRequest, getApprovalRequestById, getTaskById } from "../be/db";
 import { recordUnmappedIdentity } from "../be/unmapped-identities";
 import { findUserByExternalId } from "../be/users";
 import { getAppUrl } from "../utils/constants";
@@ -60,6 +60,8 @@ export async function answerApprovalFromChat(
   }
   const responder = await userApprovalResponder(user.id);
   if (!responder.ok) return { kind: "refused", message: responder.message };
+  const requesterRefusal = await requesterOnlyRefusal(request, user.id);
+  if (requesterRefusal) return { kind: "refused", message: requesterRefusal };
 
   const question = inlineApprovalQuestion(request.questions as ApprovalQuestionLike[]);
   const responses =
@@ -93,6 +95,30 @@ export async function answerApprovalFromChat(
     kind: "refused",
     message: result.kind === "error" ? result.message : "This answer was not saved.",
   };
+}
+
+/**
+ * A card marked `answerer: "requester"` (an agent's `request-human-input` in
+ * its task's chat) takes a click only from the source task's requester. An
+ * unknown requester refuses everyone; the dashboard keeps the request's own
+ * approver rules.
+ */
+async function requesterOnlyRefusal(
+  request: ApprovalRequest,
+  userId: string,
+): Promise<string | undefined> {
+  const cards = (request.notificationChannels ?? []) as Array<{ answerer?: unknown }>;
+  if (!cards.some((card) => card.answerer === "requester")) return undefined;
+  const requester = request.sourceTaskId
+    ? (await getTaskById(request.sourceTaskId))?.requestedByUserId
+    : undefined;
+  if (!requester) {
+    return `This task has no known requester, so it cannot be answered from chat. ${dashboardHint(request.id)}`;
+  }
+  if (requester !== userId) {
+    return `Only the person who asked for this task can answer it here. ${dashboardHint(request.id)}`;
+  }
+  return undefined;
 }
 
 async function alreadyResolved(request: ApprovalRequest): Promise<ChatApprovalOutcome> {

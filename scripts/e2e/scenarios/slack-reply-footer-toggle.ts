@@ -83,7 +83,7 @@ export const slackReplyFooterToggle: Scenario = {
   groups: ["visuals-v2"],
   async run(ctx) {
     await enableSlackRenderV2Only(ctx);
-    // Verifications are off by default; both legs turn them on to show the check follows the footer.
+    // The SUT runs with verifications off; both legs turn them on to show the check follows the footer.
     const verifications = { CITATION_VERIFIES_ENABLED: "true" };
     await ctx.restartSut({ env: { ...verifications, SLACK_REPLY_FOOTER_ENABLED: "false" } });
     try {
