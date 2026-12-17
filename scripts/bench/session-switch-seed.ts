@@ -1,20 +1,23 @@
 #!/usr/bin/env bun
 /**
- * Deterministic 10,000+ session database seeder for session-switch benchmarks.
- * Supports both SQLite (--sqlite <path>) and Postgres (--postgres <url>).
+ * Deterministic 10,000+ session database seeder (and existing-DB manifest reader)
+ * for session-switch benchmarks. Supports SQLite (--sqlite <path>) and Postgres
+ * (--postgres <url>).
+ *
+ * When pointed at a DB that already contains >= --roots sessions, it reuses the
+ * existing DB without writing (either its prior bench targets or read-only
+ * sampled targets from an external 10k+ DB). Pass --force to always insert.
  *
  * Usage:
- *   bun scripts/bench-session-switch-seed.ts --sqlite /tmp/bench-switch.sqlite --roots 10000 --manifest /tmp/bench-manifest.json
- *   # For Postgres, create the DB with C collation (matches storage-postgres tests/e2e):
- *   # CREATE DATABASE bench TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C';
- *   bun scripts/bench-session-switch-seed.ts --postgres postgres://... --roots 10000 --manifest /tmp/bench-manifest.json
+ *   bun scripts/bench/session-switch-seed.ts --sqlite /tmp/bench-switch.sqlite --roots 10000 --manifest /tmp/bench-manifest.json
+ *   bun scripts/bench/session-switch-seed.ts --postgres postgres://... --roots 10000 --manifest /tmp/bench-manifest.json
  */
 import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { type SqlQuery, sql, sqlJoin } from "@desplega/storage";
-import { defaultAssetKey } from "../src/assets/key";
-import { closeDatabase, getDb, getDbClient, initDb, startPostgres } from "../src/be/db/runtime";
-import { getStorage } from "../src/be/storage";
+import { defaultAssetKey } from "../../src/assets/key";
+import { closeDatabase, getDb, getDbClient, initDb, startPostgres } from "../../src/be/db/runtime";
+import { getStorage } from "../../src/be/storage";
 
 const { values: args } = parseArgs({
   options: {
@@ -23,12 +26,18 @@ const { values: args } = parseArgs({
     roots: { type: "string", default: "10000" },
     manifest: { type: "string" },
     "text-kb": { type: "string", default: "2" },
+    force: { type: "boolean", default: false },
   },
 });
 
 if (Boolean(args.sqlite) === Boolean(args.postgres)) {
   console.error("Specify exactly one of --sqlite <path> or --postgres <url>");
   process.exit(1);
+}
+
+// Keep stdout clean when callers read JSON from stdout; DB boot/migrations log via console.log.
+if (!args.manifest) {
+  console.log = console.error;
 }
 
 const isPostgres = Boolean(args.postgres);
@@ -227,6 +236,175 @@ export interface TargetSessionInfo {
   marker: string;
 }
 
+export interface SeedManifest {
+  backend: "sqlite" | "postgres";
+  seedMs: number;
+  reused?: boolean;
+  userId: string;
+  counts: {
+    sessions: number;
+    tasks: number;
+    costs: number;
+    inboxStates: number;
+    shares: number;
+    steering: number;
+    citations: number;
+    attachments: number;
+  };
+  targets: TargetSessionInfo[];
+}
+
+function extractMarker(taskText: string, title: string): string {
+  const benchMatch = taskText.match(/BENCH_MARKER_\d+/);
+  if (benchMatch) return benchMatch[0];
+  const clean = taskText.replace(/\s+/g, " ").trim();
+  if (clean.length >= 16) return clean.slice(0, 32);
+  return title;
+}
+
+async function tryBuildExistingManifest(
+  query: <T>(q: SqlQuery) => Promise<T[]>,
+  get: <T>(q: SqlQuery) => Promise<T | null>,
+): Promise<SeedManifest | null> {
+  const sessionRow = await get<{ cnt: number | string }>(
+    sql`SELECT COUNT(*) AS cnt FROM session_summaries`,
+  );
+  const existingSessions = Number(sessionRow?.cnt ?? 0);
+  if (existingSessions < ROOTS) return null;
+
+  const taskRow = await get<{ cnt: number | string }>(sql`SELECT COUNT(*) AS cnt FROM agent_tasks`);
+  const costRow = await get<{ cnt: number | string }>(
+    sql`SELECT COUNT(*) AS cnt FROM session_costs`,
+  );
+  const inboxRow = await get<{ cnt: number | string }>(
+    sql`SELECT COUNT(*) AS cnt FROM inbox_item_state`,
+  );
+  const shareRow = await get<{ cnt: number | string }>(
+    sql`SELECT COUNT(*) AS cnt FROM session_shares`,
+  );
+  const steeringRow = await get<{ cnt: number | string }>(
+    sql`SELECT COUNT(*) AS cnt FROM task_steering_messages`,
+  );
+  const citationRow = await get<{ cnt: number | string }>(
+    sql`SELECT COUNT(*) AS cnt FROM task_citations`,
+  );
+  const attachmentRow = await get<{ cnt: number | string }>(
+    sql`SELECT COUNT(*) AS cnt FROM task_attachments`,
+  );
+
+  type TargetRow = {
+    id: string;
+    title: string | null;
+    task: string;
+    userId: string;
+    taskCount: number | string;
+    readState: "read" | "unread";
+  };
+
+  // Prefer previously seeded bench targets if present.
+  let rows = await query<TargetRow>(sql`
+    SELECT
+      t.id AS id,
+      t.title AS title,
+      t.task AS task,
+      t."requestedByUserId" AS "userId",
+      s."chainCount" AS "taskCount",
+      CASE WHEN i."lastReadAt" IS NOT NULL THEN 'read' ELSE 'unread' END AS "readState"
+    FROM agent_tasks t
+    JOIN session_summaries s ON s."rootId" = t.id
+    LEFT JOIN inbox_item_state i
+      ON i."userId" = t."requestedByUserId"
+      AND i."itemType" = 'to_read'
+      AND i."itemId" = t.id
+    WHERE t."parentTaskId" IS NULL
+      AND t."requestedByUserId" IS NOT NULL
+      AND t.title LIKE 'Target Session %'
+    ORDER BY s."lastActivityAt" DESC
+    LIMIT 24`);
+
+  let userId = rows[0]?.userId;
+
+  // Otherwise sample open UI sessions from the busiest user in an external 10k+ DB (read-only).
+  if (rows.length < 16) {
+    const topUser = await get<{ userId: string; cnt: number | string }>(sql`
+      SELECT t."requestedByUserId" AS "userId", COUNT(*) AS cnt
+      FROM agent_tasks t
+      LEFT JOIN inbox_item_state i
+        ON i."userId" = t."requestedByUserId"
+        AND i."itemType" = 'to_read'
+        AND i."itemId" = t.id
+      WHERE t."parentTaskId" IS NULL
+        AND t.source = 'ui'
+        AND t."requestedByUserId" IS NOT NULL
+        AND t.title IS NOT NULL
+        AND (i.status IS NULL OR i.status = 'open')
+      GROUP BY t."requestedByUserId"
+      ORDER BY cnt DESC
+      LIMIT 1`);
+
+    if (!topUser || Number(topUser.cnt) < 16) {
+      throw new Error(
+        `Existing DB has ${existingSessions} sessions but fewer than 16 open UI sessions for any single user. Point at a seeded bench DB or pass --force on an empty DB.`,
+      );
+    }
+    userId = topUser.userId;
+    rows = await query<TargetRow>(sql`
+      SELECT
+        t.id AS id,
+        t.title AS title,
+        t.task AS task,
+        t."requestedByUserId" AS "userId",
+        s."chainCount" AS "taskCount",
+        CASE WHEN i."lastReadAt" IS NOT NULL THEN 'read' ELSE 'unread' END AS "readState"
+      FROM agent_tasks t
+      JOIN session_summaries s ON s."rootId" = t.id
+      LEFT JOIN inbox_item_state i
+        ON i."userId" = t."requestedByUserId"
+        AND i."itemType" = 'to_read'
+        AND i."itemId" = t.id
+      WHERE t."parentTaskId" IS NULL
+        AND t.source = 'ui'
+        AND t."requestedByUserId" = ${userId}
+        AND t.title IS NOT NULL
+        AND (i.status IS NULL OR i.status = 'open')
+      ORDER BY s."lastActivityAt" DESC
+      LIMIT 24`);
+  }
+
+  // Order oldest -> newest so manifest.targets[targets.length - 1] is the newest top row.
+  const ordered = [...rows].reverse();
+  const targets: TargetSessionInfo[] = ordered.map((r) => {
+    const title = r.title ?? r.id;
+    const taskCount = Number(r.taskCount);
+    return {
+      id: r.id,
+      title,
+      taskCount,
+      turns: Math.max(1, Math.round(taskCount / 3)),
+      initialReadState: r.readState,
+      marker: extractMarker(r.task, title),
+    };
+  });
+
+  return {
+    backend: isPostgres ? "postgres" : "sqlite",
+    seedMs: 0,
+    reused: true,
+    userId: userId!,
+    counts: {
+      sessions: existingSessions,
+      tasks: Number(taskRow?.cnt ?? 0),
+      costs: Number(costRow?.cnt ?? 0),
+      inboxStates: Number(inboxRow?.cnt ?? 0),
+      shares: Number(shareRow?.cnt ?? 0),
+      steering: Number(steeringRow?.cnt ?? 0),
+      citations: Number(citationRow?.cnt ?? 0),
+      attachments: Number(attachmentRow?.cnt ?? 0),
+    },
+    targets,
+  };
+}
+
 async function main() {
   const t0 = performance.now();
   if (isPostgres) {
@@ -234,7 +412,6 @@ async function main() {
     await startPostgres();
   } else {
     initDb(args.sqlite!);
-    getDb().run("DROP TABLE IF EXISTS sqlite_stat1");
   }
 
   const db = getDbClient();
@@ -243,6 +420,37 @@ async function main() {
     const { text, params } = query.render(dialect);
     return db.run(text, params);
   };
+  const queryAll = <T>(query: SqlQuery) => {
+    const { text, params } = query.render(dialect);
+    return db.query<T>(text, params);
+  };
+  const queryOne = <T>(query: SqlQuery) => {
+    const { text, params } = query.render(dialect);
+    return db.get<T>(text, params);
+  };
+
+  if (!args.force) {
+    const existing = await tryBuildExistingManifest(queryAll, queryOne);
+    if (existing) {
+      log(
+        `reusing existing ${existing.backend} DB (${existing.counts.sessions} sessions, ${existing.counts.tasks} tasks, ${existing.targets.length} targets)`,
+      );
+      const json = `${JSON.stringify(existing, null, 2)}\n`;
+      if (args.manifest) {
+        writeFileSync(args.manifest, json);
+        log(`wrote manifest to ${args.manifest}`);
+      } else {
+        process.stdout.write(json);
+      }
+      await closeDatabase();
+      return;
+    }
+  }
+
+  if (!isPostgres) {
+    getDb().run("DROP TABLE IF EXISTS sqlite_stat1");
+  }
+
   const filler = "Session benchmark payload text for realistic row sizing. "
     .repeat(Math.ceil(TEXT_BYTES / 56))
     .slice(0, TEXT_BYTES);
@@ -577,6 +785,12 @@ async function main() {
   const b = (v: boolean) => (isPostgres ? v : v ? 1 : 0);
 
   await db.transaction(async () => {
+    // Org name prevents the first-run "Name your organization" modal from blocking Playwright clicks.
+    await exec(sql`
+      INSERT INTO swarm_config (id, scope, "scopeId", key, value, "isSecret", "createdAt", "lastUpdatedAt")
+      VALUES (${uuid()}, 'global', NULL, 'SWARM_ORG_NAME', 'Bench Organization', ${b(false)}, ${iso(NOW)}, ${iso(NOW)})
+      ON CONFLICT DO NOTHING`);
+
     // Users
     const userValues = userIds.map(
       (id) =>
@@ -690,7 +904,7 @@ async function main() {
   }
 
   const seedMs = Math.round(performance.now() - t0);
-  const manifest = {
+  const manifest: SeedManifest = {
     backend: isPostgres ? "postgres" : "sqlite",
     seedMs,
     userId: primaryUser,
