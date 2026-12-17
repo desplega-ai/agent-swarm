@@ -1,6 +1,13 @@
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { deleteConfig, putConfig, registerAgent, reloadConfig } from "./platform-helpers";
+import {
+  callTool,
+  deleteConfig,
+  expectToolOk,
+  putConfig,
+  registerAgent,
+  reloadConfig,
+} from "./platform-helpers";
 import {
   createWorkflow,
   registerWorker,
@@ -263,6 +270,108 @@ export const telegramApprovalButtons: Scenario = {
       expect(
         (await getApproval(ctx, approvalId)).status === "approved",
         "a late Deny does not flip an approved request",
+      );
+
+      // An agent's request-human-input from a Telegram task posts the same card in that chat.
+      const askTask = async (contextKey?: string) => {
+        const task = await ctx.api("POST", "/api/tasks", {
+          agentId: leadId,
+          body: {
+            task: `Telegram ask ${ctx.nonce}`,
+            agentId: leadId,
+            routingReason: "human_pinned",
+            ...(contextKey ? { source: "chat", contextKey } : {}),
+          },
+        });
+        expectStatus(task, [201], "create the asking task");
+        const taskId = asString(asRecord(task.json).id, "asking task id");
+        const connection = await ctx.connectMcp(leadId, {
+          headers: { "X-Source-Task-ID": taskId },
+        });
+        return (askTitle: string) =>
+          callTool(connection, "request-human-input", {
+            title: askTitle,
+            questions: [{ id: "ok", type: "approval", label: "Go ahead?" }],
+          });
+      };
+      const offChatTitle = `Not from Telegram ${ctx.nonce}`;
+      expectToolOk(await (await askTask())(offChatTitle), "request-human-input off chat");
+      const askTitle = `Agent asks on Telegram ${ctx.nonce}`;
+      const asked = expectToolOk(
+        await (await askTask(`task:chat-sdk:telegram:${encodeURIComponent(chatId)}`))(askTitle),
+        "request-human-input from a Telegram task",
+      );
+      const askId = asString(asked.data.requestId, "agent request id");
+      let askCard: Call | undefined;
+      expect(
+        await pollUntil(() => {
+          askCard = calls.find(
+            (c) =>
+              c.method === "sendMessage" &&
+              String(c.body.chat_id) === chatId &&
+              JSON.stringify(c.body).includes(askTitle),
+          );
+          return askCard !== undefined;
+        }, 15_000),
+        `no Telegram card for the agent's request: ${JSON.stringify(calls).slice(-1500)}`,
+      );
+      const askKeyboard = JSON.stringify(asRecord(askCard?.body).reply_markup ?? {});
+      expect(
+        askKeyboard.includes("ha:y") && askKeyboard.includes(`/approval-requests/${askId}`),
+        `the agent's card has Approve and the dashboard link: ${askKeyboard.slice(0, 1500)}`,
+      );
+      let askStored: Record<string, unknown> = {};
+      expect(
+        await pollUntil(async () => {
+          askStored = asRecords(await getApproval(ctx, askId), "notificationChannels")[0] ?? {};
+          return typeof askStored.messageId === "string";
+        }, 15_000),
+        `the agent's card is stored on the request: ${JSON.stringify(askStored)}`,
+      );
+      const askMessageNumber = Number(asString(askStored.messageId, "id").split(":").at(-1));
+      const askUpdate = ++updateId;
+      expectStatus(
+        await ctx.api("POST", "/api/integrations/chat/telegram/webhook", {
+          headers: { "X-Telegram-Bot-Api-Secret-Token": secretToken },
+          body: {
+            update_id: askUpdate,
+            callback_query: {
+              id: `cq-${askUpdate}`,
+              from: { id: Number(approverTelegramId), is_bot: false, first_name: "Clicker" },
+              chat_instance: "e2e",
+              message: {
+                message_id: askMessageNumber,
+                date: Math.floor(Date.now() / 1000),
+                chat: { id: Number(chatId), type: "group" },
+                text: askTitle,
+              },
+              data: `chat:${JSON.stringify({ a: "ha:y", v: askId })}`,
+            },
+          },
+        }),
+        [200],
+        "click Approve on the agent's card",
+      );
+      expect(
+        await pollUntil(async () => (await getApproval(ctx, askId)).status === "approved", 15_000),
+        "the click resolves the agent's request",
+      );
+      expect(
+        await pollUntil(
+          () =>
+            calls.some(
+              (c) =>
+                c.method === "editMessageText" &&
+                Number(c.body.message_id) === askMessageNumber &&
+                /Approved/.test(JSON.stringify(c.body)),
+            ),
+          15_000,
+        ),
+        "the agent's card is edited to the outcome",
+      );
+      expect(
+        !calls.some((c) => JSON.stringify(c.body).includes(offChatTitle)),
+        "a request from a task outside Telegram posts nothing",
       );
     } finally {
       try {

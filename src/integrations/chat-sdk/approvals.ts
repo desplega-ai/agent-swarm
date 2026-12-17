@@ -9,14 +9,19 @@ import {
   type Chat,
   LinkButton,
 } from "chat";
+import { getApprovalRequestById, getTaskById } from "@/be/db";
 import { answerApprovalFromChat } from "@/http/approval-chat-answer";
+import { chatThreadOfContextKey } from "@/tasks/context-key";
 import {
   type ApprovalQuestionLike,
   inlineApprovalChoices,
   inlineApprovalQuestion,
 } from "@/workflows/approval-inline";
+import { dispatchApprovalNotifications } from "@/workflows/approval-notifications";
+import { workflowEventBus } from "@/workflows/event-bus";
 import { trackBackground } from "./background";
 import { errorMessage } from "./logger";
+import { getChatInstance } from "./runtime";
 
 /**
  * Button id prefix; the rest is the `InlineChoice.choice`, the value the
@@ -90,4 +95,42 @@ export function registerChatApprovalActions(chat: Chat): void {
     trackBackground(work);
     await work.catch(() => undefined);
   });
+}
+
+/**
+ * Post the approval card of an agent's `request-human-input` into the Telegram
+ * thread its task came from. Only that tool emits `approval.created`; a request
+ * that already has notification channels (workflow HITL, `POST
+ * /api/approval-requests`) posted its own cards and is left alone.
+ */
+export async function postApprovalToOriginThread(data: unknown): Promise<void> {
+  const { requestId, sourceTaskId } = data as { requestId?: string; sourceTaskId?: string };
+  if (!requestId || !sourceTaskId) return;
+  const target = chatThreadOfContextKey((await getTaskById(sourceTaskId))?.contextKey);
+  // shortcut: Telegram only, as `dispatchApprovalNotifications` and the resolve edit support only it; add adapters there first.
+  if (target?.adapter !== "telegram" || !getChatInstance("telegram")) return;
+  const request = await getApprovalRequestById(requestId);
+  if (request?.status !== "pending" || request.notificationChannels?.length) return;
+  await dispatchApprovalNotifications({
+    requestId,
+    title: request.title,
+    questions: request.questions as ApprovalQuestionLike[],
+    timeoutSeconds: request.timeoutSeconds ?? undefined,
+    notifications: [{ channel: "telegram", target: target.threadId }],
+  });
+}
+
+function onApprovalCreated(data: unknown): void {
+  // A failed post is logged; the request stays answerable on the dashboard.
+  trackBackground(postApprovalToOriginThread(data), { optional: true });
+}
+
+/** Subscribe to `approval.created`. Idempotent: `on` with the same listener twice would post twice. */
+export function startChatApprovalListener(): void {
+  workflowEventBus.off("approval.created", onApprovalCreated);
+  workflowEventBus.on("approval.created", onApprovalCreated);
+}
+
+export function stopChatApprovalListener(): void {
+  workflowEventBus.off("approval.created", onApprovalCreated);
 }
