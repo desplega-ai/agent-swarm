@@ -9,7 +9,7 @@ import {
   type Chat,
   LinkButton,
 } from "chat";
-import { getApprovalRequestById, getTaskById } from "@/be/db";
+import { getApprovalRequestById, getTaskById, updateApprovalRequestNotifications } from "@/be/db";
 import { answerApprovalFromChat } from "@/http/approval-chat-answer";
 import { chatThreadOfContextKey } from "@/tasks/context-key";
 import {
@@ -17,7 +17,10 @@ import {
   inlineApprovalChoices,
   inlineApprovalQuestion,
 } from "@/workflows/approval-inline";
-import { dispatchApprovalNotifications } from "@/workflows/approval-notifications";
+import {
+  type ApprovalNotificationChannel,
+  dispatchApprovalNotifications,
+} from "@/workflows/approval-notifications";
 import { workflowEventBus } from "@/workflows/event-bus";
 import { trackBackground } from "./background";
 import { errorMessage } from "./logger";
@@ -111,12 +114,20 @@ export async function postApprovalToOriginThread(data: unknown): Promise<void> {
   if (target?.adapter !== "telegram" || !getChatInstance("telegram")) return;
   const request = await getApprovalRequestById(requestId);
   if (request?.status !== "pending" || request.notificationChannels?.length) return;
+  // Anyone in the group can click, so only the task's requester may answer here.
+  // The marker is stored before the card exists, so no click can beat it.
+  const card: ApprovalNotificationChannel = {
+    channel: "telegram",
+    target: target.threadId,
+    answerer: "requester",
+  };
+  await updateApprovalRequestNotifications(requestId, [card]);
   await dispatchApprovalNotifications({
     requestId,
     title: request.title,
     questions: request.questions as ApprovalQuestionLike[],
     timeoutSeconds: request.timeoutSeconds ?? undefined,
-    notifications: [{ channel: "telegram", target: target.threadId }],
+    notifications: [card],
   });
 }
 
