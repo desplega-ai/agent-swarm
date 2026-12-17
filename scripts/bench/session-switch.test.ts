@@ -522,7 +522,7 @@ process.exit(1);
   );
 
   test.skipIf(!findPostgresBinDir())(
-    "session-switch-seed refuses Postgres targets with a materialized view or role-hidden table, and seeds an empty one (B8)",
+    "session-switch-seed refuses Postgres targets with a materialized view, role-hidden table, or sequence, and lets an empty DB pass the guard (B8)",
     async () => {
       const workDir = makeTempDir("bench-pg-catalog-guard");
       const pg = await startEphemeralPostgres(workDir);
@@ -605,7 +605,15 @@ process.exit(1);
           expect(await userRelations(c.adminUrl)).toBe(c.expected);
         }
 
-        // 4. An actually empty Postgres DB still passes the guard and seeds cleanly.
+        // 4. An actually empty Postgres DB still passes the guard.
+        // Full migration + seed requires pgvector (367_baseline.sql runs CREATE EXTENSION vector);
+        // on runners whose local Postgres lacks pgvector (e.g. ubuntu-latest in Run Tests),
+        // assert the guard passed and execution entered migrations before hitting missing pgvector.
+        const hasPgvector =
+          (await execSql(
+            pg.url,
+            "SELECT COUNT(*) FROM pg_available_extensions WHERE name = 'vector'",
+          )) === "1";
         const emptyManifestPath = join(workDir, "manifest-empty.json");
         const emptyRes = await runChild(
           [
@@ -619,13 +627,30 @@ process.exit(1);
           ],
           {
             cwd: REPO_ROOT,
-            env: { ...process.env, DATABASE_URL: undefined, BENCH_POSTGRES_URL: pg.url },
+            env: {
+              ...process.env,
+              DATABASE_URL: undefined,
+              DATABASE_PATH: undefined,
+              SWARM_DATA_DIR: workDir,
+              BENCH_POSTGRES_URL: pg.url,
+            },
           },
         );
-        expect(emptyRes.exitCode).toBe(0);
-        const manifest = JSON.parse(readFileSync(emptyManifestPath, "utf8"));
-        expect(manifest.backend).toBe("postgres");
-        expect(manifest.counts.sessions).toBe(24);
+        if (hasPgvector) {
+          if (emptyRes.exitCode !== 0) {
+            throw new Error(
+              `session-switch-seed failed on empty Postgres (exit ${emptyRes.exitCode}):\n${emptyRes.stderr}`,
+            );
+          }
+          const manifest = JSON.parse(readFileSync(emptyManifestPath, "utf8"));
+          expect(manifest.backend).toBe("postgres");
+          expect(manifest.counts.sessions).toBe(24);
+        } else {
+          expect(emptyRes.exitCode).not.toBe(0);
+          expect(emptyRes.stderr).not.toMatch(/refusing to seed the postgres target/i);
+          expect(emptyRes.stderr).toMatch(/extension "vector" is not available/i);
+          expect(await userRelations(pg.url)).toContain("_migrations:r");
+        }
       } finally {
         await pg.stop();
       }
