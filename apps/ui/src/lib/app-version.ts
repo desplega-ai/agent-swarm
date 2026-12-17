@@ -4,34 +4,40 @@
  * A production build stamps a content-derived build id into `index.html`
  * (`<meta name="app-build-id">`) and writes the same id to `/version.json`
  * (see `buildVersionManifest` in vite.config.ts). The running tab compares its
- * own id with the deployed one and, when they differ, offers a reload instead
- * of letting a lazy route request a chunk the new deploy no longer has.
+ * own id with the deployed one and, when they differ, marks an update pending:
+ * the header health dot offers a reload and the next route change loads the
+ * new build, instead of a lazy route requesting a chunk the new deploy no
+ * longer has.
  */
 
 export const BUILD_ID_META_NAME = "app-build-id";
 export const VERSION_FILE_PATH = "/version.json";
-const DISMISSED_BUILD_ID_STORAGE_KEY = "agent-swarm:dismissed-build-id";
 
-/** Reads `buildId` from a parsed `/version.json` body; anything else is null. */
-export function parseBuildId(body: unknown): string | null {
-  if (typeof body !== "object" || body === null) return null;
-  const id = (body as { buildId?: unknown }).buildId;
-  return typeof id === "string" && id.trim() !== "" ? id.trim() : null;
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
 }
 
 /**
- * Prompt only when the deployed build differs from the one this tab runs AND
- * the user has not already dismissed the prompt for that deployed build.
+ * Reads a parsed `/version.json` body. Null without a `buildId`; `version` is
+ * null for manifests written before it was added.
  */
-export function shouldPromptForVersion(args: {
-  running: string | null;
-  deployed: string | null;
-  dismissed: string | null;
-}): boolean {
-  const { running, deployed, dismissed } = args;
-  if (!running || !deployed) return false;
-  if (deployed === running) return false;
-  return deployed !== dismissed;
+export function parseVersionManifest(
+  body: unknown,
+): { buildId: string; version: string | null } | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { buildId, version } = body as { buildId?: unknown; version?: unknown };
+  const id = nonEmptyString(buildId);
+  return id ? { buildId: id, version: nonEmptyString(version) } : null;
+}
+
+/**
+ * The pending-update line. Names the version jump when the deployed version is
+ * known, so a reload reads as a real upgrade.
+ */
+export function appUpdateText(running: string, deployed: string | null): string {
+  if (!deployed) return "Dashboard update available";
+  if (deployed !== running) return `Dashboard update: v${running} → v${deployed}`;
+  return `Dashboard update: new build of v${deployed}`;
 }
 
 const CHUNK_ERROR_PATTERNS = [
@@ -55,23 +61,4 @@ export function isChunkLoadError(error: unknown): boolean {
   const msg = error.message;
   if (CHUNK_ERROR_PATTERNS.some((pattern) => msg.includes(pattern))) return true;
   return /Loading (CSS )?chunk .* failed/i.test(msg);
-}
-
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
-
-/** Storage can throw (Safari private mode, blocked cookies); treat that as empty. */
-export function readDismissedBuildId(storage: StorageLike | undefined): string | null {
-  try {
-    return storage?.getItem(DISMISSED_BUILD_ID_STORAGE_KEY) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-export function writeDismissedBuildId(storage: StorageLike | undefined, buildId: string): void {
-  try {
-    storage?.setItem(DISMISSED_BUILD_ID_STORAGE_KEY, buildId);
-  } catch {
-    // Best effort: without storage the prompt can return on the next check.
-  }
 }

@@ -7,6 +7,7 @@ import { SunIcon } from "@/components/icons/sun";
 import { ImprovementHeaderButton } from "@/components/improvements/improvement-header-button";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { SetupPill } from "@/components/onboarding/setup-pill";
+import { pendingAppUpdateText, usePendingAppUpdate } from "@/components/shared/app-update-prompt";
 import { useOpenCommandMenu } from "@/components/shared/command-menu";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -21,7 +22,7 @@ import { modKeyLabel } from "@/lib/approval-shortcuts";
 import { isDemoMode } from "@/lib/deployment-config";
 import { cn } from "@/lib/utils";
 import { Breadcrumbs } from "./breadcrumbs";
-import { HealthBadge } from "./health-badge";
+import { APP_UPDATE_LABEL, HealthBadge } from "./health-badge";
 import { PhoneHeaderMenu } from "./phone-header-menu";
 import { WrappedHeaderButton } from "./wrapped-header-button";
 
@@ -48,6 +49,8 @@ function PhoneHeader() {
   // wins over a `/status` snapshot, which may be stale from before the outage.
   const disconnected = healthFailed || (!status && Boolean(statusError));
   const connectionErrorMessage = statusError?.message || healthError?.message || null;
+  // A pending dashboard update also needs a person: the dot offers the reload.
+  const updatePending = usePendingAppUpdate() !== null;
 
   return (
     <header className="flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-0.5 bg-background pt-[env(safe-area-inset-top)] pr-[max(0.25rem,env(safe-area-inset-right))] pl-[max(0.25rem,env(safe-area-inset-left))]">
@@ -62,7 +65,7 @@ function PhoneHeader() {
       </div>
       {disconnected ? (
         <PhoneDisconnected message={connectionErrorMessage} />
-      ) : status && status.health !== "ok" ? (
+      ) : status && (status.health !== "ok" || updatePending) ? (
         <HealthBadge status={status} className="h-11 min-w-11 justify-center" />
       ) : null}
       <Button
@@ -119,6 +122,7 @@ function DesktopHeader() {
   const { data: status, error: statusError } = useStatusContext();
   const { activeConnection } = useConfig();
   const openCommandMenu = useOpenCommandMenu();
+  const update = usePendingAppUpdate();
 
   const isHealthy = health && !isError;
   const devMode = Boolean(isHealthy && !stats.isError && stats.data?.devMode === true);
@@ -137,19 +141,25 @@ function DesktopHeader() {
       <TooltipTrigger asChild>
         <output
           className="flex size-7 cursor-default items-center justify-center rounded-md text-muted-foreground"
-          aria-label={isHealthy ? "Swarm health: API online" : "Swarm health: Disconnected"}
+          aria-label={
+            isHealthy
+              ? `Swarm health: ${update ? APP_UPDATE_LABEL : "API online"}`
+              : "Swarm health: Disconnected"
+          }
         >
           <span
             className={cn(
               "size-2 rounded-full",
-              isHealthy ? "bg-status-success" : "bg-status-error",
+              !isHealthy ? "bg-status-error" : update ? "bg-status-pending" : "bg-status-success",
             )}
           />
         </output>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-xs text-balance">
         {isHealthy
-          ? "API online"
+          ? update
+            ? `${pendingAppUpdateText(update)}. Applies when you open another page.`
+            : "API online"
           : connectionErrorMessage
             ? `Connection failed: ${connectionErrorMessage}${activeConnection ? ` (${activeConnection.apiUrl})` : ""}`
             : "Connecting…"}
