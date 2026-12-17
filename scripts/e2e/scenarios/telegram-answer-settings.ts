@@ -69,6 +69,8 @@ export const telegramAnswerSettings: Scenario = {
     };
     let updateId = Number.parseInt(ctx.nonce.slice(0, 6), 16) + 500;
     let askId = 300;
+    /** Agents this run registers; closed at the end so later scenarios never route to them. */
+    const agents: string[] = [];
     try {
       // ── the config API keeps a reaction on the Bot API list ───────────────
       for (const [key, value] of [
@@ -117,6 +119,7 @@ export const telegramAnswerSettings: Scenario = {
       );
 
       const worker = await registerAgent(ctx, "tg-settings");
+      agents.push(worker);
 
       /** Post `text` to the bot, in the DM topic or with `groupId` in a supergroup without topics. */
       const post = async (text: string, groupId?: number): Promise<number> => {
@@ -329,9 +332,10 @@ export const telegramAnswerSettings: Scenario = {
       await setKey("CHAT_SDK_TELEGRAM_REACTION_ACCEPTED", "🤔");
       await setKey("CHAT_SDK_TELEGRAM_REACTION_BUFFERED", "🔥");
       // Room for two posts in one batch.
-      await setKey("CHAT_SDK_BUFFER_MS", "3000");
+      await setKey("CHAT_SDK_BUFFER_MS", "5000");
       await reloadConfig(ctx);
       const lead = await registerAgent(ctx, "tg-settings-lead", { lead: true });
+      agents.push(lead);
       const running = await ask(`steer base ${ctx.nonce}`, undefined, lead);
       await claimTask(ctx, lead, running.taskId);
       const steerId = await post(`steer the running task ${ctx.nonce}`);
@@ -350,7 +354,13 @@ export const telegramAnswerSettings: Scenario = {
         [200],
         `finish ${running.taskId}`,
       );
+      // The webhook answers before it handles the update, so the second post
+      // waits for the first to reach the buffer (its reaction) to keep the order.
       const batchFirst = await post(`first of a batch ${ctx.nonce}`);
+      expect(
+        await pollUntil(() => reactionsOn(batchFirst).length > 0, 4_000),
+        "the first message of a batch is acknowledged before the buffer flushes",
+      );
       const batchSecond = await post(`second of a batch ${ctx.nonce}`);
       expect(
         await pollUntil(
@@ -371,6 +381,7 @@ export const telegramAnswerSettings: Scenario = {
         for (const taskId of taskIds) await cancelQuietly(ctx, taskId);
         for (const id of configIds.values()) await deleteConfig(ctx, id);
         await reloadConfig(ctx);
+        for (const agentId of agents) await ctx.api("POST", "/close", { agentId, body: {} });
       } finally {
         mock.stop(true);
       }
