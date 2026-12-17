@@ -1621,6 +1621,16 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}integrations/chat-sdk`,
       },
       {
+        key: "TELEGRAM_NATIVE_STREAMING_ENABLED",
+        label: "Telegram live drafts",
+        description:
+          "Show a running task's progress as a live draft in Telegram private chats. The final answer posts as before and replaces the draft.",
+        kind: "boolean",
+        defaultValue: "false",
+        restartRequired: false,
+        docsUrl: `${DOCS}integrations/chat-sdk`,
+      },
+      {
         key: "ADDITIVE_SLACK",
         label: "Additive Slack mode",
         description:
