@@ -8,6 +8,7 @@ import {
 } from "../be/swarm-config-guard";
 import { checkQuickJSCompat, quickJSCompatWarnings } from "../scripts-runtime/quickjs-compat";
 import { AppIconSchema } from "../types";
+import { compileStringFilter } from "../workflows/wait-filter";
 import catalog from "./catalog.generated.json";
 import {
   crossPageDefinitionIssues,
@@ -501,11 +502,38 @@ const AppQueryDefSchema = AppRowLinksSchema.extend({
   limit: z.number().int().positive().max(1000).optional(),
 });
 
+/** One typed action input field: a scalar kind, or a `ref` to a model of the app or a swarm task. */
+export const ActionParamDefSchema = z
+  .object({
+    kind: ColumnKindSchema.exclude(["json"]),
+    required: z.boolean().optional(),
+    enum: z.array(z.string().min(1)).min(1).optional(),
+    to: z.union([AppNameSchema, z.literal(SWARM_TASK_REF)]).optional(),
+  })
+  .strict()
+  .superRefine((param, ctx) => {
+    if ((param.kind === "enum") !== (param.enum !== undefined)) {
+      ctx.addIssue({ code: "custom", path: ["enum"], message: "enum values go with kind enum" });
+    }
+    if ((param.kind === "ref") !== (param.to !== undefined)) {
+      ctx.addIssue({ code: "custom", path: ["to"], message: "to goes with kind ref" });
+    }
+  });
+
+/** What every action kind may declare about its input, checked before it runs. */
+const actionInputFields = {
+  /** Declared input fields. With `params`, an input key it does not name is refused. */
+  params: z.record(AppNameSchema, ActionParamDefSchema).optional(),
+  /** Wait-filter (dot-path object or predicate source) over `{input, caller}`; no match refuses the call. */
+  validate: z.union([z.record(z.string(), z.unknown()), z.string().max(2048)]).optional(),
+};
+
 const AppActionDefSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("script"),
     scriptId: z.string().uuid(),
     args: z.record(z.string(), z.unknown()).optional(),
+    ...actionInputFields,
   }),
   z.object({
     kind: z.literal("task"),
@@ -513,12 +541,14 @@ const AppActionDefSchema = z.discriminatedUnion("kind", [
     // Agent ids come verbatim from X-Agent-ID at registration and may be
     // non-UUID (custom stable ids), so no format pin here.
     agentId: z.string().min(1).optional(),
+    ...actionInputFields,
   }),
   z.object({
     kind: z.literal("sync"),
     // Omitting both fans out to every (model x source) pair the app declares.
     model: AppNameSchema.optional(),
     source: AppNameSchema.optional(),
+    ...actionInputFields,
   }),
 ]);
 
@@ -717,6 +747,22 @@ export const AppDefinitionSchema = z
       }
     }
 
+    for (const [actionName, action] of Object.entries(definition.actions ?? {})) {
+      for (const [paramName, param] of Object.entries(action.params ?? {})) {
+        if (
+          param.to &&
+          param.to !== SWARM_TASK_REF &&
+          !Object.hasOwn(definition.models, param.to)
+        ) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["actions", actionName, "params", paramName, "to"],
+            message: `unknown model "${param.to}"`,
+          });
+        }
+      }
+    }
+
     for (const [queryName, query] of Object.entries(definition.queries ?? {})) {
       if (!Object.hasOwn(definition.models, query.model)) {
         ctx.addIssue({
@@ -809,6 +855,7 @@ export type UserConfigField = z.infer<typeof UserConfigFieldSchema>;
 export type ModelDef = z.infer<typeof ModelDefSchema>;
 export type AppQueryDef = z.infer<typeof AppQueryDefSchema>;
 export type AppActionDef = z.infer<typeof AppActionDefSchema>;
+export type ActionParamDef = z.infer<typeof ActionParamDefSchema>;
 export type AppPageParam = z.infer<typeof AppPageParamSchema>;
 export type AppPage = z.infer<typeof AppPageSchema>;
 export type AppElementPropDef = z.infer<typeof ElementPropDefSchema>;
@@ -1268,6 +1315,16 @@ export async function parseAppDefinition(
     );
   }
   for (const [name, action] of Object.entries(parsed.data.actions ?? {})) {
+    if (typeof action.validate === "string") {
+      try {
+        await compileStringFilter(action.validate);
+      } catch (err) {
+        issues.push({
+          path: `actions.${name}.validate`,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     if (action.kind === "sync") {
       issues.push(...syncActionIssues(name, action, parsed.data.models));
       continue;

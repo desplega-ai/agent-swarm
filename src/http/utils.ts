@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { gzip } from "node:zlib";
 import { getActiveTaskCount } from "../be/db";
+import { ResourceForbiddenError, ResourceNotFoundError } from "../be/resources/errors";
 import type { SwarmSpan } from "../otel";
 import { isEnvFlagEnabled } from "../utils/env-flag";
 import { getNodeEnv } from "../utils/node-env";
@@ -611,6 +612,17 @@ export function json(res: ServerResponse, data: unknown, status = 200) {
 export function jsonError(res: ServerResponse, error: string, status = 400) {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ error: scrubSecrets(error) }));
+}
+
+/**
+ * Answer a refused resource operation (src/be/resources): 404 or 403 with the
+ * operation's message. False when `error` is not one of its refusals.
+ */
+export function respondResourceError(res: ServerResponse, error: unknown): boolean {
+  if (error instanceof ResourceNotFoundError) jsonError(res, error.message, 404);
+  else if (error instanceof ResourceForbiddenError) jsonError(res, error.message, 403);
+  else return false;
+  return true;
 }
 
 /**

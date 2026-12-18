@@ -216,6 +216,18 @@ async function reading(
     mentions.length === 1 && String(mentions[0]?.content).startsWith("first post"),
     "mentionsOnly should return the one mention",
   );
+  const readMark = () =>
+    ctx.db.get<{ lastReadAt: string }>(
+      sql`SELECT "lastReadAt" FROM channel_read_state WHERE "agentId" = ${readerId} AND "channelId" = ${channelId}`,
+    )?.lastReadAt;
+  // If the non-mention reply shares this millisecond, a timestamp alone
+  // cannot acknowledge the mention without also consuming the reply.
+  const mark = readMark();
+  expect(
+    mark && mark <= String(mentions[0]?.createdAt),
+    "A mention read advanced past the returned message",
+  );
+  expect(Number(outcome.data.unreadCount) >= 1, "Reading the mention hid its later reply");
   outcome = await expectToolOk(reader, "read-messages", { channel: name, limit: 1 });
   expect(asRecords(outcome.data, "messages").length === 1, "limit:1 returned several messages");
   outcome = await expectToolOk(reader, "read-messages", {
@@ -234,7 +246,22 @@ async function reading(
   );
 
   // Without a channel: the unread digest across channels, with the channel in the author label.
-  await expectToolOk(poster, "post-message", { channel: name, content: `late news ${ctx.nonce}` });
+  const late = await expectToolOk(poster, "post-message", {
+    channel: name,
+    content: `late news ${ctx.nonce}`,
+    mentions: [readerId],
+  });
+  outcome = await expectToolOk(reader, "read-messages", {
+    channel: name,
+    mentionsOnly: true,
+    limit: 1,
+    markAsRead: false,
+  });
+  const latest = asRecords(outcome.data, "messages");
+  expect(
+    latest.length === 1 && latest[0]?.id === asRecord(late.data.posted).id,
+    `Expected the newest mention, got ${JSON.stringify(latest)}`,
+  );
   outcome = await expectToolOk(reader, "read-messages", { markAsRead: false });
   const digest = asRecords(outcome.data, "messages");
   expect(
@@ -248,6 +275,13 @@ async function reading(
   expect(Number(outcome.data.totalUnreadCount) >= 1, "totalUnreadCount");
   outcome = await expectToolOk(reader, "read-messages", {});
   expect(asRecords(outcome.data, "messages").length >= 1, "markAsRead:false consumed the digest");
+  const lastInChannel = asRecords(outcome.data, "messages").find(
+    (message) => message.channelId === channelId,
+  );
+  expect(
+    lastInChannel && readMark() === lastInChannel.createdAt,
+    "The digest advanced past its last message",
+  );
   outcome = await expectToolOk(reader, "read-messages", {});
   expect(
     !asRecords(outcome.data, "messages").some((message) =>

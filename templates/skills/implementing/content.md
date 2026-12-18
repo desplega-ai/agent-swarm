@@ -1,6 +1,6 @@
 # Implementing
 
-Orchestrate an approved plan phase by phase. A background `desplega:phase-running` sub-agent executes each phase. Keep reads, research, and validation in background sub-agents (`run_in_background: true`), so raw tool output stays out of the main session.
+Orchestrate an approved plan phase by phase. A background `desplega:phase-running` sub-agent executes each phase. Hand a large read or a long validation to a sub-agent when its output would crowd the main session. Do small reads and checks inline.
 
 ## Autonomy
 
@@ -24,11 +24,11 @@ If the caller gives no plan path, ask for one. Read the plan in full. Set the fr
    - `per-phase`, or no `commit:` field: commit each phase when it closes (phase loop, step 7). Use the message `[Phase N] <phase name>`.
    - `manual`: do not commit. The user commits.
 
-3. **Code review**: in Autopilot, use the per-phase review and do not ask. Otherwise ask:
+3. **Code review**: in Autopilot, review once at the end and do not ask. Add a per-phase review only for a phase the plan marks high-risk (security, migration, public API). Otherwise ask:
 
    | Question | Options |
    |----------|---------|
-   | "Run an automatic code review after each phase?" | 1. Automatic two-axis review per phase (Recommended), 2. Only at the end (one review before completion), 3. Off (I review myself) |
+   | "When should the automatic code review run?" | 1. Only at the end (one review before completion) (Recommended), 2. After each phase, 3. Off (I review myself) |
 
 ## Phase loop
 
@@ -38,7 +38,7 @@ Start at the first unchecked item. Trust the checked items, unless a check shows
 2. Pick the phase executor and the harness tool with `desplega:delegate-work`. The default is a `desplega:phase-running` agent through the `Agent` tool (`run_in_background: true`). Pass the plan path and the phase number. Only the executor changes. The rest of this loop stays the same.
 3. When the agent finishes, read its report: status (completed, blocked, or failed), changed files, and verification results.
 4. If the phase changes a UI, make sure the report has the result of the UI check from `desplega:engineering-standards`. Run the check yourself when it is missing.
-5. With per-phase review, run `desplega:code-reviewing` on the phase diff. The spec source is the phase body and its Success Criteria. A Critical finding blocks the phase: fix it and verify again before the commit. With "Only at the end", skip this step and run one review over the full diff before completion.
+5. Follow the review schedule from Setup step 3. With "After each phase", or in Autopilot for a phase the plan marks high-risk, run `desplega:code-reviewing` on the phase diff. The spec source is the phase body and its Success Criteria. A Critical finding blocks the phase: fix it and verify again before the commit. Otherwise skip this step: "Only at the end" and Autopilot review the full diff before completion, and "Off" runs no automatic review.
 6. Unless Autopilot, pause with `AskUserQuestion`. Show the automated results, the changed paths, and the manual verification items from the plan. When the user asked for several phases in a row, pause only after the last one.
 7. Check off a manual verification item only after the user confirms it. Commit per the Setup rule only when the automated checks pass and the user confirms the manual items. In Autopilot, the automated checks are enough. Go to the next phase.
 
@@ -57,7 +57,8 @@ In Autopilot, make the call and record it in the plan.
 When all phases are complete and verified:
 
 1. Update the automated verification checkboxes. Leave a manual verification item unchecked until the user confirms it.
-2. Set the plan frontmatter to `status: completed`.
-3. Run the feature once end to end (CLI walkthrough, API call, or browser). Put the command output or the screenshot path in the final report.
-4. If the work gave a reusable lesson, you can capture it with `/desplega:learning capture <insight>`.
-5. If the work ships as a GitHub PR, use `desplega:babysit-pr`. It opens the PR if there is none. Use `--once` for one review sweep, and `/desplega:land` to merge.
+2. With "Only at the end", or in Autopilot, run `desplega:code-reviewing` once on the full branch diff. The spec source is the whole plan. Fix each Critical finding and verify again.
+3. Set the plan frontmatter to `status: completed`.
+4. Run the feature once end to end (CLI walkthrough, API call, or browser). Put the command output or the screenshot path in the final report.
+5. If the work gave a reusable lesson, you can capture it with `/desplega:learning capture <insight>`.
+6. If the work ships as a GitHub PR, use `desplega:babysit-pr`. It opens the PR if there is none. Use `--once` for one review sweep, and `/desplega:land` to merge.

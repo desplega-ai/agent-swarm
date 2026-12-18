@@ -614,6 +614,12 @@ export interface SwarmSdk {
   task_cancel(args: { taskId: string }): Promise<unknown>;
   task_steer(args: { taskId: string; message: string; mode?: "steer" | "queue"; onUnsupported?: "degrade" | "fail" }): Promise<unknown>;
   task_action(args: Record<string, unknown>): Promise<unknown>;
+  /** Built-in task action, authorized by the task verbs. \`swarm:task.reopen\` records the caller's origin chain on the task. */
+  task_actionRun(
+    args:
+      | { action: "swarm:task.cancel"; input: { task: string; reason?: string } }
+      | { action: "swarm:task.reopen"; input: { task: string; agentId?: string; unassign?: boolean } },
+  ): Promise<unknown>;
 
   // --- write: config ---
   config_set(args: { key: string; value: unknown; scope?: "global" | "agent" | "repo"; scopeId?: string; isSecret?: boolean; exportToEnv?: boolean }): Promise<unknown>;
@@ -799,6 +805,13 @@ export interface SwarmSdk {
     forceElementBreak?: string[];
   }): Promise<unknown>;
   app_sync(args: { appId: string; model?: string; source?: string }): Promise<unknown>;
+  /** Run a declared app action as this script's owner. Type \`input\` with \`App_<Name>.ActionInputs["<action>"]\`. */
+  app_actionRun(args: {
+    appId: string;
+    action: string;
+    input?: Record<string, unknown>;
+    waitSeconds?: number;
+  }): Promise<unknown>;
   app_upsert(args: {
     name: string;
     description?: string;

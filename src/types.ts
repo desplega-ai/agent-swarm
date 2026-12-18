@@ -2914,6 +2914,12 @@ export const RuntimePoolWorkspaceSchema = z
   .object({ sizeGb: z.number().int().min(1).max(1024).optional() })
   .strict();
 
+const poolIdentitySchema = z
+  .string()
+  .min(1)
+  .max(253, "Pool identity must be a Kubernetes service account name")
+  .nullable();
+
 export const RuntimePoolCreateSchema = z
   .object({
     name: z.string().min(1).max(200),
@@ -2930,6 +2936,8 @@ export const RuntimePoolCreateSchema = z
     resources: RuntimeResourcesSchema.nullable().default(null),
     cache: RuntimePoolCacheSchema.nullable().default(null),
     workspace: RuntimePoolWorkspaceSchema.nullable().default(null),
+    /** Workload identity the pool's runtimes run as. Needs the provider's workloadIdentity trait. */
+    identity: poolIdentitySchema.default(null),
     ttlSec: z.number().int().positive().nullable().default(null),
     enabled: z.boolean().default(true),
   })
@@ -2945,6 +2953,7 @@ export const RuntimePoolUpdateSchema = RuntimePoolCreateSchema.partial().extend(
   resources: RuntimeResourcesSchema.nullable().optional(),
   cache: RuntimePoolCacheSchema.nullable().optional(),
   workspace: RuntimePoolWorkspaceSchema.nullable().optional(),
+  identity: poolIdentitySchema.optional(),
   ttlSec: z.number().int().positive().nullable().optional(),
   enabled: z.boolean().optional(),
 });

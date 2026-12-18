@@ -220,6 +220,7 @@ import { registerSwarmXTool } from "./tools/swarm-x";
 // Task pool capability
 import { registerSystemOneDecideTool } from "./tools/system-one-decide";
 import { registerTaskActionTool } from "./tools/task-action";
+import { registerTaskActionRunTool } from "./tools/task-action-run";
 import { CORE_TOOLS, PRELOADED_CORE_TOOLS } from "./tools/tool-config";
 // Tracker capability
 import {
@@ -545,6 +546,7 @@ export async function createServer(
     registerStoreProgressTool(server);
     registerMyAgentInfoTool(server);
     registerCancelTaskTool(server);
+    registerTaskActionRunTool(server);
     registerSubmitImprovementTool(server);
 
     // User identity tools

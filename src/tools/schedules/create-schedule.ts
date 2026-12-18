@@ -5,7 +5,6 @@ import { authorizeAssetKeyWrite } from "@/be/asset-key-auth";
 import { resolveTaskAuditUserId, resolveTaskGroupKey } from "@/be/audit-user";
 import { fileCallerSessionIntoGroup } from "@/be/caller-session-group";
 import {
-  createScheduledTask,
   extensionAgentAssignmentError,
   getAgentById,
   getScheduledTaskByName,
@@ -14,18 +13,21 @@ import {
 } from "@/be/db";
 import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
+import { assertCanCreateSchedule, createSchedule } from "@/be/resources/schedules";
 import { getScript } from "@/be/scripts/db";
 import { workerWritesRestricted } from "@/be/worker-write-restriction";
+import { writePrincipal } from "@/http/request-principal";
 import { calculateNextRun } from "@/scheduler";
 import {
   createToolRegistrar,
   modelTierDeprecatedOutputSchema,
   modelTierDeprecation,
+  resourceErrorToToolErr,
   swarmToolOutputSchema,
   toolErr,
   toolOk,
 } from "@/tools/utils";
-import { denyUnless } from "@/tools/write-gate";
+import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 import {
   AssetKeySchema,
   ModelTierSchema,
@@ -226,12 +228,18 @@ export const registerCreateScheduleTool = (server: McpServer) => {
       if (!workerWritesRestricted() && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
       }
-      const denied = await denyUnless(
-        requestInfo,
-        "schedule.write.any",
-        "Changing schedules requires a lead agent, operator, or user.",
+      const principal = await writePrincipal(
+        getCurrentRequestAuth(),
+        requestInfo.agentId,
+        "anonymous-agent",
       );
-      if (denied) return denied;
+      try {
+        assertCanCreateSchedule(principal, "mcp");
+      } catch (error) {
+        const refused = resourceErrorToToolErr(error, { yourAgentId: requestInfo.agentId });
+        if (refused) return refused;
+        throw error;
+      }
 
       const isOneTime = scheduleType === "one_time";
 
@@ -353,32 +361,36 @@ export const registerCreateScheduleTool = (server: McpServer) => {
           ? await authorizeAssetKeyWrite(resolvedKey, createdBy)
           : undefined;
 
-        const schedule = await createScheduledTask({
-          key: assetKey,
-          name,
-          taskTemplate,
-          targetType,
-          workflowId,
-          scriptName,
-          scriptArgs,
-          cronExpression,
-          intervalMs,
-          description,
-          taskType,
-          tags,
-          priority,
-          targetAgentId,
-          timezone,
-          enabled,
-          nextRunAt,
-          createdByAgentId: requestInfo.agentId || undefined,
-          model: normalizedModel.model,
-          modelTier: normalizedModel.modelTier,
-          profile,
-          modelGroup,
-          scheduleType: scheduleType ?? "recurring",
-          createdBy,
-        });
+        const schedule = await createSchedule(
+          principal,
+          {
+            key: assetKey,
+            name,
+            taskTemplate,
+            targetType,
+            workflowId,
+            scriptName,
+            scriptArgs,
+            cronExpression,
+            intervalMs,
+            description,
+            taskType,
+            tags,
+            priority,
+            targetAgentId,
+            timezone,
+            enabled,
+            nextRunAt,
+            createdByAgentId: requestInfo.agentId || undefined,
+            model: normalizedModel.model,
+            modelTier: normalizedModel.modelTier,
+            profile,
+            modelGroup,
+            scheduleType: scheduleType ?? "recurring",
+            createdBy,
+          },
+          { source: "mcp" },
+        );
 
         const movedSessionRootId =
           key !== undefined && assetKey
@@ -407,6 +419,8 @@ export const registerCreateScheduleTool = (server: McpServer) => {
           },
         );
       } catch (error) {
+        const refused = resourceErrorToToolErr(error, { yourAgentId: requestInfo.agentId });
+        if (refused) return refused;
         // The profile or group was deleted between taskProfileError and the insert.
         if (modelGroupRefError(error)) {
           return toolErr(`Unknown model group "${modelGroup}".`, {

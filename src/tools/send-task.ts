@@ -73,6 +73,9 @@ export function checkOutputSchemaShape(
   }
 }
 
+const BACKLOG_OWNER_ERROR =
+  "status 'backlog' creates an ownerless task: omit agentId, offerMode and startSession.";
+
 export const sendTaskInputSchema = z
   .object({
     // Plain string, NOT .uuid(): agents may join with custom IDs (AGENT_ID env /
@@ -99,6 +102,12 @@ export const sendTaskInputSchema = z
       .boolean()
       .default(false)
       .describe("If true, offer the task instead of direct assign (agent must accept/reject)."),
+    status: z
+      .enum(["backlog"])
+      .optional()
+      .describe(
+        "Initial status. 'backlog' parks the task with no owner: no agent can claim it from the pool until task-action from_backlog moves it there. Omit agentId and offerMode; no auto-route to the parent's worker.",
+      ),
     taskType: z
       .string()
       .max(50)
@@ -252,6 +261,13 @@ export const sendTaskInputSchema = z
         path: ["routingNote"],
       });
     }
+    if (data.status === "backlog" && (data.agentId !== undefined || data.offerMode)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: BACKLOG_OWNER_ERROR,
+        path: ["status"],
+      });
+    }
     checkOutputSchemaShape(data.outputSchema, ctx);
   });
 
@@ -306,6 +322,7 @@ export async function sendTaskHandler(
     task,
     key,
     offerMode,
+    status,
     taskType,
     tags,
     requiredCapabilities,
@@ -361,6 +378,10 @@ export async function sendTaskHandler(
     return toolErr(
       "routingNote is required when agentId is supplied (at least 10 characters after trim).",
     );
+  }
+  const backlog = status === "backlog";
+  if (backlog && (requestedAgentId !== undefined || requestedOfferMode || startSession)) {
+    return toolErr(BACKLOG_OWNER_ERROR);
   }
   if (ctx.kind === "owner" && !ctx.agentId) {
     return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.', {
@@ -540,7 +561,7 @@ export async function sendTaskHandler(
 
   // Auto-route to parent's worker if parentTaskId is set and no explicit agentId
   let effectiveAgentId = startSession ? creatorAgentId : requestedAgentId;
-  if (effectiveParentTaskId && !requestedAgentId) {
+  if (effectiveParentTaskId && !requestedAgentId && !backlog) {
     if (effectiveParentTask?.agentId) {
       effectiveAgentId = effectiveParentTask.agentId;
     }
@@ -586,6 +607,7 @@ export async function sendTaskHandler(
     offeredTo: requestedOfferMode ? effectiveAgentId : undefined,
     creatorAgentId,
     requestedByUserId,
+    status,
     source: "mcp",
     sourceTaskId: startSession ? undefined : sourceTaskId,
     // Where this dispatch happened. parentTaskId can point at an earlier task
@@ -760,7 +782,10 @@ export async function sendTaskHandler(
 
       return {
         success: true,
-        message: `Created unassigned task "${newTask.id}" in the pool.`,
+        message:
+          newTask.status === "backlog"
+            ? `Created task "${newTask.id}" in the backlog.`
+            : `Created unassigned task "${newTask.id}" in the pool.`,
         task: newTask,
       };
     }

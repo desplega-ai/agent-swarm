@@ -76,6 +76,76 @@ async function checkLeadDeferrals(ctx: ScenarioContext, lead: string, worker: st
   }
 }
 
+async function checkRestrictedScheduleTargets(
+  ctx: ScenarioContext,
+  owner: string,
+  otherWorker: string,
+) {
+  // With RESTRICT_WORKER_WRITES on, HTTP schedule updates resolve the caller through
+  // writePrincipal for both the restricted-write gate and the target-owner check.
+  // The operator key with an unregistered X-Agent-ID stays the operator and may
+  // retarget another agent's schedule, while a registered worker is refused.
+  const initialTemplate = "owner-initial-template";
+  const cases = [
+    {
+      label: "unregistered X-Agent-ID with operator key",
+      agentId: crypto.randomUUID(),
+      nextTemplate: "unregistered-operator-edit",
+      expectedStatus: 200,
+      expectedTemplate: "unregistered-operator-edit",
+    },
+    {
+      label: "registered worker X-Agent-ID with operator key",
+      agentId: otherWorker,
+      nextTemplate: "registered-worker-edit",
+      expectedStatus: 403,
+      expectedTemplate: initialTemplate,
+    },
+    {
+      label: "operator key with no X-Agent-ID",
+      agentId: undefined,
+      nextTemplate: "operator-baseline-edit",
+      expectedStatus: 200,
+      expectedTemplate: "operator-baseline-edit",
+    },
+  ] as const;
+
+  for (const item of cases) {
+    const created = await ctx.api("POST", "/api/schedules", {
+      agentId: owner,
+      body: {
+        name: `target-gate-${crypto.randomUUID()}`,
+        cronExpression: "0 3 1 1 *",
+        taskTemplate: initialTemplate,
+      },
+    });
+    expectStatus(created, [201], `owner creates schedule for ${item.label}`);
+    const createdRow = asRecord(created.json);
+    expect(createdRow.createdByAgentId === owner, "schedule is owned by registered agent A");
+    const scheduleId = asString(createdRow.id, "schedule id");
+    const path = `/api/schedules/${scheduleId}`;
+    try {
+      expectStatus(
+        await ctx.api("PUT", path, {
+          agentId: item.agentId,
+          body: { taskTemplate: item.nextTemplate },
+        }),
+        [item.expectedStatus],
+        `PUT schedule target with ${item.label}`,
+      );
+      const read = await ctx.api("GET", path);
+      expectStatus(read, [200], `read schedule after ${item.label}`);
+      const stored = asRecord(read.json).taskTemplate;
+      expect(
+        stored === item.expectedTemplate,
+        `${item.label}: expected stored taskTemplate "${item.expectedTemplate}", got "${String(stored)}"`,
+      );
+    } finally {
+      await ctx.api("DELETE", path);
+    }
+  }
+}
+
 export const workerWriteGates: Scenario = {
   name: "worker-write-gates",
   order: 353,
@@ -436,6 +506,7 @@ export const workerWriteGates: Scenario = {
           }
         }
       }
+      await checkRestrictedScheduleTargets(ctx, lead, other);
       const taskId = await createAssignedTask(ctx, worker, "Check the next run");
       await claimTask(ctx, worker, taskId);
       const conn = await ctx.connectMcp(worker);

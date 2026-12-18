@@ -226,6 +226,9 @@ jobs:
           echo "status=$([ $code -eq 0 ] && echo success || echo failure)" >> "$GITHUB_OUTPUT"
           exit $code
 
+      - name: Check resource writes (HTTP and MCP write through src/be/resources)
+        run: bun run check:resource-writes
+
       # Dockerfile `FROM oven/bun:<tag>` pins must equal package.json packageManager.
       - name: Check Bun version pins
         run: bun run check:bun-version

@@ -327,6 +327,7 @@
     "app-engine": {
       "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
+        "app-actions-typed",
         "apps-export-import",
         "knowledge-apps",
         "knowledge-apps-action-runs",
@@ -370,8 +371,8 @@
       "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
     },
     "chat-sdk-tools": {
-      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, the Rocket.Chat webhook and REST round trip, and the Telegram answer format and reaction settings.",
-      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat", "telegram-answer-settings"]
+      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, card Charts and Tables sent as Telegram photos with a text fallback, the Rocket.Chat webhook and REST round trip, and the Telegram answer format and reaction settings.",
+      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat", "telegram-card-images", "telegram-answer-settings"]
     },
     "config-roundtrip": {
       "description": "A config write is readable back and masked when secret",
@@ -617,6 +618,10 @@
       "description": "Runtime pools, controllers and the worker socket under MULTI_RUNTIME_ENABLED=false",
       "scenarios": ["runtime-pools", "platformb-runtime"]
     },
+    "runtime-pool-identity": {
+      "description": "A pool's identity reaches its Kubernetes pods in place of K8S_SERVICE_ACCOUNT, is refused without the workloadIdentity trait or with a name Kubernetes would reject, and is set and cleared over HTTP",
+      "scenarios": ["runtime-pool-identity"]
+    },
     "script-apis": {
       "description": "A saved script is published as a public endpoint, called with its bearer secret, rotated, disabled and deleted.",
       "scenarios": ["script-apis"]
@@ -648,6 +653,10 @@
     "script-tool-usage": {
       "description": "The seeded tool-usage script counts tool_use lines from session_logs, filters by the task owner's agent, and binds every argument as a SQL parameter.",
       "scenarios": ["script-tool-usage"]
+    },
+    "dreaming-audits": {
+      "description": "The six seeded dreaming audit scripts (failure-taxonomy, script-latency-headroom, script-storm-scan, stalled-approvals-scan, workflow-silent-gate-scan, context-budget-gate) run with default args on either engine; the seeded dreaming workflow runs each as a node before gather; gather reads this run's node output, else the latest standalone run that has output; failure-taxonomy adds classes configured in KV and reports invalid ones.",
+      "scenarios": ["script-dreaming-audits"]
     },
     "script-procmem-mine": {
       "description": "The seeded procmem-mine script clusters completed tasks by the tool calls in their session logs (Postgres; SQLite returns ok false and an empty top), and the seeded dreaming workflow runs it between the report merge and the Lead synthesis, handing the top clusters to synthesis. Steps keep their logged order across iterations. An upgrade replaces the hand-promoted prototype, so synthesis reads an explicit ok.",
@@ -903,6 +912,10 @@
     "task-reopen-and-hold": {
       "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
       "scenarios": ["core-task-reopen-and-hold"]
+    },
+    "task-create-backlog": {
+      "description": "status backlog on REST create and MCP send-task parks an ownerless task (no Lead default, no parent auto-route) that pool claimers cannot take until from_backlog",
+      "scenarios": ["task-create-backlog"]
     },
     "task-dependencies": {
       "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",
