@@ -958,8 +958,8 @@
       "scenarios": ["task-batch-dag-plan"]
     },
     "task-lifecycle-http": {
-      "description": "Register a worker, assign a task, poll it, store progress, finish it, filter and search it over HTTP with the DB row checked",
-      "scenarios": ["task-lifecycle"]
+      "description": "Register a worker, assign a task, poll it, store progress, finish it, filter and search it over HTTP with the DB row checked. A task, a workflow node and a script step bind per-task secrets by reference: only the references are stored, only the assigned worker fetches the values while the task runs, every refusal fails closed",
+      "scenarios": ["task-lifecycle", "task-secret-env"]
     },
     "task-ui-actions": {
       "description": "Complete a task with a card Button that declares a follow_up action, then click it twice over HTTP: started, then already_done. A script action pinned in UI_SPEC_SCRIPT_ACTIONS (written by a user token, refused for the operator key) refreshes the card, then hits the cooldown",
