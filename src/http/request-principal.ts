@@ -60,6 +60,12 @@ async function resolveAgentPrincipal(
   return { kind: "agent", agentId, isLead: agent?.isLead === true };
 }
 
+/** The principal of an MCP tool call by `agentId`. Its lead flag is read live. */
+export async function agentPrincipal(agentId: string): Promise<RbacPrincipal> {
+  const agent = await getAgentHeader(agentId);
+  return { kind: "agent", agentId, isLead: agent?.isLead === true };
+}
+
 /**
  * Central resolver mapping `HttpRequestAuth` + `X-Agent-ID` to an `RbacPrincipal`
  * via an exhaustive `switch (auth.kind)`. Adding a new variant to `HttpRequestAuth`

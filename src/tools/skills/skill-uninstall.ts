@@ -1,9 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentHeader } from "@/be/db";
 import { ResourceForbiddenError } from "@/be/resources/errors";
 import { uninstallSkillFor } from "@/be/resources/skills";
-import type { RbacPrincipal } from "@/rbac";
+import { agentPrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillUninstallTool = (server: McpServer) => {
@@ -27,12 +26,7 @@ export const registerSkillUninstallTool = (server: McpServer) => {
       }
 
       const targetAgentId = args.agentId ?? requestInfo.agentId;
-      const agent = await getAgentHeader(requestInfo.agentId);
-      const principal: RbacPrincipal = {
-        kind: "agent",
-        agentId: requestInfo.agentId,
-        isLead: agent?.isLead === true,
-      };
+      const principal = await agentPrincipal(requestInfo.agentId);
 
       try {
         const removed = await uninstallSkillFor(principal, args.skillId, targetAgentId, {

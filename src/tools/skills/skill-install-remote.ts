@@ -2,11 +2,10 @@ import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { getAgentHeader } from "@/be/db";
 import { ResourceForbiddenError } from "@/be/resources/errors";
 import { assertCanInstallRemoteSkill, installRemoteSkillFor } from "@/be/resources/skills";
 import { fetchRemoteSkillFile } from "@/github/skill-file";
-import type { RbacPrincipal } from "@/rbac";
+import { agentPrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillInstallRemoteTool = (server: McpServer) => {
@@ -41,12 +40,7 @@ export const registerSkillInstallRemoteTool = (server: McpServer) => {
         return toolErr("Agent ID not found.");
       }
 
-      const agent = await getAgentHeader(requestInfo.agentId);
-      const principal: RbacPrincipal = {
-        kind: "agent",
-        agentId: requestInfo.agentId,
-        isLead: agent?.isLead === true,
-      };
+      const principal = await agentPrincipal(requestInfo.agentId);
 
       try {
         assertCanInstallRemoteSkill(principal, "mcp");

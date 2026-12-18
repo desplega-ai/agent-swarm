@@ -1,9 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentHeader } from "@/be/db";
 import { ResourceForbiddenError, ResourceNotFoundError } from "@/be/resources/errors";
 import { deleteSkillFor } from "@/be/resources/skills";
-import type { RbacPrincipal } from "@/rbac";
+import { agentPrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillDeleteTool = (server: McpServer) => {
@@ -25,12 +24,7 @@ export const registerSkillDeleteTool = (server: McpServer) => {
         return toolErr("Agent ID not found.");
       }
 
-      const agent = await getAgentHeader(requestInfo.agentId);
-      const principal: RbacPrincipal = {
-        kind: "agent",
-        agentId: requestInfo.agentId,
-        isLead: agent?.isLead === true,
-      };
+      const principal = await agentPrincipal(requestInfo.agentId);
 
       try {
         const deleted = await deleteSkillFor(principal, args.skillId, { source: "mcp" });

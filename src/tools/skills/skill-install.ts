@@ -1,9 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentHeader, getSkillById } from "@/be/db";
+import { getSkillById } from "@/be/db";
 import { ResourceForbiddenError, ResourceNotFoundError } from "@/be/resources/errors";
 import { assertCanInstallSkill, installSkillFor } from "@/be/resources/skills";
-import type { RbacPrincipal } from "@/rbac";
+import { agentPrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillInstallTool = (server: McpServer) => {
@@ -31,12 +31,7 @@ export const registerSkillInstallTool = (server: McpServer) => {
       }
 
       const targetAgentId = args.agentId ?? requestInfo.agentId;
-      const agent = await getAgentHeader(requestInfo.agentId);
-      const principal: RbacPrincipal = {
-        kind: "agent",
-        agentId: requestInfo.agentId,
-        isLead: agent?.isLead === true,
-      };
+      const principal = await agentPrincipal(requestInfo.agentId);
 
       const data = { yourAgentId: requestInfo.agentId };
       try {

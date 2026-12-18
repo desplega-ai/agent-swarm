@@ -2,10 +2,9 @@ import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { getAgentHeader } from "@/be/db";
 import { ResourceForbiddenError } from "@/be/resources/errors";
 import { createSkillFor } from "@/be/resources/skills";
-import type { RbacPrincipal } from "@/rbac";
+import { agentPrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillCreateTool = (server: McpServer) => {
@@ -39,12 +38,7 @@ export const registerSkillCreateTool = (server: McpServer) => {
 
       try {
         const parsed = parseSkillContent(args.content);
-        const agent = await getAgentHeader(requestInfo.agentId);
-        const principal: RbacPrincipal = {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: agent?.isLead === true,
-        };
+        const principal = await agentPrincipal(requestInfo.agentId);
         // Only leads create swarm-scope skills: the operation checks the scope.
         const skill = await createSkillFor(
           principal,
