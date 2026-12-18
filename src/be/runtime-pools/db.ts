@@ -5,6 +5,7 @@ import {
   createRuntimeProvider,
   type RuntimeTargetConfig,
 } from "../../runtime-providers";
+import { isServiceAccountName } from "../../runtime-providers/k8s";
 import { poolCacheKey } from "../../runtime-providers/types";
 import type { Agent, DeliveryMode, RuntimeController, RuntimePool } from "../../types";
 import {
@@ -292,6 +293,12 @@ async function validatePool(data: z.output<typeof RuntimePoolCreateSchema>): Pro
   if (data.workspace && !(await createRuntimeProvider(data.kind)).traits.persistentWorkspace) {
     throw new RuntimePoolError(`${data.kind} does not support persistent workspaces`);
   }
+  if (data.identity && !(await createRuntimeProvider(data.kind)).traits.workloadIdentity) {
+    throw new RuntimePoolError(`${data.kind} does not support workload identity`);
+  }
+  // Refused here, not at provision, where each failure counts toward the agent's retries.
+  if (data.kind === "k8s" && data.identity && !isServiceAccountName(data.identity))
+    throw new RuntimePoolError("Pool identity must be a Kubernetes service account name");
   const controller = await getRuntimeController(data.placements[0]!);
   if (!controller) throw new RuntimePoolError("Controller not found");
   if (data.kind !== controller.kind)
@@ -334,6 +341,7 @@ export async function createRuntimePool(
         ? JSON.stringify({ ...data.cache, key: poolCacheKey(id, crypto.randomUUID()) })
         : null,
       workspaceJson: data.workspace ? JSON.stringify(data.workspace) : null,
+      identity: data.identity,
       ttlSec: data.ttlSec,
       enabled: data.enabled,
       actor,
@@ -394,6 +402,7 @@ export async function updateRuntimePool(
       resourcesJson: data.resources ? JSON.stringify(data.resources) : null,
       cacheJson: cache ? JSON.stringify(cache) : null,
       workspaceJson: data.workspace ? JSON.stringify(data.workspace) : null,
+      identity: data.identity,
       ttlSec: data.ttlSec,
       enabled: data.enabled,
       actor,

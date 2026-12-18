@@ -188,7 +188,7 @@ Configure these keys on the controller:
 | `K8S_NAMESPACE` | Existing namespace for worker pods. Defaults to `default`. |
 | `K8S_TOKEN` | Bearer token. Store it in encrypted `secretConfig`. |
 | `K8S_CA_CERT` | Optional PEM certificate authority for the cluster. |
-| `K8S_SERVICE_ACCOUNT` | Optional service account for worker pods. Workers receive no Kubernetes API token. |
+| `K8S_SERVICE_ACCOUNT` | Optional service account for worker pods. A pool's `identity` replaces it for that pool's pods. Workers receive no Kubernetes API token. |
 | `K8S_IMAGE_PULL_SECRETS` | Optional comma-separated names of registry Secrets in the worker namespace. |
 | `K8S_STORAGE_CLASS` | Optional storage class for persistent workspace claims. Defaults to the cluster default. |
 

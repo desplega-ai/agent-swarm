@@ -7790,6 +7790,15 @@
             "default": null,
             "additionalProperties": false
           },
+          "identity": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 253,
+            "default": null
+          },
           "ttlSec": {
             "type": [
               "integer",
@@ -84803,6 +84812,15 @@
                     "default": null,
                     "additionalProperties": false
                   },
+                  "identity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 253,
+                    "default": null
+                  },
                   "ttlSec": {
                     "type": [
                       "integer",
@@ -85117,6 +85135,14 @@
                       }
                     },
                     "additionalProperties": false
+                  },
+                  "identity": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 253
                   },
                   "ttlSec": {
                     "type": [

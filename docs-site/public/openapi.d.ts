@@ -36973,6 +36973,8 @@ export interface components {
                 sizeGb?: number;
             } | null;
             /** @default null */
+            identity: string | null;
+            /** @default null */
             ttlSec: number | null;
             /** @default true */
             enabled: boolean;
@@ -41502,6 +41504,8 @@ export interface operations {
                         sizeGb?: number;
                     } | null;
                     /** @default null */
+                    identity?: string | null;
+                    /** @default null */
                     ttlSec?: number | null;
                     /** @default true */
                     enabled?: boolean;
@@ -41711,6 +41715,7 @@ export interface operations {
                     workspace?: {
                         sizeGb?: number;
                     } | null;
+                    identity?: string | null;
                     ttlSec?: number | null;
                     enabled?: boolean;
                 };
