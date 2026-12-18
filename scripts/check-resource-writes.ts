@@ -76,6 +76,41 @@ export const RESOURCE_WRITES: readonly ResourceWrites[] = [
     repository: "workflows",
     allowedCallers: {},
   },
+  {
+    resource: "script",
+    operations: "src/be/resources/scripts.ts",
+    // Not listed: the run-time bookkeeping that src/http/scripts.ts and
+    // src/http/x.ts do when they run a script (touchScratchScriptLastUsed,
+    // restoreScratchScriptLastUsedIfUnchanged, recordScriptApiUsage, and the
+    // repository's touchScratchScript, restoreScratchScriptUpdatedAt and
+    // recordScriptApiUsage). It is not a caller's write of a script, and an
+    // allowedCallers entry would exempt each whole file from this row.
+    mutations: [
+      "insertScript",
+      "upsertScriptRow",
+      "upsertScriptByName",
+      "deleteScript",
+      "purgeExpiredScratchScripts",
+      "embedScript",
+      "embedUpsertedScript",
+      "writeScriptEmbedding",
+      "createScriptApi",
+      "updateScriptApi",
+      "rotateScriptApiSecret",
+      "deleteScriptApi",
+      "updateScriptMetadata",
+      "updateScriptContent",
+      "insertScriptVersion",
+      "deleteExpiredScratchScripts",
+      "replaceArgsJsonSchema",
+      "upsertScriptEmbedding",
+      "deleteScriptEmbedding",
+      "insertScriptApi",
+      "setScriptApiToken",
+    ],
+    repository: "scripts",
+    allowedCallers: {},
+  },
 ];
 
 /** The repo path of an import specifier without its extension, or null for a package. */
