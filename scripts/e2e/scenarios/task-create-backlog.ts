@@ -23,6 +23,9 @@ export const taskCreateBacklog: Scenario = {
     const workerId = await registerWorker(ctx, "backlog-claimer");
     const cleanup: string[] = [];
     const conns: McpConnection[] = [];
+    let configId: string | undefined;
+    let extensionId: string | undefined;
+    let targetId: string | undefined;
     try {
       const rest = await ctx.api("POST", "/api/tasks", {
         body: { task: `rest backlog ${ctx.nonce}`, status: "backlog", source: "api" },
@@ -98,10 +101,116 @@ export const taskCreateBacklog: Scenario = {
         (await readTask(ctx, mcpTaskId)).agentId === workerId,
         "Worker did not claim the task after from_backlog",
       );
+
+      // A pre.task.create rewrite cannot give a backlog task an owner or an offer on either API;
+      // a harmless rewrite still lands in the backlog.
+      const ownerTag = `backlog-owner-${ctx.nonce}`;
+      const offerTag = `backlog-offer-${ctx.nonce}`;
+      const tagsTag = `backlog-tags-${ctx.nonce}`;
+      // An idle target, so a leaked rewrite saves instead of tripping the claimer's capacity.
+      targetId = await registerWorker(ctx, "backlog-rewrite-target");
+      const flag = await ctx.api("PUT", "/api/config", {
+        body: {
+          scope: "global",
+          key: "EXTENSION_ALLOW_INLINE_INSTALL",
+          value: "true",
+          isSecret: false,
+        },
+      });
+      expectStatus(flag, [200, 201], "allow inline extension install");
+      configId = String(asRecord(flag.json).id ?? "");
+      const hooks = `import { modify, type SwarmExtension } from "swarm-extension";
+const extension: SwarmExtension = (api) => {
+  api.on("pre.task.create", (event) => {
+    if (event.description.includes(${JSON.stringify(ownerTag)})) {
+      return modify({ agentId: ${JSON.stringify(targetId)} });
+    }
+    if (event.description.includes(${JSON.stringify(offerTag)})) {
+      return modify({ offeredTo: ${JSON.stringify(targetId)} });
+    }
+    if (event.description.includes(${JSON.stringify(tagsTag)})) {
+      return modify({ tags: [${JSON.stringify(tagsTag)}] });
+    }
+  });
+};
+export default extension;
+`;
+      const installBody = {
+        manifest: {
+          name: `e2e-backlog-owner-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, ""),
+          description: "Backlog owner rewrite probe",
+          version: "1.0.0",
+          runtime: "api",
+          assets: { hooks: "hooks.ts" },
+        },
+        files: { "hooks.ts": hooks },
+      };
+      let installed = await ctx.api("POST", "/api/extensions/install", { body: installBody });
+      const installDeadline = Date.now() + 15_000;
+      while (installed.status === 400 && Date.now() < installDeadline) {
+        await Bun.sleep(500);
+        installed = await ctx.api("POST", "/api/extensions/install", { body: installBody });
+      }
+      expectStatus(installed, [200], "install backlog owner extension");
+      extensionId = String(asRecord(asRecord(installed.json).extension).id);
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${extensionId}/enable`),
+        [200],
+        "enable extension",
+      );
+
+      for (const tag of [ownerTag, offerTag]) {
+        const restRewrite = await ctx.api("POST", "/api/tasks", {
+          body: { task: `rest ${tag}`, status: "backlog", source: "api" },
+        });
+        if (restRewrite.status === 201) cleanup.push(String(asRecord(restRewrite.json).id));
+        expectStatus(restRewrite, [422], `REST rejects a backlog owner rewrite (${tag})`);
+        expect(
+          String(asRecord(restRewrite.json).error).includes("backlog task cannot get"),
+          `REST rewrite error: ${JSON.stringify(restRewrite.json)}`,
+        );
+
+        await expectToolError(
+          leadConn,
+          "send-task",
+          // allowDuplicate: an owner rewrite would otherwise trip dedup against the claimed task.
+          { task: `mcp ${tag}`, status: "backlog", allowDuplicate: true },
+          "backlog task cannot get",
+        );
+      }
+
+      const restTags = await ctx.api("POST", "/api/tasks", {
+        body: { task: `rest ${tagsTag}`, status: "backlog", source: "api" },
+      });
+      expectStatus(restTags, [201], "REST keeps a harmless rewrite of a backlog task");
+      const restTagged = asRecord(restTags.json);
+      cleanup.push(String(restTagged.id));
+      const mcpTags = await expectToolOk(leadConn, "send-task", {
+        task: `mcp ${tagsTag}`,
+        status: "backlog",
+      });
+      const mcpTagged = asRecord(mcpTags.data.task);
+      cleanup.push(String(mcpTagged.id));
+      for (const tagged of [restTagged, mcpTagged]) {
+        const stored = await readTask(ctx, String(tagged.id));
+        expect(
+          stored.status === "backlog" &&
+            !stored.agentId &&
+            Array.isArray(stored.tags) &&
+            stored.tags.includes(tagsTag),
+          `harmless rewrite lost the backlog: ${JSON.stringify(stored)}`,
+        );
+      }
     } finally {
+      if (extensionId) {
+        await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
+        await ctx.api("DELETE", `/api/extensions/${extensionId}`);
+      }
+      if (configId) await ctx.api("DELETE", `/api/config/${configId}`);
       for (const conn of conns) await conn.close();
       for (const taskId of cleanup) await cancelQuietly(ctx, taskId);
       await retireAgent(ctx, leadId);
+      if (targetId) await retireAgent(ctx, targetId);
     }
   },
 };
