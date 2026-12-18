@@ -3,10 +3,10 @@ import { expect, test } from "bun:test";
 import { runMigrations } from "../be/migrations/runner";
 import { applyUpTo } from "./migration-test-utils";
 
-test("migration 444 leaves existing pools on the controller's default identity", async () => {
+test("migration 457 leaves existing pools on the controller's default identity", async () => {
   const db = new Database(":memory:");
   try {
-    await applyUpTo(db, 443);
+    await applyUpTo(db, 456);
     db.run(
       "INSERT INTO runtime_pools (id, name, kind, placements, image, env, lifecycle) VALUES ('pool', 'pool', 'k8s', '[\"c\"]', 'worker:test', '{}', 'idle')",
     );

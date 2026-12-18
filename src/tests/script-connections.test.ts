@@ -712,8 +712,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "430_task_deferred_wait.sql");
       // 456 alters workflow_runs and agent_tasks, which this fixture does not create.
       markMigrationApplied(database, "456_workflow_run_origin_chain.sql");
-      // 444 alters runtime_pools, which this fixture does not create.
-      markMigrationApplied(database, "444_runtime_pool_identity.sql");
+      // 457 alters runtime_pools, which this fixture does not create.
+      markMigrationApplied(database, "457_runtime_pool_identity.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
