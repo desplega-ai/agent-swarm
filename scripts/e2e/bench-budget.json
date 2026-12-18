@@ -1485,6 +1485,14 @@
         "writeStatements": 58
       }
     },
+    "script-dreaming-audits": {
+      "commits": 26,
+      "writeStatements": 63,
+      "measured": {
+        "commits": 16,
+        "writeStatements": 52
+      }
+    },
     "script-durable-objects": {
       "commits": 18,
       "writeStatements": 70,
