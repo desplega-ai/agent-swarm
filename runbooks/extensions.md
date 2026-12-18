@@ -339,6 +339,19 @@ Any successful handler resets the count.
 The final failure sets `status` to `auto-disabled`, unregisters the extension, and pauses its schedules, workflows, and skills through `setAssetsEnabled(id, false)`.
 A lead or operator must enable the extension again, which restores them.
 
+The run log also shows denied operations, even when the hook catches the error or ignores `success: false`.
+`buildCtx` reports each denied `ctx.swarm` or `ctx.state` call to the dispatcher (`src/extensions/ctx.ts`).
+After the handler settles, the dispatcher writes one extra `error` row that names the denied operations, never arguments or values.
+This is a record only: the run keeps its own result and row, a block or modification applies as before, a thrown error keeps its own text, and no failure is counted.
+A denial starts to fail the run and count toward auto-disable when extensions run under their own identity (PR 6a).
+The ctx treats these signals as a denial:
+
+- a `ctx.swarm` result with HTTP status 401 or 403, or a `SwarmToolError` with code `permission` or `not_exposed`;
+- a tool refusal with `code: "forbidden"`: the KV auth checks (`kv-get`, `kv-list`, `kv-set`, `kv-incr`, `kv-delete`) and `task-action-run` and `app-action-run`, which refuse every extension, set it;
+- a 401 or 403 from the in-process bridge.
+
+A tool refusal without such a marker stays an ordinary failed result.
+
 The run log keeps the newest 500 records per extension.
 The boot path and reload poll prune older records.
 All emitted error text passes through `scrubSecrets`.
@@ -369,6 +382,58 @@ The API process loads global `swarm_config` rows into `process.env` at boot and 
 Read it under a fixed variable name, and take the target host from a fixed variable too.
 Do not put the variable name or the host in extension config: config is lead-writable, so either field lets a lead make the API process read any env secret and send it to any host.
 Refuse a non-https host (see `templates/extensions/deploy-awareness`).
+
+## Runtime grants
+
+An administrator grants runtime operations to the active version of one installation.
+A grant binds to that version and to the content hash of its stored snapshot.
+The code is `src/extensions/runtime-grants.ts`. The table is `extension_permissions` (migration 460).
+
+Nothing enforces grants yet. The `ext:<name>` agent still acts with Lead equivalence.
+A later release replaces that agent with an extension principal (`activeRuntimeGrants` is its input).
+After that release, a hook can use only its own state and its granted operations.
+Review and grant the operations before you upgrade to that release.
+
+The grantable operations are in `packages/extensions/src/runtime-operations.ts`:
+
+| Operation | SDK method | Shipped templates that call it |
+|---|---|---|
+| `db-query` | `ctx.swarm.db_query` | `sql-admin-only`, `comms-adherence-gate` |
+| `get-config` | `ctx.swarm.config_get` | none |
+| `get-tasks` | `ctx.swarm.task_list` | `task-digest` (its script) |
+| `slack-post` | `ctx.swarm.slack_post` | `notify-on-complete` |
+| `system-one-decide` | `ctx.swarm.systemOne_decide` | `slack-reply-gate` |
+| `kv-namespace:ext:<namespace>` | `ctx.swarm.kv_*` with that exact namespace | `comms-adherence-gate` (`ext:comms-gate`), `slack-reply-gate` (`ext:slack-reply-gate`) |
+
+`GET` is readable like the other extension routes.
+`PUT` and `DELETE` need the `extension.grant` permission (`admin-user` rule in `src/rbac/legacy-policy.ts`):
+
+- With RBAC on, only a user with the admin role may change grants. The operator key gets 403 `requires an admin user`, so each change names a person in `grantedBy`.
+- With RBAC off, the operator key and dashboard users may change grants, so swarms without user accounts keep working.
+- Agents get 403 in both modes, Leads and extension agents too.
+
+```bash
+curl "$API/api/extensions/<id>/runtime-grants" -H "Authorization: Bearer $KEY"
+
+# $ADMIN_TOKEN: the personal token (aswt_...) of an admin user. With RBAC off, $KEY also works.
+curl -X PUT "$API/api/extensions/<id>/runtime-grants" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+  -d '{"version":2,"contentHash":"<activeContentHash>","operations":["db-query","kv-namespace:ext:comms-gate"]}'
+
+curl -X DELETE "$API/api/extensions/<id>/runtime-grants" -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+- `GET` returns `activeVersion`, `activeContentHash`, the granted `operations`, `grantedBy` and `grantedAt`.
+- `PUT` replaces the whole list. Send `version` and `contentHash` from `GET`. Another version or hash returns 409. An unknown operation returns 400. The limit is 64 operations. An empty list revokes.
+- `DELETE` revokes every grant of the installation.
+- Each change writes a `lifecycle.runtime-grants.replaced` or `lifecycle.runtime-grants.revoked` run.
+
+A grant never outlives its version.
+Each repository write that sets `activeVersion` deletes the grants of every other version in the same transaction: an upgrade, a rollback with `activate-version`, and a reinstall that activates.
+A rollback to an older version therefore starts without grants. Review that version and grant again.
+A staged version keeps the grants of the active version.
+Uninstall deletes the grants through the foreign key. A reinstall gets a new installation ID and no grants.
+`replacePermissions` runs in its own transaction and locks the extension row, so a concurrent activation either waits and then deletes the new grants, or makes the grant request fail with 409.
 
 ## Configuration and read safety
 

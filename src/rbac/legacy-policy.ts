@@ -12,6 +12,7 @@
  */
 
 import { isEnvFlagEnabled } from "../utils/env-flag";
+import { isRbacEnabled } from "./admission";
 import { hasLeadEquivalence } from "./elevated-agents";
 import type { PermissionVerb } from "./permissions";
 import type { RbacResource, RbacRulePrincipal } from "./types";
@@ -96,6 +97,18 @@ const extensionWrite: LegacyRule = {
       (resource.extensionId === undefined || resource.createdByAgentId === principal.agentId)
     );
   },
+};
+
+/**
+ * A person, never an agent. With RBAC on, the operator key is refused too: the change must name
+ * the admin user who made it (the verb is grant-all only, so only admin users reach this rule).
+ * With RBAC off, the operator key keeps working for swarms without user accounts.
+ */
+const adminUser: LegacyRule = {
+  name: "admin-user",
+  denyReason: "requires an admin user",
+  evaluate: (principal) =>
+    principal.kind === "user" || (principal.kind === "operator" && !isRbacEnabled()),
 };
 
 // Deployment-only: agents cannot reset this through swarm_config.
@@ -405,4 +418,7 @@ export const LEGACY_POLICY = {
   "extension.write": extensionWrite,
   "extension.activate": extensionActivation,
   "extension.install.inline": leadOrOperatorOrUser,
+  // A runtime grant lets extension code act beyond its own state, so no agent (a Lead or an
+  // extension's own agent included) may grant one.
+  "extension.grant": adminUser,
 } as const satisfies Record<PermissionVerb, LegacyRule>;

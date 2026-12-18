@@ -205,6 +205,130 @@ export function extensionsContract(engine: ContractEngine): void {
       expect((await repo.listRuns("e1", 10)).map((row) => row.id)).toEqual(["r4", "r3", "r2"]);
     });
 
+    test("runtime grants bind to the active version and never come back after activation", async () => {
+      await repo.insert(newExtension({ id: "e1" }));
+      await repo.insert(newExtension({ id: "e2" }));
+      const grant = (extensionId: string, version: number, operations: string[]) =>
+        repo.replacePermissions({
+          extensionId,
+          version,
+          contentHash: `h${version}`,
+          operations,
+          actor: "admin",
+          now: T0,
+        });
+      /** The granted operations of one version, with that version's content hash. */
+      const operations = async (id: string, version: number) =>
+        (await repo.listPermissions(id, version, `h${version}`)).map((row) => row.operation);
+
+      expect(await grant("e1", 1, ["get-config", "db-query", "db-query"])).toBe(true);
+      expect(await repo.listPermissions("e1", 1, "h1")).toEqual([
+        {
+          extensionId: "e1",
+          version: 1,
+          operation: "db-query",
+          contentHash: "h1",
+          created_by: "admin",
+          updated_by: "admin",
+          createdAt: T0,
+        },
+        {
+          extensionId: "e1",
+          version: 1,
+          operation: "get-config",
+          contentHash: "h1",
+          created_by: "admin",
+          updated_by: "admin",
+          createdAt: T0,
+        },
+      ]);
+      // Another content hash of the same version reads nothing.
+      expect(await repo.listPermissions("e1", 1, "other")).toEqual([]);
+      // Only the active version takes grants, and a missing extension takes none.
+      expect(await grant("e1", 2, ["db-query"])).toBe(false);
+      expect(await grant("missing", 1, ["db-query"])).toBe(false);
+      expect(await operations("e1", 2)).toEqual([]);
+      expect(await operations("e1", 1)).toEqual(["db-query", "get-config"]);
+
+      // Writes that keep the active version keep its grants: a deduped reinstall, a staged draft.
+      await repo.updateMetadata("e1", {
+        priority: 1,
+        configJson: "{}",
+        activeVersion: 1,
+        actor: null,
+        now: T0,
+      });
+      const content = {
+        description: "d",
+        runtime: "api",
+        manifestJson: "{}",
+        contentHash: "h2",
+        actor: null,
+        now: T0,
+      };
+      await repo.updateContent("e1", {
+        ...content,
+        version: 2,
+        activeVersion: 1,
+        priority: 1,
+        configJson: "{}",
+      });
+      await repo.updateColumns("e1", { priority: 2 }, { actor: null, now: T0 });
+      expect(await operations("e1", 1)).toHaveLength(2);
+
+      // An upgrade drops them.
+      await repo.activateSnapshot("e1", { ...content, activeVersion: 2 });
+      expect(await operations("e1", 1)).toEqual([]);
+      // A rollback to the old version does not bring them back.
+      expect(await grant("e1", 2, ["db-query"])).toBe(true);
+      await repo.activateSnapshot("e1", { ...content, contentHash: "h1", activeVersion: 1 });
+      expect(await operations("e1", 2)).toEqual([]);
+      expect(await operations("e1", 1)).toEqual([]);
+      expect(await grant("e1", 1, ["db-query"])).toBe(true);
+      await repo.updateMetadata("e1", {
+        priority: 1,
+        configJson: "{}",
+        activeVersion: 2,
+        actor: null,
+        now: T0,
+      });
+      expect(await operations("e1", 1)).toEqual([]);
+      expect(await grant("e1", 2, ["db-query"])).toBe(true);
+      await repo.updateContent("e1", {
+        ...content,
+        contentHash: "h3",
+        version: 3,
+        activeVersion: 3,
+        priority: 1,
+        configJson: "{}",
+      });
+      expect(await operations("e1", 2)).toEqual([]);
+      expect(await grant("e1", 3, ["db-query"])).toBe(true);
+      await repo.updateColumns("e1", { activeVersion: 1 }, { actor: null, now: T0 });
+      expect(await operations("e1", 3)).toEqual([]);
+
+      // A replacement covers the whole installation; a failed transaction keeps the old grants.
+      expect(await grant("e1", 1, ["db-query", "kv-namespace:ext:shared"])).toBe(true);
+      expect(await grant("e1", 1, ["get-config"])).toBe(true);
+      expect(await operations("e1", 1)).toEqual(["get-config"]);
+      await expect(
+        storage.transaction(async () => {
+          await grant("e1", 1, []);
+          throw new Error("rollback grants");
+        }),
+      ).rejects.toThrow("rollback grants");
+      expect(await operations("e1", 1)).toEqual(["get-config"]);
+
+      // Revoke leaves other installations alone.
+      expect(await grant("e2", 1, ["db-query"])).toBe(true);
+      await repo.deletePermissions("e1");
+      expect(await operations("e1", 1)).toEqual([]);
+      expect(await operations("e2", 1)).toEqual(["db-query"]);
+      // Uninstall deletes them through the foreign key.
+      await repo.delete("e2");
+      expect(await operations("e2", 1)).toEqual([]);
+    });
+
     test("statements inside a rolled-back transaction leave no row", async () => {
       await expect(
         storage.transaction(async () => {

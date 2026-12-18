@@ -1,4 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  EXTENSION_RUNTIME_OPERATIONS,
+  MAX_RUNTIME_GRANTS,
+} from "@desplega/extensions/runtime-operations";
 import { z } from "zod";
 import { resolveHttpAuditUserId } from "../be/audit-user";
 import { ExtensionAssetConflictError } from "../be/extensions/assets";
@@ -28,6 +32,12 @@ import {
   uninstallExtension,
 } from "../extensions/lifecycle";
 import { ExtensionConfigError } from "../extensions/loader";
+import {
+  activeRuntimeGrants,
+  RuntimeGrantError,
+  replaceRuntimeGrants,
+  revokeRuntimeGrants,
+} from "../extensions/runtime-grants";
 import {
   can,
   LEGACY_RULES,
@@ -357,6 +367,103 @@ const activateVersionRoute = route({
   rbac: { permission: "extension.activate" },
 });
 
+const ExtensionRuntimeGrantsSchema = z
+  .object({
+    extensionId: z.string(),
+    activeVersion: z.number().int(),
+    activeContentHash: z
+      .string()
+      .nullable()
+      .describe(
+        "Content hash of the active version snapshot. Send it with `activeVersion` to grant. Null when the snapshot is missing.",
+      ),
+    operations: z
+      .array(z.string())
+      .describe("Granted operations of the active version and content hash, sorted"),
+    grantedBy: z
+      .string()
+      .nullable()
+      .describe("User who set the grants. Null for the operator key or without grants."),
+    grantedAt: z.string().nullable().describe("When the grants were set. Null without grants."),
+  })
+  .openapi("ExtensionRuntimeGrants");
+
+const RUNTIME_GRANTS_NOTE = `Supported operations: ${EXTENSION_RUNTIME_OPERATIONS.map((op) => `\`${op}\``).join(", ")}, and \`kv-namespace:ext:<namespace>\` for one exact shared KV namespace. Grants are not enforced yet: an extension still acts through its \`ext:\` agent.`;
+
+/** Who may change grants (the `extension.grant` rule in src/rbac/legacy-policy.ts). */
+const RUNTIME_GRANTS_WRITERS =
+  "With RBAC on, only a user with the admin role may call it: the operator key gets 403 (`requires an admin user`), so each change names a person. With RBAC off, the operator key and dashboard users may call it. Agents, Leads included, always get 403.";
+
+const runtimeGrantsGetRoute = route({
+  method: "get",
+  path: "/api/extensions/{id}/runtime-grants",
+  pattern: ["api", "extensions", null, "runtime-grants"],
+  operationId: "extensions_runtime_grants_get",
+  summary: "List the runtime grants of an extension",
+  description: `Returns the operations granted to the active version and its content hash. Readable like the other extension routes. ${RUNTIME_GRANTS_NOTE}`,
+  tags: ["Extensions"],
+  params: idParamsSchema,
+  responses: {
+    200: { description: "Runtime grants", schema: ExtensionRuntimeGrantsSchema },
+    404: { description: "Extension not found" },
+  },
+});
+
+const runtimeGrantsPutRoute = route({
+  method: "put",
+  path: "/api/extensions/{id}/runtime-grants",
+  pattern: ["api", "extensions", null, "runtime-grants"],
+  operationId: "extensions_runtime_grants_replace",
+  summary: "Replace the runtime grants of an extension",
+  description: `Replaces every grant of the installation with \`operations\` (at most ${MAX_RUNTIME_GRANTS}). An empty list revokes every grant. Send \`version\` and \`contentHash\` from \`activeVersion\` and \`activeContentHash\` of \`GET /api/extensions/{id}/runtime-grants\`: the grants bind to that version and content. When another version becomes active (an upgrade or a rollback), every grant is deleted. An old version never gets its old grants back. ${RUNTIME_GRANTS_WRITERS} ${RUNTIME_GRANTS_NOTE}`,
+  tags: ["Extensions"],
+  params: idParamsSchema,
+  body: z
+    .object({
+      version: z.number().int().min(1).describe("The active version that the caller reviewed"),
+      contentHash: z.string().min(1).describe("The content hash of that version"),
+      operations: z
+        .array(z.string())
+        .max(MAX_RUNTIME_GRANTS)
+        .describe("The complete new list of granted operations"),
+    })
+    .strict(),
+  responses: {
+    200: { description: "The stored runtime grants", schema: ExtensionRuntimeGrantsSchema },
+    400: { description: "Invalid body or an unknown operation" },
+    403: {
+      description:
+        "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
+    },
+    404: { description: "Extension not found" },
+    409: { description: "The version or content hash is not the active one" },
+  },
+  rbac: { permission: "extension.grant" },
+});
+
+const runtimeGrantsDeleteRoute = route({
+  method: "delete",
+  path: "/api/extensions/{id}/runtime-grants",
+  pattern: ["api", "extensions", null, "runtime-grants"],
+  operationId: "extensions_runtime_grants_revoke",
+  summary: "Revoke the runtime grants of an extension",
+  description: `Deletes every grant of the installation, for all versions. ${RUNTIME_GRANTS_WRITERS}`,
+  tags: ["Extensions"],
+  params: idParamsSchema,
+  responses: {
+    200: {
+      description: "The runtime grants after the revoke",
+      schema: ExtensionRuntimeGrantsSchema,
+    },
+    403: {
+      description:
+        "Permission denied: an agent, a user without the admin role, or the operator key while RBAC is on",
+    },
+    404: { description: "Extension not found" },
+  },
+  rbac: { permission: "extension.grant" },
+});
+
 /** Operator-supplied config may carry tokens; scrub before it leaves the API. */
 function redactExtension<T extends { configJson: string }>(extension: T): T {
   return { ...extension, configJson: scrubSecrets(extension.configJson) };
@@ -433,7 +540,7 @@ async function requirePermission(
   callerAgentId: string | undefined,
   verb: Extract<
     PermissionVerb,
-    "extension.write" | "extension.activate" | "extension.install.inline"
+    "extension.write" | "extension.activate" | "extension.install.inline" | "extension.grant"
   >,
   resource: RbacResource = { kind: "none" },
 ): Promise<RbacPrincipal | null> {
@@ -647,6 +754,54 @@ export async function handleExtensions(
       manifest: ExtensionManifestSchema.parse(JSON.parse(extension.manifestJson)),
       files: await getExtensionFiles(extension.id),
     });
+    return true;
+  }
+
+  if (runtimeGrantsGetRoute.match(req.method, pathSegments)) {
+    const parsed = await runtimeGrantsGetRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const extension = await getExtensionById(parsed.params.id);
+    if (!extension) {
+      jsonError(res, "Extension not found", 404);
+      return true;
+    }
+    runtimeGrantsGetRoute.respond(res, 200, await activeRuntimeGrants(extension));
+    return true;
+  }
+
+  if (runtimeGrantsPutRoute.match(req.method, pathSegments)) {
+    const parsed = await runtimeGrantsPutRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    // The permission check runs before the lookup, so an agent learns nothing about ids.
+    const resource: RbacResource = { kind: "extension", extensionId: parsed.params.id };
+    if (!(await requirePermission(req, res, agentId, "extension.grant", resource))) return true;
+    try {
+      const grants = await replaceRuntimeGrants({
+        extensionId: parsed.params.id,
+        version: parsed.body.version,
+        contentHash: parsed.body.contentHash,
+        operations: parsed.body.operations,
+        actor: await resolveHttpAuditUserId(req, undefined),
+      });
+      runtimeGrantsPutRoute.respond(res, 200, grants);
+    } catch (error) {
+      if (!(error instanceof RuntimeGrantError)) throw error;
+      jsonError(res, error.message, error.status);
+    }
+    return true;
+  }
+
+  if (runtimeGrantsDeleteRoute.match(req.method, pathSegments)) {
+    const parsed = await runtimeGrantsDeleteRoute.parse(req, res, pathSegments, queryParams);
+    if (!parsed) return true;
+    const resource: RbacResource = { kind: "extension", extensionId: parsed.params.id };
+    if (!(await requirePermission(req, res, agentId, "extension.grant", resource))) return true;
+    try {
+      runtimeGrantsDeleteRoute.respond(res, 200, await revokeRuntimeGrants(parsed.params.id));
+    } catch (error) {
+      if (!(error instanceof RuntimeGrantError)) throw error;
+      jsonError(res, error.message, error.status);
+    }
     return true;
   }
 

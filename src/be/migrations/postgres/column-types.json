@@ -883,6 +883,17 @@
         "evidence": "src/be/extensions/assets.ts:731/740 toISOString -> extensions.ts:412-422 upsert and :432 UPDATE; DEFAULT datetime('now') never used"
       }
     },
+    "extension_permissions": {
+      "createdAt": {
+        "class": "timestamptz",
+        "format": "iso-ms-z",
+        "evidence": "packages/storage/src/repositories/extensions.ts replacePermissions binds now from src/extensions/runtime-grants.ts new Date().toISOString(); no DEFAULT"
+      },
+      "version": {
+        "class": "bigint",
+        "evidence": "packages/storage/src/repositories/extensions.ts replacePermissions binds the active extension version number (src/extensions/runtime-grants.ts)"
+      }
+    },
     "extension_runs": {
       "createdAt": {
         "class": "timestamptz",

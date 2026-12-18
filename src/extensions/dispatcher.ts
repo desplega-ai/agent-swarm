@@ -91,6 +91,12 @@ class ExtensionTimeoutError extends Error {
   }
 }
 
+/** One operation the swarm denied to a running handler. Holds no arguments and no values. */
+export type ExtensionDenial = { operation: string };
+export type ExtensionDenialRecorder = (denial: ExtensionDenial) => void;
+
+const MAX_RECORDED_DENIALS = 8;
+
 function positiveEnv(name: string, fallback: number): number {
   const value = Number(process.env[name]);
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
@@ -274,6 +280,31 @@ async function writeRun(
   }
 }
 
+/**
+ * One `error` row that names the operations the swarm denied during a handler run, also when
+ * the hook caught the denial or ignored the failed result. Record only: the run keeps its own
+ * outcome and row, and the failure count does not change. PR 6a makes a denial fail the run
+ * and count toward auto-disable.
+ */
+async function recordDenials(
+  loaded: LoadedExtension,
+  event: keyof SwarmEventMap,
+  operations: ReadonlySet<string>,
+  durationMs: number,
+  payload: unknown,
+): Promise<void> {
+  if (operations.size === 0) return;
+  const names = [...operations].map((op) => JSON.stringify(op)).join(", ");
+  await writeRun(
+    loaded,
+    event,
+    "error",
+    durationMs,
+    `The swarm denied the extension ${operations.size === 1 ? "operation" : "operations"} ${names}. This entry records the denial only: the run keeps its result and no failure is counted.`,
+    runContext(event, payload),
+  );
+}
+
 async function markSuccess(loaded: LoadedExtension): Promise<void> {
   if (loaded.record.consecutiveFailures === 0 && loaded.record.lastError === null) return;
   try {
@@ -339,6 +370,12 @@ async function runHandler(
   const controller = new AbortController();
   const startedAt = Date.now();
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  // Denials of this run only, recorded after it settles. A late call records nothing.
+  const denials = new Set<string>();
+  let recording = true;
+  const recordDenial: ExtensionDenialRecorder = ({ operation }) => {
+    if (recording && denials.size < MAX_RECORDED_DENIALS) denials.add(operation);
+  };
   try {
     const timeoutPromise = new Promise<never>((_, reject) => {
       timeout = setTimeout(
@@ -356,7 +393,10 @@ async function runHandler(
         try {
           const result = await Promise.race([
             Promise.resolve().then(() =>
-              handler.handler(payload as never, buildCtx(loaded, event, controller.signal)),
+              handler.handler(
+                payload as never,
+                buildCtx(loaded, event, controller.signal, recordDenial),
+              ),
             ),
             timeoutPromise,
           ]);
@@ -376,6 +416,9 @@ async function runHandler(
             error instanceof ExtensionTimeoutError ? "timeout" : "error",
           );
           throw error;
+        } finally {
+          // Operation names only, so traces can count denials before they fail runs.
+          if (denials.size > 0) span.setAttribute("extension.denials", [...denials].join(","));
         }
       },
       {
@@ -384,9 +427,13 @@ async function runHandler(
         "extension.event": event,
       },
     );
+    recording = false;
     const durationMs = Date.now() - startedAt;
+    await recordDenials(loaded, event, denials, durationMs, payload);
     return { ok: true, result, durationMs };
   } catch (error) {
+    recording = false;
+    await recordDenials(loaded, event, denials, Date.now() - startedAt, payload);
     await markFailure(loaded, event, error, Date.now() - startedAt, payload);
     return { ok: false };
   } finally {
@@ -429,6 +476,8 @@ function mergePayload(
 export function registerLoaded(loaded: LoadedExtension): void {
   unregister(loaded.record.id);
   registry.set(loaded.record.id, loaded);
+  // Runtime grants (src/extensions/runtime-grants.ts) are not read here yet. PR 6a removes
+  // this Lead equivalence and resolves an extension principal from `activeRuntimeGrants`.
   if (loaded.record.agentId) {
     extensionAgentIds.add(loaded.record.agentId);
     extensionByAgent.set(loaded.record.agentId, loaded.record.id);
