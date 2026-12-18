@@ -2,9 +2,11 @@ import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { createSkill, getAgentById } from "@/be/db";
+import { getAgentHeader } from "@/be/db";
+import { ResourceForbiddenError } from "@/be/resources/errors";
+import { assertCanInstallRemoteSkill, installRemoteSkillFor } from "@/be/resources/skills";
 import { fetchRemoteSkillFile } from "@/github/skill-file";
-import { can } from "@/rbac";
+import type { RbacPrincipal } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillInstallRemoteTool = (server: McpServer) => {
@@ -39,25 +41,16 @@ export const registerSkillInstallRemoteTool = (server: McpServer) => {
         return toolErr("Agent ID not found.");
       }
 
-      // Only leads can install global/swarm remote skills
-      const agent = await getAgentById(requestInfo.agentId);
-      const decision = can({
-        principal: {
-          kind: "agent",
-          agentId: requestInfo.agentId,
-          isLead: agent?.isLead ?? false,
-        },
-        verb: "skill.install.global",
-        resource: { kind: "none" },
-        source: "mcp",
-      });
-      if (!decision.allow) {
-        return toolErr("Only lead agents can install remote skills.", {
-          data: { yourAgentId: requestInfo.agentId },
-        });
-      }
+      const agent = await getAgentHeader(requestInfo.agentId);
+      const principal: RbacPrincipal = {
+        kind: "agent",
+        agentId: requestInfo.agentId,
+        isLead: agent?.isLead === true,
+      };
 
       try {
+        assertCanInstallRemoteSkill(principal, "mcp");
+
         const branch = "main";
         const filePath = args.sourcePath ? `${args.sourcePath}/SKILL.md` : "SKILL.md";
         const rawUrl = `https://raw.githubusercontent.com/${args.sourceRepo}/${branch}/${filePath}`;
@@ -87,44 +80,52 @@ export const registerSkillInstallRemoteTool = (server: McpServer) => {
           description = parsed.description;
           parsedMeta = parsed;
         } else {
-          // Complex skill — use repo/path as name
+          // Complex skill: use repo/path as name
           name = args.sourcePath
             ? args.sourcePath.split("/").pop() || args.sourceRepo
             : args.sourceRepo.split("/").pop() || args.sourceRepo;
           description = `Complex skill from ${args.sourceRepo}`;
         }
 
-        const skill = await createSkill({
-          name,
-          description,
-          content,
-          type: "remote",
-          scope: args.scope ?? "global",
-          sourceUrl: rawUrl,
-          sourceRepo: args.sourceRepo,
-          sourcePath: args.sourcePath,
-          sourceBranch: branch,
-          sourceHash: sourceHash ?? undefined,
-          isComplex: args.isComplex ?? false,
-          allowedTools: parsedMeta.allowedTools,
-          model: parsedMeta.model,
-          effort: parsedMeta.effort,
-          context: parsedMeta.context,
-          agent: parsedMeta.agent,
-          disableModelInvocation: parsedMeta.disableModelInvocation,
-          userInvocable: parsedMeta.userInvocable,
-          createdByAgentId: requestInfo.agentId,
-          createdBy: await resolveTaskAuditUserId(
-            requestInfo.auditSourceTaskId,
-            requestInfo.agentId,
-          ),
-        });
+        const skill = await installRemoteSkillFor(
+          principal,
+          {
+            name,
+            description,
+            content,
+            type: "remote",
+            scope: args.scope ?? "global",
+            sourceUrl: rawUrl,
+            sourceRepo: args.sourceRepo,
+            sourcePath: args.sourcePath,
+            sourceBranch: branch,
+            sourceHash: sourceHash ?? undefined,
+            isComplex: args.isComplex ?? false,
+            allowedTools: parsedMeta.allowedTools,
+            model: parsedMeta.model,
+            effort: parsedMeta.effort,
+            context: parsedMeta.context,
+            agent: parsedMeta.agent,
+            disableModelInvocation: parsedMeta.disableModelInvocation,
+            userInvocable: parsedMeta.userInvocable,
+            createdByAgentId: requestInfo.agentId,
+            createdBy: await resolveTaskAuditUserId(
+              requestInfo.auditSourceTaskId,
+              requestInfo.agentId,
+            ),
+          },
+          { source: "mcp" },
+        );
 
         return toolOk(`Installed remote skill "${skill.name}".`, {
           details: `Installed remote skill "${skill.name}" from ${args.sourceRepo}`,
           data: { yourAgentId: requestInfo.agentId, skill },
         });
       } catch (error) {
+        // Mapped here: resourceErrorToToolErr drops the data.yourAgentId and details main returned.
+        if (error instanceof ResourceForbiddenError) {
+          return toolErr(error.toolMessage, { data: { yourAgentId: requestInfo.agentId } });
+        }
         const message = error instanceof Error ? error.message : "Unknown error";
         return toolErr(`Failed: ${message}`, { data: { yourAgentId: requestInfo.agentId } });
       }

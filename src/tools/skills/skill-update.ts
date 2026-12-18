@@ -2,12 +2,11 @@ import { parseSkillContent } from "@desplega/extensions/skill-parser";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { getAgentById, getSkillById, updateSkill } from "@/be/db";
-import { can } from "@/rbac";
+import { getAgentHeader, getSkillById } from "@/be/db";
+import { ResourceForbiddenError, ResourceNotFoundError } from "@/be/resources/errors";
+import { assertCanUpdateSkill, type SkillUpdateData, updateSkillFor } from "@/be/resources/skills";
+import type { RbacPrincipal } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
-
-const SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE =
-  "This skill is system-managed and cannot be edited from the UI; it is re-seeded on each start. Fork it under a new name to customize.";
 
 export const registerSkillUpdateTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -48,31 +47,16 @@ export const registerSkillUpdateTool = (server: McpServer) => {
           return toolErr("Skill not found.", { data: { yourAgentId: requestInfo.agentId } });
         }
 
-        // Only owner or lead can update
-        const agent = await getAgentById(requestInfo.agentId);
-        const updateDecision = can({
-          principal: {
-            kind: "agent",
-            agentId: requestInfo.agentId,
-            isLead: agent?.isLead ?? false,
-          },
-          verb: "skill.update.any",
-          resource: { kind: "owned", ownerAgentId: existing.ownerAgentId },
-          source: "mcp",
-        });
-        if (!updateDecision.allow) {
-          return toolErr("Only the owning agent or lead can update this skill.", {
-            data: { yourAgentId: requestInfo.agentId },
-          });
-        }
+        const agent = await getAgentHeader(requestInfo.agentId);
+        const principal: RbacPrincipal = {
+          kind: "agent",
+          agentId: requestInfo.agentId,
+          isLead: agent?.isLead === true,
+        };
+        // The request as sent: a system-default skill refuses a scope even when it is unchanged.
+        assertCanUpdateSkill(principal, existing, args, "mcp");
 
-        if (existing.systemDefault && (args.content !== undefined || args.scope !== undefined)) {
-          return toolErr(SYSTEM_DEFAULT_SKILL_LOCKED_MESSAGE, {
-            data: { yourAgentId: requestInfo.agentId },
-          });
-        }
-
-        const updates: Parameters<typeof updateSkill>[1] = {};
+        const updates: SkillUpdateData = {};
 
         if (args.content !== undefined) {
           const parsed = parseSkillContent(args.content);
@@ -93,47 +77,39 @@ export const registerSkillUpdateTool = (server: McpServer) => {
         }
 
         if (args.scope !== undefined && args.scope !== existing.scope) {
-          // Promoting to swarm scope is the skill-approval path — only leads may do it.
-          if (
-            args.scope === "swarm" &&
-            !can({
-              principal: {
-                kind: "agent",
-                agentId: requestInfo.agentId,
-                isLead: agent?.isLead ?? false,
-              },
-              verb: "skill.promote.swarm",
-              resource: { kind: "owned", ownerAgentId: existing.ownerAgentId },
-              source: "mcp",
-            }).allow
-          ) {
-            return toolErr("Only lead agents can promote a skill to swarm scope.", {
-              details: 'Use "skill-publish" to request approval.',
-              data: { yourAgentId: requestInfo.agentId },
-            });
-          }
           updates.scope = args.scope;
         }
 
-        const skill = await updateSkill(args.skillId, {
-          ...updates,
-          updatedByAgentId: requestInfo.agentId,
-          updatedBy: await resolveTaskAuditUserId(
-            requestInfo.auditSourceTaskId,
-            requestInfo.agentId,
-          ),
-        });
-        if (!skill) {
-          return toolErr("Update failed.", {
-            details: "Failed to update skill.",
-            data: { yourAgentId: requestInfo.agentId },
-          });
-        }
+        const skill = await updateSkillFor(
+          principal,
+          args.skillId,
+          {
+            ...updates,
+            updatedByAgentId: requestInfo.agentId,
+            updatedBy: await resolveTaskAuditUserId(
+              requestInfo.auditSourceTaskId,
+              requestInfo.agentId,
+            ),
+          },
+          { source: "mcp" },
+        );
 
         return toolOk(`Updated skill "${skill.name}" to version ${skill.version}.`, {
           data: { yourAgentId: requestInfo.agentId, skill },
         });
       } catch (error) {
+        // Mapped here: resourceErrorToToolErr drops the data.yourAgentId and details main returned.
+        if (error instanceof ResourceNotFoundError) {
+          return toolErr(error.toolMessage, { data: { yourAgentId: requestInfo.agentId } });
+        }
+        if (error instanceof ResourceForbiddenError) {
+          return toolErr(error.toolMessage, {
+            ...(error.verb === "skill.promote.swarm"
+              ? { details: 'Use "skill-publish" to request approval.' }
+              : {}),
+            data: { yourAgentId: requestInfo.agentId },
+          });
+        }
         const message = error instanceof Error ? error.message : "Unknown error";
         return toolErr(`Failed: ${message}`, { data: { yourAgentId: requestInfo.agentId } });
       }
