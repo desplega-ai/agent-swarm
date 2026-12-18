@@ -1,6 +1,6 @@
 # Delegate Work
 
-The session model (Opus 5.5 by default) is the orchestrator. It thinks, designs, schedules, reviews, commits, and talks to the user. Delegate the rest to the cheapest executor that clears the quality bar. Codex types, Claude judges.
+The session model (Opus 5.5 by default) is the orchestrator. It thinks, designs, schedules, reviews, commits, and talks to the user. Delegate a slice when it is well specified and big enough that delegating saves more than the prompt and the review cost. The routing table names the cheapest executor that clears the quality bar for each kind of work.
 
 Use this skill for each ad-hoc sub-agent and for plan execution. Inside `desplega:implementing`, only the executor choice changes. Its autonomy modes, checkpoints, plan bookkeeping, and commit rule stay.
 
@@ -11,7 +11,7 @@ Use this skill for each ad-hoc sub-agent and for plan execution. Inside `despleg
 | Orchestration, specs, the final verdict | the session model, never delegated |
 | Code from a frozen spec | Codex `gpt-6.2-sol`, effort `medium`; `xhigh` for hard slices |
 | UI and UX implementation | Fable 5.2 |
-| Reviews | Codex `gpt-6.2-astra`, effort `high`, next to the two Claude review axes |
+| Second-opinion review (large, security-sensitive or cross-cutting diff) | Codex `gpt-6.2-astra`, effort `high` |
 | Small or routine sub-agent work | Sonnet 5.5 |
 | Search, locate, digests | Haiku 5.5 |
 | Trivial mechanical edits | Codex `gpt-6-luna` |
@@ -22,7 +22,7 @@ Use this skill for each ad-hoc sub-agent and for plan execution. Inside `despleg
 
 - **Session model**: stay in the main session.
 - **Fable 5.2**: `Agent` with `model: "fable"`, in the background. Fable also takes hard problems: long-horizon reasoning, novel architecture with many unknowns, high-stakes design calls, and work that Opus 5.5 got wrong twice. For those, tell the user to switch with `/model`, or spawn a focused Fable `Agent` and judge its answer in the main session.
-- **Sonnet 5.5**: `Agent` with `model: "sonnet"`. Routine work includes the two Claude review axes per phase, API-level QA and E2E agents, and plan-verification agents.
+- **Sonnet 5.5**: `Agent` with `model: "sonnet"`. Routine work includes the two Claude review axes when you fan them out, API-level QA and E2E agents, and plan-verification agents.
 - **Opus 5.5**: `Agent` with `model: "opus"`. Use it for the two Claude review axes on a complex, security-sensitive, or cross-cutting diff. Use it also for browser E2E (drive local URLs with a browser-automation agent, unless the user says otherwise).
 - **Haiku 5.5**: `Explore` or locator agents with `model: "haiku"`. Haiku also does plan-structure validation, log and test-output triage, and bounded mechanical edits that need session tools (MCP, browser, secrets), so Codex cannot take them. Give it an exact edit list, with no feature code and no design calls. Escalate to Sonnet on the first miss.
 - **A script**: bulk mechanical call sequences (about 10 or more similar tool or API calls, or a fan-out over a list). Write a throwaway script. It is the cheapest executor: one summary enters the context, and the raw payloads do not.
@@ -102,14 +102,14 @@ Clean up each worktree when its slice is merged or abandoned: `git worktree remo
 - Codex cannot `git commit` inside a linked worktree (the index lives under the main repo's `.git`, so it gets EPERM). Tell it not to commit. The orchestrator commits.
 - Parallel Claude agents in one tree need strict file fences. Each one commits only its own paths and never runs `git add -A`.
 
-## Verify (Claude judges, always)
+## Verify
 
 - Read the full diff and judge it like a contributor PR. Codex and sub-agent claims are advisory.
 - Run the phase verification commands yourself when the report is ambiguous.
 - After a change to a web service layer, probe the running dev server. Unit tests miss RSC import crashes.
 - When Codex, or any executor other than Fable 5.2 or the session model, touched a UI, run the UI check of `desplega:engineering-standards`. Fix spacing, copy, and empty states yourself.
-- Before the phase closes, run the per-phase review with `desplega:code-reviewing`. Its two axes (Standards and Spec) run as parallel Sonnet or Opus sub-agents. Report the two axes separately.
-- When Codex is available, run a `gpt-6.2-astra` `high` review in parallel with the two Claude axes. Send the review prompt through the harness delegation tool. Without that tool, use `codex-exec.sh` or `codex exec review`. Then join them: dedupe the findings, drop false positives, and rank the rest. The join and the final verdict stay in the main session. Each review has more than one executor and always runs.
+- Run `desplega:code-reviewing` on the review schedule the caller chose, and report its two axes (Standards and Spec) separately. Inside `desplega:implementing`, follow its Setup step 3: "After each phase" reviews every phase diff, "Only at the end" reviews the final branch once, "Off" runs no automatic review, and Autopilot reviews the final branch once plus each phase the plan marks high-risk. Outside `desplega:implementing`, review once on the final branch.
+- When a review runs on a large, security-sensitive or cross-cutting diff, add a `gpt-6.2-astra` `high` second opinion when Codex is available. Send the review prompt through the harness delegation tool. Without that tool, use `codex-exec.sh` or `codex exec review`. Then join the reviews: dedupe the findings, drop false positives, and rank the rest. The join and the final verdict stay in the main session.
 
 ## Failure and mismatch handling
 
