@@ -54,6 +54,8 @@ import { formatBytes } from "@/lib/format-bytes";
 import { scrubSecretText } from "@/lib/scrub-secrets";
 import { parseSwarmLink, withoutLinkedUrls } from "@/lib/swarm-links";
 import { cn } from "@/lib/utils";
+import { TERMINAL_STATUSES } from "../../lib/task-activity";
+import { useSessionPaneActive } from "../sessions/session-pane-active";
 
 /**
  * Per-row resolution mirrors `resolveAttachmentDisplay` in `src/slack/blocks.ts`.
@@ -867,12 +869,15 @@ export function TaskPromptAttachments({
   linkedText?: string | null;
   className?: string;
 }) {
-  const listQuery = useTaskAttachments(taskId, attachments, { status });
+  const paneActive = useSessionPaneActive();
+  const batchedTerminal =
+    status !== undefined && TERMINAL_STATUSES.has(status) && attachments !== undefined;
+  const listQuery = useTaskAttachments(taskId, attachments, { status, enabled: paneActive });
   const rows = useMemo(() => {
-    const all = listQuery.data?.attachments ?? attachments ?? [];
+    const all = batchedTerminal ? attachments : (listQuery.data?.attachments ?? attachments ?? []);
     const mine = from ? all.filter((a) => isPersonUpload(a) === (from === "person")) : all;
     return withoutLinkedUrls(mine, linkedText);
-  }, [attachments, from, linkedText, listQuery.data?.attachments]);
+  }, [attachments, batchedTerminal, from, linkedText, listQuery.data?.attachments]);
 
   if (rows.length === 0) return null;
 
@@ -1000,7 +1005,8 @@ export function TaskAttachmentsSection({
   linkedText?: string | null;
   className?: string;
 }) {
-  const listQuery = useTaskAttachments(taskId, attachments);
+  const paneActive = useSessionPaneActive();
+  const listQuery = useTaskAttachments(taskId, attachments, { enabled: paneActive });
   const remove = useDeleteAttachment(taskId);
 
   const rows = useMemo(

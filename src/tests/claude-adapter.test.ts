@@ -41,7 +41,7 @@ function makeFakeProc(): ReturnType<typeof Bun.spawn> {
   } as unknown as ReturnType<typeof Bun.spawn>;
 }
 
-describe("ClaudeSession spawn env — reasoning_effort", () => {
+describe("ClaudeSession spawn env", () => {
   let spawnSpy: ReturnType<typeof spyOn>;
   let spawnedEnvs: Array<Record<string, string> | undefined>;
 
@@ -71,6 +71,60 @@ describe("ClaudeSession spawn env — reasoning_effort", () => {
   afterEach(() => {
     spawnSpy.mockRestore();
   });
+
+  for (const [label, overrides, expected, lookups] of [
+    ["disabled", { CLAUDE_PROMPT_CACHE_TTL_DYNAMIC: "false" }, undefined, 0],
+    ["explicit", { CLAUDE_CODE_PROMPT_CACHE_TTL: "1h" }, "1h", 0],
+    ["forced", { FORCE_PROMPT_CACHING_5M: "1" }, undefined, 0],
+    ["warm", {}, "5m", 1],
+    ["cold", {}, "1h", 1],
+    ["timeout", {}, undefined, 1],
+  ] as const) {
+    test(`dynamic prompt cache TTL: ${label}`, async () => {
+      const requests: string[] = [];
+      const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async (
+        input: Parameters<typeof fetch>[0],
+      ) => {
+        const url = String(input);
+        if (!url.includes("/prompt-cache-ttl")) return Response.json([]);
+        requests.push(url);
+        if (label === "timeout") throw new DOMException("Timed out", "TimeoutError");
+        return Response.json({ ttl: label === "cold" ? "1h" : "5m" });
+      }) as typeof fetch);
+      try {
+        const env = { ...CLEAN_ENV, CLAUDE_PROMPT_CACHE_TTL_DYNAMIC: "true", ...overrides };
+        const config = makeConfig({ env });
+        await new ClaudeAdapter(async () => {}).createSession(config);
+        expect(requests).toEqual(
+          lookups
+            ? [
+                `${config.apiUrl}/api/agents/${config.agentId}/prompt-cache-ttl?taskId=${config.taskId}`,
+              ]
+            : [],
+        );
+        expect(spawnedEnvs).toHaveLength(1);
+        expect(spawnedEnvs[0]?.CLAUDE_CODE_PROMPT_CACHE_TTL).toBe(expected);
+        if (label === "timeout") expect(spawnedEnvs[0]?.ENABLE_PROMPT_CACHING_1H).toBe("1");
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+  }
+
+  for (const [label, overrides, expected] of [
+    ["default", {}, "5m"],
+    ["explicit", { CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL: "1h" }, "1h"],
+  ] as const) {
+    test(`sub-agent prompt cache TTL: ${label}`, async () => {
+      await new ClaudeAdapter(async () => {}).createSession(
+        makeConfig({ env: { ...CLEAN_ENV, ...overrides } }),
+      );
+      expect(spawnedEnvs).toHaveLength(1);
+      expect(spawnedEnvs[0]?.CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL).toBe(expected);
+      expect(spawnedEnvs[0]?.CLAUDE_CODE_PROMPT_CACHE_TTL).toBeUndefined();
+      expect(spawnedEnvs[0]?.ENABLE_PROMPT_CACHING_1H).toBe("1");
+    });
+  }
 
   test("reasoningEffort: 'high' on claude-opus-4-8 sets CLAUDE_CODE_EFFORT_LEVEL", async () => {
     const adapter = new ClaudeAdapter(async () => {});

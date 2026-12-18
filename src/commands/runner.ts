@@ -62,6 +62,7 @@ import { loadAllCodexOAuthSlots } from "../providers/codex-oauth/storage.js";
 import {
   type CostData,
   createProviderAdapter,
+  type ProviderAdapter,
   type ProviderEvent,
   type ProviderResult,
   type ProviderSession,
@@ -2887,6 +2888,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
     progress?: string;
     attachments?: unknown[];
     outputSchema?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
     claudeSessionId?: string;
     provider?: ProviderName;
     providerMeta?: Record<string, unknown>;
@@ -2934,6 +2936,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
         progress?: string;
         attachments?: unknown[];
         outputSchema?: Record<string, unknown>;
+        metadata?: Record<string, unknown>;
         claudeSessionId?: string;
         provider?: ProviderName;
         providerMeta?: Record<string, unknown>;
@@ -5381,6 +5384,32 @@ function implicitCloseActiveToolSpans(
  * Start a provider session for a task. The new-task and resumed-task paths of
  * the poll loop both start here; exported so tests can drive that boundary.
  */
+/**
+ * Invoke an adapter's optional `resolveTaskMetadata` hook before session
+ * creation. Harnesses without the hook fail safe and log an error when known
+ * harness hints (such as `metadata.nativeAgent`) are set.
+ */
+export async function applyAdapterTaskMetadata(
+  adapter: Pick<ProviderAdapter, "name" | "resolveTaskMetadata">,
+  config: ProviderSessionConfig,
+  role: string,
+): Promise<void> {
+  const metadata = config.taskMetadata;
+  if (!metadata || Object.keys(metadata).length === 0) return;
+  if (adapter.resolveTaskMetadata) {
+    const result = await adapter.resolveTaskMetadata(metadata, config);
+    for (const warning of result?.warnings ?? []) {
+      console.error(`[${role}] [${adapter.name}] ${warning}`);
+    }
+    return;
+  }
+  if (metadata.nativeAgent !== undefined) {
+    console.error(
+      `[${role}] Task ${config.taskId.slice(0, 8)} requested metadata.nativeAgent=${JSON.stringify(metadata.nativeAgent)}, but harness "${adapter.name}" does not support native agent selection. Continuing with default persona.`,
+    );
+  }
+}
+
 export async function spawnProviderProcess(
   adapter: Awaited<ReturnType<typeof createProviderAdapter>>,
   opts: {
@@ -5421,6 +5450,8 @@ export async function spawnProviderProcess(
     credentialAllowlist?: Record<string, string[]>;
     /** The task's effective outputSchema; codex enforces it natively. */
     outputSchema?: Record<string, unknown>;
+    /** Caller-supplied, harness-agnostic task metadata. */
+    taskMetadata?: Record<string, unknown>;
     /** Claim epoch from the server's poll/claim response for stale-attempt rejection. */
     claimEpoch?: number;
     /** The task's `secretEnv` (env var name to config key). The values are fetched here, for this task's env only. */
@@ -5746,12 +5777,14 @@ export async function spawnProviderProcess(
     reasoningEffort: reasoningEffortOverride,
     onPromptSkill: skillInvokes.promptSkill,
     outputSchema: opts.outputSchema,
+    taskMetadata: opts.taskMetadata,
   };
 
   // Both new and resumed tasks reach this boundary with the current harness
   // and resolved env. The caller fails the task and removes its active session
   // if a dependency is missing, before any provider session starts.
   await validateProviderDependencies(opts.harnessProvider, config);
+  await applyAdapterTaskMetadata(adapter, config, opts.role);
 
   // Create the long-lived `worker.session` span up front so the provider
   // session — and the harness subprocess it spawns — is created within its
@@ -8773,6 +8806,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               localBlocks: state.modelWindowBlocks,
               compositionParts: resumeSession.parts,
               outputSchema: normalizeOutputSchema(task.outputSchema),
+              taskMetadata: task.metadata,
               resolvedProfile: task.resolvedProfile,
               credentialAllowlist: task.credentialAllowlist,
               claimEpoch: task.claimEpoch,
@@ -9532,6 +9566,9 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                     outputSchema: normalizeOutputSchema(
                       (trigger.task as { outputSchema?: unknown } | undefined)?.outputSchema,
                     ),
+                    taskMetadata: (
+                      trigger.task as { metadata?: Record<string, unknown> } | undefined
+                    )?.metadata,
                     resolvedProfile: (trigger.task as { resolvedProfile?: string } | undefined)
                       ?.resolvedProfile,
                     credentialAllowlist: (

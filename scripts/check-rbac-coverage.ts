@@ -41,13 +41,14 @@ const REPO_ROOT = join(import.meta.dir, "..");
  * file importing one of these counts as gated.
  */
 const GATE_HELPER_SPECIFIERS = [
-  "tools/write-gate", // denyUnless checks restricted writes.
-  "worker-write-restriction", // canWriteSchedule checks edits and deletes, including deferrals.
+  "resources/schedules", // createSchedule / updateSchedule / deleteSchedule authorize the write.
+  "resources/workflows", // createWorkflowFor / updateWorkflowFor / patchWorkflowFor / deleteWorkflowFor authorize the write.
   "realtime/auth", // Room tools enforce namespace access through the shared guard.
   "kv-write-auth", // kv-set / kv-delete / kv-incr shared write guard
   "task-tool-ctx", // assertOwnsTask → task.read.own / task.cancel.own / task.action.own
   "workflows/approval-cancel", // cancelApprovalRequest → approval.cancel.any
   "memory/key-guard", // assertKeyWritable → memory.write.consolidated (memory-store, memory-edit)
+  "apps/builtin-actions", // runBuiltinTaskAction → task.cancel.own|any / task.reopen.any per task
 ];
 
 /**

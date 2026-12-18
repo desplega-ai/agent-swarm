@@ -171,8 +171,10 @@ async function threadRootCounts(): Promise<Map<string, number>> {
 
 /** A task's group with the list row's rule (`groupKey` on `GET /api/sessions`). */
 export async function getSessionGroupKey(task: { id: string; key: string }): Promise<string> {
+  const normalized = normalizeAssetKey(task.key);
+  if (!isSourceThreadKey(normalized)) return sessionGroupKey(normalized);
   const threadRoots = await sessionsRepo().findTaskThreadRoots(treeRules(), task.id);
-  return sessionThreadGroupKey(task.key, threadRoots ?? 0);
+  return sessionThreadGroupKey(normalized, threadRoots ?? 0);
 }
 
 /**

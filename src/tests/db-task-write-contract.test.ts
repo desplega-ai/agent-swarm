@@ -377,7 +377,6 @@ moveTaskToBacklog
 normalizeSkillFileInput
 normalizeSkillFilePath
 noteSlackOutcomeDeliveryFailure
-parseAttachmentCapabilities
 parseJsonColumn
 parseRateLimitWindowsJson
 postMessage
@@ -449,10 +448,8 @@ rowToSkill
 rowToSkillFile
 rowToSkillWithInstall
 rowToSlackMessage
-rowToSteeringMessage
 rowToSwarmConfig
 rowToSwarmRepo
-rowToTaskAttachment
 rowToTaskTemplate
 rowToUser
 rowToUserFavorite

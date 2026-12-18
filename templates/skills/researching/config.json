@@ -1,6 +1,6 @@
 {
   "category": "skills",
-  "description": "Comprehensive codebase research skill. Documents codebase as-is by spawning parallel sub-agents and synthesizing findings into research documents.",
+  "description": "Comprehensive codebase research skill. Documents codebase as-is and writes the findings into a research document. Answers a narrow question with direct reads, and spawns parallel sub-agents only for a broad question that splits into independent areas.",
   "displayName": "Researching",
   "kind": "skill",
   "name": "researching",

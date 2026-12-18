@@ -20,6 +20,7 @@ import type {
 import * as z from "zod";
 import { upsertKv } from "../be/db";
 import { bindLoopPath } from "../be/event-loop-lag";
+import { ResourceForbiddenError, ResourceNotFoundError } from "../be/resources/errors";
 import { getStorage } from "../be/storage";
 import { MCP_OVERFLOW_NAMESPACE, mcpOverflowNamespace } from "../kv-overflow";
 import { joinKvPath, type KvShapeEntry, splitKvPath, summarizeKvShape } from "../kv-view";
@@ -251,6 +252,23 @@ export const toolErr = <TData extends SwarmToolData = SwarmToolData>(
   message: string,
   extras: Omit<SwarmToolResult<TData>, "ok" | "message"> = {},
 ): SwarmToolResult<TData> => ({ ok: false, message, ...extras });
+
+/**
+ * The tool error of a refused resource operation (src/be/resources), or null
+ * when `error` is not one of its refusals. A RESTRICT_WORKER_WRITES refusal
+ * carries `data` and `reason: "worker_write_restricted"`.
+ */
+export function resourceErrorToToolErr(
+  error: unknown,
+  data: SwarmToolData = {},
+): SwarmToolResult | null {
+  if (error instanceof ResourceNotFoundError) return toolErr(error.toolMessage);
+  if (!(error instanceof ResourceForbiddenError)) return null;
+  return toolErr(
+    error.toolMessage,
+    error.restricted ? { data: { ...data, reason: "worker_write_restricted" } } : undefined,
+  );
+}
 
 /**
  * Envelope keys the registrar writes into structuredContent for every tool.

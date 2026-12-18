@@ -1,11 +1,27 @@
 import { normalizeAssetKey } from "../assets/key";
-import { getLeadAgent, recordInlineScriptRun, updateScriptRunIfRunning } from "../be/db";
+import {
+  getLeadAgent,
+  getTaskOriginChain,
+  recordInlineScriptRun,
+  updateScriptRunIfRunning,
+} from "../be/db";
 import { getScriptById } from "../be/scripts/db";
 import { getSavedScriptOwnerAgentId, runSavedScriptAsAgent } from "../be/scripts/run-saved";
 import { resolveTemplate } from "../prompts/resolver";
 import { createTaskWithSiblingAwareness } from "../tasks/sibling-awareness";
+import { ontologyChain } from "../utils/origin-chain";
+import { getCurrentRunProvenance } from "../utils/request-auth-context";
 import { scrubObject } from "../utils/secret-scrubber";
+import { checkOrigin } from "../workflows/origin-guard";
+import { matchesFilter } from "../workflows/wait-filter";
 import type { AppActionCaller } from "./action-caller";
+import {
+  type ActionParamDef,
+  type AppValidationIssue,
+  isValidColumnValue,
+  SWARM_TASK_REF,
+} from "./definition";
+import { existingRefTargets } from "./row-store";
 import type { AppRecord } from "./store";
 import { runAppSync } from "./sync";
 
@@ -26,6 +42,83 @@ const ACTION_RUN_ROOT_ERROR = "the app action script failed; its error is in the
 /** Follow-up instructions for an app action called with `followUp: true`. */
 export const APP_ACTION_REVIEW = "The app caller asked for a review of this action's result.";
 
+/** What an action declares about its input: app actions and the built-in task actions alike. */
+export type ActionInputRules = {
+  params?: Record<string, ActionParamDef>;
+  validate?: Record<string, unknown> | string;
+};
+
+/**
+ * Why `input` does not fit the action's `params` and `validate`, or `[]`.
+ * Without `params` the input stays free-form; `validate` runs only on input
+ * that passed `params`. `appId` resolves app `ref` params (null for built-ins).
+ */
+export async function actionInputIssues(
+  appId: string | null,
+  rules: ActionInputRules,
+  input: Record<string, unknown>,
+  caller: AppActionCaller,
+): Promise<AppValidationIssue[]> {
+  const issues: AppValidationIssue[] = [];
+  if (rules.params) {
+    const params = rules.params;
+    for (const key of Object.keys(input)) {
+      if (!Object.hasOwn(params, key))
+        issues.push({ path: `input.${key}`, message: "unknown param" });
+    }
+    const refs: { name: string; to: string; value: string }[] = [];
+    for (const [name, param] of Object.entries(params)) {
+      const value = Object.hasOwn(input, name) ? input[name] : undefined;
+      if (value === undefined || value === null) {
+        if (param.required) issues.push({ path: `input.${name}`, message: "required" });
+      } else if (!isValidColumnValue(param, value)) {
+        issues.push({
+          path: `input.${name}`,
+          message:
+            param.kind === "enum"
+              ? `must be one of ${param.enum?.join(", ")}`
+              : `must be a ${param.kind}`,
+        });
+      } else if (param.kind === "ref" && param.to) {
+        refs.push({ name, to: param.to, value: value as string });
+      }
+    }
+    for (const { name, to, value } of refs) {
+      const found = await existingRefTargets(appId ?? "", to, [value]);
+      if (!found.has(value)) {
+        issues.push({
+          path: `input.${name}`,
+          message: `no ${to === SWARM_TASK_REF ? "task" : `"${to}" row`} with id "${value}"`,
+        });
+      }
+    }
+  }
+  if (issues.length === 0 && rules.validate !== undefined) {
+    if (!(await matchesFilter({ input, caller }, rules.validate))) {
+      issues.push({ path: "validate", message: "input does not pass the action's validate rule" });
+    }
+  }
+  return issues;
+}
+
+/**
+ * The loop guard for an action call. It reads the calling script run's chain
+ * only: an agent working a task may repeat the action its task came from.
+ */
+export function actionOriginCheck(self: string) {
+  return checkOrigin(ontologyChain(getCurrentRunProvenance()?.objectChain), self);
+}
+
+/**
+ * The origin chain an action call extends: the calling script run token's,
+ * else the calling agent's task's.
+ */
+export async function actionCallerChain(callerTaskId: string | undefined): Promise<string[]> {
+  const tokenChain = ontologyChain(getCurrentRunProvenance()?.objectChain);
+  if (tokenChain.length || !callerTaskId) return tokenChain;
+  return getTaskOriginChain(callerTaskId);
+}
+
 export async function runAppAction({
   app,
   name,
@@ -36,6 +129,7 @@ export async function runAppAction({
   contextKey,
   caller,
   actor,
+  callerTaskId,
 }: {
   app: AppRecord;
   name: string;
@@ -56,6 +150,8 @@ export async function runAppAction({
   contextKey?: string;
   caller: AppActionCaller;
   actor: string;
+  /** Task-kind actions only: the calling agent's task, whose origin chain the new task extends. */
+  callerTaskId?: string;
 }) {
   const actions = app.definition.actions;
   if (!actions || !Object.hasOwn(actions, name)) {
@@ -63,6 +159,16 @@ export async function runAppAction({
   }
 
   const action = actions[name]!;
+  const self = `action:${app.id}/${name}`;
+  const origin = actionOriginCheck(self);
+  if (!origin.ok) {
+    return { status: 409 as const, body: { error: `origin guard: ${origin.reason}` } };
+  }
+  const callerChain = await actionCallerChain(callerTaskId);
+  const issues = await actionInputIssues(app.id, action, input, caller);
+  if (issues.length > 0) {
+    return { status: 400 as const, body: { error: "invalid action input", issues } };
+  }
 
   if (action.kind === "script") {
     const script = await getScriptById(action.scriptId);
@@ -134,8 +240,13 @@ export async function runAppAction({
         script,
         input: scriptInput,
         agentId: runAsAgentId,
-        // Untracked run: no provenance, so no child points at a missing parent.
-        ...(recorded ? { provenance: { sourceScriptRunId: runId } } : {}),
+        // The chain makes rows the script writes carry this action. An untracked
+        // run gets no sourceScriptRunId, so no child points at a missing parent.
+        provenance: {
+          ...(recorded ? { sourceScriptRunId: runId } : {}),
+          objectChain: [...callerChain, self],
+          depth: (getCurrentRunProvenance()?.depth ?? 0) + 1,
+        },
       });
     } catch (err) {
       await finish("failed");
@@ -220,7 +331,7 @@ export async function runAppAction({
             : undefined,
       contextKey,
     },
-    { origin: "app" },
+    { origin: "app", originChain: [...callerChain, self] },
   );
   return {
     status: 200 as const,

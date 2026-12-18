@@ -37,6 +37,7 @@ import { taskDisplayEffort } from "@/lib/task-model-resolution";
 import { cn, formatElapsed, formatSmartTime, parseUTCDate } from "@/lib/utils";
 import type { CallUsageTotals } from "@/logs-parser";
 import { type RailComposition, RequestCompositionSection } from "./request-composition-section";
+import { metadataValueText, parseTaskMetadata } from "./task-metadata";
 import { NARROW_ICON_TARGET, NARROW_INLINE_TARGET, NARROW_TARGET } from "./touch-targets";
 
 // Below this, harness-vs-recomputed divergence is rounding noise; above it,
@@ -222,6 +223,26 @@ function RailRow({
         className={cn("min-w-0 break-words text-data leading-5", mono && "font-mono tabular-nums")}
       >
         {children}
+      </dd>
+    </div>
+  );
+}
+
+/**
+ * One caller-supplied metadata key and its value, in `RailRow`'s columns. The
+ * key and the value can each take many lines, so the label sits at the value's
+ * first line. The narrow padding makes a one-line row 44 px tall, as the other
+ * rows are. A long key or value scrolls: the height cap cuts a line in half,
+ * which shows that there is more.
+ */
+function MetadataRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="grid grid-cols-[6rem_minmax(0,1fr)] items-start gap-x-3 py-1 @max-[60rem]:py-3">
+      <dt className="max-h-42 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-5 text-muted-foreground">
+        {label}
+      </dt>
+      <dd className="max-h-42 min-w-0 overflow-y-auto whitespace-pre-wrap break-words font-mono text-data leading-5 tabular-nums">
+        {value}
       </dd>
     </div>
   );
@@ -533,6 +554,7 @@ export function TaskDetailsRail({
       ? latestSnapshot.contextFormula
       : null;
   const harness = harnessLine(task);
+  const metadata = parseTaskMetadata(task);
   const fileCount = withoutLinkedUrls(task.attachments ?? [], task.output).length;
 
   return (
@@ -610,6 +632,17 @@ export function TaskDetailsRail({
               </span>
             </RailRow>
           ) : null}
+          {metadata.known.map((row) => (
+            <RailRow key={row.key} label={row.label} mono>
+              {/* The value is the caller's text: a long one scrolls. */}
+              <span className="block max-h-42 overflow-y-auto">{row.value}</span>
+              {row.warning ? (
+                <span className="block font-sans text-xs text-status-warning-strong">
+                  {row.warning}
+                </span>
+              ) : null}
+            </RailRow>
+          ))}
           <RailRow label={timeLabel} mono>
             <RelativeTime at={timeValue}>{formatSmartTime(timeValue)}</RelativeTime>
           </RailRow>
@@ -846,6 +879,17 @@ export function TaskDetailsRail({
             </RailRow>
           ) : null}
         </dl>
+        {/* Caller-supplied keys the UI has no row for, as the caller wrote them. */}
+        {metadata.rest.length > 0 ? (
+          <>
+            <h3 className="pt-3 pb-0.5 text-meta font-medium text-muted-foreground">Metadata</h3>
+            <dl>
+              {metadata.rest.map(([key, value]) => (
+                <MetadataRow key={key} label={key} value={metadataValueText(value)} />
+              ))}
+            </dl>
+          </>
+        ) : null}
       </CollapsibleSection>
     </div>
   );

@@ -53,6 +53,7 @@ import {
   SecretEnvSchema,
   splitLegacyModelAlias,
   TaskDependencyFailurePolicySchema,
+  TaskMetadataSchema,
 } from "@/types";
 import { agentMaySetServerRefInput } from "@/workflows/input";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
@@ -75,6 +76,9 @@ export function checkOutputSchemaShape(
     ctx.addIssue({ code: z.ZodIssueCode.custom, message, path: ["outputSchema"] });
   }
 }
+
+const BACKLOG_OWNER_ERROR =
+  "status 'backlog' creates an ownerless task: omit agentId, offerMode and startSession.";
 
 export const sendTaskInputSchema = z
   .object({
@@ -102,6 +106,12 @@ export const sendTaskInputSchema = z
       .boolean()
       .default(false)
       .describe("If true, offer the task instead of direct assign (agent must accept/reject)."),
+    status: z
+      .enum(["backlog"])
+      .optional()
+      .describe(
+        "Initial status. 'backlog' parks the task with no owner: no agent can claim it from the pool until task-action from_backlog moves it there. Omit agentId and offerMode; no auto-route to the parent's worker.",
+      ),
     taskType: z
       .string()
       .max(50)
@@ -229,6 +239,9 @@ export const sendTaskInputSchema = z
       .describe(
         "Optional JSON Schema the assignee's final output must satisfy. store-progress rejects a completion that does not match. Supported keywords: type, required, properties, enum, const, items. When omitted, the child inherits the schema of its parent task (your current task by default). An empty object {} means no schema: the child stores none and inherits none.",
       ),
+    metadata: TaskMetadataSchema.optional().describe(
+      "Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }` to run a prepared native agent on supporting harnesses).",
+    ),
   })
   .superRefine((data, ctx) => {
     const hasChannel = !!data.slackChannelId;
@@ -253,6 +266,13 @@ export const sendTaskInputSchema = z
         message:
           "routingNote is required when agentId is supplied (at least 10 characters after trim).",
         path: ["routingNote"],
+      });
+    }
+    if (data.status === "backlog" && (data.agentId !== undefined || data.offerMode)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: BACKLOG_OWNER_ERROR,
+        path: ["status"],
       });
     }
     checkOutputSchemaShape(data.outputSchema, ctx);
@@ -309,6 +329,7 @@ export async function sendTaskHandler(
     task,
     key,
     offerMode,
+    status,
     taskType,
     tags,
     requiredCapabilities,
@@ -336,6 +357,7 @@ export async function sendTaskHandler(
     followUpConfig,
     secretEnv,
     outputSchema,
+    metadata,
   }: SendTaskArgs,
 ): Promise<SwarmToolResult> {
   const userLead = ctx.kind === "user" ? await getLeadAgent() : null;
@@ -364,6 +386,10 @@ export async function sendTaskHandler(
     return toolErr(
       "routingNote is required when agentId is supplied (at least 10 characters after trim).",
     );
+  }
+  const backlog = status === "backlog";
+  if (backlog && (requestedAgentId !== undefined || requestedOfferMode || startSession)) {
+    return toolErr(BACKLOG_OWNER_ERROR);
   }
   if (ctx.kind === "owner" && !ctx.agentId) {
     return toolErr('Agent ID not found. The MCP client should define the "X-Agent-ID" header.', {
@@ -555,7 +581,7 @@ export async function sendTaskHandler(
 
   // Auto-route to parent's worker if parentTaskId is set and no explicit agentId
   let effectiveAgentId = startSession ? creatorAgentId : requestedAgentId;
-  if (effectiveParentTaskId && !requestedAgentId) {
+  if (effectiveParentTaskId && !requestedAgentId && !backlog) {
     if (effectiveParentTask?.agentId) {
       effectiveAgentId = effectiveParentTask.agentId;
     }
@@ -601,6 +627,7 @@ export async function sendTaskHandler(
     offeredTo: requestedOfferMode ? effectiveAgentId : undefined,
     creatorAgentId,
     requestedByUserId,
+    status,
     source: "mcp",
     sourceTaskId: startSession ? undefined : sourceTaskId,
     // Where this dispatch happened. parentTaskId can point at an earlier task
@@ -629,7 +656,9 @@ export async function sendTaskHandler(
     // parent's followUpConfig. A `resume` re-delegation (the reroute-decision
     // template) continues the parent's work, so it keeps it.
     inheritParentFollowUpConfig: taskType === "resume",
+    inheritParentMetadata: taskType === "resume",
     outputSchema,
+    metadata,
     routingReason: effectiveRoutingReason,
     routingSource: effectiveRoutingSource,
     routingNote: effectiveRoutingNote,
@@ -774,7 +803,10 @@ export async function sendTaskHandler(
 
       return {
         success: true,
-        message: `Created unassigned task "${newTask.id}" in the pool.`,
+        message:
+          newTask.status === "backlog"
+            ? `Created task "${newTask.id}" in the backlog.`
+            : `Created unassigned task "${newTask.id}" in the pool.`,
         task: newTask,
       };
     }
@@ -889,6 +921,7 @@ export async function sendTaskHandler(
             status: sent.status,
             parentTaskId: sent.parentTaskId,
             routingReason: sent.routingReason,
+            ...(sent.metadata ? { metadata: sent.metadata } : {}),
           },
     ...(modelTierDeprecated ? { modelTierDeprecated } : {}),
   };

@@ -10,9 +10,7 @@ const TEST_MODE_POLL_INTERVAL_MS = 50;
  * pass 5000 ms. AGENT_SWARM_TEST_MODE=true/1 selects 50 ms instead. The interval
  * never becomes zero, so an idle stack cannot turn into a busy loop.
  *
- * Workflow durations, retry backoffs and timeouts still mean exactly what
- * their callers requested. The worker budget-refusal backoff follows the
- * selected worker poll interval, including the accelerated test cadence.
+ * The worker budget-refusal backoff follows the selected worker poll interval.
  */
 export function resolveTestModePollIntervalMs(
   productionIntervalMs: number,
@@ -20,4 +18,11 @@ export function resolveTestModePollIntervalMs(
 ): number {
   const testMode = isEnvFlagEnabled(TEST_MODE_ENV_KEY, false, env);
   return testMode ? TEST_MODE_POLL_INTERVAL_MS : productionIntervalMs;
+}
+
+/** Cap new time waits at one test poll interval, preserving shorter delays. */
+export function resolveTestModeWaitDurationMs(durationMs: number): number {
+  return isEnvFlagEnabled(TEST_MODE_ENV_KEY, false)
+    ? Math.min(durationMs, TEST_MODE_POLL_INTERVAL_MS)
+    : durationMs;
 }

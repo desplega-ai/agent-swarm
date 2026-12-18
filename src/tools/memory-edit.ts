@@ -10,9 +10,18 @@ import {
   MEMORY_KEY_PATTERN_MESSAGE,
 } from "@/be/memory/key-paths";
 import { refreshLinks } from "@/be/memory/link-resolver";
+import { applyEditMode } from "@/be/memory/providers/storage-store";
+import {
+  gateMemoryWrite,
+  isMemoryWriteGated,
+  judgedRow,
+  memoryDocumentTarget,
+  memoryWriteBlockedMessage,
+  toolWriter,
+} from "@/be/memory/write-gate";
 import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
-import { AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
+import { type AgentMemory, AgentMemoryScopeSchema, AgentMemorySourceSchema } from "@/types";
 
 // Loose, format-pin-free mirror of AgentMemorySchema for MCP output validation.
 const agentMemoryOutputSchema = z.looseObject({
@@ -38,6 +47,22 @@ const agentMemoryOutputSchema = z.looseObject({
   contentHash: z.string().nullable().optional(),
   version: z.number().int().optional(),
 });
+
+/**
+ * The text the edit would store, for the hook. An invalid edit (missing or
+ * ambiguous oldString) yields undefined: store.edit refuses it with its own error.
+ */
+function editedContent(
+  mode: "replace" | "exact",
+  current: string,
+  fields: { content?: string; oldString?: string; newString?: string },
+): string | undefined {
+  try {
+    return applyEditMode(mode, current, fields);
+  } catch {
+    return undefined;
+  }
+}
 
 export const registerMemoryEditTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -122,19 +147,17 @@ export const registerMemoryEditTool = (server: McpServer) => {
       }
 
       try {
-        if (newKey) {
-          const agent = await getAgentById(requestInfo.agentId);
-          assertKeyWritable(newKey, "key", {
-            principal: {
-              kind: "agent",
-              agentId: requestInfo.agentId,
-              isLead: agent?.isLead ?? false,
-            },
-            source: "mcp",
-          });
-        }
+        const agent = await getAgentById(requestInfo.agentId);
+        const principal = {
+          kind: "agent" as const,
+          agentId: requestInfo.agentId,
+          isLead: agent?.isLead ?? false,
+        };
+        if (newKey) assertKeyWritable(newKey, "key", { principal, source: "mcp" });
 
         const store = getMemoryStore();
+        const gated = isMemoryWriteGated();
+        let target: AgentMemory | null = null;
         // Key+scope edits already constrain the owner in store.edit(). IDs do not.
         // Keep this boundary gate out of the internal indexer/store write path.
         if (memoryId) {
@@ -144,13 +167,9 @@ export const registerMemoryEditTool = (server: McpServer) => {
               data: { yourAgentId: requestInfo.agentId },
             });
           }
-          const agent = await getAgentById(requestInfo.agentId);
+          target = memory;
           const decision = can({
-            principal: {
-              kind: "agent",
-              agentId: requestInfo.agentId,
-              isLead: agent?.isLead ?? false,
-            },
+            principal,
             verb: "memory.edit.any",
             resource: { kind: "owned", ownerAgentId: memory.agentId, scope: memory.scope },
             source: "mcp",
@@ -164,6 +183,43 @@ export const registerMemoryEditTool = (server: McpServer) => {
             );
           }
         }
+        // A key+scope edit resolves its row the way store.edit does, so the hook
+        // judges the row the edit will write.
+        if (!target && key && scope && gated) {
+          target = await store.peekByKey(key, scope, requestInfo.agentId);
+          // Refuse here as store.edit would: a row stored after this read was never judged.
+          if (!target) {
+            return toolErr("Memory edit failed: memory not found", {
+              data: { yourAgentId: requestInfo.agentId },
+            });
+          }
+        }
+        const contentEdited =
+          content !== undefined || oldString !== undefined || newString !== undefined;
+        const nextContent =
+          target && contentEdited
+            ? editedContent(mode, target.content, { content, oldString, newString })
+            : undefined;
+        // An edit store.edit will refuse (oldString missing or ambiguous, or a
+        // content edit of a multi-chunk document) writes nothing: no hook.
+        const refused =
+          contentEdited && (nextContent === undefined || (target?.totalChunks ?? 1) !== 1);
+        if (target && gated && !refused) {
+          const moving = newKey !== undefined && newKey !== target.key;
+          const veto = await gateMemoryWrite({
+            operation: moving ? "move" : "edit",
+            writer: toolWriter(requestInfo, principal),
+            target: await memoryDocumentTarget(target),
+            ...(nextContent !== undefined ? { content: nextContent } : {}),
+            ...(moving ? { newKey } : {}),
+          });
+          if (veto) {
+            return toolErr(memoryWriteBlockedMessage(moving ? "move" : "edit", veto), {
+              data: { yourAgentId: requestInfo.agentId },
+            });
+          }
+        }
+
         const result = await store.edit({
           id: memoryId,
           key,
@@ -175,13 +231,14 @@ export const registerMemoryEditTool = (server: McpServer) => {
           newString,
           intent,
           expectedVersion,
+          // The edit commits only if the row is still the one judged (or, for a
+          // refused edit, the one it was refused against).
+          ...(gated && target ? { judged: judgedRow(target) } : {}),
           changedByAgentId: requestInfo.agentId,
           newKey,
         });
 
         // A pure move leaves the content, so the embedding and links stay valid.
-        const contentEdited =
-          content !== undefined || oldString !== undefined || newString !== undefined;
         if (result.changed && (newKey === undefined || contentEdited)) {
           const provider = getEmbeddingProvider();
           const embedding = await provider.embed(result.memory.content, { kind: "document" });

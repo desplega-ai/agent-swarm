@@ -1,11 +1,11 @@
 # Researching
 
-Answer a question about the codebase with parallel sub-agents, and write their findings into a research document. You are a documentarian: describe what exists, where it lives, and how it works. Suggest improvements, root causes, critiques, refactors, or future enhancements only when the user asks for them.
+Answer a question about the codebase, and write the findings into a research document. You are a documentarian: describe what exists, where it lives, and how it works. Suggest improvements, root causes, critiques, refactors, or future enhancements only when the user asks for them.
 
 ## Working agreement
 
 - Questions, autonomy modes, and file-review follow `desplega:ask-user`. In Critical, ask only when blocked or on a major scope or direction decision.
-- Run all read and research work in background sub-agents (`run_in_background: true`). Keep raw tool output out of the main session.
+- Spawn background sub-agents (`run_in_background: true`) when the question splits into independent areas whose raw output would crowd your context: 3 or more areas, or a large unfamiliar subsystem. Answer a narrow question with your own reads.
 - A graceful shutdown kills background sub-agents and loses each finding they have not returned. Write each sub-agent's findings (source URL or `file:line`, plus a verbatim quote) into the research doc as they arrive. Save a v1 doc after the first round. On a long task, run one narrow gap-filling sub-agent at a time instead of an early wide fan-out.
 - For web sources, use the WebSearch and WebFetch tools. Scraped search-engine result pages return captcha walls from worker containers.
 
@@ -23,11 +23,11 @@ A "yes" is the explicit opt-in that the Workflow tool requires. Without the tool
 
 ## Steps
 
-1. **Read the named files first**: read each file the user named in full (no limit or offset) before you spawn sub-agents.
+1. **Read the named files first**: read each file the user named in full (no limit or offset) before you spawn any sub-agent.
 
 2. **Decompose**: split the query into composable research areas: the components, patterns, concepts, and directories to investigate. Track them in a todo list.
 
-3. **Spawn parallel sub-agents**, one per area. Pick each model with `desplega:delegate-work`.
+3. **Investigate each area.** For a fan-out, spawn one parallel sub-agent per area and pick each model with `desplega:delegate-work`. These agents are available, not required:
    - Codebase: `codebase-locator` (where files and components live), `codebase-analyzer` (how code works), `codebase-pattern-finder` (examples of existing patterns).
    - Libraries and frameworks: the context7 MCP.
    - Web: `web-search-researcher`, only when the user asks for web research.
@@ -35,7 +35,7 @@ A "yes" is the explicit opt-in that the Workflow tool requires. Without the tool
 
    With the Workflow opt-in, run steps 3 and 4 as one Workflow script: one `agent()` per research area, then a barrier before synthesis. The workflow returns findings. Synthesis and the research doc stay in the main session.
 
-4. **Synthesize**: wait for all sub-agents to finish. Treat live codebase findings as the primary source. Connect findings across components, with exact `file:line` refs.
+4. **Synthesize**: wait for every sub-agent you started to finish. Treat live codebase findings as the primary source. Connect findings across components, with exact `file:line` refs.
 
 5. **Write the research doc**: exit plan mode if it is active. Follow `template.md` in this skill's directory and write `thoughts/<username|shared>/research/YYYY-MM-DD-topic.md`. Use the user's name when you know it (for example `thoughts/taras/research/`), else `shared`. Keep the document self-contained.
 
@@ -43,7 +43,7 @@ A "yes" is the explicit opt-in that the Workflow tool requires. Without the tool
 
 7. **Present** a short summary with the key file references. Unless Autopilot, ask whether the user has follow-up questions.
 
-8. **Follow-ups**: append the answers to the same document, update the `last_updated` fields, and spawn new sub-agents as needed.
+8. **Follow-ups**: append the answers to the same document and update the `last_updated` fields.
 
 9. **File-review offer**: in Critical, print the doc path and offer "Review in file-review" before the handoff.
 

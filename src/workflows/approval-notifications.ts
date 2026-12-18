@@ -77,6 +77,12 @@ function formatTimeout(seconds: number): string {
 export interface ApprovalNotificationChannel {
   channel: "slack" | "email" | "telegram";
   target: string;
+  /**
+   * Only the source task's requester may answer from this card's chat. Set on
+   * the card an agent's `request-human-input` posts into its task's chat; see
+   * `answerApprovalFromChat`.
+   */
+  answerer?: "requester";
 }
 
 export interface ApprovalNotificationsInput {

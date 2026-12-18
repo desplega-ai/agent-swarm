@@ -362,6 +362,8 @@ An event trigger uses `{ "type": "event", "eventName": "slack.message" }`. The S
 | `github.issue_comment.created` | GitHub webhook | `repo`, `label`, `assignee` |
 | `github.check_suite.completed` | GitHub webhook | `repo` |
 | `jira.issue.assigned`, `jira.issue.commented`, `jira.issue.transitioned` | Jira dynamic webhook | `project`, `label`, `assignee`, `status` |
+| `app.row.created`, `app.row.updated`, `app.row.deleted` | App row writes | `appId` (required), `model`, `changed`, `where` |
+| `swarm:task.updated` | Task status changes | `changed`, `where` |
 
 The GitHub and Jira triggers read the integration webhooks the swarm already authenticates (the GitHub signature, the Jira URL token), so a workflow needs no secret of its own. Set `match` so a workflow does not start on every event. A run starts only when every given field matches the payload, compared case-insensitively:
 
@@ -381,6 +383,30 @@ The GitHub and Jira triggers read the integration webhooks the swarm already aut
 The payload uses the same flat shape as the Azure DevOps triggers: `action`, `title`, `user_login`, plus `repo`, `number`, `html_url`, `labels`, `assignees`, `head_sha` (GitHub) or `issue_key`, `project`, `status`, `assigned_to`, `previous_assignee`, `previous_status`, `comment` (Jira). `github.issue_comment.created` starts only on a new comment, not an edit or delete.
 
 Each GitHub and Jira payload carries `delivery_id`: the `X-GitHub-Delivery` header, or Jira's `X-Atlassian-Webhook-Identifier`. A redelivery or retry with the same id starts no second run of a workflow. `wait` nodes keep receiving these events as before.
+
+#### Row and task events
+
+An app row write (create, patch, delete, and sync passes that change a column) emits `app.row.*` once it commits. Every task status change emits `swarm:task.updated`. Imports, migrations, index rebuilds and app deletion emit nothing, and a write that changes no model column emits nothing.
+
+```json
+{
+  "type": "event",
+  "eventName": "app.row.updated",
+  "match": {
+    "appId": "<app id>",
+    "model": "issue",
+    "changed": ["status"],
+    "where": { "after.status": "needs-repro" }
+  }
+}
+```
+
+- `appId` and `model` compare exactly. `changed` starts the run when any listed column changed.
+- `where` uses the `wait` node filter: an object of dot paths compared for equality, or a `(payload) => boolean` source of at most 2 KB.
+- The payload is `{ appId, model, rowId, op, before, after, changed, origin, delivery_id }`. On `swarm:task.updated`, `model` is `swarm:task`, `before` is `{ status }` and `after` holds the task's id, title, status, statusKind, failureReason, agentId, creatorAgentId, requestedByUserId, taskType, tags, parentTaskId, workflowRunId and lastUpdatedAt.
+- The run acts as the workflow's creator, who must be able to read the row. Saving an `app.row.*` trigger needs `app.use` on `appId`. Saving `swarm:task.updated` needs `task.read.own`; a person's workflow must also set `where["after.requestedByUserId"]` to their own user id. Both checks run again on every delivery.
+- These events start workflows only. They never reach the event bus, and a `wait` node on one of these names is refused when the workflow is saved.
+- Loop guard: a run started by one of these events carries an origin chain of the workflows and actions it came from. A script node passes the chain to `ctx.swarm.app_actionRun` and `ctx.swarm.task_actionRun`, so rows an action writes, and a task `swarm:task.reopen` returns to the queue, carry it too. A workflow already in the chain, or a chain three hops long, does not start. Each workflow starts at most 30 such runs per minute (swarm config `ONTOLOGY_EVENT_RUNS_PER_MINUTE`); a run past the cap is recorded as skipped with error `rate-cap`.
 
 Workflow runs preserve the human who actually triggered them in `createdBy`. Authenticated HTTP and MCP triggers use the trusted caller context, schedules use their creator when present, and Kapso routing uses its resolved sender. Generic ownerless webhooks and creatorless schedules remain unattributed rather than inheriting the workflow author's identity. Retry, resume, and recovery paths rehydrate this requester from the run so agent tasks created later keep the same attribution.
 

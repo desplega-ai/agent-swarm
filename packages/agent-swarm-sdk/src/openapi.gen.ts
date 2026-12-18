@@ -51,6 +51,10 @@ export interface paths {
                         outputSchema?: {
                             [key: string]: unknown;
                         };
+                        /** @description Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`). */
+                        metadata?: {
+                            [key: string]: unknown;
+                        };
                         contextKey?: string;
                         requestedByUserId?: string;
                         secretEnv?: components["schemas"]["SecretEnv"] & unknown;
@@ -66,6 +70,11 @@ export interface paths {
                         /** @description Retry a terminal parent's current profile on the same agent, preserving its model group and fallback history. Requires parentTaskId, profile and agentId matching that parent; exclusive with model, modelTier, modelGroup and offeredTo. Continuation state is read from the authorized parent, never supplied by the caller. */
                         continueModelGroup?: boolean;
                         draft?: boolean;
+                        /**
+                         * @description Initial status. `backlog` parks the task with no owner (no Lead default): no agent can claim it from the pool until it is moved out of the backlog. Exclusive with agentId, offeredTo, draft and continueModelGroup.
+                         * @enum {string}
+                         */
+                        status?: "backlog";
                         /** @description Slack channel the task's progress and outcome post to. Set together with `slackThreadTs`. Needs `task.slack.thread.bind`. */
                         slackChannelId?: string;
                         /** @description Slack thread ts in `slackChannelId` the task posts into. */
@@ -751,6 +760,9 @@ export interface components {
                 [key: string]: unknown;
             };
             followUpConfig?: components["schemas"]["FollowUpConfig"];
+            metadata?: {
+                [key: string]: unknown;
+            };
             secretEnv?: components["schemas"]["SecretEnv"];
             /** @default false */
             wasPaused: boolean;

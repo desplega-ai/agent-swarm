@@ -1,6 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { AppNameSchema, type ModelDef, SYSTEM_COLUMN_KINDS } from "../apps/definition";
+import {
+  AppNameSchema,
+  AppRowLinksSchema,
+  type ModelDef,
+  SYSTEM_COLUMN_KINDS,
+} from "../apps/definition";
+import { attachRowLinks, taskReadCheck } from "../apps/row-links";
 import {
   type AppRow,
   AppRowAppNotFoundError,
@@ -21,7 +27,8 @@ import {
   rowMatchesFilters,
   selectAppRows,
 } from "../http/apps";
-import { can } from "../rbac";
+import { can, type RbacPrincipal } from "../rbac";
+import { withOntologySourceTask } from "../workflows/ontology-dispatch";
 import {
   createToolRegistrar,
   type SwarmToolResult,
@@ -78,6 +85,7 @@ export function registerAppRowTools(server: McpServer) {
       args: z.infer<z.ZodObject<typeof base & Shape>>,
       model: ModelDef,
       actor: string,
+      context: { models: Record<string, ModelDef>; principal: RbacPrincipal },
     ) => Promise<SwarmToolResult>,
     readOnly = false,
   ) {
@@ -95,8 +103,13 @@ export function registerAppRowTools(server: McpServer) {
         if (!info.agentId) return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
         const { appId, model: modelName } = z.object(base).parse(args);
         const agent = await getAgentById(info.agentId);
+        const principal: RbacPrincipal = {
+          kind: "agent",
+          agentId: info.agentId,
+          isLead: agent?.isLead ?? false,
+        };
         const decision = can({
-          principal: { kind: "agent", agentId: info.agentId, isLead: agent?.isLead ?? false },
+          principal,
           verb: "app.use",
           resource: { kind: "app", appId },
           source: "mcp",
@@ -108,7 +121,12 @@ export function registerAppRowTools(server: McpServer) {
           return toolErr("App definition needs repair.", { data: { issues: app.definitionError } });
         if (!Object.hasOwn(app.definition.models, modelName)) return toolErr("Model not found.");
         try {
-          return await operation(args, app.definition.models[modelName]!, `agent:${info.agentId}`);
+          return await withOntologySourceTask(info.sourceTaskId, () =>
+            operation(args, app.definition.models[modelName]!, `agent:${info.agentId}`, {
+              models: app.definition.models,
+              principal,
+            }),
+          );
         } catch (error) {
           if (error instanceof AppRowValidationError)
             return toolErr(error.message, { data: { issues: error.issues } });
@@ -121,15 +139,16 @@ export function registerAppRowTools(server: McpServer) {
 
   register(
     "app-rows-list",
-    "List app rows with equality filters, sorting, and a limit.",
+    'List app rows with equality filters, sorting, and a limit. `expand` attaches the rows that ref columns point at (`$expand.<column>`); `backlinks` attaches the rows of another model whose ref column `via` points at each row (`$backlinks["<model>.<via>"]` as `{rows, hasMore}`, default 20, max 100 per row).',
     {
       equals: equals.optional(),
       sort: z.string().optional(),
       limit: limit.optional(),
+      ...AppRowLinksSchema.shape,
     },
     { ...rowsOutput, total: z.number().optional() },
-    async (args, model) => {
-      const data = await selectAppRows(
+    async (args, model, _actor, context) => {
+      const selected = await selectAppRows(
         args.appId,
         args.model,
         model,
@@ -138,6 +157,17 @@ export function registerAppRowTools(server: McpServer) {
         args.limit,
         true,
       );
+      const data = {
+        ...selected,
+        rows: await attachRowLinks(
+          args.appId,
+          context.models,
+          args.model,
+          selected.rows,
+          args,
+          taskReadCheck(context.principal, "mcp"),
+        ),
+      };
       return toolOk(`Found ${data.total} row(s).`, { data });
     },
     true,
@@ -201,8 +231,10 @@ export function registerAppRowTools(server: McpServer) {
     "Delete an app row.",
     { rowId },
     { ok: z.boolean().optional() },
-    async (args, model) => {
-      const deleted = await deleteAppRow(args.appId, args.model, model, args.rowId);
+    async (args, model, actor) => {
+      const deleted = await deleteAppRow(args.appId, args.model, model, args.rowId, undefined, {
+        actor,
+      });
       return deleted ? toolOk("Row deleted.", { data: { ok: true } }) : toolErr("Row not found.");
     },
   );
@@ -218,7 +250,7 @@ export function registerAppRowTools(server: McpServer) {
       limit: limit.optional(),
     },
     { deleted: z.number().optional() },
-    async (args, model) => {
+    async (args, model, actor) => {
       const filters = rowFilters(model, args.equals);
       const { rows } = await selectAppRows(
         args.appId,
@@ -237,6 +269,7 @@ export function registerAppRowTools(server: McpServer) {
         model,
         rows.map((row) => row.id),
         matches,
+        { actor },
       );
       return toolOk(`Deleted ${deleted} row(s).`, { data: { deleted } });
     },

@@ -12,6 +12,7 @@ import { isInTransaction } from "../be/db-client";
 import { getStorage } from "../be/storage";
 import { removeNamespaceFamilyRooms } from "../realtime/rooms";
 import {
+  type AppDefinition,
   AppDefinitionSchema,
   type AppValidationIssue,
   type ColumnDef,
@@ -20,9 +21,12 @@ import {
   jsonColumnSizeLabel,
   jsonColumnValueIssue,
   type ModelDef,
+  ROW_ID_PATTERN,
+  SWARM_TASK_REF,
 } from "./definition";
 import { upgradeAppDefinition } from "./format-upgrades";
 import { publishAppRowsChanged } from "./realtime-events";
+import { queueRowEvent } from "./row-events";
 
 export type AppRow = {
   id: string;
@@ -110,7 +114,7 @@ export function appIndexKey(model: string, column: string, value: unknown, rowId
 function isIndexed(column: ColumnDef): boolean {
   if (column.hidden === true) return false;
   if (column.kind === "json") return false;
-  if (column.kind === "enum") return true;
+  if (column.kind === "enum" || column.kind === "ref") return true;
   return column.index === true && (column.kind === "string" || column.kind === "boolean");
 }
 
@@ -285,20 +289,108 @@ export async function appExists(appId: string): Promise<boolean> {
   return getStorage().repos.pages.appExists(appId);
 }
 
-async function currentModelDefinition(appId: string, model: string): Promise<ModelDef | null> {
+async function currentAppDefinition(appId: string): Promise<AppDefinition | null> {
   const definitionJson = await getStorage().repos.pages.getAppDefinition(appId);
   if (definitionJson === null) return null;
-  const row = { definition: definitionJson };
   try {
     const definition = AppDefinitionSchema.safeParse(
-      upgradeAppDefinition(JSON.parse(row.definition)),
+      upgradeAppDefinition(JSON.parse(definitionJson)),
     );
-    return definition.success && Object.hasOwn(definition.data.models, model)
-      ? (definition.data.models[model] ?? null)
-      : null;
+    return definition.success ? definition.data : null;
   } catch {
     return null;
   }
+}
+
+async function currentModelDefinition(appId: string, model: string): Promise<ModelDef | null> {
+  const definition = await currentAppDefinition(appId);
+  return definition && Object.hasOwn(definition.models, model)
+    ? (definition.models[model] ?? null)
+    : null;
+}
+
+/**
+ * The ref values in `values` whose target exists: a row of model `to` of this
+ * app, or a swarm task for `swarm:task`.
+ */
+export async function existingRefTargets(
+  appId: string,
+  to: string,
+  values: Iterable<string>,
+): Promise<Set<string>> {
+  if (to === SWARM_TASK_REF) {
+    const tasks = await getStorage().repos.tasks.findTaskStatusesByIds([...values]);
+    return new Set(tasks.keys());
+  }
+  return new Set((await getAppRowsByIds(appId, to, values)).keys());
+}
+
+/** The stored rows of `model` among `ids`, by id, in one batched read. */
+export async function getAppRowsByIds(
+  appId: string,
+  model: string,
+  ids: Iterable<string>,
+): Promise<Map<string, AppRow>> {
+  const unique = [...new Set(ids)];
+  const stored = await getKvMany(
+    appsNamespace(appId),
+    unique.map((id) => rowKey(model, id)),
+  );
+  const rows = new Map<string, AppRow>();
+  for (const id of unique) {
+    const row = asAppRow(stored.get(rowKey(model, id))?.value);
+    if (row) rows.set(id, row);
+  }
+  return rows;
+}
+
+const MAX_WRITE_REFS = 2000;
+
+/** Validate the whole batch under the writing model's lock, before any mutation. */
+async function assertRefTargetsExist(
+  appId: string,
+  definition: ModelDef,
+  rows: ReadonlyArray<Record<string, unknown>>,
+): Promise<void> {
+  const targets = new Map<string, Set<string>>();
+  const refs: { name: string; to: string; values: Set<string> }[] = [];
+  let count = 0;
+  for (const [name, { kind, to }] of Object.entries(definition.columns)) {
+    if (kind !== "ref" || to === undefined) continue;
+    const values = new Set(
+      rows.flatMap((row) =>
+        Object.hasOwn(row, name) && typeof row[name] === "string" ? [row[name]] : [],
+      ),
+    );
+    if (!values.size) continue;
+    refs.push({ name, to, values });
+    const ids = targets.get(to) ?? new Set<string>();
+    targets.set(to, ids);
+    const before = ids.size;
+    for (const value of values) ids.add(value);
+    count += ids.size - before;
+    if (count > MAX_WRITE_REFS) {
+      throw new AppRowValidationError([
+        { path: "values", message: `at most ${MAX_WRITE_REFS} distinct ref targets per write` },
+      ]);
+    }
+  }
+  for (const [to, ids] of targets) {
+    targets.set(to, await existingRefTargets(appId, to, ids));
+  }
+  const issues: AppValidationIssue[] = [];
+  for (const { name, to, values } of refs) {
+    const found = targets.get(to)!;
+    for (const value of values) {
+      if (found.has(value)) continue;
+      issues.push({
+        path: `values.${name}`,
+        message: `no ${to === SWARM_TASK_REF ? "task" : `"${to}" row`} with id "${value}"`,
+      });
+      if (issues.length === 50) throw new AppRowValidationError(issues);
+    }
+  }
+  if (issues.length) throw new AppRowValidationError(issues);
 }
 
 function newRow(prepared: Record<string, unknown>, options: AppRowWriteOptions): AppRow {
@@ -325,6 +417,7 @@ async function createRowUnlocked(
 ): Promise<AppRow> {
   const row = newRow(prepared, options);
   await upsertKvMany(rowEntries(appsNamespace(appId), model, definition, row));
+  queueRowEvent(appId, model, definition, null, row, options.actor);
   return row;
 }
 
@@ -343,6 +436,7 @@ export async function createAppRowUnlocked(
 ): Promise<AppRow> {
   const prepared = prepareValues(definition, values, "create", options);
   if (!(appPresent ?? (await appExists(appId)))) throw new AppRowAppNotFoundError(appId);
+  await assertRefTargetsExist(appId, definition, [prepared]);
   return createRowUnlocked(appId, model, definition, prepared, options);
 }
 
@@ -357,6 +451,7 @@ export function createAppRow(
     const currentDefinition = await currentModelDefinition(appId, model);
     if (!currentDefinition) throw new AppRowAppNotFoundError(appId);
     const prepared = prepareValues(currentDefinition, values, "create", options);
+    await assertRefTargetsExist(appId, currentDefinition, [prepared]);
     return inRowTransaction(() =>
       createRowUnlocked(appId, model, currentDefinition, prepared, options),
     );
@@ -380,6 +475,7 @@ export function createAppRows(
     const prepared = rows.map((values) =>
       prepareValues(currentDefinition, values, "create", options),
     );
+    await assertRefTargetsExist(appId, currentDefinition, prepared);
     return inRowTransaction(async () => {
       // A retried attempt starts again with new row ids and timestamps.
       const created = prepared.map((values) => newRow(values, options));
@@ -387,6 +483,8 @@ export function createAppRows(
       await upsertKvMany(
         created.flatMap((row) => rowEntries(namespace, model, currentDefinition, row)),
       );
+      for (const row of created)
+        queueRowEvent(appId, model, currentDefinition, null, row, options.actor);
       return created;
     });
   });
@@ -408,9 +506,12 @@ function asAppRow(value: unknown): AppRow | null {
 
 /** Rows one `listAppRows` statement scans. A full-model scan was one 0.5 s+ sync stall. */
 const LIST_SCAN_WINDOW = 2000;
-const LIST_ROW_CAP = 100000;
-/** Index keys a filtered list will follow; a bigger bucket is cheaper to scan than to point-read. */
-const INDEX_LIST_MAX_KEYS = 20000;
+/**
+ * `rowCap`: rows one `listAppRows` returns. `indexMaxKeys`: index keys a
+ * filtered list will follow; a bigger bucket is cheaper to scan than to
+ * point-read. Mutable for tests only.
+ */
+export const APP_ROW_LIST_LIMITS = { rowCap: 100000, indexMaxKeys: 20000 };
 const INDEX_FETCH_BATCH = 500;
 
 /**
@@ -436,9 +537,9 @@ async function indexedRowIds(
       prefix,
       kvPrefixUpperBound(prefix)!,
       Date.now(),
-      INDEX_LIST_MAX_KEYS + 1,
+      APP_ROW_LIST_LIMITS.indexMaxKeys + 1,
     );
-    if (keys.length > INDEX_LIST_MAX_KEYS) continue;
+    if (keys.length > APP_ROW_LIST_LIMITS.indexMaxKeys) continue;
     if (best === null || keys.length < best.length) {
       best = keys.map((key) => key.slice(key.lastIndexOf("/") + 1));
     }
@@ -495,11 +596,11 @@ export async function listAppRows(
     .map((filter) => ({ field: filter.column, value: filter.value }));
   const rows: AppRow[] = [];
   let afterKey = prefix;
-  while (rows.length < LIST_ROW_CAP) {
+  while (rows.length < APP_ROW_LIST_LIMITS.rowCap) {
     const through = await kvKeyAfter(namespace, upper, afterKey, LIST_SCAN_WINDOW - 1);
     const entries = await listKv(namespace, {
       prefix,
-      limit: LIST_ROW_CAP - rows.length,
+      limit: APP_ROW_LIST_LIMITS.rowCap - rows.length,
       offset: 0,
       jsonFieldEquals,
       keyAfter: afterKey,
@@ -526,7 +627,7 @@ const IMPORT_SYSTEM_FIELDS: Record<string, (value: unknown) => boolean> = {
   syncedAt: (value) => typeof value === "string" && isIso8601Date(value),
   stale: (value) => typeof value === "boolean",
 };
-const IMPORT_ROW_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const IMPORT_ROW_ID = ROW_ID_PATTERN;
 
 /**
  * Check rows copied from another swarm (an app bundle) against a model, keeping
@@ -682,6 +783,7 @@ export function patchAppRow(
     const currentDefinition = await currentModelDefinition(appId, model);
     if (!currentDefinition) throw new AppRowAppNotFoundError(appId);
     const prepared = prepareValues(currentDefinition, values, "patch", options);
+    await assertRefTargetsExist(appId, currentDefinition, [prepared]);
     return inRowTransaction(() =>
       patchPreparedRowUnlocked(appId, model, currentDefinition, rowId, prepared, options),
     );
@@ -756,6 +858,7 @@ async function patchPreparedRowsUnlocked(
   );
   const current = new Map<string, AppRow | null>();
   const storedIndexKeys = new Map<string, Set<string>>();
+  const events: Array<[AppRow, AppRow, string | undefined]> = [];
   const results = patches.map((patch) => {
     let existing: AppRow | null | undefined = current.get(patch.rowId);
     if (!current.has(patch.rowId)) {
@@ -765,6 +868,7 @@ async function patchPreparedRowsUnlocked(
     }
     const updated = existing ? patchedRow(existing, patch.prepared, patch.options) : null;
     current.set(patch.rowId, updated);
+    if (existing && updated) events.push([existing, updated, patch.options.actor]);
     return updated;
   });
   const staleIndexKeys: string[] = [];
@@ -781,6 +885,8 @@ async function patchPreparedRowsUnlocked(
   }
   await deleteKvMany(namespace, staleIndexKeys);
   await upsertKvMany(writes);
+  for (const [before, after, actor] of events)
+    queueRowEvent(appId, model, definition, before, after, actor);
   return results;
 }
 
@@ -818,6 +924,11 @@ export async function patchAppRowsUnlocked(
       ...(patch.prior === undefined ? {} : { prior: patch.prior }),
     };
   });
+  await assertRefTargetsExist(
+    appId,
+    definition,
+    prepared.map((patch) => patch.prepared),
+  );
   return patchPreparedRowsUnlocked(appId, model, definition, prepared, appPresent);
 }
 
@@ -875,13 +986,98 @@ export function deleteAppRow(
   _definition: ModelDef,
   rowId: string,
   matches?: (row: AppRow) => boolean,
+  options: AppRowWriteOptions = {},
 ): Promise<boolean> {
-  return deleteAppRows(appId, model, _definition, [rowId], matches).then((count) => count > 0);
+  return deleteAppRows(appId, model, _definition, [rowId], matches, options).then(
+    (count) => count > 0,
+  );
+}
+
+const REF_SCAN_PAGE = 500;
+/** Dependents a `restrict` refusal names. */
+const ONDELETE_RESTRICT_NAMED = 20;
+/** `nullifyMax`: rows one delete may null out before it aborts. Mutable for tests only. */
+export const ONDELETE_LIMITS = { nullifyMax: 10000 };
+
+/**
+ * Rows of `model` whose ref column `column` holds exactly `value`, in row-id
+ * order, paged from the column's index. Index values are cut and SQL equality
+ * is loose, so every hit is re-read and compared: a caller's bound counts the
+ * rows yielded, never the index keys scanned. Not `listAppRows`, whose caps
+ * drop rows past them.
+ */
+export async function* referencingRows(
+  appId: string,
+  model: string,
+  column: string,
+  value: string,
+  scan?: { pageSize: number; pagesLeft: number },
+): AsyncGenerator<AppRow> {
+  const namespace = appsNamespace(appId);
+  const prefix = appIndexKey(model, column, value, "");
+  const upper = kvPrefixUpperBound(prefix)!;
+  const pageSize = scan?.pageSize ?? REF_SCAN_PAGE;
+  let afterKey = "";
+  while (true) {
+    if (scan && scan.pagesLeft-- <= 0) {
+      throw new AppRowValidationError([
+        { path: "backlinks", message: "backlink scan limit exceeded, request fewer rows" },
+      ]);
+    }
+    const page = await getStorage().repos.kv.listLiveEntriesAfter(
+      namespace,
+      prefix,
+      upper,
+      afterKey,
+      Date.now(),
+      pageSize,
+    );
+    const keys = page.map((entry) => rowKey(model, entry.key.slice(prefix.length)));
+    const stored = await getKvMany(namespace, keys);
+    for (const key of keys) {
+      const row = asAppRow(stored.get(key)?.value);
+      if (row && Object.hasOwn(row, column) && row[column] === value) yield row;
+    }
+    if (page.length < pageSize) return;
+    afterKey = page[page.length - 1]!.key;
+  }
+}
+
+/** Visible ref columns of the app pointing at `target`, by referencing model. */
+function refsTo(
+  definition: AppDefinition,
+  target: string,
+): Array<{ model: string; column: string; nullify: boolean }> {
+  return Object.entries(definition.models).flatMap(([modelName, model]) =>
+    Object.entries(model.columns).flatMap(([columnName, column]) =>
+      column.kind === "ref" && column.to === target && column.hidden !== true
+        ? [{ model: modelName, column: columnName, nullify: column.onDelete === "nullify" }]
+        : [],
+    ),
+  );
+}
+
+/** Same order as `purgeAppRows`: sorted model names, so two holders cannot deadlock. */
+function withMutationLocks<T>(
+  appId: string,
+  models: readonly string[],
+  operation: () => Promise<T>,
+): Promise<T> {
+  const names = [...new Set(models)].sort();
+  const acquire = (index: number): Promise<T> =>
+    index >= names.length
+      ? operation()
+      : withMutationLock(appId, names[index]!, () => acquire(index + 1));
+  return acquire(0);
 }
 
 /**
- * Delete rows under one lock and in one transaction; returns how many went.
- * `matches` re-checks each row under the lock; a row that no longer matches is kept.
+ * Delete rows under one lock per touched model and in one transaction; returns
+ * how many went. `matches` re-checks each row under the lock; a row that no
+ * longer matches is kept. A ref to a deleted row refuses the delete
+ * (`restrict`, the default) or is nulled through the row patch path
+ * (`nullify`). The models holding those refs are locked too, so no write can
+ * add a dependent while the delete looks for them.
  */
 export function deleteAppRows(
   appId: string,
@@ -889,29 +1085,120 @@ export function deleteAppRows(
   _definition: ModelDef,
   rowIds: readonly string[],
   matches?: (row: AppRow) => boolean,
+  options: AppRowWriteOptions = {},
 ): Promise<number> {
-  return withMutationLock(appId, model, async () => {
-    const currentDefinition = await currentModelDefinition(appId, model);
-    if (!currentDefinition) return 0;
-    return inRowTransaction(async () => {
-      const namespace = appsNamespace(appId);
-      const ids = [...new Set(rowIds)];
-      const stored = await getKvMany(
-        namespace,
-        ids.map((rowId) => rowKey(model, rowId)),
-      );
-      const keys: string[] = [];
-      let deleted = 0;
-      for (const rowId of ids) {
-        const row = asAppRow(stored.get(rowKey(model, rowId))?.value);
-        if (!row || (matches && !matches(row))) continue;
-        keys.push(...indexKeys(model, currentDefinition, row), rowKey(model, rowId));
-        deleted++;
-      }
-      await deleteKvMany(namespace, keys);
-      return deleted;
-    });
+  const attempt = async (lockModels: string[]): Promise<number> => {
+    const outcome = await withMutationLocks<{ deleted: number } | { relock: string[] }>(
+      appId,
+      lockModels,
+      async () => {
+        const definition = await currentAppDefinition(appId);
+        if (!definition || !Object.hasOwn(definition.models, model)) return { deleted: 0 };
+        const refs = refsTo(definition, model);
+        const missing = refs.map((ref) => ref.model).filter((name) => !lockModels.includes(name));
+        // The definition changed since the locks were chosen: take the new set.
+        if (missing.length > 0) return { relock: [...lockModels, ...missing] };
+        const deleted = await inRowTransaction(() =>
+          deleteRowsUnlocked(appId, model, definition, refs, rowIds, matches, options),
+        );
+        return { deleted };
+      },
+    );
+    return "relock" in outcome ? attempt(outcome.relock) : outcome.deleted;
+  };
+  return attempt([model]);
+}
+
+/** Caller holds the locks of `model` and of every model in `refs`, inside one transaction. */
+async function deleteRowsUnlocked(
+  appId: string,
+  model: string,
+  definition: AppDefinition,
+  refs: ReturnType<typeof refsTo>,
+  rowIds: readonly string[],
+  matches: ((row: AppRow) => boolean) | undefined,
+  options: AppRowWriteOptions,
+): Promise<number> {
+  const modelDefinition = definition.models[model]!;
+  const namespace = appsNamespace(appId);
+  const ids = [...new Set(rowIds)];
+  const stored = await getKvMany(
+    namespace,
+    ids.map((rowId) => rowKey(model, rowId)),
+  );
+  const rows = ids.flatMap((rowId) => {
+    const row = asAppRow(stored.get(rowKey(model, rowId))?.value);
+    return row && (!matches || matches(row)) ? [row] : [];
   });
+  const deleting = new Set(rows.map((row) => row.id));
+
+  const restricted: string[] = [];
+  // One patch per dependent row, by model then row id: a row that refs the
+  // deleted rows through several columns (or several deleted rows through one
+  // column per row) counts once toward the cap and is written once.
+  const nullify = new Map<string, Map<string, AppRowPatch>>();
+  let nullified = 0;
+  scan: for (const ref of refs) {
+    // Once a restrict blocks the delete, nullify dependents no longer matter.
+    if (ref.nullify && restricted.length > 0) continue;
+    for (const row of rows) {
+      for await (const dependent of referencingRows(appId, ref.model, ref.column, row.id)) {
+        // A self-ref between rows of this same delete is no dependent.
+        if (ref.model === model && deleting.has(dependent.id)) continue;
+        if (!ref.nullify) {
+          restricted.push(`${ref.model}.${ref.column} on row "${dependent.id}"`);
+          if (restricted.length >= ONDELETE_RESTRICT_NAMED) break scan;
+          continue;
+        }
+        const patches = nullify.get(ref.model) ?? new Map<string, AppRowPatch>();
+        nullify.set(ref.model, patches);
+        const pending = patches.get(dependent.id);
+        if (pending) {
+          pending.values[ref.column] = null;
+          continue;
+        }
+        if (++nullified > ONDELETE_LIMITS.nullifyMax) {
+          throw new AppRowValidationError([
+            {
+              path: "rowId",
+              message: `delete would null more than ${ONDELETE_LIMITS.nullifyMax} referencing rows; delete or repoint them first`,
+            },
+          ]);
+        }
+        patches.set(dependent.id, {
+          rowId: dependent.id,
+          values: { [ref.column]: null },
+          options: { actor: options.actor },
+          prior: dependent,
+        });
+      }
+    }
+  }
+  if (restricted.length > 0) {
+    throw new AppRowValidationError([
+      {
+        path: "rowId",
+        message: `row is referenced by ${restricted.join(", ")}${restricted.length >= ONDELETE_RESTRICT_NAMED ? " and maybe more" : ""}; delete or repoint them first`,
+      },
+    ]);
+  }
+  const appPresent = await appExists(appId);
+  for (const [refModel, patches] of nullify) {
+    await patchAppRowsUnlocked(
+      appId,
+      refModel,
+      definition.models[refModel]!,
+      [...patches.values()],
+      appPresent,
+    );
+  }
+  const keys = rows.flatMap((row) => [
+    ...indexKeys(model, modelDefinition, row),
+    rowKey(model, row.id),
+  ]);
+  await deleteKvMany(namespace, keys);
+  for (const row of rows) queueRowEvent(appId, model, modelDefinition, row, null, options.actor);
+  return rows.length;
 }
 
 const PURGE_BATCH_SIZE = 1000;

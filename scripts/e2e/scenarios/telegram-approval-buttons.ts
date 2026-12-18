@@ -1,9 +1,17 @@
 import { asRecord, asRecords, asString, expect, expectStatus, pollUntil } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
-import { deleteConfig, putConfig, registerAgent, reloadConfig } from "./platform-helpers";
+import {
+  callTool,
+  deleteConfig,
+  expectToolOk,
+  putConfig,
+  registerAgent,
+  reloadConfig,
+} from "./platform-helpers";
 import {
   createWorkflow,
   registerWorker,
+  respondApproval,
   stepOf,
   triggerWorkflow,
   type WorkflowDef,
@@ -25,7 +33,8 @@ async function getApproval(ctx: ScenarioContext, id: string): Promise<Record<str
  * run with one click, and the card is edited to the outcome with its keyboard
  * removed. A late click leaves the decision as it was. A workflow written by a
  * non-lead agent may not post a Telegram card: its step fails and the bot sends
- * nothing.
+ * nothing. An agent's `request-human-input` from a Telegram task posts the same
+ * card in that chat, and only the task's requester may answer it there.
  */
 export const telegramApprovalButtons: Scenario = {
   name: "telegram-approval-buttons",
@@ -263,6 +272,226 @@ export const telegramApprovalButtons: Scenario = {
       expect(
         (await getApproval(ctx, approvalId)).status === "approved",
         "a late Deny does not flip an approved request",
+      );
+
+      // An agent's request-human-input from a Telegram task posts the same card in that chat.
+      // Anyone in the group can click it, so only the task's requester may answer there:
+      // another linked approver and a task with no known requester leave it pending.
+      const requesterTelegramId = String(Number(approverTelegramId) + 2);
+      const requesterCreated = await ctx.api("POST", "/api/users", {
+        body: {
+          name: `Telegram Requester ${ctx.nonce}`,
+          email: `tg-requester-${ctx.nonce}@example.com`,
+          identities: [{ kind: "telegram", externalId: requesterTelegramId }],
+        },
+      });
+      expectStatus(requesterCreated, [200, 201], "create the linked requester");
+      const requesterUserId = asString(
+        asRecord(asRecord(requesterCreated.json).user).id,
+        "requester id",
+      );
+      expectStatus(
+        await ctx.api("PUT", `/api/users/${requesterUserId}/roles`, { body: { roles: ["admin"] } }),
+        [200],
+        "let the requester answer approvals",
+      );
+
+      const askTask = async (options: {
+        contextKey?: string;
+        requestedByUserId?: string;
+        agentId?: string;
+      }) => {
+        const askerId = options.agentId ?? leadId;
+        const task = await ctx.api("POST", "/api/tasks", {
+          agentId: askerId,
+          body: {
+            task: `Telegram ask ${ctx.nonce}`,
+            agentId: askerId,
+            routingReason: "human_pinned",
+            ...(options.contextKey ? { source: "chat", contextKey: options.contextKey } : {}),
+            ...(options.requestedByUserId ? { requestedByUserId: options.requestedByUserId } : {}),
+          },
+        });
+        expectStatus(task, [201], "create the asking task");
+        const taskId = asString(asRecord(task.json).id, "asking task id");
+        const stored = asRecord((await ctx.api("GET", `/api/tasks/${taskId}`)).json);
+        expect(
+          (stored.requestedByUserId ?? undefined) === options.requestedByUserId,
+          `the asking task's requester is ${options.requestedByUserId}: ${JSON.stringify(stored.requestedByUserId)}`,
+        );
+        const connection = await ctx.connectMcp(askerId, {
+          headers: { "X-Source-Task-ID": taskId },
+        });
+        return (askTitle: string) =>
+          callTool(connection, "request-human-input", {
+            title: askTitle,
+            questions: [{ id: "ok", type: "approval", label: "Go ahead?" }],
+          });
+      };
+      const telegramContextKey = `task:chat-sdk:telegram:${encodeURIComponent(chatId)}`;
+
+      /** Ask from a Telegram task, then read the posted card's Approve callback and message id. */
+      const askOnTelegram = async (
+        askTitle: string,
+        options: { requestedByUserId?: string; agentId?: string },
+      ) => {
+        const ask = await askTask({ contextKey: telegramContextKey, ...options });
+        const asked = expectToolOk(await ask(askTitle), "request-human-input from a Telegram task");
+        const askId = asString(asked.data.requestId, "agent request id");
+        let askCard: Call | undefined;
+        expect(
+          await pollUntil(() => {
+            askCard = calls.find(
+              (c) =>
+                c.method === "sendMessage" &&
+                String(c.body.chat_id) === chatId &&
+                JSON.stringify(c.body).includes(askTitle),
+            );
+            return askCard !== undefined;
+          }, 15_000),
+          `no Telegram card for the agent's request: ${JSON.stringify(calls).slice(-1500)}`,
+        );
+        const markup = asRecord(asRecord(askCard?.body).reply_markup ?? {});
+        const buttons = (Array.isArray(markup.inline_keyboard) ? markup.inline_keyboard : [])
+          .flat()
+          .map((button) => asRecord(button));
+        const approve = buttons.find((button) =>
+          String(button.callback_data ?? "").includes("ha:y"),
+        );
+        expect(
+          approve !== undefined && JSON.stringify(markup).includes(`/approval-requests/${askId}`),
+          `the agent's card has Approve and the dashboard link: ${JSON.stringify(markup).slice(0, 1500)}`,
+        );
+        let askStored: Record<string, unknown> = {};
+        expect(
+          await pollUntil(async () => {
+            askStored = asRecords(await getApproval(ctx, askId), "notificationChannels")[0] ?? {};
+            return typeof askStored.messageId === "string";
+          }, 15_000),
+          `the agent's card is stored on the request: ${JSON.stringify(askStored)}`,
+        );
+        return {
+          askId,
+          messageNumber: Number(asString(askStored.messageId, "id").split(":").at(-1)),
+          approveData: asString(approve?.callback_data, "posted Approve callback data"),
+        };
+      };
+
+      /** Press a posted button as `fromId`: the callback data is the card's own. */
+      const press = async (
+        fromId: string,
+        card: { messageNumber: number; approveData: string },
+        text: string,
+      ) => {
+        const update = ++updateId;
+        expectStatus(
+          await ctx.api("POST", "/api/integrations/chat/telegram/webhook", {
+            headers: { "X-Telegram-Bot-Api-Secret-Token": secretToken },
+            body: {
+              update_id: update,
+              callback_query: {
+                id: `cq-${update}`,
+                from: { id: Number(fromId), is_bot: false, first_name: "Clicker" },
+                chat_instance: "e2e",
+                message: {
+                  message_id: card.messageNumber,
+                  date: Math.floor(Date.now() / 1000),
+                  chat: { id: Number(chatId), type: "group" },
+                  text,
+                },
+                data: card.approveData,
+              },
+            },
+          }),
+          [200],
+          `press Approve on the agent's card as ${fromId}`,
+        );
+      };
+      /** The refusal DM to `toId` naming `reason`; it is sent once the click was handled. */
+      const refusedTo = (toId: string, reason: RegExp) =>
+        pollUntil(
+          () =>
+            calls.some(
+              (c) =>
+                c.method === "sendMessage" &&
+                String(c.body.chat_id) === toId &&
+                reason.test(String(c.body.text ?? "")),
+            ),
+          15_000,
+        );
+
+      const offChatTitle = `Not from Telegram ${ctx.nonce}`;
+      expectToolOk(
+        await (await askTask({ requestedByUserId: requesterUserId }))(offChatTitle),
+        "request-human-input off chat",
+      );
+
+      const askTitle = `Agent asks on Telegram ${ctx.nonce}`;
+      const askCard = await askOnTelegram(askTitle, { requestedByUserId: requesterUserId });
+      // Another linked admin is not the requester: refused, nothing recorded.
+      await press(approverTelegramId, askCard, askTitle);
+      expect(
+        await refusedTo(approverTelegramId, /Only the person who asked/),
+        `another linked approver is refused: ${JSON.stringify(calls.slice(-4)).slice(0, 1500)}`,
+      );
+      const stillPending = await getApproval(ctx, askCard.askId);
+      expect(
+        stillPending.status === "pending" &&
+          !(Array.isArray(stillPending.approvals) && stillPending.approvals.length > 0),
+        `another linked approver's click leaves the request pending: ${JSON.stringify(stillPending)}`,
+      );
+      await press(requesterTelegramId, askCard, askTitle);
+      expect(
+        await pollUntil(
+          async () => (await getApproval(ctx, askCard.askId)).status === "approved",
+          15_000,
+        ),
+        "the requester's click resolves the agent's request",
+      );
+      const askRow = await getApproval(ctx, askCard.askId);
+      expect(
+        askRow.resolvedBy === requesterUserId,
+        `the requester resolved it: ${JSON.stringify(askRow.resolvedBy)}`,
+      );
+      expect(
+        await pollUntil(
+          () =>
+            calls.some(
+              (c) =>
+                c.method === "editMessageText" &&
+                Number(c.body.message_id) === askCard.messageNumber &&
+                /Approved/.test(JSON.stringify(c.body)),
+            ),
+          15_000,
+        ),
+        "the agent's card is edited to the outcome",
+      );
+
+      // No known requester: no click answers it, and the dashboard still does.
+      const orphanTitle = `Agent asks with no requester ${ctx.nonce}`;
+      // A fresh lead with no current task, so the asking task inherits no requester.
+      const orphanLeadId = await registerAgent(ctx, "tg-appr-orphan", { lead: true });
+      const orphanCard = await askOnTelegram(orphanTitle, { agentId: orphanLeadId });
+      for (const clicker of [approverTelegramId, requesterTelegramId]) {
+        await press(clicker, orphanCard, orphanTitle);
+        expect(
+          await refusedTo(clicker, /no known requester/),
+          `${clicker} is refused on a request with no requester`,
+        );
+      }
+      expect(
+        (await getApproval(ctx, orphanCard.askId)).status === "pending",
+        "a request with no requester stays pending after linked clicks",
+      );
+      await respondApproval(ctx, orphanCard.askId, { ok: { approved: true } });
+      expect(
+        (await getApproval(ctx, orphanCard.askId)).status === "approved",
+        "the dashboard still answers a request with no requester",
+      );
+
+      expect(
+        !calls.some((c) => JSON.stringify(c.body).includes(offChatTitle)),
+        "a request from a task outside Telegram posts nothing",
       );
     } finally {
       try {

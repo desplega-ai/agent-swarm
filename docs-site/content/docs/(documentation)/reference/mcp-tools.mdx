@@ -43,7 +43,10 @@ channel carries the same as a `truncation` object.
 `kv-get` without view arguments returns the complete stored value, although the
 active harness may still apply its own display limit. Pass `path` (a dot path
 such as `outcome.data.rows`), `offset`, and `limit` for a bounded page of the
-value instead; `view.nextOffset` says where the next page starts. For filtering
+value instead; `view.nextOffset` says where the next page starts, or is `null` at
+the end. When one entry alone exceeds the cap, `nextOffset` is `null` and
+`view.oversized` gives a narrower `narrowPath` to fetch (when addressable) and the `resumeOffset` of the
+next entry, so pagination never repeats the same page. For filtering
 or aggregation, fetch the value inside a script with `ctx.swarm.kv_get` (same
 arguments) and return only the derived answer. Script-internal `ctx.swarm.*` responses are not subject to the 10 KB
 model-context ceiling; see [Scripts runtime](/docs/guides/scripts-runtime) for
@@ -187,6 +190,7 @@ The authenticated user MCP exposes only task content and model controls. It assi
 | `secretEnv` | object | No | Env var name to swarm config key, for example `{ "GIT_TOKEN": "release.git.token" }`. References only: the assigned worker fetches the values when the task starts and sets them in this task's process env, nowhere else. Needs a requester who holds `config.read.secrets`, and you to hold it too. Harness credential variables and reserved names are refused. A task whose secrets cannot be fetched fails; it never falls back to the global env. A `resume` continuation keeps the parent's map. See [Per-task secrets](/docs/concepts/task-lifecycle#per-task-secrets) |
 | `followUpConfig` | object | No | Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only in a conversation (Slack, email, chat, dashboard session), on a schedule, or when `onCompleted` is set, so set `onCompleted` whenever a next step depends on the result. `onFailed` adds failure instructions; `disabled: true` suppresses every follow-up. |
 | `outputSchema` | object | No | JSON Schema the assignee's final output must satisfy. `store-progress` rejects a completion that doesn't match. Supported keywords: `type`, `required`, `properties`, `enum`, `const`, `items`; every nested schema under `properties`/`items` must itself be a plain object, or `send-task` rejects it at ingress. |
+| `metadata` | object | No | Caller-supplied, harness-agnostic task metadata. `{ nativeAgent: "<id>" }` runs a prepared native agent on harnesses that support it (today `opencode`); other harnesses log the hint and run the default persona. Planned tasks keep their metadata, and resumes and deferred wake-ups inherit it. |
 
 Slack metadata and `requestedByUserId` are auto-inherited from the creator's current task via the `X-Source-Task-Id` header. Slack channel/thread fields inherit as one route: explicit values that conflict with the parent or Slack context key are rejected unless both fields are provided with `overrideSlackContext: true` for an intentional audited handoff.
 
@@ -259,6 +263,15 @@ Cancel a task that is pending or in progress. Only the lead or task creator can 
 |-----------|------|----------|-------------|
 | `taskId` | uuid | Yes | Task ID |
 | `reason` | string | No | Cancellation reason |
+
+### task-action-run
+
+Run a built-in action on a swarm task: `swarm:task.cancel` (input `{task, reason?}`) or `swarm:task.reopen` (input `{task, agentId?, unassign?}`). Only the lead or the task's creator may. Reopen records the caller's origin chain on the task, so a workflow that reopened it does not start again on its next failure. Input keys the action does not declare are refused. Scripts call it as `ctx.swarm.task_actionRun`; extensions cannot.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `"swarm:task.cancel"` \| `"swarm:task.reopen"` | Yes | Built-in action |
+| `input` | object | Yes | The action's input |
 
 ### submit-improvement
 
@@ -1017,7 +1030,7 @@ Describe what an app page may contain, from the catalog the server validates aga
 
 ### app-action-run
 
-Run a declared app action as an agent. A script or task action returns `run` with `settled`; `waitSeconds` (up to 25) waits for every run the action's script launched or called. Scripts and extensions cannot invoke this tool.
+Run a declared app action as an agent. Input is checked against the action's `params` and `validate` first. A script or task action returns `run` with `settled`; `waitSeconds` (up to 25) waits for every run the action's script launched or called. Scripts call it as `ctx.swarm.app_actionRun` and run as their owner; an action already in the script run's origin chain is refused. Extensions cannot invoke this tool.
 
 ### app-action-status
 

@@ -1,4 +1,10 @@
-import type { MemoryChangedEvent, MemoryRef } from "@/extensions/contract";
+import type {
+  MemoryChangedEvent,
+  MemoryDocumentChangedEvent,
+  MemoryPurgedEvent,
+  MemoryRatedEvent,
+  MemoryRef,
+} from "@/extensions/contract";
 import type { AgentMemory } from "@/types";
 import { scrubSecrets } from "@/utils/secret-scrubber";
 import { workflowEventBus } from "@/workflows/event-bus";
@@ -44,11 +50,11 @@ export interface MemoryChangedExtra {
  * `afterCommit`, so a rollback (also of an outer transaction) announces nothing.
  */
 export function memoryChangedEvent(
-  action: MemoryChangedEvent["action"],
+  action: MemoryDocumentChangedEvent["action"],
   memory: AgentMemory,
   memoryIds: string[],
   extra: MemoryChangedExtra = {},
-): MemoryChangedEvent {
+): MemoryDocumentChangedEvent {
   return {
     action,
     memoryIds,
@@ -67,14 +73,57 @@ export function memoryChangedEvent(
   };
 }
 
-/** Publish a built event. Call it only from `afterCommit`. */
-export function emitMemoryChanged(event: MemoryChangedEvent): void {
+/** The `memory.purged` payload for one committed expiry batch: ids only, one event per batch. */
+export function memoryPurgedEvent(memoryIds: string[]): MemoryPurgedEvent {
+  return {
+    action: "purged",
+    memoryIds,
+    automatic: true,
+    changeId: `purge:${memoryIds[0]}:${memoryIds.length}`,
+    at: new Date().toISOString(),
+  };
+}
+
+/** Ratings listed on one `memory.rated` event; `count` carries the total. */
+export const MEMORY_RATED_EVENT_MAX = 100;
+
+/**
+ * The `memory.rated` payload for one rating call. Drops `reasoning` (an LLM rater can
+ * quote the memory) and `referencesSource` (it can name a customer).
+ */
+export function memoryRatedEvent(
+  ratings: { memoryId: string; signal: number; weight: number; source: string }[],
+  ctx: { taskId?: string; actorAgentId?: string | null },
+): MemoryRatedEvent {
+  return {
+    ...(ctx.taskId ? { taskId: ctx.taskId } : {}),
+    ratings: ratings
+      .slice(0, MEMORY_RATED_EVENT_MAX)
+      .map(({ memoryId, signal, weight, source }) => ({ memoryId, signal, weight, source })),
+    count: ratings.length,
+    ...(ctx.actorAgentId ? { actorAgentId: ctx.actorAgentId } : {}),
+    changeId: crypto.randomUUID(),
+    at: new Date().toISOString(),
+  };
+}
+
+function emit(name: string, event: unknown): void {
   try {
-    workflowEventBus.emit(`memory.${event.action}`, event);
+    workflowEventBus.emit(name, event);
   } catch (error) {
     console.error(
-      `[memory] memory.${event.action} event not emitted:`,
+      `[memory] ${name} event not emitted:`,
       scrubSecrets(error instanceof Error ? error.message : String(error)),
     );
   }
+}
+
+/** Publish a built event. Call it only from `afterCommit`. */
+export function emitMemoryChanged(event: MemoryChangedEvent): void {
+  emit(`memory.${event.action}`, event);
+}
+
+/** Publish a built rating event. Call it only from `afterCommit`. */
+export function emitMemoryRated(event: MemoryRatedEvent): void {
+  emit("memory.rated", event);
 }

@@ -327,6 +327,7 @@
     "app-engine": {
       "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
+        "app-actions-typed",
         "apps-export-import",
         "knowledge-apps",
         "knowledge-apps-action-runs",
@@ -370,8 +371,8 @@
       "scenarios": ["core-budgets", "budget-pool-fallback", "budget-pool-requester-order"]
     },
     "chat-sdk-tools": {
-      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, and the Rocket.Chat webhook and REST round trip.",
-      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat"]
+      "description": "Chat tool discovery, channel registration, task access, disabled adapters, input validation, Telegram messages through a loopback mock, the Rocket.Chat webhook and REST round trip, and the Telegram answer format and reaction settings.",
+      "scenarios": ["platform-chat-sdk", "platform-chat-sdk-rocketchat", "telegram-answer-settings"]
     },
     "config-roundtrip": {
       "description": "A config write is readable back and masked when secret",
@@ -425,9 +426,25 @@
       "description": "A pre.credential.select extension filters and reorders the keys GET /api/keys/available returns; no hook, a throw, a timeout, a block or a key not offered leaves the list unchanged",
       "scenarios": ["credential-select-hook"]
     },
+    "extension-memory-veto": {
+      "description": "A pre.memory.write extension blocks marked memory stores, edits, moves and deletes over MCP, HTTP DELETE (409), the script SDK and inject-learning: no row changes and no post.memory.changed; a throwing handler fails open, the probe's own nested write is not judged, a later chunk is judged as its document's first chunk, names and tags arrive scrubbed, an edit or delete judged before a concurrent write refuses with a conflict, task completion never reaches the hook, and without the probe the write goes through",
+      "scenarios": ["memory-write-veto"]
+    },
+    "extension-schedule-veto": {
+      "description": "A pre.schedule.fire extension blocks run-now before dispatch: HTTP 409 and an MCP tool error, no task, a recurring schedule keeps its next run and no lastRunAt, a one-time schedule is consumed; an untagged schedule still runs",
+      "scenarios": ["schedule-fire-veto"]
+    },
     "extension-native-tools": {
       "description": "The real hook and codex-hook commands report native tool calls to an extension: sentinel blocked, rewritten, control passes, API down passes, no extension means no round trip",
       "scenarios": ["native-tool-hooks"]
+    },
+    "extension-post-events": {
+      "description": "A real extension receives post.schedule.fired for HTTP and MCP run-now, a one-time run-now and a failing workflow target, and post.memory.changed for a multi-chunk agent store, a swarm store, edit, move and delete: one event each, ids and fixed errors only, no template, content or agent-scope name, key or tags; an unchanged edit announces nothing",
+      "scenarios": ["extension-post-events"]
+    },
+    "claude-dynamic-prompt-cache-ttl": {
+      "description": "GET /api/agents/{id}/prompt-cache-ttl: off without CLAUDE_PROMPT_CACHE_TTL_DYNAMIC, 1h for a cold agent, 5m after tool activity or beside another live session of the same agent, no answer when an explicit TTL row exists",
+      "scenarios": ["core-prompt-cache-ttl"]
     },
     "hook-stop-after-close": {
       "description": "The real hook command stops Claude Code after a successful closing call (store-progress completed or failed, defer-task) on the session's own task, and does the Stop work first; a progress note, a refused call, another task, a subagent or a session with no task does not stop",
@@ -695,6 +712,10 @@
       "description": "User KV reads and lists require ownership or a grant-all role. Agents and the operator retain access.",
       "scenarios": ["rbac-access-reads"]
     },
+    "workflow-ontology-event-access": {
+      "description": "HTTP POST and PUT and MCP create-workflow and update-workflow judge row and task event triggers against the workflow's creator. A reader without app.use gets 403 on a row event run and only the event envelope in run lists and trees.",
+      "scenarios": ["workflow-ontology-event-access"]
+    },
     "rbac-write-rechecks": {
       "description": "Role writes and approval votes recheck permissions, REST and MCP refuse merge sources, invalid defaults grant viewer, and invites refuse unknown keys.",
       "scenarios": ["rbac-write-rechecks"]
@@ -733,7 +754,13 @@
     },
     "script-sdk-calls": {
       "description": "A script drives ctx.swarm (kv, agent, tasks, memory rating aliases, read-only SQL), ctx.fs/ctx.sh scratch filesystem and ctx.stdlib on both executors, with effects visible through the API. Failed calls throw a typed SwarmToolError, and an unknown ctx.swarm method names the closest exposed ones.",
-      "scenarios": ["script-sdk-calls", "script-memory-rate", "script-tool-errors"]
+      "scenarios": [
+        "script-sdk-calls",
+        "script-memory-rate",
+        "script-tool-errors",
+        "script-fs-private-agent-fs",
+        "script-fs-stored-agent-fs-url"
+      ]
     },
     "script-tool-idempotency": {
       "description": "An Idempotency-Key on the scripts MCP bridge runs a write once and answers repeats from the first result; read-only tools, refusals and unkeyed calls run every time, and keys are scoped to the caller. One-off runs dedupe with an explicit per-call key, or with a run-level idempotencyKey on the script-run tool or API that keys every call, nested script_run included. A durable run re-executed after an API restart repeats none of its ctx.swarm writes.",
@@ -793,10 +820,11 @@
       ]
     },
     "slack-conversations": {
-      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the native Stop button, 👍/👎 answer feedback",
+      "description": "Mention to task, thread follow-up, failed outcome, file share, reaction override, exactly-once relay across an API restart, output citations, output card from a stored uiSpec, pre-task-create block, Sessions follow-ups mirrored into the thread, the session auto-shared with registered thread posters, the native Stop button, 👍/👎 answer feedback",
       "scenarios": [
         "slack-mention",
         "slack-follow-up",
+        "slack-session-auto-share",
         "slack-session-mirror",
         "slack-session-mirror-render-v2",
         "slack-session-mirror-delegation",
@@ -869,9 +897,17 @@
       "description": "Every terminal write records why the task ended in statusKind (agent, error, cascade, runner, user, graceful_shutdown), and status filters still match every kind",
       "scenarios": ["core-task-status-kind"]
     },
+    "task-metadata": {
+      "description": "Generic task metadata persists across REST, MCP send-task, create-task-plan, and continuations, rejects blobs over 16KB, scrubs secrets at rest, and records opencode providerMeta.nativeAgent",
+      "scenarios": ["core-task-metadata"]
+    },
     "task-reopen-and-hold": {
       "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
       "scenarios": ["core-task-reopen-and-hold"]
+    },
+    "task-create-backlog": {
+      "description": "status backlog on REST create and MCP send-task parks an ownerless task (no Lead default, no parent auto-route) that pool claimers cannot take until from_backlog",
+      "scenarios": ["task-create-backlog"]
     },
     "task-dependencies": {
       "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",
@@ -927,7 +963,7 @@
     },
     "task-ui-actions": {
       "description": "Complete a task with a card Button that declares a follow_up action, then click it twice over HTTP: started, then already_done. A script action pinned in UI_SPEC_SCRIPT_ACTIONS (written by a user token, refused for the operator key) refreshes the card, then hits the cooldown",
-      "scenarios": ["task-ui-actions", "task-ui-script-actions"]
+      "scenarios": ["task-ui-actions", "task-ui-script-actions", "telegram-ui-spec-buttons"]
     },
     "task-steering": {
       "description": "Steer outcomes per harness, worker callbacks, accept-steer, promotion of undelivered steering",

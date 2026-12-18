@@ -10,7 +10,6 @@ import {
   getScheduledTaskByName,
   getWorkflow,
   isExtensionAgent,
-  updateScheduledTask,
 } from "@/be/db";
 import {
   modelGroupRefError,
@@ -18,20 +17,18 @@ import {
   scheduleProfileUpdate,
 } from "@/be/db/model-profiles";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
-import {
-  changesScheduleTarget,
-  mergeScheduleTiming,
-  validateRecurringTiming,
-} from "@/be/schedules/validate";
+import { assertCanUpdateSchedule, updateSchedule } from "@/be/resources/schedules";
+import { mergeScheduleTiming, validateRecurringTiming } from "@/be/schedules/validate";
 import { getScript } from "@/be/scripts/db";
-import { canWriteSchedule, workerWritesRestricted } from "@/be/worker-write-restriction";
+import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import { writePrincipal } from "@/http/request-principal";
-import { can, type RbacPrincipal } from "@/rbac";
+import type { RbacPrincipal } from "@/rbac";
 import { calculateNextRun } from "@/scheduler";
 import {
   createToolRegistrar,
   modelTierDeprecatedOutputSchema,
   modelTierDeprecation,
+  resourceErrorToToolErr,
   swarmToolOutputSchema,
   toolErr,
   toolOk,
@@ -43,6 +40,7 @@ import {
   ScheduledTaskTargetTypeSchema,
   splitLegacyModelAlias,
 } from "../../types";
+import { scheduleToolChanges } from "./schedule-changes";
 
 export const patchScheduleInputSchema = z.object({
   key: AssetKeySchema.optional().describe("Move to a logical namespace."),
@@ -177,8 +175,8 @@ export const registerPatchScheduleTool = (server: McpServer) => {
         modelTierDeprecated: modelTierDeprecatedOutputSchema.optional(),
       }),
     },
-    async (
-      {
+    async (args, requestInfo, _meta) => {
+      const {
         key,
         scheduleId,
         name,
@@ -187,13 +185,8 @@ export const registerPatchScheduleTool = (server: McpServer) => {
         targetType,
         workflowId,
         scriptName,
-        scriptArgs,
         cronExpression,
         intervalMs,
-        description,
-        taskType,
-        tags,
-        priority,
         targetAgentId,
         timezone,
         enabled,
@@ -203,10 +196,7 @@ export const registerPatchScheduleTool = (server: McpServer) => {
         profile,
         modelGroup,
         allowCustomModel,
-      },
-      requestInfo,
-      _meta,
-    ) => {
+      } = args;
       const restricted = workerWritesRestricted();
       if (!restricted && !requestInfo.agentId) {
         return toolErr('Agent ID not found. Set the "X-Agent-ID" header.');
@@ -222,7 +212,8 @@ export const registerPatchScheduleTool = (server: McpServer) => {
         return toolErr("Schedule not found.");
       }
 
-      const caller = requestInfo.agentId ? await getAgentById(requestInfo.agentId) : null;
+      const caller =
+        !restricted && requestInfo.agentId ? await getAgentById(requestInfo.agentId) : null;
       if (!restricted && !caller) {
         return toolErr("Agent not found.");
       }
@@ -233,53 +224,13 @@ export const registerPatchScheduleTool = (server: McpServer) => {
           ? await writePrincipal(getCurrentRequestAuth(), requestInfo.agentId, "anonymous-agent")
           : { kind: "agent", agentId: caller.id, isLead: caller.isLead };
 
-      if (restricted) {
-        if (
-          !canWriteSchedule(principal, schedule, "mcp", { taskType, targetType, targetAgentId })
-        ) {
-          return toolErr(
-            "Changing schedules requires a lead, operator, user, or the owner of a deferral.",
-            { data: { reason: "worker_write_restricted" } },
-          );
-        }
-      } else if (
-        // A deferral continues its owner's task, in that task's chat thread when
-        // it has one (src/scheduler/schedule-task.ts). Only the owner or a lead
-        // may change it.
-        schedule.taskType === "deferred" &&
-        !can({
-          principal,
-          verb: "schedule.deferral.update.any",
-          resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
-          source: "mcp",
-        }).allow
-      ) {
-        return toolErr(
-          `Schedule "${schedule.name}" defers another agent's task. Only that agent or a lead can change it.`,
-        );
-      }
-
-      // A schedule fires as its creator. Only the creator or a lead picks what it runs.
-      if (
-        principal.kind === "agent" &&
-        changesScheduleTarget(schedule, {
-          targetType,
-          taskTemplate,
-          workflowId,
-          scriptName,
-          scriptArgs,
-        }) &&
-        !can({
-          principal,
-          verb: "schedule.target.update.any",
-          resource: { kind: "owned", ownerAgentId: schedule.createdByAgentId },
-          source: "mcp",
-        }).allow
-      ) {
-        return toolErr(
-          `Schedule "${schedule.name}" runs as the agent that created it. Only that agent or a lead can change its targetType, taskTemplate, workflowId, scriptName or scriptArgs.`,
-          restricted ? { data: { reason: "worker_write_restricted" } } : undefined,
-        );
+      const changes = scheduleToolChanges(args);
+      try {
+        assertCanUpdateSchedule(principal, schedule, changes, "mcp");
+      } catch (error) {
+        const refused = resourceErrorToToolErr(error);
+        if (refused) return refused;
+        throw error;
       }
 
       // Reject updates on completed one-time schedules
@@ -347,24 +298,7 @@ export const registerPatchScheduleTool = (server: McpServer) => {
       }
 
       try {
-        // Build update data
-        const updateData: Parameters<typeof updateScheduledTask>[1] = {};
-
-        if (newName !== undefined) updateData.name = newName;
-        if (taskTemplate !== undefined) updateData.taskTemplate = taskTemplate;
-        if (targetType !== undefined) updateData.targetType = targetType;
-        if (workflowId !== undefined) updateData.workflowId = workflowId;
-        if (scriptName !== undefined) updateData.scriptName = scriptName;
-        if (scriptArgs !== undefined) updateData.scriptArgs = scriptArgs;
-        if (cronExpression !== undefined) updateData.cronExpression = cronExpression;
-        if (intervalMs !== undefined) updateData.intervalMs = intervalMs;
-        if (description !== undefined) updateData.description = description;
-        if (taskType !== undefined) updateData.taskType = taskType;
-        if (tags !== undefined) updateData.tags = tags;
-        if (priority !== undefined) updateData.priority = priority;
-        if (targetAgentId !== undefined) updateData.targetAgentId = targetAgentId;
-        if (timezone !== undefined) updateData.timezone = timezone;
-        if (enabled !== undefined) updateData.enabled = enabled;
+        const updateData = { ...changes };
         // A move to another agent re-judges the stored model against the new harness.
         const agentChanged =
           targetAgentId !== undefined && targetAgentId !== schedule.targetAgentId;
@@ -461,15 +395,16 @@ export const registerPatchScheduleTool = (server: McpServer) => {
             await resolveTaskAuditUserId(requestInfo.sourceTaskId, requestInfo.agentId),
           );
         }
-        const updated = await updateScheduledTask(schedule.id, {
-          ...updateData,
-          updatedBy: updatedBy ?? null,
-          updatedByAgentId: requestInfo.agentId || null,
-        });
-
-        if (!updated) {
-          return toolErr("Failed to update schedule.");
-        }
+        const updated = await updateSchedule(
+          principal,
+          schedule.id,
+          {
+            ...updateData,
+            updatedBy: updatedBy ?? null,
+            updatedByAgentId: requestInfo.agentId || null,
+          },
+          { source: "mcp" },
+        );
 
         const modelTierDeprecated = modelTierDeprecation(
           modelTier,
@@ -488,6 +423,8 @@ export const registerPatchScheduleTool = (server: McpServer) => {
           },
         );
       } catch (error) {
+        const refused = resourceErrorToToolErr(error);
+        if (refused) return refused;
         // The profile or group was deleted between scheduleProfileUpdate and the write.
         if (modelGroupRefError(error)) {
           return toolErr(`Unknown model group "${modelGroup}".`, {

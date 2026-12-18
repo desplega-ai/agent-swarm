@@ -39,7 +39,7 @@ for arg in "$@"; do
 done
 
 # Directories CI runs Biome on: root `bun run lint` plus apps/ui's own lint.
-BIOME_SCOPE='^(src/|apps/evals/|apps/ui/|packages/ui-e2e/|packages/model-routing/|packages/agent-swarm-sdk/)'
+BIOME_SCOPE='^(src/|apps/evals/|apps/ui/|packages/ui-e2e/|packages/extensions/|packages/model-routing/|packages/agent-swarm-sdk/)'
 
 # Wall time per step: each step() closes the one before it; the EXIT trap closes
 # the last one (also on failure) and prints the table.
@@ -138,6 +138,11 @@ bun run lint:slop
 
 step "bun check (root)"
 bun run tsc:check
+
+if grep -q '^packages/extensions/' <<<"$touched"; then
+  step "tsc (packages/extensions)"
+  bun run --cwd packages/extensions tsc
+fi
 
 if grep -q '^apps/ui/' <<<"$changed"; then
   step "bun check -b (apps/ui)"

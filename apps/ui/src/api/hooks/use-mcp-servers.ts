@@ -9,10 +9,11 @@ export interface McpServerFilters {
   search?: string;
 }
 
-export function useMcpServers(filters?: McpServerFilters) {
+export function useMcpServers(filters?: McpServerFilters, enabled = true) {
   return useQuery({
     queryKey: ["mcp-servers", filters],
     queryFn: () => api.fetchMcpServers(filters),
+    enabled,
     select: (data) => ({ servers: data.servers, total: data.total }),
   });
 }

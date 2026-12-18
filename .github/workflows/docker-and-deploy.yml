@@ -16,6 +16,7 @@ on:
       - "bunfig.toml"
       - ".dockerignore"
       - "apps/ui/**"
+      - "packages/extensions/**"
       - "packages/model-catalog/**"
       - "packages/model-routing/**"
       - "slack-manifest.json"

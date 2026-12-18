@@ -21,6 +21,7 @@ import {
   ReasoningEffortSchema,
   RoutingReasonSchema,
   TaskDependencyFailurePolicySchema,
+  TaskMetadataSchema,
 } from "../types";
 import { findJsonSchemaShapeErrors } from "../workflows/json-schema-validator";
 
@@ -159,6 +160,9 @@ const BASE_PLAN_TASK_ITEM_SHAPE = {
     .record(z.string(), z.unknown())
     .optional()
     .describe("Optional JSON Schema the assignee's final output must satisfy."),
+  metadata: TaskMetadataSchema.optional().describe(
+    "Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`).",
+  ),
   assetKey: AssetKeySchema.optional().describe(
     "Logical asset namespace key stored on AgentTask.key (inherits parent namespace when omitted). Separate from symbolic plan key.",
   ),

@@ -17,6 +17,7 @@ export function useAgents(includeTasks = false) {
     queryKey: ["agents", includeTasks],
     queryFn: () => api.fetchAgents(includeTasks),
     select: (data) => data.agents as AgentWithTasks[],
+    staleTime: LIVE_POLL_MS,
     refetchInterval: LIVE_POLL_MS,
   });
 }

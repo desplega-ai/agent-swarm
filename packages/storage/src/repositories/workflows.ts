@@ -232,6 +232,8 @@ export type NewWorkflowRun = {
   sourceStepId: string | null;
   principal: string | null;
   scheduleId?: string | null;
+  /** JSON array, the ontology origin chain (migration 456). Server-set only. */
+  originChain?: string | null;
 };
 
 /** Columns a run update may set. `undefined` leaves a column unchanged. */
@@ -438,6 +440,10 @@ export interface WorkflowsRepository {
   getRunPrincipal(
     runId: string,
   ): Promise<{ principal: string | null; triggeredByAgentId: string | null } | null>;
+  /** The run's `originChain` JSON text, or null. */
+  getRunOriginChain(runId: string): Promise<string | null>;
+  /** Event-triggered runs of the workflow started at or after `since`, skipped runs excluded. */
+  countEventRunsSince(workflowId: string, since: string): Promise<number>;
   /** The run without `context`. */
   getRunSummary(id: string): Promise<WorkflowRunRow | null>;
   /** Summary rows of the given runs, ordered by id. */
@@ -760,7 +766,7 @@ export interface WorkflowsRepository {
   listPendingEventWaitNames(): Promise<string[]>;
   /** Pending event waits on `eventName` (of `runId` when given), in insertion order. */
   listPendingWaitsByEvent(eventName: string, runId?: string): Promise<WaitStateRow[]>;
-  /** pending → `status`. Null when the wait was not pending. */
+  /** pending → `status`. Null if already resolved or a live run's timer step is still running. */
   resolveWaitState(
     id: string,
     status: string,
@@ -833,6 +839,22 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.get<{ principal: string | null; triggeredByAgentId: string | null }>(
       sql`SELECT principal, "triggeredByAgentId" FROM workflow_runs WHERE id = ${runId}`,
     );
+  }
+
+  async getRunOriginChain(runId: string): Promise<string | null> {
+    const row = await this.db.get<{ originChain: string | null }>(
+      sql`SELECT "originChain" FROM workflow_runs WHERE id = ${runId}`,
+    );
+    return row?.originChain ?? null;
+  }
+
+  async countEventRunsSince(workflowId: string, since: string): Promise<number> {
+    // idx_workflow_runs_workflow_started (migration 175) serves the range.
+    const row = await this.db.get<{ n: number | string }>(sql`
+      SELECT COUNT(*) AS n FROM workflow_runs
+       WHERE "workflowId" = ${workflowId} AND "startedAt" >= ${since}
+         AND "triggerType" = 'event' AND status != 'skipped'`);
+    return Number(row?.n ?? 0);
   }
 
   getRunSummary(id: string): Promise<WorkflowRunRow | null> {
@@ -1281,10 +1303,11 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     return this.db.get<WorkflowRunRow>(sql`
       INSERT INTO workflow_runs (id, "workflowId", "triggerType", "startedAt", "triggerData",
         created_by, "parentStepId", "parentStepAttempt", "triggeredByAgentId", "definitionHash",
-        "sourceStepId", principal, "scheduleId")
+        "sourceStepId", principal, "scheduleId", "originChain")
       VALUES (${r.id}, ${r.workflowId}, ${r.triggerType}, ${r.startedAt}, ${jsonText(r.triggerData)},
         ${r.createdBy}, ${r.parentStepId}, ${r.parentStepAttempt}, ${r.triggeredByAgentId},
-        ${r.definitionHash}, ${r.sourceStepId}, ${r.principal}, ${r.scheduleId ?? null})
+        ${r.definitionHash}, ${r.sourceStepId}, ${r.principal}, ${r.scheduleId ?? null},
+        ${r.originChain ?? null})
       RETURNING *`);
   }
 
@@ -1758,10 +1781,19 @@ export abstract class BaseWorkflowsRepository implements WorkflowsRepository {
     firedPayload: string | null,
     now: string,
   ): Promise<WaitStateRow | null> {
+    // Defer a timer only while parkRunningStep can still park its step.
+    // A sibling can fail the run and leave the step running indefinitely.
+    // Event signals cannot be polled again, so always record them.
     return this.db.get<WaitStateRow>(sql`
       UPDATE wait_states
          SET status = ${status}, "firedPayload" = ${jsonText(firedPayload)}, "resolvedAt" = ${now}, "updatedAt" = ${now}
        WHERE id = ${id} AND status = 'pending'
+         AND (mode <> 'time' OR NOT EXISTS (
+           SELECT 1 FROM workflow_run_steps s
+           JOIN workflow_runs r ON r.id = s."runId"
+            WHERE s.id = wait_states."workflowRunStepId" AND s.status = 'running'
+              AND r.id = wait_states."workflowRunId" AND r.status IN ('running', 'waiting')
+         ))
        RETURNING *`);
   }
 

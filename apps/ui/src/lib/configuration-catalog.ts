@@ -47,7 +47,7 @@ export interface ConfigCatalogEntry {
   label: string;
   description: string;
   kind: ConfigCatalogKind;
-  /** An empty saved string disables this Slack icon. */
+  /** An empty saved string disables this Slack icon or Telegram reaction. */
   emptyDisablesIcon?: boolean;
   /** Native storage unit for numeric durations. Never inferred by the renderer. */
   unit?: DurationUnit;
@@ -989,6 +989,15 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}ui/configuration`,
       },
       {
+        key: "CLAUDE_PROMPT_CACHE_TTL_DYNAMIC",
+        label: "Dynamic prompt cache TTL (Claude)",
+        description:
+          "Off by default (1h). New Claude sessions use 5m if the agent had tool activity or another session registered or sent a heartbeat in the last 4 minutes. Otherwise they use 1h. Silent heartbeats count. Switching from 1h to 5m can require rewriting the prompt even if it was just cached. An explicit CLAUDE_CODE_PROMPT_CACHE_TTL row beats this rule. Claude Code reads the TTL at session start only, so keep an agent with long waits inside one session (for example on CI) on 1h: set an agent-scoped CLAUDE_CODE_PROMPT_CACHE_TTL=1h row, or turn this on per agent instead of globally. Applies to new sessions.",
+        kind: "boolean",
+        defaultValue: "false",
+        docsUrl: `${DOCS}ui/configuration`,
+      },
+      {
         key: "MODEL_WINDOW_EXHAUSTED_POLICY",
         label: "Model window exhausted policy",
         description:
@@ -1609,6 +1618,110 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         unit: "min",
         defaultValue: "15",
         placeholder: "15",
+        docsUrl: `${DOCS}integrations/chat-sdk`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED",
+        label: "Show Telegram task tag",
+        description:
+          "Start every Telegram answer with the task tag: the short task id and the agent name. Off posts the answer without it; a failed or cancelled task keeps its status line.",
+        kind: "boolean",
+        defaultValue: "true",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED",
+        label: "Quote the ask in Telegram DM topics",
+        description:
+          "In a topic of a private chat with the bot, answers reply to the ask, so Telegram quotes it. Off posts a plain message there. Groups and DMs without topics always quote the ask.",
+        kind: "boolean",
+        defaultValue: "true",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_FOLD_CHARS",
+        label: "Telegram fold threshold",
+        description:
+          "A Telegram answer longer than this many characters goes into a collapsed block. 0 never folds. 0 to 100000.",
+        kind: "number",
+        defaultValue: "1000",
+        placeholder: "1000",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-answer-settings`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_ACCEPTED",
+        emptyDisablesIcon: true,
+        label: "Telegram accepted reaction",
+        description:
+          "Emoji the bot sets on the user's message when the bot takes a message from a mention, DM or reply. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👀",
+        placeholder: "e.g. 👀",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_BUFFERED",
+        emptyDisablesIcon: true,
+        label: "Telegram buffered reaction",
+        description:
+          "Emoji the bot sets on the user's message when a message joins a batch that is still waiting. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👀",
+        placeholder: "e.g. 👀",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_NOW",
+        emptyDisablesIcon: true,
+        label: "Telegram instant-flush reaction",
+        description:
+          "Emoji the bot sets on the user's message when a !now message flushes the buffer. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "⚡",
+        placeholder: "e.g. ⚡",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_STEERED",
+        emptyDisablesIcon: true,
+        label: "Telegram steering reaction",
+        description:
+          "Emoji the bot sets on the user's message when a message is accepted as steering for a running task. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "✍",
+        placeholder: "e.g. ✍",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_COMPLETED",
+        emptyDisablesIcon: true,
+        label: "Telegram completed reaction",
+        description:
+          "Emoji the bot sets on the user's message when the answer posts for a completed task. Empty clears the reaction instead. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👍",
+        placeholder: "e.g. 👍",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "CHAT_SDK_TELEGRAM_REACTION_FAILED",
+        emptyDisablesIcon: true,
+        label: "Telegram failed reaction",
+        description:
+          "Emoji the bot sets on the user's message when the answer posts for a failed or cancelled task. Empty clears the reaction instead. One emoji from the Telegram Bot API ReactionTypeEmoji list; it has no ✅ or ❌.",
+        kind: "string",
+        defaultValue: "👎",
+        placeholder: "e.g. 👎",
+        docsUrl: `${DOCS}integrations/chat-sdk#telegram-reactions`,
+      },
+      {
+        key: "TELEGRAM_NATIVE_STREAMING_ENABLED",
+        label: "Telegram live drafts",
+        description:
+          "Show a running task's latest progress line (its store-progress updates and tool activity) as a live draft in Telegram private chats. The final answer posts as before and replaces the draft.",
+        kind: "boolean",
+        defaultValue: "false",
+        restartRequired: false,
         docsUrl: `${DOCS}integrations/chat-sdk`,
       },
       {
@@ -2336,10 +2449,19 @@ export const CONFIGURATION_GROUPS: ConfigCatalogGroup[] = [
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },
       {
+        key: "SWARM_ORG_ACQUISITION_ASSISTANT",
+        label: "How you heard about us: which AI assistant",
+        description: 'Which AI assistant, when the answer above is "ai_assistant".',
+        kind: "enum",
+        options: ["chatgpt", "claude", "claude_code", "gemini", "grok", "perplexity", "other"],
+        defaultValue: "",
+        docsUrl: `${DOCS}ui/configuration#company-profile`,
+      },
+      {
         key: "SWARM_ORG_ACQUISITION_DETAIL",
         label: "How you heard about us: details",
         description:
-          'Where you heard about Agent Swarm, when the answer above is "other". At most 120 characters. Setup sends it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
+          'Where you heard about Agent Swarm when the answer above is "other" (at most 120 characters), or what you asked the AI assistant when it is "ai_assistant" (at most 200). Setup, the Home card and the feedback popup send it with the answer to the Agent Swarm team\'s feedback channel, even with telemetry off. Telemetry never gets it.',
         kind: "string",
         docsUrl: `${DOCS}ui/configuration#company-profile`,
       },

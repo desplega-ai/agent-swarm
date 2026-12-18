@@ -708,7 +708,8 @@ export async function handleScriptRuns(
       // The run gets its own agent-bound token; a run caller's provenance carries over.
       startScriptRunProcess(run, getScriptApiBaseUrl(), getCurrentRunProvenance() ?? {}).catch(
         async (err) => {
-          await updateScriptRun(run.id, {
+          // Running-guarded: a pause or cancel that won during the spawn stays.
+          await updateScriptRunIfRunning(run.id, {
             status: "failed",
             pid: null,
             finishedAt: new Date().toISOString(),

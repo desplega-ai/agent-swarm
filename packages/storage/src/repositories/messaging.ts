@@ -180,6 +180,11 @@ export interface MessagingRepository {
 
   // ---- channel_read_state ----
   setChannelLastRead(agentId: string, channelId: string, now: string): Promise<void>;
+  /** Advance to the observed message without rewinding a newer read mark. */
+  advanceChannelLastRead(
+    agentId: string,
+    through: Pick<ChannelMessageRow, "id" | "channelId" | "createdAt">,
+  ): Promise<void>;
   findChannelReadState(agentId: string, channelId: string): Promise<ChannelReadStateRow | null>;
   /** One agent's read state in every channel it has one, in no particular order. */
   listChannelReadStates(agentId: string): Promise<(ChannelReadStateRow & { channelId: string })[]>;
@@ -515,6 +520,24 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
       INSERT INTO channel_read_state ("agentId", "channelId", "lastReadAt")
       VALUES (${agentId}, ${channelId}, ${now})
       ON CONFLICT("agentId", "channelId") DO UPDATE SET "lastReadAt" = ${now}`);
+  }
+
+  async advanceChannelLastRead(
+    agentId: string,
+    through: Pick<ChannelMessageRow, "id" | "channelId" | "createdAt">,
+  ): Promise<void> {
+    // The cursor only stores milliseconds. If another message joined the same
+    // millisecond between fetch and acknowledgement, leave the batch unread.
+    await this.db.run(sql`
+      INSERT INTO channel_read_state ("agentId", "channelId", "lastReadAt")
+      SELECT ${agentId}, ${through.channelId}, ${through.createdAt}
+      WHERE ${through.id} = (
+        SELECT m.id FROM channel_messages m
+        WHERE m."channelId" = ${through.channelId} AND m."createdAt" = ${through.createdAt}
+        ORDER BY ${this.insertionOrder("m")} DESC LIMIT 1
+      )
+      ON CONFLICT("agentId", "channelId") DO UPDATE SET "lastReadAt" = excluded."lastReadAt"
+      WHERE channel_read_state."lastReadAt" < excluded."lastReadAt"`);
   }
 
   findChannelReadState(agentId: string, channelId: string): Promise<ChannelReadStateRow | null> {

@@ -10,6 +10,7 @@ import { runMigrations } from "../be/migrations/runner";
 import {
   fetchOpenapiSpec,
   getScriptApiConnectionDescriptors,
+  getScriptConnectionById,
   refreshScriptConnection,
   setOpenapiSpecFetchForTesting,
   upsertCredentialBinding,
@@ -17,6 +18,7 @@ import {
 } from "../be/script-connections";
 import { buildScriptCredentialBindings } from "../be/script-credential-broker";
 import { typecheckScript } from "../be/scripts/typecheck";
+import type { ScriptApiOperationDescriptor } from "../scripts-runtime/api-types";
 import { runScript } from "../scripts-runtime/loader";
 import { registerScriptConnectionsTool } from "../tools/script-connections";
 import { SKIP_SANDBOX_SPAWN_TESTS } from "./sandbox-spawn-test-helpers";
@@ -366,7 +368,32 @@ describe("script connections", () => {
     const descriptor = (await getScriptApiConnectionDescriptors()).find(
       (candidate) => candidate.slug === "vendorApi",
     );
-    const getRepo = descriptor?.operations.find((operation) => operation.name === "getRepo");
+    if (!descriptor || !("operations" in descriptor)) throw new Error("Missing vendorApi");
+    expect(descriptor.credential).toEqual({
+      configKey: "TYPE_VENDOR_KEY",
+      headerTemplate: "Authorization: Bearer [REDACTED:TYPE_VENDOR_KEY]",
+    });
+    expect(descriptor.operations).toEqual([
+      {
+        name: "getRepo",
+        method: "GET",
+        path: "/repos/{owner}/{repo}",
+        hasBody: false,
+        parameters: [
+          { name: "owner", in: "path", required: true },
+          { name: "repo", in: "path", required: true },
+          { name: "include", in: "query", required: false },
+        ],
+      },
+      { name: "createRepo", method: "POST", path: "/repos", hasBody: true, parameters: [] },
+    ]);
+
+    // Authoring and schema inspection still use the full stored artifact.
+    const stored = await getScriptConnectionById(connection.id);
+    const { operations } = JSON.parse(stored!.generatedRuntimeJson!) as {
+      operations: ScriptApiOperationDescriptor[];
+    };
+    const getRepo = operations.find((operation) => operation.name === "getRepo");
     expect(getRepo?.parameters).toContainEqual({
       name: "owner",
       in: "path",
@@ -381,7 +408,7 @@ describe("script connections", () => {
         private: { type: "boolean" },
       },
     });
-    const createRepo = descriptor?.operations.find((operation) => operation.name === "createRepo");
+    const createRepo = operations.find((operation) => operation.name === "createRepo");
     expect(createRepo?.requestBodySchema).toEqual({
       type: "object",
       required: ["name"],
@@ -683,6 +710,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "424_runs_schedule_id.sql");
       // 430 backfills agent_tasks from scheduled_tasks, which this fixture does not create.
       markMigrationApplied(database, "430_task_deferred_wait.sql");
+      // 456 alters workflow_runs and agent_tasks, which this fixture does not create.
+      markMigrationApplied(database, "456_workflow_run_origin_chain.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();

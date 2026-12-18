@@ -4,6 +4,7 @@ import {
   completeTask,
   createAgent,
   createTaskExtended,
+  createUser,
   getAgentById,
   getAgentHeader,
   getChildTasks,
@@ -16,6 +17,7 @@ import {
 } from "../be/db";
 import { requestMemoStats, withRequestMemo } from "../be/request-memo";
 import { getStorage } from "../be/storage";
+import { fillMissingUserTimezone, findUserById } from "../be/users";
 import { renderThreadTree } from "../slack/render-v2";
 
 const agentId = "dddd0000-0000-4000-8000-000000000d01";
@@ -234,5 +236,26 @@ describe("request-scoped task and agent memo", () => {
     expect(unscoped.text.match(/Memo worker/g)).toHaveLength(11);
     expect(unscoped).toMatchObject({ statements: 1, agentRows: 0 });
     expect(scoped).toMatchObject({ statements: 1, agentRows: 0 });
+  });
+
+  test("user reads hit the database once per scope and invalidate on user writes", async () => {
+    const user = await createUser({ name: "Memo User" });
+    const spy = spyOn(getStorage().repos.users, "findUserById");
+    try {
+      await withRequestMemo(async () => {
+        const first = await findUserById(user.id);
+        const second = await findUserById(user.id);
+        expect(first?.id).toBe(user.id);
+        expect(second).not.toBe(first);
+        expect(spy.mock.calls.length).toBe(1);
+
+        await fillMissingUserTimezone(user.id, "Europe/Madrid");
+        const updated = await findUserById(user.id);
+        expect(updated?.timezone).toBe("Europe/Madrid");
+        expect(spy.mock.calls.length).toBe(2);
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

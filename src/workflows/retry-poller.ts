@@ -7,29 +7,33 @@ import {
 import { disarmWorkflowTreeRetries, getRunLineageBlock } from "../be/db/workflow-runs";
 import { getStorage } from "../be/storage";
 import { recordWorkflowStep } from "../telemetry-activity";
-import type { RetryPolicy, ScriptRunCapture } from "../types";
+import type { RetryPolicy, ScriptRunCapture, WorkflowDefinition } from "../types";
 import {
   adoptStoredContext,
   checkpointStep,
   checkpointStepFailure,
   checkpointStepWaiting,
 } from "./checkpoint";
-import { getSuccessors, resolveValidationPort } from "./definition";
+import { resolveValidationPort } from "./definition";
 import {
   failRunOnUnreadableReplay,
   holdWorkflowRun,
+  isStepExecuting,
   scriptBodyInterpolationError,
+  settledRunOutcome,
   walkGraph,
 } from "./engine";
 import type { AsyncExecutorResult } from "./executors/base";
 import type { ExecutorRegistry } from "./executors/registry";
 import { FOREACH_ITEMS_WAIT_FOR, parkAndDriveForeach, runForeachDrive } from "./foreach-driver";
 import { resolveForeachParent } from "./foreach-join";
+import { getSecretInputKeys } from "./input";
 import { runWithNodeDeadline } from "./node-timeout";
 import { getRenderedRunWorkflow } from "./run-definition";
 import { recordSettledScriptStep, type ScriptStepAttempt } from "./script-step-runs";
 import { rebuildNodeExecutionInput } from "./step-input";
-import { hasOwedSuccessors } from "./successor-routing";
+import { claimAndOweWalk, hasOwedSuccessors, type SuccessorWalkDebt } from "./successor-routing";
+import { getResumeSuccessors } from "./task-step-routing";
 import { runStepValidation, validateOutputSchema } from "./validation";
 
 let pollerTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -52,6 +56,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
 
       for (const step of retryableSteps) {
         let release: (() => void) | undefined;
+        let successorDebt: SuccessorWalkDebt | undefined;
         let scriptAttempt: ScriptStepAttempt | undefined;
         try {
           const run = await getWorkflowRun(step.runId);
@@ -77,9 +82,10 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           const node = workflow.definition.nodes.find((n) => n.id === step.nodeId);
           if (!node) continue;
 
-          // Own the run while this step executes, so heartbeat recovery does
-          // not walk the same node alongside the retry.
-          release = holdWorkflowRun(run.id);
+          // Reserve the step before the claim can publish a running row.
+          // A sibling walk would otherwise treat the retry as a crash orphan.
+          if (isStepExecuting(step.id)) continue;
+          release = holdWorkflowRun(run.id, step.id);
 
           // Claim the retry and revive the run in one transaction. The row and
           // the run were read outside it: a cancel committing in between must
@@ -193,7 +199,7 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
                   { successorDebt: drive.successorDebt },
                 );
               } else {
-                await completeRunIfSettled(run.id, ctx);
+                await completeRunIfSettled(workflow.definition, run.id, ctx);
               }
             } else if ("async" in result && (result as AsyncExecutorResult).async) {
               // An async executor (agent-task, foreach) re-dispatched its work —
@@ -272,26 +278,49 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
               // with `next: { pass, fail }` does not dead-end on "success".
               result.nextPort = resolveValidationPort(node.next, result.nextPort, validationPassed);
 
-              // Validation passed (or no validation) — checkpoint and continue
-              if (!(await checkpointStep(run.id, step.id, step.nodeId, result, ctx, { fence }))) {
-                continue;
-              }
+              // A sibling may have parked the run while the retry was queued.
+              // Revive it and reserve the walk in the same fenced checkpoint.
+              const route = await claimAndOweWalk(run.id, async () => {
+                const nextCtx = { ...ctx };
+                const claimed = await checkpointStep(
+                  run.id,
+                  step.id,
+                  step.nodeId,
+                  result,
+                  nextCtx,
+                  { fence },
+                );
+                const successors =
+                  claimed && node.next
+                    ? await getResumeSuccessors(
+                        workflow.definition,
+                        run.id,
+                        step.nodeId,
+                        result.nextPort,
+                      )
+                    : [];
+                if (successors.length) await updateWorkflowRun(run.id, { status: "running" });
+                return { claimed, runFailed: false, successors, ctx: nextCtx };
+              });
+              if (!route.claimed) continue;
+              successorDebt = route.successorDebt;
 
               // Record the attempt before walking on: the walk can run for long.
               if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
               scriptAttempt = undefined;
-              const successors = getSuccessors(workflow.definition, step.nodeId, result.nextPort);
-              if (successors.length > 0) {
+              if (route.successors.length) {
                 await walkGraph(
                   workflow.definition,
                   run.id,
-                  ctx,
-                  successors,
+                  route.ctx,
+                  route.successors,
                   registry,
                   workflow.id,
+                  getSecretInputKeys(workflow.input),
+                  { successorDebt },
                 );
               } else {
-                await completeRunIfSettled(run.id, ctx);
+                await completeRunIfSettled(workflow.definition, run.id, route.ctx);
               }
             }
           } catch (err) {
@@ -307,6 +336,8 @@ export function startRetryPoller(registry: ExecutorRegistry, intervalMs = 5000):
           if (await failRunOnUnreadableReplay(step.runId, err, step.id)) continue;
           console.error(`[workflows] Retry failed for step ${step.id}:`, err);
         } finally {
+          // Also release if recording the attempt or handing off to the walk threw.
+          successorDebt?.release();
           // Every other settle of a swarm-script attempt, after its write.
           if (scriptAttempt) await recordSettledScriptStep(scriptAttempt);
           release?.();
@@ -387,7 +418,11 @@ async function isOnlyFailedStep(runId: string, stepId: string): Promise<boolean>
  * other step is running, waiting, or pending a retry — the same rule as the
  * walkGraph finalizer.
  */
-async function completeRunIfSettled(runId: string, ctx: Record<string, unknown>): Promise<void> {
+async function completeRunIfSettled(
+  def: WorkflowDefinition,
+  runId: string,
+  ctx: Record<string, unknown>,
+): Promise<void> {
   await getStorage().transaction(async () => {
     const run = await getWorkflowRun(runId);
     if (!run || (run.status !== "running" && run.status !== "waiting")) return;
@@ -402,7 +437,7 @@ async function completeRunIfSettled(runId: string, ctx: Record<string, unknown>)
     if (live || hasOwedSuccessors(runId)) return;
     await adoptStoredContext(runId, ctx);
     await updateWorkflowRun(runId, {
-      status: "completed",
+      ...settledRunOutcome(def, steps),
       context: ctx,
       finishedAt: new Date().toISOString(),
     });

@@ -35,7 +35,6 @@ import {
   type TaskChainRow,
 } from "@desplega/storage";
 import { keyWindowUsageQuery } from "./key-window-usage";
-import { LIST_COLUMNS } from "./tasks";
 import {
   legacySessionSummarySql,
   SESSION_ROOTS,
@@ -48,6 +47,7 @@ import {
   threadPromptSql,
   threadRootsSql,
 } from "./session-tree";
+import { LIST_COLUMNS } from "./tasks";
 
 type SumRow = { total: number };
 
@@ -154,6 +154,18 @@ export class SqliteSessionsRepository extends BaseSessionsRepository {
         (SELECT SUM("totalCostUsd") FROM session_costs WHERE session_costs."taskId" = t.id) AS "totalCostUsd"
       FROM chain
       CROSS JOIN agent_tasks t ON t.id = chain.id
+      ORDER BY t."createdAt", t.rowid`);
+  }
+
+  listRootChainWithCosts(rootTaskId: string): Promise<TaskChainRow[]> {
+    // Top-level roots (`parentTaskId IS NULL`) have their whole chain indexed
+    // in `session_members` (migration 253); CROSS JOIN pins the loop order.
+    return this.db.query(sql`
+      SELECT t.*,
+        (SELECT SUM("totalCostUsd") FROM session_costs WHERE session_costs."taskId" = t.id) AS "totalCostUsd"
+      FROM session_members m
+      CROSS JOIN agent_tasks t ON t.id = m."taskId"
+      WHERE m."rootId" = ${rootTaskId}
       ORDER BY t."createdAt", t.rowid`);
   }
 

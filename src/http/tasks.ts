@@ -132,6 +132,7 @@ import {
   splitLegacyModelAlias,
   TaskAttachmentSchema,
   TaskDependencyFailurePolicySchema,
+  TaskMetadataSchema,
   TaskStatusKindSchema,
 } from "../types";
 import { runTaskUiAction } from "../ui-spec/actions";
@@ -493,6 +494,9 @@ const createTask = route({
       key: AssetKeySchema.optional(),
       source: AgentTaskSourceSchema.optional(),
       outputSchema: z.record(z.string(), z.unknown()).optional(),
+      metadata: TaskMetadataSchema.optional().describe(
+        "Optional caller-supplied JSON object for harness-agnostic task metadata (for example `{ nativeAgent: 'reviewer' }`).",
+      ),
       contextKey: z.string().optional(),
       requestedByUserId: z.string().optional(),
       secretEnv: SecretEnvSchema.optional().describe(
@@ -529,6 +533,12 @@ const createTask = route({
        * once the upload batch settles (or it self-promotes on a timeout).
        */
       draft: z.boolean().optional(),
+      status: z
+        .enum(["backlog"])
+        .optional()
+        .describe(
+          "Initial status. `backlog` parks the task with no owner (no Lead default): no agent can claim it from the pool until it is moved out of the backlog. Exclusive with agentId, offeredTo, draft and continueModelGroup.",
+        ),
       slackChannelId: z
         .string()
         .trim()
@@ -574,6 +584,20 @@ const createTask = route({
           code: z.ZodIssueCode.custom,
           message: "routingReason is required when agentId or offeredTo is supplied.",
           path: ["routingReason"],
+        });
+      }
+      if (
+        body.status === "backlog" &&
+        (body.agentId !== undefined ||
+          body.offeredTo !== undefined ||
+          body.draft ||
+          body.continueModelGroup)
+      ) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "status 'backlog' creates an ownerless task: omit agentId, offeredTo, draft and continueModelGroup.",
+          path: ["status"],
         });
       }
     }),
@@ -642,7 +666,12 @@ const updateSession = route({
       model: z.string().optional(),
       // Effort the session runs at; null when the harness default applies.
       effort: ReasoningEffortSchema.nullable().optional(),
-      providerMeta: z.object({ transport: z.enum(["cli", "sdk"]).optional() }).optional(),
+      providerMeta: z
+        .object({
+          transport: z.enum(["cli", "sdk"]).optional(),
+          nativeAgent: z.string().optional(),
+        })
+        .optional(),
       harnessVariant: z.string().optional(),
       harnessVariantMeta: z.record(z.string(), z.unknown()).optional(),
     }),
@@ -1705,6 +1734,7 @@ export async function handleTasks(
             source: item.source || "api",
             outputSchema: item.outputSchema || undefined,
             followUpConfig: item.followUpConfig || undefined,
+            metadata: item.metadata || undefined,
             contextKey: item.contextKey || undefined,
             slackChannelId: item.slackChannelId,
             slackThreadTs: item.slackThreadTs,
@@ -1869,7 +1899,7 @@ export async function handleTasks(
     // picked up. Mirrors Slack's pattern (slack/actions.ts uses lead?.id when
     // there's no working agent).
     let defaultAgentId = parsed.body.agentId || undefined;
-    if (!defaultAgentId) {
+    if (!defaultAgentId && parsed.body.status !== "backlog") {
       const lead = await getLeadAgent();
       if (lead) defaultAgentId = lead.id;
     }
@@ -2042,12 +2072,13 @@ export async function handleTasks(
               : undefined,
           source: parsed.body.source || "api",
           outputSchema: parsed.body.outputSchema || undefined,
+          metadata: parsed.body.metadata || undefined,
           contextKey: parsed.body.contextKey || undefined,
           slackChannelId: parsed.body.slackChannelId,
           slackThreadTs: parsed.body.slackThreadTs,
           requestedByUserId,
           secretEnv: parsed.body.secretEnv,
-          status: parsed.body.draft ? "draft" : undefined,
+          status: parsed.body.draft ? "draft" : parsed.body.status,
           ...splitLegacyModelAlias({
             model: parsed.body.model,
             modelTier: parsed.body.modelTier,

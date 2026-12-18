@@ -21,6 +21,8 @@ export const workflowRetryFanout: Scenario = {
     const heldResponse = Promise.withResolvers<string>();
     let holdNextChosen = false;
     let attempts = 0;
+    const leafPrompt = `retry-leaf-${ctx.nonce}`;
+    let leafChecks = 0;
     const validationInputs: string[] = [];
     ctx.llm.setChatResponder((request) => {
       const input = JSON.stringify(request.input ?? request.messages);
@@ -30,6 +32,9 @@ export const workflowRetryFanout: Scenario = {
           return heldResponse.promise;
         }
         return "ready";
+      }
+      if (input.includes(leafPrompt)) {
+        return { pass: ++leafChecks > 1, reasoning: "retry the leaf once", confidence: 1 };
       }
       if (input.includes(validationPrompt)) {
         validationInputs.push(input);
@@ -66,6 +71,48 @@ export const workflowRetryFanout: Scenario = {
       expect(
         completed.join(",") === "archive,source,summarize",
         `expected both successors exactly once, completed: ${completed.join(",")}`,
+      );
+
+      // A retry with no successors finalizes the run in the poller.
+      const parallelId = await createWorkflow(ctx, "retry-partial-failure", {
+        nodes: [
+          {
+            id: "start",
+            type: "notify",
+            config: { channel: "swarm", template: "start" },
+            next: ["blocked", "retry"],
+          },
+          {
+            id: "blocked",
+            type: "notify",
+            config: { channel: "swarm", template: "blocked" },
+            validation: {
+              executor: "validate",
+              config: { schema: { type: "object", required: ["approval"] } },
+              mustPass: true,
+            },
+          },
+          {
+            id: "retry",
+            type: "notify",
+            config: { channel: "swarm", template: "retry" },
+            validation: {
+              executor: "validate",
+              config: { prompt: leafPrompt },
+              mustPass: true,
+              retry: { strategy: "static", maxRetries: 1, baseDelayMs: 1 },
+            },
+          },
+        ],
+      });
+      const parallel = await triggerWorkflow(ctx, parallelId);
+      const settled = await waitForRun(ctx, parallel.runId, "completed");
+      const leaf = stepOf(settled, "retry");
+      expect(leaf.status === "completed" && leaf.retryCount === 1, "leaf succeeded on retry");
+      expect(stepOf(settled, "blocked").status === "failed", "sibling failed validation");
+      expect(
+        String(settled.run.error).includes("Partial failure: nodes [blocked]"),
+        `expected a partial failure naming the blocked sibling, got ${settled.run.error}`,
       );
 
       const branchId = await createWorkflow(ctx, "empty-port", {

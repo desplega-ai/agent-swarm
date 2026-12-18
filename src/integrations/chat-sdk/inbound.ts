@@ -205,6 +205,8 @@ export async function handleChatInbound(
     // flush time; it gets typing and a reaction once a task exists (see
     // flushChatThread). A mention, reply to the bot, or DM is acknowledged now.
     const acknowledge = kind !== "subscribed" || isDirectMessage || mentioned || facts.replyToBot;
+    // Read before enqueue: a message joining a waiting batch is `buffered`, the first is `accepted`.
+    const joinsBatch = isChatThreadBuffered(thread.id);
     bufferChatMessage(thread.id, {
       messageId: message.id,
       channelId: thread.channelId,
@@ -220,7 +222,8 @@ export async function handleChatInbound(
     });
     if (acknowledge) {
       startTypingKeepalive(adapter, thread.id);
-      await setChatMessageReaction(adapter, thread.id, message.id, immediate ? "now" : "accepted");
+      const event = immediate ? "now" : joinsBatch ? "buffered" : "accepted";
+      await setChatMessageReaction(adapter, thread.id, message.id, event);
     }
   }
   if (immediate) await instantFlushChat(thread.id);
@@ -279,7 +282,7 @@ async function resolveChatRequester(
 }
 
 /** {@link resolveChatRequester} for a bare sender id; records it as unmapped only when `sample` is set. */
-async function resolveChatSender(
+export async function resolveChatSender(
   adapter: string,
   userId: string,
   sample?: { sampleEventType: string; sampleContext: string },
