@@ -4,15 +4,15 @@
  * generated `catalog.generated.json` because the compiled binary has no `templates/`.
  */
 import { join } from "node:path";
-import { parseSkillContent } from "../be/skill-parser";
-import type { ExtensionCatalogEntry } from "./catalog";
 import {
   MANIFEST_FILENAMES,
   parseManifestText,
-  parseWorkflowText,
   referencedBundlePaths,
   skillDirs,
-} from "./manifest-format";
+} from "@desplega/extensions/manifest-format";
+import { parseSkillContent } from "@desplega/extensions/skill-parser";
+import type { ExtensionCatalogEntry } from "./catalog";
+import { parseWorkflowText } from "./manifest-format";
 
 /** Read every `<templatesDir>/<name>/` into a catalog entry. Throws on the first invalid template. */
 export async function buildExtensionCatalog(

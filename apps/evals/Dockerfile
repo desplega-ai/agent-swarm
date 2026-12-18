@@ -12,9 +12,9 @@ ENV EVALS_PORT=4801 \
 #   docker build -f apps/evals/Dockerfile .
 #
 # The eval runner imports root src/e2b helpers, the codex ChatGPT OAuth helpers
-# (src/swarm/codex-auth.ts), the extension bundle-path guard and the models.dev
-# pricing snapshot, so the image
-# needs those repo-root files in addition to evals/.
+# (src/swarm/codex-auth.ts), the models.dev pricing snapshot and the
+# @desplega/extensions bundle-path guard, so the image needs those repo-root
+# files and packages/extensions/ in addition to evals/.
 #
 # evals is a member of the root Bun workspace: its deps are recorded ONLY in the
 # root bun.lock (there is no evals/bun.lock anymore). Install at the workspace
@@ -52,7 +52,7 @@ COPY apps/evals /app/apps/evals
 COPY src/e2b /app/src/e2b
 COPY src/utils /app/src/utils
 COPY src/providers/codex-oauth /app/src/providers/codex-oauth
-COPY src/extensions/bundle-path.ts /app/src/extensions/bundle-path.ts
+COPY packages/extensions /app/packages/extensions
 COPY src/be/modelsdev-cache.json /app/src/be/modelsdev-cache.json
 
 ENV NODE_ENV=production

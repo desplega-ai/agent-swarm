@@ -107,6 +107,33 @@ assets:
     );
   });
 
+  test("error messages name the file and list every manifest issue", () => {
+    const message = (filename: string, text: string) => {
+      try {
+        parseManifestText(filename, text);
+      } catch (error) {
+        return (error as Error).message;
+      }
+      throw new Error("Expected parseManifestText to throw");
+    };
+    expect(message("manifest.json", JSON.stringify({ name: "demo" }))).toBe(
+      [
+        "manifest.json: invalid extension manifest",
+        "  description: Invalid input: expected string, received undefined",
+        "  version: Invalid input: expected string, received undefined",
+        '  runtime: Invalid option: expected one of "api"|"worker"',
+        "  assets: Invalid input: expected object, received undefined",
+      ].join("\n"),
+    );
+    // The rest of the message is Bun's YAML parser error text.
+    expect(message("manifest.yaml", "name: [unterminated\n")).toStartWith(
+      "manifest.yaml: cannot parse: ",
+    );
+    expect(message("manifest.txt", "name: demo\n")).toBe(
+      "manifest.txt: unsupported format, expected .yaml, .yml or .json",
+    );
+  });
+
   test("lists referenced bundle paths and skill directories", () => {
     expect(referencedBundlePaths(baseManifest)).toEqual([
       "hooks.ts",
@@ -256,5 +283,121 @@ describe("validateBundleStructure", () => {
     expect(
       validateBundleStructure({ manifest: { ...baseManifest, extra: true }, files: baseFiles }).ok,
     ).toBe(false);
+  });
+});
+
+describe("manifest schema diagnostics", () => {
+  test("every rejected manifest keeps its exact diagnostics", () => {
+    const scripts = [{ name: "demo-run", file: "scripts/run.ts", description: "Run" }];
+    const base = {
+      name: "demo",
+      description: "Demo",
+      version: "1.0.0",
+      runtime: "api",
+      assets: {
+        hooks: "hooks.ts",
+        scripts,
+        schedules: [{ name: "demo-hourly", script: "demo-run", intervalMs: 3_600_000 }],
+      },
+    };
+    const withAssets = (assets: Record<string, unknown>) => ({ ...base, assets });
+    const withSchedule = (schedule: Record<string, unknown>) =>
+      withAssets({ hooks: "hooks.ts", scripts, schedules: [schedule] });
+    const badPath =
+      "Must be a relative POSIX file path without empty, dot, or parent segments, at most 256 characters";
+    const missingString = "Invalid input: expected string, received undefined";
+
+    const cases: Array<[label: string, manifest: unknown, diagnostics: string[]]> = [
+      ["missing hooks", withAssets({ scripts }), [`assets.hooks: ${missingString}`]],
+      ["empty assets", withAssets({}), [`assets.hooks: ${missingString}`]],
+      ["bad hooks path", withAssets({ hooks: "../escape.ts" }), [`assets.hooks: ${badPath}`]],
+      [
+        "bad script path",
+        withAssets({ hooks: "hooks.ts", scripts: [{ ...scripts[0], file: "/abs.ts" }] }),
+        [`assets.scripts.0.file: ${badPath}`],
+      ],
+      [
+        "bad workflow path",
+        withAssets({ hooks: "hooks.ts", workflows: [{ file: "a\\b.yaml" }] }),
+        [`assets.workflows.0.file: ${badPath}`],
+      ],
+      [
+        "bad skill dir",
+        withAssets({ hooks: "hooks.ts", skills: [{ dir: "skills//guide" }] }),
+        [`assets.skills.0.dir: ${badPath}`],
+      ],
+      [
+        "schedule without script",
+        withSchedule({ name: "demo-none", intervalMs: 60 }),
+        [`assets.schedules.0.script: ${missingString}`],
+      ],
+      [
+        "schedule undeclared script",
+        withSchedule({ name: "demo-o", script: "demo-missing", intervalMs: 60 }),
+        [
+          'assets.schedules.0.script: schedule script "demo-missing" is not declared in assets.scripts',
+        ],
+      ],
+      [
+        "schedule missing timing",
+        withSchedule({ name: "demo-nt", script: "demo-run" }),
+        ["assets.schedules.0: schedule needs exactly one of cronExpression or intervalMs"],
+      ],
+      [
+        "schedule both timings",
+        withSchedule({
+          name: "demo-b",
+          script: "demo-run",
+          cronExpression: "0 9 * * *",
+          intervalMs: 60,
+        }),
+        ["assets.schedules.0: schedule needs exactly one of cronExpression or intervalMs"],
+      ],
+      [
+        "unknown top-level field",
+        { ...base, extra: true },
+        ['manifest: Unrecognized key: "extra"'],
+      ],
+      [
+        "unknown assets field",
+        withAssets({ hooks: "hooks.ts", extra: [] }),
+        ['assets: Unrecognized key: "extra"'],
+      ],
+      [
+        "unknown schedule field",
+        withSchedule({ name: "demo-x", script: "demo-run", intervalMs: 60, extra: 1 }),
+        ['assets.schedules.0: Unrecognized key: "extra"'],
+      ],
+      [
+        "unprefixed script",
+        withAssets({
+          hooks: "hooks.ts",
+          scripts: [{ name: "run", file: "a.ts", description: "R" }],
+        }),
+        ['assets.scripts.0.name: script name must start with "demo-"'],
+      ],
+      ["invalid semver", { ...base, version: "1.0" }, ["version: must be a semantic version"]],
+      [
+        "uppercase name",
+        { ...base, name: "Demo" },
+        [
+          "name: must be a lowercase slug",
+          'assets.scripts.0.name: script name must start with "Demo-"',
+          'assets.schedules.0.name: schedule name must start with "Demo-"',
+        ],
+      ],
+      [
+        "empty toolSources",
+        { ...base, toolSources: [] },
+        ["toolSources: Too small: expected array to have >=1 items"],
+      ],
+    ];
+
+    for (const [label, manifest, diagnostics] of cases) {
+      expect(validateBundleStructure({ manifest, files: {} }), label).toEqual({
+        ok: false,
+        diagnostics,
+      });
+    }
   });
 });
