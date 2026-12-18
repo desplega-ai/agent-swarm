@@ -2,12 +2,13 @@
  * App shell for `layout: "sidebar"` swarm apps: a left sidebar (app name, the
  * app's pages, an optional footer element) and a one-line page header (title
  * or crumbs, description, page and app actions) over the scrolling page body. Below `md` the sidebar folds into a menu
- * button in the header. The runtime (`app-surface.tsx`) owns routing; this
+ * button in the header; from `md` up a header toggle collapses it (per app, in
+ * localStorage). The runtime (`app-surface.tsx`) owns routing; this
  * file is layout only.
  */
 
-import { LayoutGrid, Menu } from "lucide-react";
-import { type ReactNode, type Ref, useRef } from "react";
+import { LayoutGrid, Menu, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { type ReactNode, type Ref, useRef, useState } from "react";
 import type { AppPageDef } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import {
@@ -59,11 +60,22 @@ export function shellNavItems(
     }));
 }
 
+const collapsedKey = (appId: string) => `agent-swarm:app-sidebar-collapsed:${appId}`;
+
+function readCollapsed(appId: string): boolean {
+  try {
+    return window.localStorage.getItem(collapsedKey(appId)) === "1";
+  } catch {
+    return false;
+  }
+}
+
 function isPlainLeftClick(event: React.MouseEvent): boolean {
   return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
 export function AppShell({
+  appId,
   items,
   activePage,
   onNavigate,
@@ -79,6 +91,8 @@ export function AppShell({
   scrollRef,
   children,
 }: {
+  /** Keys the desktop sidebar's collapsed state in localStorage. */
+  appId: string;
   items: ShellNavItem[];
   activePage: string;
   onNavigate: (href: string) => void;
@@ -100,6 +114,16 @@ export function AppShell({
   children: ReactNode;
 }) {
   const themeAttr = useJsonRenderThemeAttr();
+  const [collapsed, setCollapsed] = useState(() => readCollapsed(appId));
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(collapsedKey(appId), next ? "1" : "0");
+    } catch {
+      // Storage blocked (private mode): the toggle still works for this visit.
+    }
+  };
   // A page the sidebar does not list (a detail page) keeps the item the viewer
   // came from highlighted, else the first item, so the sidebar never goes blank.
   const lastListed = useRef<string | undefined>(undefined);
@@ -140,12 +164,19 @@ export function AppShell({
     // actions wrap to more rows. Below `md` the sidebar is hidden and the
     // header keeps its own wrapping height.
     <div
-      className="app-density grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] [--app-shell-header-h:3rem] md:grid-cols-[15rem_minmax(0,1fr)]"
+      className={cn(
+        "app-density grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] [--app-shell-header-h:3rem]",
+        !collapsed && "md:grid-cols-[15rem_minmax(0,1fr)]",
+      )}
       data-testid="app-shell"
     >
       <nav
+        id={`app-shell-sidebar-${appId}`}
         aria-label="App pages"
-        className="row-span-2 hidden min-h-0 grid-rows-subgrid border-r border-border md:grid"
+        className={cn(
+          "row-span-2 hidden min-h-0 grid-rows-subgrid border-r border-border",
+          !collapsed && "md:grid",
+        )}
         data-testid="app-shell-sidebar"
       >
         <div className="min-w-0 border-b border-border px-4" data-testid="app-shell-app">
@@ -223,8 +254,29 @@ export function AppShell({
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : null}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hidden size-8 shrink-0 md:inline-flex"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!collapsed}
+              aria-controls={`app-shell-sidebar-${appId}`}
+              onClick={toggleCollapsed}
+              data-testid="app-shell-sidebar-toggle"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="size-4" />
+              ) : (
+                <PanelLeftClose className="size-4" />
+              )}
+            </Button>
             <div className="flex min-w-0 flex-col gap-x-3 md:flex-row md:items-baseline">
-              <p className="truncate text-xs text-muted-foreground md:hidden">{appName}</p>
+              {/* The sidebar names the app; while it is folded or collapsed the header does. */}
+              <p
+                className={cn("truncate text-xs text-muted-foreground", !collapsed && "md:hidden")}
+              >
+                {appName}
+              </p>
               {crumbs ?? <h2 className="shrink-0 truncate text-sm font-semibold">{title}</h2>}
               {description ? (
                 <p
