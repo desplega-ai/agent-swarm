@@ -714,8 +714,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "456_workflow_run_origin_chain.sql");
       // 457 alters runtime_pools, which this fixture does not create.
       markMigrationApplied(database, "457_runtime_pool_identity.sql");
-      // 459 alters runtime_instances, which this fixture does not create.
-      markMigrationApplied(database, "459_profile_sync_receipts.sql");
+      // 462 alters runtime_instances, which this fixture does not create.
+      markMigrationApplied(database, "462_profile_sync_receipts.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
