@@ -35,6 +35,7 @@ const DEFAULT_API_URLS: Record<ChatSdkAdapterName, string> = {
   discord: "https://discord.com/api/v10",
   teams: "",
   rocketchat: "",
+  lark: "",
 };
 
 /**
@@ -173,6 +174,44 @@ export async function loadAdapter(
         ...(teamsWebhookVerifier ? { webhookVerifier: teamsWebhookVerifier } : {}),
         ...(teamsToken ? { token: teamsToken } : {}),
       } as Parameters<typeof createTeamsAdapter>[0]);
+    }
+    case "lark": {
+      const { LarkAdapter } = await import("@larksuite/vercel-chat-adapter");
+      // Unlike Teams, Lark requires a concrete ID. Never fall back to ambient LARK_* credentials.
+      const appId = typeof config.appId === "function" ? await config.appId() : config.appId;
+      if (
+        typeof appId !== "string" ||
+        !appId ||
+        typeof config.appSecret !== "string" ||
+        !config.appSecret
+      ) {
+        throw new Error("Feishu / Lark requires an app ID and app secret");
+      }
+      class SwarmLarkAdapter extends LarkAdapter {
+        // The upstream fetchMessages lists the whole chat. A worker may read only
+        // its own thread, so use the Chat SDK's per-thread history cache instead.
+        readonly persistThreadHistory = true;
+        override async fetchMessages() {
+          return { messages: [] };
+        }
+
+        // Channel posts fall back to postMessage, which expects a full SDK ID.
+        override channelIdFromThreadId(threadId: string) {
+          return this.encodeThreadId({ chatId: super.channelIdFromThreadId(threadId), rootId: "" });
+        }
+        override async fetchChannelInfo(channelId: string) {
+          const info = await super.fetchChannelInfo(this.decodeThreadId(channelId).chatId);
+          return { ...info, id: channelId };
+        }
+      }
+      return new SwarmLarkAdapter({
+        appId,
+        appSecret: config.appSecret,
+        channelFactory: getChatSdkTestHooks().larkChannelFactory,
+        domain: config.domain === "lark" ? "lark" : "feishu",
+        userName: typeof config.userName === "string" ? config.userName : DEFAULT_BOT_USER_NAME,
+        logger,
+      });
     }
     case "rocketchat": {
       const { createRocketChatAdapter } = await import("./rocketchat");

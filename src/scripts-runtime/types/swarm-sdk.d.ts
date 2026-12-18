@@ -880,18 +880,18 @@ declare module "swarm-sdk" {
     // --- write: chat sdk ---
     chat_reply(args: { text?: string; card?: unknown }): Promise<unknown>;
     chat_post(args: {
-      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat";
+      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat" | "lark";
       threadId?: string;
       channelId?: string;
       text?: string;
       card?: unknown;
     }): Promise<unknown>;
     chat_openDm(args: {
-      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat";
+      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat" | "lark";
       userId: string;
     }): Promise<unknown>;
     chat_registerChannel(args: {
-      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat";
+      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat" | "lark";
       channelId: string;
       agentId?: string;
       workflowId?: string;
@@ -899,7 +899,7 @@ declare module "swarm-sdk" {
       defaultThreadId?: string;
     }): Promise<unknown>;
     chat_unregisterChannel(args: {
-      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat";
+      adapter: "telegram" | "slack" | "discord" | "teams" | "rocketchat" | "lark";
       channelId: string;
     }): Promise<unknown>;
 

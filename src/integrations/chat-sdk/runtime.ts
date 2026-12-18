@@ -71,6 +71,7 @@ const SECRET_FIELDS = [
   "signingSecret",
   "appToken",
   "appPassword",
+  "appSecret",
   "token",
   "webhookToken",
 ];

@@ -96,7 +96,7 @@ function healthView(
   return { tone: "success", label: "Running", description };
 }
 
-const WEBHOOK_LABEL: Record<ChatSdkAdapterName, string> = {
+const WEBHOOK_LABEL: Record<Exclude<ChatSdkAdapterName, "lark">, string> = {
   telegram: "Webhook URL",
   slack: "Event Subscriptions request URL",
   discord: "Interactions endpoint URL",
@@ -140,7 +140,9 @@ export function AdapterPanel({
   // The mode the panel shows: the draft while editing, else the running one.
   const mode = draft.included ? draft.values.mode : savedMode;
   const webhookUnused =
-    (def.name === "telegram" && mode === "polling") || (def.name === "slack" && mode === "socket");
+    def.name === "lark" ||
+    (def.name === "telegram" && mode === "polling") ||
+    (def.name === "slack" && mode === "socket");
   const tunnelPort = status && !webhookUnused ? localTunnelPort(status.webhookUrl) : undefined;
   // Wait for the first status (or its error), so the default fits the health.
   const statusKnown = status !== undefined || statusError !== undefined;
@@ -226,7 +228,7 @@ export function AdapterPanel({
           </div>
         </OAuthSectionRow>
       )}
-      {status && (
+      {status && def.name !== "lark" && (
         <OAuthSectionRow>
           <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
             {WEBHOOK_LABEL[def.name]}

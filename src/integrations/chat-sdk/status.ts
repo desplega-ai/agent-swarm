@@ -53,6 +53,7 @@ export type ChatSdkAdapterStatus = ChatSdkStatus["adapters"][number];
 const DEFAULT_MODES: Partial<Record<ChatSdkAdapterName, string>> = {
   telegram: "webhook",
   slack: "webhook",
+  lark: "websocket",
 };
 
 /** Rocket.Chat only: set when the instance URL override is missing, which the adapter needs to start. */
@@ -176,7 +177,7 @@ export async function getChatSdkStatus(): Promise<ChatSdkStatus> {
       health,
       connected: configured && enabled && health === "ok",
       ...(error ? { error: statusError(error) } : {}),
-      webhookUrl: chatSdkWebhookUrl(name),
+      webhookUrl: name === "lark" ? "" : chatSdkWebhookUrl(name),
       ...(mode ? { mode } : {}),
       ...(current?.gateway ? { gateway: current.gateway } : {}),
       ...(name === "discord" && discordGuilds ? { guilds: discordGuilds } : {}),
