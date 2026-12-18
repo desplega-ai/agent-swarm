@@ -66,7 +66,9 @@ beforeAll(async () => {
     if (await handleCore(req, res, myAgentId, API_KEY)) return;
     const url = req.url ?? "";
     if (url.startsWith("/api/config/resolved")) {
-      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ configs: [] }));
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ configs: [] }));
       return;
     }
     const finish = /^\/api\/tasks\/([^/]+)\/finish/.exec(url);
@@ -74,7 +76,9 @@ beforeAll(async () => {
       let raw = "";
       for await (const chunk of req) raw += chunk;
       finished.push({ taskId: finish[1]!, body: JSON.parse(raw || "{}") });
-      res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ success: true }));
+      res
+        .writeHead(200, { "Content-Type": "application/json" })
+        .end(JSON.stringify({ success: true }));
       return;
     }
     if (await handleTaskSecretEnv(req, res, getPathSegments(url), parseQueryParams(url), myAgentId))

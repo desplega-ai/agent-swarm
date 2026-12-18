@@ -466,7 +466,9 @@ export function acpChildEnv(
     const value = config.env?.[name];
     if (!value) throw new Error(`the task's secretEnv ${name} is missing from the session env`);
     if (env[name] !== undefined && env[name] !== value) {
-      throw new Error(`the task's secretEnv ${name} collides with the ${target.target} harness env`);
+      throw new Error(
+        `the task's secretEnv ${name} collides with the ${target.target} harness env`,
+      );
     }
     env[name] = value;
   }
