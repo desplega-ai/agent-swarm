@@ -17,6 +17,7 @@ COPY package.json bun.lock* bunfig.toml ./
 COPY apps/ui/package.json ./apps/ui/package.json
 COPY apps/templates-ui/package.json ./apps/templates-ui/package.json
 COPY apps/evals/package.json ./apps/evals/package.json
+COPY packages/extensions/package.json ./packages/extensions/package.json
 COPY packages/model-catalog/package.json ./packages/model-catalog/package.json
 COPY packages/model-routing/package.json ./packages/model-routing/package.json
 COPY packages/storage/package.json ./packages/storage/package.json
@@ -71,6 +72,7 @@ RUN mkdir -p script-types/node_modules && cd node_modules && \
       | tar --null -cf - -T - \
       | tar -xf - -C /build/script-types/node_modules
 
+COPY packages/extensions/ ./packages/extensions/
 COPY packages/model-catalog/ ./packages/model-catalog/
 COPY packages/model-routing/ ./packages/model-routing/
 COPY packages/storage/ ./packages/storage/

@@ -71,6 +71,7 @@
       "devDependencies": {
         "@biomejs/biome": "^2.3.10",
         "@desplega.ai/slack-mock": "^0.8.0",
+        "@desplega/extensions": "workspace:*",
         "@desplega/model-catalog": "workspace:*",
         "@desplega/model-routing": "workspace:*",
         "@desplega/storage": "workspace:*",
@@ -237,6 +238,18 @@
         "@types/bun": "^1.4.5",
         "openapi-typescript": "^7",
         "typescript": "^5.9.0",
+      },
+    },
+    "packages/extensions": {
+      "name": "@desplega/extensions",
+      "version": "0.1.0",
+      "dependencies": {
+        "@asteasolutions/zod-to-openapi": "^8.5.0",
+        "zod": "^4.6.7",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.5",
+        "typescript": "^5.9.3",
       },
     },
     "packages/model-catalog": {
@@ -524,6 +537,8 @@
     "@desplega.ai/business-use": ["@desplega.ai/business-use@0.4.3", "", { "dependencies": { "zod": "^3.24.1" } }, "sha512-qAqV3vDI1VX5khn2Mi7bul+mqJf0RE5Gdus+41VI8SUOCeRIidnqXaNO/dCUAoPwZLN7Mx9zLTn/I3s/IDcToA=="],
 
     "@desplega.ai/slack-mock": ["@desplega.ai/slack-mock@0.8.0", "", { "bin": { "slack-mock": "dist/cli.js" } }, "sha512-K3NllQxMeMvLMcLD9Tfp5JIQBZUxsvDUPHrS7sOOBuu75PoCnbK2V0VWIgXbPQKtf1N10DsL8VyuSg8nI/YL8A=="],
+
+    "@desplega/extensions": ["@desplega/extensions@workspace:packages/extensions"],
 
     "@desplega/model-catalog": ["@desplega/model-catalog@workspace:packages/model-catalog"],
 
