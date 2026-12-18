@@ -1,7 +1,8 @@
 import { sql } from "../db";
-import { asRecord, asString, expect, expectStatus } from "../http";
+import { asRecord, asRecords, asString, expect, expectStatus } from "../http";
 import type { Scenario, ScenarioContext } from "../run";
 import { registerWorker } from "./slack-helpers";
+import { triggerWorkflow, waitForRun } from "./workflow-helpers";
 
 /**
  * An operator setting is not a user edit, and an upgrade merges operator settings per
@@ -21,6 +22,11 @@ import { registerWorker } from "./slack-helpers";
  * unchanged in every field, and keeps the replaced schedule and the workflow whose
  * cooldown the operator changed. A second installation shows that any other setting
  * (schedule target worker, workflow params, script key) also keeps its asset on uninstall.
+ *
+ * Two more installations ship `input: {}` in both versions. An untouched workflow keeps the
+ * empty map through the upgrade, so uninstall deletes it and the same name installs again.
+ * A workflow whose input the operator cleared keeps it cleared through the upgrade, so
+ * uninstall detaches it and keeps its run history.
  */
 
 // Early on 1 January: never due while the suite runs.
@@ -47,6 +53,9 @@ type Version = {
   cooldownHours: number;
   input: Record<string, string>;
 };
+
+/** A workflow input with no keys: the YAML ships `input: {}`. */
+const NO_INPUT: Record<string, string> = {};
 
 const V1: Version = {
   version: "1.0.0",
@@ -103,8 +112,7 @@ function bundle(name: string, v: Version) {
 description: ${v.description}
 cooldown:
   hours: ${v.cooldownHours}
-input:
-${input}definition:
+input:${input ? `\n${input}` : " {}\n"}definition:
   nodes:
     - id: collect
       type: swarm-script
@@ -149,6 +157,9 @@ export const extensionsOperatorFields: Scenario = {
     let otherSchedule: string | undefined;
     let otherWorkflow: string | undefined;
     let otherScriptName: string | undefined;
+    // The empty-input installations: the one still installed, and the workflows uninstall kept.
+    let emptyId: string | undefined;
+    const emptyWorkflows: string[] = [];
 
     const states = () =>
       Object.fromEntries(
@@ -165,13 +176,13 @@ export const extensionsOperatorFields: Scenario = {
       expectStatus(response, [200], "read the extension schedule");
       return asRecord(response.json);
     };
-    const readWorkflow = async () => {
-      const response = await ctx.api("GET", `/api/workflows/${workflowId}`);
+    const readWorkflow = async (id = workflowId) => {
+      const response = await ctx.api("GET", `/api/workflows/${id}`);
       expectStatus(response, [200], "read the extension workflow");
       return asRecord(response.json);
     };
-    const activate = async (version: number) => {
-      const response = await ctx.api("POST", `/api/extensions/${extensionId}/activate-version`, {
+    const activate = async (version: number, id = extensionId) => {
+      const response = await ctx.api("POST", `/api/extensions/${id}/activate-version`, {
         body: { version },
       });
       expectStatus(response, [200], `activate version ${version}`);
@@ -185,14 +196,15 @@ export const extensionsOperatorFields: Scenario = {
       };
       expect(json(got) === json(want), `${label}: schedule ${json(got)}`);
     };
-    const expectWorkflow = async (want: Json, label: string) => {
-      const flow = await readWorkflow();
+    const expectWorkflow = async (want: Json, label: string, id = workflowId) => {
+      const flow = await readWorkflow(id);
       const nodes = asRecord(flow.definition).nodes;
       const got = {
         label: Array.isArray(nodes) ? asRecord(nodes[0]).label : undefined,
         description: flow.description,
         cooldown: flow.cooldown,
-        input: flow.input,
+        // The API omits a null input.
+        input: flow.input ?? null,
       };
       expect(json(got) === json(want), `${label}: workflow ${json(got)}`);
     };
@@ -386,15 +398,120 @@ export const extensionsOperatorFields: Scenario = {
         `uninstall deleted a configured asset: ${json(secondAssets)}`,
       );
       otherScriptName = `${other}-collect`;
+
+      // Both versions ship `input: {}`, and nobody changes the workflow.
+      const emptyV1 = { ...V1, input: NO_INPUT };
+      const emptyV2 = { ...V2, input: NO_INPUT };
+      const v1Flow = { label: "Collect", description: "Collect on demand", cooldown: { hours: 1 } };
+      const v2Flow = { label: "Collect v2", description: "Collect v2", cooldown: { hours: 3 } };
+      const untouched = `e2e-ope-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+      emptyId = asString(
+        (
+          await install(
+            ctx,
+            bundle(untouched, emptyV1),
+            "install the untouched empty-input extension",
+          )
+        ).id,
+        "untouched extension id",
+      );
+      const untouchedFlow = idOf("workflows", `${untouched}-report`);
+      await expectWorkflow(
+        { ...v1Flow, input: {} },
+        "untouched empty input, version 1",
+        untouchedFlow,
+      );
+      await install(ctx, bundle(untouched, emptyV2), "install the untouched version 2");
+      await activate(2, emptyId);
+      await expectWorkflow(
+        { ...v2Flow, input: {} },
+        "untouched empty input, version 2",
+        untouchedFlow,
+      );
+      const removedUntouched = await ctx.api("DELETE", `/api/extensions/${emptyId}`);
+      expectStatus(removedUntouched, [200], "uninstall the untouched empty-input extension");
+      emptyId = undefined;
+      const untouchedAssets = asRecord(asRecord(removedUntouched.json).assets);
+      expect(
+        json(untouchedAssets.detached) === json([]),
+        `uninstall kept an untouched empty-input asset: ${json(untouchedAssets)}`,
+      );
+      expectStatus(
+        await ctx.api("GET", `/api/workflows/${untouchedFlow}`),
+        [404],
+        "uninstall deleted the untouched empty-input workflow",
+      );
+      emptyId = asString(
+        (await install(ctx, bundle(untouched, emptyV1), "install the untouched extension again"))
+          .id,
+        "reinstalled extension id",
+      );
+      const reinstalledFlow = idOf("workflows", `${untouched}-report`);
+      await expectWorkflow({ ...v1Flow, input: {} }, "reinstalled empty input", reinstalledFlow);
+      expectStatus(
+        await ctx.api("DELETE", `/api/extensions/${emptyId}`),
+        [200],
+        "uninstall the reinstalled extension",
+      );
+      emptyId = undefined;
+
+      // Both versions ship `input: {}`, the workflow runs once, and the operator clears the input.
+      const cleared = `e2e-opc-${ctx.nonce}`.toLowerCase().replace(/[^a-z0-9-]/g, "");
+      emptyId = asString(
+        (await install(ctx, bundle(cleared, emptyV1), "install the cleared-input extension")).id,
+        "cleared extension id",
+      );
+      const clearedFlow = idOf("workflows", `${cleared}-report`);
+      emptyWorkflows.push(clearedFlow);
+      // An enabled extension enables its workflow, so the workflow can run.
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${emptyId}/enable`),
+        [200],
+        "enable the cleared-input extension",
+      );
+      const { runId } = await triggerWorkflow(ctx, clearedFlow);
+      await waitForRun(ctx, runId, "completed", 30_000, "cleared-input workflow run");
+      expectStatus(
+        await ctx.api("PUT", `/api/workflows/${clearedFlow}`, { body: { input: null } }),
+        [200],
+        "operator clears the workflow input",
+      );
+      await install(ctx, bundle(cleared, emptyV2), "install the cleared-input version 2");
+      await activate(2, emptyId);
+      await expectWorkflow({ ...v2Flow, input: null }, "cleared input, version 2", clearedFlow);
+      expectStatus(
+        await ctx.api("POST", `/api/extensions/${emptyId}/disable`),
+        [200],
+        "disable the cleared-input extension",
+      );
+      const removedCleared = await ctx.api("DELETE", `/api/extensions/${emptyId}`);
+      expectStatus(removedCleared, [200], "uninstall the cleared-input extension");
+      emptyId = undefined;
+      const clearedAssets = asRecord(asRecord(removedCleared.json).assets);
+      expect(
+        json(clearedAssets.detached) === json([{ kind: "workflow", name: `${cleared}-report` }]),
+        `uninstall did not keep the cleared-input workflow: ${json(clearedAssets)}`,
+      );
+      await expectWorkflow({ ...v2Flow, input: null }, "cleared input, uninstalled", clearedFlow);
+      const runs = await ctx.api("GET", `/api/workflows/${clearedFlow}/runs`);
+      expectStatus(runs, [200], "list the kept workflow's runs");
+      expect(
+        asRecords(runs.json, "runs").some((run) => run.id === runId),
+        `uninstall lost the kept workflow's run history: ${json(runs.json)}`,
+      );
     } finally {
       if (extensionId) {
         await ctx.api("POST", `/api/extensions/${extensionId}/disable`);
         await ctx.api("DELETE", `/api/extensions/${extensionId}`);
       }
       if (secondId) await ctx.api("DELETE", `/api/extensions/${secondId}`);
+      if (emptyId) {
+        await ctx.api("POST", `/api/extensions/${emptyId}/disable`);
+        await ctx.api("DELETE", `/api/extensions/${emptyId}`);
+      }
       for (const id of [scheduleId, otherSchedule])
         if (id) await ctx.api("DELETE", `/api/schedules/${id}`);
-      for (const id of [workflowId, otherWorkflow])
+      for (const id of [workflowId, otherWorkflow, ...emptyWorkflows])
         if (id) await ctx.api("DELETE", `/api/workflows/${id}`);
       if (otherScriptName) await ctx.api("DELETE", `/api/scripts/${otherScriptName}?scope=global`);
       if (configId) await ctx.api("DELETE", `/api/config/${configId}`);

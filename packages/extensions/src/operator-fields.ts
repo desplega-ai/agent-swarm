@@ -156,10 +156,12 @@ function mergeInput(base: unknown, live: unknown, next: unknown): Input | null {
     if (!Object.hasOwn(before, key) && !Object.hasOwn(now, key)) merged[key] = value;
   }
   if (Object.keys(merged).length > 0) return merged;
+  // An operator who cleared the input keeps it cleared.
+  if (live == null) return base != null ? null : next != null ? {} : null;
   // An empty map is not "no input": turning {} into null reads as an operator change,
   // so uninstall would keep and detach an untouched workflow.
   if (next != null) return {};
-  return same(live, base) || live == null ? null : {};
+  return same(live, base) ? null : {};
 }
 
 /** JSON equality, key order ignored, with undefined as null. */

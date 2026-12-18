@@ -166,6 +166,9 @@ describe("settings merge", () => {
     expect(mergeSettings("workflow", empty, empty, { description: "d", input: null })).toEqual({
       input: null,
     });
+    // An operator who cleared the input keeps it cleared: uninstall must still see the change.
+    const cleared = { description: "d", input: null };
+    expect(mergeSettings("workflow", empty, cleared, empty)).toEqual({});
   });
 });
 
