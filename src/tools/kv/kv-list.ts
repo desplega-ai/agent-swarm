@@ -68,7 +68,11 @@ export const registerKvListTool = (server: McpServer) => {
       const authErr = await kvReadAuthError(resolved.namespace, { agentId: requestInfo.agentId });
       if (authErr) {
         return toolErr(authErr, {
-          data: { yourAgentId: requestInfo.agentId, namespace: resolved.namespace },
+          data: {
+            yourAgentId: requestInfo.agentId,
+            namespace: resolved.namespace,
+            code: "forbidden",
+          },
         });
       }
       const effectiveLimit = Math.min(limit ?? 100, MAX_KV_LIST_LIMIT);

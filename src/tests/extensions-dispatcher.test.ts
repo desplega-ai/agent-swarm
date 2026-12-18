@@ -14,6 +14,7 @@ import {
   listExtensionRuns,
   setExtensionState,
 } from "../be/extensions/db";
+import type { ApiCtx } from "../extensions/contract";
 import { buildCtx } from "../extensions/ctx";
 import {
   dispatchPost,
@@ -32,6 +33,7 @@ import {
   stopExtensionRuntime,
 } from "../extensions/lifecycle";
 import { cleanExtensionTmpRoot, loadExtension } from "../extensions/loader";
+import * as mcpBridge from "../http/mcp-bridge";
 import * as otel from "../otel";
 import { withSpan as realWithSpan } from "../otel-impl";
 import { loadBundleFixture } from "./fixtures/extensions/load";
@@ -277,6 +279,185 @@ describe("extension dispatcher", () => {
     }
     expect(isExtensionAgentId(loaded.record.agentId)).toBe(false);
     expect(extensionIdForAgent(loaded.record.agentId)).toBeUndefined();
+  });
+
+  describe("denied operations", () => {
+    const savedFetch = globalThis.fetch;
+    let savedKey: string | undefined;
+
+    /** Every loopback call answers with `respond`, as the API would for a denied caller. */
+    async function withLoopback(respond: (request: Request) => Response, run: () => Promise<void>) {
+      await stopExtensionRuntime();
+      savedKey = process.env.AGENT_SWARM_API_KEY;
+      process.env.AGENT_SWARM_API_KEY = "123123";
+      setExtensionLoopbackBaseUrl("http://127.0.0.1:1");
+      globalThis.fetch = (async (input, init) => respond(new Request(input, init))) as typeof fetch;
+      try {
+        await run();
+      } finally {
+        globalThis.fetch = savedFetch;
+        if (savedKey === undefined) delete process.env.AGENT_SWARM_API_KEY;
+        else process.env.AGENT_SWARM_API_KEY = savedKey;
+        await stopExtensionRuntime();
+      }
+    }
+
+    const forbidden = () =>
+      Response.json({ error: "Forbidden: requires operator" }, { status: 403 });
+    const denial = (operations: string) =>
+      `The swarm denied the extension ${operations}. This entry records the denial only: the run keeps its result and no failure is counted.`;
+
+    // The run-log entry is covered black-box by the extension-runtime-grants e2e scenario.
+    // Spans are not, so this checks the trace attribute and that no value reaches it.
+    test("the handler span names the denied operations and no values", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          await ctx.swarm.kv_set({
+            namespace: "durable:secret-ns",
+            key: "secret-key",
+            value: "secret-value",
+          });
+          try {
+            await ctx.swarm.script_run({ name: "secret-script", args: { token: "secret-arg" } });
+          } catch {
+            // Swallowed.
+          }
+        };
+        expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
+        const span = expectHandlerSpan(loaded.record.id, loaded.record.name, "ok");
+        expect(span.attributes["extension.denials"]).toBe("kv-set,script-run");
+        expect(JSON.stringify(span.attributes)).not.toContain("secret");
+      });
+    });
+
+    test("a block or a modify after a denial applies as before", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal");
+        const deniedThen = (result: unknown) => async (_event: unknown, ctx: ApiCtx) => {
+          try {
+            await ctx.swarm.db_query({ sql: "SELECT 1" });
+          } catch {
+            // Swallowed.
+          }
+          return result as never;
+        };
+        loaded.handlers[0]!.handler = deniedThen({ action: "block", reason: "gate refused" });
+        expect(await dispatchPre("pre.task.create", taskPayload())).toMatchObject({
+          action: "block",
+          reason: "gate refused",
+        });
+        loaded.handlers[0]!.handler = deniedThen({
+          action: "modify",
+          data: { description: "changed" },
+        });
+        expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({
+          action: "modify",
+          data: { description: "changed" },
+        });
+        expect(await listExtensionRuns(loaded.record.id)).toMatchObject([
+          { action: "modify" },
+          { action: "error", message: denial('operation "db-query"') },
+          { action: "block", message: "gate refused" },
+          { action: "error", message: denial('operation "db-query"') },
+        ]);
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 0 });
+      });
+    });
+
+    test("a hook's own error keeps its text and counts as before", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          await ctx.swarm.kv_set({ namespace: "durable:x", key: "k", value: 1 });
+          throw new Error("own failure");
+        };
+        expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
+        expect(await listExtensionRuns(loaded.record.id)).toMatchObject([
+          { action: "error", message: "own failure" },
+          { action: "error", message: denial('operation "kv-set"') },
+        ]);
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({ consecutiveFailures: 1 });
+      });
+    });
+
+    test("a refusal marked forbidden is recorded, other failures are not", async () => {
+      await withLoopback(
+        (request) =>
+          new URL(request.url).pathname === "/api/mcp-bridge"
+            ? Response.json({
+                success: false,
+                message: "Extensions cannot run task actions.",
+                code: "forbidden",
+              })
+            : Response.json({ error: "Task not found" }, { status: 404 }),
+        async () => {
+          const loaded = await fixture("minimal");
+          let missing: unknown;
+          loaded.handlers[0]!.handler = async (_event, ctx) => {
+            missing = await ctx.swarm.task_get({ taskId: "missing" });
+          };
+          await dispatchPre("pre.task.create", taskPayload());
+          expect(missing).toMatchObject({ success: false, status: 404 });
+          expect(await listExtensionRuns(loaded.record.id)).toMatchObject([{ action: "continue" }]);
+
+          loaded.handlers[0]!.handler = async (_event, ctx) => {
+            await ctx.swarm.task_actionRun({ action: "cancel", input: {} });
+          };
+          await dispatchPre("pre.task.create", taskPayload());
+          expect((await listExtensionRuns(loaded.record.id)).slice(0, 2)).toMatchObject([
+            { action: "continue" },
+            { action: "error", message: denial('operation "task-action-run"') },
+          ]);
+        },
+      );
+    });
+
+    test("a ctx.state call that a KV auth check refuses is recorded", async () => {
+      const loaded = await fixture("minimal");
+      // ctx.state writes the extension agent's own namespace, which no check refuses today.
+      // Point the real in-process kv-set at a reserved namespace to get a real refusal.
+      const realInvoke = mcpBridge.invokeToolInProcess;
+      const invoke = spyOn(mcpBridge, "invokeToolInProcess").mockImplementation((args) =>
+        realInvoke({ ...args, args: { ...(args.args as object), namespace: "durable:x" } }),
+      );
+      try {
+        let refusal: unknown;
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          try {
+            await ctx.state.set("counter", 1);
+          } catch (error) {
+            refusal = error;
+          }
+        };
+        expect(await dispatchPre("pre.task.create", taskPayload())).toEqual({ action: "continue" });
+        expect(String(refusal)).toContain("durable");
+        expect(await listExtensionRuns(loaded.record.id)).toMatchObject([
+          { action: "continue" },
+          { action: "error", message: denial('operation "kv-set"') },
+        ]);
+      } finally {
+        invoke.mockRestore();
+      }
+    });
+
+    test("denials never count toward auto-disable", async () => {
+      await withLoopback(forbidden, async () => {
+        const loaded = await fixture("minimal");
+        loaded.handlers[0]!.handler = async (_event, ctx) => {
+          await ctx.swarm.kv_set({ namespace: "durable:x", key: "k", value: 1 });
+        };
+        for (let attempt = 0; attempt < 6; attempt++) {
+          await dispatchPre("pre.task.create", taskPayload());
+        }
+        // Six denials pass the limit of five, yet the status stays as installed.
+        expect(await getExtensionById(loaded.record.id)).toMatchObject({
+          status: "disabled",
+          consecutiveFailures: 0,
+        });
+        expect(listRegistered()).toHaveLength(1);
+      });
+    });
   });
 
   test("post dispatch skips its creator and runs the other extension", async () => {

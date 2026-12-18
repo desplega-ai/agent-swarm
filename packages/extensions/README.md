@@ -15,7 +15,6 @@ From the repository root, run these checks after a change:
 ```sh
 bun run --cwd packages/extensions tsc
 bun run --cwd packages/extensions test
-bun test src/tests/extensions-package-parity.test.ts
 bun run check:dep-graph
 bun run lint
 bun run lint:slop

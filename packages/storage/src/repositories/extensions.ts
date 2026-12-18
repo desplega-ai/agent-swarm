@@ -1,11 +1,11 @@
-import { jsonText } from "../dialect";
+import { forUpdate, jsonText } from "../dialect";
 import type { SqlExecutor } from "../executor";
 import { type SqlQuery, sql, sqlJoin } from "../sql";
 
 /**
  * Domain: extensions (`extensions`, `extension_files`, `extension_versions`,
- * `extension_runs`). Rows come back in the SQLite value shape on every engine
- * (flags 0/1, JSON as text, timestamps as the text the column stores).
+ * `extension_runs`, `extension_permissions`). Rows come back in the SQLite value
+ * shape on every engine (flags 0/1, JSON as text, timestamps as the text the column stores).
  */
 
 export type ExtensionRow = {
@@ -156,13 +156,39 @@ export type NewExtensionRun = {
   createdAt: string;
 };
 
+/** One administrator runtime grant: `operation` for one version and its content hash. */
+export type ExtensionPermissionRow = {
+  extensionId: string;
+  version: number;
+  operation: string;
+  contentHash: string;
+  created_by: string | null;
+  updated_by: string | null;
+  createdAt: string;
+};
+
+export type ExtensionPermissionsReplace = {
+  extensionId: string;
+  version: number;
+  contentHash: string;
+  operations: readonly string[];
+  actor: string | null;
+  now: string;
+};
+
 export interface ExtensionsRepository {
   findById(id: string): Promise<ExtensionRow | null>;
   findByName(name: string): Promise<ExtensionRow | null>;
   /** Ordered by priority, then name. */
   list(): Promise<ExtensionRow[]>;
   insert(extension: NewExtension): Promise<ExtensionRow | null>;
-  /** Same content: only priority, config and the active version change. */
+  /**
+   * Same content: only priority, config and the active version change.
+   *
+   * Every write that sets `activeVersion` (this one, `updateContent`, `activateSnapshot`
+   * and `updateColumns`) also deletes the runtime grants of every other version in the same
+   * transaction, so an upgrade or a rollback never brings an old grant back.
+   */
   updateMetadata(
     id: string,
     update: {
@@ -227,6 +253,21 @@ export interface ExtensionsRepository {
   pruneRuns(extensionId: string, keep: number): Promise<void>;
   /** Newest first; ties keep reverse insertion order. */
   listRuns(extensionId: string, limit: number): Promise<ExtensionRunRow[]>;
+
+  /** Runtime grants of one version and content hash, ordered by operation. */
+  listPermissions(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+  ): Promise<ExtensionPermissionRow[]>;
+  /**
+   * Replaces every runtime grant of the installation with `operations` for one version and
+   * content hash, in one transaction. Locks the extension row first, and writes nothing
+   * (returns false) when the extension is missing or `version` is not its active version.
+   */
+  replacePermissions(grant: ExtensionPermissionsReplace): Promise<boolean>;
+  /** Deletes every runtime grant of the installation. */
+  deletePermissions(extensionId: string): Promise<void>;
 }
 
 /** A nullable 0/1 flag bound as a JS boolean (SQLite stores 1/0, Postgres a boolean). */
@@ -267,6 +308,22 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       RETURNING *`);
   }
 
+  /**
+   * Grants bind to the version that was active when an administrator gave them. Run a write
+   * that sets the active version, then drop the grants of every other version, atomically.
+   */
+  private setActiveVersion(update: SqlQuery): Promise<ExtensionRow | null> {
+    return this.db.transaction(async () => {
+      const row = await this.db.get<ExtensionRow>(update);
+      if (row) {
+        await this.db.run(
+          sql`DELETE FROM extension_permissions WHERE "extensionId" = ${row.id} AND version <> ${row.activeVersion}`,
+        );
+      }
+      return row;
+    });
+  }
+
   updateMetadata(
     id: string,
     u: {
@@ -277,7 +334,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       now: string;
     },
   ): Promise<ExtensionRow | null> {
-    return this.db.get<ExtensionRow>(sql`
+    return this.setActiveVersion(sql`
       UPDATE extensions SET
         priority = ${u.priority}, "configJson" = ${u.configJson}, "activeVersion" = ${u.activeVersion},
         updated_by = ${u.actor}, "updatedAt" = ${u.now}
@@ -289,7 +346,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
     id: string,
     u: ExtensionContentUpdate & { version: number; priority: number; configJson: string },
   ): Promise<ExtensionRow | null> {
-    return this.db.get<ExtensionRow>(sql`
+    return this.setActiveVersion(sql`
       UPDATE extensions SET
         description = ${u.description}, runtime = ${u.runtime}, "manifestJson" = ${jsonText(u.manifestJson)},
         "contentHash" = ${u.contentHash}, version = ${u.version}, "activeVersion" = ${u.activeVersion},
@@ -300,7 +357,7 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   }
 
   activateSnapshot(id: string, u: ExtensionContentUpdate): Promise<ExtensionRow | null> {
-    return this.db.get<ExtensionRow>(sql`
+    return this.setActiveVersion(sql`
       UPDATE extensions SET
         description = ${u.description}, runtime = ${u.runtime}, "manifestJson" = ${jsonText(u.manifestJson)},
         "contentHash" = ${u.contentHash}, "activeVersion" = ${u.activeVersion},
@@ -333,9 +390,10 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
       ownerOnly === undefined
         ? sql``
         : sql` AND "createdByAgentId" = ${ownerOnly} AND enabled = ${false}`;
-    return this.db.get<ExtensionRow>(
-      sql`UPDATE extensions SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id}${owner} RETURNING *`,
-    );
+    const update = sql`UPDATE extensions SET ${sqlJoin(sets, sql`, `)} WHERE id = ${id}${owner} RETURNING *`;
+    return u.activeVersion === undefined
+      ? this.db.get<ExtensionRow>(update)
+      : this.setActiveVersion(update);
   }
 
   recordFailure(
@@ -457,4 +515,41 @@ export abstract class BaseExtensionsRepository implements ExtensionsRepository {
   abstract pruneRuns(extensionId: string, keep: number): Promise<void>;
   /** Insertion-order tiebreak differs per engine (SQLite `rowid`). */
   abstract listRuns(extensionId: string, limit: number): Promise<ExtensionRunRow[]>;
+
+  listPermissions(
+    extensionId: string,
+    version: number,
+    contentHash: string,
+  ): Promise<ExtensionPermissionRow[]> {
+    return this.db.query<ExtensionPermissionRow>(sql`
+      SELECT "extensionId", version, operation, "contentHash", created_by, updated_by, "createdAt"
+      FROM extension_permissions
+      WHERE "extensionId" = ${extensionId} AND version = ${version} AND "contentHash" = ${contentHash}
+      ORDER BY operation`);
+  }
+
+  replacePermissions(g: ExtensionPermissionsReplace): Promise<boolean> {
+    return this.db.transaction(async () => {
+      // The row lock orders this write against a concurrent activation: either the activation
+      // waits and then drops these grants, or this read sees the new active version.
+      const locked = await this.db.get<{ activeVersion: number }>(
+        sql`SELECT "activeVersion" FROM extensions WHERE id = ${g.extensionId}${forUpdate}`,
+      );
+      if (!locked || Number(locked.activeVersion) !== g.version) return false;
+      await this.deletePermissions(g.extensionId);
+      for (const operation of new Set(g.operations)) {
+        await this.db.run(sql`
+          INSERT INTO extension_permissions (
+            "extensionId", version, operation, "contentHash", created_by, updated_by, "createdAt"
+          ) VALUES (
+            ${g.extensionId}, ${g.version}, ${operation}, ${g.contentHash}, ${g.actor}, ${g.actor}, ${g.now}
+          )`);
+      }
+      return true;
+    });
+  }
+
+  async deletePermissions(extensionId: string): Promise<void> {
+    await this.db.run(sql`DELETE FROM extension_permissions WHERE "extensionId" = ${extensionId}`);
+  }
 }

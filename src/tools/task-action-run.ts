@@ -25,7 +25,8 @@ export function registerTaskActionRunTool(server: McpServer) {
       }),
     },
     async ({ action, input }, info) => {
-      if (info.callOrigin === "extension") return toolErr("Extensions cannot run task actions.");
+      if (info.callOrigin === "extension")
+        return toolErr("Extensions cannot run task actions.", { data: { code: "forbidden" } });
       return runBuiltinTaskAction(action, input, info);
     },
   );

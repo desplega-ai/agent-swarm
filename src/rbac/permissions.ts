@@ -536,6 +536,11 @@ export const PERMISSIONS = {
       "Install a swarm extension from an inline manifest and files instead of the catalog.",
     namespace: "extension",
   },
+  "extension.grant": {
+    description:
+      "Grant or revoke the runtime operations of the active version of a swarm extension.",
+    namespace: "extension",
+  },
 } as const satisfies Record<string, { description: string; namespace: string }>;
 
 export type PermissionVerb = keyof typeof PERMISSIONS;

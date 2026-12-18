@@ -13,8 +13,19 @@
  * run on their own, get/set enabled). Scripts have no enabled state: they run only
  * when called.
  */
+import { hashOf, scriptHash, skillHash } from "@desplega/extensions/hashes";
+import { skillDirs } from "@desplega/extensions/manifest-format";
+import { type ParsedSkill, parseSkillContent } from "@desplega/extensions/skill-parser";
+import {
+  type ExtensionAssetKind,
+  type ScheduleSpec,
+  type ScriptSpec,
+  type SkillFileSpec,
+  type SkillSpec,
+  skillSpecOf,
+} from "@desplega/extensions/specs";
 import type { ExtensionAssetRow as StoredExtensionAssetRow } from "@desplega/storage";
-import { parseWorkflowText, skillDirs } from "../../extensions/manifest-format";
+import { parseWorkflowText } from "../../extensions/manifest-format";
 import { calculateNextRun } from "../../scheduler/scheduler";
 import { extractScriptSignature } from "../../scripts-runtime/extract-signature";
 import { validateScriptImports } from "../../scripts-runtime/import-allowlist";
@@ -29,7 +40,6 @@ import type {
 import { getExecutorRegistry } from "../../workflows";
 import { validateDefinition } from "../../workflows/definition";
 import {
-  computeContentHash,
   createScheduledTask,
   createSkill,
   createWorkflow,
@@ -51,39 +61,10 @@ import { deleteScript, getScript, upsertScriptByName } from "../scripts/db";
 import { embedScript } from "../scripts/embeddings";
 import { extractArgsJsonSchema } from "../scripts/extract-schema";
 import { typecheckScript } from "../scripts/typecheck";
-import { type ParsedSkill, parseSkillContent } from "../skill-parser";
 import { getStorage } from "../storage";
-
-export type ExtensionAssetKind = "script" | "schedule" | "workflow" | "skill";
-
-/**
- * Every script field the install writes. A user edit to any of them (the source, or
- * only the description) must mark the script as edited.
- */
-export type ScriptSpec = {
-  source: string;
-  description: string;
-  intent: string;
-  signatureJson: string;
-  argsJsonSchema: string | null;
-  fsMode: ScriptRecord["fsMode"];
-};
 
 type ScriptPlan = ScriptSpec & { kind: "script"; name: string; hash: string };
 
-type ScheduleSpec = {
-  name: string;
-  description: string | null;
-  /** The target: a user who points the schedule elsewhere has edited it. */
-  targetType: ScheduledTask["targetType"];
-  workflowId: string | null;
-  taskTemplate: string | null;
-  scriptName: string;
-  cronExpression: string | null;
-  intervalMs: number | null;
-  timezone: string;
-  scriptArgs: Record<string, unknown>;
-};
 type SchedulePlan = { kind: "schedule"; name: string; spec: ScheduleSpec; hash: string };
 
 export type WorkflowSpec = {
@@ -97,31 +78,6 @@ export type WorkflowSpec = {
 };
 type WorkflowPlan = { kind: "workflow"; name: string; spec: WorkflowSpec; hash: string };
 
-export type SkillFileSpec = { path: string; content: string };
-/**
- * Every skill field `updateSkill` can change, except `isEnabled`. A user edit to any
- * of them (description, scope, model settings, ...) must mark the skill as edited.
- */
-export type SkillSpec = {
-  name: string;
-  description: string;
-  content: string;
-  scope: Skill["scope"];
-  systemDefault: boolean;
-  allowedTools: string | null;
-  model: string | null;
-  effort: string | null;
-  context: string | null;
-  agent: string | null;
-  disableModelInvocation: boolean;
-  userInvocable: boolean;
-  sourceUrl: string | null;
-  sourceRepo: string | null;
-  sourcePath: string | null;
-  sourceBranch: string;
-  sourceHash: string | null;
-  isComplex: boolean;
-};
 type SkillPlan = {
   kind: "skill";
   name: string;
@@ -166,35 +122,7 @@ export class ExtensionAssetConflictError extends Error {
   }
 }
 
-// ─── Hashing (never includes enabled state) ─────────────────────────────────
-
-function canonicalJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalJson);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .filter(([, entry]) => entry !== undefined)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, entry]) => [key, canonicalJson(entry)]),
-    );
-  }
-  return value;
-}
-
-export function hashOf(value: unknown): string {
-  return computeContentHash(JSON.stringify(canonicalJson(value)));
-}
-
-export function scriptHash(spec: ScriptSpec): string {
-  return hashOf({
-    source: spec.source,
-    description: spec.description,
-    intent: spec.intent,
-    signatureJson: spec.signatureJson,
-    argsJsonSchema: spec.argsJsonSchema,
-    fsMode: spec.fsMode,
-  });
-}
+// ─── Live specs (never include enabled state) ───────────────────────────────
 
 export function liveScriptSpec(script: ScriptRecord): ScriptSpec {
   return {
@@ -236,34 +164,6 @@ export function liveWorkflowSpec(workflow: Workflow): WorkflowSpec {
   };
 }
 
-/**
- * `hasFiles`: the skill ships bundled files. Workers fetch `skill_files` only for
- * complex skills, so a skill with files stored as simple loses them on refresh.
- */
-export function skillSpecOf(content: string, parsed: ParsedSkill, hasFiles: boolean): SkillSpec {
-  return {
-    name: parsed.name,
-    description: parsed.description,
-    content,
-    // Global, not swarm: visible only to agents it is installed on.
-    scope: "global",
-    systemDefault: false,
-    allowedTools: parsed.allowedTools ?? null,
-    model: parsed.model ?? null,
-    effort: parsed.effort ?? null,
-    context: parsed.context ?? null,
-    agent: parsed.agent ?? null,
-    disableModelInvocation: parsed.disableModelInvocation === true,
-    userInvocable: parsed.userInvocable !== false,
-    sourceUrl: null,
-    sourceRepo: null,
-    sourcePath: null,
-    sourceBranch: "main",
-    sourceHash: null,
-    isComplex: hasFiles,
-  };
-}
-
 export function liveSkillSpec(skill: Skill): SkillSpec {
   return {
     name: skill.name,
@@ -285,13 +185,6 @@ export function liveSkillSpec(skill: Skill): SkillSpec {
     sourceHash: skill.sourceHash,
     isComplex: skill.isComplex,
   };
-}
-
-export function skillHash(spec: SkillSpec, files: SkillFileSpec[]): string {
-  return hashOf({
-    ...spec,
-    files: [...files].sort((a, b) => a.path.localeCompare(b.path)).map((f) => [f.path, f.content]),
-  });
 }
 
 // ─── Preflight (outside any transaction) ────────────────────────────────────

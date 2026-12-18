@@ -66,7 +66,11 @@ export const registerKvSetTool = (server: McpServer) => {
       );
       if (authErr) {
         return toolErr(authErr, {
-          data: { yourAgentId: requestInfo.agentId, namespace: resolved.namespace },
+          data: {
+            yourAgentId: requestInfo.agentId,
+            namespace: resolved.namespace,
+            code: "forbidden",
+          },
         });
       }
 

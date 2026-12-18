@@ -139,6 +139,8 @@ export const PERMISSION_AREA_MAP = {
   "repo.exec-config.write": { excluded: "grant-all only" },
   "extension.write": { excluded: "grant-all only" },
   "extension.activate": { excluded: "grant-all only" },
+  // A runtime grant widens what extension code may do inside the API process.
+  "extension.grant": { excluded: "grant-all only" },
   // Swarm config holds security switches (RBAC_ENABLED, budget admission, SSRF guards) that the
   // server applies, so a config writer can lift every limit. Admin only.
   "config.write.any": { excluded: "grant-all only" },

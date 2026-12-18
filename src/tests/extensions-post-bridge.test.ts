@@ -1311,12 +1311,18 @@ describe("extension post bridge: new events", () => {
           ).rejects.toThrow("outer abort");
           // Throw only on memory.rated: another emit landing in this window must not eat the mock.
           const realEmit = workflowEventBus.emit.bind(workflowEventBus);
+          const busHit = Promise.withResolvers<void>();
           const busDown = spyOn(workflowEventBus, "emit").mockImplementation((name, data) => {
-            if (name === "memory.rated") throw new Error("bus down");
+            if (name === "memory.rated") {
+              busHit.resolve();
+              throw new Error("bus down");
+            }
             realEmit(name, data);
           });
           try {
             expect(await applyRating([{ ...self, source: "llm" }])).toMatchObject({ applied: 1 });
+            // afterCommit hooks run later, behind the client's lock: restore only once it fired.
+            await busHit.promise;
           } finally {
             busDown.mockRestore();
           }
