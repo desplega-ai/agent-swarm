@@ -1,7 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentById, uninstallSkill } from "@/be/db";
-import { can } from "@/rbac";
+import { ResourceForbiddenError } from "@/be/resources/errors";
+import { uninstallSkillFor } from "@/be/resources/skills";
+import { agentPrincipal } from "@/http/request-principal";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillUninstallTool = (server: McpServer) => {
@@ -25,31 +26,23 @@ export const registerSkillUninstallTool = (server: McpServer) => {
       }
 
       const targetAgentId = args.agentId ?? requestInfo.agentId;
+      const principal = await agentPrincipal(requestInfo.agentId);
 
-      if (targetAgentId !== requestInfo.agentId) {
-        const agent = await getAgentById(requestInfo.agentId);
-        const decision = can({
-          principal: {
-            kind: "agent",
-            agentId: requestInfo.agentId,
-            isLead: agent?.isLead ?? false,
-          },
-          verb: "skill.uninstall.any",
-          resource: { kind: "agent", agentId: targetAgentId },
+      try {
+        const removed = await uninstallSkillFor(principal, args.skillId, targetAgentId, {
           source: "mcp",
         });
-        if (!decision.allow) {
-          return toolErr("Only leads can uninstall skills for other agents.", {
-            data: { yourAgentId: requestInfo.agentId },
-          });
+        const message = removed ? "Skill uninstalled." : "Skill was not installed for this agent.";
+        return removed
+          ? toolOk(message, { data: { yourAgentId: requestInfo.agentId } })
+          : toolErr(message, { data: { yourAgentId: requestInfo.agentId } });
+      } catch (error) {
+        // Mapped here: resourceErrorToToolErr drops the data.yourAgentId and details main returned.
+        if (error instanceof ResourceForbiddenError) {
+          return toolErr(error.toolMessage, { data: { yourAgentId: requestInfo.agentId } });
         }
+        throw error;
       }
-
-      const removed = await uninstallSkill(targetAgentId, args.skillId);
-      const message = removed ? "Skill uninstalled." : "Skill was not installed for this agent.";
-      return removed
-        ? toolOk(message, { data: { yourAgentId: requestInfo.agentId } })
-        : toolErr(message, { data: { yourAgentId: requestInfo.agentId } });
     },
   );
 };

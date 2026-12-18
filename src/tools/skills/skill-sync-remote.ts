@@ -1,12 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
 import { resolveTaskAuditUserId } from "@/be/audit-user";
-import { getSkillById, listSkills, updateSkill } from "@/be/db";
+import { getSkillById, listSkills } from "@/be/db";
+import { ResourceForbiddenError } from "@/be/resources/errors";
+import {
+  assertCanSyncRemoteSkills,
+  type SkillUpdateData,
+  syncRemoteSkillsFor,
+} from "@/be/resources/skills";
 import { parseSkillContent } from "@/be/skill-parser";
-import { workerWritesRestricted } from "@/be/worker-write-restriction";
 import { fetchRemoteSkillFile } from "@/github/skill-file";
 import { writePrincipal } from "@/http/request-principal";
-import { can } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 import { getCurrentRequestAuth } from "@/utils/request-auth-context";
 
@@ -43,38 +47,23 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
     },
     async (args, requestInfo, _meta) => {
       try {
-        // With RESTRICT_WORKER_WRITES on, a worker syncs only a skill it owns. A bulk sync needs the lead.
-        if (workerWritesRestricted()) {
-          const target = args.skillId ? await getSkillById(args.skillId) : null;
-          const principal = await writePrincipal(
-            getCurrentRequestAuth(),
-            requestInfo.agentId,
-            "anonymous-agent",
-          );
-          if (
-            principal.kind !== "user" &&
-            principal.kind !== "operator" &&
-            !can({
-              principal,
-              verb: "skill.update.any",
-              resource: { kind: "owned", ownerAgentId: target?.ownerAgentId ?? null },
-              source: "mcp",
-            }).allow
-          ) {
-            return toolErr(
-              "Forbidden: syncing a remote skill requires the lead agent or the skill owner.",
-            );
-          }
-        }
+        const principal = await writePrincipal(
+          getCurrentRequestAuth(),
+          requestInfo.agentId,
+          "anonymous-agent",
+        );
+        const target = args.skillId ? await getSkillById(args.skillId) : null;
+        assertCanSyncRemoteSkills(principal, target, "mcp");
         const skills = args.skillId
-          ? await (async () => {
-              const skill = await getSkillById(args.skillId!);
-              return skill && skill.type === "remote" ? [skill] : [];
-            })()
+          ? target && target.type === "remote"
+            ? [target]
+            : []
           : await listSkills({ type: "remote" });
 
         let updated = 0;
         const errors: string[] = [];
+        // `edit` marks a content change, which counts as updated once it commits.
+        const writes: { id: string; name: string; edit: boolean; changes: SkillUpdateData }[] = [];
         // A content change is attributed to the caller; a lastFetchedAt-only
         // touch is a fetch, not an edit, and leaves the audit pair alone.
         const updatedBy = await resolveTaskAuditUserId(
@@ -103,30 +92,48 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
 
             if (args.force || newHash !== skill.sourceHash) {
               const parsed = parseSkillContent(newContent);
-              await updateSkill(skill.id, {
-                content: newContent,
-                name: parsed.name,
-                description: parsed.description,
-                allowedTools: parsed.allowedTools,
-                model: parsed.model,
-                effort: parsed.effort,
-                context: parsed.context,
-                agent: parsed.agent,
-                disableModelInvocation: parsed.disableModelInvocation,
-                userInvocable: parsed.userInvocable,
-                sourceHash: newHash,
-                lastFetchedAt: now,
-                updatedByAgentId: requestInfo.agentId ?? null,
-                updatedBy,
+              writes.push({
+                id: skill.id,
+                name: skill.name,
+                edit: true,
+                changes: {
+                  content: newContent,
+                  name: parsed.name,
+                  description: parsed.description,
+                  allowedTools: parsed.allowedTools,
+                  model: parsed.model,
+                  effort: parsed.effort,
+                  context: parsed.context,
+                  agent: parsed.agent,
+                  disableModelInvocation: parsed.disableModelInvocation,
+                  userInvocable: parsed.userInvocable,
+                  sourceHash: newHash,
+                  lastFetchedAt: now,
+                  updatedByAgentId: requestInfo.agentId ?? null,
+                  updatedBy,
+                },
               });
-              updated++;
             } else {
-              // Content unchanged — still update lastFetchedAt
-              await updateSkill(skill.id, { lastFetchedAt: now });
+              // Content unchanged: still update lastFetchedAt
+              writes.push({
+                id: skill.id,
+                name: skill.name,
+                edit: false,
+                changes: { lastFetchedAt: now },
+              });
             }
           } catch (err) {
             errors.push(`${skill.name}: ${err instanceof Error ? err.message : "Unknown error"}`);
           }
+        }
+        // The fetches stay outside the transaction: one operation writes what they returned.
+        const { failed } = await syncRemoteSkillsFor(principal, args.skillId ?? null, writes, {
+          source: "mcp",
+        });
+        for (const write of writes) {
+          const failure = failed.find((f) => f.id === write.id);
+          if (failure) errors.push(`${write.name}: ${failure.message}`);
+          else if (write.edit) updated++;
         }
 
         return toolOk(`${updated} updated, ${skills.length} checked.`, {
@@ -139,6 +146,9 @@ export const registerSkillSyncRemoteTool = (server: McpServer) => {
           },
         });
       } catch (error) {
+        if (error instanceof ResourceForbiddenError) {
+          return toolErr(error.toolMessage);
+        }
         const message = error instanceof Error ? error.message : "Unknown error";
         return toolErr(`Failed: ${message}`, {
           data: {
