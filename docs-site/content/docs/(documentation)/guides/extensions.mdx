@@ -464,11 +464,15 @@ To use one, enable the extension, then install the skill on each agent with the 
 | Install | Created and callable at once | Created disabled |
 | Enable | No change | The first enable turns them on. Later enables restore the state recorded at disable, so an asset you turned off stays off. |
 | Disable | No change | Turned off |
-| Upgrade | Unedited scripts update. Edited scripts stay and report as `skipped`. | Same rule |
-| Upgrade drops the asset | Deleted if unedited, detached if edited | Same rule |
-| Uninstall | Deleted if unedited, detached if edited | Same rule |
+| Upgrade | Unedited scripts update. Edited scripts stay and report as `skipped`. | Same rule. Your settings stay. |
+| Upgrade drops the asset | Deleted if unchanged, detached if edited or configured | Same rule |
+| Uninstall | Deleted if unchanged, detached if edited or configured | Same rule |
 
 An upgrade is a version activation, or an install that activates the new version.
+Settings are not edits. On a schedule, you can change its cron, interval and timezone, its params, priority, model and target worker, and its key. On a workflow, you can change its description, triggers, cooldown, input, params, directory, repository and key. On a script, you can change its key. Turning an asset on or off is not a setting either. An upgrade still updates the rest of the asset.
+An upgrade merges each setting. A setting you did not change takes the new version's value. A setting you changed keeps your value. A schedule's cron, interval and timezone count as one setting, so a new timezone never moves the hour of your cron. A workflow input gets the keys a new version adds, keeps the keys you removed removed, and keeps the values you set.
+Any other change is an edit: the script source, a schedule's args or target, a workflow definition, or a skill field. From then on, upgrades skip the asset. This does not reverse on its own.
+Uninstall deletes only an asset that you did not edit or configure. Any setting counts, for example a schedule's target worker, a workflow's params, or a script's key. Uninstall detaches every other asset and keeps it.
 A detached asset stays in place, but the extension no longer tracks it.
 Uninstall works only on a disabled extension.
 It removes skills first, then workflows, schedules, and scripts.

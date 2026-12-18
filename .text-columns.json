@@ -1184,6 +1184,9 @@
     "seededHash": {
       "exempt": "hash or digest"
     },
+    "state": {
+      "exempt": "enum or fixed-format value"
+    },
     "created_by": {
       "exempt": "identifier"
     },
