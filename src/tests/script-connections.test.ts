@@ -712,6 +712,8 @@ describe("script connections", () => {
       markMigrationApplied(database, "430_task_deferred_wait.sql");
       // 456 alters workflow_runs and agent_tasks, which this fixture does not create.
       markMigrationApplied(database, "456_workflow_run_origin_chain.sql");
+      // 457 alters pages, which this fixture does not create (see 269).
+      markMigrationApplied(database, "458_page_kit.sql");
 
       const id = crypto.randomUUID();
       const now = new Date().toISOString();
