@@ -1432,6 +1432,12 @@ export class OpencodeAdapter implements ProviderAdapter {
     return validateOpencodeCredentials(env);
   }
 
+  skipsRepositoryInstructions(metadata: ProviderSessionConfig["taskMetadata"]): boolean {
+    // This runs before task env resolution. Leave selector/allowlist validation
+    // at session admission, and omit instructions even if an opt-in later fails.
+    return this.nativeSettings.directory !== undefined && metadata?.nativeAgent != null;
+  }
+
   resolveTaskMetadata(
     metadata: Record<string, unknown>,
     config: ProviderSessionConfig,

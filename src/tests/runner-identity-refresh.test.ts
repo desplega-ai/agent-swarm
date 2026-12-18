@@ -72,6 +72,23 @@ async function runFixture(scenario: string): Promise<FixtureResult> {
 }
 
 describe("runner per-task identity refresh", () => {
+  test.each(["repo-native", "resume-repo-native", "repo-legacy", "repo-managed"])(
+    "%s preserves repository context and applies the worker's instruction policy",
+    async (scenario) => {
+      const result = await runFixture(scenario);
+      expect(result.taskPrompts[0]).toContain("## Repository");
+      expect(result.taskPrompts[0]).toContain("Fixture check");
+      if (scenario === "repo-legacy" || scenario === "repo-managed") {
+        expect(result.taskPrompts[0]).toContain("REPOSITORY_PROMPT_CANARY");
+      } else {
+        expect(result.taskPrompts[0]).not.toContain("REPOSITORY_PROMPT_CANARY");
+        expect(result.taskPrompts[0]).not.toContain("Its `CLAUDE.md` applies");
+      }
+      expect(result.instructionFiles[0]?.claudeMd).toContain("Notes");
+    },
+    CHILD_PROCESS_TEST_BUDGET_MS,
+  );
+
   test(
     "a paused OpenCode task resumes with the profile read after boot and two private copies",
     async () => {

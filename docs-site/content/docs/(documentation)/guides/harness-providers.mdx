@@ -532,7 +532,8 @@ checkout can change which agents, skills, MCP servers, plugins, and instructions
 OpenCode discovers. With opt-in, the session still works in the new checkout
 but skips its OpenCode/Claude discovery. Swarm also keeps adjacent `AGENTS.md`
 instructions that OpenCode discovers as a side effect of reading a different
-file out of model requests. Explicit file reads still follow native permissions.
+file out of model requests and leaves the checkout's `CLAUDE.md` out of the
+task prompt. Explicit file reads still follow native permissions.
 Swarm continues to supply the task model, credentials, MCP inventory,
 integration plugin, and profile snapshot.
 
