@@ -70,8 +70,9 @@ are not synced; use `update-profile` for persistent edits. The worker removes th
 copies when the session ends or fails to start.
 
 Workers that opt in to an isolated native OpenCode directory keep the same
-snapshot paths and working directory but skip automatic checkout instructions
-for those native tasks. See the [harness provider guide](https://docs.agent-swarm.dev/docs/guides/harness-providers#isolated-native-opencode-configuration).
+snapshot paths and working directory. Swarm skips project discovery and filters
+checkout instructions that OpenCode discovers as a side effect of file reads.
+See the [harness provider guide](https://docs.agent-swarm.dev/docs/guides/harness-providers#isolated-native-opencode-configuration).
 
 At boot, explicitly empty instructions also clear and baseline the shared
 mirrors, archiving old content first. A later switch to a mirror-based harness

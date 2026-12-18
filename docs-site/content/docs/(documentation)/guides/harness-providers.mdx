@@ -530,9 +530,11 @@ Define `lead` as `mode: primary` and `reviewer` as `mode: subagent` using
 OpenCode Markdown frontmatter. Before opt-in, moving the session to another
 checkout can change which agents, skills, MCP servers, plugins, and instructions
 OpenCode discovers. With opt-in, the session still works in the new checkout
-but skips its OpenCode/Claude discovery, including automatic `AGENTS.md`
-loading. Native permissions still apply. Swarm continues to supply the task
-model, credentials, MCP inventory, integration plugin, and profile snapshot.
+but skips its OpenCode/Claude discovery. Swarm also keeps adjacent `AGENTS.md`
+instructions that OpenCode discovers as a side effect of reading a different
+file out of model requests. Explicit file reads still follow native permissions.
+Swarm continues to supply the task model, credentials, MCP inventory,
+integration plugin, and profile snapshot.
 
 This configures discovery and is not a filesystem sandbox. OpenCode system
 policies and some global sources (such as `~/.agents`) may still apply. Use a

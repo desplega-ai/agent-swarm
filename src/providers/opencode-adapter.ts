@@ -1627,6 +1627,7 @@ export class OpencodeAdapter implements ProviderAdapter {
                 }
               : {}),
             ignoredInstructionPaths,
+            omitReadInstructions: nativeConfig !== undefined,
             instructionFiles: config.instructionFiles,
           }),
         ],

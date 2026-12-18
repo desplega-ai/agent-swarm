@@ -55,6 +55,8 @@ let closeCalls = 0;
 let realCloseCompleted = false;
 let pendingAtFirstRootTerminal = 0;
 const mcpDiscovery: string[][] = [];
+const projectReads: Array<{ label: string; fileVisible: boolean; instructionsVisible: boolean }> =
+  [];
 let unexpectedRequests = 0;
 let providerRequests = 0;
 let rootTerminals = 0;
@@ -95,6 +97,10 @@ async function writeProject(cwd: string, label: string) {
   );
   await writeSkill(join(configDir, "skills"), `decoy-${label}`, `DECOY_SKILL_${label}`);
   await writeFile(join(cwd, "AGENTS.md"), `DECOY_INSTRUCTIONS_${label}\n`);
+  const nested = join(cwd, "nested");
+  await mkdir(nested);
+  await writeFile(join(nested, "file.txt"), `READ_FILE_${label}\n`);
+  await writeFile(join(nested, "AGENTS.md"), `DECOY_NESTED_INSTRUCTIONS_${label}\n`);
   const pluginDir = join(configDir, "plugins", `decoy-${label}`);
   await mkdir(pluginDir, { recursive: true });
   await writeFile(
@@ -127,6 +133,7 @@ if (isolated) {
       permissions: [
         { action: "*", resource: "*", effect: "deny" },
         { action: "subagent", resource: "*", effect: "allow" },
+        { action: "read", resource: "*", effect: "allow" },
       ],
     }),
   );
@@ -245,8 +252,9 @@ const protocolFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
     const text = JSON.stringify(body.messages);
     assert.ok(text.includes(SNAPSHOT), "Swarm profile snapshot remains available");
     if (!managed) assert.equal(text.includes(SWARM_CONTEXT), actor === "lead");
+    const readProjectFile = move && turn % 2 === 0;
     if (move) {
-      const label = turn === 0 ? "before" : "after";
+      const label = turn < 2 ? "before" : "after";
       if (scenario === "isolated-move" && turn === 0) assert.ok(text.includes("EXTRA_SKILL_BODY"));
       if (!managed) {
         assert.equal(text.includes(`DECOY_ROOT_${label}`), !isolated, `selected agent at ${label}`);
@@ -257,6 +265,13 @@ const protocolFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
       } else {
         assert.ok(text.includes(`DECOY_INSTRUCTIONS_${label}`), `instructions at ${label}`);
         assert.ok(text.includes(`DECOY_PLUGIN_${label}`), `plugin at ${label}`);
+      }
+      if (!readProjectFile) {
+        projectReads.push({
+          label,
+          fileVisible: text.includes(`READ_FILE_${label}`),
+          instructionsVisible: text.includes(`DECOY_NESTED_INSTRUCTIONS_${label}`),
+        });
       }
     }
     if (actor === "developer" && turn === 0) await gate(request, leadGate.promise);
@@ -293,21 +308,26 @@ const protocolFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
             message.content.includes("Synthetic leaf rejected"))),
     );
     if (spawn) assert.ok(hasSubagent);
-    const delta = spawn
+    const tool = spawn ? "subagent" : readProjectFile ? "read" : undefined;
+    const delta = tool
       ? {
           role: "assistant",
           tool_calls: [
             {
               index: 0,
-              id: `call_${actor}`,
+              id: `call_${providerRequests}`,
               type: "function",
               function: {
-                name: "subagent",
-                arguments: JSON.stringify({
-                  agent: child,
-                  description: "Synthetic lifecycle work",
-                  prompt: `Work as ${child}`,
-                }),
+                name: tool,
+                arguments: JSON.stringify(
+                  spawn
+                    ? {
+                        agent: child,
+                        description: "Synthetic lifecycle work",
+                        prompt: `Work as ${child}`,
+                      }
+                    : { path: "nested/file.txt" },
+                ),
               },
             },
           ],
@@ -331,7 +351,7 @@ const protocolFetch = async (input: RequestInfo | URL, init?: RequestInit): Prom
           : {}),
       })}\n\n`;
     return new Response(
-      `${chunk(delta)}${chunk({}, spawn ? "tool_calls" : "stop")}data: [DONE]\n\n`,
+      `${chunk(delta)}${chunk({}, tool ? "tool_calls" : "stop")}data: [DONE]\n\n`,
       { headers: { "content-type": "text/event-stream" } },
     );
   }
@@ -388,7 +408,7 @@ _setOpencodeSdkLoaderForTests(async () => ({
               id: "synthetic-tool-allowlist",
               async setup(ctx) {
                 await ctx.tool.hook("execute.before", (event) => {
-                  assert.equal(event.tool, "subagent", "only native subagent calls allowed");
+                  assert.equal(event.tool, move ? "read" : "subagent", "fixture tool allowlist");
                 });
               },
             },
@@ -521,10 +541,9 @@ _setOpencodeSdkLoaderForTests(async () => ({
                         `persisted ${agent} final: ${JSON.stringify(parts)}`,
                       );
                       const tools = parts.filter((part) => part.type === "tool");
-                      assert.equal(
-                        tools.length,
-                        chain && (agent === "lead" || (!depthOne && agent === "developer")) ? 1 : 0,
-                      );
+                      const delegated =
+                        chain && (agent === "lead" || (!depthOne && agent === "developer"));
+                      assert.equal(tools.length, move ? 2 : Number(delegated));
                       for (const tool of tools) assert.equal(tool.state.status, "completed");
                       const inbox = await target.sessions.inbox.list({ sessionID: id });
                       assert.equal(inbox.length, lateNote ? 1 : 0);
@@ -682,6 +701,17 @@ try {
   assert.equal(checksPassed, !abort && !rejected);
   assert.equal(realCloseCompleted, true);
   assert.equal(consumerCompleted, true, "adapter-owned event consumer released");
+  if (move) {
+    assert.deepEqual(
+      projectReads,
+      ["before", "after"].map((label) => ({
+        label,
+        fileVisible: true,
+        instructionsVisible: managed || !isolated,
+      })),
+      "read-time AGENTS.md at each Location",
+    );
+  }
   const childOutputLeaked = emitted.some(
     (event) =>
       event.type === "message" && [done("developer"), done("reviewer")].includes(event.content),
