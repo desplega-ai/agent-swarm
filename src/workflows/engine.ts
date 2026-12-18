@@ -62,6 +62,7 @@ import { getSecretInputKeys, redactSecretsForStorage, resolveInputs } from "./in
 import { validateJsonSchema } from "./json-schema-validator";
 import { getMaxWorkflowStepsPerRun } from "./limits";
 import { runWithNodeDeadline } from "./node-timeout";
+import { overEventRateCap, RATE_CAP_ERROR } from "./origin-guard";
 import { findWorkflowReadinessProblems, formatReadinessRunError } from "./readiness";
 import { renderWorkflowParams } from "./run-definition";
 import { decideWorkflowRunPrincipal } from "./run-principal";
@@ -120,6 +121,13 @@ export interface WorkflowExecutionOptions {
   successorDebt?: SuccessorWalkDebt;
   /** The schedule that triggered this run (set by scheduler/triggers). */
   scheduleId?: string;
+  /**
+   * Row and task event runs: the origin chain the run carries, ending with
+   * this workflow (`workflow:<id>`). Server-set, never from trigger data.
+   */
+  originChain?: string[];
+  /** Recheck the per-minute event cap in the run transaction; a loser is a `rate-cap` skip. */
+  rateCap?: boolean;
 }
 
 /**
@@ -371,12 +379,15 @@ async function createRunWithInitialState(
     // triggers can both pass it before either run exists. The write lock is
     // held from BEGIN, across processes too, so this recheck sees every run
     // committed before it and the losing trigger records a skipped run.
+    // The event cap recheck closes the same race for concurrent row events.
     const state: InitialRunState =
       !initial.status &&
       workflow.cooldown &&
       (await shouldSkipCooldown(workflow.id, workflow.cooldown))
         ? { status: "skipped", error: "cooldown", finishedAt: new Date().toISOString() }
-        : initial;
+        : !initial.status && options.rateCap && (await overEventRateCap(workflow.id))
+          ? { status: "skipped", error: RATE_CAP_ERROR, finishedAt: new Date().toISOString() }
+          : initial;
     const definitionHash = await pinWorkflowDefinition(pinSource);
     // Decided from the same read as the pin, so a re-save while the run is in
     // flight cannot lend the creator's identity to a definition another agent wrote.
@@ -393,6 +404,7 @@ async function createRunWithInitialState(
       definitionHash,
       principal: JSON.stringify(principal),
       scheduleId: options.scheduleId,
+      originChain: options.originChain,
     });
     await updateWorkflowRun(
       runId,

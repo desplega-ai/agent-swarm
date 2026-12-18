@@ -28,6 +28,7 @@ import {
 import { workflowModelErrors } from "@/workflows/model-validation";
 import { withSaveWarnings, workflowSaveWarnings } from "@/workflows/readiness";
 import { snapshotAndUpdateWorkflow } from "@/workflows/version";
+import { ontologyTriggerSaveErrors } from "../../workflows/ontology-access";
 
 export const registerUpdateWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -153,6 +154,12 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
           if (modelErrors.length > 0) {
             return toolErr(`Invalid definition: ${modelErrors.join("; ")}`);
           }
+        }
+
+        // Row and task event triggers: judged against the stored creator, whom the runs act as.
+        const triggerErrors = await ontologyTriggerSaveErrors(existing, triggers);
+        if (triggerErrors.length > 0) {
+          return toolErr(`Invalid triggers: ${triggerErrors.join("; ")}`);
         }
 
         // New ref input, or a new definition over stored ref input, decides

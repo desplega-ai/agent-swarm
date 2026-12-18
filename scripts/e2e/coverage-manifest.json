@@ -711,6 +711,10 @@
       "description": "User KV reads and lists require ownership or a grant-all role. Agents and the operator retain access.",
       "scenarios": ["rbac-access-reads"]
     },
+    "workflow-ontology-event-access": {
+      "description": "HTTP POST and PUT and MCP create-workflow and update-workflow judge row and task event triggers against the workflow's creator. A reader without app.use gets 403 on a row event run and only the event envelope in run lists and trees.",
+      "scenarios": ["workflow-ontology-event-access"]
+    },
     "rbac-write-rechecks": {
       "description": "Role writes and approval votes recheck permissions, REST and MCP refuse merge sources, invalid defaults grant viewer, and invites refuse unknown keys.",
       "scenarios": ["rbac-write-rechecks"]

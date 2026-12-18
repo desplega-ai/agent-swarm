@@ -29,6 +29,7 @@ import {
 } from "@/workflows/input";
 import { workflowModelErrors } from "@/workflows/model-validation";
 import { withSaveWarnings, workflowSaveWarnings } from "@/workflows/readiness";
+import { ontologyTriggerSaveErrors } from "../../workflows/ontology-access";
 
 export const registerCreateWorkflowTool = (server: McpServer) => {
   createToolRegistrar(server)(
@@ -187,6 +188,13 @@ export const registerCreateWorkflowTool = (server: McpServer) => {
         const createdBy =
           (await resolveTaskAuditUserId(requestInfo.auditSourceTaskId, requestInfo.agentId)) ??
           undefined;
+        const triggerErrors = await ontologyTriggerSaveErrors(
+          { createdByAgentId: requestInfo.agentId || undefined, createdBy },
+          triggers,
+        );
+        if (triggerErrors.length > 0) {
+          return toolErr(`Invalid triggers: ${triggerErrors.join("; ")}`);
+        }
         const assetKey = key
           ? await authorizeAssetKeyWrite(
               key,

@@ -26,6 +26,7 @@ import {
 } from "./definition";
 import { upgradeAppDefinition } from "./format-upgrades";
 import { publishAppRowsChanged } from "./realtime-events";
+import { queueRowEvent } from "./row-events";
 
 export type AppRow = {
   id: string;
@@ -416,6 +417,7 @@ async function createRowUnlocked(
 ): Promise<AppRow> {
   const row = newRow(prepared, options);
   await upsertKvMany(rowEntries(appsNamespace(appId), model, definition, row));
+  queueRowEvent(appId, model, definition, null, row, options.actor);
   return row;
 }
 
@@ -481,6 +483,8 @@ export function createAppRows(
       await upsertKvMany(
         created.flatMap((row) => rowEntries(namespace, model, currentDefinition, row)),
       );
+      for (const row of created)
+        queueRowEvent(appId, model, currentDefinition, null, row, options.actor);
       return created;
     });
   });
@@ -854,6 +858,7 @@ async function patchPreparedRowsUnlocked(
   );
   const current = new Map<string, AppRow | null>();
   const storedIndexKeys = new Map<string, Set<string>>();
+  const events: Array<[AppRow, AppRow, string | undefined]> = [];
   const results = patches.map((patch) => {
     let existing: AppRow | null | undefined = current.get(patch.rowId);
     if (!current.has(patch.rowId)) {
@@ -863,6 +868,7 @@ async function patchPreparedRowsUnlocked(
     }
     const updated = existing ? patchedRow(existing, patch.prepared, patch.options) : null;
     current.set(patch.rowId, updated);
+    if (existing && updated) events.push([existing, updated, patch.options.actor]);
     return updated;
   });
   const staleIndexKeys: string[] = [];
@@ -879,6 +885,8 @@ async function patchPreparedRowsUnlocked(
   }
   await deleteKvMany(namespace, staleIndexKeys);
   await upsertKvMany(writes);
+  for (const [before, after, actor] of events)
+    queueRowEvent(appId, model, definition, before, after, actor);
   return results;
 }
 
@@ -1189,6 +1197,7 @@ async function deleteRowsUnlocked(
     rowKey(model, row.id),
   ]);
   await deleteKvMany(namespace, keys);
+  for (const row of rows) queueRowEvent(appId, model, modelDefinition, row, null, options.actor);
   return rows.length;
 }
 

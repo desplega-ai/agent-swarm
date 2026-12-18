@@ -28,6 +28,7 @@ import {
   selectAppRows,
 } from "../http/apps";
 import { can, type RbacPrincipal } from "../rbac";
+import { withOntologySourceTask } from "../workflows/ontology-dispatch";
 import {
   createToolRegistrar,
   type SwarmToolResult,
@@ -120,10 +121,12 @@ export function registerAppRowTools(server: McpServer) {
           return toolErr("App definition needs repair.", { data: { issues: app.definitionError } });
         if (!Object.hasOwn(app.definition.models, modelName)) return toolErr("Model not found.");
         try {
-          return await operation(args, app.definition.models[modelName]!, `agent:${info.agentId}`, {
-            models: app.definition.models,
-            principal,
-          });
+          return await withOntologySourceTask(info.sourceTaskId, () =>
+            operation(args, app.definition.models[modelName]!, `agent:${info.agentId}`, {
+              models: app.definition.models,
+              principal,
+            }),
+          );
         } catch (error) {
           if (error instanceof AppRowValidationError)
             return toolErr(error.message, { data: { issues: error.issues } });

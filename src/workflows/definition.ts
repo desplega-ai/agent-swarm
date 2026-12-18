@@ -1,9 +1,10 @@
-import type {
-  PatchResult,
-  WorkflowDefinition,
-  WorkflowEdge,
-  WorkflowNode,
-  WorkflowPatch,
+import {
+  isOntologyEventName,
+  type PatchResult,
+  type WorkflowDefinition,
+  type WorkflowEdge,
+  type WorkflowNode,
+  type WorkflowPatch,
 } from "../types";
 import type { ExecutorRegistry } from "./executors/registry";
 import {
@@ -212,6 +213,17 @@ export function validateDefinition(
       ...systemOneExtractionStaticShapeViolations(node),
       ...systemOneRetryViolations(node),
     );
+    const body = node.type === "foreach" ? (node.config.body as WorkflowNode | undefined) : node;
+    if (
+      body?.type === "wait" &&
+      typeof body.config?.eventName === "string" &&
+      isOntologyEventName(body.config.eventName)
+    ) {
+      // Row and task events never reach the bus, and a wait would see data its run may not read.
+      errors.push(
+        `Node "${node.id}" cannot wait on "${body.config.eventName}": row and task events only start workflows`,
+      );
+    }
     if (node.type === "foreach") {
       validateForeachNode(node, errors, registry);
       // A legacy `#` id may stay editable as a NORMAL node, but never as a foreach
