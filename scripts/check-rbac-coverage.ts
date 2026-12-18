@@ -48,6 +48,7 @@ const GATE_HELPER_SPECIFIERS = [
   "task-tool-ctx", // assertOwnsTask → task.read.own / task.cancel.own / task.action.own
   "workflows/approval-cancel", // cancelApprovalRequest → approval.cancel.any
   "memory/key-guard", // assertKeyWritable → memory.write.consolidated (memory-store, memory-edit)
+  "apps/builtin-actions", // runBuiltinTaskAction → task.cancel.own|any / task.reopen.any per task
 ];
 
 /**
