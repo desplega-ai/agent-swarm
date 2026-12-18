@@ -1,7 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import * as z from "zod";
-import { getAgentById, getSkillById, installSkill } from "@/be/db";
-import { can } from "@/rbac";
+import { getAgentHeader, getSkillById } from "@/be/db";
+import { ResourceForbiddenError, ResourceNotFoundError } from "@/be/resources/errors";
+import { assertCanInstallSkill, installSkillFor } from "@/be/resources/skills";
+import type { RbacPrincipal } from "@/rbac";
 import { createToolRegistrar, swarmToolOutputSchema, toolErr, toolOk } from "@/tools/utils";
 
 export const registerSkillInstallTool = (server: McpServer) => {
@@ -29,45 +31,34 @@ export const registerSkillInstallTool = (server: McpServer) => {
       }
 
       const targetAgentId = args.agentId ?? requestInfo.agentId;
+      const agent = await getAgentHeader(requestInfo.agentId);
+      const principal: RbacPrincipal = {
+        kind: "agent",
+        agentId: requestInfo.agentId,
+        isLead: agent?.isLead === true,
+      };
 
-      // If installing for another agent, must be lead
-      if (targetAgentId !== requestInfo.agentId) {
-        const agent = await getAgentById(requestInfo.agentId);
-        const decision = can({
-          principal: {
-            kind: "agent",
-            agentId: requestInfo.agentId,
-            isLead: agent?.isLead ?? false,
-          },
-          verb: "skill.install.any",
-          resource: { kind: "agent", agentId: targetAgentId },
+      const data = { yourAgentId: requestInfo.agentId };
+      try {
+        assertCanInstallSkill(principal, targetAgentId, "mcp");
+        const skill = await getSkillById(args.skillId);
+        if (!skill) return toolErr("Skill not found.", { data });
+        if (!skill.isEnabled) return toolErr("Skill is disabled.", { data });
+
+        const agentSkill = await installSkillFor(principal, args.skillId, targetAgentId, {
           source: "mcp",
         });
-        if (!decision.allow) {
-          return toolErr("Only leads can install skills for other agents.", {
-            data: { yourAgentId: requestInfo.agentId },
-          });
-        }
-      }
-
-      const skill = await getSkillById(args.skillId);
-      if (!skill) {
-        return toolErr("Skill not found.", { data: { yourAgentId: requestInfo.agentId } });
-      }
-
-      if (!skill.isEnabled) {
-        return toolErr("Skill is disabled.", { data: { yourAgentId: requestInfo.agentId } });
-      }
-
-      try {
-        const agentSkill = await installSkill(targetAgentId, args.skillId);
         return toolOk(`Installed skill "${skill.name}".`, {
           details: `Installed skill "${skill.name}" for agent ${targetAgentId}.`,
-          data: { yourAgentId: requestInfo.agentId, agentSkill },
+          data: { ...data, agentSkill },
         });
       } catch (error) {
+        // Mapped here: resourceErrorToToolErr drops the data.yourAgentId and details main returned.
+        if (error instanceof ResourceNotFoundError || error instanceof ResourceForbiddenError) {
+          return toolErr(error.toolMessage, { data });
+        }
         const message = error instanceof Error ? error.message : "Unknown error";
-        return toolErr(`Failed: ${message}`, { data: { yourAgentId: requestInfo.agentId } });
+        return toolErr(`Failed: ${message}`, { data });
       }
     },
   );
