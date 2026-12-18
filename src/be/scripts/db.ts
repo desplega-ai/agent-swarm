@@ -19,13 +19,13 @@ import { embedScript } from "./embeddings";
 
 const repo = () => getStorage().repos.scripts;
 
-type ScriptIdentity = {
+export type ScriptIdentity = {
   name: string;
   scope: ScriptScope;
   scopeId?: string | null;
 };
 
-type ScriptWriteArgs = ScriptIdentity & {
+export type ScriptWriteArgs = ScriptIdentity & {
   source: string;
   description: string;
   intent: string;
@@ -47,6 +47,11 @@ export type UpsertScriptResult = {
   script: ScriptRecord;
   isNew: boolean;
   contentDeduped: boolean;
+};
+
+export type UpsertScriptRowResult = UpsertScriptResult & {
+  /** Whether the row changed in a way that needs a fresh embedding after commit. */
+  needsEmbed: boolean;
 };
 
 function normalizeScopeId(scope: ScriptScope, scopeId?: string | null): string | null {
@@ -165,23 +170,20 @@ export async function insertScript(args: ScriptWriteArgs): Promise<ScriptRecord>
 }
 
 /**
- * Scratch saves skip embedding; they become searchable only after explicit promotion via upsert
- * OR after a `scripts reembed` pass. Explicit upserts embed synchronously so search is
- * immediately consistent for authored/promoted scripts.
+ * The database part of a script upsert. It joins the caller's transaction and
+ * does not call the embedding provider: pass the result to
+ * `embedUpsertedScript` after the commit.
  */
-export async function upsertScriptByName(args: ScriptWriteArgs): Promise<UpsertScriptResult> {
-  const shouldEmbed = args.embeddingMode !== "skip";
+export async function upsertScriptRow(args: ScriptWriteArgs): Promise<UpsertScriptRowResult> {
   let existing = await getScript(args);
   if (!existing) {
     const script = await insertScriptWithVersion(args, "ignore");
     if (script) {
-      if (!script.isScratch && shouldEmbed) {
-        await embedScript(script);
-      }
       return {
         script,
         isNew: true,
         contentDeduped: false,
+        needsEmbed: !script.isScratch,
       };
     }
 
@@ -233,13 +235,11 @@ export async function upsertScriptByName(args: ScriptWriteArgs): Promise<UpsertS
 
       if (!row) throw new Error("Failed to update script metadata");
       const script = rowToScript(row);
-      if (!script.isScratch && shouldEmbed && (trackedMetadataChanged || promotedFromScratch)) {
-        await embedScript(script);
-      }
       return {
         script,
         isNew: false,
         contentDeduped: true,
+        needsEmbed: !script.isScratch && (trackedMetadataChanged || promotedFromScratch),
       };
     }
 
@@ -247,6 +247,7 @@ export async function upsertScriptByName(args: ScriptWriteArgs): Promise<UpsertS
       script: existing,
       isNew: false,
       contentDeduped: true,
+      needsEmbed: false,
     };
   }
 
@@ -295,15 +296,32 @@ export async function upsertScriptByName(args: ScriptWriteArgs): Promise<UpsertS
     return rowToScript(row);
   });
 
-  if (!script.isScratch && shouldEmbed) {
-    await embedScript(script);
-  }
-
   return {
     script,
     isNew: false,
     contentDeduped: false,
+    needsEmbed: !script.isScratch,
   };
+}
+
+/**
+ * Scratch saves skip embedding; they become searchable only after explicit promotion via upsert
+ * OR after a `scripts reembed` pass. Explicit upserts embed synchronously so search is
+ * immediately consistent for authored/promoted scripts.
+ */
+export async function upsertScriptByName(args: ScriptWriteArgs): Promise<UpsertScriptResult> {
+  return embedUpsertedScript(args, await upsertScriptRow(args));
+}
+
+/** Embed the script of an `upsertScriptRow` result when it needs it. Call it outside a transaction. */
+export async function embedUpsertedScript(
+  args: Pick<ScriptWriteArgs, "embeddingMode">,
+  { needsEmbed, ...result }: UpsertScriptRowResult,
+): Promise<UpsertScriptResult> {
+  if (needsEmbed && args.embeddingMode !== "skip") {
+    await embedScript(result.script);
+  }
+  return result;
 }
 
 export async function getScript(args: ScriptIdentity): Promise<ScriptRecord | null> {
@@ -424,6 +442,19 @@ function rowToScriptApi(row: ScriptApiRow): ScriptApiRecord {
   };
 }
 
+/**
+ * Register a new endpoint token with the scrubber once it is stored. In a
+ * transaction, wait for the commit: a rolled-back or replayed attempt never
+ * stores its token. Outside one the write is committed, so register now: a
+ * plain afterCommit would run on a later turn.
+ */
+function registerScriptApiToken(token: string | null, id: string): void {
+  const storage = getStorage();
+  const register = () => registerStoredSecret(token, scriptApiSecretName(id));
+  if (storage.inTransaction()) storage.afterCommit(register);
+  else register();
+}
+
 function isUniqueConstraintError(err: unknown): boolean {
   return err instanceof Error && /UNIQUE constraint failed/i.test(err.message);
 }
@@ -448,18 +479,22 @@ export async function createScriptApi(args: {
   for (let attempt = 0; attempt < 5; attempt++) {
     const id = generateShortId(SCRIPT_API_ID_LEN);
     try {
-      const row = await repo().insertScriptApi({
-        id,
-        scriptId: args.scriptId,
-        agentId: args.agentId,
-        authMode: args.authMode,
-        bearerTokenEncrypted: encrypted,
-        label: args.label ?? null,
-        actor: createdBy,
-        now,
-      });
+      // A savepoint inside an outer transaction: on Postgres a failed insert
+      // aborts the whole transaction, and the retry below needs it alive.
+      const row = await getStorage().transaction(() =>
+        repo().insertScriptApi({
+          id,
+          scriptId: args.scriptId,
+          agentId: args.agentId,
+          authMode: args.authMode,
+          bearerTokenEncrypted: encrypted,
+          label: args.label ?? null,
+          actor: createdBy,
+          now,
+        }),
+      );
       if (!row) throw new Error("Failed to create script API endpoint");
-      registerStoredSecret(token, scriptApiSecretName(id));
+      registerScriptApiToken(token, id);
       return { ...rowToScriptApi(row), token };
     } catch (err) {
       if (isUniqueConstraintError(err) && attempt < 4) continue;
@@ -539,7 +574,7 @@ export async function rotateScriptApiSecret(
   const encrypted = encryptSecret(token, getEncryptionKey());
   const row = await repo().setScriptApiToken(id, encrypted, updatedBy ?? null);
   if (!row) return null;
-  registerStoredSecret(token, scriptApiSecretName(id));
+  registerScriptApiToken(token, id);
   return { ...rowToScriptApi(row), token };
 }
 
