@@ -337,7 +337,7 @@ import { applyDefaultRole, assertNotLastAdmin, findEligibleDefaultRole } from ".
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
-import { assertSecretEnvAllowed } from "./secret-env-policy";
+import { assertSecretEnvAllowed, TaskSecretEnvError } from "./secret-env-policy";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
 import { autoShareSlackSession } from "./session-shares";
 import { promotePendingSteeringForTask } from "./steering";
@@ -2194,6 +2194,17 @@ export async function createTaskExtended(
   if (options.secretEnv && !secretEnvInherited) {
     await assertSecretEnvAllowed(options.secretEnv, options.requestedByUserId);
   }
+  // The values are fetched by the runner of the assigned worker while the task
+  // is `in_progress`, so a bound task must start there. An offer is reviewed
+  // first (`reviewing`), where the fetch is refused and the runner hands the
+  // offer back to the pool, and a pool task is claimed by a session that was
+  // started without them. Inherited maps are refused too.
+  if (options.secretEnv && (options.offeredTo || !options.agentId)) {
+    throw new TaskSecretEnvError(
+      "secretEnv needs a task assigned to an agent, not an offer or a pool task: the assigned worker fetches the secrets when it starts the task",
+      400,
+    );
+  }
 
   // Auto-inherit Slack metadata from the creator's source task (deterministic via sourceTaskId)
   // Priority: explicit params > parentTaskId inheritance > sourceTaskId lookup
@@ -2602,6 +2613,26 @@ export async function claimTask(taskId: string, agentId: string): Promise<AgentT
       return null;
     }
     if (task && task.dependsOn.length > 0 && !(await checkDependencies(taskId)).ready) {
+      return null;
+    }
+    // A pool claim runs inside the session that made it, which was started
+    // without this task's secrets: only the assigned worker's runner injects
+    // them. Refused here so a task that fell back to the pool (a release, a
+    // backlog move) waits for an owner instead of starting without them.
+    if (task?.secretEnv && Object.keys(task.secretEnv).length > 0) {
+      try {
+        await createLogEntry({
+          eventType: "task_secret_env_denied",
+          agentId,
+          taskId,
+          metadata: {
+            reason: "pool_claim",
+            requestedByUserId: task.requestedByUserId,
+            envNames: Object.keys(task.secretEnv),
+            configKeys: Object.values(task.secretEnv),
+          },
+        });
+      } catch {}
       return null;
     }
   }

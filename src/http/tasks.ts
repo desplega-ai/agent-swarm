@@ -500,7 +500,7 @@ const createTask = route({
       contextKey: z.string().optional(),
       requestedByUserId: z.string().optional(),
       secretEnv: SecretEnvSchema.optional().describe(
-        'Env var name to swarm config key (`{ GIT_TOKEN: "release.git.token" }`). References only: the assigned worker fetches the values when the task starts and sets them in this task\'s process env, nowhere else. Needs a requester (`requestedByUserId`, or the signed-in user) who may read secrets, and a caller who may read secrets (`config.read.secrets`); a task with no requester gets none. Credential variables of the harness and reserved names are refused. A task that cannot get a value fails; it never falls back to the global env.',
+        'Env var name to swarm config key (`{ GIT_TOKEN: "release.git.token" }`). References only: the assigned worker fetches the values when the task starts and sets them in this task\'s process env, nowhere else. Needs a requester (`requestedByUserId`, or the signed-in user) who may read secrets, and a caller who may read secrets (`config.read.secrets`); a task with no requester gets none. The task must be assigned to an agent: an offer (`offeredTo`) or a pool task is refused. Credential variables of the harness and reserved names are refused. A task that cannot get a value fails, and so does one on a harness that cannot receive them; it never falls back to the global env.',
       ),
       model: z
         .string()

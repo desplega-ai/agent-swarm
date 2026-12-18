@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { unlinkSync } from "node:fs";
 import { createServer as createHttpServer, type Server } from "node:http";
 import {
+  claimTask,
   closeDb,
   createAgent,
   createTaskExtended,
@@ -20,6 +21,7 @@ import {
   upsertSwarmConfig,
 } from "../be/db";
 import { attachRole, detachRole } from "../be/rbac-roles";
+import { TaskSecretEnvError } from "../be/secret-env-policy";
 import { handleCore } from "../http/core";
 import { handleTaskSecretEnv } from "../http/task-secret-env";
 import { getPathSegments, parseQueryParams } from "../http/utils";
@@ -146,6 +148,86 @@ describe("continuations", () => {
     await startTask(continuation.id);
     const res = await fetchSecretEnv(continuation.id, asAgent(workerId));
     expect(res.status).toBe(403);
+  });
+});
+
+describe("a task that binds secrets must start on its assigned worker", () => {
+  const taskCount = async () =>
+    (await getDbClient().get<{ n: number }>("SELECT COUNT(*) AS n FROM agent_tasks"))?.n;
+
+  test("an offer is refused at creation: its review session cannot receive the secrets", async () => {
+    const before = await taskCount();
+    await expect(
+      createTaskExtended("offered", {
+        agentId: workerId,
+        offeredTo: workerId,
+        requestedByUserId: readerId,
+        secretEnv: BINDING,
+      }),
+    ).rejects.toThrow(TaskSecretEnvError);
+    await expect(
+      createTaskExtended("offered", {
+        offeredTo: workerId,
+        requestedByUserId: readerId,
+        secretEnv: BINDING,
+      }),
+    ).rejects.toThrow("assigned to an agent");
+    expect(await taskCount()).toBe(before);
+  });
+
+  test("a task with no agent (the pool) is refused at creation, a draft included", async () => {
+    const before = await taskCount();
+    for (const status of [undefined, "draft", "backlog"] as const) {
+      await expect(
+        createTaskExtended("pooled", { requestedByUserId: readerId, secretEnv: BINDING, status }),
+      ).rejects.toThrow("assigned to an agent");
+    }
+    expect(await taskCount()).toBe(before);
+  });
+
+  test("an inherited map is refused for an offer too, not silently dropped", async () => {
+    const parent = await createTaskExtended("parent", {
+      agentId: workerId,
+      requestedByUserId: readerId,
+      secretEnv: BINDING,
+    });
+    await expect(
+      createTaskExtended("continue as an offer", {
+        offeredTo: workerId,
+        parentTaskId: parent.id,
+        inheritParentFollowUpConfig: true,
+      }),
+    ).rejects.toThrow("assigned to an agent");
+  });
+
+  test("a bound task that fell back to the pool is not claimable: no session without the values", async () => {
+    const task = await createTaskExtended("bound", {
+      agentId: workerId,
+      requestedByUserId: readerId,
+      secretEnv: BINDING,
+    });
+    // A release, a backlog move or a requeue puts it back in the pool.
+    await getDbClient().run(
+      "UPDATE agent_tasks SET agentId = NULL, status = 'unassigned' WHERE id = ?",
+      [task.id],
+    );
+    expect(await claimTask(task.id, workerId)).toBeNull();
+    const after = (await getTaskById(task.id))!;
+    expect(after.status).toBe("unassigned");
+    const denied = await getDbClient().query<{ metadata: string }>(
+      "SELECT metadata FROM agent_log WHERE taskId = ? AND eventType = 'task_secret_env_denied'",
+      [task.id],
+    );
+    expect(denied.some((row) => row.metadata.includes("pool_claim"))).toBe(true);
+    expect(JSON.stringify(denied)).not.toContain(GIT_VALUE);
+
+    // The same pool still serves a task that binds nothing.
+    const plain = await createTaskExtended("plain", { agentId: workerId });
+    await getDbClient().run(
+      "UPDATE agent_tasks SET agentId = NULL, status = 'unassigned' WHERE id = ?",
+      [plain.id],
+    );
+    expect((await claimTask(plain.id, workerId))?.status).toBe("in_progress");
   });
 });
 
