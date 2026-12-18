@@ -193,7 +193,7 @@ export async function refuseRestrictedWrite(
   req: IncomingMessage,
   res: ServerResponse,
   agentId: string | undefined,
-  verb: "workflow.write.any" | "schedule.write.any",
+  verb: "workflow.write.any",
 ): Promise<boolean> {
   if (!workerWritesRestricted()) return false;
   const principal = await writePrincipal(getRequestAuth(req), agentId);
