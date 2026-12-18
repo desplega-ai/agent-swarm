@@ -97,8 +97,9 @@ export const registerReadMessagesTool = (server: McpServer) => {
             allMessages = allMessages.concat(messagesWithChannel);
 
             // Update read state if requested
-            if (markAsRead && unreadMessages.length > 0) {
-              await updateReadState(requestInfo.agentId, ch.id);
+            const newest = unreadMessages.at(-1);
+            if (markAsRead && newest) {
+              await updateReadState(requestInfo.agentId, newest.channelId, newest);
               await releaseMentionProcessing(requestInfo.agentId, [ch.id]); // Release processing claim
             }
           }
@@ -149,14 +150,15 @@ export const registerReadMessagesTool = (server: McpServer) => {
           });
         }
 
-        // Apply limit if not already applied (unreadOnly and mentionsOnly don't limit)
+        // Mentions arrive newest first, unread messages oldest first.
         if ((unreadOnly || mentionsOnly) && messages.length > limit) {
-          messages = messages.slice(-limit); // Keep most recent
+          messages = mentionsOnly ? messages.slice(0, limit) : messages.slice(-limit);
         }
 
-        // Update read state if requested
-        if (markAsRead && messages.length > 0) {
-          await updateReadState(requestInfo.agentId, targetChannel.id);
+        // Mentions are newest first. Both other reads are chronological.
+        const newest = mentionsOnly ? messages[0] : messages.at(-1);
+        if (markAsRead && newest) {
+          await updateReadState(requestInfo.agentId, newest.channelId, newest);
           await releaseMentionProcessing(requestInfo.agentId, [targetChannel.id]); // Release processing claim
         }
 

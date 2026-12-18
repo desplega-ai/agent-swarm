@@ -327,6 +327,7 @@
     "app-engine": {
       "description": "app definition write, rows, queries, actions, swarm-tasks sync, versions, lossy migration, rollback, delete, bundle export and import",
       "scenarios": [
+        "app-actions-typed",
         "apps-export-import",
         "knowledge-apps",
         "knowledge-apps-action-runs",
@@ -653,6 +654,10 @@
       "description": "The seeded tool-usage script counts tool_use lines from session_logs, filters by the task owner's agent, and binds every argument as a SQL parameter.",
       "scenarios": ["script-tool-usage"]
     },
+    "dreaming-audits": {
+      "description": "The six seeded dreaming audit scripts (failure-taxonomy, script-latency-headroom, script-storm-scan, stalled-approvals-scan, workflow-silent-gate-scan, context-budget-gate) run with default args on either engine; the seeded dreaming workflow runs each as a node before gather; gather reads this run's node output, else the latest standalone run that has output; failure-taxonomy adds classes configured in KV and reports invalid ones.",
+      "scenarios": ["script-dreaming-audits"]
+    },
     "script-procmem-mine": {
       "description": "The seeded procmem-mine script clusters completed tasks by the tool calls in their session logs (Postgres; SQLite returns ok false and an empty top), and the seeded dreaming workflow runs it between the report merge and the Lead synthesis, handing the top clusters to synthesis. Steps keep their logged order across iterations. An upgrade replaces the hand-promoted prototype, so synthesis reads an explicit ok.",
       "scenarios": ["script-procmem-mine", "upgrade-procmem-mine"]
@@ -907,6 +912,10 @@
     "task-reopen-and-hold": {
       "description": "onDependencyFailed hold keeps dependents waiting when a prerequisite fails, while reopening a failed task in place logs history, nudges workers, and unblocks held dependents on completion",
       "scenarios": ["core-task-reopen-and-hold"]
+    },
+    "task-create-backlog": {
+      "description": "status backlog on REST create and MCP send-task parks an ownerless task (no Lead default, no parent auto-route) that pool claimers cannot take until from_backlog",
+      "scenarios": ["task-create-backlog"]
     },
     "task-dependencies": {
       "description": "Unmet dependsOn blocks pool auto-claim and routing, creation rejects unknown/cyclic/failed/cancelled prerequisites, SQL readyOnly paginates accurately, reviewing offers accept/reject, and skipped prerequisites satisfy readiness",

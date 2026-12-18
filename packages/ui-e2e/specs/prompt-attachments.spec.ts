@@ -12,7 +12,7 @@ test("prompt attachment links open viewers and keep downloads separate", async (
     task: "Review these attached files",
     source: "ui",
     requestedByUserId: seed!.user.id,
-    status: "draft",
+    draft: true,
   });
   const base = {
     taskId: task.id,

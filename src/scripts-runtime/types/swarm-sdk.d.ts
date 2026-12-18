@@ -817,6 +817,15 @@ declare module "swarm-sdk" {
       onUnsupported?: "degrade" | "fail";
     }): Promise<unknown>;
     task_action(args: Record<string, unknown>): Promise<unknown>;
+    /** Built-in task action, authorized by the task verbs. `swarm:task.reopen` records the caller's origin chain on the task. */
+    task_actionRun(
+      args:
+        | { action: "swarm:task.cancel"; input: { task: string; reason?: string } }
+        | {
+            action: "swarm:task.reopen";
+            input: { task: string; agentId?: string; unassign?: boolean };
+          },
+    ): Promise<unknown>;
 
     // --- write: config ---
     config_set(args: {
@@ -1112,6 +1121,13 @@ declare module "swarm-sdk" {
       forceElementBreak?: string[];
     }): Promise<unknown>;
     app_sync(args: { appId: string; model?: string; source?: string }): Promise<unknown>;
+    /** Run a declared app action as this script's owner. Type `input` with `App_<Name>.ActionInputs["<action>"]`. */
+    app_actionRun(args: {
+      appId: string;
+      action: string;
+      input?: Record<string, unknown>;
+      waitSeconds?: number;
+    }): Promise<unknown>;
     app_upsert(args: {
       name: string;
       description?: string;

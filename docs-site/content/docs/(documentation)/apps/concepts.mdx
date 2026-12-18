@@ -33,6 +33,20 @@ An App can declare up to 20 named actions:
 - **`script`** runs a saved script with definition defaults plus invocation input.
 - **`sync`** refreshes all or a selected subset of the App's external sources.
 
+Any action may declare typed input. `params` names each input field with a kind (`string`, `number`, `boolean`, `date`, `enum` with `enum` values, or `ref` with `to`, a model of the app or `swarm:task`) and `required`; an input key it does not name is refused, and a `ref` must name a row or task that exists. `validate` is a `wait`-node filter over `{input, caller}`: an object of dot paths compared for equality, or a `(payload) => boolean` source of at most 2 KB. A call that fails either check answers `400 {"error": "invalid action input", "issues": [...]}` and runs nothing. An action without `params` takes free-form input, as before.
+
+```json
+"close_issue": {
+  "kind": "script",
+  "scriptId": "<uuid>",
+  "params": {
+    "issue": { "kind": "ref", "to": "issues", "required": true },
+    "reason": { "kind": "string", "required": true }
+  },
+  "validate": "(payload) => payload.input.reason.length >= 5"
+}
+```
+
 Pages invoke these through `app.action`. A `task` action also accepts an optional `parentTaskId`, which chains the new task under an existing one. The caller needs the same parent access as `POST /api/tasks`, and `script` or `sync` actions reject the field. Built-in interface actions also create, update, or delete rows; refresh queries; and navigate between App pages.
 
 Script actions receive `caller` as a reserved, server-stamped argument. The server overwrites `caller` from definition defaults and request input.

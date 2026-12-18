@@ -16,9 +16,8 @@ import { ALL_TOOLS } from "../src/tools/tool-config";
 // Tools intentionally NOT exposed to the scripts SDK.
 // Each entry must have a reason — reviewers will check.
 const EXCLUDED_TOOLS: Record<string, string> = {
-  "app-action-run": "action recursion: scripts must not run app actions",
   "app-action-status":
-    "pairs with app-action-run, which scripts cannot call; a script reads its own runs with get-script-run",
+    "a script waits on its action through app_actionRun waitSeconds and reads its own runs with get-script-run",
   "accept-steer":
     "agent-only acknowledgement of a steering message delivered into a live session; scripts never run inside a steered session.",
   "await-tasks":

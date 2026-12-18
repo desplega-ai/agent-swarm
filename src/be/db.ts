@@ -3587,9 +3587,21 @@ export async function getChannelMessages(
   return rows.map((row) => rowToChannelMessage(row, row.agentName ?? undefined)).reverse(); // Return in chronological order
 }
 
-export async function updateReadState(agentId: string, channelId: string): Promise<void> {
-  const now = new Date().toISOString();
-  await getStorage().repos.messaging.setChannelLastRead(agentId, channelId, now);
+export async function updateReadState(
+  agentId: string,
+  channelId: string,
+  through?: Pick<ChannelMessage, "id" | "createdAt">,
+): Promise<void> {
+  const messaging = getStorage().repos.messaging;
+  if (through) {
+    await messaging.advanceChannelLastRead(agentId, {
+      channelId,
+      id: through.id,
+      createdAt: through.createdAt,
+    });
+    return;
+  }
+  await messaging.setChannelLastRead(agentId, channelId, new Date().toISOString());
 }
 
 export async function getLastReadAt(agentId: string, channelId: string): Promise<string | null> {
