@@ -25,6 +25,7 @@ COPY package.json bun.lock bunfig.toml ./
 COPY apps/ui/package.json ./apps/ui/
 COPY apps/templates-ui/package.json ./apps/templates-ui/
 COPY apps/evals/package.json ./apps/evals/
+COPY packages/extensions/package.json ./packages/extensions/
 COPY packages/model-catalog/package.json ./packages/model-catalog/
 COPY packages/model-routing/package.json ./packages/model-routing/
 COPY packages/storage/package.json ./packages/storage/

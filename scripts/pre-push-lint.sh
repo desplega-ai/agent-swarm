@@ -9,7 +9,7 @@
 set -euo pipefail
 
 tool=${1:?usage: pre-push-lint.sh biome|oxlint}
-LINT_SCOPE='^(src|apps/evals|packages/ui-e2e|packages/model-routing|packages/model-catalog)/'
+LINT_SCOPE='^(src|apps/evals|packages/ui-e2e|packages/extensions|packages/model-routing|packages/model-catalog)/'
 CONFIG_PATHS='^(biome\.json|oxlint\.config\.ts|tools/oxlint/|package\.json$|bun\.lock)'
 
 full() {

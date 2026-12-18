@@ -113,13 +113,13 @@ jobs:
           # load-bearing for this job since the workspace migration. The Dockerfiles
           # feed the Bun version-pin check (check:bun-version); Dockerfile.worker and
           # packages/ui-e2e/package.json feed the Playwright pin check.
-          LINT=$(match '^(src/|packages/(model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|packages/storage-sqlite/src/boot/|scripts/storage-checks/scan\.ts$|(apps|packages|scripts)/.*[._](test|spec)\.[cm]?[jt]sx?$|scripts/check-(bun-version|worker-leaves|api-key-boundary|rbac-coverage|unit-test-allowlist|test-ports|(boot-transactions|business-use)(\.test)?)\.ts$|scripts/check-(api-key-boundary|async-db-seam)\.sh$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/extensions/|scripts/build-extension-(catalog|manifest-schema)\.ts$|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
+          LINT=$(match '^(src/|packages/(extensions|model-catalog|model-routing|agent-swarm-sdk)/|apps/evals/|package\.json$|bun\.lock|bunfig\.toml$|turbo\.json$|konsistent\.json$|tsconfig\.json$|biome\.json$|oxlint\.config\.ts$|tools/oxlint/|\.dependency-cruiser\.cjs$|apps/(ui|templates-ui)/package\.json$|Dockerfile$|Dockerfile\.worker$|Dockerfile\.ui$|packages/storage-sqlite/src/boot/|scripts/storage-checks/scan\.ts$|(apps|packages|scripts)/.*[._](test|spec)\.[cm]?[jt]sx?$|scripts/check-(bun-version|worker-leaves|api-key-boundary|rbac-coverage|unit-test-allowlist|test-ports|(boot-transactions|business-use)(\.test)?)\.ts$|scripts/check-(api-key-boundary|async-db-seam)\.sh$|packages/ui-e2e/package\.json$|scripts/check-playwright-version\.ts$|\.text-columns\.json$|scripts/check-text-columns\.ts$|templates/extensions/|scripts/build-extension-(catalog|manifest-schema)\.ts$|scripts/(sync-telemetry-contract|gen-telemetry-docs)\.ts$|docs-site/content/docs/\(documentation\)/reference/telemetry\.mdx$)')
 
           # tests: src/ + scripts that tests import + lockfile/tsconfig + bunfig ([test]
           # preload + pathIgnorePatterns) + member manifests (root frozen install).
           # apps/ui/src/: the root run also globs apps/ui/**/*.test.tsx, so a ui-only
           # change can break it (a new `@/` import the root runner cannot resolve).
-          TEST=$(match '^(src/|packages/(model-catalog|model-routing|agent-swarm-sdk)/|scripts/|package\.json$|bun\.lock|bunfig\.toml$|tsconfig\.json$|apps/ui/src/|apps/(ui|templates-ui|evals)/package\.json$)')
+          TEST=$(match '^(src/|packages/(extensions|model-catalog|model-routing|agent-swarm-sdk)/|scripts/|package\.json$|bun\.lock|bunfig\.toml$|tsconfig\.json$|apps/ui/src/|apps/(ui|templates-ui|evals)/package\.json$)')
 
           # pi-skills freshness: generator inputs + outputs.
           PI_SKILLS=$(match '^(plugin/commands/|plugin/pi-skills/|plugin/build-pi-skills\.ts$)')
@@ -154,7 +154,7 @@ jobs:
           # docker build test: mirrors docker-and-deploy.yml paths. All Dockerfiles now
           # COPY bunfig.toml + the member manifests, .dockerignore shapes the context,
           # and apps/evals/ feeds the evals-service image.
-          DOCKER_INPUTS='^(src/|vendored-openapi/|Dockerfile$|Dockerfile\.worker$|apps/evals/|\.dockerignore$|docker-entrypoint\.sh$|api-entrypoint\.sh$|package\.json$|bun\.lock|bunfig\.toml$|tsconfig\.json$|scripts/|templates/|plugin/|deploy/|apps/(ui|templates-ui)/package\.json$)'
+          DOCKER_INPUTS='^(src/|packages/extensions/|vendored-openapi/|Dockerfile$|Dockerfile\.worker$|apps/evals/|\.dockerignore$|docker-entrypoint\.sh$|api-entrypoint\.sh$|package\.json$|bun\.lock|bunfig\.toml$|tsconfig\.json$|scripts/|templates/|plugin/|deploy/|apps/(ui|templates-ui)/package\.json$)'
           DOCKER=$(match "$DOCKER_INPUTS")
 
           # ui app lint + typecheck. ui's dependency tree is resolved by the ROOT
@@ -167,7 +167,7 @@ jobs:
           UI_E2E=$(match '^(apps/ui/|packages/ui-e2e/|scripts/e2e/|src/http/|src/be/|bun\.lock|package\.json$|bunfig\.toml$|\.github/workflows/ui-e2e(-shards|-report)?\.yml$)')
 
           # dashboard image: everything Dockerfile.ui copies, plus its smoke test.
-          UI_IMAGE_INPUTS='^(Dockerfile\.ui$|apps/ui/|packages/model-catalog/|src/|apps/templates-ui/package\.json$|apps/evals/package\.json$|packages/model-routing/package\.json$|package\.json$|bun\.lock|bunfig\.toml$|\.dockerignore$|scripts/smoke-ui-image\.sh$)'
+          UI_IMAGE_INPUTS='^(Dockerfile\.ui$|apps/ui/|packages/model-catalog/|src/|apps/templates-ui/package\.json$|apps/evals/package\.json$|packages/extensions/package\.json$|packages/model-routing/package\.json$|package\.json$|bun\.lock|bunfig\.toml$|\.dockerignore$|scripts/smoke-ui-image\.sh$)'
           UI_IMAGE=$(match "$UI_IMAGE_INPUTS")
 
           # A pull request builds images only when its diff touches what assembles one:
@@ -332,6 +332,11 @@ jobs:
         run: |
           bun run tsc
           bun run build
+
+      # packages/extensions is not imported by src/, so the root tsc does not cover it.
+      - name: Type check packages/extensions
+        working-directory: packages/extensions
+        run: bun run tsc
 
       - name: Check extension catalog and manifest schema freshness
         # Also templates/import/*.schema.json, generated from src/be/import/schema.ts.
