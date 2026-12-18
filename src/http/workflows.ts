@@ -62,7 +62,12 @@ import { getRequestAuth } from "../utils/request-auth-context";
 import { getExecutorRegistry, startWorkflowExecution } from "../workflows";
 import { definitionNodeIds, generateEdges, validateDefinition } from "../workflows/definition";
 import { TriggerSchemaError } from "../workflows/engine";
-import { serverRefInputDeniedMessage, serverRefInputKeys } from "../workflows/input";
+import {
+  secretEnvDeniedMessage,
+  secretEnvRefKeys,
+  serverRefInputDeniedMessage,
+  serverRefInputKeys,
+} from "../workflows/input";
 import { validateJsonSchema } from "../workflows/json-schema-validator";
 import { workflowModelErrors } from "../workflows/model-validation";
 import {
@@ -815,9 +820,22 @@ export async function handleWorkflows(
       return true;
     }
 
+    // Server-resolved input and per-task secret bindings (secretEnv) both need
+    // the right to read secrets.
     const refKeys = serverRefInputKeys(parsed.body.input, parsed.body.params);
-    if (refKeys.length > 0 && (await requestSecretReadScope(req)) !== "all") {
-      jsonError(res, serverRefInputDeniedMessage(refKeys), 403);
+    const secretEnvNodes = secretEnvRefKeys(parsed.body.definition);
+    if (
+      (refKeys.length > 0 || secretEnvNodes.length > 0) &&
+      (await requestSecretReadScope(req)) !== "all"
+    ) {
+      jsonError(
+        res,
+        [
+          ...(refKeys.length > 0 ? [serverRefInputDeniedMessage(refKeys)] : []),
+          ...(secretEnvNodes.length > 0 ? [secretEnvDeniedMessage(secretEnvNodes)] : []),
+        ].join(" "),
+        403,
+      );
       return true;
     }
 
@@ -1096,8 +1114,29 @@ export async function handleWorkflows(
             body.params !== undefined ? body.params : existing.params,
           )
         : [];
-    if (refKeys.length > 0 && (await requestSecretReadScope(req)) !== "all") {
-      jsonError(res, serverRefInputDeniedMessage(refKeys), 403);
+    // Same for per-task secret bindings (secretEnv): a definition write that
+    // carries them, or that replaces a definition that stores them, needs the
+    // right, even when the bindings are unchanged.
+    const secretEnvNodes = body.definition
+      ? [
+          ...new Set([
+            ...secretEnvRefKeys(body.definition),
+            ...secretEnvRefKeys(existing.definition),
+          ]),
+        ]
+      : [];
+    if (
+      (refKeys.length > 0 || secretEnvNodes.length > 0) &&
+      (await requestSecretReadScope(req)) !== "all"
+    ) {
+      jsonError(
+        res,
+        [
+          ...(refKeys.length > 0 ? [serverRefInputDeniedMessage(refKeys)] : []),
+          ...(secretEnvNodes.length > 0 ? [secretEnvDeniedMessage(secretEnvNodes)] : []),
+        ].join(" "),
+        403,
+      );
       return true;
     }
 

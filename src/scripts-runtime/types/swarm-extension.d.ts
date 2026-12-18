@@ -115,6 +115,7 @@ declare module "swarm-extension" {
           onFailed?: string | undefined;
         }
       | undefined;
+    secretEnv?: Record<string, string> | undefined;
     requestedByUserId?: string | undefined;
     contextKey?: string | undefined;
     bypassTrackerContextDedup?: boolean | undefined;
@@ -307,6 +308,7 @@ declare module "swarm-extension" {
         }
       | undefined;
     metadata?: Record<string, unknown> | undefined;
+    secretEnv?: Record<string, string> | undefined;
     deferredAt?: string | undefined;
     deferredUntil?: string | undefined;
     deferredWait?:

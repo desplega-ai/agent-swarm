@@ -1409,6 +1409,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     // name + description natively.
     nativeSkillDiscovery: true,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     steerModes: ["queue"],
   };
 

@@ -1010,6 +1010,7 @@ export class AntigravityAdapter implements ProviderAdapter {
     hasToolSearch: false,
     nativeSkillDiscovery: true,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     steerModes: ["queue"],
   };
 

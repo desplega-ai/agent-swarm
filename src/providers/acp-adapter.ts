@@ -449,6 +449,32 @@ class ACPSession implements ProviderSession {
   }
 }
 
+/**
+ * The child's environment: the target's filtered env plus exactly the names of
+ * the task's `secretEnv`. A target builds its env from a short allow-list, so
+ * without this a bound secret would never reach the agent and the task would
+ * start without it. A name the session env does not carry, or one the target
+ * sets to something else, throws before the spawn; messages name the env var,
+ * never a value.
+ */
+export function acpChildEnv(
+  target: AcpTargetProfile,
+  config: ProviderSessionConfig,
+): Record<string, string> {
+  const env = target.env(config);
+  for (const name of config.taskSecretEnvNames ?? []) {
+    const value = config.env?.[name];
+    if (!value) throw new Error(`the task's secretEnv ${name} is missing from the session env`);
+    if (env[name] !== undefined && env[name] !== value) {
+      throw new Error(
+        `the task's secretEnv ${name} collides with the ${target.target} harness env`,
+      );
+    }
+    env[name] = value;
+  }
+  return env;
+}
+
 export interface ACPAdapterOptions {
   /** Provider recorded on session_init and cost rows. Defaults to `acp`. */
   providerName?: AcpProviderName;
@@ -463,6 +489,7 @@ export class ACPAdapter implements ProviderAdapter {
     hasMcp: true,
     hasToolSearch: false,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
   };
 
   constructor(private readonly options: ACPAdapterOptions = {}) {
@@ -485,7 +512,7 @@ export class ACPAdapter implements ProviderAdapter {
         Bun.spawn(target.command(config), {
           cwd: config.cwd,
           detached: detachedProcessGroup,
-          env: target.env(config),
+          env: acpChildEnv(target, config),
           stdin: "pipe",
           stdout: "pipe",
           stderr: "pipe",

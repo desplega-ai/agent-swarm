@@ -64,6 +64,7 @@ import { reopenTask } from "../be/db/tasks/reopen";
 import { IdempotencyKeyTakenError, requestFingerprint } from "../be/db/workflow-idempotency";
 import { explicitModelErrorForAgent } from "../be/model-validation";
 import { getUserGrant } from "../be/rbac-roles";
+import { TaskSecretEnvError } from "../be/secret-env-policy";
 import { hasSessionAccess, type SessionAccess } from "../be/session-shares";
 import {
   getTaskSteeringFields,
@@ -122,6 +123,7 @@ import {
   ReasoningEffortSchema,
   ResumeReasonSchema,
   RoutingReasonSchema,
+  SecretEnvSchema,
   SteeringMessageSchema,
   SteeringSourceSchema,
   SteerModeSchema,
@@ -139,7 +141,7 @@ import { getRequestAuth } from "../utils/request-auth-context";
 import { scrubSecrets } from "../utils/secret-scrubber";
 import { normalizeVcsRepo, vcsRepoUrlMatches } from "../utils/vcs-repo-match";
 import { authorizeHttpAssetKeyWrite } from "./asset-key-write";
-import { readsRepoSecrets } from "./config";
+import { readsRepoSecrets, requestSecretReadScope } from "./config";
 import {
   IDEMPOTENT_REPLAYED_HEADER,
   idempotencyKeyHeader,
@@ -497,6 +499,9 @@ const createTask = route({
       ),
       contextKey: z.string().optional(),
       requestedByUserId: z.string().optional(),
+      secretEnv: SecretEnvSchema.optional().describe(
+        'Env var name to swarm config key (`{ GIT_TOKEN: "release.git.token" }`). References only: the assigned worker fetches the values when the task starts and sets them in this task\'s process env, nowhere else. Needs a requester (`requestedByUserId`, or the signed-in user) who may read secrets, and a caller who may read secrets (`config.read.secrets`); a task with no requester gets none. The task must be assigned to an agent: an offer (`offeredTo`) or a pool task is refused. Credential variables of the harness and reserved names are refused. A task that cannot get a value fails, and so does one on a harness that cannot receive them; it never falls back to the global env.',
+      ),
       model: z
         .string()
         .optional()
@@ -1877,6 +1882,16 @@ export async function handleTasks(
       trustedUserId,
     );
 
+    // A caller hands a task only secrets it may read itself (the requester is checked on insert).
+    if (
+      parsed.body.secretEnv &&
+      Object.keys(parsed.body.secretEnv).length > 0 &&
+      (await requestSecretReadScope(req)) !== "all"
+    ) {
+      jsonError(res, "Setting secretEnv requires config.read.secrets", 403);
+      return true;
+    }
+
     // Default agent for ingress-created tasks: when no explicit `agentId` is
     // provided, route to the lead so the task has an owner immediately
     // (regardless of whether it's a root or a follow-up under a parentTaskId).
@@ -2062,6 +2077,7 @@ export async function handleTasks(
           slackChannelId: parsed.body.slackChannelId,
           slackThreadTs: parsed.body.slackThreadTs,
           requestedByUserId,
+          secretEnv: parsed.body.secretEnv,
           status: parsed.body.draft ? "draft" : parsed.body.status,
           ...splitLegacyModelAlias({
             model: parsed.body.model,
@@ -2150,6 +2166,10 @@ export async function handleTasks(
       }
       if (error instanceof TaskCreationBlockedError) {
         createTask.respond(res, 422, { error: error.reason, extension: error.extension });
+        return true;
+      }
+      if (error instanceof TaskSecretEnvError) {
+        jsonError(res, error.message, error.status);
         return true;
       }
       if (

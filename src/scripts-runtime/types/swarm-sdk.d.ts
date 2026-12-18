@@ -65,6 +65,8 @@ declare module "swarm-sdk" {
     parentTaskId?: string;
     requestedByUserId?: string;
     outputSchema?: Record<string, unknown>;
+    /** Env var name to config key. References only: the task's worker fetches the values when it starts. The step's requester and the run's agent must both hold config.read.secrets. */
+    secretEnv?: Record<string, string>;
     /** Dispatch even when the follow-up re-delegation guard blocks this step (a run launched from a follow-up task in a Slack thread, checked at its first new step). */
     allowRedelegation?: boolean;
     /** Wait for the dispatched task to reach a terminal status before resolving. Default: true. */

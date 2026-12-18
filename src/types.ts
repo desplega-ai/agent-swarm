@@ -931,6 +931,42 @@ export const FollowUpConfigSchema = z
   .openapi("FollowUpConfig");
 export type FollowUpConfig = z.infer<typeof FollowUpConfigSchema>;
 
+/** Most env bindings one task may carry. */
+export const SECRET_ENV_MAX_ENTRIES = 16;
+const SECRET_ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+/**
+ * Per-task secret injection: `{ ENV_NAME: "<config key>" }`. The map holds
+ * references only. A worker resolves the config keys when it starts the task
+ * and puts the values in that task's process env (see `src/be/task-secret-env.ts`).
+ * Which env names are allowed beyond this shape is `secretEnvNameError`
+ * (`src/be/secret-env-policy.ts`).
+ */
+export const SecretEnvSchema = z
+  .record(z.string(), z.string().min(1).max(255))
+  .superRefine((map, ctx) => {
+    const names = Object.keys(map);
+    if (names.length > SECRET_ENV_MAX_ENTRIES) {
+      ctx.addIssue({
+        code: "custom",
+        message: `secretEnv holds at most ${SECRET_ENV_MAX_ENTRIES} bindings`,
+      });
+    }
+    for (const name of names) {
+      if (!SECRET_ENV_NAME_PATTERN.test(name)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `secretEnv name "${name}" is not a valid env var name (letters, digits and underscores, not starting with a digit, up to 128 characters)`,
+        });
+      }
+    }
+  })
+  .openapi("SecretEnv", {
+    description:
+      "Env var name to swarm config key. References only: the worker fetches the values when the task starts and puts them in that task's process env.",
+  });
+export type SecretEnv = z.infer<typeof SecretEnvSchema>;
+
 // Routing-affinity snapshot for interrupted/pooled tasks (routing-affinity
 // follow-up to DES-523). Always written/read as a whole JSON blob — never
 // three separate scalar columns. `role` is snapshotted from the ORIGINAL
@@ -1163,6 +1199,9 @@ export const AgentTaskSchema = z
 
     // Caller-supplied, harness-agnostic task metadata (optional JSON object)
     metadata: TaskMetadataSchema.optional(),
+    // Per-task secret injection (optional): env var name to config key. References
+    // only; values are never stored on the task.
+    secretEnv: SecretEnvSchema.optional(),
 
     // Pause tracking
     wasPaused: z.boolean().default(false),
@@ -1336,6 +1375,13 @@ export const CreateTaskOptionsSchema = z.object({
   /** Same continuation rule as `inheritParentFollowUpConfig`: carry parent `metadata` unless explicitly set. */
   inheritParentMetadata: z.boolean().optional(),
   followUpConfig: FollowUpConfigSchema.optional(),
+  /**
+   * Env var name to config key. Needs a requester (`requestedByUserId`, own or
+   * inherited) who may read secrets. A continuation inherits the parent's map
+   * only with `inheritParentFollowUpConfig: true`, the same rule as
+   * `followUpConfig`. Extension `pre.task.create` hooks cannot set it.
+   */
+  secretEnv: SecretEnvSchema.optional(),
   requestedByUserId: z.string().optional(),
   contextKey: z.string().optional(),
   /**
@@ -2271,6 +2317,10 @@ export const AgentLogEventTypeSchema = z.enum([
   "task_superseded",
   // Slack render v2 delegated-delivery observability (plan section 3.10)
   "slack_delivery",
+  // Per-task secret injection: the assigned worker fetched a task's secretEnv
+  // values, or a fetch was refused. Metadata names env vars and config keys, never values.
+  "task_secret_env_resolved",
+  "task_secret_env_denied",
 ]);
 
 // Reasons a task can be superseded (terminal) and replaced by a "resume" follow-up.

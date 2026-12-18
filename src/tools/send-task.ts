@@ -20,6 +20,8 @@ import {
 import { modelGroupRefError, modelProfileRefError, taskProfileError } from "@/be/db/model-profiles";
 import { repointTrackerSyncBySwarmId } from "@/be/db-queries/tracker";
 import { explicitModelErrorForAgent } from "@/be/model-validation";
+import { userMayReadSecrets } from "@/be/rbac-roles";
+import { TaskSecretEnvError } from "@/be/secret-env-policy";
 import { getStorage } from "@/be/storage";
 import { applyPreTaskCreate } from "@/extensions/apply-task-create";
 import { can } from "@/rbac";
@@ -48,10 +50,12 @@ import {
   ModelTierSchema,
   ReasoningEffortSchema,
   RoutingReasonSchema,
+  SecretEnvSchema,
   splitLegacyModelAlias,
   TaskDependencyFailurePolicySchema,
   TaskMetadataSchema,
 } from "@/types";
+import { agentMaySetServerRefInput } from "@/workflows/input";
 import { findJsonSchemaShapeErrors } from "@/workflows/json-schema-validator";
 import { isAgentReachable } from "../be/runtime-pools/reachability";
 import { looseAgentTaskOutputSchema } from "./get-task-details";
@@ -226,6 +230,9 @@ export const sendTaskInputSchema = z
     followUpConfig: FollowUpConfigSchema.optional().describe(
       "Control the lead follow-up created when this task finishes. A failure creates one unless `disabled: true` is set. A clean completion creates one only when a person waits in a conversation (Slack, email, chat, dashboard session), the task is scheduled, or `onCompleted` is set. Set `onCompleted` whenever a next step depends on the result, for example routing a reviewer after a coder's PR; without it, a clean completion outside a conversation or schedule wakes nobody. `onFailed` adds failure-specific instructions. `disabled: true` suppresses every follow-up, failures included: use it only when you wait for the task inline.",
     ),
+    secretEnv: SecretEnvSchema.optional().describe(
+      'Env var name to swarm config key, for example { "GIT_TOKEN": "release.git.token" }. References only: the assigned worker fetches the values when the task starts and sets them in this task\'s process env, nowhere else. Needs the task\'s requester to hold config.read.secrets (a task with no requester gets none) and you to hold it too. The task must be assigned to an agent: offerMode and a task with no agentId are refused. Harness credential variables and reserved names are refused. A task whose secrets cannot be fetched fails, and so does one on a harness that cannot receive them; it never falls back to the global env. A `resume` continuation keeps the parent\'s map.',
+    ),
     outputSchema: z
       .record(z.string(), z.unknown())
       .optional()
@@ -348,6 +355,7 @@ export async function sendTaskHandler(
     overrideSlackContext,
     requestedByUserId: inputRequestedByUserId,
     followUpConfig,
+    secretEnv,
     outputSchema,
     metadata,
   }: SendTaskArgs,
@@ -446,6 +454,18 @@ export async function sendTaskHandler(
     return toolErr("startSession requires the registered requester of your current task.");
   }
 
+  // A caller hands a task only secrets it may read itself (the requester is checked on insert).
+  if (secretEnv && Object.keys(secretEnv).length > 0) {
+    const callerMayReadSecrets =
+      ctx.kind === "user"
+        ? await userMayReadSecrets(ctx.userId)
+        : !!creatorAgentId && (await agentMaySetServerRefInput(creatorAgentId));
+    if (!callerMayReadSecrets) {
+      return toolErr("Setting secretEnv requires config.read.secrets.", {
+        data: { yourAgentId: creatorAgentId },
+      });
+    }
+  }
   if (ctx.kind === "owner" && requestedByUserId && !(await getUserById(requestedByUserId))) {
     return toolErr("requestedByUserId must identify an existing registered user.", {
       data: { yourAgentId: creatorAgentId },
@@ -631,6 +651,7 @@ export async function sendTaskHandler(
     slackUserId,
     overrideSlackContext: requestedOverrideSlackContext,
     followUpConfig,
+    secretEnv,
     // A delegation with parentTaskId is new work and starts without the
     // parent's followUpConfig. A `resume` re-delegation (the reroute-decision
     // template) continues the parent's work, so it keeps it.
@@ -862,7 +883,7 @@ export async function sendTaskHandler(
     };
   });
   const result = await created.catch((error: unknown) => {
-    if (error instanceof TaskDependencyValidationError) {
+    if (error instanceof TaskDependencyValidationError || error instanceof TaskSecretEnvError) {
       return { success: false, message: error.message, task: undefined };
     }
     // The profile or group was deleted between taskProfileError and the insert.

@@ -348,6 +348,7 @@ export class DshAdapter implements ProviderAdapter {
     hasToolSearch: false,
     nativeSkillDiscovery: false,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     steerModes: [],
   };
 

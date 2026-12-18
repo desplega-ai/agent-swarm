@@ -2,7 +2,12 @@ import type { updateWorkflow } from "../be/db";
 import type { Workflow, WorkflowDefinition, WorkflowPatch } from "../types";
 import { applyDefinitionPatch, definitionNodeIds, validateDefinition } from "./definition";
 import type { ExecutorRegistry } from "./executors/registry";
-import { serverRefInputDeniedMessage, serverRefInputKeys } from "./input";
+import {
+  secretEnvDeniedMessage,
+  secretEnvRefKeys,
+  serverRefInputDeniedMessage,
+  serverRefInputKeys,
+} from "./input";
 import { workflowModelErrors } from "./model-validation";
 
 export type WorkflowDefinitionPatchOptions = {
@@ -19,7 +24,8 @@ export type WorkflowDefinitionPatchOptions = {
    * False when the caller lacks `config.read.secrets`. A workflow whose input
    * holds `${ENV_VAR}` / `secret.NAME` references, stored or rendered from its
    * (new) params, then refuses the patch, since a node or params edit decides
-   * where those resolved values go.
+   * where those resolved values go. So does one whose definition, before or
+   * after the patch, binds per-task secrets (`config.secretEnv`).
    */
   serverRefInputAllowed?: boolean;
 };
@@ -51,6 +57,20 @@ export async function prepareWorkflowDefinitionPatch(
   const patchResult = applyDefinitionPatch(existing.definition, patch);
   if (patchResult.errors.length > 0) {
     return { ok: false, reason: "patch", errors: patchResult.errors };
+  }
+
+  // Per-task secret bindings: a patch of a definition that has them, or that
+  // adds them, is refused without the right, even when the bindings are unchanged.
+  if (options.serverRefInputAllowed === false) {
+    const secretEnvNodes = [
+      ...new Set([
+        ...secretEnvRefKeys(existing.definition),
+        ...secretEnvRefKeys(patchResult.definition),
+      ]),
+    ];
+    if (secretEnvNodes.length > 0) {
+      return { ok: false, reason: "forbidden", errors: [secretEnvDeniedMessage(secretEnvNodes)] };
+    }
   }
 
   const validation = validateDefinition(patchResult.definition, registry, {

@@ -337,6 +337,7 @@ import { applyDefaultRole, assertNotLastAdmin, findEligibleDefaultRole } from ".
 import { invalidateScriptConnectionCatalog } from "./script-connection-catalog";
 import { jsonbStorable, scrubJsonValue } from "./scrub-json";
 import { openSealedJson, sealedJsonForDisplay, sealJson } from "./sealed-json";
+import { assertSecretEnvAllowed, TaskSecretEnvError } from "./secret-env-policy";
 import { configSecretName, registerStoredSecret } from "./secret-registry";
 import { autoShareSlackSession } from "./session-shares";
 import { promotePendingSteeringForTask } from "./steering";
@@ -1920,6 +1921,9 @@ export async function createTaskExtended(
     options = { ...options, outputSchema: undefined, inheritParentOutputSchema: false };
   }
   let requestedByUserIdInherited = false;
+  // An explicit secretEnv is checked against its requester below; one a
+  // continuation inherited is checked when the worker fetches the values.
+  let secretEnvInherited = false;
   // The parent key is read again inside the INSERT transaction (see below).
   let keyInherited = false;
   // True only when `options.routingAffinity` ends up populated purely via
@@ -2117,6 +2121,12 @@ export async function createTaskExtended(
       ) {
         options.followUpConfig = parent.followUpConfig;
       }
+      // secretEnv follows the same rule: only a continuation of the same work
+      // keeps the references, and an explicit map (even `{}`) wins.
+      if (parent.secretEnv && !options.secretEnv && options.inheritParentFollowUpConfig === true) {
+        options.secretEnv = parent.secretEnv;
+        secretEnvInherited = true;
+      }
       if (parent.metadata && !options.metadata && options.inheritParentMetadata === true) {
         options.metadata = parent.metadata;
       }
@@ -2172,6 +2182,28 @@ export async function createTaskExtended(
         }
       }
     }
+  }
+
+  // Per-task secret injection: an empty map binds nothing, and an explicit map
+  // needs a requester who may read secrets. Names and keys are checked here for
+  // every creation path (REST, MCP, workflow, script run); callers add their own
+  // "may the caller read secrets" check before they get here.
+  if (options.secretEnv && Object.keys(options.secretEnv).length === 0) {
+    options.secretEnv = undefined;
+  }
+  if (options.secretEnv && !secretEnvInherited) {
+    await assertSecretEnvAllowed(options.secretEnv, options.requestedByUserId);
+  }
+  // The values are fetched by the runner of the assigned worker while the task
+  // is `in_progress`, so a bound task must start there. An offer is reviewed
+  // first (`reviewing`), where the fetch is refused and the runner hands the
+  // offer back to the pool, and a pool task is claimed by a session that was
+  // started without them. Inherited maps are refused too.
+  if (options.secretEnv && (options.offeredTo || !options.agentId)) {
+    throw new TaskSecretEnvError(
+      "secretEnv needs a task assigned to an agent, not an offer or a pool task: the assigned worker fetches the secrets when it starts the task",
+      400,
+    );
   }
 
   // Auto-inherit Slack metadata from the creator's source task (deterministic via sourceTaskId)
@@ -2444,6 +2476,7 @@ export async function createTaskExtended(
         workflowRunStepId: options?.workflowRunStepId ?? null,
         outputSchema: options?.outputSchema ? JSON.stringify(options.outputSchema) : null,
         followUpConfig: options?.followUpConfig ? JSON.stringify(options.followUpConfig) : null,
+        secretEnv: options?.secretEnv ? JSON.stringify(options.secretEnv) : null,
         metadata: options?.metadata ? scrubJsonValue(jsonbStorable(options.metadata)) : null,
         requestedByUserId: options?.requestedByUserId ?? null,
         requestedByUserIdInherited,
@@ -2580,6 +2613,26 @@ export async function claimTask(taskId: string, agentId: string): Promise<AgentT
       return null;
     }
     if (task && task.dependsOn.length > 0 && !(await checkDependencies(taskId)).ready) {
+      return null;
+    }
+    // A pool claim runs inside the session that made it, which was started
+    // without this task's secrets: only the assigned worker's runner injects
+    // them. Refused here so a task that fell back to the pool (a release, a
+    // backlog move) waits for an owner instead of starting without them.
+    if (task?.secretEnv && Object.keys(task.secretEnv).length > 0) {
+      try {
+        await createLogEntry({
+          eventType: "task_secret_env_denied",
+          agentId,
+          taskId,
+          metadata: {
+            reason: "pool_claim",
+            requestedByUserId: task.requestedByUserId,
+            envNames: Object.keys(task.secretEnv),
+            configKeys: Object.values(task.secretEnv),
+          },
+        });
+      } catch {}
       return null;
     }
   }

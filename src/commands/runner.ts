@@ -230,6 +230,12 @@ import {
   UNTRACKED_PREP_KEY,
 } from "./runner-prep";
 import {
+  assertSecretEnvComplete,
+  fetchTaskSecretEnv,
+  registerTaskSecretEnv,
+  TaskSecretEnvFetchError,
+} from "./task-secret-env.ts";
+import {
   type ActiveTaskRef,
   latestUnsavedChangeAt,
   resolveWorktreeReaperConfig,
@@ -2901,6 +2907,8 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
     resolvedProfile?: string;
     credentialAllowlist?: Record<string, string[]>;
     claimEpoch?: number;
+    /** The task's secretEnv references (env var name to config key). */
+    secretEnv?: Record<string, string>;
   }>
 > {
   const headers: Record<string, string> = {
@@ -2944,6 +2952,7 @@ export async function getPausedTasksFromAPI(config: ApiConfig): Promise<
         resolvedProfile?: string;
         credentialAllowlist?: Record<string, string[]>;
         claimEpoch?: number;
+        secretEnv?: Record<string, string>;
       }>;
     };
     return data.tasks || [];
@@ -5445,6 +5454,8 @@ export async function spawnProviderProcess(
     taskMetadata?: Record<string, unknown>;
     /** Claim epoch from the server's poll/claim response for stale-attempt rejection. */
     claimEpoch?: number;
+    /** The task's `secretEnv` (env var name to config key). The values are fetched here, for this task's env only. */
+    secretEnv?: Record<string, string>;
   },
   logDir: string,
 ): Promise<RunningTask> {
@@ -5528,6 +5539,54 @@ export async function spawnProviderProcess(
       const taskId =
         adapter.name === "claude" && sel !== credentialSelections[0] ? undefined : realTaskId;
       reportKeyUsage(opts.apiUrl, opts.apiKey, sel.keyType, sel, taskId).catch(() => {});
+    }
+  }
+
+  // Per-task secret injection. Fetched before anything else is set up, so a
+  // refusal costs nothing, and merged into this task's env only (`freshEnv` is
+  // built per task, never `process.env`). Any failure fails the task: no
+  // fallback to the global env and no partial injection.
+  let taskSecretEnv: Record<string, string> | undefined;
+  if (opts.secretEnv && Object.keys(opts.secretEnv).length > 0) {
+    const apiConfig = { apiUrl: opts.apiUrl, apiKey: opts.apiKey, agentId: opts.agentId };
+    try {
+      if (!realTaskId) throw new TaskSecretEnvFetchError("secretEnv needs a task id");
+      // Checked before any value is fetched: a harness whose tools do not run
+      // with this session's env (a hosted agent, or an SDK that spawns them
+      // with the worker's own env) would start the task without its secrets.
+      if (!adapter.traits.deliversTaskEnv) {
+        throw new TaskSecretEnvFetchError(
+          `the ${adapter.name} harness cannot receive a task's secretEnv, so the task was not started`,
+        );
+      }
+      taskSecretEnv = await fetchTaskSecretEnv({
+        apiUrl: opts.apiUrl,
+        apiKey: opts.apiKey,
+        agentId: opts.agentId,
+        taskId: realTaskId,
+        claimEpoch: opts.claimEpoch,
+      });
+      assertSecretEnvComplete(opts.secretEnv, taskSecretEnv);
+      registerTaskSecretEnv(taskSecretEnv);
+    } catch (err) {
+      const reason = `Secret injection failed: ${scrubSecrets(err instanceof Error ? err.message : String(err))}`;
+      console.warn(`[${opts.role}] ${reason}`);
+      if (realTaskId) {
+        await ensureTaskFinished(
+          apiConfig,
+          opts.role,
+          realTaskId,
+          1,
+          reason,
+          undefined,
+          opts.harnessProvider,
+          undefined,
+          undefined,
+          undefined,
+          opts.claimEpoch,
+        );
+      }
+      throw new Error(reason);
     }
   }
 
@@ -5706,7 +5765,8 @@ export async function spawnProviderProcess(
     resumeSessionId: opts.resumeSessionId,
     iteration: opts.iteration,
     runnerSessionId: opts.runnerSessionId,
-    env: withHarnessTelemetryEnv(freshEnv) as Record<string, string>,
+    env: withHarnessTelemetryEnv({ ...freshEnv, ...taskSecretEnv }) as Record<string, string>,
+    taskSecretEnvNames: taskSecretEnv ? Object.keys(taskSecretEnv) : undefined,
     // Propagate the selected OAuth slot so the adapter refreshes back to the
     // correct pool key. Undefined for non-codex providers and single-cred
     // deploys — only a real pool slot (isPoolBacked) may set this, otherwise
@@ -8754,6 +8814,7 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
               resolvedProfile: task.resolvedProfile,
               credentialAllowlist: task.credentialAllowlist,
               claimEpoch: task.claimEpoch,
+              secretEnv: task.secretEnv,
             },
             logDir,
           );
@@ -9518,6 +9579,8 @@ export async function runAgent(config: RunnerConfig, opts: RunnerOptions) {
                       trigger.task as { credentialAllowlist?: Record<string, string[]> } | undefined
                     )?.credentialAllowlist,
                     claimEpoch: triggerClaimEpoch,
+                    secretEnv: (trigger.task as { secretEnv?: Record<string, string> } | undefined)
+                      ?.secretEnv,
                   },
                   logDir,
                 );

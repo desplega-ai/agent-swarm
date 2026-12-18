@@ -2710,6 +2710,7 @@ export class CodexAdapter implements ProviderAdapter {
     // enumerate the installed skills for the agent to know they exist.
     nativeSkillDiscovery: false,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     steerModes: ["steer", "queue"],
   };
 

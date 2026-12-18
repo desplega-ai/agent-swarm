@@ -26,6 +26,7 @@ import type {
   RoutingAffinity,
   RoutingReason,
   RoutingSource,
+  SecretEnv,
   TaskDependencyFailurePolicy,
   TaskSlackParticipants,
   TaskStatusKind,
@@ -36,6 +37,7 @@ import {
   parseModelTier,
   ReasoningEffortSchema,
   RoutingAffinitySchema,
+  SecretEnvSchema,
   SUPERSEDED_WORKFLOW_TASK_REASON,
   TaskSlackParticipantsSchema,
   TaskStatusKindSchema,
@@ -262,6 +264,22 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
     }
   }
 
+  // A stored map that no longer parses reads as absent, with a warning. Only
+  // createTaskExtended writes this column, after the same schema check.
+  let secretEnv: SecretEnv | undefined;
+  if (row.secretEnv) {
+    try {
+      const parsed = SecretEnvSchema.safeParse(JSON.parse(row.secretEnv));
+      if (parsed.success) {
+        secretEnv = parsed.data;
+      } else {
+        console.warn(`[db] Ignoring invalid agent_tasks.secretEnv for task ${row.id}`);
+      }
+    } catch {
+      console.warn(`[db] Ignoring malformed agent_tasks.secretEnv for task ${row.id}`);
+    }
+  }
+
   let routingAffinity: RoutingAffinity | undefined;
   let routingAffinityInvalid = false;
   if (row.routingAffinity) {
@@ -360,6 +378,7 @@ export function rowToAgentTask(row: AgentTaskRow): AgentTask {
       ? normalizeOutputSchema(JSON.parse(row.outputSchema))
       : undefined,
     followUpConfig,
+    secretEnv,
     metadata: row.metadata ? parseTaskMetadata(row.metadata) : undefined,
     contextKey: row.contextKey ?? undefined,
     compactionCount: row.compactionCount ?? undefined,

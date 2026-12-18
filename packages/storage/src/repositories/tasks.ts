@@ -161,6 +161,8 @@ export type TaskRow = {
   metadata?: string | null;
   /** JSON array of the workflows and actions this task descends from (migration 456). */
   originChain?: string | null;
+  /** The task's env var name to config key map as JSON; references only, NULL when none. */
+  secretEnv: string | null;
   contextKey: string | null;
   createdAt: string;
   lastUpdatedAt: string;
@@ -742,6 +744,7 @@ export type NewTaskRow = {
   followUpConfig: string | null;
   metadata?: string | null;
   originChain?: string | null;
+  secretEnv: string | null;
   requestedByUserId: string | null;
   requestedByUserIdInherited: boolean;
   contextKey: string | null;
@@ -3597,7 +3600,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         "agentmailInboxId", "agentmailMessageId", "agentmailThreadId",
         "mentionMessageId", "mentionChannelId", dir, "parentTaskId", "dispatchedByTaskId", model,
         "modelTier", effort, profile, "modelGroup", "fallbackHops", "scheduleId",
-        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", metadata, "originChain", "requestedByUserId",
+        "workflowRunId", "workflowRunStepId", "outputSchema", "followUpConfig", "secretEnv", metadata, "originChain", "requestedByUserId",
         "requestedByUserIdInherited", "contextKey", "routingAffinity", "swarmVersion", "createdAt",
         "lastUpdatedAt", created_by, updated_by, "isHumanFree", "sourceStepId", "sourceScriptRunId"
       ) VALUES (
@@ -3613,7 +3616,7 @@ export abstract class BaseTasksRepository implements TasksRepository {
         ${r.dispatchedByTaskId}, ${r.model}, ${r.modelTier}, ${r.effort}, ${r.profile},
         ${r.modelGroup}, ${jsonText(r.fallbackHops)}, ${r.scheduleId},
         ${r.workflowRunId}, ${r.workflowRunStepId}, ${jsonText(r.outputSchema)}, ${jsonText(r.followUpConfig)},
-        ${jsonText(r.metadata ?? null)}, ${r.originChain ?? null},
+        ${jsonText(r.secretEnv)}, ${jsonText(r.metadata ?? null)}, ${r.originChain ?? null},
         ${r.requestedByUserId}, ${r.requestedByUserIdInherited}, ${r.contextKey},
         ${r.routingAffinity}, ${r.swarmVersion}, ${r.createdAt}, ${r.lastUpdatedAt},
         ${r.created_by}, ${r.updated_by}, ${r.isHumanFree}, ${r.sourceStepId}, ${r.sourceScriptRunId}

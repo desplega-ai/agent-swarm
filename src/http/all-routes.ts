@@ -81,6 +81,7 @@ import "./mcp-servers";
 import "./stats";
 import "./status";
 import "./tasks";
+import "./task-secret-env";
 import "./task-templates";
 import "./telemetry-ui";
 import "./tool-hooks";

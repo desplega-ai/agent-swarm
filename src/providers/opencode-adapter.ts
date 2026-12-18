@@ -1420,6 +1420,7 @@ export class OpencodeAdapter implements ProviderAdapter {
     // ambient skill awareness, so the system prompt enumerates them.
     nativeSkillDiscovery: false,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     steerModes: ["queue"],
   };
 

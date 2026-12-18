@@ -25,6 +25,8 @@ import { getExecutorRegistry } from "@/workflows";
 import { definitionNodeIds, validateDefinition } from "@/workflows/definition";
 import {
   agentMaySetServerRefInput,
+  secretEnvDeniedMessage,
+  secretEnvRefKeys,
   serverRefInputDeniedMessage,
   serverRefInputKeys,
 } from "@/workflows/input";
@@ -176,11 +178,27 @@ export const registerUpdateWorkflowTool = (server: McpServer) => {
           input !== undefined || definition
             ? serverRefInputKeys(input !== undefined ? input : existing.input, existing.params)
             : [];
+        // Same for per-task secret bindings (secretEnv): a definition write that
+        // carries them, or that replaces a definition that stores them, needs the
+        // right, even when the bindings are unchanged.
+        const secretEnvNodes = definition
+          ? [
+              ...new Set([
+                ...secretEnvRefKeys(definition),
+                ...secretEnvRefKeys(existing.definition),
+              ]),
+            ]
+          : [];
         if (
-          refKeys.length > 0 &&
+          (refKeys.length > 0 || secretEnvNodes.length > 0) &&
           !(requestInfo.agentId && (await agentMaySetServerRefInput(requestInfo.agentId)))
         ) {
-          return toolErr(serverRefInputDeniedMessage(refKeys));
+          return toolErr(
+            [
+              ...(refKeys.length > 0 ? [serverRefInputDeniedMessage(refKeys)] : []),
+              ...(secretEnvNodes.length > 0 ? [secretEnvDeniedMessage(secretEnvNodes)] : []),
+            ].join(" "),
+          );
         }
 
         const updatedBy =

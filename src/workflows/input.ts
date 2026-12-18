@@ -1,7 +1,10 @@
 import { renderAutomationTokens } from "../be/automation-preflight";
 import { getAgentById, getSwarmConfigs } from "../be/db";
+import { requesterMayReadSecrets } from "../be/secret-env-policy";
 import { can } from "../rbac/can";
+import type { WorkflowDefinition } from "../types";
 import { isSensitiveKey } from "../utils/secret-scrubber";
+import type { WorkflowRunPrincipal } from "./run-principal";
 
 /**
  * Resolve workflow input values.
@@ -109,6 +112,68 @@ export async function agentMaySetServerRefInput(agentId: string): Promise<boolea
     resource: { kind: "none" },
     source: "mcp",
   }).allow;
+}
+
+/**
+ * The `agent-task` nodes of a definition that bind per-task secrets
+ * (`config.secretEnv`, a non-empty map), as `<node id>` or, for a foreach
+ * body, `<node id> (body)`. Writers may store these only with
+ * `config.read.secrets`, the same right as `${VAR}` / `secret.NAME` input: a
+ * workflow write that carries a binding needs it even if the binding is
+ * unchanged. Checks the stored shape; a templated config still counts when it
+ * names the map.
+ */
+export function secretEnvRefKeys(definition: WorkflowDefinition | null | undefined): string[] {
+  if (!definition) return [];
+  const binds = (config: unknown): boolean => {
+    if (typeof config !== "object" || config === null) return false;
+    const map = (config as Record<string, unknown>).secretEnv;
+    if (typeof map === "string") return map.trim().length > 0;
+    return typeof map === "object" && map !== null && Object.keys(map).length > 0;
+  };
+  const refs: string[] = [];
+  for (const node of definition.nodes) {
+    if (node.type === "agent-task" && binds(node.config)) refs.push(node.id);
+    if (node.type === "foreach") {
+      const body = node.config.body;
+      if (typeof body === "object" && body !== null) {
+        const { type, config } = body as { type?: unknown; config?: unknown };
+        if (type === "agent-task" && binds(config)) refs.push(`${node.id} (body)`);
+      }
+    }
+  }
+  return refs;
+}
+
+export function secretEnvDeniedMessage(nodes: string[]): string {
+  return `Node ${nodes.map((n) => `"${n}"`).join(", ")} binds per-task secrets (config.secretEnv); setting it requires config.read.secrets.`;
+}
+
+/**
+ * Why an `agent-task` dispatch with `secretEnv` must not run, or null when it
+ * may: both the task's requester and the run principal (the agent the run acts
+ * as) must be able to read secrets. A principal with no agent, a human-authored
+ * workflow that no agent started, cannot be shown to read them and is refused.
+ */
+export async function secretEnvDispatchError(args: {
+  requestedByUserId: string | undefined;
+  principal: WorkflowRunPrincipal;
+}): Promise<string | null> {
+  const { requestedByUserId, principal } = args;
+  if (!principal.ok) return `secretEnv refused: ${principal.error}`;
+  if (!requestedByUserId) {
+    return "secretEnv refused: the run has no requester, so no secret is injected";
+  }
+  if (!(await requesterMayReadSecrets(requestedByUserId))) {
+    return "secretEnv refused: the run's requester may not read secrets (config.read.secrets)";
+  }
+  if (!principal.agentId) {
+    return "secretEnv refused: no agent runs this workflow, so its right to read secrets cannot be checked";
+  }
+  if (!(await agentMaySetServerRefInput(principal.agentId))) {
+    return `secretEnv refused: agent ${principal.agentId} may not read secrets (config.read.secrets)`;
+  }
+  return null;
 }
 
 /**

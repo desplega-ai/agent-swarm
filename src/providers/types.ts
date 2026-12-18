@@ -197,6 +197,12 @@ export interface ProviderSessionConfig {
   /** Resolved environment variables to pass to the spawned process. */
   env?: Record<string, string>;
   /**
+   * The env var names of the task's `secretEnv`, whose values are already in
+   * `env`. An adapter that spawns with a filtered environment (ACP) must copy
+   * exactly these into the child and fail before spawn when it cannot.
+   */
+  taskSecretEnvNames?: string[];
+  /**
    * W3C trace headers (`traceparent`, `tracestate`) naming the `worker.session`
    * span. Adapters add them to the swarm MCP server's headers so the API's
    * `POST /mcp` spans nest under the session. Empty or unset when OTel is off.
@@ -350,6 +356,13 @@ export interface ProviderTraits {
   nativeSkillDiscovery?: boolean;
   /** Provider runs in the local Docker container with /workspace, identity files, agent-fs, etc. */
   hasLocalEnvironment: boolean;
+  /**
+   * The session's `env` reaches the process that runs the agent's shell
+   * commands, so a task's `secretEnv` can be honored. Absent means it cannot
+   * (an SDK that runs tools with the worker's own env): the runner then fails a
+   * task that binds secrets before the session starts.
+   */
+  deliversTaskEnv?: boolean;
   /** Live steering modes supported by this provider. Absent means none. */
   steerModes?: SteerMode[];
 }

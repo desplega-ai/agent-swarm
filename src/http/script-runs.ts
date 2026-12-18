@@ -27,6 +27,7 @@ import { explicitModelErrorForAgent } from "../be/model-validation";
 import { getUserGrant } from "../be/rbac-roles";
 import { getScript } from "../be/scripts/db";
 import { refuseSourceWithSecrets } from "../be/scripts/source-secrets";
+import { TaskSecretEnvError } from "../be/secret-env-policy";
 import { getStorage } from "../be/storage";
 import { can, isRbacEnabled } from "../rbac";
 import { lintWorkflowLabels } from "../script-workflows/label-lint";
@@ -53,6 +54,7 @@ import {
   ScriptRunListItemSchema,
   ScriptRunSchema,
   ScriptRunStatusSchema,
+  SecretEnvSchema,
   TERMINAL_SCRIPT_RUN_STATUSES,
 } from "../types";
 import { getAppUrl, getScriptApiBaseUrl } from "../utils/constants";
@@ -63,6 +65,7 @@ import {
   RawLlmConfigSchema,
   RawLlmOutputSchema,
 } from "../workflows/executors/raw-llm";
+import { secretEnvDispatchError } from "../workflows/input";
 import { resolveConfigValue } from "./config-values";
 import { bodyTask, route } from "./route-def";
 import { resolveTaskRequester } from "./task-requester";
@@ -152,6 +155,8 @@ const agentTaskBodySchema = z.object({
   parentTaskId: z.string().uuid().optional(),
   requestedByUserId: z.string().optional(),
   outputSchema: z.record(z.string(), z.unknown()).optional(),
+  /** Env var name to config key; the step's requester and the run's agent must both read secrets. */
+  secretEnv: SecretEnvSchema.optional(),
   /** Dispatch even when the follow-up re-delegation guard blocks it (same flag as send-task). */
   allowRedelegation: z.boolean().optional(),
 });
@@ -374,7 +379,7 @@ const agentTaskRoute = route({
     },
     403: {
       description:
-        "Script run belongs to another agent, or the run's agent may not create a child task under parentTaskId",
+        "Script run belongs to another agent, the run's agent may not create a child task under parentTaskId, or secretEnv was refused (a requester or the run's agent may not read secrets)",
     },
     404: { description: "Script run not found" },
     409: { description: "Agent task failed, was cancelled, or was superseded" },
@@ -961,6 +966,18 @@ export async function handleScriptRuns(
       const stepRequester = parsed.body.requestedByUserId
         ? await resolveTaskRequester(req, agentId, parsed.body.requestedByUserId, null)
         : undefined;
+      // Per-task secrets: the requester and the run's agent (the principal the
+      // run acts as) must both be able to read secrets. Refused before any insert.
+      if (parsed.body.secretEnv && Object.keys(parsed.body.secretEnv).length > 0) {
+        const refused = await secretEnvDispatchError({
+          requestedByUserId: stepRequester ?? run.requestedByUserId ?? undefined,
+          principal: { ok: true, agentId: run.agentId },
+        });
+        if (refused) {
+          jsonError(res, refused, 403);
+          return true;
+        }
+      }
       // The replay lookup, the guard decision and the insert share one write
       // transaction. It serializes this step against the run's other steps,
       // other runs and send-task dispatches into the same thread.
@@ -1036,11 +1053,16 @@ export async function handleScriptRuns(
             parentTaskId: parsed.body.parentTaskId,
             requestedByUserId: stepRequester ?? run.requestedByUserId,
             outputSchema: parsed.body.outputSchema,
+            secretEnv: parsed.body.secretEnv,
             contextKey,
           });
           return { task: created, created: true, override };
         });
       } catch (error) {
+        if (error instanceof TaskSecretEnvError) {
+          jsonError(res, error.message, error.status);
+          return true;
+        }
         if (
           error instanceof ExtensionAgentAssignmentError ||
           error instanceof TaskDependencyValidationError
