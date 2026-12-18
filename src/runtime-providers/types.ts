@@ -23,6 +23,8 @@ export interface RuntimeProviderTraits {
   persistentCache?: boolean;
   /** Can mount a persistent per-agent workspace at WORKSPACE_MOUNT_PATH. */
   persistentWorkspace?: boolean;
+  /** Can run a pool's runtimes as the workload identity the pool names. */
+  workloadIdentity?: boolean;
   /** Provider hard cap on runtime lifetime, if any. */
   maxTtlSec?: number;
   /** Continuous runtime limit for the configured infrastructure tier. */
@@ -56,6 +58,8 @@ export interface ProvisionRequest {
    * `meta.workspaceKey` on the handle, or the supervisor terminates the runtime.
    */
   workspace?: { key: string; sizeGb?: number };
+  /** Workload identity to run as; the adapter maps it (k8s: the pod's ServiceAccount). */
+  identity?: string;
   ttlSec?: number;
   /** Ownership labels, used by list() to find runtimes this swarm started. */
   labels: Record<string, string>;
