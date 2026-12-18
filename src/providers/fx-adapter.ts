@@ -171,6 +171,7 @@ export class FxAdapter implements ProviderAdapter {
     // `~/.claude/skills` is a native fx skill root (verified: a planted skill loaded).
     nativeSkillDiscovery: true,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     steerModes: ["steer"],
   };
 

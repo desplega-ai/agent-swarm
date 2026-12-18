@@ -145,6 +145,7 @@ export class GrokAdapter implements ProviderAdapter {
     // Claude skills compat stays on, so Grok lists ~/.claude/skills itself.
     nativeSkillDiscovery: true,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     steerModes: [],
   };
 

@@ -2216,6 +2216,7 @@ export class PiMonoAdapter implements ProviderAdapter {
       // Pi reads ~/.pi/agent/skills itself and advertises them natively.
       nativeSkillDiscovery: true,
       hasLocalEnvironment: true,
+      deliversTaskEnv: true,
       steerModes: ["steer", "queue"],
     };
   }

@@ -5551,9 +5551,12 @@ export async function spawnProviderProcess(
     const apiConfig = { apiUrl: opts.apiUrl, apiKey: opts.apiKey, agentId: opts.agentId };
     try {
       if (!realTaskId) throw new TaskSecretEnvFetchError("secretEnv needs a task id");
-      if (!adapter.traits.hasLocalEnvironment) {
+      // Checked before any value is fetched: a harness whose tools do not run
+      // with this session's env (a hosted agent, or an SDK that spawns them
+      // with the worker's own env) would start the task without its secrets.
+      if (!adapter.traits.deliversTaskEnv) {
         throw new TaskSecretEnvFetchError(
-          `the ${adapter.name} harness runs the task outside this worker, so it cannot receive the task's secretEnv`,
+          `the ${adapter.name} harness cannot receive a task's secretEnv, so the task was not started`,
         );
       }
       taskSecretEnv = await fetchTaskSecretEnv({
@@ -5763,6 +5766,7 @@ export async function spawnProviderProcess(
     iteration: opts.iteration,
     runnerSessionId: opts.runnerSessionId,
     env: withHarnessTelemetryEnv({ ...freshEnv, ...taskSecretEnv }) as Record<string, string>,
+    taskSecretEnvNames: taskSecretEnv ? Object.keys(taskSecretEnv) : undefined,
     // Propagate the selected OAuth slot so the adapter refreshes back to the
     // correct pool key. Undefined for non-codex providers and single-cred
     // deploys — only a real pool slot (isPoolBacked) may set this, otherwise

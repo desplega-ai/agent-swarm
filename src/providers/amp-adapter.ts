@@ -1153,6 +1153,7 @@ export class AmpAdapter implements ProviderAdapter {
     // Amp reads ~/.claude/skills and ~/.agents/skills, where the swarm syncs skills.
     nativeSkillDiscovery: true,
     hasLocalEnvironment: true,
+    deliversTaskEnv: true,
     // Queue only: a message lands in the next tool result (plugin hook), or
     // starts the next turn when none follows.
     steerModes: ["queue"],
