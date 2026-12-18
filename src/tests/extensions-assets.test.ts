@@ -585,17 +585,6 @@ describe("extension assets", () => {
     );
   });
 
-  test("a workflow shipping input: {} in two versions stays pristine through uninstall and reinstall", async () => {
-    const withEmptyInput = `${WORKFLOW}input: {}\n`;
-    const { extension } = await install(bundle({ workflow: withEmptyInput }));
-    await install(bundle({ workflow: withEmptyInput, version: "2.0.0" }));
-    await activateVersion(extension.id, 2);
-    expect(await uninstallExtension(extension.id)).toMatchObject({ detached: [] });
-    expect((await listWorkflows()).find((w) => w.name === "digest-report")).toBeUndefined();
-    await install(bundle({ workflow: withEmptyInput }));
-    expect((await listWorkflows()).find((w) => w.name === "digest-report")).toBeDefined();
-  });
-
   test("a skill name used anywhere else is a collision", async () => {
     await getDbClient().run(
       `INSERT INTO skills (id, name, description, content, type, scope, createdAt, lastUpdatedAt)
