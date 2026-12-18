@@ -155,7 +155,11 @@ function mergeInput(base: unknown, live: unknown, next: unknown): Input | null {
   for (const [key, value] of Object.entries(after)) {
     if (!Object.hasOwn(before, key) && !Object.hasOwn(now, key)) merged[key] = value;
   }
-  return Object.keys(merged).length > 0 ? merged : null;
+  if (Object.keys(merged).length > 0) return merged;
+  // An empty map is not "no input": turning {} into null reads as an operator change,
+  // so uninstall would keep and detach an untouched workflow.
+  if (next != null) return {};
+  return same(live, base) || live == null ? null : {};
 }
 
 /** JSON equality, key order ignored, with undefined as null. */

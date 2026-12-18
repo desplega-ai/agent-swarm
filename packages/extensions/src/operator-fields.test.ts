@@ -153,6 +153,20 @@ describe("settings merge", () => {
       input: { a: "10", b: "mine", d: "40" },
     });
   });
+
+  test("an empty input map stays an empty map, not null", () => {
+    const empty = { description: "d", input: {} };
+    // Both versions ship {}: nothing changes, so uninstall still sees a pristine workflow.
+    expect(mergeSettings("workflow", empty, empty, empty)).toEqual({});
+    // A new version that declares {} keeps the map when the operator emptied it.
+    expect(
+      mergeSettings("workflow", { description: "d", input: { a: "1" } }, empty, empty),
+    ).toEqual({});
+    // A new version that drops input removes an untouched empty map.
+    expect(mergeSettings("workflow", empty, empty, { description: "d", input: null })).toEqual({
+      input: null,
+    });
+  });
 });
 
 describe("package-content hashes", () => {
