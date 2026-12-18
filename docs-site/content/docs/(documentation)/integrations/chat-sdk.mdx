@@ -322,7 +322,7 @@ The adapter verifies the `token` field of each webhook payload against `webhookT
    - **Relay post.** An abandoned post keeps its claimed row, which stays pending. After the restart, the row is sent again after the normal backoff (up to 10 minutes), within the 24 hour limit. If the platform did accept the abandoned post, the user can see the message twice.
    - **Buffered messages.** Thread buffers exist only in API memory, not in the Chat SDK tables. The platform already got its webhook acknowledgement, so it does not send those messages again. If the flush runs out of time, the threads not yet turned into tasks are lost, and the log line says so.
 
-Every answer starts with a task tag: the short task id that `/status` shows and the agent name, for example `#a3f2b1c9 · Coder`. On Telegram the answer, `chat-reply` posts, and text steering acknowledgements reply to the message they answer, so the client quotes the ask. A lead follow-up, a resume and a defer wake-up reply to the original ask. If the ask was deleted, the answer still arrives, without the quote. Slack, Discord and Teams post without a reply anchor.
+Every answer starts with a task tag: the short task id that `/status` shows and the agent name, for example `#a3f2b1c9 · Coder`. On Telegram the answer, `chat-reply` posts, and text steering acknowledgements reply to the message they answer, so the client quotes the ask. A lead follow-up, a resume and a defer wake-up reply to the original ask. The agent's reply after an approval card is answered posts in the same thread too. If the ask was deleted, the answer still arrives, without the quote. Slack, Discord and Teams post without a reply anchor.
 
 Long output is split into several messages at the platform limit. On Telegram, an answer longer than 1,000 characters (`CHAT_SDK_TELEGRAM_FOLD_CHARS`) is collapsed: a short first paragraph stays visible, and the rest goes into a `<details>` block the reader expands. This needs Bot API 10.1 rich messages. On an older Bot API server the block markup shows as text. The relay also sends the files an agent attached to the task (with `store-progress` or an upload), after the text. Files the user sent the bot are not echoed back.
 
@@ -332,7 +332,7 @@ Three global config keys shape Telegram answers. Each is read when a message is 
 
 | Key | Default | Effect |
 |---|---|---|
-| `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` | `true` | `false` drops the `#a3f2b1c9 · Coder` line. A failed or cancelled task still starts with its status line. `/status` still lists the short task ids. |
+| `CHAT_SDK_TELEGRAM_TASK_TAG_ENABLED` | `true` | `false` drops the `#a3f2b1c9 · Coder` line from answers and from [live drafts](#live-drafts-telegram). A failed or cancelled task still starts with its status line. `/status` still lists the short task ids. |
 | `CHAT_SDK_TELEGRAM_DM_THREAD_REPLY_ENABLED` | `true` | `false` posts answers and `chat-reply` messages in a topic of a private chat (`telegram:<userId>:<topicId>`) as plain messages, without quoting the ask. A topic is already one conversation, so the quote adds little there. Groups and DMs without topics always quote the ask, because several answers can interleave there. |
 | `CHAT_SDK_TELEGRAM_FOLD_CHARS` | `1000` | An answer body longer than this is collapsed into `<details>` blocks. `0` never folds. 0 to 100000. |
 

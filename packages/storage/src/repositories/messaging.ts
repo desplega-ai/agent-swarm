@@ -109,6 +109,11 @@ export interface MessagingRepository {
 
   // ---- chat_relay_obligations ----
   /**
+   * Adds a relay obligation for a task whose type the relay triggers do not
+   * cover. The row waits until the task is terminal. Idempotent.
+   */
+  enqueueChatRelay(taskId: string): Promise<number>;
+  /**
    * Terminal tasks with a pending chat relay out of backoff at `now`, whose
    * `task:chat-sdk:<adapter>:` contextKey names one of `adapters` (lowercase
    * letters only; none returns no rows). Same order as the Slack relay list.
@@ -308,6 +313,13 @@ export abstract class BaseMessagingRepository implements MessagingRepository {
   }
 
   // ---- chat_relay_obligations ----
+
+  async enqueueChatRelay(taskId: string): Promise<number> {
+    const result = await this.db.run(sql`
+      INSERT INTO chat_relay_obligations (task_id) VALUES (${taskId})
+      ON CONFLICT DO NOTHING`);
+    return result.changes;
+  }
 
   abstract listPendingChatRelayTasks(
     now: string,
