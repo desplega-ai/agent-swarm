@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.20.0] - 2026-12-18
+
+### Added
+- Workflows: row and task event triggers, with an origin guard against self-triggering loops (#4260).
+- Apps: ref columns with `onDelete`, expand and backlinks (#4258).
+- Sessions: a Slack-thread session is auto-shared with its registered posters (#4263).
+- Chat SDK: configurable Telegram answer format and reactions (#4262); live Telegram progress drafts in private chats behind `TELEGRAM_NATIVE_STREAMING_ENABLED` (#4261); task card Button actions run on Telegram and other Chat SDK channels (#4232); `request-human-input` cards post in the Telegram thread (#4233).
+- UI: boards open zoomed to fit, and ObjectEmbed and Tabs can fill the page height (#4264); "An AI assistant" asks which assistant and what was asked (#4257); the header health dot shows a pending dashboard update (#4252); the task page shows task metadata (#4247); session tabs gain close-others and close-all (#4248).
+
+### Changed
+- agent-fs pins bumped 0.18.54 -> 0.18.55.
+- Citations: verifications are on by default (`CITATION_VERIFIES_ENABLED=true`) and skip negatives and list headers (#4244).
+- Claude: the sub-agent prompt cache TTL defaults to 5m (#4246).
+- Sessions: session switches no longer wait on API waterfalls (#4250).
+- Worker image: claude-code, qwen, kiro and amp (#4242); opencode, dsh and amp (#4256).
+- Dependencies: vulnerable docs-site dependencies bumped (#4245).
+- Docs: architecture invariants in REVIEW.md and contributor body sections (#4266); ontology row events plan (#4255); TLA+ specs synced with main (#4243).
+
+### Fixed
+- Storage (Postgres): the start fails when a fence poll dies with its lock session (#4265).
+- Workflows: sibling validation failures are reported after a leaf retry (#4236).
+- Schedules: an unchanged interval keeps the next run (#4238), and a blank cron is rejected when no interval remains (#4240).
+- Citations: agents are told to use kind `url` for a web link under a typed kind (#4253).
+- Sheets: the xlsx export link uses the dashboard file link (#4254).
+- UI: focus stays on the main pane after closing the split from its tab menu (#4249); UI e2e waits for the model picker to close before saving a profile (#4259).
+
 ## [2.19.6] - 2026-12-17
 
 ### Added
