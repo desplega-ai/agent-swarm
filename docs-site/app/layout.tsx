@@ -1,7 +1,7 @@
-import { RootProvider } from "fumadocs-ui/provider/next";
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
 import "./globals.css";
+import { Provider } from "./provider";
 
 const docsOgImage =
   "https://www.agent-swarm.dev/api/og?title=Agent+Swarm+Documentation&subtitle=Guides%2C+architecture%2C+playbooks%2C+and+API+reference+for+the+open-source+company+OS.";
@@ -133,7 +133,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           minHeight: "100vh",
         }}
       >
-        <RootProvider>{children}</RootProvider>
+        <Provider>{children}</Provider>
       </body>
     </html>
   );
