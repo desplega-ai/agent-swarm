@@ -477,6 +477,7 @@ export {
   countAgentDispatchesInThread,
   type ExistingTrackerContextWork,
   type ExistingTrackerContextWorkReason,
+  enqueueChatRelay,
   findActiveTasksByVcs,
   findCompletedTasksInThread,
   findExistingLinearTrackerContextWork,
