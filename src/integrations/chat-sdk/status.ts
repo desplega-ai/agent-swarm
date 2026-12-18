@@ -107,7 +107,10 @@ export function healthyChatSdkAdapters(): ChatSdkAdapterName[] {
   const health = getChatSdkHealth();
   return CHAT_SDK_ADAPTER_NAMES.filter(
     (name) =>
-      raw[name] !== undefined && isAdapterEntryEnabled(raw[name]) && health[name]?.status === "ok",
+      raw[name] !== undefined &&
+      isAdapterEntryEnabled(raw[name]) &&
+      health[name]?.status === "ok" &&
+      health[name]?.socketConnected !== false,
   );
 }
 
@@ -152,9 +155,13 @@ export async function getChatSdkStatus(): Promise<ChatSdkStatus> {
     let error: string | undefined;
     if (current) {
       health = current.status;
-      // A Discord Gateway in backoff keeps health `ok` (the webhook still
-      // works); its last warning says why the listener keeps failing.
-      const showWarning = current.status === "error" || current.gateway?.state === "backoff";
+      // A Discord Gateway in backoff or a reconnecting Lark WebSocket keeps
+      // health `ok` (REST tools and local history still work); its last warning
+      // says why the socket is retrying.
+      const showWarning =
+        current.status === "error" ||
+        current.gateway?.state === "backoff" ||
+        current.socketConnected === false;
       error = current.error ?? (showWarning ? current.lastWarning : undefined);
     } else if (incomplete) {
       // Saved with a missing field, or a `$config` row that does not exist.
@@ -175,7 +182,7 @@ export async function getChatSdkStatus(): Promise<ChatSdkStatus> {
       configured,
       enabled,
       health,
-      connected: configured && enabled && health === "ok",
+      connected: configured && enabled && health === "ok" && current?.socketConnected !== false,
       ...(error ? { error: statusError(error) } : {}),
       webhookUrl: name === "lark" ? "" : chatSdkWebhookUrl(name),
       ...(mode ? { mode } : {}),

@@ -29,12 +29,13 @@ test("Lark restricts credentials to official regions, including partial dashboar
   }
 });
 
-test("Feishu DMs, group mentions, channel routing, files, isolation, and reconnect health", async () => {
+test("Feishu DMs, group mentions, bot filtering, channel routing, files, IDs, and reconnect health", async () => {
   const restore = snapshotChatSdkEnv();
   const events = new EventEmitter();
   const posts: Array<{ id: string; body: unknown; reply: unknown }> = [];
+  const httpRequests: Array<Record<string, unknown>> = [];
   let connected = false;
-  let options: unknown;
+  let options: Parameters<NonNullable<LarkAdapterConfig["channelFactory"]>>[0] | undefined;
   initDb(":memory:");
   try {
     const lead = await createAgent({ name: "LarkLead", isLead: true, status: "idle" });
@@ -46,6 +47,14 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
         options = config;
         return Object.assign(events, {
           botIdentity: { openId: "ou_bot" },
+          rawClient: {
+            httpInstance: {
+              request: async (reqOpts: Record<string, unknown>) => {
+                httpRequests.push(reqOpts);
+                return { data: Buffer.from("ok") };
+              },
+            },
+          },
           connect: async () => {
             connected = true;
           },
@@ -70,7 +79,38 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
       ...credentials,
       domain: "https://open.feishu.cn",
       transport: "websocket",
+      safety: {
+        dedup: { ttl: 1, maxEntries: 0 },
+      },
+      policy: {
+        requireMention: false,
+        respondToMentionAll: true,
+      },
     });
+    // Per-adapter cache drops `channel:seen` dedup writes while retaining token entries.
+    expect(options?.cache).toBeDefined();
+    await options?.cache?.set("msg_1", "1", Date.now() + 60_000, { namespace: "channel:seen" });
+    expect(await options?.cache?.get("msg_1", { namespace: "channel:seen" })).toBeUndefined();
+    await options?.cache?.set("tenant_token", "t_123", Date.now() + 60_000, {
+      namespace: "auth",
+    });
+    expect(await options?.cache?.get("tenant_token", { namespace: "auth" })).toBe("t_123");
+
+    // External card image downloads force proxy: false while official Lark API calls pass through.
+    const rawHttp = (
+      getChatInstance("lark")!.getAdapter("lark") as unknown as {
+        _getChannel: () => {
+          rawClient: {
+            httpInstance: { request: (o: Record<string, unknown>) => Promise<unknown> };
+          };
+        };
+      }
+    )._getChannel().rawClient.httpInstance;
+    await rawHttp.request({ url: "https://cdn.example.com/img.png" });
+    await rawHttp.request({ url: "https://open.feishu.cn/open-apis/im/v1/messages" });
+    expect(httpRequests[0]).toMatchObject({ url: "https://cdn.example.com/img.png", proxy: false });
+    expect(httpRequests[1]?.proxy).toBeUndefined();
+
     expect(scrubSecrets(credentials.appSecret)).not.toContain(credentials.appSecret);
     expect((await getChatSdkStatus()).adapters.find((a) => a.name === "lark")).toMatchObject({
       connected: true,
@@ -80,6 +120,8 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
 
     const message = {
       senderId: "ou_user",
+      senderType: "user",
+      senderIsBot: false,
       content: "Review the change",
       chatType: "group",
       chatId: "oc_group",
@@ -91,6 +133,14 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
       ...message,
       messageId: "om_self",
       senderId: "ou_bot",
+      mentionedBot: true,
+    });
+    events.emit("message", {
+      ...message,
+      messageId: "om_other_bot",
+      senderId: "ou_other_bot",
+      senderType: "bot",
+      senderIsBot: true,
       mentionedBot: true,
     });
     events.emit("message", {
@@ -128,6 +178,19 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
     expect(page.messages.map((m) => m.id)).toEqual(["om_ask"]);
     expect(await adapter.fetchMessage?.("lark:oc_group:om_root", "om_background")).toBeNull();
     expect(await adapter.listThreads?.("lark:oc_group")).toEqual({ threads: [] });
+
+    // Path traversal / query injection IDs are refused before reaching OpenAPI calls.
+    await expect(
+      postChatMessage({
+        adapter: "lark",
+        threadId: "lark:oc_group:../../../open-apis/auth?x=1#",
+        text: "bad",
+      }),
+    ).rejects.toThrow("Invalid Lark rootId");
+    await expect(
+      postChatMessage({ adapter: "lark", channelId: "lark:../evil", text: "bad" }),
+    ).rejects.toThrow("Invalid Lark channelId");
+    await expect(adapter.openDM?.("../evil")).rejects.toThrow("Invalid Lark userId");
 
     const rows = await tasks();
     expect(rows.map((row) => row.contextKey).sort()).toEqual(
@@ -190,17 +253,24 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
       body: expect.objectContaining({ markdown: expect.stringContaining("Follow-up result") }),
     });
 
-    // Standard `lark:{chatId}` channel ID works for channel posts and metadata lookup.
+    // Standard `lark:{chatId}` channel ID works for metadata and returns a rooted threadId for group posts.
     const meta = await chat.channel("lark:oc_group").fetchMetadata();
     expect(meta).toMatchObject({ id: "lark:oc_group", name: "Fixture" });
-    await postChatMessage({ adapter: "lark", channelId: "lark:oc_group", text: "Channel post" });
+    const channelPost = await postChatMessage({
+      adapter: "lark",
+      channelId: "lark:oc_group",
+      text: "Channel post",
+    });
+    const postedId = channelPost.messageIds[0]!;
+    expect(channelPost.threadId).toBe(`lark:oc_group:${postedId}`);
     expect(posts.at(-1)).toMatchObject({
       id: "oc_group",
       reply: undefined,
       body: { markdown: "Channel post" },
     });
 
-    // Outbound files are rejected explicitly instead of silently sending blank messages.
+    // Outbound files short-circuit before calling file.load() and post an unsent note.
+    let loadCalls = 0;
     const beforeFilePosts = posts.length;
     const fileResult = await postChatMessage({
       adapter: "lark",
@@ -211,10 +281,14 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
           name: "report.pdf",
           mimeType: "application/pdf",
           sizeBytes: 4,
-          load: async () => ({ data: new Uint8Array([1, 2, 3, 4]), mimeType: "application/pdf" }),
+          load: async () => {
+            loadCalls++;
+            return { data: new Uint8Array([1, 2, 3, 4]), mimeType: "application/pdf" };
+          },
         },
       ],
     });
+    expect(loadCalls).toBe(0);
     expect(fileResult.unsentFiles).toHaveLength(1);
     expect(fileResult.unsentFiles[0]?.name).toBe("report.pdf");
     expect(posts.slice(beforeFilePosts)).toEqual([
@@ -226,18 +300,63 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
       },
     ]);
 
-    // Post-connect WebSocket drop and recovery surface in status health.
+    // Transient WS reconnect reports connected: false while keeping health: "ok" and REST/cache usable.
     events.emit("reconnecting");
     expect((await getChatSdkStatus()).adapters.find((a) => a.name === "lark")).toMatchObject({
       connected: false,
-      health: "error",
-      error: "WebSocket disconnected, reconnecting",
+      health: "ok",
+      error: "Feishu / Lark WebSocket disconnected, reconnecting",
     });
+    expect(getChatInstance("lark")).toBeDefined();
     events.emit("reconnected");
     expect((await getChatSdkStatus()).adapters.find((a) => a.name === "lark")).toMatchObject({
       connected: true,
       health: "ok",
     });
+    expect(
+      (await getChatSdkStatus()).adapters.find((a) => a.name === "lark")?.error,
+    ).toBeUndefined();
+
+    // After restart, persisted p2p state still normalizes DM cardAction threadId to `lark:oc_dm:`.
+    await stopChatSdk();
+    const restartEvents = new EventEmitter();
+    const seenActionThreads: string[] = [];
+    setChatSdkTestHooks({
+      larkChannelFactory: () =>
+        Object.assign(restartEvents, {
+          botIdentity: { openId: "ou_bot" },
+          rawClient: {
+            im: {
+              v1: {
+                message: {
+                  get: async () => ({
+                    data: { items: [{ chat_id: "oc_dm", message_id: "om_card" }] },
+                  }),
+                },
+              },
+            },
+          },
+          connect: async () => {
+            connected = true;
+          },
+          disconnect: async () => {
+            connected = false;
+          },
+        }) as unknown as ReturnType<NonNullable<LarkAdapterConfig["channelFactory"]>>,
+    });
+    await startChatSdk();
+    await stopChatRelayWatcher();
+    getChatInstance("lark")!.onAction((event) => {
+      seenActionThreads.push(event.threadId);
+    });
+    restartEvents.emit("cardAction", {
+      messageId: "om_card",
+      chatId: "oc_dm",
+      operator: { openId: "ou_user" },
+      action: { tag: "button", value: { actionId: "test:click" } },
+    });
+    for (let i = 0; i < 50 && seenActionThreads.length === 0; i++) await Bun.sleep(10);
+    expect(seenActionThreads).toEqual(["lark:oc_dm:"]);
   } finally {
     await stopChatSdk();
     setChatSdkTestHooks({});
@@ -247,17 +366,29 @@ test("Feishu DMs, group mentions, channel routing, files, isolation, and reconne
   expect(connected).toBe(false);
 });
 
-test("stopChatSdk during an in-flight Lark connect disconnects once the handshake settles", async () => {
+test("stopChatSdk during an in-flight Lark connect aborts handshake and cleans up timers", async () => {
   const restore = snapshotChatSdkEnv();
   const events = new EventEmitter();
   let connected = false;
   let disconnectCalls = 0;
+  let forceClosed = 0;
+  let safetyDisposed = 0;
   let resolveConnect!: () => void;
   const connectStarted = new Promise<void>((resolve) => {
     setChatSdkTestHooks({
       larkChannelFactory: () =>
         Object.assign(events, {
           botIdentity: { openId: "ou_bot" },
+          rawWsClient: {
+            close: (opts?: { force?: boolean }) => {
+              if (opts?.force) forceClosed++;
+            },
+          },
+          safety: {
+            dispose: () => {
+              safetyDisposed++;
+            },
+          },
           connect: async () => {
             resolve();
             await new Promise<void>((done) => {
@@ -283,6 +414,8 @@ test("stopChatSdk during an in-flight Lark connect disconnects once the handshak
 
     // Shutdown runs while connect() is still in flight.
     await stopChatSdk();
+    expect(forceClosed).toBe(1);
+    expect(safetyDisposed).toBeGreaterThanOrEqual(1);
     expect(disconnectCalls).toBe(0);
 
     // Handshake finishes late: adapter must disconnect immediately instead of leaking.

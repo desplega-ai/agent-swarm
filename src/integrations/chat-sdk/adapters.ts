@@ -1,8 +1,9 @@
 import type { TelegramMessage } from "@chat-adapter/telegram";
-import type { Adapter, AdapterPostableMessage, ChatInstance, Logger } from "chat";
+import type { Adapter, Logger } from "chat";
 import { isEnvFlagEnabled } from "@/utils/env-flag";
 import { type ChatSdkAdapterName, type ResolvedAdapterConfig, readApiUrlOverrides } from "./config";
 import { isTelegramReplyToBot, type TelegramRawMessage } from "./facts";
+import { createSwarmLarkAdapter } from "./lark";
 import { withInfoFilter } from "./logger";
 import {
   type DiscordGatewayMessage,
@@ -69,10 +70,16 @@ export function resolveAdapterApiUrl(name: ChatSdkAdapterName): string {
  * `bun build --compile` bundles it (a computed specifier is not bundled).
  * `apiUrl` comes only from the env-only `CHAT_SDK_API_URL_OVERRIDES`.
  */
+export interface LoadAdapterOptions {
+  onConnectionChange?: (connected: boolean, reason?: string) => void;
+  isStopping?: () => boolean;
+}
+
 export async function loadAdapter(
   name: ChatSdkAdapterName,
   config: ResolvedAdapterConfig,
   logger: Logger,
+  options?: LoadAdapterOptions,
 ): Promise<Adapter> {
   const apiUrl = resolveAdapterApiUrl(name);
   const base = { ...config, apiUrl, logger };
@@ -176,10 +183,6 @@ export async function loadAdapter(
       } as Parameters<typeof createTeamsAdapter>[0]);
     }
     case "lark": {
-      const [{ LarkAdapter }, { Message }] = await Promise.all([
-        import("@larksuite/vercel-chat-adapter"),
-        import("chat"),
-      ]);
       // Unlike Teams, Lark requires a concrete ID. Never fall back to ambient LARK_* credentials.
       const appId = typeof config.appId === "function" ? await config.appId() : config.appId;
       if (
@@ -190,125 +193,14 @@ export async function loadAdapter(
       ) {
         throw new Error("Feishu / Lark requires an app ID and app secret");
       }
-      class SwarmLarkAdapter extends LarkAdapter {
-        // The upstream fetchMessages lists the whole chat. A worker may read only
-        // its own thread, so use the Chat SDK's per-thread history cache instead.
-        readonly persistThreadHistory = true;
-        private disconnected = false;
-
-        private normalizeDmThreadId(threadId: string): string {
-          if (!threadId || !this.isDM(threadId)) return threadId;
-          const { chatId } = this.decodeThreadId(threadId);
-          return this.encodeThreadId({ chatId, rootId: "" });
-        }
-
-        override async initialize(chat: ChatInstance): Promise<void> {
-          this.disconnected = false;
-          // Group messages keep per-root threads; 1:1 DMs collapse to `lark:{chatId}:`
-          // so consecutive DM messages share continuity, history, and steering while
-          // `reply()` still quotes the specific message being answered.
-          const wrappedChat = new Proxy(chat, {
-            get: (target, prop) => {
-              if (prop === "processMessage") {
-                return (
-                  adapter: Adapter,
-                  threadId: string,
-                  factory: Parameters<ChatInstance["processMessage"]>[2],
-                  options?: Parameters<ChatInstance["processMessage"]>[3],
-                ) =>
-                  target.processMessage(
-                    adapter,
-                    this.normalizeDmThreadId(threadId),
-                    factory,
-                    options,
-                  );
-              }
-              if (prop === "processAction") {
-                return (
-                  event: Parameters<ChatInstance["processAction"]>[0],
-                  options?: Parameters<ChatInstance["processAction"]>[1],
-                ) =>
-                  target.processAction(
-                    { ...event, threadId: this.normalizeDmThreadId(event.threadId) },
-                    options,
-                  );
-              }
-              const value = Reflect.get(target, prop, target);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
-          await super.initialize(wrappedChat);
-          if (this.disconnected) {
-            await super.disconnect();
-          }
-        }
-
-        override async disconnect(): Promise<void> {
-          this.disconnected = true;
-          await super.disconnect();
-        }
-
-        override parseMessage(nm: Parameters<InstanceType<typeof LarkAdapter>["parseMessage"]>[0]) {
-          const msg = super.parseMessage(nm);
-          if (nm.chatType !== "p2p") return msg;
-          return new Message({
-            ...msg,
-            threadId: this.encodeThreadId({ chatId: nm.chatId, rootId: "" }),
-          });
-        }
-
-        override async postMessage(threadId: string, message: AdapterPostableMessage) {
-          if (hasOutboundFiles(message)) {
-            throw new Error("Feishu / Lark does not support file attachments yet");
-          }
-          return super.postMessage(threadId, message);
-        }
-
-        async reply(threadId: string, messageId: string, message: AdapterPostableMessage) {
-          if (hasOutboundFiles(message)) {
-            throw new Error("Feishu / Lark does not support file attachments yet");
-          }
-          const { chatId, rootId } = this.decodeThreadId(threadId);
-          const sent = await super.postMessage(
-            this.encodeThreadId({ chatId, rootId: rootId || messageId }),
-            message,
-          );
-          return { ...sent, threadId };
-        }
-
-        async postChannelMessage(channelId: string, message: AdapterPostableMessage) {
-          const chatId = decodeLarkChannelId(channelId);
-          return this.postMessage(this.encodeThreadId({ chatId, rootId: "" }), message);
-        }
-
-        override async fetchMessages() {
-          return { messages: [] };
-        }
-
-        override async fetchMessage() {
-          return null;
-        }
-
-        override async listThreads() {
-          return { threads: [] };
-        }
-
-        override channelIdFromThreadId(threadId: string) {
-          return `lark:${super.channelIdFromThreadId(threadId)}`;
-        }
-
-        override async fetchChannelInfo(channelId: string) {
-          const info = await super.fetchChannelInfo(decodeLarkChannelId(channelId));
-          return { ...info, id: channelId };
-        }
-      }
-      return new SwarmLarkAdapter({
+      return createSwarmLarkAdapter({
         appId,
         appSecret: config.appSecret,
-        channelFactory: getChatSdkTestHooks().larkChannelFactory,
         domain: config.domain === "lark" ? "lark" : "feishu",
         userName: typeof config.userName === "string" ? config.userName : DEFAULT_BOT_USER_NAME,
         logger,
+        onConnectionChange: options?.onConnectionChange,
+        isStopping: options?.isStopping,
       });
     }
     case "rocketchat": {
@@ -335,60 +227,23 @@ export async function loadAdapter(
   }
 }
 
-function decodeLarkChannelId(channelId: string): string {
-  const parts = channelId.split(":");
-  const chatId = parts[1];
-  if (
-    parts[0] !== "lark" ||
-    !chatId ||
-    parts.length < 2 ||
-    parts.length > 3 ||
-    (parts.length === 3 && parts[2] !== "")
-  ) {
-    throw new Error(`Invalid Lark channel ID: ${channelId}. Expected format: lark:{chatId}`);
-  }
-  return chatId;
-}
-
-function hasOutboundFiles(message: AdapterPostableMessage): boolean {
-  if (typeof message !== "object" || message === null) return false;
-  const files = "files" in message ? message.files : undefined;
-  const attachments = "attachments" in message ? message.attachments : undefined;
-  return (
-    (Array.isArray(files) && files.length > 0) ||
-    (Array.isArray(attachments) && attachments.length > 0)
-  );
-}
-
 type SocketClientLike = { on(event: string, listener: () => void): unknown };
 
 /**
- * Watch long-lived socket adapters (Slack socket mode, Feishu / Lark WebSocket)
- * and surface failures through the scrubbing logger and optional health callback.
- * Slack's `reconnecting` fires on routine connection refresh, so it stays info-only.
+ * Slack socket mode reconnects on its own and logs through its own logger,
+ * not ours. Surface hard failures through the scrubbing logger so adapter
+ * health (`lastWarning`) shows them. A failed first connect rejects
+ * `initialize()` for auth errors. Network failures go through the WebClient
+ * retry policy and can take long before they surface here.
+ * `reconnecting` also fires on Slack's routine connection refresh, so it is
+ * logged at info only and never reaches health.
  */
-export function watchSocketConnection(
-  adapter: Adapter,
-  logger: Logger,
-  onConnectionChange?: (connected: boolean, reason?: string) => void,
-): void {
+export function watchSocketConnection(adapter: Adapter, logger: Logger): void {
   const client = (adapter as { socketClient?: SocketClientLike }).socketClient;
-  if (client) {
-    client.on("reconnecting", () => logger.info("Slack socket mode reconnecting"));
-    client.on("unable_to_socket_mode_start", () =>
-      logger.warn("Slack socket mode unable to start, retrying"),
-    );
-    client.on("error", () => logger.warn("Slack socket mode error"));
-  }
-  const larkChannel = (adapter as { _getChannel?: () => SocketClientLike | null })._getChannel?.();
-  if (larkChannel) {
-    larkChannel.on("reconnecting", () => {
-      logger.warn("Feishu / Lark WebSocket disconnected, reconnecting");
-      onConnectionChange?.(false, "WebSocket disconnected, reconnecting");
-    });
-    larkChannel.on("reconnected", () => {
-      logger.info("Feishu / Lark WebSocket reconnected");
-      onConnectionChange?.(true);
-    });
-  }
+  if (!client) return;
+  client.on("reconnecting", () => logger.info("Slack socket mode reconnecting"));
+  client.on("unable_to_socket_mode_start", () =>
+    logger.warn("Slack socket mode unable to start, retrying"),
+  );
+  client.on("error", () => logger.warn("Slack socket mode error"));
 }

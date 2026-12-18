@@ -46,6 +46,14 @@ export function chatUploadLimit(adapter: string): number {
   return CHAT_UPLOAD_LIMITS[adapter] ?? FALLBACK_UPLOAD_LIMIT;
 }
 
+/** Adapters whose upstream SDK does not support outbound file uploads yet. */
+const UNSUPPORTED_UPLOAD_ADAPTERS = new Set(["lark", "rocketchat"]);
+
+/** False when outbound file uploads should be refused before loading file bytes into memory. */
+export function chatSupportsFileUploads(adapter: string): boolean {
+  return !UNSUPPORTED_UPLOAD_ADAPTERS.has(adapter);
+}
+
 /** Most files one platform message can carry (Telegram media groups, Discord). */
 export const CHAT_FILES_PER_MESSAGE = 10;
 

@@ -1112,6 +1112,11 @@ export async function handleWebhooks(
       res.end(JSON.stringify({ error: "Chat SDK adapter failed to start" }));
       return true;
     }
+    if (adapterName === "lark") {
+      res.writeHead(501, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "lark adapter is websocket-only; webhook not supported" }));
+      return true;
+    }
 
     // The route is unauthenticated and the adapter verifies the signature over
     // the buffered body, so the body is bounded before it is buffered. An

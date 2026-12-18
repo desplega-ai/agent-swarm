@@ -93,6 +93,13 @@ function healthView(
   } else if (gateway) {
     description = `Gateway restarts: ${gateway.restarts}`;
   }
+  if (!status.connected) {
+    return {
+      tone: "active",
+      label: "Reconnecting",
+      description: status.error ?? "The connection dropped and is retrying.",
+    };
+  }
   return { tone: "success", label: "Running", description };
 }
 

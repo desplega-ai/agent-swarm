@@ -40,6 +40,8 @@ export interface ChatAdapterHealth {
   since: string;
   /** Discord only: the supervised Gateway listener loop. */
   gateway?: DiscordGatewayHealth;
+  /** Long-lived WebSocket adapters (Feishu / Lark): false while reconnecting. */
+  socketConnected?: boolean;
 }
 
 /**
@@ -118,9 +120,27 @@ async function startAdapter(
     if (current) health.set(name, { ...current, lastWarning });
   });
   let chat: Chat | undefined;
+  let socketConnected: boolean | undefined;
   try {
     await registerAdapterSecrets(name, config);
-    const adapter = await loadAdapter(name, config, logger);
+    const adapter = await loadAdapter(name, config, logger, {
+      isStopping: () => stopping || (chat !== undefined && instances.get(name) !== chat),
+      onConnectionChange: (connected, reason) => {
+        socketConnected = connected;
+        if (stopping || !chat || instances.get(name) !== chat) return;
+        const current = health.get(name);
+        if (!current) return;
+        health.set(name, {
+          ...current,
+          socketConnected: connected,
+          lastWarning: connected ? undefined : (reason ?? current.lastWarning),
+        });
+      },
+    });
+    if (stopping) {
+      console.log(`[chat-sdk] ${name} loaded during shutdown, not started`);
+      return;
+    }
     chat = new ChatClass({
       adapters: { [name]: adapter },
       state,
@@ -144,11 +164,7 @@ async function startAdapter(
       });
       return;
     }
-    const activeChat = chat;
-    watchSocketConnection(adapter, logger, (connected, reason) => {
-      if (stopping || instances.get(name) !== activeChat) return;
-      setHealth(name, connected ? "ok" : "error", connected ? undefined : reason, lastWarning);
-    });
+    watchSocketConnection(adapter, logger);
     if (name === "telegram") {
       // The `/` menu in Telegram clients. The commands work without it. In
       // webhook mode this is the first call that checks the token, so a 401
@@ -163,6 +179,10 @@ async function startAdapter(
       }
     }
     setHealth(name, "ok", undefined, lastWarning);
+    if (socketConnected === false) {
+      const current = health.get(name);
+      if (current) health.set(name, { ...current, socketConnected: false });
+    }
     console.log(`[chat-sdk] ${name} ready`);
     // Discord messages arrive only over the Gateway, never the webhook.
     if (
