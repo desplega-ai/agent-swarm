@@ -91,29 +91,30 @@ export default async function (
     ok: totalRuns > 0 && negControl === 0,
   };
 
-  // ---- Storms: per script+minute failure bursts.
+  // ---- Storms: per script+minute failure bursts, folded per script IN SQL before the LIMIT, so one
+  // script's many burst minutes cannot push another qualifying script out of the result.
   const burstRows = await q(
-    (__pg() ? `SELECT "scriptName", substr("startedAt",1,16) AS m, COUNT(*) AS n
+    (__pg() ? `WITH b AS (SELECT "scriptName", substr("startedAt",1,16) AS m, COUNT(*) AS n
        FROM script_runs
       WHERE status='failed' AND ${win} AND "scriptName" IS NOT NULL
       GROUP BY "scriptName", m
-     HAVING COUNT(*) >= ${burstPerMinute}
-      ORDER BY n DESC LIMIT 50` : `SELECT scriptName, substr(startedAt,1,16) m, COUNT(*) n
+     HAVING COUNT(*) >= ${burstPerMinute})
+     SELECT "scriptName", MAX(n) AS peak, COUNT(*) AS minutes FROM b
+      GROUP BY "scriptName" ORDER BY peak DESC LIMIT 200` : `WITH b AS (SELECT scriptName, substr(startedAt,1,16) m, COUNT(*) n
        FROM script_runs
       WHERE status='failed' AND ${win} AND scriptName IS NOT NULL
       GROUP BY scriptName, m
-     HAVING n >= ${burstPerMinute}
-      ORDER BY n DESC LIMIT 50`),
+     HAVING n >= ${burstPerMinute})
+     SELECT scriptName, MAX(n) peak, COUNT(*) minutes FROM b
+      GROUP BY scriptName ORDER BY peak DESC LIMIT 200`),
   );
 
   const byScript = new Map<string, { peakPerMinute: number; burstMinutes: number }>();
   for (const r of burstRows) {
-    const name = String(r[0] ?? r.scriptName);
-    const n = Number(r[2] ?? r.n);
-    const cur = byScript.get(name) ?? { peakPerMinute: 0, burstMinutes: 0 };
-    cur.peakPerMinute = Math.max(cur.peakPerMinute, n);
-    cur.burstMinutes += 1;
-    byScript.set(name, cur);
+    byScript.set(String(r[0] ?? r.scriptName), {
+      peakPerMinute: Number(r[1] ?? r.peak),
+      burstMinutes: Number(r[2] ?? r.minutes),
+    });
   }
 
   const storms: any[] = [];

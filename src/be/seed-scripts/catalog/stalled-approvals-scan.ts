@@ -77,7 +77,9 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
            substr(r.startedAt,1,19)     started,
            substr(r.lastUpdatedAt,1,19) lastUpdated,
            ROUND((julianday('now') - julianday(r.lastUpdatedAt)) * 24, 1) idleHrs,
-           ROUND((julianday('now') - julianday(r.startedAt)) * 24, 1)     ageHrs
+           ROUND((julianday('now') - julianday(r.startedAt)) * 24, 1)     ageHrs,
+           (SELECT ROUND((julianday('now') - julianday(MIN(a.createdAt))) * 24, 1)
+              FROM approval_requests a WHERE a.workflowRunId = r.id AND a.status = 'pending') approvalAgeHrs
     FROM workflow_runs r
     LEFT JOIN workflows w ON w.id = r.workflowId
     WHERE r.status IN ('waiting','running')
@@ -88,7 +90,9 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
            to_char(r."startedAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') started,
            substr(r."lastUpdatedAt",1,19) "lastUpdated",
            ROUND((extract(epoch FROM now() - (r."lastUpdatedAt"::timestamp AT TIME ZONE 'UTC')) / 3600.0)::numeric, 1)::float8 "idleHrs",
-           ROUND((extract(epoch FROM now() - r."startedAt") / 3600.0)::numeric, 1)::float8 "ageHrs"
+           ROUND((extract(epoch FROM now() - r."startedAt") / 3600.0)::numeric, 1)::float8 "ageHrs",
+           (SELECT ROUND((extract(epoch FROM now() - MIN(a."createdAt")) / 3600.0)::numeric, 1)::float8
+              FROM approval_requests a WHERE a."workflowRunId" = r.id AND a.status = 'pending') "approvalAgeHrs"
     FROM workflow_runs r
     LEFT JOIN workflows w ON w.id = r."workflowId"
     WHERE r.status IN ('waiting','running')
@@ -98,12 +102,16 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
 
   const toObj = (x: any) =>
     Array.isArray(x)
-      ? { id: x[0], wf: x[1], status: x[2], started: x[3], lastUpdated: x[4], idleHrs: x[5], ageHrs: x[6] }
+      ? { id: x[0], wf: x[1], status: x[2], started: x[3], lastUpdated: x[4], idleHrs: x[5], ageHrs: x[6], approvalAgeHrs: x[7] }
       : x;
 
   const all = rows.map(toObj);
   const waiting = all.filter((r) => r.status === "waiting");
   const running = all.filter((r) => r.status === "running");
+  // The engine parks every async step (agent task, wait, approval) as `waiting`, so the run's own age
+  // says nothing about a human gate. A waiting run is an approval stall only by its oldest PENDING
+  // approval_requests row, measured from that request's createdAt.
+  const onApproval = waiting.filter((r) => r.approvalAgeHrs != null);
 
   // Load the ack registry. FAIL OPEN: a broken KV read must never silently suppress a
   // real stall, so on any error the registry is empty and everything reports as before.
@@ -139,9 +147,9 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
   };
 
   const candidates = [
-    ...waiting.filter((r) => Number(r.ageHrs) >= warnHours),
+    ...onApproval.filter((r) => Number(r.approvalAgeHrs) >= warnHours),
     ...running.filter((r) => Number(r.idleHrs) >= runningIdleHours),
-  ].sort((a, b) => Number(b.ageHrs) - Number(a.ageHrs));
+  ].sort((a, b) => Number(b.approvalAgeHrs ?? b.idleHrs) - Number(a.approvalAgeHrs ?? a.idleHrs));
 
   const stalled: any[] = [];
   const acknowledged: any[] = [];
@@ -172,7 +180,7 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
 
   return {
     howToRead:
-      "A 'waiting' run is parked on a human approval gate and ages toward an auto-reject deadline (typically 168h) with zero failure signal. Escalate any run in `stalled` to the human who owns the approval; do NOT re-trigger the workflow, that duplicates whatever the run publishes. " +
+      "A 'waiting' run with a pending approval request (approvalAgeHrs, measured from the request's createdAt) is parked on a human gate and ages toward an auto-reject deadline (typically 168h) with zero failure signal. Escalate any run in `stalled` to the human who owns the approval; do NOT re-trigger the workflow, that duplicates whatever the run publishes. " +
       "`acknowledged` holds runs on a lane whose HITL is known and owned — they are NOT findings and must not be pinged, re-triaged, or re-quoted by hours. " +
       "READ `controls.ackLoadOk` DIRECTLY, never only `controls.ok`: if the ack registry failed to load the scan FAILS OPEN and everything appears in `stalled`, which looks exactly like a real surge. " +
       "An ack with an expired or missing `until` does not suppress; its rows come back in `stalled` with ackExpired:true — that is the forcing function that stops a suppression from becoming permanent. " +
@@ -180,6 +188,7 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
     thresholds: { warnHours, runningIdleHours },
     counts: {
       waiting: waiting.length,
+      waitingOnApproval: onApproval.length,
       running: running.length,
       stalled: stalled.length,
       acknowledged: acknowledged.length,

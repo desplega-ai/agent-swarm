@@ -54,6 +54,21 @@ const BUILTIN_CLASSES: FailureClass[] = [
   },
   { key: "engine_dedup", benign: true, needles: ["superseded", "cancelled"] },
   { key: "cascade", benign: true, needles: ["blocked dependency"] },
+  // An `[auth-error]` the runner treats as transient (refresh-lock timeout, 429/5xx refresh, ...):
+  // it never benches the login, so it is not a dead credential. Must precede provider_credential,
+  // whose "credential likely revoked" needle also appears in a 429/5xx refresh rejection.
+  // shortcut: copy of TRANSIENT_AUTH_ERROR_MARKERS in src/utils/codex-auth-failure.ts (a seed script
+  // cannot import repo code); update both together.
+  {
+    key: "provider_auth_transient",
+    benign: true,
+    needles: [],
+    allOf: [
+      "waiting for the refresh lock", "refresh rejected (429", "refresh rejected (5",
+      "refresh rejected (unknown status", "out of credits", "no credentials found in config store",
+      "not a confirmed auth rejection",
+    ].map((m) => ["[auth-error]", m]),
+  },
   // A dead model-provider login that a human must renew: an outage, never a win. It sits before
   // every configured class so a configured needle like "validation failed" cannot claim
   // "revalidation failed" rows.

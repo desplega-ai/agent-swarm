@@ -101,6 +101,25 @@ export default async function (rawArgs: z.infer<typeof argsSchema>, ctx: ScriptC
   })) as { data?: { rows?: unknown[][] } };
   const rows = (res?.data?.rows ?? []) as unknown[][];
 
+  // Only rows whose SQL length is near the cap can exceed it in JS units; read just those.
+  const tailRes = (await ctx.swarm.db_query({
+    sql: __pg()
+      ? 'SELECT name, "claudeMd" FROM agents WHERE length("claudeMd") > $1'
+      : "SELECT name, claudeMd FROM agents WHERE length(claudeMd) > $1",
+    params: [effectiveCap - 500],
+  })) as any;
+  const tailData = tailRes?.data ?? tailRes;
+  const tailRows: unknown[][] = Array.isArray(tailData?.rows) ? tailData.rows : [];
+  const tailText = new Map<string, string>();
+  for (const r of tailRows) tailText.set(String(r[0]), String(r[1] ?? ""));
+  // A failed (e.g. 429) or truncated tail read must void the verdict, never drop the warning:
+  // its rows must match the near-cap rows the main read already counted.
+  const tailExpected = rows.filter((r) => Number(r[1]) > effectiveCap - 500).length;
+  const tailQueryOk =
+    !!tailRes && tailRes.success !== false && !tailRes.error && !tailData?.error &&
+    tailData?.success !== false && !tailRes.truncation?.truncated && !tailData?.truncation?.truncated &&
+    tailData?.truncated !== true && Array.isArray(tailData?.rows) && tailRows.length === tailExpected;
+
   // Controls: the instrument must be able to fire, and only on what we mean.
   const positiveControlOk = rows.some((r) => SURFACES.some((_, i) => Number(r[i + 1]) > 0));
   const negativeControlHits = rows.filter((r) => String(r[0]) === "zzz_no_such_agent_xyz").length;
@@ -118,24 +137,17 @@ export default async function (rawArgs: z.infer<typeof argsSchema>, ctx: ScriptC
     positiveFixtureFlagged:
       posFixture.flagged && posFixture.lastIntactRule !== null && posFixture.lastIntactRule < (posFixture.lastRule ?? 0),
     negativeFixtureFlagged: negFixture.flagged,
+    tailRowsExpected: tailExpected,
+    tailRowsRead: tailRows.length,
+    tailQueryOk,
   };
-  const tailCutOk = tailCut.evidenceOk && tailCut.positiveFixtureFlagged && !tailCut.negativeFixtureFlagged;
+  const tailCutOk = tailCut.evidenceOk && tailQueryOk && tailCut.positiveFixtureFlagged && !tailCut.negativeFixtureFlagged;
   const controls = {
     positiveControlOk,
     negativeControlHits,
     tailCut,
     ok: positiveControlOk && negativeControlHits === 0 && tailCutOk,
   };
-
-  // Only rows whose SQL length is near the cap can exceed it in JS units; read just those.
-  const tailRes = (await ctx.swarm.db_query({
-    sql: __pg()
-      ? 'SELECT name, "claudeMd" FROM agents WHERE length("claudeMd") > $1'
-      : "SELECT name, claudeMd FROM agents WHERE length(claudeMd) > $1",
-    params: [effectiveCap - 500],
-  })) as { data?: { rows?: unknown[][] } };
-  const tailText = new Map<string, string>();
-  for (const r of (tailRes?.data?.rows ?? []) as unknown[][]) tailText.set(String(r[0]), String(r[1] ?? ""));
 
   // Baseline (kv_getOrNull returns null on a missing key rather than throwing).
   const prevRaw = (await ctx.swarm.kv_getOrNull({ namespace: KV_NS, key: KV_KEY })) as

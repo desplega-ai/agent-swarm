@@ -6,6 +6,7 @@ import {
   createWorkflow,
   deleteWorkflowQuietly,
   outputOf,
+  stepOf,
   triggerWorkflow,
   waitForRun,
 } from "./workflow-helpers";
@@ -21,8 +22,9 @@ const AUDITS = [
 
 /**
  * Flow `dreaming-audits`: the six seeded audit scripts run on either engine with their default
- * args, the seeded dreaming workflow runs each one as a node before gather, and gather reads
- * that node's result. failure-taxonomy classifies with classes configured in KV.
+ * args. The seeded dreaming workflow runs them one at a time in a collect-outcomes foreach before
+ * gather: a failed audit does not stop the rest, and gather reads each item's result or falls back
+ * to the script's cache. failure-taxonomy classifies with classes configured in KV.
  */
 export const scriptDreamingAudits: Scenario = {
   name: "script-dreaming-audits",
@@ -30,7 +32,7 @@ export const scriptDreamingAudits: Scenario = {
   async run(ctx) {
     const leadId = await getLead(ctx);
 
-    // ── wiring: audit-<name> nodes chained in order, the last one hands off to gather ──
+    // ── wiring: one serial `audits` foreach that records a failed item and hands off to gather ──
     const list = await ctx.api("GET", "/api/workflows?fields=full&limit=500");
     expectStatus(list, [200], "list workflows");
     const dreaming = (Array.isArray(list.json) ? list.json.map(asRecord) : []).find(
@@ -38,20 +40,24 @@ export const scriptDreamingAudits: Scenario = {
     );
     expect(dreaming !== undefined, "the seeded dreaming workflow is missing");
     const nodes = asRecords(asRecord(dreaming.definition), "nodes");
-    AUDITS.forEach((name, i) => {
-      const node = nodes.find((n) => n.id === `audit-${name}`);
-      const config = asRecord(node?.config);
-      expect(
-        node?.type === "swarm-script" && config.scriptName === name && config.scope === "global",
-        `dreaming runs ${name} as a global swarm-script node, got ${JSON.stringify(node)}`,
-      );
-      const next = i + 1 < AUDITS.length ? `audit-${AUDITS[i + 1]}` : "gather";
-      expect(node.next === next, `audit-${name} hands off to ${next}, got ${String(node.next)}`);
-    });
+    const seededAudits = nodes.find((n) => n.id === "audits");
+    const auditsConfig = asRecord(seededAudits?.config);
+    const body = asRecord(auditsConfig.body);
+    const bodyConfig = asRecord(body.config);
     expect(
-      !nodes.some((n) => n.next === `audit-${AUDITS[0]}`),
-      "the first audit is the entry node",
+      seededAudits?.type === "foreach" &&
+        auditsConfig.failurePolicy === "collect-outcomes" &&
+        auditsConfig.concurrency === 1 &&
+        auditsConfig.itemKey === "name" &&
+        JSON.stringify(asRecords(auditsConfig, "over").map((i) => i.name)) ===
+          JSON.stringify(AUDITS) &&
+        body.type === "swarm-script" &&
+        bodyConfig.scriptName === "{{item.name}}" &&
+        bodyConfig.scope === "global" &&
+        seededAudits.next === "gather",
+      `dreaming runs the audits as a serial collect-outcomes foreach into gather, got ${JSON.stringify(seededAudits)}`,
     );
+    expect(!nodes.some((n) => n.next === "audits"), "the audits node is the entry node");
 
     // ── failure-taxonomy reads swarm-specific classes from KV ─────────────────────────
     const needle = `e2e audit stop ${ctx.nonce}`;
@@ -78,6 +84,24 @@ export const scriptDreamingAudits: Scenario = {
       "fail the fixture task",
     );
 
+    // A refresh-lock timeout is a transient [auth-error]; a confirmed refresh rejection is not.
+    const authWorker = await registerWorker(ctx, "audit-auth");
+    for (const reason of [
+      "[auth-error] Codex pool slot 1 [...e2e1] revalidation failed: timed out waiting for the refresh lock — transient, will retry on next task.",
+      "[auth-error] Codex pool slot 1 [...e2e1] revalidation failed: refresh rejected (401 invalid_grant) — credential likely revoked; re-run codex-login for this slot.",
+    ]) {
+      const id = await createAssignedTask(ctx, authWorker, `audit auth fixture ${ctx.nonce}`);
+      await claimTask(ctx, authWorker, id);
+      expectStatus(
+        await ctx.api("POST", `/api/tasks/${id}/finish`, {
+          agentId: authWorker,
+          body: { status: "failed", failureReason: reason },
+        }),
+        [200],
+        "fail the auth fixture task",
+      );
+    }
+
     // ── every audit runs clean with its default args ─────────────────────────────────
     const results: Record<string, Record<string, unknown>> = {};
     for (const name of AUDITS) {
@@ -96,6 +120,16 @@ export const scriptDreamingAudits: Scenario = {
     expect(
       worker !== undefined && Number(worker.benign) >= 1,
       `the configured class claims the fixture row case-insensitively, got ${JSON.stringify(taxonomy.perAgent).slice(0, 400)}`,
+    );
+    const authRow = asRecords(taxonomy, "perAgent").find(
+      (p) => p.agent === `core-audit-auth-${ctx.nonce}`,
+    );
+    const authBreakdown = asRecord(authRow?.breakdown);
+    expect(
+      authBreakdown.provider_auth_transient === 1 &&
+        authBreakdown.provider_credential === 1 &&
+        Number(authRow?.benign) === 1,
+      `a refresh-lock timeout is transient and a confirmed rejection is a dead credential, got ${JSON.stringify(authRow)}`,
     );
     const config = asRecord(asRecord(taxonomy.controls).config);
     expect(
@@ -126,16 +160,21 @@ export const scriptDreamingAudits: Scenario = {
       "script-latency-headroom lists regressions",
     );
 
-    // ── gather reads this run's audit node, else the latest standalone run ────────────
+    // ── the seeded audits node runs into gather with its first audit forced to fail ────
+    // Bad args fail failure-taxonomy's argsSchema; collect-outcomes records it, the later audits
+    // still run, and gather reads their results while the failed one falls back to its cache.
+    const over = asRecords(auditsConfig, "over").map((i) =>
+      i.name === AUDITS[0] ? { ...i, args: { days: "not-a-number" } } : i,
+    );
     const workflowId = await createWorkflow(
       ctx,
       "audit-gather",
       {
         nodes: [
           {
-            id: "audit-context-budget-gate",
-            type: "swarm-script",
-            config: { scriptName: "context-budget-gate", scope: "global", args: {} },
+            id: "audits",
+            type: "foreach",
+            config: { ...auditsConfig, over },
             next: "gather",
           },
           {
@@ -156,22 +195,32 @@ export const scriptDreamingAudits: Scenario = {
     );
     try {
       const { runId } = await triggerWorkflow(ctx, workflowId, {}, { agentId: leadId });
-      const detail = await waitForRun(ctx, runId, "completed", 120_000, "audit-gather run");
+      const detail = await waitForRun(ctx, runId, "completed", 180_000, "audit-gather run");
+      const failed = stepOf(detail, `audits#${AUDITS[0]}`);
+      expect(
+        failed.status === "failed",
+        `the forced audit failed, got ${String(failed.status)}: ${String(failed.error ?? "")}`,
+      );
+      for (const name of AUDITS.slice(1)) outputOf(detail, `audits#${name}`);
       const audits = asRecord(asRecord(asRecord(outputOf(detail, "gather").result).swarm).audits);
       const fromRun = asRecord(audits.contextBudget);
       expect(
-        fromRun.source === "run" && typeof fromRun.pass === "boolean",
-        `gather reads the audit node of its own run, got ${JSON.stringify(fromRun)}`,
+        fromRun.source === "run" && typeof fromRun.pass === "boolean" && "controlsOk" in fromRun,
+        `gather reads a later audit from its own run, got ${JSON.stringify(fromRun)}`,
       );
       expect(
-        asRecord(audits.storms).source === "cached",
-        `an audit with no node falls back to its standalone run, got ${JSON.stringify(audits.storms)}`,
+        asRecord(audits.storms).source === "run",
+        `every audit after the failed one ran, got ${JSON.stringify(audits.storms)}`,
+      );
+      expect(
+        ["cached", "stale", "missing"].includes(String(asRecord(audits.failureTaxonomy).source)),
+        `the failed audit falls back to its standalone run, got ${JSON.stringify(audits.failureTaxonomy)}`,
       );
     } finally {
       await deleteWorkflowQuietly(ctx, workflowId);
     }
 
-    // The node above left a newer script_runs row with no output: the cache skips it.
+    // The audit items above left newer script_runs rows with no output: the cache skips it.
     const standalone = await runScript(
       ctx,
       leadId,

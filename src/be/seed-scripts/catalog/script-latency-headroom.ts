@@ -198,7 +198,7 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
       SUM(CASE WHEN ${BC} AND ${secs} >= ${ceiling} * ${nearWallRatio} THEN 1 ELSE 0 END) bNear,
       COUNT(DISTINCT CASE WHEN ${BC} THEN substr(r."startedAt",1,10) END) bDays,
       SUM(CASE WHEN ${SC} AND ${REC} THEN 1 ELSE 0 END) rN,
-      AVG(CASE WHEN ${SC} AND ${REC} THEN ${durR} END) rAvg,
+      ROUND(AVG(CASE WHEN ${SC} AND ${REC} THEN ${secs} END),2) rAvg,
       (SELECT COUNT(*) FROM win) windowRows
     FROM win r
     LEFT JOIN ${changes} s ON s.name = r."scriptName"
@@ -218,20 +218,26 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
 
   // Fleet load: hour-matched fleet slowdown. fleetHour[h] = mean over comparable
   // runs in hour h of (run secs / that script's prior-7d mean). Rows are only re-labelled, never dropped.
-  const fleetSql = `
+  // `exclude` drops one script from both the baseline and the hour mean: a script judged against a
+  // fleet hour it dominates would only be compared with itself.
+  const fleetSqlFor = (exclude?: string) => {
+    const ex = exclude ? ` AND "scriptName" <> '${exclude.replace(/'/g, "''")}'` : "";
+    return `
     WITH base AS (
       SELECT "scriptName" s, AVG(${SECS("")}) b
       FROM script_runs
       WHERE status='completed' AND "finishedAt" IS NOT NULL
         AND ${W("", recentDays + 7)}
         AND ${ts('"startedAt"')} <= ${minusDays(recentDays)}
-        AND "scriptName" IS NOT NULL AND "scriptName" <> '(inline source)'
+        AND "scriptName" IS NOT NULL AND "scriptName" <> '(inline source)'${ex}
       GROUP BY "scriptName" HAVING COUNT(*) >= 3 AND AVG(${SECS("")}) >= 1)
     SELECT ${HOUR} h,
       AVG(${secs} / base.b) f, COUNT(*) n
     FROM script_runs r JOIN base ON base.s = r."scriptName"
     WHERE r.status='completed' AND r."finishedAt" IS NOT NULL AND ${W("r.", recentDays)}
     GROUP BY 1 HAVING COUNT(*) >= 5`;
+  };
+  const fleetSql = fleetSqlFor();
 
   // Positive and negative controls, all on bounded predicates.
   // posctl: an existence probe inside the window (LIMIT 1) instead of COUNT(*) over every row ever.
@@ -432,8 +438,15 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
         LIMIT 900`);
       const baseF = Number(row.avgBefore) || 0;
       if (rr.length >= 3 && baseF > 0) {
+        // Peers only: an hour with too few other runs (HAVING >= 5) gets no factor, so the run stays
+        // unadjusted and a script that alone defines the fleet keeps its persistent verdict.
+        const peerHour = new Map<string, number>();
+        for (const fr of await q("fleetHourPeers", fleetSqlFor(String(row.script)))) {
+          const f = Number(fr[1]);
+          if (Number.isFinite(f) && f > 0) peerHour.set(String(fr[0]), f);
+        }
         let sum = 0;
-        for (const x of rr) { const f = fleetHour.get(String(x[0])); sum += Number(x[1]) / (f && f > 0 ? f : 1); }
+        for (const x of rr) { const f = peerHour.get(String(x[0])); sum += Number(x[1]) / (f && f > 0 ? f : 1); }
         const adj = Math.round(((sum / rr.length) / baseF) * 100) / 100;
         row.fleetAdjustedRatio = adj;
         if (adj < 1.15) { row.persistence = "fleet-load"; return; }
@@ -441,7 +454,7 @@ export default async function (args: z.infer<typeof argsSchema>, ctx: ScriptCont
     }
     const nm = String(row.script).replace(/'/g, "''");
     const rs = await q("mixShiftRow", `
-      SELECT CASE WHEN ${BC} THEN 'b' ELSE 'r' END era, ${durR} secs
+      SELECT CASE WHEN ${BC} THEN 'b' ELSE 'r' END era, ${secs} secs
       FROM script_runs r
       JOIN ${changes} s
         ON s.name = r."scriptName"

@@ -413,20 +413,20 @@ export default async function (args: unknown, ctx: ScriptContext) {
     errors.push(`workflowChanges: ${String(e?.message ?? e).slice(0, 200)}`);
   }
 
-  // Audits: tonight's `audit-<name>` node output, else the latest completed script_runs.output per
-  // script. Never nest ctx.swarm.script_run: the workflow runs the audits as nodes before gather.
+  // Audits: tonight's `audits#<name>` foreach item output, else the latest completed script_runs.output
+  // per script. Never nest ctx.swarm.script_run: the workflow runs the audits before gather.
   const audit = async (name: string, pick: (o: any) => any) => {
     const step = a.runId
       ? await q(
           `${name}-step`,
           `SELECT output FROM workflow_run_steps WHERE "runId" = $1 AND "nodeId" = $2 AND status = 'completed'
            ORDER BY "startedAt" DESC LIMIT 1`,
-          [a.runId, `audit-${name}`],
+          [a.runId, `audits#${name}`],
         )
       : null;
     try {
       const o = step?.length ? JSON.parse(step[0].output) : null;
-      // A failed node under onNodeFailure:"continue" completes without a result: fall back to the cache.
+      // A failed item (collect-outcomes) is not `completed`: fall back to the cache.
       if (o?.exitCode === 0 && o.result != null) return { source: "run", ageMinutes: 0, ...pick(o.result) };
     } catch {
       // unparsable step output: fall back to the cache
@@ -483,6 +483,7 @@ export default async function (args: unknown, ctx: ScriptContext) {
       pass: r?.pass ?? null,
       overBudget: r?.overBudget ?? [],
       drifting: r?.drifting ?? [],
+      controlsOk: r?.controls?.ok ?? null,
     })),
   };
 
